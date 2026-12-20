@@ -61,7 +61,8 @@ test("Needs you's line: Checking… until a check works, then the count and the 
 test("a Needs-you record is a row: the sender, the subject and the start, its time, a photo key, and Clear", () => {
   const row = recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1), preview: 'First line\nSecond   line' })])[0], at('15:00'));
   assert.deepStrictEqual(row, { id: 'conv-1', name: 'Ben Carter', time: '14:01', subject: 'RE: Nightly job failed',
-    preview: 'First line Second line', face: { key: 'ben.carter@example.com', name: 'Ben Carter' }, clearable: true, draft: false, tip: '' });
+    preview: 'First line Second line', face: { key: 'ben.carter@example.com', name: 'Ben Carter' }, clearable: true, draft: false, tip: '',
+    fold: false, kind: null, emailId: '1' });
   const later = new Date(2026, 11, 7, 9, 0).getTime();
   assert.strictEqual(recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1) })])[0], later).time, 'Dec 5, 14:01');
 });
@@ -123,4 +124,79 @@ test('a stored tldr of another shape is no TL;DR and never throws', () => {
     Object.assign({}, TL, { at: '2026-13-45T25:61:00Z' })]) {
     assert.strictEqual(recordRow(rec('1', 'conv-1', { tldr: bad }), at('15:00'), { tldr: true }).tip, '', JSON.stringify(bad));
   }
+});
+
+// ---- the fold and the counts (note 132)
+const { foldOf, countsOf } = require('../src/list');
+const { dayOf } = require('../src/counts');
+const VER = (over) => Object.assign({ asks: false, kind: 'newsletter', for: local(5, 9, 0), at: local(5, 9, 1) }, over);
+
+test('foldOf: a verdict no on the record\'s time folds; held, off, asks null or another time keep it up', () => {
+  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER() }), true), true);
+  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER(), held: local(5, 9, 0) }), true), false);
+  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER() }), false), false);
+  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER({ asks: null, kind: null }) }), true), false);
+  assert.strictEqual(foldOf(rec('1', 'c', { verdict: VER({ for: local(5, 8, 0) }) }), true), false);
+  assert.strictEqual(foldOf(rec('1', 'c'), true), false);
+});
+
+test('recordRow of a fold row says the kind and its email', () => {
+  const row = recordRow(rec('1', 'conv-1', { verdict: VER() }), at('15:00'), { fold: true });
+  assert.strictEqual(row.preview, 'a newsletter');
+  assert.strictEqual(row.fold, true);
+  assert.strictEqual(row.kind, 'newsletter');
+  assert.strictEqual(row.emailId, '1');
+  const up = recordRow(rec('1', 'conv-1'), at('15:00'));
+  assert.strictEqual(up.fold, false);
+  assert.strictEqual(up.preview, 'Can you look at this on Monday?');
+  assert.strictEqual(up.emailId, '1');
+});
+
+test('countsOf: in; with on, down or up; leaving by state and place', () => {
+  const a = rec('a', 'c-a', { verdict: VER() });
+  const b = rec('b', 'c-b', { verdict: VER({ asks: true, kind: null }) });
+  const c = rec('c', 'c-c');
+  const d = rec('d', 'c-d', { verdict: VER({ for: local(5, 8, 0) }) });
+  const drawn = [a, b, c, d].map((r) => Object.assign({}, r, { fold: foldOf(r, true) }));
+  const byId = new Map(drawn.map((r) => [r.id, r]));
+  const today = dayOf(Date.parse(VER().at));   // the day the verdicts were made
+  assert.deepStrictEqual(countsOf(null, drawn, byId, { today }), ['a', 'b', 'c', 'd'].map((k) => ['email.toYou.in', k]));
+  assert.deepStrictEqual(countsOf(null, drawn, byId, { on: true, today }), [
+    ['email.toYou.in', 'a'], ['email.toYou.down.newsletter', 'a'], ['email.toYou.in', 'b'], ['email.toYou.up', 'b'],
+    ['email.toYou.in', 'c'], ['email.toYou.in', 'd']]);
+  const now = [c];
+  const cur = new Map([['a', Object.assign({}, a, { state: 'cleared' })], ['b', Object.assign({}, b, { state: 'answered' })],
+    ['c', c], ['d', Object.assign({}, d, { state: 'counting' })]]);
+  assert.deepStrictEqual(countsOf(drawn, now, cur, { on: true, today }), [
+    ['email.toYou.in', 'c'], ['email.toYou.cleared.fold', 'a'], ['email.toYou.answered.up', 'b']]);
+  assert.deepStrictEqual(countsOf(drawn, now, new Map(), { on: true, today }), [['email.toYou.in', 'c']]);
+});
+
+test('countsOf: up and down once for each verdict, on the day it was made; in on each day a thread is drawn (Ruling 14)', () => {
+  const made = dayOf(Date.parse(VER().at)), after = dayOf(Date.parse(VER().at) + 86400000);
+  const a = rec('a', 'c-a', { verdict: VER() });
+  const b = rec('b', 'c-b', { verdict: VER({ asks: true, kind: null }) });
+  const drawn = [a, b].map((r) => Object.assign({}, r, { fold: foldOf(r, true) }));
+  const names = (today, list = drawn) => countsOf(null, list, new Map(list.map((r) => [r.id, r])), { on: true, today }).map((c) => c[0]);
+  assert.deepStrictEqual(names(made), ['email.toYou.in', 'email.toYou.down.newsletter', 'email.toYou.in', 'email.toYou.up']);
+  assert.deepStrictEqual(names(after), ['email.toYou.in', 'email.toYou.in'], 'drawn the day after: in again, not its verdict');
+  // Needs me given for its email: the thread is up, and its verdict was counted down on the day it was made
+  const held = rec('h', 'c-h', { verdict: VER(), held: VER().for });
+  const up = [Object.assign({}, held, { fold: foldOf(held, true) })];
+  assert.strictEqual(up[0].fold, false);
+  assert.deepStrictEqual(names(after, up), ['email.toYou.in'], 'held, the day after: no down');
+});
+
+test('countsOf: a Codex verdict counts down and up under email.toYou.codex; no by, or claude, counts as today', () => {
+  const today = dayOf(Date.parse(VER().at));
+  const names = (by) => {
+    const a = rec('a', 'c-a', { verdict: VER(by ? { by } : null) });
+    const b = rec('b', 'c-b', { verdict: VER(Object.assign({ asks: true, kind: null }, by ? { by } : null)) });
+    const drawn = [a, b].map((r) => Object.assign({}, r, { fold: foldOf(r, true) }));
+    return countsOf(null, drawn, new Map(drawn.map((r) => [r.id, r])), { on: true, today }).map((c) => c[0]);
+  };
+  assert.deepStrictEqual(names('codex'), ['email.toYou.in', 'email.toYou.codex.down.newsletter', 'email.toYou.in', 'email.toYou.codex.up']);
+  const plain = ['email.toYou.in', 'email.toYou.down.newsletter', 'email.toYou.in', 'email.toYou.up'];
+  assert.deepStrictEqual(names(undefined), plain);
+  assert.deepStrictEqual(names('claude'), plain);
 });

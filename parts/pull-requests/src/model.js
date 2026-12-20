@@ -40,7 +40,11 @@ function rowState(pr) {
     return out(3, `3:${failed[0].name}`, `CI failed: ${failed[0].name}${more > 0 ? ` and ${more} more` : ''}`, 'red',
       ask(`check the failing \`${failed[0].name}\` check on PR ${ref} (${pr.url})`));
   }
-  const running = checks.some((c) => c.state === 'pending');
+  // A review bot that may not approve can hold a commit status pending until a person approves: once its blockers
+  // are on the head, a pending commit status waits on that person, not on checks. Check runs still count (design 101,
+  // "States", rule 6).
+  const waitsOnPerson = !!(summary && summary.blockers > 0);
+  const running = checks.some((c) => c.state === 'pending' && !(waitsOnPerson && c.commitStatus));
   // A request for changes on an older commit is about to be replaced when checks (the reviewer among them) are still
   // running on the head: show them running until the new review lands (design 101, "States", rule 5).
   const requests = (pr.reviews || []).filter((r) => r.state === 'CHANGES_REQUESTED');

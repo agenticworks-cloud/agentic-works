@@ -3,7 +3,8 @@
 // search from the folders model, the badge, and the rows the page draws. The extension says when to show what.
 const { clock, dayClock } = require('./time');
 const { fromHim } = require('./rules');
-const { tipOf, tldrShape } = require('./ahead');
+const { tipOf, tldrShape, VERDICT_KINDS, verdictShape, placeOf } = require('./ahead');
+const { dayOf } = require('./counts');
 
 const SHOWN_IN_TOOLTIP = 3;
 
@@ -45,13 +46,53 @@ const oneLine = (s) => String(s || '').replace(/\s+/g, ' ');
 
 /** A Needs-you record as the page's row: its id is the thread's, and Clear is there. `tldr`: the tooltip is its TL;DR,
  *  unless it is of another shape (ahead.js's tldrShape: a window of another version may write another). */
-function recordRow(r, now, { tldr = false } = {}) {
+function recordRow(r, now, { tldr = false, fold = false } = {}) {
   const from = r.from || {};
+  const kind = fold && verdictShape(r.verdict) && r.verdict.asks === false ? r.verdict.kind : null;
   return {
     tip: tldr && tldrShape(r.tldr) ? tipOf(r.tldr, senderOf(r), r.receivedDateTime) : '',
-    id: r.conversationId, name: senderOf(r), time: dayClock(r.receivedDateTime, now), subject: subjectOf(r), preview: oneLine(r.preview),
+    id: r.conversationId, name: senderOf(r), time: dayClock(r.receivedDateTime, now), subject: subjectOf(r),
+    preview: kind ? VERDICT_KINDS[kind] : oneLine(r.preview),
     face: { key: from.address || '', name: from.name || '' }, clearable: true, draft: false,
+    fold: !!fold, kind, emailId: r.id,
   };
+}
+
+/** Whether a record's row is in the fold: the filter is `on`, its verdict says no to its own email, Needs me not given. */
+function foldOf(r, on) {
+  return placeOf({ on, verdict: r.verdict, held: r.held, at: r.receivedDateTime }) === 'fold';
+}
+
+/**
+ * The counts of Needs you (note 132), as [name, key] pairs, the key the email's id: `email.toYou.in` for each of
+ * `records` (counts.js keeps a key once a day, so a thread counts `in` on each day it is drawn); with `on` (the filter),
+ * the verdict on the record's own email as `email.toYou.down.<kind>` (it asks nothing) or `email.toYou.up` (else), only
+ * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, or one of
+ * another email or shape, nothing. Then, for each record of `before` (the records drawn last time, each with its `fold`;
+ * null: none) not drawn now, `email.toYou.cleared.<fold|up>` or `email.toYou.answered.<fold|up>` by its current state
+ * in `byId`, where it was drawn before; else nothing.
+ * @param {Array|null} before
+ * @param {Array} records the records drawn now, each with `fold`
+ * @param {Map<string, object>} byId email id → its current record, in any state
+ * @param {{ on?: boolean, today?: string }} o today: 'YYYY-MM-DD', the day the counts are added to
+ */
+function countsOf(before, records, byId, { on = false, today = null } = {}) {
+  const out = [];
+  for (const r of records) {
+    out.push(['email.toYou.in', r.id]);
+    const v = r.verdict;
+    if (!on || !verdictShape(v) || Date.parse(v.for) !== time(r) || dayOf(Date.parse(v.at)) !== today) continue;
+    const by = v.by === 'codex' ? '.codex' : '';   // the model that judged, when it was Codex
+    out.push([v.asks === false ? `email.toYou${by}.down.${v.kind}` : `email.toYou${by}.up`, r.id]);
+  }
+  if (!before) return out;
+  const drawn = new Set(records.map((r) => r.id));
+  for (const r of before) {
+    const cur = byId.get(r.id);
+    if (drawn.has(r.id) || !cur) continue;
+    if (cur.state === 'cleared' || cur.state === 'answered') out.push([`email.toYou.${cur.state}.${r.fold ? 'fold' : 'up'}`, r.id]);
+  }
+  return out;
 }
 
 /** A folder's or the search's message as the page's row. His own and a draft name who they go to. */
@@ -70,4 +111,4 @@ function messageRow(m, { mine, now, hide = (t) => t }) {
   };
 }
 
-module.exports = { rowsOf, badgeOf, needsYouLine, NEEDS_YOU, recordRow, messageRow };
+module.exports = { rowsOf, badgeOf, needsYouLine, NEEDS_YOU, recordRow, foldOf, countsOf, messageRow };

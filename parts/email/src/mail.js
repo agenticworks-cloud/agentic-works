@@ -1,5 +1,5 @@
 'use strict';
-// What Email asks of the mailbox, through graph.js: the Inbox's changes, Sent Items, a thread, his addresses, a reply.
+// What Email asks of the mailbox, through graph.js: the Inbox's changes, Sent Items, a thread, who he is, a reply.
 // Errors from the sign-in (SignInNeeded, Offline) pass through unchanged; they are told apart by `name`.
 
 /** The delta link is no longer accepted: start again from a time. */
@@ -7,6 +7,7 @@ class DeltaExpired extends Error { constructor() { super('The delta link has exp
 
 const DELTA_FIELDS = 'id,conversationId,receivedDateTime,from,toRecipients,subject,bodyPreview,webLink';
 const SENT_FIELDS = 'id,conversationId,sentDateTime';
+const CC_FIELDS = 'id,conversationId,receivedDateTime,from,toRecipients,ccRecipients';
 const THREAD_FIELDS = 'id,conversationId,receivedDateTime,sentDateTime,from,toRecipients,ccRecipients,replyTo,subject,uniqueBody,hasAttachments,webLink,parentFolderId';
 const ROW_FIELDS = DELTA_FIELDS + ',sentDateTime,parentFolderId,isDraft';
 const ATTACHMENT_FIELDS = 'name,size,isInline';
@@ -59,6 +60,11 @@ function createMail({ graph, now = Date.now }) {
   }
 
   const sentSince = (iso) => graph.getAll(`/me/mailFolders/sentitems/messages?$filter=${enc('sentDateTime ge ' + iso)}&$select=${SENT_FIELDS}`);
+
+  /** The Inbox's messages received at or after `iso`, every page, 100 to a page: the daily CC count's read (note
+   *  132). */
+  const inboxSince = (iso) => graph.getAll(
+    `/me/mailFolders/inbox/messages?$filter=${enc('receivedDateTime ge ' + iso)}&$select=${CC_FIELDS}&$top=100`);
 
   const isNotFound = (e) => e && e.name === 'GraphError' && e.status === 404;
   const folderRow = (f) => ({ id: f.id, name: f.displayName, childCount: f.childFolderCount || 0 });
@@ -197,13 +203,19 @@ function createMail({ graph, now = Date.now }) {
     await graph.post(`/me/messages/${enc(id)}/${all ? 'replyAll' : 'reply'}`, { comment: html }, { beforePost });
   }
 
-  async function me() {
-    const p = (await graph.get('/me?$select=mail,userPrincipalName,proxyAddresses')) || {};
+  /** Who he is, from one /me: his name (displayName, trimmed; '' when there is none) and his addresses, each once, in
+   *  lower case. */
+  async function whoAmI() {
+    const p = (await graph.get('/me?$select=mail,userPrincipalName,proxyAddresses,displayName')) || {};
     const own = (p.proxyAddresses || []).filter((a) => /^smtp:/i.test(a)).map((a) => a.slice(5));
-    return [...new Set([p.mail, p.userPrincipalName, ...own].filter(Boolean).map((a) => a.toLowerCase()))];
+    const addresses = [...new Set([p.mail, p.userPrincipalName, ...own].filter(Boolean).map((a) => a.toLowerCase()))];
+    return { name: typeof p.displayName === 'string' ? p.displayName.trim() : '', addresses };
   }
 
-  return { me, inboxDelta, headers, sentSince, wellKnown, topFolders, childFolders, folderName, folderPage, searchPage, threadOf, thread, htmlOf, inlinePictures, reply };
+  /** His addresses (whoAmI's). */
+  async function me() { return (await whoAmI()).addresses; }
+
+  return { me, whoAmI, inboxDelta, headers, sentSince, inboxSince, wellKnown, topFolders, childFolders, folderName, folderPage, searchPage, threadOf, thread, htmlOf, inlinePictures, reply };
 }
 
 module.exports = { createMail, DeltaExpired, DELTA_FIELDS, SENT_FIELDS, THREAD_FIELDS, ROW_FIELDS, WELL_KNOWN, HTML_MOST };

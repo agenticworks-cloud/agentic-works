@@ -13,6 +13,9 @@ const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
 const src = path.join(__dirname, '..', 'src');
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 
 const temps = [];
 process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -109,6 +112,7 @@ test('enabled parts start, disabled do not', async () => {
     'agenticWorks.agents.failed': false,
     'agenticWorks.company': false,
     'agenticWorks.companyTools': false,
+    'agenticWorks.companySignIn': false,
   });
   assert.strictEqual(agenticWorks.state('teams'), 'off');
   assert.strictEqual(agenticWorks.state('agents'), 'on');
@@ -324,6 +328,7 @@ test('every failed key is cleared before any part starts', async () => {
     'agenticWorks.agents.failed': false,
     'agenticWorks.company': false,
     'agenticWorks.companyTools': false,
+    'agenticWorks.companySignIn': false,
   }, 'and none of those lands after its part was marked failed');
   await extension.deactivate();
 });
@@ -810,7 +815,7 @@ test('a later start with every step done or Not Now opens nothing', async () => 
   await activateFirst(env);
   await env.extension.deactivate();
   env.base.subscriptions.splice(0).forEach((d) => d.dispose());
-  const all = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
   env.store.set('agenticWorks.getStarted.done', Object.fromEntries(all.map((id) => [id, true])));
   env.order = [];
   env.ui.commands['workbench.view.extension.perch'] = () => { env.order.push('perch'); };
@@ -832,7 +837,7 @@ test('a request file opens Get started once, even with every step done', async (
     await activateFirst(env);
     await env.extension.deactivate();
     env.base.subscriptions.splice(0).forEach((d) => d.dispose());
-    const all = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+    const all = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
     env.store.set('agenticWorks.getStarted.done', Object.fromEntries(all.map((id) => [id, true])));
     fs.writeFileSync(file, '');
     env.order = [];
@@ -894,7 +899,7 @@ test('a later start with one step left opens Get started and the Perch view', as
   await activateFirst(env);
   await env.extension.deactivate();
   env.base.subscriptions.splice(0).forEach((d) => d.dispose());
-  const all = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'codebase'];
+  const all = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase'];
   env.store.set('agenticWorks.getStarted.done', Object.fromEntries(all.map((id) => [id, true])));   // parts left
   env.order = [];
   env.ui.commands['workbench.view.extension.perch'] = () => { env.order.push('perch'); };
@@ -908,7 +913,7 @@ test('a later start with one step left opens Get started and the Perch view', as
 // mark (a refused key erases Connect Claude's): a connection lost later is the Connections page's to show (Sean,
 // 2026-12-13: "after installation is done with first walk though, the walkthrough page should not show up ever,
 // right? if a connection is broken, it should be connections page")
-const STEPS = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+const STEPS = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
 const doneBut = (...left) => Object.fromEntries(STEPS.filter((id) => !left.includes(id)).map((id) => [id, true]));
 function finishedFileForTest() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
@@ -1452,6 +1457,19 @@ test('agenticWorks.company and agenticWorks.companyTools follow the company file
   await env.extension.deactivate();
 });
 
+// the walkthrough's sign-in step shows while the company file names a sign-in profile (note 133); set false otherwise,
+// as a key left from before an extension host restart would stay
+test('agenticWorks.companySignIn follows the company file\'s sign-in profile', async () => {
+  const named = { ...COMPANY, email: { domain: 'example.com' }, signIn: { name: 'Claude Enterprise' } };
+  for (const [company, want, why] of [[named, true, 'named'], [COMPANY, false, 'none'],
+    [{ ...COMPANY, signIn: { name: 'Claude Enterprise' } }, false, 'left out, with no email section'], [{ name: '' }, false, 'a file not valid']]) {
+    const env = withCompanyFile(company);
+    await activate(env.extension, env.base);
+    assert.strictEqual(env.ui.contexts['agenticWorks.companySignIn'], want, why);
+    await env.extension.deactivate();
+  }
+});
+
 test('an invalid company file is logged once and both keys are false', async () => {
   const env = withCompanyFile({ name: '' });
   await activate(env.extension, env.base);
@@ -1520,7 +1538,7 @@ async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = fakeS
   const env = company ? withCompanyFile(company) : setup();
   Object.assign(env.ui.config, config);
   // first start already recorded and every step done: the Get started page would open a panel of its own
-  const allDone = Object.fromEntries(['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
+  const allDone = Object.fromEntries(['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
   const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone, ...saved };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
   const fakes = fakeTools();
@@ -1814,7 +1832,7 @@ test("a shared Teams row's Copy code & open runs the company's code helper", asy
   const startCodeCommand = (argv, { env }) => { started.push({ argv, code: env.AGENTIC_WORKS_DEVICE_CODE }); return { done: new Promise(() => {}), stop: () => stops.push(argv) }; };
   const env = withCompanyFile(ACME);
   Object.assign(env.ui.config, ACME_CONFIG);
-  const allDone = Object.fromEntries(['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
+  const allDone = Object.fromEntries(['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
   const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
   const fakes = fakeTools();

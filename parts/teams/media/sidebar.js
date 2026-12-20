@@ -27,6 +27,11 @@
   const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line');
   needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine);
   const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
+  // Not for you (note 132): the rows a model is sure ask nothing of him, folded after the Needs you list
+  const foldHead = el('div', 'section fold-head'); foldHead.setAttribute('role', 'button'); foldHead.tabIndex = 0; foldHead.hidden = true;
+  const foldTwisty = el('span', 'twisty'), foldLine = el('span', 'needs-line'), foldClearAll = el('button', 'link clear-all', 'Clear all');
+  foldHead.append(foldTwisty, d.createTextNode('Not for you'), foldLine);
+  const foldList = el('div', 'list fold-list'); foldList.setAttribute('role', 'listbox'); foldList.hidden = true;
   const chatsHead = el('div', 'section', 'Chats');
   const chats = el('div', 'list chats'); chats.setAttribute('role', 'listbox');
   const teamsHead = el('div', 'section', 'Teams and Channels');
@@ -34,7 +39,7 @@
   const account = el('div', 'account'); account.hidden = true;
   const signin = el('div', 'signin'); signin.hidden = true;
   const channelsNote = el('div', 'channels-note'); channelsNote.hidden = true;
-  d.body.append(filter, account, status, signin, todayHead, todayList, needsHead, needsList, chatsHead, chats, teamsHead, channelsNote, teams);
+  d.body.append(filter, account, status, signin, todayHead, todayList, needsHead, needsList, foldHead, foldList, chatsHead, chats, teamsHead, channelsNote, teams);
   const button = (label, type, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', () => vscode.postMessage({ type })); return b; };
   const local = (label, fn, cls) => { const b = el('button', cls || '', label); b.addEventListener('click', fn); return b; };
   // the signed-out page: the sign-in (or its wait, or its code), then the company-app section, built once so what is
@@ -200,6 +205,11 @@
     const line = el('div', 'line');
     if (r.mention) line.append(el('span', 'at', '@'));
     line.append(el('span', 'name', r.name));
+    if (r.fold) {
+      row.dataset.at = r.at;
+      const me = el('button', 'needs-me', 'Needs me'); me.title = 'Needs me: back to Needs you';
+      line.append(me);
+    }
     const clear = el('button', 'clear', '✓'); clear.title = 'Clear: done, or not for me'; clear.setAttribute('aria-label', 'Clear');
     line.append(clear);
     const body = el('div', 'body');
@@ -219,14 +229,30 @@
     needsList.hidden = !show || closed;
     needsHead.setAttribute('aria-expanded', String(!closed));
     needsTwisty.textContent = closed ? '›' : '⌄';
-    if (!show) { needsList.replaceChildren(); return; }
+    if (!show) { needsList.replaceChildren(); renderFold(false); return; }
     const words = n.mentionsOnly ? 'mentions only' : 'every new message';
     needsLine.textContent = n.count > 0 ? `${n.count} · ${words}` : words;
-    if (closed) { needsList.replaceChildren(); return; }
+    if (closed) { needsList.replaceChildren(); renderFold(false); return; }
     const rows = (n.rows || []).filter((r) => matches(r.name)).map(needsRow);
     if (!rows.length) rows.push(el('div', 'empty', !n.checked ? 'Checking…' : filter.value.trim() ? 'No matches' : 'Nothing needs you.'));
     needsList.replaceChildren(...rows);
+    renderFold(true);
   }
+  /** Not for you: after the Needs you list, while it is open and has rows; closed at first, and kept across a reload. */
+  function renderFold(open) {
+    const all = (state.needs && state.needs.folded) || [];
+    const show = open && all.length > 0, foldOpen = !!saved.foldOpen;
+    foldHead.hidden = !show;
+    foldList.hidden = !show || !foldOpen;
+    foldHead.setAttribute('aria-expanded', String(foldOpen));
+    foldTwisty.textContent = foldOpen ? '⌄' : '›';
+    foldLine.textContent = String(all.length);
+    foldClearAll.remove();
+    if (!show || !foldOpen) { foldList.replaceChildren(); return; }
+    foldHead.append(foldClearAll);
+    foldList.replaceChildren(...all.filter((r) => matches(r.name)).map(needsRow));
+  }
+  function toggleFold() { saved.foldOpen = !saved.foldOpen; vscode.setState(saved); render(); }
   function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); render(); }
 
   // ---- Today: what's past, going on and next is worked out here from the clock, and again each minute
@@ -408,11 +434,18 @@
   d.addEventListener('click', (e) => {
     if (e.target.closest && e.target.closest('button.today-week')) { vscode.postMessage({ type: 'openCalendar' }); return; }
     if (e.target.closest && e.target.closest('.today-head')) { toggleToday(); return; }
+    if (e.target.closest && e.target.closest('button.clear-all')) {
+      const rows = [...foldList.querySelectorAll('.row')].map((r) => ({ key: r.dataset.needs, at: r.dataset.at }));
+      if (rows.length) vscode.postMessage({ type: 'clearAll', rows });
+      return;
+    }
+    if (e.target.closest && e.target.closest('.fold-head')) { toggleFold(); return; }
     if (e.target.closest && e.target.closest('.needs-head')) { toggleNeeds(); return; }
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
     if (e.target.closest('button.bell')) { vscode.postMessage({ type: 'bell', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
+    if (e.target.closest('button.needs-me')) { vscode.postMessage({ type: 'needsMe', key: row.dataset.needs, at: row.dataset.at }); return; }
     if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs }); return; }
     selectedKey = keyOf(row); mark(); activate(row);
   });
@@ -425,9 +458,10 @@
     }
     // the heading and the Clear button take Enter (and Space on the heading) themselves
     if (e.target === needsHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } return; }
+    if (e.target === foldHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } return; }
     if (e.target === todayHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleToday(); } return; }
     // Week ↗, Join, Allow calendar and Try again are buttons: Enter clicks them, and opens no selected row
-    if (e.key === 'Enter' && e.target.classList && (e.target.classList.contains('clear') || (e.target.tagName === 'BUTTON' && e.target.closest('.today-head, .list.today')))) return;
+    if (e.key === 'Enter' && e.target.classList && (e.target.classList.contains('clear') || e.target.classList.contains('needs-me') || e.target.classList.contains('clear-all') || (e.target.tagName === 'BUTTON' && e.target.closest('.today-head, .list.today')))) return;
     const rows = allRows();
     if (e.key === 'Escape' && e.target === filter) { filter.value = ''; render(); return; }
     if (e.key === '/' && e.target !== filter) { e.preventDefault(); filter.focus(); return; }

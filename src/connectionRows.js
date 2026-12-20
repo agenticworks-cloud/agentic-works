@@ -23,7 +23,8 @@ const AHEAD_MS = 60000;   // a time no later than a minute from now
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const NAMES = { github: 'Sign in to GitHub', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence', codex: 'Codex', claude: 'Connect Claude', tools: 'Connect your tools' };
 const PART_NAMES = { agents: 'Agents', jira: 'Jira', teams: 'Teams', pullRequests: 'Pull Requests', repos: 'Repos' };
-const ORDER_COMPANY = ['github', 'claude', 'tools', 'teams', 'jira', 'codex'];
+// Get started's order (note 110, call 25): with a company file GitHub comes after Claude (note 133)
+const ORDER_COMPANY = ['claude', 'github', 'tools', 'teams', 'jira', 'codex'];
 const ORDER_AGENTIC_WORKS = ['claude', 'teams', 'jira', 'github', 'codex'];
 const PART_OF = { claude: 'agents', codex: 'agents', teams: 'teams', jira: 'jira' };
 const STOPPED = {
@@ -264,12 +265,14 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
   };
 
   // a profile's row (note 205): its own name, its way's state as Agents says it, and what it stopped, else its vendor's
-  // tabs; and the profile's vendor and way, and whether it is the company's, the walkthrough's and removable
+  // tabs; and the profile's vendor and way, and whether it is the company's, the walkthrough's and removable. The
+  // company's sign-in profile is locked (note 133): its Sign In, and no Change…
   const profileRow = (r) => {
     const vendor = r.vendor === 'claude' || r.vendor === 'codex' ? r.vendor : '';
     const v = { ...r, stopped: r.stopped || (vendor && STOPPED[vendor]) || '' };
     const what = r.id === holder ? { does: DOES.claude, ...(r.company === true ? {} : { change: NAME_ICON_DOES }) }
-      : r.way === 'signIn' ? { does: SIGN_IN_DOES, change: NAME_ICON_DOES } : r.way === 'chatgpt' ? { does: DOES.codex, change: NAME_ICON_DOES } : { change: CHANGE_DOES };
+      : r.way === 'signIn' ? { does: SIGN_IN_DOES, ...(r.company === true ? {} : { change: NAME_ICON_DOES }) }
+        : r.way === 'chatgpt' ? { does: DOES.codex, change: NAME_ICON_DOES } : { change: CHANGE_DOES };
     return { ...pageRow(r.id, r.name || r.id, v, what), vendor: r.vendor || '', way: r.way || '', company: r.company === true, walkthrough: r.walkthrough === true, removable: r.removable === true };
   };
 

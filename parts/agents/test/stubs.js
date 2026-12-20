@@ -55,6 +55,8 @@ const realModels = origLoad.call(Module, require.resolve('../src/models.js'), mo
 const realStore = origLoad.call(Module, require.resolve('../src/sessionStore.js'), module, false);   // the records are faked; names and times are real
 const realCodeIndex = origLoad.call(Module, require.resolve('../src/codeIndex.js'), module, false);   // the search is faked; the version check is real
 const realSignInBrowser = origLoad.call(Module, require.resolve('../src/signInBrowser.js'), module, false);   // the machine's browser is faked; the script and its folder are real
+// the company's sign-in program and the callback's request are faked; the address helpers are real
+const realSignInProgram = origLoad.call(Module, require.resolve('../src/signInProgram.js'), module, false);
 const HOUR = 3600000;
 const LIMITS = () => [{ kind: 'session', percent: 9, resetsAt: new Date(Date.now() + HOUR + 60000).toISOString(), model: null }, { kind: 'weekly_all', percent: 5, resetsAt: new Date(Date.now() + 150 * HOUR).toISOString(), model: null }];
 
@@ -201,6 +203,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     mcpServer(here) { return { command: ibox.installed ? '/home/u/.local/share/agentic-works/codeindex/venv/bin/python' : this.python, args: ['/ext/fennets.perch/codeindex/server.py'], env: Object.assign({ CODEINDEX_MODELS: '/home/u/.local/share/agentic-works/codeindex/models' }, typeof here === 'string' ? { CODEINDEX_HERE: here } : {}) }; }
     async files(here, query) { const f = ibox.files; return typeof f === 'function' ? f(here, query) : f === undefined ? null : f; }
     async check(roots) { (ibox.checks = ibox.checks || []).push(roots); return ibox.checkAnswer === undefined ? null : ibox.checkAnswer; }
+    async totals() { ibox.totalsAsked = (ibox.totalsAsked || 0) + 1; return ibox.totals === undefined ? null : ibox.totals; }
     progress() { return ibox.progress || null; }
     paused() { return !!ibox.userPaused; }
     setPaused(on) { ibox.userPaused = !!on; }
@@ -246,7 +249,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // the machine the meter looks at: which backend is configured, what credentials exist, what the usage endpoint says
   const box = Object.assign({ bedrock: false, awsCreds: true, login: true, usage: { limits: LIMITS(), error: null }, cost: null, fetches: 0,
     codex: { limits: CODEX_LIMITS(4, 1), error: null, plan: 'plus', at: Date.now() - 60000 }, codexReads: 0, securityRuns: [], usageAsked: [],
-    browser: null, browserAsks: [], launches: [], launchFails: false }, meter);
+    browser: null, browserAsks: [], launches: [], launchFails: false,
+    programs: [], delivered: [], programStops: 0, program: null, deliverOk: true }, meter);
   // the meter of a folder of its own (a sign-in profile's, `claudeDir`), and with box.keychain every meter, ~/.claude's
   // too: the real one, on this machine's HOME and files, with its usage endpoint and `security` faked, so neither the
   // network nor the Keychain is reached. box.keychain ((item, options) => a login's token, or none) makes it macOS: a
@@ -390,6 +394,22 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     if (req === './signInBrowser') return Object.assign({}, realSignInBrowser, {
       planOpening: async (o) => { box.browserAsks.push({ email: o.email, privateWindow: !!o.privateWindow }); return (typeof box.browser === 'function' ? box.browser(o) : box.browser) || null; },
       launch: async (argv) => { box.launches.push(argv); return !box.launchFails; },
+    });
+    // the company's sign-in program (note 133), never run: each start kept in box.programs ({ argv, env, timeoutMs }),
+    // its end box.program's (a value, a function of its argv, or a promise; null, as by default: one that runs until
+    // the sign-in is over), each stop counted in box.programStops. It has started unless its end is a value with an
+    // error (one that isn't there, say); one that ends later, by a promise, has; box.programStarted, when set, is its
+    // start's answer instead (a promise, for one told later). A callback requested is kept in box.delivered, and
+    // answered unless box.deliverOk is false. The address helpers are real
+    if (req === './signInProgram') return Object.assign({}, realSignInProgram, {
+      startSignInProgram: (argv, o = {}) => {
+        box.programs.push({ argv, env: o.env, timeoutMs: o.timeoutMs });
+        const end = typeof box.program === 'function' ? box.program(argv) : box.program;
+        const done = end == null ? new Promise(() => {}) : Promise.resolve(end).then((r) => Object.assign({ code: null, signal: null, error: '', stopped: false, out: '' }, r));
+        const started = Promise.resolve(box.programStarted !== undefined ? box.programStarted : !(end && typeof end.then !== 'function' && end.error));
+        return { started, done, stop: () => { box.programStops++; } };
+      },
+      deliverCallback: async (url) => { box.delivered.push(url); return box.deliverOk !== false; },
     });
     if (req === './sessionStore') return fakeStore;
     if (req === './codexMeter') return { readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };

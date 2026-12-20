@@ -16,9 +16,11 @@ const { createChecker } = require('./checker');
 const { createPoller } = require('./poller');
 const { createSerial } = require('./serial');
 const { createFolders, endsRound } = require('./folders');
-const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow } = require('./list');
+const { rowsOf, badgeOf, needsYouLine, recordRow, messageRow, foldOf, countsOf } = require('./list');
 const { tldrMessages } = require('./ask');
-const { createClaims, createAheadPass, listText, stampOf, tldrShape } = require('./ahead');
+const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
+const { createCounts, dayOf } = require('./counts');
+const { ccOnly } = require('./rules');
 const { EmailSidebar } = require('./sidebar');
 const { Threads, VIEW_TYPE, isHttps } = require('./thread');
 const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
@@ -29,6 +31,7 @@ const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { createFrontSignal } = require('./front');
 
 const CHECK_EVERY_MS = 120000;
+const DAY_MS = 86400000;
 
 const OPEN_TABS_KEY = 'pigeon.openTabs.v1';   // workspaceState: the thread tabs open in this workspace (savedTabs.js)
 const AGENT_FILES = 'agentFiles';   // email.agentFiles: whether the copies are written
@@ -52,6 +55,16 @@ function activate(context, deps = {}) {
   // Needs you's TL;DRs (note 129) are made and shown only while the Agents part is on, and its switch is too
   const tldrOn = () => vscode.workspace.getConfiguration('agenticWorks').get('agents.enabled', true) !== false
     && vscode.workspace.getConfiguration('agents').get('needsYouTldr.enabled', true) !== false;
+  // Not for you (note 132): a thread the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is
+  // on and the filter's own switch is too. Off, no verdict is asked, and every thread is in Needs you, as before
+  const foldOn = () => tldrOn()
+    && vscode.workspace.getConfiguration('agents').get('needsYouFilter.enabled', true) !== false;
+  // Needs you's counts (note 132), by day, keyed by the email's id: the threads its rule let in, what the model moved,
+  // and what it left unjudged. Beside the records, not among them: a Sign Out empties those and leaves these, which
+  // hold no text. A count with no id would count again each time: none is made
+  const counts = createCounts({ dir: path.join(configDir, 'email', 'counts'), now });
+  const addCount = (name, id) => { if (typeof id === 'string' && id) counts.add(name, id); };
+  let lastDrawn = null;   // the records the last refresh drew, each with its `fold` (null: none drawn), for the counts
 
   let service;            // Teams' sign-in while it is offered
   let serviceListener = null;
@@ -69,7 +82,7 @@ function activate(context, deps = {}) {
   let forceNext = false;   // the next run is Check Now's: the 60-second skip doesn't apply
 
   // Thread tabs: the sign-in's mail, whose `me` answers from one ask of Graph for each sign-in.
-  let signIn = null;      // { mail, addresses() } of the current sign-in
+  let signIn = null;      // { mail, addresses(), name() } of the current sign-in
   let switchingOff = false;
   let disposed = false;   // Email stopped: an answer that comes later starts nothing again
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
@@ -170,6 +183,10 @@ function activate(context, deps = {}) {
     closeSearch: () => { box.open = false; if (sel.key === 'search') select(beforeSearch); else refresh(); },
     cmd: (id) => runCommand(id),
     shown: () => { if (shown === 'ready') folders.round().catch(log); },
+    // Not for you (note 132): Needs me brings a thread of the fold back up, and Clear all clears the fold's threads,
+    // each only while its row is still the email the page showed it for
+    needsMe: ({ id, emailId }) => needsMe(id, emailId),
+    clearAll: (rows) => clearAll(rows),
   };
   // hidden and always empty: its badge is the activity-bar badge, set on each check so it shows before the webview is ever opened
   const badgeView = vscode.window.createTreeView('pigeon.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
@@ -246,6 +263,34 @@ function activate(context, deps = {}) {
     threads.recount();   // its tab, if open, at once: the folder's watch may come later, or not at all
   }
 
+  /**
+   * Needs me (note 132): a thread of the fold, while its row is still the email `emailId` the page showed it for, is
+   * held for that email, so the fold gives it back up in every window, until a newer email of it counts; `back` is
+   * counted. Only while the folder is this window's account's.
+   */
+  function needsMe(conversationId, emailId) {
+    if (!store || !ownFolder()) return;
+    const r = rowsOf(store.emails()).find((x) => x.conversationId === conversationId);
+    if (r && r.id === emailId && store.hold(emailId)) addCount(`email.toYou${r.verdict && r.verdict.by === 'codex' ? '.codex' : ''}.back`, emailId);
+    refresh();
+  }
+
+  /**
+   * Clear all (note 132): each of `rows` ({ id, emailId }, as the page showed the fold) whose row is still that email,
+   * and in the fold now, is cleared through that email's time, so an email that came since stays; then one refresh.
+   */
+  function clearAll(rows) {
+    if (!store || !ownFolder()) return;
+    const on = foldOn();
+    const byId = new Map(rowsOf(store.emails()).map((r) => [r.conversationId, r]));
+    for (const { id, emailId } of rows) {
+      const r = byId.get(id);
+      if (r && r.id === emailId && foldOf(r, on)) store.clear(id, { through: r.receivedDateTime });
+    }
+    refresh();
+    threads.recount();   // their tabs, if open, at once, as Clear's
+  }
+
   // the page's state-screen buttons: Email's own commands, and no other
   const PAGE_COMMANDS = ['pigeon.signIn', 'pigeon.allowMail', 'pigeon.switchTeamsOn', 'pigeon.refresh'];
   function runCommand(id) {
@@ -288,7 +333,12 @@ function activate(context, deps = {}) {
     const checked = store && store.check();
     const lastChecked = checked ? checked.lastChecked : null;
     const ready = shown === 'ready';
-    const records = ready && store ? rowsOf(store.emails()) : [];
+    const all = ready && store ? store.emails() : [];
+    // Not for you (note 132): a thread whose newest email that counts the run judged to ask nothing of him is in the
+    // fold, out of Needs you's count and the badge
+    const on = foldOn();
+    const records = rowsOf(all).map((r) => Object.assign({}, r, { fold: foldOf(r, on) }));
+    const up = records.filter((r) => !r.fold);
     const node = ready ? nodeFor(sel) : null;
     if (ready && sel.key === 'sent' && !sentId) ensureSent();   // a pick that waited for the list
     // the place he picked opens, and is read, now: a folder not found yet opens when the list is read
@@ -299,14 +349,15 @@ function activate(context, deps = {}) {
     const pickInfo = sel.key === 'search' ? { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords }
       : { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
     // note 117's badge paragraph: if a live check shows VS Code does not surface a hidden view's badge, set it in EmailSidebar.post() instead (shows on first open)
-    badgeView.badge = badgeOf(records);
+    badgeView.badge = badgeOf(up);
     // Needs you's section: its emails, or one line, "Checking…" (pulsing) until a check has worked, then "Nothing needs you."
-    const needsNote = !ready || records.length ? null
+    const needsNote = !ready || up.length ? null
       : lastChecked != null ? { text: 'Nothing needs you.', retry: false } : { text: 'Checking…', retry: false, loading: true };
+    const rowOf = (r) => recordRow(r, now(), { tldr: tldrOn(), fold: r.fold });
     sidebar.update({
       view: shown,
-      needs: { count: records.length, line: needsYouLine({ lastChecked, retrying, count: records.length }),
-        rows: records.map((r) => recordRow(r, now(), { tldr: tldrOn() })), note: needsNote },
+      needs: { count: up.length, line: needsYouLine({ lastChecked, retrying, count: up.length }),
+        rows: up.map(rowOf), folded: records.filter((r) => r.fold).map(rowOf), note: needsNote },
       quickLinks: QUICK_LINKS,
       folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
       pick: pickInfo,
@@ -314,6 +365,12 @@ function activate(context, deps = {}) {
       searchBox: { open: box.open, words: folders.lastWords, focus: box.focus },
       ...place,
     });
+    // Needs you's counts (note 132), while the folder is this window's account's: each thread drawn, judged up or moved
+    // down (on the day the verdict was made, on the counts' clock: Ruling 14), and each that left, cleared or answered,
+    // from Needs you or the fold; else what was drawn is forgotten
+    const drawing = ready && ownFolder(), today = dayOf(now());
+    if (drawing) for (const [name, id] of countsOf(lastDrawn, records, new Map(all.map((r) => [r.id, r])), { on, today })) addCount(name, id);
+    lastDrawn = drawing ? records : null;
     tldrFiles({ ready, records, lastChecked });
   }
 
@@ -401,10 +458,45 @@ function activate(context, deps = {}) {
       refresh();
       tldrAfterCheck();   // the rows' TL;DRs (note 129), after every check that ends, checked or skipped
       threads.refresh().catch(log);
+      ccRead(mine, signIn).catch(tldrLog);   // the day's CC count (note 132): never holds up a check
       // then his folders, while the view is on screen: queued after the tabs' reads, and never holding up a check
       if (sidebar.visible) folders.round().catch(log);
       return;
     }
+  }
+
+  /**
+   * The daily CC count (note 132): once a day, across windows, after a check that worked, with no model run: the
+   * Inbox's mail since the last read (the start of that read, kept in email/counts/cc-read.json as `{ until }`; 24
+   * hours back when it is older, unreadable, not a time or later than now, or missing) that is from people and has him
+   * on CC and not in To is counted, by email and by thread. It reads and writes only while `mine`, the check's
+   * checker, is still the current one and the folder is this window's account's; the day's turn is then spent, and
+   * the next day reads from the same mark. A failure is the caller's to log.
+   */
+  async function ccRead(mine, sign) {
+    const live = () => !disposed && mine === checker && sign === signIn && ownFolder();
+    if (!sign || !live() || !counts.once('email.ccRead')) return;
+    const file = path.join(configDir, 'email', 'counts', 'cc-read.json');
+    const mark = (() => {
+      try {
+        const until = JSON.parse(fs.readFileSync(file, 'utf8')).until;
+        return typeof until === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(until) ? Date.parse(until) : NaN;
+      } catch (e) { return NaN; }
+    })();
+    const his = new Set((await sign.addresses()).map((a) => String(a).toLowerCase()));
+    if (!live()) return;
+    const asked = now();
+    const since = mark <= asked && mark > asked - DAY_MS ? mark : asked - DAY_MS;
+    const read = await sign.mail.inboxSince(new Date(since).toISOString());
+    if (!live()) return;
+    for (const m of ccOnly(read, his)) {
+      addCount('email.cc.email', m.id);
+      addCount('email.cc.thread', m.conversationId);
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ until: new Date(asked).toISOString() }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
   }
 
   const poller = createPoller({
@@ -440,13 +532,18 @@ function activate(context, deps = {}) {
 
   /** The threads a TL;DR is wanted for: Needs you's rows while they show and are this sign-in's account's, newest
    *  first, whose newest email has none, or one of another shape (a window of another build may have written it). Each
-   *  has that email's id (`through`) and, as its name, the subject as its record keeps it, hidden. */
+   *  has that email's id (`through`) and time (`at`: the email that put the thread there, which a verdict judges, note
+   *  132) and, as its name, the subject as its record keeps it, hidden. */
   function tldrWanted() {
     if (shown !== 'ready' || !store || store.accountId() !== knownAccount) return [];
     return rowsOf(store.emails()).filter((r) => !tldrShape(r.tldr)).map((r) => ({
       key: 'email:' + r.conversationId, through: r.id, name: r.subject || '(no subject)', conversationId: r.conversationId,
+      at: r.receivedDateTime,
     }));
   }
+
+  /** A thread left unjudged (note 132), counted by why: `email.toYou.unjudged.<why>`, keyed by its email's id. */
+  const countUnjudged = (item, why) => addCount(`email.toYou.unjudged.${why}`, item.through);
 
   // A TL;DR run could go now: the switch on, the view ready and signed in, Teams still signed in as this sign-in's
   // account, nothing held, and the Agents part able to run one. Its command missing (the part off, or not installed)
@@ -456,6 +553,9 @@ function activate(context, deps = {}) {
     if (!can()) return false;
     try {
       const r = await vscode.commands.executeCommand('perch.itemLinesReady');
+      // the day's runs used (note 132): with the filter on, each thread waiting on a run stays in Needs you unjudged,
+      // and is counted so (once a day, as every count)
+      if (r && r.ok !== true && r.cap === true && foldOn()) for (const item of tldrWanted()) countUnjudged(item, 'cap');
       // looked at again: a claim makes the claims folder, which a Sign Out while the answer came has just removed
       return !!(r && r.ok === true) && can();
     } catch (e) { return false; }
@@ -463,43 +563,83 @@ function activate(context, deps = {}) {
 
   /**
    * One thread's TL;DR: his addresses, then the thread read as its tab reads it, and the emails after his last reply,
-   * less junk and deleted ones, hidden, handed to the Agents part with his first address. Its lines, hidden, are kept
-   * on the thread's newest email in Needs you, unless the account signed out or changed, the switch went off, or Email
-   * stopped, meanwhile, and only if the answer is of the shape this build keeps.
+   * less junk and deleted ones, hidden, each with its audience, handed to the Agents part with his first address. Its
+   * lines, hidden, are kept on the thread's newest email in Needs you, unless the account signed out or changed, the
+   * switch went off, or Email stopped, meanwhile, and only if the answer is of the shape this build keeps.
+   *
+   * Not for you (note 132): with the filter on (foldOn) the run is asked to judge the thread's newest email that counts
+   * (`through`, marked), with his name beside his address when Microsoft gives one, and its verdict on that email is
+   * kept with the lines (verdictOf). A run left unjudged is then counted by why: that email not read whole, no verdict
+   * this build keeps, or no run made (no address of his, no lines, not kept, or thrown). One stopped by a Sign Out or a
+   * switch meanwhile is his doing, not a failure, and isn't, however it ends (Ruling 9).
    */
   async function runTldr(item) {
     const mine = epoch, account = knownAccount, sign = signIn;
     if (!sign) return { none: 'signed out meanwhile' };   // a Sign Out between the ready check and the claim
+    const judge = foldOn();
     // the switch off, a Sign Out (here, in another window, or begun in Teams), another account, or Email stopped:
     // nothing more of it
     const alive = () => tldrOn() && !disposed && mine === epoch && store.accountId() === account && signedInAs(account);
+    // counted only while the run is alive and the filter still on, looked at when it is counted
+    const unjudged = (why) => { if (judge && foldOn() && alive()) countUnjudged(item, why); };
     const gone = () => ({ none: tldrOn() ? 'signed out meanwhile' : 'switched off' });
-    let addresses, read;
+    let addresses, name = '', read;
     try {
       // his addresses first, as Teams asks who he is before it reads: a /me that fails, or names none (his replies
-      // couldn't be told from the others' emails), costs no read of the thread
+      // couldn't be told from the others' emails), costs no read of the thread. His name comes with them, from that /me
       addresses = await sign.addresses();
-      if (!addresses.length) return { none: 'no address of his' };
+      if (!addresses.length) { unjudged('failed'); return { none: 'no address of his' }; }
+      if (judge) name = await sign.name();
       read = await sign.mail.threadOf(item.conversationId);
     } catch (e) {
       if (endsRound(e)) tldrHeld = true;   // the round's other runs would each read into it: held, as above
+      unjudged('failed');
       throw e;
     }
-    const messages = tldrMessages(read.messages, new Set(addresses.map((a) => String(a).toLowerCase())), hideShort);
+    const messages = tldrMessages(read.messages, new Set(addresses.map((a) => String(a).toLowerCase())), hideShort, item.through);
     if (!messages.length) return { none: 'nothing from others after his last reply' };
     if (!alive()) return gone();   // an account gone while it read: nothing of it is run
-    const answer = await vscode.commands.executeCommand('perch.makeItemLines',
-      { key: item.key, name: item.name, unit: 'email', kind: 'email', me: addresses[0], messages });
-    if (!answer || !Array.isArray(answer.lines)) return { none: (answer && answer.none) || 'no answer' };
+    // his name only when judging: without a verdict asked, the run is asked as before
+    const me = judge && name ? `${name} (${addresses[0]})` : addresses[0];
+    let answer;
+    try {
+      answer = await vscode.commands.executeCommand('perch.makeItemLines',
+        { key: item.key, name: item.name, unit: 'email', kind: 'email', me, messages, judge, part: 'email', trigger: 'reason' });
+    } catch (e) { unjudged('failed'); throw e; }
+    if (!answer || !Array.isArray(answer.lines)) {
+      if (alive()) unjudged('failed');   // refused as he signed out, or switched it off: his doing
+      return { none: (answer && answer.none) || 'no answer' };
+    }
     if (!alive()) return gone();
     // the Agents part ships apart from Email: an answer is kept only in the shape the folder's TL;DRs are drawn in
-    if (!tldrShape(answer)) return { none: 'an answer of another shape' };
+    if (!tldrShape(answer)) { unjudged('failed'); return { none: 'an answer of another shape' }; }
+    const verdict = judge ? verdictOf(item, answer) : null;
     // not kept (the email counts no more, or a write the folder refuses): the run failed, and the same email is tried
     // again after ten minutes
     const { lines, count, unit, to, at } = answer;
-    if (!store.putTldr(item.through, { lines: lines.map((l) => hideShort(l)), count, unit, to, at })) return { none: 'not kept' };
-    refresh();   // the row shows it at once: the folder's watch may come later, or not at all
+    if (!store.putTldr(item.through, { lines: lines.map((l) => hideShort(l)), count, unit, to, at }, verdict)) {
+      unjudged('failed');
+      return { none: 'not kept' };
+    }
+    // asked to judge, and no verdict kept: the email not read whole, or none this build keeps
+    if (judge && !verdict) {
+      if (answer.unjudged === 'not read') unjudged('notRead');
+      else if (answer.unjudged === 'no verdict' || answer.verdict !== undefined) unjudged('noVerdict');
+    }
+    refresh();   // the row shows it at once, folded if it must be: the folder's watch may come later, or not at all
     return { made: true };
+  }
+
+  /**
+   * A run's verdict as the record keeps it (note 132): `asks` and `kind` as the Agents part answered them, `for` the
+   * time of the email it judged (the item's `at`), and `at` when the answer was made. Null for an answer with no
+   * verdict, or one not of the shape this build keeps.
+   */
+  function verdictOf(item, answer) {
+    const v = answer.verdict;
+    if (!v || typeof v !== 'object') return null;
+    const kept = Object.assign({ asks: v.asks, kind: v.kind, for: item.at, at: answer.at }, answer.by === undefined ? null : { by: answer.by });
+    return verdictShape(kept) ? kept : null;
   }
 
   /**
@@ -534,27 +674,36 @@ function activate(context, deps = {}) {
    * as the rows the refresh read have it (while the view isn't ready, as one read of the folder has it, made only for
    * an open copy); and the list of what needs him, once a check has worked, while the view is ready, the copies and
    * the switch are on and the folder is this window's account's, is made, and written when its text changed or its
-   * file is gone. Neither stops the refresh: a write that fails is logged. Once Email has stopped, neither.
+   * file is gone: Needs you's threads, then the fold's (note 132), each with its kind's words. Neither stops the
+   * refresh: a write that fails is logged. Once Email has stopped, neither. `records`: the rows the refresh drew, each
+   * with its `fold`.
    */
   function tldrFiles({ ready, records, lastChecked }) {
     if (disposed) return;
     try { if (copies.tldrChanged(tldrLookup(ready ? records : null))) threads.recopy({ front: false }); } catch (e) { log(e); }
     if (!ready || lastChecked == null || !agentFiles() || !tldrOn() || !ownFolder()) return;
+    const up = records.filter((r) => !r.fold), fold = records.filter((r) => r.fold);
     // a write that fails is logged by writeList, once till one works
-    try { copies.writeList(listText(LIST_TITLE, records.map(listEntry))); } catch (e) { log(e); }
+    try {
+      copies.writeList(listText(LIST_TITLE, up.map(listEntry), fold.map((r) => Object.assign(listHead(r), { kind: VERDICT_KINDS[r.verdict.kind] }))));
+    } catch (e) { log(e); }
   }
 
-  /** A row as the list names it: its subject, hidden as the copies' is; its conversation id on a line of its own,
-   *  outside the hiding (beside a subject that holds a secret, a long id is taken for one too); its newest email's
-   *  sender, time and preview, hidden; each on one line. Its TL;DR's lines are hidden already. */
+  /** A row's name and ids as the list names them: its subject, hidden as the copies' is, on one line; and its
+   *  conversation id on a line of its own, outside the hiding (beside a subject that holds a secret, a long id is
+   *  taken for one too). */
+  function listHead(r) {
+    return { name: oneLine(hideShort(String(r.subject || '(no subject)'))), ids: `conversation id ${oneLine(r.conversationId)}` };
+  }
+
+  /** A row in Needs you as the list names it: its name and ids (listHead), and its newest email's sender, time and
+   *  preview, hidden, on one line. Its TL;DR's lines are hidden already. */
   function listEntry(r) {
     const from = r.from || {};
-    return {
-      name: oneLine(hideShort(String(r.subject || '(no subject)'))),
-      ids: `conversation id ${oneLine(r.conversationId)}`,
+    return Object.assign(listHead(r), {
       line: oneLine(hideShort(`${from.name || from.address || ''}, ${stampOf(r.receivedDateTime)}: ${r.preview || ''}`)),
       tldr: tldrShape(r.tldr) ? Object.assign({}, r.tldr, { lines: r.tldr.lines.map(oneLine) }) : null,
-    };
+    });
   }
 
   /** A sign-in: the records are of this account or are wiped, and checks are made on this sign-in's token. `named`: it
@@ -582,12 +731,14 @@ function activate(context, deps = {}) {
       const graph = createGraph({ tokens: service, fetch: deps.fetch || ((...a) => fetch(...a)) });
       photoGraph = graph;
       const graphMail = createMail({ graph, now });
-      // his addresses are asked of Graph once for this sign-in, whether a check or a thread tab asks first
+      // who he is is asked of Graph once for this sign-in, whether a check, a thread tab or a TL;DR's run asks first:
+      // his addresses (me), and his name (note 132), from one /me
       let asked = null;
-      const mail = Object.assign({}, graphMail, { me: () => asked || (asked = graphMail.me().catch((e) => { asked = null; throw e; })) });
+      const whoAmI = () => asked || (asked = graphMail.whoAmI().catch((e) => { asked = null; throw e; }));
+      const mail = Object.assign({}, graphMail, { whoAmI, me: () => whoAmI().then((who) => who.addresses) });
       // the check writes only while this sign-in is the current one and the folder's records are still its account's
       checker = createChecker({ mail, store: s, now, log, hide: hideShort, alive: () => mine === epoch && s.accountId() === id });
-      signIn = { mail, addresses: mail.me };
+      signIn = { mail, addresses: mail.me, name: () => whoAmI().then((who) => who.name) };
       // his own photo is /me's: the first of his addresses is his mail address
       mail.me().then((own) => { if (mine === epoch && own[0]) faces.setMe(own[0]); }).catch(() => { /* asked again with the next ask */ });
       retrying = false;
@@ -686,8 +837,9 @@ function activate(context, deps = {}) {
     // off means the copies go, and the list of what needs him; on again, the open tabs write theirs, and the list too
     if (e.affectsConfiguration(`email.${AGENT_FILES}`)) { if (agentFiles()) { threads.recopy(); refresh(); } else copies.clearAll(); }
     // the TL;DR switch (note 129), at once: on, the rows, the copies and the list show the TL;DRs kept, and the missing
-    // ones are made; off, none, and the list goes
-    if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agenticWorks.agents')) {
+    // ones are made; off, none, and the list goes. Not for you's filter (note 132) likewise: the threads fold, or come
+    // back up, by the verdicts kept, with no run for a verdict alone
+    if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter') || e.affectsConfiguration('agenticWorks.agents')) {
       if (!tldrOn()) copies.dropList();
       refresh(); tldrPass.kick().catch(tldrLog);
     }

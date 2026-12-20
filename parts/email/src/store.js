@@ -61,29 +61,45 @@ function createStore({ dir, now, watch = fs.watch }) {
     const stored = readJson(file);
     if (stored && (stored.state === 'cleared' || stored.state === 'answered')) return;
     const changedAt = stored && stored.state === record.state ? stored.changedAt : now();
-    // a check's record has no TL;DR of its own: the one stored stays, so the next check doesn't drop it
-    const tldr = record.tldr === undefined && stored && stored.tldr !== undefined ? { tldr: stored.tldr } : {};
-    writeJson(file, Object.assign({}, record, tldr, { changedAt }));
+    // a check's record has no TL;DR, verdict or held of its own: the ones stored stay, so the next check doesn't drop them
+    const kept = {};
+    for (const k of ['tldr', 'verdict', 'held']) if (record[k] === undefined && stored && stored[k] !== undefined) kept[k] = stored[k];
+    writeJson(file, Object.assign({}, record, kept, { changedAt }));
   }
 
-  /** A TL;DR into a counting record, as it is now and its changedAt as it was. True when written, false when not. */
-  function putTldr(id, tldr) {
+  /** A TL;DR (and the verdict made with it, if any) into a counting record, as it is now and its changedAt as it was.
+   *  True when written, false when not. */
+  function putTldr(id, tldr, verdict = null) {
     try {
       const file = emailFile(id);
       const fresh = readJson(file);
       if (!fresh || fresh.state !== 'counting') return false;
       const { lines, count, unit, to, at } = tldr;
-      writeJson(file, Object.assign({}, fresh, { tldr: { lines, count, unit, to, at } }));
+      writeJson(file, Object.assign({}, fresh, { tldr: { lines, count, unit, to, at } }, verdict ? { verdict } : {}));
       return true;
     } catch (e) { return false; }
   }
 
-  /** `before` (an ISO time): only the emails received before it, so a reply doesn't clear what came after it. */
-  function clear(conversationId, { before } = {}) {
+  /** Needs me: a counting record is held for the email it is, so the fold gives it back up. True when written. */
+  function hold(id) {
+    try {
+      const file = emailFile(id);
+      const fresh = readJson(file);
+      if (!fresh || fresh.state !== 'counting') return false;
+      writeJson(file, Object.assign({}, fresh, { held: fresh.receivedDateTime }));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /** `before` (an ISO time): only the emails received before it, so a reply doesn't clear what came after it. `through`:
+   *  only those received at or before it. Given both, both apply. */
+  function clear(conversationId, { before, through } = {}) {
     const limit = before ? Date.parse(before) : NaN;
+    const upTo = through ? Date.parse(through) : NaN;
     for (const r of emails()) {
       if (r.conversationId !== conversationId) continue;
       if (!isNaN(limit) && Date.parse(r.receivedDateTime) >= limit) continue;
+      if (!isNaN(upTo) && Date.parse(r.receivedDateTime) > upTo) continue;
       const file = emailFile(r.id);
       const fresh = readJson(file);   // read again: another window may have answered it meanwhile
       if (fresh && fresh.state === 'counting') writeJson(file, Object.assign({}, fresh, { state: 'cleared', changedAt: now() }));
@@ -256,7 +272,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   }
   function dispose() { listeners.clear(); stopWatching(); }
 
-  return { account, accountId, emails, put, putTldr, rewriteAll, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
+  return { account, accountId, emails, put, putTldr, hold, rewriteAll, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
 }
 
 /** The account a store folder's records are of, read without making anything: null when account.json names none. */

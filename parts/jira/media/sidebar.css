@@ -52,16 +52,18 @@ button.signin { margin: 8px; }
 .row .drill { flex: none; box-sizing: border-box; width: 18px; margin-right: -4px; text-align: center; border-radius: 3px; color: var(--vscode-foreground); }
 .row .drill:not(:empty):hover { background: var(--vscode-toolbar-hoverBackground); }
 /* the Jira tree's path row, "All › 12 › 14 title", over the children it shows; it stays in view as they scroll */
-/* it is blue, VS Code's buttons' blue over the sidebar's colour: a see-through blue stays opaque, and a theme with no
-   button colour (High Contrast) keeps the sidebar's. Its words, its links too, are in the buttons' own colour, which
-   reads on that blue: a link's blue, a quiet grey or the focus blue would not */
-.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px; font-size: 11px; color: var(--vscode-button-foreground); background: linear-gradient(var(--vscode-button-background, transparent), var(--vscode-button-background, transparent)), var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
+/* the row is the sidebar's colour, opaque, so the rows scrolling under it stay hidden. Only "Mine › 12 › 14", the
+   trail, is blue: one element, painted once, VS Code's buttons' blue (a theme with none, High Contrast, keeps the
+   sidebar's), its words, its links too, in the buttons' own colour, which reads on that blue. The open ticket's title
+   after it is in the theme's text colour (Sean, 2026-12-19). The trail's words start at 8 px, where the keys below
+   start; its blue reaches 4 px past them. */
+.crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px; font-size: 11px; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
 .crumbs button { flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .crumbs button:hover { text-decoration: underline; }
 .crumbs button:focus-visible { outline: 1px solid currentColor; }
-.crumbs .sep { flex: none; opacity: .7; white-space: pre; }
-.crumbs .here { flex: 1 1 0; min-width: 0; display: flex; gap: 6px; color: inherit; text-align: left; }
-.crumbs .here .key { flex: none; }
+.crumbs .trail { flex: none; display: flex; align-items: baseline; margin-left: -4px; padding: 1px 4px; border-radius: 3px; background: var(--vscode-button-background, transparent); color: var(--vscode-button-foreground, inherit); }
+.crumbs .sep { flex: none; white-space: pre; color: color-mix(in srgb, currentColor 70%, transparent); }
+.crumbs .here.name { flex: 1 1 0; min-width: 0; display: flex; margin-left: 6px; text-align: left; }
 .crumbs .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
 .row .path { flex: none; font-size: 11px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
 .row .path:hover { text-decoration: underline; }

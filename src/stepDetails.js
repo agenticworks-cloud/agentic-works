@@ -10,10 +10,10 @@
 // inline code and links. Every character of the text is HTML-escaped, and a link is kept only when it is https (any
 // other is left as its text); VS Code opens a click on one itself (2026-12-05: the host opened it too, so twice).
 //
-// The company file's words go in through {{gateway}} (the gateway's name), {{title}} (its title) and {{skillPack}}
-// (the pack new chats get). They come from a user-owned file, so each is held out of the markdown as a marker while the
-// markup is made, then put back HTML-escaped: it is never read as markdown or as HTML, and a link whose address holds
-// one is left as its text.
+// The company file's words go in through {{gateway}} (the gateway's name), {{title}} (its title), {{skillPack}} (the
+// pack new chats get) and {{signIn}} (its sign-in profile's name, note 133). They come from a user-owned file, so each
+// is held out of the markdown as a marker while the markup is made, then put back HTML-escaped: it is never read as
+// markdown or as HTML, and a link whose address holds one is left as its text.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -21,7 +21,8 @@ const DIR = path.join(__dirname, '..', 'media', 'getstarted');
 const COMPANY_GATEWAY = 'claude-company-gateway';
 const EVERY_WAY = 'claude-every-way';
 // a word the company file doesn't give: what the sentence then says instead
-const DEFAULT_WORDS = { gateway: 'the gateway', title: 'your company', skillPack: 'Trivialpowers' };
+const DEFAULT_WORDS = { gateway: 'the gateway', title: 'your company', skillPack: 'Trivialpowers',
+  signIn: "your company's Claude profile" };
 // a marker for a placeholder: private-use characters, taken out of the texts and the values first
 const OPEN = '', CLOSE = '';
 const MARKERS = /[]/g;
@@ -95,10 +96,13 @@ function render(markdown) {
   return html.join('\n');
 }
 
-/** The markdown rendered, with {{gateway}}, {{title}} and {{skillPack}} put in from `words`, escaped. Other {{…}} stay as text. */
+/**
+ * The markdown rendered, with {{gateway}}, {{title}}, {{skillPack}} and {{signIn}} put in from `words`, escaped. Other
+ * {{…}} stay as text.
+ */
 function renderDetails(markdown, words = {}) {
   const values = [];
-  const held = String(markdown).replace(MARKERS, '').replace(/\{\{(gateway|title|skillPack)\}\}/g, (_, k) => {
+  const held = String(markdown).replace(MARKERS, '').replace(/\{\{(gateway|title|skillPack|signIn)\}\}/g, (_, k) => {
     const given = typeof words[k] === 'string' ? words[k].replace(MARKERS, '').replace(/\s+/g, ' ').trim() : '';
     values.push(given || DEFAULT_WORDS[k]);
     return `${OPEN}${values.length - 1}${CLOSE}`;
@@ -123,8 +127,9 @@ function readText(file) {
 }
 
 /**
- * A step's details as HTML ('' when it has no file). `words`: { gateway, title, skillPack } from the company file; `note`: the
- * company file's own text for this step, put first and rendered by the same rules (escaped, https links only).
+ * A step's details as HTML ('' when it has no file). `words`: { gateway, title, skillPack, signIn } from the company
+ * file; `note`: the company file's own text for this step, put first and rendered by the same rules (escaped, https
+ * links only).
  */
 function stepDetails(id, { companyGateway = false, words = {}, note = '' } = {}) {
   const text = /^[a-zA-Z-]+$/.test(id) ? readText(detailsFile(id, { companyGateway })) : '';

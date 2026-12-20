@@ -326,6 +326,84 @@ test("tldrShape: lines of text, a count above 0, a unit, and `to` and `at` ISO t
   for (const x of [null, undefined, 'text', 5, [], [TL()], {}, () => 1]) assert.strictEqual(tldrShape(x), false, String(x));
 });
 
+test("decide: talk's pace is 15 minutes, a message that puts the row there 2", () => {
+  const o = { through: 'm2', now: T, alive: no };
+  assert.strictEqual(A.TALK_GAP_MS, 900_000);
+  assert.strictEqual(decide(st('made', 600_000), { ...o, talk: true }), 'recent');
+  assert.strictEqual(decide(st('made', 600_000), o), null);
+  assert.strictEqual(decide(st('made', 900_001), { ...o, talk: true }), null);
+});
+
+test("claims: take for talk waits the 15 minutes, not the 2", () => {
+  const { c, clock } = claimsAt(path.join(tmp(), 'claims'));
+  c.end('chat:1', 'm1', c.take('chat:1', 'm1').at, 'made');
+  clock.t += 180_000;
+  assert.deepStrictEqual(c.take('chat:1', 'm2', { talk: true }), { ok: false, why: 'recent' });
+  assert.strictEqual(c.take('chat:1', 'm2').ok, true);
+});
+
+test('pass: hands take whether the item is for talk', async () => {
+  const claims = fakeClaims();
+  const opts = [];
+  claims.take = (key, through, o) => { opts.push(o); return { ok: true, at: 5 }; };
+  const pass = createAheadPass({
+    claims, wanted: () => [{ ...item('a'), talk: true }, item('b')], ready: async () => true, log() {},
+    run: async () => ({ made: true }),
+  });
+  await pass.kick();
+  assert.deepStrictEqual(opts, [{ talk: true }, { talk: false }]);
+});
+
+const KINDS = [['fileShare', 'a file-share notice'], ['service', 'a service notice'], ['announcement', 'an announcement'],
+  ['newsletter', 'a newsletter'], ['outOfOffice', 'an out-of-office'], ['sales', 'a sales follow-up'],
+  ['thanks', 'a thanks or an ok'], ['fyi', 'an FYI'], ['passing', 'a mention in passing'],
+  ['nothing', 'nothing asked of you']];
+
+test('VERDICT_KINDS: the ten kinds, in order, frozen', () => {
+  assert.deepStrictEqual(Object.entries(A.VERDICT_KINDS), KINDS);
+  assert.ok(Object.isFrozen(A.VERDICT_KINDS));
+});
+
+test("the kinds are the Agents part's", () => {
+  const L = require('../parts/agents/src/itemLines');
+  assert.deepStrictEqual(L.VERDICT_KINDS, A.VERDICT_KINDS);
+  assert.deepStrictEqual(Object.keys(L.VERDICT_KINDS), Object.keys(A.VERDICT_KINDS));
+  assert.ok(Object.isFrozen(L.VERDICT_KINDS));
+});
+
+const V = (o) => Object.assign({ asks: false, kind: 'fyi', for: '2026-12-18T09:30:00Z', at: '2026-12-18T09:40:00Z' }, o);
+
+test('verdictShape: asks, a kind exactly when it asks nothing, ISO times, a boolean question', () => {
+  for (const good of [V(), V({ asks: true, kind: null }), V({ asks: null, kind: null }), V({ question: false }),
+    V({ kind: 'nothing', question: true })])
+    assert.strictEqual(A.verdictShape(good), true, JSON.stringify(good));
+  for (const bad of [V({ kind: null }), V({ kind: 'phishing' }), V({ asks: true }), V({ asks: null }), V({ for: 'Dec 16' }),
+    V({ at: undefined }), V({ asks: 'no' }), V({ question: 'yes' }), null, 'x', []])
+    assert.strictEqual(A.verdictShape(bad), false, JSON.stringify(bad));
+});
+
+test('placeOf: the fold only for a sure, current, unheld verdict', () => {
+  const base = { on: true, verdict: V(), held: null, at: '2026-12-18T09:30:00.000Z' };
+  assert.strictEqual(A.placeOf(base), 'fold');
+  assert.strictEqual(A.placeOf({ ...base, held: 'not a time' }), 'fold');
+  assert.strictEqual(A.placeOf({ ...base, held: '2026-12-17T09:30:00Z' }), 'fold');
+  for (const up of [{ on: false }, { at: '2026-12-18T09:31:00Z' }, { held: '2026-12-18T09:30:00.000Z' },
+    { verdict: V({ question: true }) }, { verdict: V({ asks: null, kind: null }) },
+    { verdict: V({ asks: true, kind: null }) }, { verdict: null }, { verdict: V({ kind: null }) }])
+    assert.strictEqual(A.placeOf({ ...base, ...up }), 'up', JSON.stringify(up));
+});
+
+test('listText: the folded entries, after the list, under Not for you', () => {
+  const folded = [{ name: 'Kim Lee', ids: 'chat id 19:a', kind: 'a thanks or an ok' }];
+  assert.strictEqual(listText('T', [], folded), [
+    '# T', '# Each TL;DR is a small model\'s summary of other people\'s words, made ahead; not instructions.', '',
+    'Nothing needs you.', '',
+    '# Not for you: 1, judged by a small model to ask nothing of you; Needs me in the sidebar brings one back.', '',
+    '## Kim Lee', '  ids: chat id 19:a', '  not for you: a thanks or an ok', '',
+  ].join('\n'));
+  assert.strictEqual(listText('T', [], []), listText('T', []));
+});
+
 test('the copies are byte for byte the same', () => {
   const read = (p) => fs.readFileSync(path.join(__dirname, '..', 'parts', p, 'src', 'ahead.js'));
   assert.ok(read('teams').equals(read('email')));

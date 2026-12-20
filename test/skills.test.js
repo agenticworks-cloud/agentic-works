@@ -186,6 +186,7 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch (e) { return
 {
   const root = path.join(__dirname, '..');
   assert.deepStrictEqual(ownSkills(root), [{ id: 'agentic-works-items', source: path.join(root, 'skills', 'agentic-works-items') },
+    { id: 'agentic-works-search', source: path.join(root, 'skills', 'agentic-works-search') },
     { id: 'agentic-works-topic', source: path.join(root, 'skills', 'agentic-works-topic') }]);
   const empty = setup().home;
   assert.deepStrictEqual(ownSkills(empty), []);
@@ -394,6 +395,11 @@ function ownSetup() {
     assert.ok(!text.includes(f), `no list at the old place ${f}`);
   }
   assert.ok(text.includes('With no list (the TL;DRs or the copies off, or the part not signed in), find and read the'));
+  // a list's Not for you part (note 132): "what needs me?" is answered from Needs you, and a conversation in the fold is
+  // read before it is said to need nothing
+  assert.ok(text.includes('A list may end with a part headed `# Not for you: <n>, …`.'));
+  assert.ok(text.includes('answer from the entries in Needs you, the part before `# Not for you`'));
+  assert.ok(text.includes('read it before you say it needs'));
 }
 
 console.log('skills.test.js passed');

@@ -47,6 +47,15 @@ test('mentionsUser', () => {
   assert.strictEqual(M.mentionsUser({}, ME), false);
 });
 
+test('mentionsUser: a reply that quotes one of his messages mentions him; a quote of another\'s, or his of his own, does not', () => {
+  const reply = (from, quoted) => Object.assign(msg('r', from, '2026-11-17T11:00:00Z', '<attachment id="q"></attachment><p>Thanks. Is there an epic?</p>'), {
+    attachments: [{ id: 'q', contentType: 'messageReference', content: JSON.stringify({ messageId: 'q', messagePreview: 'the plan is in the doc',
+      messageSender: { application: null, device: null, user: { id: quoted, displayName: quoted === ME ? 'Sean Ahn' : 'Kai Mori' } } }) }] });
+  assert.strictEqual(M.mentionsUser(reply('b', ME), ME), true, 'Teams records no mention for a quote');
+  assert.strictEqual(M.mentionsUser(reply('b', 'c'), ME), false);
+  assert.strictEqual(M.mentionsUser(reply(ME, ME), ME), false);
+});
+
 test('chatRow', () => {
   const chat = Object.assign({ id: 'c1', lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z', 'hey') }, group);
   assert.deepStrictEqual(M.chatRow(chat, ME, { mention: true, unreadCount: 3 }), { kind: 'chat', id: 'c1', name: 'Ana, Ben, Dana, +2', preview: 'Ben: hey', tooltip: 'Ben Carter: hey', unread: true, unreadCount: 3, mention: true, time: '2026-11-17T11:00:00Z', face: null, faces: [{ id: 'e', name: 'Ana Ruiz' }, { id: 'b', name: 'Ben Carter' }], meeting: false });

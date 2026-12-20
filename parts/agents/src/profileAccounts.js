@@ -110,23 +110,32 @@ function wrongAccount(want, current) {
 }
 
 /**
- * Rule 2: the landed account is another profile's. Rule 1: it is not the kept account. Rule 2 is told first.
- * @param {{ want: object|null, landed: object, others: { name: string, account: object|null }[] }} a
+ * Rule 2: the landed account is another profile's. Rule 1: it is not the kept account. Rule 2 is told first. The pair
+ * (note 133), the company's sign-in profile and one of the user's own, may share an account: an `other` with `pair` is
+ * let through when the profile has an email kept and the landed account is that one (rule 1 passes).
+ * @param {{ want: object|null, landed: object, others: { name: string, account: object|null, pair?: boolean }[] }} a
  */
 function judge({ want, landed, others }) {
-  const other = (others || []).find((o) => sameAccount(landed, o.account));
+  const lets = (o) => o.pair && want && want.email && !wrongAccount(want, landed);
+  const other = (others || []).find((o) => sameAccount(landed, o.account) && !lets(o));
   if (other) return { ok: false, rule: 2, other: other.name };
   if (wrongAccount(want, landed)) return { ok: false, rule: 1 };
   return { ok: true };
 }
 
-/** What the user is told when a login is refused. */
-function refusalText({ name, landedEmail, otherName, want }) {
+/**
+ * What the user is told when a login is refused. `company`: the profile is the company's (note 133), which can't be
+ * removed, and whose account is the email Get started saved.
+ */
+function refusalText({ name, landedEmail, otherName, want, company = false }) {
   const why = otherName ? `which ${otherName} already uses` : `not ${want}`;
+  // rule 1: the account kept may be the mistake. Changing it is Remove, then Add (note 205); for the company's
+  // profile, which can't be removed, it is the email saved in Get started's email step (note 133)
+  const kept = company ? ` If ${want} isn't your company email, change it in Get started's email step.`
+    : ` If ${want} isn't this profile's account, remove the profile and add it again.`;
   return `The sign-in landed on ${landedEmail}, ${why}, so ${name} stays signed out. `
     + `claude.ai in your browser is signed in as that account: log out there, or sign in as ${want}, then press Sign In again.`
-    // rule 1: the account kept may be the mistake, and changing it is Remove, then Add (note 205)
-    + (otherName ? '' : ` If ${want} isn't this profile's account, remove the profile and add it again.`);
+    + (otherName ? '' : kept);
 }
 
 module.exports = { ACCOUNTS_FILE, isEmail, readAccounts, setAccount, accountEntry, removeAccount, landedAccount, sameAccount, judge, wrongAccount, refusalText };

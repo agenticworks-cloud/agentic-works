@@ -52,4 +52,18 @@ const toHim = (message, addresses) => !!message && Array.isArray(message.toRecip
 
 const fromHim = (message, addresses) => !!message && addresses.has(addressOf(message.from));
 
-module.exports = { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim };
+/** `messages` from a person (an address that isn't an automated sender's or his own) with one of his addresses `mine`
+ *  (a Set) in CC and none in To: the daily CC count's (note 132). Each is `{ id, conversationId }`. */
+function ccOnly(messages, mine) {
+  const found = [];
+  for (const m of Array.isArray(messages) ? messages : []) {
+    const sender = m && addressOf(m.from);
+    if (!sender || senderIsAutomated(sender) || fromHim(m, mine) || toHim(m, mine)) continue;
+    if (Array.isArray(m.ccRecipients) && m.ccRecipients.some((r) => mine.has(addressOf(r)))) {
+      found.push({ id: m.id, conversationId: m.conversationId });
+    }
+  }
+  return found;
+}
+
+module.exports = { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim, ccOnly };

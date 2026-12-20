@@ -13,6 +13,9 @@ One JSON object a line each way:
         (with "here", the tab's absolute folder, and "repo": a name, its own repository answers first, then the best of
         the others: across.py; "roots" is then not needed)
     {"op": "status", "roots": [...]}                 ->  {"text": ...}
+    {"op": "totals"}                                 ->  {"meaning": bool, "totals": {"repositories": {...}} | null}
+        (the index panel's totals, note 206: the copies kept up to date and those indexed, their files, sections and
+        vectors, those searched by meaning and those set aside, and the copies switched off; null before a world)
     {"op": "stop"}                                   ->  {"ok": true}, then a clean stop
 
 A search or status that fails answers {"text": "codebase_search failed: ...", "error": true}; a request it cannot
@@ -43,7 +46,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import indexing  # noqa: E402
 from scope import World, read_switches  # noqa: E402
-from indexer import Embedder, Ignore, Index, Lock, base_dir, cache_dir, indexed, summary  # noqa: E402
+from indexer import MODEL, Embedder, Ignore, Index, Lock, base_dir, cache_dir, counts, indexed, summary  # noqa: E402
 
 IDLE_S = 600                # the service stops this long after the last window's file and the last search
 SCOPE_STALE_S = 180         # a window's file not rewritten for this long no longer counts
@@ -51,8 +54,9 @@ UNLOAD_S = 600              # the searches' model, and a copy's vectors held in 
 CLIENT_S = 30.0             # a connection silent this long is closed: a client that hangs holds only its own thread
 DRAIN_S = 5.0               # at a stop, how long the requests being answered are waited for
 MAX_LINE = 1 << 20          # a request is a line no longer than this
+FILES = 4096                # files it may have open at once, at least: one a copy whose vectors file a search has mapped
 PAUSED = {'battery': '; indexing paused: on battery', 'disk': '; indexing paused: under 2 GiB free',
-          'user': '; indexing paused from the status bar',
+          'user': '; indexing paused by the user',      # from the footer's index panel, or the status bar
           'switches': '; indexing paused: the search switches cannot be read'}
 SET_ASIDE = 'set aside: it stopped the indexer twice'
 LEFT_OUT = ('credentials (key and token files by name, and any section that holds one), lockfiles, binaries, '
@@ -471,6 +475,12 @@ class Service:
             self._why = self._why or 'asked'
             self._stopping = True       # serve() stops; this answer is sent first, as _stop() waits for it
             return {'ok': True}
+        if op == 'totals':              # the index panel's totals (note 206): no roots, no check
+            try:
+                return self.totals()
+            except Exception as e:
+                _log('the totals', e)
+                return {'error': 'failed'}
         if op not in ('search', 'status', 'check', 'files'):
             return {'error': 'no such op: %r' % (op,)}
         here = req.get('here') if op in ('search', 'status', 'files') else None
@@ -506,6 +516,35 @@ class Service:
         except Exception as e:          # a failed call is an answer, marked so, not a dead service
             _log('a ' + op, e)
             return {'text': f'codebase_search failed: {e}', 'error': True}
+
+    def totals(self):
+        """The index panel's totals (note 206), read when it opens and at its refresh: over the copies search keeps up
+        to date (the world's roots, which the indexer's progress counts as copies), how many there are and how many are
+        indexed: with an index, waiting for nothing (neither queued nor the job, as the progress counts the copies
+        waiting) and not set aside; the files, sections and vectors their indexes hold, for this service's model, read
+        without an Index (indexer.counts: no vector is loaded); how many are searched by meaning (90% of their sections
+        with a vector, the server's rule) of those with sections; how many are set aside; and how many copies are
+        switched off. Whether search by meaning is installed beside it. No totals before a poll has made a world."""
+        meaning = self.embedder.available()
+        w = self.world
+        if w is None:
+            return {'meaning': meaning, 'totals': None}
+        state = self.indexer.progress()
+        failed = set(state['failed'])
+        busy = {j['root'] for j in state['queue']} | ({state['job']['root']} if state['job'] else set())
+        model = getattr(self.embedder, 'model_name', None) or MODEL
+        t = dict.fromkeys(('indexed', 'files', 'sections', 'vectors', 'by_meaning', 'with_sections', 'failed'), 0)
+        for root in w.roots:
+            t['indexed'] += bool(indexed(root)) and root not in busy and root not in failed
+            c = counts(root, model=model) or {}
+            files, sections, vectors = c.get('files') or 0, c.get('sections') or 0, c.get('vectors') or 0
+            t['files'] += files
+            t['sections'] += sections
+            t['vectors'] += vectors
+            t['with_sections'] += bool(sections)
+            t['by_meaning'] += bool(sections) and vectors >= 0.9 * sections
+            t['failed'] += root in failed
+        return {'meaning': meaning, 'totals': {'repositories': dict(t, copies=len(w.roots), off=len(w.off))}}
 
     def _index(self, root):
         """A copy's Index, kept between searches with its vectors in memory; None while the copy is not indexed
@@ -741,9 +780,25 @@ def upgrade(argv):
         _log('the move onto ' + py, e)
 
 
+def more_files(want=FILES):
+    """Where fewer files may be open at once than `want` (256, on macOS, unless its parent raised it), up to `want`, as
+    the hard limit allows: a search keeps a vectors file mapped, and open, for each copy it reads, as long as it holds
+    that copy's vectors (UNLOAD_S), and a search across repositories reads one a repository (note 206, Made fast on
+    2026-12-19). Windows has no such limit."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        to = want if hard == resource.RLIM_INFINITY else min(want, hard)
+        if soft != resource.RLIM_INFINITY and soft < to:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (to, hard))
+    except (ImportError, ValueError, OSError):
+        pass
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     upgrade(args)
+    more_files()
     p = argparse.ArgumentParser(prog='service.py', description='The codebase search service, one per machine.')
     p.add_argument('--version', help="Agentic Works' version (default: the extension's package.json, own_version())")
     p.add_argument('--idle', type=float, default=IDLE_S,

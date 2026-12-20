@@ -2246,6 +2246,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
   {
+    // one kept that is no topic (Sean, 2026-12-19): an earlier version kept "NEW" from an answer of the label alone, and
+    // "NEW: SAME" as a topic; each comes back as none, not as "NEW" or "SAME", and one with a topic behind it as the topic
+    const sessions = [['tab-n', 'NEW'], ['tab-s', 'NEW: SAME'], ['tab-t', 'NEW: release notes draft']]
+      .map(([id, topic]) => ({ id, kind: 'claude', title: id, titled: true, location: 'sidebar', topic }));
+    const m = install({ 'perch.sessions.v1': { active: 'tab-n', counters: { claude: 3, codex: 1 }, sessions } }, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    assert.strictEqual(v.tab('tab-n').topic, '', 'the label alone: none');
+    assert.strictEqual(v.tab('tab-s').topic, '', 'SAME behind the label: none');
+    assert.strictEqual(v.tab('tab-t').topic, 'release notes draft', 'a topic behind the label: the topic');
+    m.perch.dispose();
+  }
+  {
     // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the
     // gateway asks the gateway, with its token in the environment and its Haiku slot, though nothing else can sign in here.
     // A Codex tab asks a small GPT model through its own program and login, whatever Claude's sign-in; with no way to sign
@@ -2523,14 +2535,15 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(prompt, ItemLines.prompt({ name: 'Release crew', me: 'Kim Lee', unit: 'message', kind: 'chat', messages: [MID, NEW] }, nonce));
     assert(prompt.includes(MID.text) && prompt.includes(NEW.text) && !prompt.includes(OLD.text), 'the newest two whole, not the oldest');
     // what is kept: the first two lines, cut and hidden; how many were read, to when, and when they were made
-    assert.deepStrictEqual(r0, { lines: LINES, count: 2, unit: 'message', to: at(50), at: r0.at });
+    // and which ran it (note 135)
+    assert.deepStrictEqual(r0, { lines: LINES, count: 2, unit: 'message', to: at(50), at: r0.at, by: 'claude' });
     assert(Date.parse(r0.at) >= t0 && Date.parse(r0.at) <= Date.now(), r0.at);
-    assert.deepStrictEqual(ItemLines.valid(r0), r0, 'as the records keep a tldr');
+    assert.deepStrictEqual(ItemLines.valid(r0), { lines: LINES, count: 2, unit: 'message', to: at(50), at: r0.at }, 'as the records keep a tldr');
     assert.deepStrictEqual(told(n0), ['TL;DR of teams:chat-1: 2 lines from 2 messages']);
     // an email thread of one email: a new random string for each call
     const n1 = m.ui.traces.length;
     const r1 = await make({ key: 'email:t-1', name: 'Budget', unit: 'email', kind: 'email', me: 'kim@example.com', messages: [{ from: 'Ben Carter', time: at(55), text: 'the budget is due on Friday' }] });
-    assert.deepStrictEqual(r1, { lines: LINES, count: 1, unit: 'email', to: at(55), at: r1.at });
+    assert.deepStrictEqual(r1, { lines: LINES, count: 1, unit: 'email', to: at(55), at: r1.at, by: 'claude' });
     assert.notStrictEqual(nonceOf(spawns[1].input), nonce);
     assert.deepStrictEqual(told(n1), ['TL;DR of email:t-1: 2 lines from 1 email']);
     assert(spawns[1].input.includes('the budget is due on Friday') && !spawns[1].args.some((a) => /budget|Budget|kim@example/.test(a)), 'its text on stdin only');
@@ -2678,22 +2691,564 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     for (const text of [OLD.text, MID.text, NEW.text, 'the budget is due', KEY.slice(0, 8), 'Ana asks you', 'Ben moved the deploy']) assert(!output.includes(text), text === KEY.slice(0, 8) ? 'the key' : text.slice(0, 40));
     m.perch.dispose();
 
-    // no profile: the machine's own settings, no hooks, where this window can sign in; where it can't, nothing runs
+    // no profile: the machine's own settings, no hooks, where this window can sign in; where it can't, nothing runs. Here
+    // Claude Code is on Bedrock (the machine has Claude: note 135), with no AWS credentials
     const hadKey = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
-    const g = install(undefined, { profiles: null, meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const g = install(undefined, { profiles: null, meter: { login: false, bedrock: true, awsCreds: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
     const got = [];
     g.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; got.push({ args, o }); setImmediate(() => { c.stdout.emit('data', 'Ben moved the deploy.\n'); c.emit('close', 0, null); }); return c; };
-    const cannot = `Claude has nothing to sign in with on ${os.hostname()} (not logged in)`;
+    const cannot = `Claude has nothing to sign in with on ${os.hostname()} (no API / Bedrock credentials)`;
     assert.deepStrictEqual(await g.commands['perch.itemLinesReady'](), { ok: false, why: cannot });
     assert.deepStrictEqual(await g.commands['perch.makeItemLines'](SPEC), { none: cannot });
     assert.strictEqual(got.length, 0, 'nothing run');
-    g.box.login = true;
+    g.box.bedrock = false; g.box.login = true;
     assert.deepStrictEqual(await g.commands['perch.itemLinesReady'](), { ok: true });
     assert.deepStrictEqual((await g.commands['perch.makeItemLines'](SPEC)).lines, ['Ben moved the deploy.']);
     const k = got[0].args.indexOf('--settings');
     assert.deepStrictEqual([got[0].args.slice(0, 3), JSON.parse(got[0].args[k + 1]), 'CLAUDE_CONFIG_DIR' in got[0].o.env], [['-p', '--model', 'haiku'], { disableAllHooks: true }, false]);
     g.perch.dispose();
     if (hadKey !== undefined) process.env.ANTHROPIC_API_KEY = hadKey;
+  }
+  {
+    // ---- Not for you's verdict and the day's runs (note 132). Asked with `judge`, agents.needsYouFilter.enabled on
+    // and the message that put the row there (its `reason`) read whole, a TL;DR's run also says whether that message,
+    // marked →, asks something of him: the answer's verdict line, which never reaches its lines, gives `verdict`;
+    // else `unjudged` says why: 'not read', that message not read whole (and nothing is asked), or 'no verdict'. Off,
+    // or not asked, the run is note 129's, byte for byte. Each run, Haiku's fallback too, is counted as it starts, by
+    // part and by what started it, in a folder every window shares: past 100 a day nothing runs, the switch on or off,
+    // and the output says so once a day. The stand-in claude is the TL;DR block's, its prompt on stdin.
+    const path = require('path'), { EventEmitter } = require('events'), { Writable } = require('stream');
+    const ItemLines = require('../src/itemLines'), { createCounts, dayOf } = require('../src/counts');
+    const ANSWER = { out: 'Ana asks you for the notes.\nBen moved the deploy.\n' }, LINES = ['Ana asks you for the notes.', 'Ben moved the deploy.'];
+    const NOT_SERVED = "There's an issue with the selected model (claude-haiku-4-5). It may not exist or you may not have access to it. Run --model to pick a different model.";
+    const NO_HAIKU = `TL;DR of teams:chat-1: no Haiku on its profile: ${NOT_SERVED}; its TL;DRs go on its default model, and its tabs ask their own models, until the window reloads`;
+    const USED = "the day's 100 runs are used", SAID = `Needs you: ${USED}; the rest wait for midnight`;
+    const spawns = [], replies = [];
+    const standIn = (exe, args) => {
+      const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+      const run = { args, input: null }, r = replies.length ? replies.shift() : ANSWER;
+      spawns.push(run);
+      let read = '';
+      c.stdin = new Writable({ write(chunk, enc, cb) { read += chunk; cb(); }, final(cb) {
+        run.input = read; cb();
+        setImmediate(() => { if (r.out) c.stdout.emit('data', r.out); if (r.err) c.stderr.emit('data', r.err); c.emit('close', r.code || 0, null); });
+      } });
+      return c;
+    };
+    // no profile: the machine's own sign-in, as the TL;DR block's last window
+    const m = install(undefined, { profiles: null, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    m.perch.spawnClaude = standIn;
+    const make = (spec) => m.commands['perch.makeItemLines'](spec), ready = () => m.commands['perch.itemLinesReady']();
+    // a window's TL;DR and Needs you lines in the output, the time taken off
+    const told = (w, from) => w.ui.traces.slice(from).map((l) => l.slice(l.indexOf(' ') + 1)).filter((l) => /^(TL;DR of |Needs you: )/.test(l));
+    const nonceOf = (prompt) => (/^<messages-([0-9a-f]+)>$/m.exec(prompt || '') || [])[1];
+    const promptOf = (spec, nonce, ...o) => ItemLines.prompt({ name: spec.name, me: spec.me, unit: spec.unit, kind: spec.kind, messages: ItemLines.within(spec.messages).kept }, nonce, ...o);
+    const at = (min) => new Date(Date.UTC(2026, 11, 17, 13, min)).toISOString();
+    // a group chat: Ben's talk, then Ana's message, which put the row there
+    const OLD = { from: 'Ben Carter', time: at(40), text: 'the deploy moved to Friday' };
+    const ASK = { from: 'Ana Silva', time: at(45), text: 'Kim, can you send the release notes?', reason: true };
+    const SPEC = { key: 'teams:chat-1', name: 'Release crew', unit: 'message', kind: 'group', me: 'Kim Lee', messages: [OLD, ASK], judge: true, part: 'teams', trigger: 'reason' };
+
+    // asked: the verdict line, after the TL;DR, of the message marked →; the answer's lines without it, and its
+    // verdict
+    const n0 = m.ui.traces.length;
+    replies.push({ out: 'Ana asks you.\nVERDICT: no, an FYI' });
+    const r0 = await make(SPEC), input = spawns[0].input;
+    assert.strictEqual(input, promptOf(SPEC, nonceOf(input), { judge: true }));
+    assert(input.includes('"VERDICT: no, "') && /^→ \[[^\]\n]+\] Ana Silva:$/m.test(input), 'the verdict asked for, of the message marked →');
+    assert.deepStrictEqual(r0, { lines: ['Ana asks you.'], count: 2, unit: 'message', to: at(45), at: r0.at, verdict: { asks: false, kind: 'fyi' }, by: 'claude' });
+    // first, or unsure: read all the same, and never a line
+    replies.push({ out: 'VERDICT: yes\nAna asks you.' }, { out: 'Ana asks you.\nVERDICT: unsure' });
+    const r1 = await make(SPEC), r2 = await make(SPEC);
+    assert.deepStrictEqual([r1.lines, r1.verdict, r2.lines, r2.verdict], [['Ana asks you.'], { asks: true, kind: null }, ['Ana asks you.'], { asks: null, kind: null }]);
+    // no verdict line, or a kind not on the list: unjudged, the lines kept
+    replies.push(ANSWER, { out: 'Ana asks you.\nVERDICT: no, a party invite\n' });
+    const r3 = await make(SPEC), r4 = await make(SPEC);
+    assert.deepStrictEqual(r3, { lines: LINES, count: 2, unit: 'message', to: at(45), at: r3.at, unjudged: 'no verdict', by: 'claude' });
+    assert.deepStrictEqual([r4.lines, r4.unjudged, 'verdict' in r4], [['Ana asks you.'], 'no verdict', false]);
+    // the message that put the row there the oldest, beyond the 8,000 characters: not read, so nothing is asked of it
+    const MID = { from: 'Ben Carter', time: at(46), text: 'B ' + 'b'.repeat(3998) }, NEW = { from: 'Ben Carter', time: at(47), text: 'C ' + 'c'.repeat(3998) };
+    const FAR = Object.assign({}, SPEC, { messages: [ASK, MID, NEW] }), s5 = spawns.length;
+    const r5 = await make(FAR), far = spawns[s5].input;
+    assert.deepStrictEqual([far, far.includes('VERDICT'), far.includes('→')], [promptOf(FAR, nonceOf(far)), false, false]);
+    assert.deepStrictEqual(r5, { lines: LINES, count: 2, unit: 'message', to: at(47), at: r5.at, unjudged: 'not read', by: 'claude' });
+    // the output: the verdict, with its kind's id, or why there is none
+    assert.deepStrictEqual(told(m, n0), ['TL;DR of teams:chat-1: 1 line from 2 messages; verdict: no (fyi)', 'TL;DR of teams:chat-1: 1 line from 2 messages; verdict: yes',
+      'TL;DR of teams:chat-1: 1 line from 2 messages; verdict: unsure', 'TL;DR of teams:chat-1: 2 lines from 2 messages; unjudged: no verdict',
+      'TL;DR of teams:chat-1: 1 line from 2 messages; unjudged: no verdict', 'TL;DR of teams:chat-1: 2 lines from 2 messages; unjudged: not read']);
+    // a verdict line alone is no TL;DR: an empty answer, as one with no lines at all
+    replies.push({ out: 'VERDICT: no, an FYI\n' });
+    assert.deepStrictEqual(await make(SPEC), { none: 'an empty answer' });
+    // the switch off, or `judge` not true (false, left out, another value): note 129's prompt, byte for byte, and
+    // neither field in the answer
+    const asToday = async (spec, what) => {
+      const s = spawns.length, r = await make(spec), sent = spawns[s].input;
+      assert.deepStrictEqual([sent, sent.includes('VERDICT'), Object.keys(r)], [promptOf(spec, nonceOf(sent)), false, ['lines', 'count', 'unit', 'to', 'at', 'by']], what);
+    };
+    m.changeConfig({ 'needsYouFilter.enabled': false });
+    await asToday(SPEC, 'the switch off');
+    m.changeConfig({ 'needsYouFilter.enabled': true });
+    const unasked = Object.assign({}, SPEC); delete unasked.judge;
+    for (const [spec, what] of [[Object.assign({}, SPEC, { judge: false }), 'judge false'], [unasked, 'no judge'], [Object.assign({}, SPEC, { judge: 'yes' }), 'judge not true']]) await asToday(spec, what);
+
+    // each run counted as it starts, in ~/.config/agentic-works/agents/counts: by part (Teams' and Email's, the rest as
+    // other) and by what started it (talk, the rest as the message that put the row there). On days no other test runs
+    // on (countsNow), beside another window's counts on the same folder and clock
+    const DAY = 86400000;
+    let clock = new Date(2026, 5, 10, 14, 30).getTime();   // 14:30, local time
+    m.perch.countsNow = () => clock;
+    const counts = createCounts({ dir: path.join(m.home, '.config', 'agentic-works', 'agents', 'counts'), now: () => clock });
+    const day = () => counts.read()[dayOf(clock)] || {};
+    const EMAIL = { key: 'email:t-1', name: 'Budget', unit: 'email', kind: 'email', me: 'kim@example.com', messages: [{ from: 'Ben Carter', time: at(55), text: 'the budget is due on Friday' }] };
+    await make(Object.assign({}, EMAIL, { part: 'email', trigger: 'talk' }));
+    await make(EMAIL);   // a part from before note 132: neither
+    await make(Object.assign({}, EMAIL, { part: 'jira', trigger: 'poll' }));
+    assert.deepStrictEqual(day(), { 'runs.email.talk': 1, 'runs.other.reason': 2 });
+    // the day's runs: 99 so far, every window's together. The 100th goes; then nothing runs, nor could, the switch on
+    // or off, and the output says so once that day; the hour it was reached is counted once across windows
+    while (counts.total('runs.') < 99) counts.add('runs.teams.reason');
+    assert.deepStrictEqual(await ready(), { ok: true });
+    const s6 = spawns.length, n6 = m.ui.traces.length;
+    assert.deepStrictEqual((await make(SPEC)).lines, LINES);
+    assert.deepStrictEqual([await make(SPEC), spawns.length], [{ none: USED }, s6 + 1], 'the 100th runs, the 101st does not');
+    assert.deepStrictEqual(await ready(), { ok: false, why: USED, cap: true });
+    m.changeConfig({ 'needsYouFilter.enabled': false });
+    assert.deepStrictEqual([await make(SPEC), await ready(), spawns.length], [{ none: USED }, { ok: false, why: USED, cap: true }, s6 + 1], 'the switch off: the same');
+    m.changeConfig({ 'needsYouFilter.enabled': true });
+    assert.deepStrictEqual(told(m, n6), ['TL;DR of teams:chat-1: 2 lines from 2 messages; unjudged: no verdict', SAID, `TL;DR of teams:chat-1: none: ${USED}`, `TL;DR of teams:chat-1: none: ${USED}`]);
+    assert.deepStrictEqual([counts.total('runs.'), day()['capped.14']], [100, 1]);
+    // a day on, they start again
+    clock += DAY;
+    assert.deepStrictEqual(await ready(), { ok: true });
+    assert.deepStrictEqual([(await make(SPEC)).lines, spawns.length], [LINES, s6 + 2]);
+    // Haiku's fallback is a run too: with 98 that day, Haiku's run is the 99th and the fallback the 100th; then the
+    // day's runs are used, said again on this new day
+    while (counts.total('runs.') < 98) counts.add('runs.email.reason');
+    const s7 = spawns.length, n7 = m.ui.traces.length;
+    replies.push({ err: NOT_SERVED + '\n', code: 1 });
+    assert.deepStrictEqual([(await make(SPEC)).lines, spawns.length, counts.total('runs.')], [LINES, s7 + 2, 100]);
+    assert.deepStrictEqual(spawns[s7 + 1].args.slice(0, 2), ['-p', '--max-turns'], 'the fallback, with no --model');
+    assert.deepStrictEqual(await ready(), { ok: false, why: USED, cap: true });
+    assert.deepStrictEqual(told(m, n7), [NO_HAIKU, 'TL;DR of teams:chat-1: 2 lines from 2 messages; unjudged: no verdict', SAID]);
+    // a second window on the machine counts with the first: with 99 the next day, Haiku's run there is the 100th, and
+    // its fallback is refused as any run past the cap
+    clock += DAY;
+    while (counts.total('runs.') < 99) counts.add('runs.email.reason');
+    const w = install(m.memento._dump(), { profiles: null, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    w.perch.spawnClaude = standIn; w.perch.countsNow = () => clock;
+    const s8 = spawns.length, n8 = w.ui.traces.length;
+    replies.push({ err: NOT_SERVED + '\n', code: 1 });
+    assert.deepStrictEqual([await w.commands['perch.makeItemLines'](SPEC), spawns.length], [{ none: USED }, s8 + 1]);
+    assert.deepStrictEqual(told(w, n8), [NO_HAIKU, SAID, `TL;DR of teams:chat-1: none: ${USED}`]);
+    // the first window an hour on: used there too, and said there once, but the hour is counted only once, the first
+    const n9 = m.ui.traces.length;
+    clock += 3600000;
+    assert.deepStrictEqual(await ready(), { ok: false, why: USED, cap: true });
+    assert.deepStrictEqual(told(m, n9), [SAID]);
+    assert.deepStrictEqual([counts.total('runs.'), day()['capped.14'], day()['capped.15']], [100, 1, undefined]);
+
+    // the output: never a message's text, a line's, or a kind's words
+    const output = m.ui.traces.concat(w.ui.traces).join('\n');
+    for (const text of [OLD.text, ASK.text, MID.text.slice(0, 20), NEW.text.slice(0, 20), 'the budget is due', 'Ana asks you', 'Ben moved the deploy', ...Object.values(ItemLines.VERDICT_KINDS)]) assert(!output.includes(text), text);
+    m.perch.dispose(); w.perch.dispose();
+  }
+  {
+    // ---- Needs you on Codex (note 135). A machine with no Claude (no Claude profile; Claude Code not signed in: no login
+    // in ~/.claude, no Anthropic key file, no ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or gateway; AWS credentials alone
+    // don't count) runs its TL;DRs and verdicts on Codex: the Codex profile last used, else the machine's Codex login;
+    // `codex exec` with no tool at all (quietCodexArgs), the catalog's small model at low effort, the prompt on stdin.
+    // A machine with Claude runs as before and never starts codex. The stand-in reads stdin as the Not for you block's;
+    // with stdin not piped it fails, as `codex exec -` would with no prompt.
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events'), { Writable } = require('stream');
+    const ItemLines = require('../src/itemLines'), { quietCodexArgs } = require('../src/quietCodex'), { createCounts, dayOf } = require('../src/counts');
+    const { bedrockModel, bedrockConfig, configArgs } = require('../src/codexBedrock');
+    // the machine's own: none of Claude's variables, so what a test expects is not the developer's machine's
+    const CLAUDE_VARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'OPENAI_API_KEY', 'CODEX_API_KEY'];
+    const hadVars = Object.fromEntries(CLAUDE_VARS.map((k) => [k, process.env[k]]));
+    for (const k of CLAUDE_VARS) delete process.env[k];
+    const host = os.hostname(), USED = "the day's 100 runs are used";
+    const CX = { id: 'p-cx', name: 'Codex work', vendor: 'codex', way: 'chatgpt' };
+    const HOME_P = { id: 'p-home', name: 'claude (personal)', vendor: 'claude', way: 'signIn', folder: '~/.claude' };
+    const ANSWER = { out: 'Ana asks you for the notes.\nVERDICT: no, an FYI\n' };
+    // Codex's own refusal of a model a ChatGPT login isn't served, as `codex exec` prints the server's answer
+    const REFUSED = 'ERROR: {"detail":"The \'gpt-6-luna\' model is not supported when using Codex with a ChatGPT account."}';
+    // the machine's codex, as the topic run finds it: agents.codex.executable here; checked before its first run, by a
+    // stand-in check (codexCheck), which passes unless told otherwise
+    const CODEX = '/opt/codex';
+    const checks = [], checkReplies = [], versions = [];
+    let VERSION = 'codex-cli 0.159.0\n';
+    // codex echoes its whole prompt on stderr, as the bundled one does (see the live test): a header, `user` and the
+    // prompt, then `codex`, the answer and `tokens used`, or, failing, its `ERROR:`; `hang` writes the prompt and part of
+    // the answer, and never ends
+    const HEAD = 'OpenAI Codex v0.159.0\n--------\nworkdir: /w\nmodel: gpt-6-luna\nprovider: openai\napproval: never\nsandbox: read-only\n--------\n';
+    const echoOf = (r, input) => HEAD + 'user\n' + input + '\n' + (r.hang ? 'codex\n' + r.hang : r.code ? r.err || '' : 'codex\n' + (r.out || '') + 'tokens used\n42\n');
+    const spawns = [], replies = [];
+    const standIn = (exe, args, o) => {
+      const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+      // `codex --version`, asked for a check's key: no run of a TL;DR, kept apart
+      if (args[0] === '--version') { versions.push({ exe, o }); setImmediate(() => { c.stdout.emit('data', VERSION); c.emit('close', 0, null); }); return c; }
+      const run = { exe, args, o, input: null }, r = replies.length ? replies.shift() : ANSWER;
+      spawns.push(run);
+      const codex = path.basename(exe) === 'codex';
+      const answer = () => setImmediate(() => {
+        if (codex) { c.stderr.emit('data', echoOf(r, run.input)); if (r.hang) return; if (!r.code && r.out) c.stdout.emit('data', r.out); c.emit('close', r.code || 0, null); return; }
+        if (r.out) c.stdout.emit('data', r.out); if (r.err) c.stderr.emit('data', r.err); c.emit('close', r.code || 0, null);
+      });
+      if (o.stdio[0] !== 'pipe') { setImmediate(() => { c.stderr.emit('data', 'No prompt provided via stdin.\n'); c.emit('close', 1, null); }); return c; }
+      let read = '';
+      c.stdin = new Writable({ write(chunk, enc, cb) { read += chunk; cb(); }, final(cb) { run.input = read; cb(); answer(); } });
+      return c;
+    };
+    let clock = new Date(2026, 7, 3, 9, 15).getTime();   // a day no other test counts on
+    const machine = async (o = {}) => {
+      const w = install(undefined, Object.assign({ profiles: { version: 1, profiles: [CX], last: { claude: null, codex: 'p-cx' } }, meter: { login: false }, config: { 'claude.executable': '/opt/claude', 'codex.executable': CODEX } }, o));
+      await flush();
+      w.perch.spawnClaude = standIn; w.perch.countsNow = () => clock;
+      // the check: recorded with how many runs had started, answered after a turn
+      w.perch.codexCheck = (c) => { checks.push(Object.assign({ runsBefore: spawns.length }, c)); const r = checkReplies.length ? checkReplies.shift() : { ok: true }; return new Promise((res) => setImmediate(() => res(r))); };
+      w.make = (spec) => w.commands['perch.makeItemLines'](spec); w.ready = () => w.commands['perch.itemLinesReady']();
+      w.told = (from) => w.ui.traces.slice(from).map((l) => l.slice(l.indexOf(' ') + 1)).filter((l) => /^(TL;DR of |Needs you: )/.test(l));
+      w.counts = createCounts({ dir: path.join(w.home, '.config', 'agentic-works', 'agents', 'counts'), now: () => clock });
+      w.day = () => w.counts.read()[dayOf(clock)] || {};
+      return w;
+    };
+    const nonceOf = (prompt) => (/^<messages-([0-9a-f]+)>$/m.exec(prompt || '') || [])[1];
+    const promptOf = (spec, nonce, ...o) => ItemLines.prompt({ name: spec.name, me: spec.me, unit: spec.unit, kind: spec.kind, messages: ItemLines.within(spec.messages).kept }, nonce, ...o);
+    const at = (min) => new Date(Date.UTC(2026, 11, 17, 13, min)).toISOString();
+    const OLD = { from: 'Ben Carter', time: at(40), text: 'the deploy moved to Friday' };
+    const ASK = { from: 'Ana Silva', time: at(45), text: 'Kim, can you send the release notes?', reason: true };
+    const SPEC = { key: 'teams:chat-1', name: 'Release crew', unit: 'message', kind: 'group', me: 'Kim Lee', messages: [OLD, ASK], judge: true, part: 'teams', trigger: 'reason' };
+
+    // no Claude: the TL;DR runs on codex, small model, low effort, prompt on stdin, every tool off. The shell's OpenAI
+    // key never reaches a run on a ChatGPT login (codexEnv)
+    process.env.OPENAI_API_KEY = 'sk-shell-key-not-for-chatgpt';
+    const m = await machine();
+    assert.strictEqual(m.perch.machineHasClaude(), false, 'no Claude profile, no sign-in');
+    assert.deepStrictEqual(await m.ready(), { ok: true });
+    const n0 = m.ui.traces.length;
+    const r0 = await m.make(SPEC);
+    delete process.env.OPENAI_API_KEY;
+    assert.strictEqual(spawns.length, 1, 'one run');
+    const cx = spawns[0], nonce = nonceOf(cx.input);
+    assert.strictEqual(cx.exe, CODEX, 'the machine\'s codex: agents.codex.executable');
+    assert.deepStrictEqual(cx.args, quietCodexArgs({ model: 'gpt-6-luna', low: true }), "the catalog's small model, low effort, every tool off");
+    assert.strictEqual(cx.o.stdio[0], 'pipe', 'stdin piped');
+    assert.strictEqual(cx.input, promptOf(SPEC, nonce, { judge: true }), 'the prompt on stdin');
+    for (const text of ['Release crew', OLD.text, ASK.text, '<messages-', nonce, 'VERDICT']) assert(!cx.args.some((a) => a.includes(text)), `${text} not in its arguments`);
+    assert.deepStrictEqual([cx.o.cwd, 'OPENAI_API_KEY' in cx.o.env, 'CODEX_API_KEY' in cx.o.env], [path.join(m.home, '.cache', 'agentic-works', 'tldr'), false, false]);
+    assert.deepStrictEqual(r0, { lines: ['Ana asks you for the notes.'], count: 2, unit: 'message', to: at(45), at: r0.at, verdict: { asks: false, kind: 'fyi' }, by: 'codex' });
+    assert.deepStrictEqual(m.day(), { 'runs.teams.reason.codex': 1 }, 'one Codex run counted');
+    assert.deepStrictEqual(m.told(n0), ['TL;DR of teams:chat-1: 1 line from 2 messages; on Codex (gpt-6-luna); verdict: no (fyi)']);
+    // an OpenAI key profile: its key in CODEX_API_KEY, never an argument
+    const keyFile = path.join(m.home, 'openai-key'); fs.writeFileSync(keyFile, 'sk-profile-key-1\n', { mode: 0o600 });
+    m.perch.profiles.list.profiles[0] = Object.assign({}, CX, { way: 'openaiKey', keyFile });
+    await m.make(SPEC);
+    assert.deepStrictEqual([spawns[1].o.env.CODEX_API_KEY, spawns[1].args.some((a) => a.includes('sk-profile-key-1'))], ['sk-profile-key-1', false]);
+    m.perch.profiles.list.profiles[0] = CX;
+
+    // the window's list not filled (its view never opened, as here), it is Codex's own file's; that unknown too: no -m,
+    // and the trace says Codex's default
+    assert.strictEqual(m.perch.catalog.codex, null, "the window's list not filled");
+    const cat = m.cats.codex, s1 = spawns.length, n1 = m.ui.traces.length;
+    m.cats.codex = null;
+    assert.strictEqual((await m.make(SPEC)).by, 'codex');
+    assert.deepStrictEqual(spawns[s1].args, quietCodexArgs({}), 'no -m, no effort');
+    assert.deepStrictEqual(m.told(n1), ["TL;DR of teams:chat-1: 1 line from 2 messages; on Codex (Codex's default model); verdict: no (fyi)"]);
+    m.cats.codex = cat;
+
+    // the small model refused: one more run, counted, with no -m; that profile's later runs skip it
+    const s2 = spawns.length, n2 = m.ui.traces.length, c2 = m.counts.total('runs.');
+    replies.push({ err: REFUSED + '\n', code: 1 });
+    const r2 = await m.make(SPEC);
+    assert.deepStrictEqual([r2.lines, r2.by, spawns.length - s2, m.counts.total('runs.') - c2], [['Ana asks you for the notes.'], 'codex', 2, 2]);
+    // with no -m, low effort where the catalog's default model takes it
+    assert.deepStrictEqual([spawns[s2].args, spawns[s2 + 1].args], [quietCodexArgs({ model: 'gpt-6-luna', low: true }), quietCodexArgs({ low: true })]);
+    assert.strictEqual(spawns[s2 + 1].input, spawns[s2].input, 'the same prompt');
+    assert.deepStrictEqual(m.told(n2), [`TL;DR of teams:chat-1: Codex won't serve gpt-6-luna on Codex work: ${REFUSED}; its TL;DRs go on Codex's default model until the window reloads`,
+      "TL;DR of teams:chat-1: 1 line from 2 messages; on Codex (Codex's default model); verdict: no (fyi)"]);
+    await m.make(SPEC);
+    assert.deepStrictEqual([spawns.length - s2, spawns[s2 + 2].args], [3, quietCodexArgs({ low: true })], 'the next run starts without it');
+    // the catalog's default model takes no low effort: none of it
+    m.cats.codex = Object.assign({}, cat, { defaultModel: Object.assign({}, cat.defaultModel, { efforts: ['medium', 'high'] }) });
+    await m.make(SPEC);
+    assert.deepStrictEqual(spawns[s2 + 3].args, quietCodexArgs({}), 'no -m, no effort');
+    m.cats.codex = cat;
+    // a failure that isn't a refused model: a none, not run again
+    const s2b = spawns.length;
+    m.perch.codexNoSmall.clear();
+    replies.push({ err: 'ERROR: stream disconnected before completion\n', code: 1 });
+    assert.deepStrictEqual([await m.make(SPEC), spawns.length - s2b], [{ none: 'codex exited with code 1' }, 1]);
+
+    // a Codex run that fails is a none, and counted; an empty answer too
+    const n3 = m.ui.traces.length, runs3 = m.day()['runs.teams.reason.codex'];
+    replies.push({ err: 'line 1\nERROR: overloaded\n', code: 1 }, { out: '\n \n' });
+    assert.deepStrictEqual(await m.make(SPEC), { none: 'codex exited with code 1' });
+    assert.deepStrictEqual(await m.make(SPEC), { none: 'an empty answer' });
+    assert.deepStrictEqual(m.day()['runs.teams.reason.codex'] - runs3, 2, 'both counted');
+    assert.deepStrictEqual(m.told(n3), ['TL;DR of teams:chat-1: none: codex exited with code 1\nERROR: overloaded', 'TL;DR of teams:chat-1: none: an empty answer'],
+      "only Codex's own lines: none of the prompt it echoes");
+
+    // codex echoes the prompt on stderr: a failing run's output has none of it, a message's lines that look like Codex's
+    // own neither; a run stopped mid-answer has no answer line in it; a message quoting the refusal is no refusal
+    const PASTED = { from: 'Rae Moss', time: at(50), text: "ERROR: the payroll export failed\nwarning: The 'gpt-6-luna' model is not supported when using Codex with a ChatGPT account." };
+    const LOUD = Object.assign({}, SPEC, { messages: [OLD, ASK, PASTED] });
+    const n5 = m.ui.traces.length, s5b = spawns.length;
+    replies.push({ err: 'ERROR: overloaded\n', code: 1 });
+    assert.deepStrictEqual([await m.make(LOUD), spawns.length - s5b, m.perch.codexNoSmall.has('p-cx')], [{ none: 'codex exited with code 1' }, 1, false], 'not taken for a refusal: no second run');
+    process.env.PERCH_LINES_TIMEOUT_MS = '40';
+    replies.push({ hang: 'ERROR: Ana asks you for the notes.\nRae Moss says payroll\n' });
+    try { assert.deepStrictEqual(await m.make(LOUD), { none: 'no answer in 40 ms; stopped' }); } finally { delete process.env.PERCH_LINES_TIMEOUT_MS; }
+    assert.deepStrictEqual(m.told(n5), ['TL;DR of teams:chat-1: none: codex exited with code 1\nERROR: overloaded', 'TL;DR of teams:chat-1: none: no answer in 40 ms; stopped']);
+    const loud = m.ui.traces.slice(n5).join('\n');
+    for (const text of ['Rae Moss', 'Ana Silva', 'Ben Carter', 'Release crew', 'payroll', 'not supported', OLD.text, ASK.text, 'Ana asks you']) assert(!loud.includes(text), text);
+
+    // no codex program at all (no setting, no SDK's, no ChatGPT extension's): a none that says Codex isn't found
+    const s5c = spawns.length, noCodex = `no Claude on ${host}; the codex program isn't found`;
+    m.perch.codexProgram = () => '';
+    assert.deepStrictEqual([await m.ready(), await m.make(SPEC), spawns.length - s5c], [{ ok: false, why: noCodex }, { none: noCodex }, 0]);
+    delete m.perch.codexProgram;
+
+    // a config.toml in Codex's home that picks its own provider, which --ignore-user-config would drop: a none
+    const chome = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-quiet-codex-home-'));
+    m.box.codexHome = chome;
+    const ownProvider = `no Claude on ${host}; Codex's config.toml picks its own provider, which this run doesn't follow`;
+    for (const toml of ['model_provider = "proxy"\n', '[model_providers.openai]\nbase_url = "https://llm.example.test/v1"\n']) {
+      fs.writeFileSync(path.join(chome, 'config.toml'), toml);
+      const s5d = spawns.length;
+      assert.deepStrictEqual([await m.ready(), await m.make(SPEC), spawns.length - s5d], [{ ok: false, why: ownProvider }, { none: ownProvider }, 0], toml);
+    }
+    fs.writeFileSync(path.join(chome, 'config.toml'), 'model = "gpt-6-sol"\n');
+    assert.strictEqual((await m.make(SPEC)).by, 'codex', 'a config.toml with no provider of its own');
+    delete m.box.codexHome; fs.rmSync(chome, { recursive: true, force: true });
+
+    // no meter (none made yet, or gone): the machine counts as having Claude, and never runs Codex
+    const meter = m.perch.meter;
+    m.perch.meter = null;
+    try { assert.strictEqual(m.perch.machineHasClaude(), true, 'fail safe'); } finally { m.perch.meter = meter; }
+
+    // the 101st run on a Codex machine is refused before codex is looked at: no spawn, no profile read
+    while (m.counts.total('runs.') < 99) m.counts.add('runs.email.reason');
+    const s4 = spawns.length;
+    assert.deepStrictEqual([(await m.make(SPEC)).by, spawns.length - s4], ['codex', 1], 'the 100th runs');
+    const looked = [];
+    for (const f of ['machineHasClaude', 'backgroundCodex', 'backgroundClaude', 'profileOf', 'lastProfile']) m.perch[f] = () => { looked.push(f); throw new Error(f + ' looked at'); };
+    assert.deepStrictEqual(await m.ready(), { ok: false, why: USED, cap: true });
+    assert.deepStrictEqual([await m.make(SPEC), spawns.length - s4, looked], [{ none: USED }, 1, []], 'the 101st: nothing looked at, nothing run');
+    m.perch.dispose();
+    // the fallback after a refused small model is one of the day's runs too: after the 100th, refused
+    const capped = await machine();
+    while (capped.counts.total('runs.') < 99) capped.counts.add('runs.email.reason');
+    const s4c = spawns.length;
+    replies.push({ err: REFUSED + '\n', code: 1 });
+    assert.deepStrictEqual(await capped.make(SPEC), { none: USED }, 'its fallback would be the 101st');
+    assert.deepStrictEqual([spawns.length - s4c, capped.counts.total('runs.')], [1, 100], 'one run, the 100th');
+    capped.perch.dispose();
+
+    // the profile signed out, or no Claude and Codex not logged in: one none naming both
+    const q = await machine({ profiles: { version: 1, profiles: [], last: { claude: null, codex: null } } });
+    q.box.codexLoggedIn = false;
+    const notIn = `no Claude on ${host}; Codex is not logged in`;
+    assert.deepStrictEqual([await q.ready(), await q.make(SPEC)], [{ ok: false, why: notIn }, { none: notIn }]);
+    q.box.codexLoggedIn = true;
+    const s5 = spawns.length;
+    assert.deepStrictEqual([await q.ready(), (await q.make(SPEC)).by, spawns[s5].exe, spawns[s5].args], [{ ok: true }, 'codex', CODEX, quietCodexArgs({ model: 'gpt-6-luna', low: true })], "the machine's own Codex login");
+    // that login refused by Codex: not used, a none naming it, nothing run
+    q.perch.codexRefused();
+    const refusedLogin = `no Claude on ${host}; Codex's login was refused`, s5r = spawns.length;
+    assert.deepStrictEqual([await q.ready(), await q.make(SPEC), spawns.length - s5r],
+      [{ ok: false, why: refusedLogin }, { none: refusedLogin }, 0]);
+    q.perch.dispose();
+    const so = await machine();
+    so.box.codexLoggedIn = false;
+    const signedOut = `no Claude on ${host}; Codex work: Signed out.`, s6 = spawns.length;
+    assert.deepStrictEqual([await so.ready(), await so.make(SPEC), spawns.length - s6], [{ ok: false, why: signedOut }, { none: signedOut }, 0]);
+    so.perch.dispose();
+
+    // a Bedrock profile with no default model: a none that says so, nothing spawned; with one, its Bedrock form and
+    // settings, low effort as its catalog entry offers it
+    const BX = { id: 'p-bx', name: 'Codex cloud', vendor: 'codex', way: 'bedrock' };
+    const b = await machine({ profiles: { version: 1, profiles: [BX], last: { claude: null, codex: 'p-bx' } } });
+    const bcat = b.cats.codex;
+    b.cats.codex = null;
+    const noDefault = `no Claude on ${host}; Codex cloud: Bedrock has no default model for Codex`, s7 = spawns.length;
+    assert.deepStrictEqual([await b.ready(), await b.make(SPEC), spawns.length - s7], [{ ok: false, why: noDefault }, { none: noDefault }, 0]);
+    b.cats.codex = bcat;
+    const br = b.perch.codexBedrock();
+    assert.deepStrictEqual([(await b.make(SPEC)).by, spawns[s7].args], ['codex', quietCodexArgs({ model: bedrockModel('gpt-5.6-sol', br.endpoint), low: true, extra: configArgs(bedrockConfig(br)) })]);
+    // the check gets the run's own arguments, Bedrock's included
+    assert.deepStrictEqual(checks[checks.length - 1].args, spawns[s7].args, "the check runs the run's own arguments");
+    // a config.toml on Bedrock (amazon-bedrock) picks the Bedrock run's own provider, whichever id it takes: it runs
+    const bhome = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-quiet-codex-bedrock-'));
+    fs.writeFileSync(path.join(bhome, 'config.toml'), 'model_provider = "amazon-bedrock"\n');
+    b.box.codexHome = bhome;
+    const s7b = spawns.length;
+    assert.deepStrictEqual([await b.ready(), (await b.make(SPEC)).by, spawns.length - s7b], [{ ok: true }, 'codex', 1]);
+    delete b.box.codexHome; fs.rmSync(bhome, { recursive: true, force: true });
+    b.perch.dispose();
+
+    // ---- each codex program is checked before its first TL;DR (note 135): its own process against a stand-in server
+    // (src/codexCheck.js; a stand-in check here), once per program, size, time, version and model; not one of the day's
+    // runs; a fail is a none naming it, nothing run
+    {
+      const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-codex-bin-'));
+      const exe = path.join(bin, 'codex');
+      fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in\n');
+      // a user-set agents.codex.executable is used, checked like any other
+      const k = await machine({ config: { 'claude.executable': '/opt/claude', 'codex.executable': exe } });
+      try {
+        const checkLines = (from) => k.ui.traces.slice(from).map((l) => l.slice(l.indexOf(' ') + 1)).filter((l) => l.startsWith('Codex check of '));
+        // a machine with no Claude checks the codex before its first TL;DR, then runs
+        const c0 = checks.length, s0 = spawns.length, v0 = versions.length, n0k = k.ui.traces.length;
+        assert.deepStrictEqual(await k.ready(), { ok: true }, 'no check yet: ready, the run checks first');
+        assert.strictEqual(checks.length, c0, 'itemLinesReady runs no check');
+        const r1 = await k.make(SPEC);
+        assert.strictEqual(r1.by, 'codex');
+        assert.deepStrictEqual([checks.length - c0, spawns.length - s0], [1, 1], 'one check, then the run');
+        const ck = checks[c0];
+        assert.deepStrictEqual([ck.exe, ck.args, ck.runsBefore], [exe, quietCodexArgs({ model: 'gpt-6-luna', low: true }), s0], 'its program, the run\'s own arguments and model, before the run');
+        assert.strictEqual(spawns[s0].exe, exe, 'the run on the same program');
+        assert.ok(versions.length > v0 && versions.every((v) => v.exe === exe || v.exe === CODEX), 'its version asked');
+        assert.deepStrictEqual(checkLines(n0k), [`Codex check of ${exe} (0.159.0) on gpt-6-luna: passed`]);
+        assert.deepStrictEqual(k.day(), { 'runs.teams.reason.codex': 1 }, 'the check is not one of the day\'s runs');
+        const st = fs.statSync(exe);
+        assert.deepStrictEqual(k.globalState._dump()['agents.codexChecks'], [{ path: exe, size: st.size, mtimeMs: st.mtimeMs, version: '0.159.0', model: 'gpt-6-luna', ok: true }], 'kept in globalState');
+        // a second row runs with no second check
+        await k.make(SPEC);
+        assert.deepStrictEqual([checks.length - c0, spawns.length - s0], [1, 2], 'no second check');
+        assert.deepStrictEqual(await k.ready(), { ok: true });
+
+        // the small model refused: Codex's default is another model, so another check, after that run, before its own
+        const c1r = checks.length, s1r = spawns.length;
+        replies.push({ err: REFUSED + '\n', code: 1 });
+        assert.strictEqual((await k.make(SPEC)).by, 'codex');
+        assert.deepStrictEqual([checks.length - c1r, spawns.length - s1r], [1, 2], 'another check, for the default');
+        assert.deepStrictEqual([checks[c1r].args, checks[c1r].runsBefore], [quietCodexArgs({ low: true }), s1r + 1]);
+        k.perch.codexNoSmall.clear();   // the rows below on the small model again
+
+        // a codex updated, another size, time or version, is checked again
+        const c1 = checks.length;
+        fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in, updated: longer\n');
+        await k.make(SPEC);
+        assert.strictEqual(checks.length - c1, 1, 'another size');
+        fs.utimesSync(exe, new Date(2026, 5, 1), new Date(2026, 5, 1));
+        await k.make(SPEC);
+        assert.strictEqual(checks.length - c1, 2, 'another time');
+        VERSION = 'codex-cli 0.160.0\n';
+        await k.make(SPEC);
+        assert.strictEqual(checks.length - c1, 3, 'another version, the program the same (a launcher of it)');
+        await k.make(SPEC);
+        assert.strictEqual(checks.length - c1, 3, 'and then not again');
+
+        // two rows at once share one check
+        fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in, updated again\n');
+        const c2 = checks.length, s2k = spawns.length;
+        const both = await Promise.all([k.make(SPEC), k.make(Object.assign({}, SPEC, { key: 'teams:chat-2' }))]);
+        assert.deepStrictEqual([both.map((r) => r.by), checks.length - c2, spawns.length - s2k], [['codex', 'codex'], 1, 2]);
+
+        // a codex that fails the check gives a none naming it, and itemLinesReady says so after: no codex exec run of
+        // the TL;DR, no runs. count
+        fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in that sends a tool\n');
+        const checks0 = checks.length, s3k = spawns.length, runs3k = k.counts.total('runs.'), n3k = k.ui.traces.length;
+        checkReplies.push({ ok: false, why: 'sends a tool: exec_command' });
+        const tool = `no Claude on ${host}; this Codex (0.160.0) sends a tool: exec_command, so it isn't used`;
+        assert.deepStrictEqual(await k.make(SPEC), { none: tool });
+        assert.deepStrictEqual([checks.length - checks0, spawns.length - s3k, k.counts.total('runs.') - runs3k], [1, 0, 0], 'checked, nothing run or counted');
+        assert.deepStrictEqual(await k.ready(), { ok: false, why: tool });
+        assert.deepStrictEqual([await k.make(SPEC), checks.length - checks0, spawns.length - s3k], [{ none: tool }, 1, 0], 'not checked again');
+        assert.deepStrictEqual(checkLines(n3k), [`Codex check of ${exe} (0.160.0) on gpt-6-luna: failed: sends a tool: exec_command`]);
+        assert.deepStrictEqual(k.told(n3k), [`TL;DR of teams:chat-1: none: ${tool}`, `TL;DR of teams:chat-1: none: ${tool}`]);
+        // kept for good: another window of the machine (its globalState) knows it without a check
+        const kept = k.globalState._dump()['agents.codexChecks'];
+        assert.deepStrictEqual(kept[kept.length - 1].why, 'sends a tool: exec_command');
+        // a window reloaded: its version not asked yet there, so ready once; the run asks it, the same, and is the kept
+        // none, with no check; ready says so after
+        {
+          const r = await machine({ config: { 'claude.executable': '/opt/claude', 'codex.executable': exe }, globals: k.globalState._dump() });
+          try {
+            const c4 = checks.length, s4k = spawns.length;
+            assert.deepStrictEqual(await r.ready(), { ok: true }, 'its version not known in this window yet');
+            assert.deepStrictEqual([await r.make(SPEC), checks.length - c4, spawns.length - s4k], [{ none: tool }, 0, 0], 'the same version: the kept none, no check');
+            assert.deepStrictEqual(await r.ready(), { ok: false, why: tool });
+          } finally { r.perch.dispose(); }
+        }
+        // a cached tool fail, then only the version changes (a launcher whose own file stays the same): a while on, ready
+        // is ok, and the run checks it again
+        {
+          const c5 = checks.length, s5k = spawns.length;
+          VERSION = 'codex-cli 0.161.0\n';
+          assert.deepStrictEqual(await k.ready(), { ok: false, why: tool }, 'the version seen a moment ago');
+          clock += 11 * 60000;
+          assert.deepStrictEqual(await k.ready(), { ok: true }, 'the version seen a while ago: asked again by the run');
+          const r5 = await k.make(SPEC);
+          assert.deepStrictEqual([r5.by, checks.length - c5, spawns.length - s5k], ['codex', 1, 1], 'a new check, passed, then the run');
+          assert.deepStrictEqual(await k.ready(), { ok: true });
+          VERSION = 'codex-cli 0.160.0\n';
+        }
+
+        // one that couldn't be checked, or didn't end in time: a none, kept only for this window, so a reload tries again
+        fs.writeFileSync(exe, '#!/bin/sh\n# a stand-in, slow\n');
+        checkReplies.push({ ok: false, why: "didn't end the check in 30 s; stopped" });
+        const slow = `no Claude on ${host}; this Codex (0.160.0) didn't end the check in 30 s; stopped, so it isn't used`;
+        assert.deepStrictEqual([await k.make(SPEC), await k.ready()], [{ none: slow }, { ok: false, why: slow }]);
+        assert.ok(!k.globalState._dump()['agents.codexChecks'].some((c) => /didn't end/.test(c.why || '')), 'not kept for good');
+      } finally { k.perch.dispose(); VERSION = 'codex-cli 0.159.0\n'; fs.rmSync(bin, { recursive: true, force: true }); }
+    }
+
+    // AWS credentials alone count as no Claude: the machine's AWS keys, which the meter's check takes for Claude's on
+    // Bedrock, but no Claude profile, no login, no Bedrock switch
+    process.env.AWS_ACCESS_KEY_ID = 'AKIA' + 'FAKEFAKEFAKE0000'; process.env.AWS_SECRET_ACCESS_KEY = 'fake-secret';
+    try {
+      const a = await machine({ meter: { login: false, awsCreds: true } });
+      assert.deepStrictEqual([a.perch.meter.canRun('api'), a.perch.machineHasClaude()], [true, false]);
+      const s8 = spawns.length;
+      assert.deepStrictEqual([await a.ready(), (await a.make(SPEC)).by, spawns[s8].exe], [{ ok: true }, 'codex', CODEX]);
+      a.perch.dispose();
+    } finally { delete process.env.AWS_ACCESS_KEY_ID; delete process.env.AWS_SECRET_ACCESS_KEY; }
+
+    // what else counts as Claude, each alone: Connect Claude's key file, the variables, ~/.claude's login, a gateway in
+    // ~/.claude/settings.json
+    const has = await machine();
+    const settingsDir = path.join(has.home, 'claude-settings'); fs.mkdirSync(settingsDir, { recursive: true });
+    has.perch.meter.meter.settingsPath = path.join(settingsDir, 'settings.json');   // a throwaway ~/.claude/settings.json
+    const keyOfClaude = require('../src/claudeConnections').anthropicKeyFile(has.home);
+    for (const [what, on, off] of [
+      ['ANTHROPIC_API_KEY', () => { process.env.ANTHROPIC_API_KEY = 'sk-ant-fake'; }, () => { delete process.env.ANTHROPIC_API_KEY; }],
+      ['CLAUDE_CODE_USE_BEDROCK', () => { process.env.CLAUDE_CODE_USE_BEDROCK = '1'; }, () => { delete process.env.CLAUDE_CODE_USE_BEDROCK; }],
+      ['ANTHROPIC_BASE_URL', () => { process.env.ANTHROPIC_BASE_URL = 'https://gw.acme.example'; }, () => { delete process.env.ANTHROPIC_BASE_URL; }],
+      ['ANTHROPIC_AUTH_TOKEN', () => { process.env.ANTHROPIC_AUTH_TOKEN = 'gw-token-fake'; },
+        () => { delete process.env.ANTHROPIC_AUTH_TOKEN; }],
+      ['the login', () => { has.box.login = true; }, () => { has.box.login = false; }],
+      ['the key file', () => { fs.mkdirSync(path.dirname(keyOfClaude), { recursive: true }); fs.writeFileSync(keyOfClaude, 'sk-ant-fake\n', { mode: 0o600 }); }, () => fs.rmSync(keyOfClaude)],
+      ['a gateway in its settings', () => { has.box.settingsEnv = { ANTHROPIC_BASE_URL: 'https://gw.acme.example' }; }, () => { delete has.box.settingsEnv; }],
+      ['an apiKeyHelper', () => { fs.writeFileSync(has.perch.meter.meter.settingsPath, JSON.stringify({ apiKeyHelper: '/opt/acme/key' })); }, () => { fs.rmSync(has.perch.meter.meter.settingsPath); }],
+      ['a Claude profile', () => { has.perch.profiles.list.profiles.push(HOME_P); }, () => { has.perch.profiles.list.profiles.pop(); }],
+    ]) {
+      on();
+      try { assert.strictEqual(has.perch.machineHasClaude(), true, what); } finally { off(); }
+      assert.strictEqual(has.perch.machineHasClaude(), false, what + ' gone');
+    }
+    has.perch.dispose();
+
+    // a machine with Claude never starts codex: its Claude profile signed out, a Claude run that fails; a good Claude
+    // run's answer says by: 'claude', and is counted under today's name
+    const c = await machine({ profiles: { version: 1, profiles: [HOME_P, CX], last: { claude: 'p-home', codex: 'p-cx' } } });
+    assert.strictEqual(c.perch.machineHasClaude(), true);
+    const s9 = spawns.length;
+    assert.deepStrictEqual([await c.ready(), await c.make(SPEC)], [{ ok: false, why: 'claude (personal): Signed out.' }, { none: 'claude (personal): Signed out.' }]);
+    assert.strictEqual(spawns.length, s9, 'nothing run, codex least of all');
+    c.box.login = true;
+    replies.push({ err: 'Error: overloaded\n', code: 1 });
+    assert.deepStrictEqual(await c.make(SPEC), { none: 'claude exited with code 1' });
+    const r9 = await c.make(SPEC);
+    assert.deepStrictEqual([spawns.slice(s9).map((s) => s.exe), r9.by, Object.keys(c.day())], [['/opt/claude', '/opt/claude'], 'claude', ['runs.teams.reason']]);
+    assert.deepStrictEqual(spawns[s9 + 1].args.slice(0, 3), ['-p', '--model', 'haiku']);
+    assert.deepStrictEqual(c.told(0).filter((l) => !/none/.test(l)), ['TL;DR of teams:chat-1: 1 line from 2 messages; verdict: no (fyi)'], "Claude's line as today");
+    c.perch.dispose();
+
+    // the output: never a message's text, nor a line's
+    const output = [m, q, so, b, c].flatMap((w) => w.ui.traces).join('\n');
+    for (const text of [OLD.text, ASK.text, OLD.from, ASK.from, 'Release crew', 'Ana asks you', 'sk-profile-key-1', 'sk-shell-key']) assert(!output.includes(text), text);
+    for (const [k, v] of Object.entries(hadVars)) if (v !== undefined) process.env[k] = v;
   }
   {
     // perch.findPrSession and perch.openPrSession: kestrel asks which session made a PR, and opens it when its line is
@@ -4261,42 +4816,64 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- perch.sessionCount and perch.openGatewayTab (Agentic Works' Get started, with the company file's gateway.openTabOnTalk):
-  // each answers once the wait for restored tabs is over; perch.sessionOpen says whether any tab is open
+  // ---- perch.sessionCount and perch.openFirstTab (Agentic Works' Get started's first run, with the company file's
+  // gateway.openTabOnTalk, note 133): each answers once the wait for restored tabs is over; perch.sessionOpen says
+  // whether any tab is open
   {
     const fs = require('fs'), os = require('os'), path = require('path');
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-gwtab-')), gwFile = path.join(dir, 'env');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-first-tab-')), gwFile = path.join(dir, 'env');
     fs.writeFileSync(gwFile, 'export ANTHROPIC_BASE_URL=https://gw.example/llm-api\nexport ANTHROPIC_AUTH_TOKEN=t\n');
     const opened = (m) => m.ui.contexts.filter((c) => c[0] === 'perch.sessionOpen').map((c) => c[1]);
-    // no usable gateway: notReady, and nothing opens
-    {
-      const m = install();
-      assert.strictEqual(await within(m.commands['perch.openGatewayTab']()), 'notReady');
-      assert.strictEqual(m.perch.sessions.length, 0, 'no tab without a gateway');
+    // the profile new tabs start on can't run (claude (personal), signed out), or there is none: notReady, none opens
+    for (const o of [{ meter: { login: false } }, { profiles: [] }]) {
+      const m = install(undefined, o);
+      assert.strictEqual(await within(m.commands['perch.openFirstTab']()), 'notReady');
+      assert.strictEqual(m.perch.sessions.length, 0, 'no tab');
       m.perch.dispose();
     }
     {
-      const m = install(undefined, { config: { 'claude.gatewayEnv': gwFile } });
+      const m = install();   // claude (personal), signed in: new tabs start on it
       let answered = false;
       const count = m.commands['perch.sessionCount']().then((c) => { answered = true; return c; });
       await flush();
       assert.strictEqual(answered, false, 'the count waits for the restored tabs');
       assert.strictEqual(await within(count), 0, 'no tab yet');
       assert.deepStrictEqual(opened(m), [false], 'perch.sessionOpen: false from the start');
-      assert.strictEqual(await within(m.commands['perch.openGatewayTab']()), 'opened');
-      assert.deepStrictEqual(m.perch.sessions.map((s) => [s.kind, s.location, s.onGateway()]), [['claude', 'editor', true]], 'a Claude tab on the gateway, in an editor though new tabs go to the sidebar');
+      assert.strictEqual(await within(m.commands['perch.openFirstTab']()), 'opened');
+      assert.deepStrictEqual(m.perch.sessions.map((s) => [s.kind, s.location, s.profile]), [['claude', 'editor', 'p-home']], 'a Claude tab on it, in an editor though new tabs go to the sidebar');
       assert.deepStrictEqual(opened(m), [false, true], 'perch.sessionOpen: true once it is open');
       assert.strictEqual(m.perch.sessions[0].prefill, '', 'asked without a fill: an empty box');
       m.perch.closeSession(m.perch.sessions[0].id);
-      assert.strictEqual(await within(m.commands['perch.openGatewayTab']({ fill: 'Hello' })), 'opened');
+      assert.strictEqual(await within(m.commands['perch.openFirstTab']({ fill: 'Hello' })), 'opened');
       assert.strictEqual(m.perch.sessions[0].prefill, 'Hello', 'Get started\'s "Hello", waiting for the page, which types it and takes the focus');
-      assert.strictEqual(await within(m.commands['perch.openGatewayTab']({ fill: 'Hello' })), 'revealed', 'asked again: the open tab is shown');
+      assert.strictEqual(await within(m.commands['perch.openFirstTab']({ fill: 'Hello' })), 'revealed', 'asked again: the open tab is shown');
       assert.strictEqual(m.perch.sessions[0].prefill, 'Hello', 'and nothing more typed in it');
       assert.strictEqual(m.perch.sessions.length, 1, 'no second tab');
       assert.strictEqual(await within(m.commands['perch.sessionCount']()), 1);
       m.perch.closeSession(m.perch.sessions[0].id);
       assert.deepStrictEqual(opened(m), [false, true, false, true, false], 'perch.sessionOpen: false once it is closed');
       m.perch.dispose();
+    }
+    // a gateway profile new tabs start on: once its key's check has passed; a tab on it, in the sidebar say, shown
+    {
+      const realFetch = globalThis.fetch, out = [];
+      globalThis.fetch = () => new Promise((resolve) => out.push(resolve));   // the gateway answers when the case says
+      try {
+        const GW = { id: 'p-g', name: 'AI gateway', vendor: 'claude', way: 'gateway', gatewayFile: gwFile };
+        const HOME = { id: 'p-home', name: 'claude (personal)', vendor: 'claude', way: 'signIn', folder: '~/.claude' };
+        const m = install(undefined, { config: { 'claude.gatewayEnv': gwFile }, profiles: { version: 1, profiles: [HOME, GW], last: { claude: 'p-g', codex: null } } });
+        await flush();
+        assert.deepStrictEqual([out.length > 0, await within(m.commands['perch.openFirstTab']())], [true, 'notReady'], 'its key\'s check still out');
+        while (out.length) out.shift()({ ok: true, status: 200, json: async () => ({ data: [{ id: 'router' }] }), text: async () => '' });
+        await flush(); await flush();
+        assert.strictEqual(await within(m.commands['perch.openFirstTab']()), 'opened');
+        assert.deepStrictEqual(m.perch.sessions.map((s) => [s.location, s.profile]), [['editor', 'p-g']], 'on the gateway\'s profile');
+        m.perch.closeSession(m.perch.sessions[0].id);
+        const s = m.commands['perch.newClaude']();
+        assert.deepStrictEqual([s.location, s.profile], ['sidebar', 'p-g']);
+        assert.deepStrictEqual([await within(m.commands['perch.openFirstTab']()), m.perch.sessions.length], ['revealed', 1], 'shown where it is');
+        m.perch.dispose();
+      } finally { globalThis.fetch = realFetch; }
     }
     // a restored tab in the sidebar counts
     {
@@ -6505,7 +7082,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // Show: the values go to that tab's page, addressed to the note, and nowhere else; a second Show asks again
       let k = v.got.length;
       v.fire({ type: 'noteAction', sid: c, action: n1.actions[1].id }); await flush();
-      assert.deepStrictEqual(v.got.slice(k), [{ type: 'event', sid: c, ev: { kind: 'noteShow', nid: n1.nid, values: [{ name: 'Secret assignment', value: VAL }] } }], 'to the page, for the note');
+      // a usage write by another live meter in this process may post a `meter` message meanwhile: not this note's
+      assert.deepStrictEqual(v.got.slice(k).filter((x) => x.type !== 'meter'), [{ type: 'event', sid: c, ev: { kind: 'noteShow', nid: n1.nid, values: [{ name: 'Secret assignment', value: VAL }] } }], 'to the page, for the note');
       assert(!leaked() && !s.history.some((e) => e.kind === 'noteShow'), 'and kept by nothing');
       k = v.got.length;
       v.fire({ type: 'noteAction', sid: cx, action: n1.actions[1].id }); await flush();
@@ -7058,14 +7636,21 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const bars = m.ui.bars.filter((b) => b.id === 'perch.codebaseIndex');
       assert.strictEqual(bars.length, 1, 'search on: one item');
       assert.deepStrictEqual([bars[0].prio, bars[0].command, bars[0].shown, bars[0].text], [50, 'perch.codebaseIndex.pause', true, '$(sync~spin) Indexing 8/10']);
+      // the pages hear the same state, for the index panel's line and the footer's pill (the status bar is hidden by
+      // default): as a page comes up, and as it changes
+      const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+      const heard = () => v.got.filter((g) => g.type === 'indexing').map((g) => g.indexing);
+      assert.deepStrictEqual(heard(), [{ state: 'indexing', ready: 8, copies: 10, why: null, job: null }], 'a page that comes up: the state as it is');
       await m.commands['perch.codebaseIndex.pause']();
       assert.strictEqual(m.ibox.userPaused, true);
       assert(/Indexing paused/.test(bars[0].text), bars[0].text);
+      assert.deepStrictEqual(heard().pop(), { state: 'paused', ready: 8, copies: 10, why: null, job: null }, 'and each change');
       await m.commands['perch.codebaseIndex.pause']();
       assert.strictEqual(m.ibox.userPaused, false);
       assert(/Indexing 8\/10/.test(bars[0].text) && !/paused/.test(bars[0].text), bars[0].text);
       m.changeConfig({ 'codebaseIndex.enabled': false }); await flush(); await flush();
       assert.strictEqual(bars[0].shown, false, 'search off: hidden');
+      assert.strictEqual(heard().pop(), null, 'and the pages told: nothing is indexing');
       m.perch.dispose();
       assert.strictEqual(bars[0].disposed, true, 'gone with the window');
     } finally { if (was === undefined) delete process.env.CODEINDEX_CACHE; else process.env.CODEINDEX_CACHE = was; }
@@ -7328,12 +7913,35 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.ui.answers.push('Not Now');
     let a = await ask();
     assert.deepStrictEqual(a.folders.map((f) => [f.root, f.kind]), [[real(repoA), 'checkout'], [real(S), 'folder']]);
-    assert.deepStrictEqual([a.progress, a.folders[0].from, a.folders[0].back], [null, 'none', null], 'no service: no progress');
+    assert.deepStrictEqual([a.indexing, a.folders[0].from, a.folders[0].back, 'totals' in a], [null, 'none', null, false], 'no service: no indexing; a poll: no totals');
     m.ibox.status = { meaning: false, service: true, folders: [real(repoA), real(S)].map((r) => ({ name: path.basename(r), root: r, off: false, built: true, files: 3, sections: 4, vectors: 0, updated: 1, updating: false, embedding: false, ignore: [], queued: null, failed: false, paused: null })) };
-    m.ibox.progress = { copies: 10, waiting: 3, paused: 'battery' };
+    m.ibox.progress = { pid: process.pid, copies: 10, waiting: 3, paused: 'battery' };
     a = await ask();
-    assert.deepStrictEqual(a.progress, { copies: 10, waiting: 3, paused: 'battery' }, 'the service runs: its progress');
-    m.ibox.status = null; m.ibox.progress = null;
+    assert.deepStrictEqual(a.indexing, { state: 'waits', ready: 7, copies: 10, why: 'on battery', job: null }, 'the service runs: what its indexer does, as the status bar says it');
+    // the panel's pause (its line's button): the user's pause, as the status bar's, and the panel answered
+    a = await next(() => v.fire({ type: 'searchPause', sid: c }));
+    assert.deepStrictEqual([m.ibox.userPaused, a.indexing.state], [true, 'paused']);
+    a = await next(() => v.fire({ type: 'searchPause', sid: c }));
+    assert.deepStrictEqual([m.ibox.userPaused, a.indexing.state], [false, 'waits'], 'and resumed');
+    // the totals (note 206): asked of the service when the panel opens and at its refresh, never at its polls: its count
+    // over every repository it keeps up to date, with the time; or why there is none
+    const REPOS = { copies: 161, indexed: 158, failed: 1, files: 48210, sections: 402113, vectors: 390050, by_meaning: 150, with_sections: 159, off: 3 };
+    m.ibox.totals = { meaning: true, totals: { repositories: REPOS } };
+    const asked = m.ibox.totalsAsked || 0, t0 = Date.now();
+    a = await next(() => v.fire({ type: 'indexStatus', sid: c, totals: true }));
+    assert.deepStrictEqual([a.totals.meaning, a.totals.repositories, a.totals.at >= t0, a.totalsWhy, m.ibox.totalsAsked - asked], [true, REPOS, true, undefined, 1]);
+    a = await ask();
+    assert.deepStrictEqual(['totals' in a, m.ibox.totalsAsked - asked], [false, 1], 'a poll: not asked');
+    m.ibox.totals = { meaning: true, totals: null };
+    a = await next(() => v.fire({ type: 'indexStatus', sid: c, totals: true }));
+    assert.deepStrictEqual([a.totals, a.totalsWhy], [null, 'The search service has not read the search switches yet.']);
+    m.ibox.totals = null;
+    a = await next(() => v.fire({ type: 'indexStatus', sid: c, totals: true }));
+    assert.deepStrictEqual([a.totals, a.totalsWhy], [null, 'The search service did not answer.']);
+    m.ibox.status = null; m.ibox.progress = { pid: process.pid, copies: 10, waiting: 3, paused: null }; m.ibox.totals = { meaning: true, totals: { repositories: REPOS } };
+    a = await next(() => v.fire({ type: 'indexStatus', sid: c, totals: true }));
+    assert.deepStrictEqual([a.totals, a.totalsWhy, a.indexing], [null, 'The search service is not running, so the other repositories are not counted.', null], 'none running: not counted, whatever an old socket says; its progress.json, left behind, not read');
+    m.ibox.progress = null;
     a = await next(() => v.fire({ type: 'searchFolder', sid: c, root: real(repoA), kind: 'checkout', on: false }));
     assert.deepStrictEqual([a.folders[0].on, a.folders[0].from], [false, 'copy']);
     a = await next(() => v.fire({ type: 'searchBack', sid: c, root: real(repoA), kind: 'checkout' }));
@@ -7912,7 +8520,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // no file yet: nothing offers a tab on the gateway, but the command and the footer's menu still lead to one
       const gwNow = (mm) => { const g = mm.perch.gateway(); return [g.file, g.exists, g.ok]; };   // the window's gateway file: where, there, in order
       assert.deepStrictEqual([gwNow(m), 'gateway' in v.lastTabs()], [[file, false, false], false], 'no file; the tabs say nothing of it, each pill its own profile\'s');
-      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection'), [['perch.claudeConnected', false], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (and, with no Claude profile, that Claude is not connected: R68)');
+      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection'), [['perch.claudeConnected', false], ['perch.companySignedIn', false], ['perch.newTabReady', false], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (and, with no Claude profile, that Claude is not connected: R68, nor a profile new tabs start on ready: note 133)');
       m.picks.push((i) => i.gateway); assert.strictEqual(await m.commands['perch.new'](), null, 'the quick pick has no gateway entry');
       await m.commands['perch.newClaudeGateway']();
       let t = v.lastTabs(); const g = t.tabs[0].id;
@@ -8856,8 +9464,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     r.perch.dispose(); m.perch.dispose();
   }
 
-  // ---- Build's task count (Sean, 2026-11-24): from the SDD ledger the session's tool calls last named, else the one at the
-  // git root of the plan in the skill's args; read again as calls come back and as a turn ends; only in Build
+  // ---- Build's task count (Sean, 2026-11-24): from the SDD ledgers the session's tool calls named, the newest that can be
+  // read of its plan's, else the one at the git root of the plan in the skill's args; read again as calls come back and as a
+  // turn ends; only in Build
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-sdd-')), repo = path.join(root, 'r.wt'), plan = path.join(repo, 'docs', 'plans', 'x.md');
@@ -8881,6 +9490,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     write(6); v.fire({ type: 'send', sid: c, text: 'next task' }); await flush();
     assert(await until(() => v.tab(c).phase.progress.done === 6), 'read again as the turn ends');
     assert(!('progress' in m.memento._dump()['perch.sessions.v1'].sessions.find((x) => x.id === c)), 'not saved with the tab');
+    // named again by a path relative to a folder the tab's is not (a sub-agent's, after its cd): the one named before, so the
+    // count stays (Sean, 2026-12-19: "it was showing task 6 earlier")
+    knobs.tools = [{ name: 'Bash', input: { command: 'tail -3 .superpowers/sdd/x/progress.md' }, sub: true }];
+    write(7); v.fire({ type: 'send', sid: c, text: 'next task' }); await flush();
+    assert(await until(() => v.tab(c).phase.progress && v.tab(c).phase.progress.done === 7), 'a relative path the tab\'s folder lacks: the ledger named before');
+    // first named by a relative path after a cd: from the folder the command went to
+    v.fire({ type: 'new', kind: 'claude' }); const c4 = v.lastTabs().active;
+    knobs.skills = [{ skill: SDD }]; knobs.tools = [{ name: 'Bash', input: { command: 'cd ' + repo + ' && cat .superpowers/sdd/x/progress.md' }, sub: false }];
+    v.fire({ type: 'send', sid: c4, text: 'build it' }); await flush();
+    assert(await until(() => v.tab(c4).phase && v.tab(c4).phase.progress), 'a relative one after a cd: counted');
+    assert.deepStrictEqual(v.tab(c4).phase.progress, { done: 7, total: 9 });
+    write(6); v.fire({ type: 'activate', sid: c });
     v.fire({ type: 'send', sid: c, text: '/finishing-a-development-branch' }); await flush(); await wait(30);
     assert.deepStrictEqual(v.tab(c).phase, { phase: 'Finish', skill: 'finishing-a-development-branch' }, 'only Build has a count');
     // no ledger named: the one the plan in the skill's args has, at its repo's git root
@@ -8890,14 +9511,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(await until(() => v.tab(c2).phase && v.tab(c2).phase.progress), 'from the plan in its args');
     assert.deepStrictEqual(v.tab(c2).phase.progress, { done: 6, total: 9 });
     // a ledger named that cannot be read: no count
-    v.fire({ type: 'new', kind: 'claude' }); const c3 = v.lastTabs().active;
+    v.fire({ type: 'new', kind: 'claude' }); const c5 = v.lastTabs().active;
     knobs.skills = [{ skill: SDD }]; knobs.tools = [{ name: 'Bash', input: { command: 'cat ' + path.join(root, 'gone', '.superpowers', 'sdd', 'x', 'progress.md') } }];
-    v.fire({ type: 'send', sid: c3, text: 'build it' }); await flush(); await wait(50);
-    assert.deepStrictEqual(v.tab(c3).phase, { phase: 'Build', skill: SDD }, 'no such ledger: the plain Build');
+    v.fire({ type: 'send', sid: c5, text: 'build it' }); await flush(); await wait(50);
+    assert.deepStrictEqual(v.tab(c5).phase, { phase: 'Build', skill: SDD }, 'no such ledger: the plain Build');
     // a reopened session: the ledger from its record's hints
-    const s3 = m.perch.get(c3); s3.phase = null; s3.recordPhase({ phase: 'Build', skill: SDD, ledger });
-    assert(await until(() => v.tab(c3).phase.progress), 'from the record');
-    assert.deepStrictEqual(v.tab(c3).phase.progress, { done: 6, total: 9 });
+    const s3 = m.perch.get(c5); s3.phase = null; s3.recordPhase({ phase: 'Build', skill: SDD, ledgers: [ledger] });
+    assert(await until(() => v.tab(c5).phase.progress), 'from the record');
+    assert.deepStrictEqual(v.tab(c5).phase.progress, { done: 6, total: 9 });
     m.perch.dispose(); fs.rmSync(root, { recursive: true, force: true });
   }
 
@@ -9852,6 +10473,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     };
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-acme-')), acme = path.join(cdir, 'company.json');
     fs.writeFileSync(acme, JSON.stringify({ name: 'Acme', gateway: { name: 'Acme Gateway', baseUrls: ['https://gw.acme.example/llm-api'], keyPage: 'https://keys.acme.example/' } }));
+    // the company with its email step too (CO_NO_SI), and with its sign-in profile on that email (CO_SI, note 133)
+    const CO_NO_SI = path.join(cdir, 'company-email.json'), CO_SI = path.join(cdir, 'company-sign-in.json');
+    {
+      const withEmail = Object.assign(JSON.parse(fs.readFileSync(acme, 'utf8')), { email: { domain: 'acme.example', env: 'ACME_EMAIL' } });
+      fs.writeFileSync(CO_NO_SI, JSON.stringify(withEmail));
+      fs.writeFileSync(CO_SI, JSON.stringify(Object.assign({ signIn: { name: 'Claude Enterprise', browserCommand: ['/opt/acme/sign-in-browser'] } }, withEmail)));
+    }
     const view = (m) => { const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); return v; };
     const tabs = (...sessions) => ({ 'perch.sessions.v1': { active: sessions[0].id, counters: { claude: sessions.length, codex: 0 }, sessions: sessions.map((s) => Object.assign({ kind: 'claude', title: s.id, titled: true, location: 'sidebar' }, s)) } });
     const WORK = { id: 'p-1', name: 'Work', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' };
@@ -9993,10 +10621,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // (on macOS a read of ~/.claude's login may run `security`; these are the profiles', which the view reads for them)
       const m = open(tabs({ id: 'h', profile: 'p-0' }, { id: 'i', profile: 'p-0' }), { profiles: [HOME_P] }); await flush();
       // the tabs' own reads: Get started's tick reads its profile afresh each time (R68), as it read whether Claude could
-      // run before; on macOS meter.js keeps the Keychain's answer a few seconds for it (the Keychain tests below)
-      const read = m.perch.readCredentials.bind(m.perch), tick = m.perch.claudeConnected.bind(m.perch); let reads = 0, ticking = false;
+      // run before, and so do its sign-in step and its first run's tab (note 133); on macOS meter.js keeps the
+      // Keychain's answer a few seconds for them (the Keychain tests below)
+      const read = m.perch.readCredentials.bind(m.perch); let reads = 0, ticking = 0;
       m.perch.readCredentials = (...a) => { if (!ticking) reads++; return read(...a); };
-      m.perch.claudeConnected = () => { ticking = true; try { return tick(); } finally { ticking = false; } };
+      for (const k of ['claudeConnected', 'companySignedIn', 'newTabReady']) {
+        const f = m.perch[k].bind(m.perch);
+        m.perch[k] = () => { ticking++; try { return f(); } finally { ticking--; } };
+      }
       const v = view(m); await flush();
       const realNow = Date.now, hadKey = process.env.ANTHROPIC_API_KEY; let later = 0, r0, r1, r2;
       Date.now = () => realNow() + later;
@@ -12456,6 +13088,701 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(none.profiles().profiles, []);
     });
 
+    // ---- the company's sign-in profile (note 133): a company file's signIn adds it just before the gateway's, in a
+    // folder chosen as Add chooses one, and its account is the company email Get started's email step saved
+    const SI = 'company-sign-in', BEN = 'ben.carter@acme.example', ANA = 'ana.silva@acme.example', KIM = 'kim.lee@acme.example';
+    const SAVED = { 'agenticWorks.email': BEN };   // the address the email step saved, which every part reads
+    const MARK = 'perch.companySignIn.email';      // this install's own mark of the saved email it last took
+    const ids = (m) => ((m.profiles() || {}).profiles || []).map((p) => p.id);   // no list written: none
+    const signInProfile = (m) => m.profiles().profiles.find((p) => p.id === SI);
+    const accountsOf = (m) => require('../src/profileAccounts').readAccounts(m.perch.accountsFile());
+    const ownFolder = (m) => tilde(m, folderFor(SI, m.home));
+
+    await it('the company\'s sign-in profile: before the gateway\'s, on ~/.claude when free and logged out, its account the saved email (note 133)', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED, meter: { login: false } }); await flush();
+      assert.deepStrictEqual(ids(m), [SI, 'company'], 'just before the gateway\'s');
+      assert.deepStrictEqual(signInProfile(m), { id: SI, name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, folder: '~/.claude' }, 'on ~/.claude, no folder made');
+      assert.deepStrictEqual([accountsOf(m)[SI], m.globalState.get(MARK)], [{ email: BEN }, BEN], 'its account: the company email saved, and this install\'s mark of it');
+      assert.strictEqual(require('../src/profiles').lastUsed(m.profiles(), 'claude').id, SI, 'none used yet: new tabs start on it, first');
+      assert.deepStrictEqual([m.perch.companySignIn(), m.perch.profileCtx().companySignIn], [{ name: 'Claude Enterprise', browserCommand: ['/opt/acme/sign-in-browser'] }, true], 'the company file\'s signIn');
+    });
+
+    await it('~/.claude another profile\'s, or holding a login: a folder of its own, made; the login there left alone and not adopted', async (open) => {
+      // another profile's, signed out
+      const a = open(undefined, { company: CO_SI, globals: SAVED, profiles: [HOME_P], meter: { login: false } }); await flush();
+      assert.deepStrictEqual(ids(a), [SI, 'company', 'p-0']);
+      assert.deepStrictEqual([signInProfile(a).folder, signInProfile(a).made, accountsOf(a)[SI]], [ownFolder(a), { folder: true }, { email: BEN }], 'a folder of its own, made; the saved email');
+      // no profile's, and Kim signed in there before the start that adds it
+      const m0 = open(); m0.perch.dispose();
+      const creds = path.join(m0.home, '.claude', '.credentials.json'), homeJson = path.join(m0.home, '.claude.json');
+      logIn(path.dirname(creds), 'kims-login'); fs.writeFileSync(homeJson, oauth(KIM, 'acct-kim', 'org-kim'));
+      const files = () => [creds, homeJson].map((f) => fs.readFileSync(f, 'utf8')), was = files();
+      const b = open(m0.memento._dump(), { company: CO_SI, globals: SAVED }); await flush();
+      assert.deepStrictEqual(ids(b), [SI, 'company']);
+      assert.deepStrictEqual([signInProfile(b).folder, signInProfile(b).made], [ownFolder(b), { folder: true }], 'a folder of its own, made');
+      assert.deepStrictEqual(files(), was, '~/.claude\'s login and its account as they were');
+      assert.strictEqual(require('../src/profileLaunch').profileReady(signInProfile(b), b.perch.profileCtx()).reason, 'Signed out.', 'its own folder has no login: Kim\'s isn\'t its');
+      assert.deepStrictEqual(accountsOf(b)[SI], { email: BEN }, 'the saved email, never the login\'s');
+    });
+
+    await it('Windows, ~/.claude taken: not added, said in the output', async (open) => {
+      const P = require('../src/profiles');
+      const m = open(undefined, { company: CO_SI, globals: SAVED, profiles: [HOME_P], meter: { login: false } }); await flush();
+      const LINE = 'profiles: the company\'s sign-in profile isn\'t added: ~/.claude is another profile\'s or holds a login, and a folder of its own isn\'t offered on Windows';
+      const said = () => m.ui.traces.filter((t) => t.endsWith(' ' + LINE)).length;
+      const c = m.perch.company(), entry = (list) => m.perch.companySignInEntry(list, c, 'win32');
+      const unlisted = P.ensureCompanySignIn(m.profiles(), null), noHome = P.removeProfile(unlisted, 'p-0').list;
+      assert.strictEqual(said(), 0, 'not said off Windows');
+      assert.deepStrictEqual([entry(unlisted), said()], [null, 1], '~/.claude another profile\'s: not added, and said');
+      m.box.login = true;
+      assert.deepStrictEqual([entry(noHome), said()], [null, 2], 'no profile\'s, holding a login: the same');
+      m.box.login = false;
+      assert.deepStrictEqual(entry(noHome), { name: 'Claude Enterprise', folder: '~/.claude' }, 'free and signed out: ~/.claude, on Windows too');
+      assert.deepStrictEqual([entry(m.profiles()), said()], [{ name: 'Claude Enterprise', folder: ownFolder(m) }, 2], 'listed: its folder as it is');
+      // a folder of its own from before, there on disk: coming back, it takes it elsewhere, never on Windows
+      fs.mkdirSync(folderFor(SI, m.home), { recursive: true });
+      assert.deepStrictEqual([entry(unlisted), said()], [null, 3], 'not on Windows');
+      assert.deepStrictEqual(m.perch.companySignInEntry(unlisted, c, 'linux'), { name: 'Claude Enterprise', folder: ownFolder(m), made: { folder: true } }, 'elsewhere');
+    });
+
+    await it('an install from before: the profile goes before the gateway\'s, new tabs start where they did', async (open) => {
+      const GATEWAY = { id: 'company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true };
+      const m = open(undefined, { company: CO_SI, globals: Object.assign({ 'perch.profiles.upgraded': true }, SAVED), profiles: [GATEWAY, WORK] }); await flush();
+      assert.deepStrictEqual(ids(m), [SI, 'company', 'p-1']);
+      assert.deepStrictEqual([m.profiles().last.claude, require('../src/profiles').lastUsed(m.profiles(), 'claude').id], ['company', 'company'], 'the first before it came: new tabs start there still');
+    });
+
+    await it('no signIn: nothing added', async (open) => {
+      for (const company of [CO_NO_SI, undefined]) {
+        const m = open(undefined, { company, globals: SAVED }); await flush();
+        assert.deepStrictEqual(ids(m), company ? ['company'] : [], 'no sign-in profile');
+        assert.deepStrictEqual([accountsOf(m), m.globalState.get(MARK)], [{}, undefined], 'no account kept');
+        assert.strictEqual(fs.existsSync(path.join(m.home, '.config', 'agentic-works', 'profiles')), false, 'no folder made');
+        assert.deepStrictEqual([m.perch.companySignIn(), m.perch.profileCtx().companySignIn], [null, false]);
+        m.perch.dispose();
+      }
+    });
+
+    await it('a file without signIn takes it off the list only; it comes back as it was; a file that doesn\'t load changes nothing', async (open) => {
+      const ready = (w) => require('../src/profileLaunch').profileReady(signInProfile(w), w.perch.profileCtx());
+      const m = open(undefined, { company: CO_SI, globals: SAVED }); await flush();
+      const p = signInProfile(m), folder = folderIn(m, p);
+      assert.deepStrictEqual([p.folder, p.made], [ownFolder(m), { folder: true }], 'a folder of its own: ~/.claude holds a login');
+      // signed in there on its account, kept with its ids; the last used
+      await lands(folder, oauth(BEN, 'acct-ben', 'org-acme'));
+      const KEPT = { email: BEN, accountUuid: 'acct-ben', organizationUuid: 'org-acme' };
+      keepAccounts(m, { [SI]: KEPT });
+      m.perch.noteProfileUsed(SI);
+      assert.deepStrictEqual([ready(m).ok, m.profiles().last.claude], [true, SI]);
+      m.perch.dispose();
+      // the file loads without signIn: off the list, and no longer the last used; nothing of it goes
+      const off = open(m.memento._dump(), { company: CO_NO_SI, globals: m.globalState._dump() }); await flush();
+      assert.deepStrictEqual([ids(off), off.profiles().last.claude], [['company'], null], 'off the list');
+      assert.deepStrictEqual([fs.existsSync(path.join(folder, '.credentials.json')), accountsOf(off)[SI]], [true, KEPT], 'its folder, its login and its account stay');
+      off.perch.dispose();
+      // signIn again, ~/.claude free and signed out by then: back in its own folder, as it was, signed in
+      const back = open(off.memento._dump(), { company: CO_SI, globals: off.globalState._dump(), meter: { login: false } }); await flush();
+      assert.deepStrictEqual([ids(back), signInProfile(back), accountsOf(back)[SI], ready(back).ok], [[SI, 'company'], p, KEPT, true], 'its folder and account as they were');
+      const listWas = back.profiles();
+      back.perch.dispose();
+      // a company file that doesn't load: the list as it was
+      const bad = path.join(cdir, 'half-written-sign-in.json'); fs.writeFileSync(bad, '{ "name": ');
+      const unread = open(back.memento._dump(), { company: bad, globals: back.globalState._dump() }); await flush();
+      assert.deepStrictEqual([unread.profiles(), accountsOf(unread)[SI]], [listWas, KEPT], 'the list, and its account, as they were');
+    });
+
+    await it('one on ~/.claude, signed in there on the account kept for it, comes back on ~/.claude: its login untouched', async (open) => {
+      const ready = (w) => require('../src/profileLaunch').profileReady(signInProfile(w), w.perch.profileCtx());
+      const m = open(undefined, { company: CO_SI, globals: SAVED, meter: { login: false } }); await flush();
+      assert.strictEqual(signInProfile(m).folder, '~/.claude');
+      // signed in there on Ben's account, kept with its ids
+      const creds = path.join(m.home, '.claude', '.credentials.json'), homeJson = path.join(m.home, '.claude.json');
+      logIn(path.dirname(creds), 'bens-login'); fs.writeFileSync(homeJson, oauth(BEN, 'acct-ben', 'org-acme')); m.box.login = true;
+      const KEPT = { email: BEN, accountUuid: 'acct-ben', organizationUuid: 'org-acme' };
+      keepAccounts(m, { [SI]: KEPT });
+      assert.strictEqual(ready(m).ok, true);
+      const files = () => [creds, homeJson].map((f) => fs.readFileSync(f, 'utf8')), was = files();
+      m.perch.dispose();
+      const off = open(m.memento._dump(), { company: CO_NO_SI, globals: m.globalState._dump() }); await flush();
+      assert.deepStrictEqual(ids(off), ['company'], 'off the list');
+      off.perch.dispose();
+      // signIn again, ~/.claude holding its login: back there, not in a folder of its own
+      const back = open(off.memento._dump(), { company: CO_SI, globals: off.globalState._dump() }); await flush();
+      assert.deepStrictEqual(signInProfile(back), { id: SI, name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, folder: '~/.claude' }, 'back on ~/.claude, no folder made');
+      assert.deepStrictEqual([accountsOf(back)[SI], files(), ready(back).ok], [KEPT, was, true], 'its account and its login as they were: signed in, nothing signed out');
+      assert.strictEqual(fs.existsSync(path.join(back.home, '.config', 'agentic-works', 'profiles')), false, 'no folder of its own');
+      // another profile on ~/.claude by then: it comes back in a folder of its own, though its account is there
+      const P = require('../src/profiles');
+      const taken = P.addProfile(P.ensureCompanySignIn(back.profiles(), null), HOME_P, { id: 'p-0' }).list;
+      assert.deepStrictEqual(back.perch.companySignInEntry(taken, back.perch.company(), 'linux'), { name: 'Claude Enterprise', folder: ownFolder(back), made: { folder: true } }, '~/.claude another profile\'s');
+    });
+
+    await it('the account follows the saved email', async (open) => {
+      const ready = (w) => require('../src/profileLaunch').profileReady(signInProfile(w), w.perch.profileCtx());
+      // no address saved: no account kept; a login in its folder isn't taken for one at a reading (adoptAccount skips
+      // it), since the company email may not be saved yet
+      const m = open(undefined, { company: CO_SI }); await flush();
+      const folder = folderIn(m, signInProfile(m));
+      assert.deepStrictEqual([accountsOf(m)[SI], m.globalState.get(MARK)], [undefined, undefined], 'nothing kept');
+      await lands(folder, oauth(KIM, 'acct-kim', 'org-kim'));
+      assert.deepStrictEqual([ready(m).ok, accountsOf(m)[SI]], [true, undefined], 'read with no account to hold it to; Kim\'s not taken for it');
+      // one saved, and Get started tells the Agents part: its account, in lower case; Kim's login is on another
+      await m.globalState.update('agenticWorks.email', ' Ben.Carter@acme.example');
+      await m.commands['perch.companyEmailSaved']();
+      assert.deepStrictEqual([accountsOf(m)[SI], m.globalState.get(MARK)], [{ email: BEN }, BEN]);
+      assert.deepStrictEqual(ready(m), { ok: false, reason: `Signed in as ${KIM}, not ${BEN}.` }, 'Kim\'s login: on the wrong account');
+      // signed in on it, its ids kept; this install's email saved as Ana's since it last looked: the account follows
+      // at a start, its ids dropped, and Ben's login then reads as on the wrong account
+      await lands(folder, oauth(BEN, 'acct-ben', 'org-acme'));
+      const BENS = { email: BEN, accountUuid: 'acct-ben', organizationUuid: 'org-acme' };
+      keepAccounts(m, { [SI]: BENS });
+      assert.strictEqual(ready(m).ok, true);
+      m.perch.dispose();
+      const r = open(m.memento._dump(), { company: CO_SI, globals: Object.assign(m.globalState._dump(), { 'agenticWorks.email': ANA }) }); await flush();
+      assert.deepStrictEqual([accountsOf(r)[SI], r.globalState.get(MARK)], [{ email: ANA }, ANA], 'Ana\'s, no ids');
+      assert(traced(r, `profiles: ${SI}: its account follows the company email saved, which changed; the ids kept for the one before are dropped`), 'said in the output');
+      const wrong = ready(r);
+      assert.deepStrictEqual([wrong.ok, wrong.reason.startsWith(`Signed in as ${BEN}, not`)], [false, true], wrong.reason);
+      r.perch.dispose();
+      // Ben's, with its ids, from another install; this install's address Ana's and its mark unset: kept at a start
+      keepAccounts(r, { [SI]: BENS });
+      const globals = r.globalState._dump(); delete globals[MARK];
+      const o = open(r.memento._dump(), { company: CO_SI, globals }); await flush();
+      assert.deepStrictEqual([accountsOf(o)[SI], o.globalState.get(MARK)], [BENS, ANA], 'the account kept, with its ids; the mark Ana\'s');
+      // a save here replaces it at once
+      await o.commands['perch.companyEmailSaved']();
+      assert.deepStrictEqual(accountsOf(o)[SI], { email: ANA }, 'Ana\'s, no ids');
+    });
+
+    // ---- the pair (note 133): the company's sign-in profile and one profile of the user's own may share an account
+    const MINE_P = Object.assign({}, WORK, { name: 'Mine', made: { folder: true } });   // p-1, in a folder of its own
+    const BENS_IDS = { email: BEN, accountUuid: 'a1', organizationUuid: 'o1' };
+    const withPair = async (open, extra = [], kept = {}) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED, profiles: [HOME_P, MINE_P, ...extra], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      keepAccounts(m, Object.assign({ [SI]: { email: BEN }, 'p-1': BENS_IDS }, kept));
+      return m;
+    };
+
+    await it('the pair: the company\'s sign-in profile signs in on the account a profile of the user\'s own has, and that one signs in on it too (note 133)', async (open) => {
+      const m = await withPair(open);
+      const runs = logoutRuns(m);
+      const w = m.perch.profileSignIn(SI); await flush(); await flush();
+      await lands(folderIn(m, signInProfile(m)), oauth(BEN, 'a1', 'o1'));
+      assert.deepStrictEqual([await within(w), m.perch.signInVerdict(SI), m.ui.warnings, runs], [true, '', [], []], 'no warning, nothing signed out');
+      assert.deepStrictEqual(accountsOf(m), { [SI]: BENS_IDS, 'p-1': BENS_IDS }, 'its entry gets the ids; Mine\'s untouched');
+      // Mine signs in on the same account: it passes
+      const v = m.perch.profileSignIn('p-1'); await flush(); await flush();
+      await lands(folderIn(m, MINE_P), oauth(BEN, 'a1', 'o1'));
+      assert.deepStrictEqual([await within(v), m.perch.signInVerdict('p-1'), m.ui.warnings, runs, accountsOf(m)['p-1']], [true, '', [], [], BENS_IDS]);
+    });
+
+    await it('the pair, landing on another profile\'s account: refused as rule 2, nothing signed out', async (open) => {
+      const KIMP = Object.assign({}, WORK, { id: 'p-3', name: 'Kim', folder: '~/.config/agentic-works/profiles/p-3/claude', made: { folder: true } });
+      const m = await withPair(open, [KIMP], { 'p-3': { email: KIM, accountUuid: 'a3', organizationUuid: 'o3' } });
+      const runs = logoutRuns(m), folder = folderIn(m, signInProfile(m));
+      const w = m.perch.profileSignIn(SI); await flush(); await flush();
+      await lands(folder, oauth(KIM, 'a3', 'o3'));
+      assert.strictEqual(await within(w), false);
+      assert.match(m.perch.signInVerdict(SI), new RegExp(`^The sign-in landed on ${KIM}, which Kim already uses, so Claude Enterprise stays signed out\\.`));
+      assert.deepStrictEqual(runs, [], 'nothing signed out');
+      assert(fs.existsSync(path.join(folder, '.credentials.json')), 'the login left');
+    });
+
+    await it('a refusal kept from before, the pair now passing: the reading names no one', async (open) => {
+      const m = await withPair(open, [], { [SI]: { email: BEN, refused: { accountUuid: 'a1', organizationUuid: 'o1' } } });
+      await lands(folderIn(m, signInProfile(m)), oauth(BEN, 'a1', 'o1'));
+      assert.deepStrictEqual([m.perch.wrongAccountOf(signInProfile(m)), require('../src/profileLaunch').profileReady(signInProfile(m), m.perch.profileCtx()).ok], ['', true]);
+      // two of the user's own on one account are no pair: still refused, naming the one that holds it
+      const OWN2 = Object.assign({}, WORK, { id: 'p-3', name: 'Other', folder: '~/.config/agentic-works/profiles/p-3/claude' });
+      assert(m.perch.updateProfiles((l) => require('../src/profiles').addProfile(l, OWN2, { id: 'p-3' }).list, 'a test\'s'));
+      keepAccounts(m, { 'p-1': BENS_IDS, 'p-3': { email: BEN, refused: { accountUuid: 'a1', organizationUuid: 'o1' } } });
+      await lands(folderIn(m, OWN2), oauth(BEN, 'a1', 'o1'));
+      assert.strictEqual(m.perch.wrongAccountOf(OWN2), `Signed in as ${BEN}, which Mine already uses.`);
+    });
+
+    // ---- where the company's sign-in opens (note 133): its page goes to the company's own program, faked
+    // (m.box.program, its end; m.box.programs, its starts; m.box.delivered, the callbacks requested), else as note 205
+    // steers it (m.box.browser, the machine's plan; m.box.launches, a browser's starts)
+    const CALLBACK = 'http://localhost:4545/callback', CODE = `${CALLBACK}?code=c0de&state=s`;
+    const IN_PROGRAM = `Perch: the sign-in opened in your company's sign-in window. Sign in there as ${BEN}.`;
+    /** What perch.companySignInOpened was set to, in order. */
+    const openedIn = (m) => m.ui.contexts.filter(([k]) => k === 'perch.companySignInOpened').map(([, v]) => v);
+    /** The company's sign-in profile signing in, in its own folder (~/.claude holds a login); `browser`: the plan. */
+    const companySignIn = async (open, browser = ACME_PROFILE, o = {}) => {
+      const m = open(undefined, Object.assign({ company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } }, o)); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = browser;
+      assert.strictEqual(signInProfile(m).folder, ownFolder(m), 'a folder of its own');
+      const folder = folderIn(m, signInProfile(m));
+      const w = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length);
+      return { m, w, t: m.ui.terminals[0], folder };
+    };
+
+    await it('the company\'s sign-in profile: its page goes to the company\'s program, the page and the callback prefix last, the email\'s env; exit 0\'s callback is requested, never logged (note 133)', async (open) => {
+      const { m, w, t, folder } = await companySignIn(open, ACME_PROFILE, { meter: { program: (argv) => ({ code: 0, out: `opening the page\n${argv[argv.length - 1]}?code=c0de&state=s\n` }) } });
+      // its page handed over, as a steered sign-in's is; the browser's plan asked, for when the program can't open it
+      assert.deepStrictEqual([!!browserOf(t), m.box.browserAsks, m.box.programs, m.ui.infos], [true, [{ email: BEN, privateWindow: false }], [], []]);
+      handOver(t);
+      await until(() => m.box.delivered.length);
+      assert.deepStrictEqual(m.box.programs.map((p) => p.argv), [['/opt/acme/sign-in-browser', PAGE, CALLBACK]], 'the page, then the callback prefix');
+      assert.strictEqual(m.box.programs[0].env.ACME_EMAIL, BEN, 'the email step\'s address, as the company\'s programs get it');
+      assert.deepStrictEqual([m.box.delivered, m.box.launches, m.ui.external, m.ui.infos], [[CODE], [], [], [IN_PROGRAM]]);
+      assert.deepStrictEqual(openedIn(m), ['your company\'s sign-in window'], 'where it opened, for Get started');
+      await lands(folder, oauth(BEN, 'a-ben', 'o-acme'));
+      assert.strictEqual(await within(w), true);
+      assert.deepStrictEqual(openedIn(m), ['your company\'s sign-in window', ''], 'and that it is over');
+      // the callback's one-time code: in no output line, notice or terminal text
+      const seen = [...m.ui.traces, ...m.ui.infos, ...m.ui.warnings, ...m.ui.errors, ...t.sent, JSON.stringify(t.o)];
+      assert.deepStrictEqual(seen.filter((x) => x.includes('c0de')), []);
+    });
+
+    await it('exit 2: the sign-in ends as its terminal closing would; "the window was closed" (note 133)', async (open) => {
+      // its output holds a callback, printed before its window closed: never read for an exit 2, nor logged
+      const { m, w, t, folder } = await companySignIn(open, ACME_PROFILE, { meter: { program: { code: 2, out: `${CODE}\n` } } });
+      handOver(t);
+      assert.strictEqual(await within(w), false, 'over, signed out');
+      assert.deepStrictEqual([!!t.exitStatus, m.perch.meter.endedWhy(folder), m.perch.meter.busy()], [true, 'closed', false], 'its terminal closed');
+      assert.deepStrictEqual(m.ui.infos, [IN_PROGRAM, 'Perch: the sign-in window was closed, so Claude Enterprise stays signed out.']);
+      assert.deepStrictEqual([m.box.launches, m.ui.external, m.ui.warnings, openedIn(m)], [[], [], [], ['your company\'s sign-in window', '']]);
+      // a sign-in there after starts afresh; a quiet one (Get started's, which says it itself) says nothing of it
+      const n = m.ui.infos.length;
+      const q = m.perch.profileSignIn(SI, { quiet: true }); await until(() => m.ui.terminals.length === 2);
+      assert.strictEqual(m.perch.meter.endedWhy(folder), '', 'a new sign-in there');
+      handOver(m.ui.terminals[1]);
+      assert.strictEqual(await within(q), false);
+      assert.deepStrictEqual([m.perch.meter.endedWhy(folder), m.ui.infos.slice(n)], ['closed', [IN_PROGRAM]], 'quiet: not said');
+      // the callback's one-time code: in no output line, notice or terminal text
+      const seen = [...m.ui.traces, ...m.ui.infos, ...m.ui.warnings, ...m.ui.errors, ...m.ui.terminals.flatMap((x) => [...x.sent, JSON.stringify(x.o)])];
+      assert.deepStrictEqual(seen.filter((x) => x.includes('c0de')), []);
+    });
+
+    await it('the program\'s other answers: the page opens as note 205 steers it, the notice saying why (note 133)', async (open) => {
+      // a page whose callback isn't on this machine
+      const ODD = PAGE.replace('http%3A%2F%2Flocalhost%3A4545%2Fcallback', 'https%3A%2F%2Fexample.com%2Fcb');
+      // (one that can't be started: the next test)
+      const cases = [
+        [{ code: 3 }, 'the company\'s sign-in program found no browser to open'],
+        [{ code: 1 }, 'the company\'s sign-in program didn\'t open it'],
+        [{ code: 0, out: '' }, 'the company\'s sign-in program gave no sign-in back'],
+        [{ code: 0, out: CODE + '\n' }, 'the company\'s sign-in program gave no sign-in back', { deliverOk: false }],
+        [null, 'the sign-in\'s callback isn\'t on this machine', {}, ODD],   // no program run
+      ];
+      for (const [program, why, more = {}, page = PAGE] of cases) {
+        const { m, t } = await companySignIn(open, ACME_PROFILE, { meter: Object.assign({ program }, more) });
+        handOver(t, page);
+        await until(() => m.ui.infos.length === (program ? 2 : 1));
+        // the callback's one-time code (an unanswered callback's, on its output): in no output line, notice or
+        // terminal text
+        const seen = [...m.ui.traces, ...m.ui.infos, ...m.ui.warnings, ...m.ui.errors, ...t.sent, JSON.stringify(t.o)];
+        assert.deepStrictEqual(seen.filter((x) => x.includes('c0de')), [], why);
+        const said = `Perch: ${why}, so the sign-in opened in Chrome's Acme profile. Sign in there as ${BEN}.`;
+        assert.deepStrictEqual([m.box.launches, m.ui.infos.pop(), m.ui.external], [[[...ACME_PROFILE.argv, page]], said, []], why);
+        assert.deepStrictEqual([m.box.programs.length, m.box.delivered, openedIn(m).pop()], [program ? 1 : 0, more.deliverOk === false ? [CODE] : [], 'Chrome\'s Acme profile'], why);
+        t.dispose();
+      }
+      // a page that isn't Anthropic's: neither given to the program nor opened, as for any sign-in
+      const { m, t } = await companySignIn(open);
+      handOver(t, 'https://claude.ai.example.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A4545%2Fcallback');
+      await until(() => m.ui.infos.length);
+      assert.deepStrictEqual([m.box.programs, m.box.launches, m.ui.external, m.ui.infos], [[], [], [], [AS_BEFORE(BEN)]]);
+      t.dispose();
+    });
+
+    await it('a program that can\'t be started (not installed yet, its company file already there): only the fallback says where the page opened (note 133)', async (open) => {
+      // as note 205 steers it: no "opened in your company's sign-in window" first, and where it opened is the
+      // fallback's alone, never the company window's
+      const { m, t } = await companySignIn(open, ACME_PROFILE, { meter: { program: { error: 'ENOENT' } } });
+      handOver(t); await until(() => m.box.launches.length); await flush();
+      const said = `Perch: the company's sign-in program didn't open it, so the sign-in opened in Chrome's Acme profile. Sign in there as ${BEN}.`;
+      assert.deepStrictEqual([m.box.programs.length, m.box.launches, m.ui.external, m.ui.infos], [1, [[...ACME_PROFILE.argv, PAGE]], [], [said]]);
+      assert.deepStrictEqual(openedIn(m), ['Chrome\'s Acme profile'], 'unset until the fallback set its own');
+      assert(traced(m, 'sign-in: the company\'s sign-in program couldn\'t be started (ENOENT), so the page opens as planned'), 'why, in the output');
+      t.dispose();
+      // no browser known here either: the system's browser, said once
+      const b = await companySignIn(open, null, { meter: { program: { error: 'ENOENT' } } });
+      handOver(b.t); await until(() => b.m.ui.external.length); await flush();
+      const system = `Perch: the company's sign-in program didn't open it, so the sign-in opened in your browser: ${AS_BEFORE(BEN).slice('Perch: '.length)}`;
+      assert.deepStrictEqual([b.m.box.launches, b.m.ui.external, b.m.ui.infos, openedIn(b.m)], [[], [PAGE], [system], ['your browser']]);
+      b.t.dispose();
+    });
+
+    await it('no browser known here: the page handed over for the program all the same; its fallback, the system\'s browser (note 133)', async (open) => {
+      const SYSTEM = (why) => `Perch: ${why}, so the sign-in opened in your browser: ${AS_BEFORE(BEN).slice('Perch: '.length)}`;
+      const { m, t } = await companySignIn(open, null, { meter: { program: { code: 3 } } });
+      assert.deepStrictEqual([!!browserOf(t), m.box.browserAsks, m.ui.infos], [true, [{ email: BEN, privateWindow: false }], []], 'nothing said yet');
+      handOver(t); await until(() => m.ui.infos.length === 2);
+      assert.deepStrictEqual([m.box.programs.length, m.box.launches, m.ui.external, m.ui.infos.pop(), openedIn(m).pop()], [1, [], [PAGE], SYSTEM('the company\'s sign-in program found no browser to open'), 'your browser']);
+      t.dispose();
+      // a browser that doesn't start: the system's too
+      const b = await companySignIn(open, ACME_PROFILE, { meter: { program: { code: 1 }, launchFails: true } });
+      handOver(b.t); await until(() => b.m.ui.infos.length === 2);
+      assert.deepStrictEqual([b.m.box.launches, b.m.ui.external, b.m.ui.infos.pop()], [[[...ACME_PROFILE.argv, PAGE]], [PAGE], SYSTEM('the company\'s sign-in program didn\'t open it')]);
+      b.t.dispose();
+    });
+
+    await it('on ~/.claude, its page goes to the program too, and its window closed is said (note 133)', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED, meter: { login: false, program: { code: 2 } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = ACME_PROFILE;
+      assert.strictEqual(signInProfile(m).folder, '~/.claude');
+      const w = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length);
+      handOver(m.ui.terminals[0]);
+      assert.strictEqual(await within(w), false);
+      assert.deepStrictEqual([m.box.programs.map((p) => p.argv), m.perch.meter.endedWhy(), !!m.ui.terminals[0].exitStatus], [[['/opt/acme/sign-in-browser', PAGE, CALLBACK]], 'closed', true]);
+      assert.deepStrictEqual([m.ui.infos, openedIn(m)], [[IN_PROGRAM, 'Perch: the sign-in window was closed, so Claude Enterprise stays signed out.'], ['your company\'s sign-in window', '']]);
+    });
+
+    await it('Connect Claude\'s subscription Log In, reusing the company\'s sign-in profile on ~/.claude: its page goes to the program too (note 133)', async (open) => {
+      // a company file with its sign-in profile and email step, and no gateway: the panel's subscription way is open
+      const NO_GATEWAY = path.join(cdir, 'company-sign-in-no-gateway.json');
+      const co = JSON.parse(fs.readFileSync(CO_SI, 'utf8')); delete co.gateway;
+      fs.writeFileSync(NO_GATEWAY, JSON.stringify(co));
+      const m = open(undefined, { company: NO_GATEWAY, globals: SAVED, meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = ACME_PROFILE;
+      assert.strictEqual(signInProfile(m).folder, '~/.claude');
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+      p.fire({ type: 'ready' }); await flush();
+      p.fire({ type: 'subscription' }); await until(() => m.ui.terminals.length);
+      handOver(m.ui.terminals[0]); await until(() => m.box.programs.length || m.box.launches.length);
+      assert.deepStrictEqual([m.box.programs.map((x) => x.argv), m.box.launches], [[['/opt/acme/sign-in-browser', PAGE, CALLBACK]], []], 'the page, then the callback prefix');
+      assert.deepStrictEqual([m.box.programs[0].env.ACME_EMAIL, m.ui.infos.slice(-1), openedIn(m)], [BEN, [IN_PROGRAM], ['your company\'s sign-in window']]);
+      m.ui.terminals[0].dispose();
+    });
+
+    await it('the program is stopped once the sign-in is over (note 133)', async (open) => {
+      // one that never ends: a login lands, and it is stopped. At most the sign-in's own wait, 15 minutes
+      const a = await companySignIn(open);
+      handOver(a.t); await until(() => a.m.box.programs.length);
+      assert.deepStrictEqual([a.m.box.programs[0].timeoutMs, a.m.box.programStops], [15 * 60000, 0]);
+      await lands(a.folder, oauth(BEN, 'a-ben', 'o-acme'));
+      assert.strictEqual(await within(a.w), true);
+      assert.strictEqual(a.m.box.programStops, 1);
+      // again, its terminal closed in place of the login: stopped too; what it answers after does nothing more
+      let end = null;
+      const b = await companySignIn(open, ACME_PROFILE, { meter: { program: new Promise((r) => { end = r; }) } });
+      handOver(b.t); await until(() => b.m.box.programs.length);
+      b.t.dispose();
+      assert.strictEqual(await within(b.w), false);
+      assert.deepStrictEqual([b.m.box.programStops, b.m.perch.meter.endedWhy(b.folder)], [1, '']);
+      end({ code: 3 }); await wait(30);
+      assert.deepStrictEqual([b.m.box.launches, b.m.ui.infos], [[], [IN_PROGRAM]], 'no page opened, nothing said');
+      // one whose start is known only once its sign-in is over (its terminal closed meanwhile): nothing said of it
+      let begin = null;
+      const c = await companySignIn(open, ACME_PROFILE, { meter: { programStarted: new Promise((r) => { begin = r; }) } });
+      handOver(c.t); await until(() => c.m.box.programs.length);
+      c.t.dispose();
+      assert.strictEqual(await within(c.w), false);
+      begin(true); await wait(30);
+      assert.deepStrictEqual([c.m.box.programStops, c.m.ui.infos, openedIn(c.m)], [1, [], []], 'not said, and where it opened never set');
+    });
+
+    await it('a private window, or a profile of the user\'s own: no program (note 133)', async (open) => {
+      // Sign In in a Private Window's sign-in again: the page in one, as note 205 steers it
+      const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      m.perch.profileSignIn(SI, { privateWindow: true }); await until(() => m.ui.terminals.length);
+      handOver(m.ui.terminals[0]); await until(() => m.ui.infos.length);
+      assert.deepStrictEqual([m.box.programs, m.box.launches, m.ui.infos], [[], [[...INCOGNITO.argv, PAGE]], [`Perch: the sign-in opened in a Chrome incognito window, where no account is signed in. Sign in there as ${BEN}.`]]);
+      assert.deepStrictEqual(openedIn(m), ['a Chrome incognito window'], 'the company\'s sign-in profile\'s, all the same');
+      m.ui.terminals[0].dispose();
+      // a profile of the user's own beside it: as note 205 steers it, and not said for Get started
+      const w = await workSignIn(open, ACME_PROFILE, { company: CO_SI, globals: SAVED });
+      handOver(w.t); await until(() => w.m.ui.infos.length);
+      assert.deepStrictEqual([w.m.box.programs, w.m.box.launches, w.m.ui.infos], [[], [[...ACME_PROFILE.argv, PAGE]], ['Perch: the sign-in opened in Chrome\'s Acme profile. Sign in there as dev@acme.example.']]);
+      w.t.dispose(); await flush();
+      assert.deepStrictEqual(openedIn(w.m), [], 'perch.companySignInOpened: the company\'s sign-in profile\'s sign-in alone');
+    });
+
+    // ---- the company's sign-in from Get started (note 133): perch.companySignIn signs the company's sign-in profile
+    // in, quietly for Get started's step, which says its own line, and makes it the last used once it passes; the
+    // contexts Get started follows, perch.companySignedIn and perch.newTabReady
+    const NO_EMAIL = 'Perch: Claude Enterprise signs in with your company email, and none is saved. Save it in Get started\'s email step, then sign in again.';
+    /** What context `key` was set to, in order. */
+    const shownAs = (m, key) => m.ui.contexts.filter(([k]) => k === key).map(([, v]) => v);
+
+    await it('perch.companySignIn: no email: { noEmail: true }; not quiet, said with Open Get Started', async (open) => {
+      const m = open(undefined, { company: CO_SI, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      assert.deepStrictEqual([ids(m), accountsOf(m)[SI]], [[SI, 'company'], undefined], 'listed, with no email kept');
+      // Get started's step (quiet): nothing said, nothing opened
+      assert.deepStrictEqual(await within(m.commands['perch.companySignIn']({ quiet: true })), { noEmail: true });
+      assert.deepStrictEqual([m.ui.warnings, m.ui.terminals.length], [[], 0]);
+      // VS Code's walkthrough step (not quiet): the warning, whose button opens Get started at the email step
+      const started = () => m.ui.executedWith.filter(([id]) => id === 'agenticWorks.getStarted');
+      m.ui.answers.push('Open Get Started');
+      assert.deepStrictEqual(await within(m.commands['perch.companySignIn']()), { noEmail: true });
+      await flush();
+      assert.deepStrictEqual([m.ui.warnings, m.ui.buttons, m.ui.terminals.length], [[NO_EMAIL], [[NO_EMAIL, ['Open Get Started']]], 0]);
+      assert.deepStrictEqual(started(), [['agenticWorks.getStarted', { step: 'email' }]], 'Get started, at the email step');
+      // a tab's Sign In, or its row's: false, and said the same (dismissed here: nothing opens); quiet, nothing said
+      assert.strictEqual(await within(m.perch.profileSignIn(SI)), false);
+      assert.strictEqual(await within(m.perch.profileSignIn(SI, { quiet: true })), false);
+      await flush();
+      assert.deepStrictEqual([m.ui.warnings, m.ui.terminals.length, started().length], [[NO_EMAIL, NO_EMAIL], 0, 1]);
+      // an email saved in Get started, its part not told yet: taken at the press, and the sign-in opens for it
+      await m.globalState.update('agenticWorks.email', BEN);
+      const g = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length);
+      assert.deepStrictEqual([accountsOf(m)[SI], / --email ben\.carter@acme\.example$/.test(m.ui.terminals[0].sent[0])], [{ email: BEN }, true]);
+      m.ui.terminals[0].dispose();
+      assert.deepStrictEqual(await within(g), { ok: false }, 'its terminal closed: over, signed out');
+    });
+
+    await it('perch.companySignIn: its profile not listed here (as on Windows with ~/.claude taken): { gone: true }; not quiet, said', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED }); await flush();
+      assert(m.perch.updateProfiles((l) => require('../src/profiles').ensureCompanySignIn(l, null), 'a test\'s'));   // as companySignInEntry leaves it out
+      assert.deepStrictEqual(await within(m.commands['perch.companySignIn']({ quiet: true })), { gone: true });
+      assert.deepStrictEqual([m.ui.warnings, m.ui.terminals.length], [[], 0]);
+      assert.deepStrictEqual(await within(m.commands['perch.companySignIn']()), { gone: true });
+      assert.deepStrictEqual([m.ui.warnings, m.ui.terminals.length], [['Perch: Claude Enterprise isn\'t set up on this machine, so it can\'t sign in here.'], 0]);
+    });
+
+    await it('perch.companySignIn: a passing sign-in makes it the last used; a tab\'s Sign In doesn\'t', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED, profiles: { version: 1, profiles: [HOME_P], last: { claude: 'p-0', codex: null } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      const folder = folderIn(m, signInProfile(m));
+      assert.deepStrictEqual([signInProfile(m).folder, m.profiles().last.claude], [ownFolder(m), 'p-0'], 'a folder of its own; new tabs start on claude (personal)');
+      // a tab's Sign In (or its row's): signed in, new tabs still where they started
+      const w = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length);
+      await lands(folder, oauth(BEN, 'a-ben', 'o-acme'));
+      assert.strictEqual(await within(w), true);
+      assert.strictEqual(m.profiles().last.claude, 'p-0', 'the last used as it was');
+      // Get started's: once it passes, new tabs start on it
+      const g = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length === 2);
+      logIn(folder, 'second-login'); await wait(50); fs.writeFileSync(path.join(folder, '.claude.json'), oauth(BEN, 'a-ben', 'o-acme'));
+      assert.deepStrictEqual(await within(g), { ok: true });
+      assert.deepStrictEqual([m.profiles().last.claude, m.commands['perch.newClaude']().profile, m.ui.warnings], [SI, SI, []], 'the last used: new tabs start on it');
+    });
+
+    await it('perch.companySignIn: quiet, its pass says nothing, as Get started says its own line; not quiet, as a tab\'s Sign In says it', async (open) => {
+      // in a folder of its own (~/.claude holds a login): a profile's line
+      const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      const folder = folderIn(m, signInProfile(m));
+      const g = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length);
+      await lands(folder, oauth(BEN, 'a-ben', 'o-acme'));
+      assert.deepStrictEqual([await within(g), m.ui.infos, m.ui.warnings], [{ ok: true }, [], []], 'quiet: nothing said');
+      const w = m.commands['perch.companySignIn'](); await until(() => m.ui.terminals.length === 2);
+      logIn(folder, 'second-login'); await wait(50); fs.writeFileSync(path.join(folder, '.claude.json'), oauth(BEN, 'a-ben', 'o-acme'));
+      assert.deepStrictEqual([await within(w), m.ui.infos], [{ ok: true }, ['Perch: Claude Enterprise is signed in. Send your message again.']]);
+      m.perch.dispose();
+      // on ~/.claude (it holds no login): Log In's line
+      const h = open(undefined, { company: CO_SI, globals: SAVED, meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      h.perch.meter.loginPollMs = 5;
+      assert.strictEqual(signInProfile(h).folder, '~/.claude');
+      const q = h.commands['perch.companySignIn']({ quiet: true }); await until(() => h.ui.terminals.length);
+      h.box.login = true; await wait(50); fs.writeFileSync(path.join(h.home, '.claude.json'), oauth(BEN, 'a-ben', 'o-acme'));
+      assert.deepStrictEqual([await within(q), h.ui.infos, h.ui.warnings], [{ ok: true }, [], []], 'quiet: nothing said');
+      const r = h.commands['perch.companySignIn'](); await until(() => h.ui.terminals.length === 2);
+      h.box.token = 'second-login'; await wait(50); fs.writeFileSync(path.join(h.home, '.claude.json'), oauth(BEN, 'a-ben', 'o-acme'));
+      assert.deepStrictEqual([await within(r), h.ui.infos], [{ ok: true }, ['Perch: Claude is logged in. Send your message again.']]);
+    });
+
+    await it('perch.companySignIn: refused: its text, and whether a private window is offered; busy while another waits', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      logoutRuns(m);
+      const folder = folderIn(m, signInProfile(m));
+      /** Get started's sign-in (`o`), landing on Kim's account: refused by rule 1, and its folder signed out. */
+      const kims = async (o) => {
+        const n = m.ui.terminals.length;
+        const g = m.commands['perch.companySignIn'](o); await until(() => m.ui.terminals.length > n);
+        await lands(folder, oauth(KIM, 'a-kim', 'o-kim'));
+        return within(g);
+      };
+      // quiet: its text, and a private window offered here; nothing said, and new tabs don't start on it. The text has
+      // no "remove the profile and add it again": the company's profile can't be, and its account is the email saved,
+      // which it says where to change
+      const a = await kims({ quiet: true });
+      assert.strictEqual(a.text, `The sign-in landed on ${KIM}, not ${BEN}, so Claude Enterprise stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as ${BEN}, then press Sign In again. If ${BEN} isn't your company email, change it in Get started's email step.`);
+      assert.deepStrictEqual([a, m.ui.warnings, m.profiles().last.claude], [{ text: a.text, privateOffered: true }, [], null]);
+      // where no private window can be opened: not offered
+      m.box.browser = null;
+      assert.deepStrictEqual(await kims({ quiet: true }), { text: a.text, privateOffered: false });
+      // not quiet (VS Code's walkthrough step): said as a tab's Sign In says it. Its Sign In in a Private Window is
+      // this sign-in again, in one, whose pass makes it the last used
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      m.ui.answers.push(PRIVATE);
+      assert.deepStrictEqual(await kims(), { text: a.text, privateOffered: true });
+      await until(() => m.ui.terminals.length === 4);
+      assert.deepStrictEqual([m.ui.warnings, m.ui.buttons, m.box.browserAsks.pop()], [['Perch: ' + a.text], [['Perch: ' + a.text, [PRIVATE]]], { email: BEN, privateWindow: true }]);
+      await lands(folder, oauth(BEN, 'a-ben', 'o-acme'));
+      await until(() => m.profiles().last.claude === SI);
+      assert.strictEqual(m.profiles().last.claude, SI, 'its pass: the last used');
+      // another sign-in waiting (a tab's): busy, nothing opened, its terminal brought back; not quiet, said too
+      const n = m.ui.terminals.length;
+      const t = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length === n + 1);
+      const term = m.ui.terminals[n], shows = term.shows, infos = m.ui.infos.length;
+      assert.deepStrictEqual(await within(m.commands['perch.companySignIn']({ quiet: true })), { busy: true });
+      assert.deepStrictEqual([m.ui.terminals.length, term.shows, m.ui.infos.length], [n + 1, shows + 1, infos], 'quiet: nothing said');
+      assert.deepStrictEqual(await within(m.commands['perch.companySignIn']()), { busy: true });
+      assert.deepStrictEqual([m.ui.terminals.length, term.shows, m.ui.infos.slice(infos)], [n + 1, shows + 2, ['Perch: a Claude login is already waiting for you, in the Claude login terminal.']]);
+      term.dispose();
+      assert.strictEqual(await within(t), false);
+      // its account not confirmed in time: that sentence, and no private window, as for any sign-in (note 205)
+      const realNow = Date.now;
+      try {
+        const u = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length === n + 2);
+        logIn(folder, 'unread-login');
+        await until(() => !m.perch.meter.signIn); await wait(20);   // the login landed; its account never comes
+        Date.now = () => realNow() + 31000;
+        assert.deepStrictEqual(await within(u), { text: 'Signed in, but the account couldn\'t be confirmed, so Claude Enterprise stays signed out. Press Sign In again.', privateOffered: false });
+      } finally { Date.now = realNow; }
+    });
+
+    await it('perch.companySignedIn and perch.newTabReady follow the profile and the last used', async (open) => {
+      const realFetch = globalThis.fetch, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-new-tab-')), file = path.join(dir, 'env');
+      const writeGw = (token) => fs.writeFileSync(file, `ANTHROPIC_BASE_URL=https://gw.acme.example/llm-api\nANTHROPIC_AUTH_TOKEN=${token}\n`, { mode: 0o600 });
+      try {
+        // the company's gateway takes its key, but for one it has blocked
+        globalThis.fetch = async (url, init) => (/sk-blocked/.test(String(init.headers.Authorization)) ? answer(401, { error: { message: 'Authentication Error, Key is blocked' } }) : answer(200, { data: [{ id: 'router-auto' }] }));
+        writeGw('sk-acme-1');
+        const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.gatewayEnv': file, 'claude.executable': '/opt/claude' } }); await flush();
+        m.perch.meter.loginPollMs = 5;
+        logoutRuns(m);
+        const both = () => [shownAs(m, 'perch.companySignedIn'), shownAs(m, 'perch.newTabReady')];
+        const folder = folderIn(m, signInProfile(m));
+        await until(() => m.perch.gatewayUsable(m.perch.gateway()));
+        // signed out, and new tabs start on it (none used yet: the first): neither, though the gateway is ready
+        assert.deepStrictEqual(both(), [[false], [false]]);
+        // signed in, from a tab's Sign In: both
+        const w = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length);
+        await lands(folder, oauth(BEN, 'a-ben', 'o-acme'));
+        assert.strictEqual(await within(w), true);
+        assert.deepStrictEqual(both(), [[false, true], [false, true]]);
+        // a sign-in again, refused (Kim's account: rule 1 signs its folder out): neither
+        const r = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length === 2);
+        logIn(folder, 'kims-login'); await wait(50); fs.writeFileSync(path.join(folder, '.claude.json'), oauth(KIM, 'a-kim', 'o-kim'));
+        assert.strictEqual(await within(r), false);
+        assert.deepStrictEqual(both(), [[false, true, false], [false, true, false]]);
+        // the gateway's the last used (a message on it, say): new tabs start there, its key working
+        m.perch.noteProfileUsed('company');
+        assert.deepStrictEqual(both(), [[false, true, false], [false, true, false, true]]);
+        // its key refused: not ready
+        writeGw('sk-blocked'); m.perch.sendTabs();
+        await until(() => m.perch.gatewayRefusal(m.perch.gateway()));
+        assert.deepStrictEqual(both(), [[false, true, false], [false, true, false, true, false]]);
+      } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    await it('perch.companySignedIn and perch.newTabReady: false while a sign-in there waits or its account is checked; its verdict sets them, and a refused login never does', async (open) => {
+      /** A window with the company's sign-in profile in a folder of its own, signed out: new tabs start on it. */
+      const opened = async () => {
+        const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } }); await flush();
+        m.perch.meter.loginPollMs = 5;
+        logoutRuns(m);
+        return { m, folder: folderIn(m, signInProfile(m)) };
+      };
+      // what each context was set to, in order (VS Code's walkthrough keeps a step ticked once its context was true)
+      const both = (m) => [shownAs(m, 'perch.companySignedIn'), shownAs(m, 'perch.newTabReady')];
+      // the contexts asked again meanwhile, as the tabs drawn or a reading coming ask them; and what they read
+      const asked = (m) => { m.perch.sendTabs(); m.perch.syncClaudeConnected(); return [m.perch.companySignedIn(), m.perch.newTabReady()]; };
+      // a login landed in `folder`, its account being checked (checkLanded)
+      const checking = async (m, folder) => {
+        await until(() => !m.perch.meter.signIn && !!m.perch.landingFolders && m.perch.landingFolders.has(folder));
+        assert(m.perch.landingFolders.has(folder), 'its account being checked');
+      };
+      const { m, folder } = await opened();
+      assert.deepStrictEqual([m.profiles().last.claude, both(m)], [null, [[false], [false]]]);
+      // Get started's sign-in: its login landed, its account not written yet, so not checked: neither
+      const g = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length);
+      logIn(folder, 'first-login'); await checking(m, folder);
+      assert.deepStrictEqual([asked(m), both(m)], [[false, false], [[false], [false]]]);
+      // its account passes: its verdict sets both
+      await tick(); fs.writeFileSync(path.join(folder, '.claude.json'), oauth(BEN, 'a-ben', 'o-acme'));
+      assert.deepStrictEqual(await within(g), { ok: true });
+      assert.deepStrictEqual(both(m), [[false, true], [false, true]]);
+      // a tab's Sign In again: neither while it waits, the old login there, nor while its account is checked; its pass
+      // sets both (the verdict's own sync: a tab's Sign In has none after it)
+      const w = m.perch.profileSignIn(SI); await until(() => m.ui.terminals.length === 2);
+      assert.deepStrictEqual([asked(m), both(m)], [[false, false], [[false, true, false], [false, true, false]]]);
+      logIn(folder, 'second-login'); await checking(m, folder);
+      assert.deepStrictEqual(asked(m), [false, false]);
+      await tick(); fs.writeFileSync(path.join(folder, '.claude.json'), oauth(BEN, 'a-ben', 'o-acme'));
+      assert.strictEqual(await within(w), true);
+      assert.deepStrictEqual(both(m), [[false, true, false, true], [false, true, false, true]]);
+      m.perch.dispose();
+      // a first sign-in refused (Kim's account: rule 1 signs its folder out): never true, though asked as it is checked
+      const k = await opened();
+      const r = k.m.commands['perch.companySignIn']({ quiet: true }); await until(() => k.m.ui.terminals.length);
+      logIn(k.folder, 'kims-login'); await checking(k.m, k.folder);
+      assert.deepStrictEqual(asked(k.m), [false, false]);
+      await tick(); fs.writeFileSync(path.join(k.folder, '.claude.json'), oauth(KIM, 'a-kim', 'o-kim'));
+      assert.match((await within(r)).text || '', new RegExp(`^The sign-in landed on ${KIM}, not ${BEN}, so Claude Enterprise stays signed out\\.`));
+      assert.deepStrictEqual([both(k.m), fs.existsSync(path.join(k.folder, '.credentials.json'))], [[[false], [false]], false], 'never true; its folder signed out');
+    });
+
+    await it('no company email kept: a login landing for the company\'s sign-in profile passes, and no account is kept for it (note 133)', async (open) => {
+      const m = open(undefined, { company: CO_SI, meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      assert.deepStrictEqual([signInProfile(m).folder, accountsOf(m)[SI]], ['~/.claude', undefined], 'on ~/.claude, no email kept');
+      // the footer's Log In under no profile: ~/.claude, for the profile Connect Claude's subscription reuses there: it
+      const w = m.perch.meterLogin(null); await until(() => m.ui.terminals.length);
+      m.box.login = true; await wait(50);   // ~/.claude's login lands, then its account
+      fs.writeFileSync(path.join(m.home, '.claude.json'), oauth(KIM, 'a-kim', 'o-kim'));
+      assert.strictEqual(await within(w), true, 'passes: there is nothing to hold it to');
+      assert.deepStrictEqual(accountsOf(m)[SI], undefined, 'nothing kept: its account is the saved company email alone');
+      // signed in, with no email: it runs, and new tabs start on it, but Get started's step isn't ticked
+      assert.deepStrictEqual([shownAs(m, 'perch.companySignedIn'), shownAs(m, 'perch.newTabReady').pop()], [[false], true]);
+      // the email saved: its account; Kim's login is on another, so neither
+      await m.globalState.update('agenticWorks.email', BEN);
+      await m.commands['perch.companyEmailSaved']();
+      assert.deepStrictEqual([accountsOf(m)[SI], shownAs(m, 'perch.companySignedIn'), shownAs(m, 'perch.newTabReady').pop()], [{ email: BEN }, [false], false]);
+    });
+
+    await it('perch.claudeConnected: the company\'s sign-in profile signed in doesn\'t tick Connect Claude', async (open) => {
+      const realFetch = globalThis.fetch, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-walk-si-'));
+      try {
+        // the company's gateway takes the key
+        globalThis.fetch = async () => answer(200, { data: [{ id: 'router-auto' }] });
+        const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.gatewayEnv': path.join(dir, 'env'), 'claude.executable': '/opt/claude' } }); await flush();
+        m.perch.meter.loginPollMs = 5;
+        assert.deepStrictEqual(ticks(m), [false], 'nothing set up: no tick');
+        // Get started's sign-in passes: signed in, and new tabs start on it; Connect Claude's tick is its own
+        const g = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length);
+        await lands(folderIn(m, signInProfile(m)), oauth(BEN, 'a-ben', 'o-acme'));
+        assert.deepStrictEqual(await within(g), { ok: true });
+        assert.deepStrictEqual([m.profiles().last.claude, shownAs(m, 'perch.companySignedIn').pop(), m.perch.claudeConnected(), ticks(m)], [SI, true, false, [false]]);
+        // Connect Claude's gateway key saved: the gateway's is the walkthrough's, and ticks; the last used stays
+        const got = await m.commands['perch.connectClaude.request']({ type: 'gatewaySave', baseUrl: '', token: 'sk-acme-1', models: {}, force: false });
+        assert.deepStrictEqual(got.map((r) => r.type), ['gatewaySaved', 'state', 'saved']);
+        assert.deepStrictEqual([walked(m), m.profiles().last.claude, ticks(m).pop()], [['company'], SI, true], 'the gateway\'s marked and ticked; the last used stays');
+      } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    await it('perch.openFirstTab: on the company\'s sign-in profile once signed in; on the gateway\'s when it is the last used and ready (note 133)', async (open) => {
+      const realFetch = globalThis.fetch, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-first-tab-'));
+      const first = (m, spec) => within(m.commands['perch.openFirstTab'](spec));
+      try {
+        // the company's gateway takes the key
+        globalThis.fetch = async () => answer(200, { data: [{ id: 'router-auto' }] });
+        // a first run whose sign-in step passes: notReady until then, though the gateway is ready; then a tab on it
+        const file = path.join(dir, 'env');
+        fs.writeFileSync(file, 'ANTHROPIC_BASE_URL=https://gw.acme.example/llm-api\nANTHROPIC_AUTH_TOKEN=sk-acme-1\n', { mode: 0o600 });
+        const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.gatewayEnv': file, 'claude.executable': '/opt/claude' } }); await flush();
+        m.perch.meter.loginPollMs = 5;
+        await until(() => m.perch.gatewayUsable(m.perch.gateway()));
+        assert.deepStrictEqual([await first(m), m.perch.sessions.length], ['notReady', 0], 'new tabs start on the sign-in profile, signed out');
+        const g = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length);
+        await lands(folderIn(m, signInProfile(m)), oauth(BEN, 'a-ben', 'o-acme'));
+        assert.deepStrictEqual(await within(g), { ok: true });
+        assert.strictEqual(await first(m, { fill: 'Hello' }), 'opened');
+        assert.deepStrictEqual(m.perch.sessions.map((s) => [s.kind, s.location, s.profile, s.prefill]), [['claude', 'editor', SI, 'Hello']]);
+        assert.deepStrictEqual([await first(m, { fill: 'Hello' }), m.perch.sessions.length], ['revealed', 1], 'asked again: that tab shown');
+        m.perch.dispose();
+        // a first run whose sign-in step is skipped: no tab until a gateway key works, then one on the gateway's
+        const n = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.gatewayEnv': path.join(dir, 'later'), 'claude.executable': '/opt/claude' } }); await flush();
+        assert.strictEqual(await first(n), 'notReady');
+        const got = await n.commands['perch.connectClaude.request']({ type: 'gatewaySave', baseUrl: '', token: 'sk-acme-1', models: {}, force: false });
+        assert.deepStrictEqual([got.map((r) => r.type), n.profiles().last.claude], [['gatewaySaved', 'state', 'saved'], 'company'], 'none used before: the gateway\'s is the last used');
+        assert.strictEqual(await first(n), 'opened');
+        assert.deepStrictEqual(n.perch.sessions.map((s) => [s.kind, s.location, s.profile]), [['claude', 'editor', 'company']]);
+      } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+
     await it('a sign-in folder that can\'t be set up holds the message', async (open) => {
       const m = open(tabs({ id: 'x', profile: 'p-3' }), { profiles: [{ id: 'p-3', name: 'Stray', vendor: 'claude', way: 'signIn', folder: '~/elsewhere/claude' }] }); await flush();
       const v = view(m); await flush();
@@ -14249,6 +15576,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.ui.traces.filter((l) => /company's profile can't be (renamed|removed)/.test(l)).length, 2, 'said in the output');
     });
 
+    await it('locked: no Change… on the company\'s sign-in profile', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED }); await flush();
+      const before = JSON.stringify(m.profiles()), panels = m.ui.panels.length, d = m.ui.details.length;
+      const { rows } = await m.commands['perch.connectionState']();
+      assert.deepStrictEqual(rows.filter((r) => r.id === 'profile:' + SI).map((r) => [r.way, r.company, r.removable]), [['signIn', true, false]], 'its row: a sign-in, the company\'s, not removable');
+      // Change… asked for anyway, from its row or as Add's edit: no panel, nothing changed, and the output says why
+      m.ui.inputs = ['Mine']; m.ui.answers = ['Remove'];
+      await act(m, 'change', SI);
+      assert.strictEqual(m.perch.addProfile({ edit: SI }), null);
+      await act(m, 'rename', SI); await act(m, 'remove', SI);
+      assert.deepStrictEqual([m.ui.panels.length, m.ui.asked.length, m.ui.details.length, m.ui.answers, JSON.stringify(m.profiles())], [panels, 0, d, ['Remove'], before]);
+      assert.strictEqual(m.ui.traces.filter((l) => l.endsWith(' profiles: Change… on company-sign-in: the company\'s sign-in profile can\'t be changed (the company file sets it up)')).length, 2, 'said in the output, each time');
+    });
+
     await it('Rename refuses a taken name', async (open) => {
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK, CHATGPT] }); await flush();
       const v = view(m); await flush();
@@ -14407,6 +15748,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // its tab: its next message waits, the list of profiles open
       v.fire({ type: 'send', sid: 'w', text: 'hello' }); await flush();
       assert.strictEqual(notes(v, 'w').pop().text, 'This tab\'s profile is gone. Pick another in the footer, then send the message again.');
+    });
+
+    await it('Remove of a profile on an account another profile holds: no claude auth logout; its folder goes; the modal says why (note 133)', async (open) => {
+      const m = open(undefined, { company: CO_SI, globals: SAVED, profiles: [HOME_P, MINE], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      const theirs = folderIn(m, signInProfile(m)), mine = folderIn(m, MINE);
+      logIn(theirs, 'company-login'); fs.writeFileSync(path.join(theirs, '.claude.json'), oauth(BEN, 'a1', 'o1'));
+      logIn(mine, 'mine-login'); fs.writeFileSync(path.join(mine, '.claude.json'), oauth(BEN, 'a1', 'o1'));
+      keepAccounts(m, { [SI]: { email: BEN, accountUuid: 'a1', organizationUuid: 'o1' }, 'p-1': { email: BEN, accountUuid: 'a1', organizationUuid: 'o1' } });
+      const runs = logoutRuns(m);
+      const said = await removeWith(m, 'p-1');
+      assert.strictEqual(said, 'Its own folder, ~/.config/agentic-works/profiles/p-1/claude, is deleted, and its sign-in isn\'t signed out, as Claude Enterprise is on the same account; what its runs made there moves into ~/.claude first. Conversations stay, in ~/.claude/projects. No tab in this window is on it.');
+      assert.deepStrictEqual(runs, [], 'no claude auth logout');
+      assert.deepStrictEqual([fs.existsSync(mine), fs.existsSync(path.join(theirs, '.credentials.json')), ids(m), m.ui.errors], [false, true, [SI, 'company', 'p-0'], []], 'its folder gone, the company\'s still signed in');
+      assert.strictEqual(require('../src/profileLaunch').profileReady(signInProfile(m), m.perch.profileCtx()).ok, true);
     });
 
     await it('removing the profile on ~/.claude only takes it off the list', async (open) => {

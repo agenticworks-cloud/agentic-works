@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
 const N = require('../src/needsYou');
+const { dayOf } = require('../src/counts');
 const ME = 'me';
 const NAMES = { me: 'Sean Ahn', a: 'Ana Lima', b: 'Ben Carter' };
 const at = (hm) => `2026-11-17T${hm}:00Z`;
@@ -35,6 +36,16 @@ test('messageFacts: nothing older than the look-back, and @everyone is not a men
   assert.deepStrictEqual([old.theirs, old.mention, old.judged], [null, null, '2026-11-01T09:00:00Z']);
   const all = N.messageFacts([m('e', 'a', at('11:00'), 'x', { mentions: [{ mentioned: { conversation: { id: 'g' } } }] })], ME, SINCE);
   assert.deepStrictEqual([all.theirs.id, all.mention], ['e', null]);
+});
+
+test('messageFacts: a reply that quotes one of his messages is the mention, so it counts with mentions only on', () => {
+  const reply = (quoted) => m('r', 'a', at('11:00'), '<attachment id="q"></attachment><p>Thanks. Is there an epic?</p>', {
+    attachments: [{ id: 'q', contentType: 'messageReference', content: JSON.stringify({ messageId: 'q', messagePreview: 'the plan is in the doc',
+      messageSender: { application: null, device: null, user: { id: quoted, displayName: NAMES[quoted] } } }) }] });
+  const f = N.messageFacts([reply(ME), m('q', ME, at('10:30'), 'the plan is in the doc')], ME, SINCE);
+  assert.strictEqual(f.mention && f.mention.id, 'r');
+  assert.strictEqual(N.reasonOf(rec({ mention: f.mention, mine: f.mine }), ON).reason, 'mention');
+  assert.strictEqual(N.messageFacts([reply('b'), m('q', 'b', at('10:30'))], ME, SINCE).mention, null, 'a quote of someone else\'s');
 });
 
 test('listFacts: a one-to-one from its preview; a group its read time; each its name and whether hidden', () => {
@@ -266,4 +277,175 @@ test('tldrMessages: his newest among the people ends what a run reads; oldest fi
   const odd = N.tldrMessages([{ id: 'x', from: { user: { id: 'a' } }, createdDateTime: at('10:07') }], ME, (t) => t);
   assert.strictEqual(odd[0].text, '(no text)');
   assert.deepStrictEqual(N.tldrMessages([{ id: 'y' }, null], ME, (t) => t), []);
+  const marked = N.tldrMessages([m('1', 'b', at('10:05')), m('2', 'a', at('10:01'))], ME, (t) => t, '1');
+  assert.deepStrictEqual(marked.map((x) => [x.time, x.reason === true]), [[at('10:01'), false], [at('10:05'), true]]);
+  assert.deepStrictEqual(N.tldrMessages(list, ME, (t) => t, 'm2').filter((x) => x.reason), []);
+  assert.deepStrictEqual(N.tldrMessages([m('m2', 'a', at('10:01')), m('m3', 'a', at('10:02'))], ME, (t) => t, 'm2')
+    .map((x) => !!x.reason), [true, false]);
+});
+
+// Note 132: a verdict and Needs me on the records, and the rows that are in the fold
+const VD = (f, o) => Object.assign({ asks: false, kind: 'thanks', for: f, at: f }, o);
+const KIM = (o) => rec(Object.assign({ key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee',
+  theirs: fact('k1', at('11:00'), { from: 'Kim Lee', text: 'thanks!' }) }, o));
+const MEN = (o) => rec(Object.assign({ key: 'chat:g', mention: fact('g1', at('11:00'), { text: '@Sean Ahn ok?' }) }, o));
+
+test('merge keeps the verdict that judged the later message, then the later made, a tie giving the incoming', () => {
+  const key = { key: 'chat:k' };
+  const v1 = VD(at('11:00'), { at: at('11:01') }), v2 = VD(at('12:00'), { at: at('12:01') });
+  const a = N.merge(KIM({ verdict: v1 }), key);
+  assert.deepStrictEqual(a.verdict, v1);
+  assert.strictEqual(N.merge(a, { key: 'chat:k', verdict: v2 }).verdict, v2);
+  assert.strictEqual(N.merge(N.merge(a, { key: 'chat:k', verdict: v2 }), { key: 'chat:k', verdict: v1 }).verdict, v2);
+  const later = VD(at('11:00'), { at: at('11:30'), kind: 'fyi' }), tie = VD(at('11:00'), { at: at('11:30'), kind: 'sales' });
+  assert.strictEqual(N.merge(a, { key: 'chat:k', verdict: later }).verdict, later);
+  assert.strictEqual(N.merge(N.merge(a, { key: 'chat:k', verdict: later }), { key: 'chat:k', verdict: v1 }).verdict, later);
+  assert.strictEqual(N.merge(N.merge(a, { key: 'chat:k', verdict: later }), { key: 'chat:k', verdict: tie }).verdict, tie);
+  const bad = VD('x', { at: at('13:00') });
+  assert.strictEqual(N.merge(a, { key: 'chat:k', verdict: bad }).verdict, v1);
+  assert.strictEqual(N.merge(Object.assign({}, a, { verdict: bad }), { key: 'chat:k', verdict: v1 }).verdict, v1);
+  assert.ok(!('verdict' in N.merge(KIM(), key)));
+});
+
+test('merge keeps held, the later; a put of neither keeps both', () => {
+  const a = N.merge(KIM({ verdict: VD(at('11:00')) }), { key: 'chat:k', held: at('11:00') });
+  assert.strictEqual(a.held, at('11:00'));
+  assert.strictEqual(N.merge(a, { key: 'chat:k', held: at('10:00') }).held, at('11:00'));
+  assert.strictEqual(N.merge(a, { key: 'chat:k', held: at('12:00') }).held, at('12:00'));
+  const kept = N.merge(a, { key: 'chat:k', mine: at('09:00') });
+  assert.deepStrictEqual([kept.held, kept.verdict], [at('11:00'), a.verdict]);
+  assert.ok(!('held' in N.merge(KIM(), { key: 'chat:k' })));
+});
+
+test('rowsOf with fold: a verdict on the row\'s message that is sure moves it to the fold, with its kind', () => {
+  const on = Object.assign({ fold: true }, ON);
+  const row = (o, opts = on) => N.rowsOf([KIM(o)], opts)[0];
+  const r = row({ verdict: VD(at('11:00')) });
+  assert.deepStrictEqual([r.fold, r.kind, r.at, r.rule], [true, 'thanks', at('11:00'), 'oneOnOne']);
+  assert.deepStrictEqual([row({ verdict: VD(at('11:00')) }, ON).fold, row({ verdict: VD(at('11:00')) }, ON).kind], [false, null]);
+  assert.deepStrictEqual([row({}).fold, row({}).kind], [false, null]);
+  for (const o of [{ verdict: VD(at('11:00')), held: at('11:00') }, { verdict: VD(at('11:00'), { question: true }) },
+    { verdict: VD(at('11:00'), { asks: null, kind: null }) }, { verdict: VD(at('10:00')) }, { verdict: VD(at('11:00')), fold: false }]) {
+    const x = row(o, o.fold === false ? Object.assign({}, on, { fold: false }) : on);
+    assert.deepStrictEqual([x.fold, x.kind], [false, null], JSON.stringify(o));
+  }
+  assert.strictEqual(row({ verdict: VD(at('11:00')), held: at('10:00') }).fold, true, 'held for an older message');
+});
+
+test('rowsOf: the talk after a mention leaves the mention\'s verdict and its TL;DR on the row', () => {
+  const r = MEN({ theirs: fact('g2', at('11:30'), { text: 'lunch?' }), verdict: VD(at('11:00')), tldr: TL(at('11:00')) });
+  const x = N.rowsOf([r], Object.assign({ fold: true, tldr: true }, ON))[0];
+  assert.deepStrictEqual([x.fold, x.rule, x.reason, x.at, x.newest.id], [true, 'groupMention', 'mention', at('11:00'), 'g2']);
+  assert.strictEqual(x.tldr.lines[0], 'L1');
+  assert.strictEqual(N.tldrOf(r), null, 'by default it must reach the newest');
+  assert.strictEqual(N.tldrOf(r, r.mention).lines[0], 'L1');
+});
+
+test('pageRow of a fold row: the kind\'s words as its preview, and the time', () => {
+  const x = N.rowsOf([KIM({ verdict: VD(at('11:00')) })], Object.assign({ fold: true }, ON))[0];
+  const p = N.pageRow(x);
+  assert.deepStrictEqual([p.fold, p.at, p.preview], [true, at('11:00'), 'a thanks or an ok']);
+  const up = N.pageRow(N.rowsOf([KIM()], ON)[0]);
+  assert.deepStrictEqual([up.fold, up.at, up.preview], [false, at('11:00'), 'thanks!']);
+});
+
+test('asksQuestion: a ? or ？ outside a link', () => {
+  assert.strictEqual(N.asksQuestion('Can you check?'), true);
+  assert.strictEqual(N.asksQuestion('see https://example.com/a?b=1'), false);
+  assert.strictEqual(N.asksQuestion('www.example.com/?q'), false);
+  assert.strictEqual(N.asksQuestion('see https://example.com/a?b=1 ok?'), true);
+  assert.strictEqual(N.asksQuestion('今日？'), true);
+  assert.strictEqual(N.asksQuestion('thanks'), false);
+});
+
+test('ruleOf: one-to-one, group mention, channel mention, group new', () => {
+  assert.strictEqual(N.ruleOf(KIM(), { reason: 'spokeLast' }), 'oneOnOne');
+  assert.strictEqual(N.ruleOf(MEN(), { reason: 'mention' }), 'groupMention');
+  assert.strictEqual(N.ruleOf(MEN({ kind: 'channel' }), { reason: 'mention' }), 'channelMention');
+  assert.strictEqual(N.ruleOf(MEN(), { reason: 'new' }), 'groupNew');
+});
+
+test('countsOf: in, up or down for a verdict, and how a row left; no name or text is in a key', () => {
+  const on = Object.assign({ fold: true }, ON);
+  const today = dayOf(Date.parse(at('11:00')));   // the day the verdicts below were made
+  const kim = KIM({ verdict: VD(at('11:00')) });
+  const yes = MEN({ verdict: VD(at('11:00'), { asks: true, kind: null }) });
+  const rows = N.rowsOf([kim, yes], on);
+  const byKey = new Map([kim, yes].map((r) => [r.key, r]));
+  assert.deepStrictEqual(N.countsOf(null, rows, byKey, { on: true, today }), [
+    ['teams.oneOnOne.in', `chat:k|${at('11:00')}`], ['teams.oneOnOne.down.thanks', `chat:k|${at('11:00')}`],
+    ['teams.groupMention.in', `chat:g|${at('11:00')}`], ['teams.groupMention.up', `chat:g|${at('11:00')}`]]);
+  assert.deepStrictEqual(N.countsOf(null, rows, byKey, { on: false, today }).map((c) => c[0]).sort(),
+    ['teams.groupMention.in', 'teams.oneOnOne.in']);
+  assert.deepStrictEqual(N.countsOf(null, [], byKey, { on: true, today }), []);
+  const q = KIM({ verdict: VD(at('11:00'), { question: true }) });
+  assert.deepStrictEqual(N.countsOf(null, N.rowsOf([q], on), new Map([[q.key, q]]), { on: true, today }).map((c) => c[0]),
+    ['teams.oneOnOne.in', 'teams.oneOnOne.up']);
+  const old = KIM({ verdict: VD(at('10:00')) });
+  assert.deepStrictEqual(N.countsOf(null, N.rowsOf([old], on), new Map([[old.key, old]]), { on: true, today }).map((c) => c[0]),
+    ['teams.oneOnOne.in']);
+
+  // leaving: the rows before, the records now
+  const before = N.rowsOf([kim, yes, KIM({ key: 'chat:m', id: 'm' }), MEN({ key: 'chat:n', id: 'n' })], on);
+  const cleared = Object.assign({}, kim, { cleared: at('11:00') });
+  const answered = Object.assign({}, yes, { mine: at('11:05') });
+  const moved = N.merge(KIM({ key: 'chat:m', id: 'm' }), { key: 'chat:m', theirs: fact('k2', at('12:00')) });
+  const nows = new Map([[cleared.key, cleared], [answered.key, answered], [moved.key, moved]]);
+  const after = N.rowsOf([moved], on);
+  const got = N.countsOf(before, after, nows, { on: true, today });
+  assert.deepStrictEqual(got.filter((c) => /cleared|answered/.test(c[0])), [
+    ['teams.oneOnOne.cleared.fold', `chat:k|${at('11:00')}`], ['teams.groupMention.answered.up', `chat:g|${at('11:00')}`]]);
+  assert.ok(!got.some((c) => /chat:m\|2026-11-17T11:00:00Z/.test(c[1]) && /cleared|answered/.test(c[0])), 'the one whose at moved on');
+  assert.ok(!got.some((c) => /chat:n/.test(c[1]) && /cleared|answered/.test(c[0])), 'a record gone');
+  const keys = JSON.stringify(N.countsOf(before, after, nows, { on: true, today }));
+  for (const word of ['Kim', 'Sean', 'thanks!', 'ok?', 'Lee']) assert.ok(!keys.includes(word), word);
+});
+
+test('countsOf: up and down once for each verdict, on the day it was made; in on each day a row is drawn (Ruling 14)', () => {
+  const on = Object.assign({ fold: true }, ON);
+  const made = dayOf(Date.parse(at('11:00'))), after = dayOf(Date.parse(at('11:00')) + 86400000);
+  const kim = KIM({ verdict: VD(at('11:00')) });
+  const yes = MEN({ verdict: VD(at('11:00'), { asks: true, kind: null }) });
+  const rows = N.rowsOf([kim, yes], on);
+  const names = (today, list = rows, byKey = new Map([kim, yes].map((r) => [r.key, r]))) =>
+    N.countsOf(null, list, byKey, { on: true, today }).map((c) => c[0]);
+  assert.deepStrictEqual(names(made), ['teams.oneOnOne.in', 'teams.oneOnOne.down.thanks', 'teams.groupMention.in', 'teams.groupMention.up']);
+  assert.deepStrictEqual(names(after), ['teams.oneOnOne.in', 'teams.groupMention.in'], 'drawn the day after: in again, not its verdict');
+  // Needs me given for her message: the row is up, and its verdict was counted down on the day it was made
+  const held = KIM({ verdict: VD(at('11:00')), held: at('11:00') });
+  const up = N.rowsOf([held], on);
+  assert.strictEqual(up[0].fold, false);
+  assert.deepStrictEqual(names(after, up, new Map([[held.key, held]])), ['teams.oneOnOne.in'], 'held, the day after: no down');
+});
+
+test('nameCalls: his first name as a word in others\' messages after his last, today, with no @mention of him', () => {
+  const DAY = Date.parse('2026-11-17T00:00:00Z');
+  const ids = (list, name = 'Sean') => N.nameCalls(list, ME, name, DAY);
+  assert.deepStrictEqual(ids([m('3', 'b', at('11:30'), '<p>thanks sean</p>'), m('2', 'a', at('11:00'), 'Sean, can you look?')]), ['3', '2']);
+  assert.deepStrictEqual(ids([m('1', 'b', at('11:00'), 'SEAN: ok'), m('2', 'b', at('11:10'), 'a (sean)'), m('3', 'b', at('11:20'), 'Sean2 and Seanna and Seán and Jsean')]), ['1', '2']);
+  assert.deepStrictEqual(ids([m('1', 'b', at('11:00'), 'Seán, hi')], 'Seán'), ['1']);
+  assert.deepStrictEqual(ids([m('1', 'b', at('11:00'), 'Sean, ping', MENTION), m('2', 'b', at('11:10'), 'Sean ping')]), ['2'], 'an @mention is the rule already');
+  assert.deepStrictEqual(ids([m('2', 'b', at('11:10'), 'Sean?'), m('1', ME, at('11:20'), 'on it'), m('0', 'b', at('11:00'), 'Sean?')]), [], 'before his own');
+  assert.deepStrictEqual(ids([m('2', 'b', at('11:30'), 'Sean?'), m('1', ME, at('11:20'), 'Sean here'), m('0', 'b', at('11:00'), 'Sean?')]), ['2']);
+  assert.deepStrictEqual(ids([m('1', 'b', '2026-11-16T11:00:00Z', 'Sean?')]), [], "yesterday's");
+  assert.deepStrictEqual(ids([m('1', 'app', at('11:00'), 'Sean?'), m('2', 'b', at('11:00'), 'Sean?', { deletedDateTime: at('11:01') }), m('3', 'b', at('11:00'), 'Sean?', { messageType: 'systemEventMessage' })]), []);
+  assert.deepStrictEqual(ids([m('1', 'b', at('11:00'), 'Sean?')], ''), [], 'no first name, none');
+  assert.deepStrictEqual(ids([m('1', 'b', at('11:00'), 'S.e+an and (Sean)')], 'S.e+an'), ['1'], 'taken literally');
+  assert.deepStrictEqual(ids([m('1', 'b', at('11:00'), 'Seaan')], 'S.a+n'), [], 'not a pattern');
+  assert.deepStrictEqual(ids([{ id: 'x', from: { user: { id: 'b' } } }, m('1', 'b', at('11:00'), 'Sean')]), ['1'], 'a message with no body or time never throws');
+});
+
+test('countsOf: a Codex verdict counts down and up under teams.<rule>.codex; a record with no by, or claude, counts as today', () => {
+  const on = Object.assign({ fold: true }, ON);
+  const today = dayOf(Date.parse(at('11:00')));
+  const names = (by) => {
+    const kim = KIM({ verdict: VD(at('11:00'), by ? { by } : null) });
+    const yes = MEN({ verdict: VD(at('11:00'), Object.assign({ asks: true, kind: null }, by ? { by } : null)) });
+    return N.countsOf(null, N.rowsOf([kim, yes], on), new Map([kim, yes].map((r) => [r.key, r])), { on: true, today }).map((c) => c[0]);
+  };
+  assert.deepStrictEqual(names('codex'), ['teams.oneOnOne.in', 'teams.oneOnOne.codex.down.thanks',
+    'teams.groupMention.in', 'teams.groupMention.codex.up']);
+  const plain = ['teams.oneOnOne.in', 'teams.oneOnOne.down.thanks', 'teams.groupMention.in', 'teams.groupMention.up'];
+  assert.deepStrictEqual(names(undefined), plain);
+  assert.deepStrictEqual(names('claude'), plain);
 });

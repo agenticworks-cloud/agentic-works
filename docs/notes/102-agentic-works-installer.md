@@ -228,6 +228,11 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    - `"workbench.editor.closeEmptyGroups": false` — the group whose last file closes stays, empty, so the Claude tab
      keeps its place on the right rather than spreading over the editor area; a new Claude tab goes back into the
      group the last one left (1.1.16; note 101);
+   - `"workbench.statusBar.visible": false` — no status bar *(Sean, 2026-12-19)*. View > Appearance > Status Bar
+     turns it back on, which sets the key, so a later install leaves it on. It took with it VS Code's git branch,
+     problem counts, cursor position and notifications bell, and Agents' own uses of it: a spinner while code search
+     or voice input moves to its new folder, two short notes ("Prompt copied…", "Noted the merge of…"), and codebase
+     search's indexing progress, which the footer's index panel and its pill show instead (note 206);
    - (0.3.2–0.3.9 also set `"agents.firstStart.openClaudeTab": true`, one Claude tab on first start. No longer: the
      walkthrough's first step opens a Claude or Codex tab when the user clicks it *(Sean, 2026-11-24)*. A company's
      installer may still set it.)
@@ -262,11 +267,19 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    like the rest of the step it is written only on a VS Code never started, so a company file changed later moves
    nobody's icons. *(2026-12-05; my calls: names rather than VS Code's ids, and the default left as it was)* Merged
    locally into main in `244c62f` (2026-12-05) and included in 1.1.36.
-   In the same write, Claude Code's and Codex's "open" buttons, which they put on every editor's title bar, are
-   hidden: `claude-vscode.editor.openLast`, `claude-vscode.terminal.open` and `chatgpt.openSidebar` are added to
-   `EditorTitle` in `menu.hiddenCommands`, which is where VS Code keeps a right-click hide (there is no setting).
-   Whatever is already listed stays; a value that isn't that JSON is left alone. Their diff buttons stay.
-   *(0.5.13; Sean, 2026-11-25: the buttons showed on the Get started page)*
+   In the same write, an editor's title bar is left with Agents' two buttons alone, **Agents: New Tab…** and
+   **Agents: Sessions…**: the others' command ids are added to `EditorTitle` in `menu.hiddenCommands`, which is where
+   VS Code keeps a right-click hide (there is no setting). Whatever is already listed stays; a value that isn't that
+   JSON is left alone. Those hidden are Claude Code's and Codex's "open" buttons, which they put on every editor's
+   title bar (`claude-vscode.editor.openLast`, `claude-vscode.terminal.open`, `chatgpt.openSidebar`; their diff buttons
+   stay), and VS Code's Split Editor (`workbench.action.splitEditor`: Split Editor Right, or Down when splits go down),
+   Unlock Group (`workbench.action.unlockEditorGroup`) and Lock Group (`workbench.action.lockEditorGroup`). On a
+   Claude or Codex tab, Split Editor only opened an empty group, as VS Code shows a webview once, and Unlock Group,
+   there because Agents locks a group that holds only those tabs (note 106), undid the lock with a click; Lock Group
+   is its twin in a floating window. A hide holds for every editor's title bar, a file's too: Ctrl+\ and a tab's
+   right-click menu still split, and the Command Palette still locks and unlocks a group. *(0.5.13; Sean, 2026-11-25:
+   the buttons showed on the Get started page. Sean, 2026-12-19: Agents' two buttons alone; my call: Lock Group with
+   Unlock Group)*
    Also in the same write, the panel's Debug Console tab is hidden, as Run and Debug's icon is: an entry
    `{"id": "workbench.panel.repl", "pinned": false, "visible": false}` in `workbench.panel.pinnedPanels`, the panel's
    own list of tabs, kept by the same part of VS Code as the activity bar's icons (a right-click on the tab writes

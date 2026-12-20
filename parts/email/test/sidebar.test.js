@@ -80,3 +80,26 @@ test('dispose clears the faces timer', () => {
   sb.facesChanged(); assert.ok(sb.faceTimer);
   sb.dispose(); assert.strictEqual(sb.faceTimer, null);
 });
+
+test("Not for you (note 132): Needs me and Clear all reach their handlers with each thread's id and email's, as strings; Clear all's 200 at most", () => {
+  const calls = [];
+  const { sb } = make({ handlers: { needsMe: (r) => calls.push(['needsMe', r]), clearAll: (rows) => calls.push(['clearAll', rows]) } });
+  const v = ui.resolveSidebar(); const r = (m) => v.webview._receive(m);
+  r({ type: 'needsMe', id: 'conv-n', emailId: 'n1', extra: 'x' });
+  r({ type: 'needsMe', id: 'conv-n' }); r({ type: 'needsMe', emailId: 'n1' }); r({ type: 'needsMe', id: 7, emailId: 'n1' });
+  r({ type: 'clearAll', rows: [{ id: 'conv-n', emailId: 'n1', extra: 'x' }, { id: 'conv-o' }, null, { emailId: 'o1' }] });
+  r({ type: 'clearAll' }); r({ type: 'clearAll', rows: [{ id: 'conv-o' }] });
+  r({ type: 'clearAll', rows: Array.from({ length: 250 }, (_, i) => ({ id: 'c' + i, emailId: 'e' + i })) });
+  assert.deepStrictEqual(calls.slice(0, 2), [['needsMe', { id: 'conv-n', emailId: 'n1' }], ['clearAll', [{ id: 'conv-n', emailId: 'n1' }]]]);
+  assert.deepStrictEqual([calls.length, calls[2][1].length, calls[2][1][199]], [3, 200, { id: 'c199', emailId: 'e199' }]);
+  sb.dispose();
+});
+
+test("Not for you's rows get their faces too (note 132)", () => {
+  const { sb } = make(); const v = ui.resolveSidebar();
+  const row = (id, key) => ({ id, name: 'Kim', time: '1', subject: 's', preview: 'a newsletter', face: { key, name: 'Kim' }, clearable: true, draft: false, fold: true });
+  sb.update(Object.assign(next(), { needs: { count: 0, line: '', note: null, rows: [], folded: [row('f1', 'kim@example.com')] } }));
+  assert.strictEqual(last(v).needs.folded[0].faceSrc, 'file:///photos/kim@example.com.png');
+  assert.strictEqual(sb.state.needs.folded[0].faceSrc, undefined, 'the state kept is left as it was');
+  sb.dispose();
+});

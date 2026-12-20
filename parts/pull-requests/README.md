@@ -145,6 +145,11 @@ reasons in its tooltip. `findings` are counted ("N findings" next to
   show **merge** a moment before the review lands. A branch rule that
   requires an approval, which the bot gives and a push dismisses, also
   closes the gap: GitHub reports the PR blocked until then.
+- A reviewer that may not approve can hold a **commit status** pending
+  until a person approves. Once its summary on the head lists blockers,
+  kestrel doesn't count a pending commit status as running: the row reads
+  **needs human review** when the check runs finish, not "checks" forever.
+  Check runs still running still read "checks".
 
 ## Agents
 

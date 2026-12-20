@@ -10,12 +10,15 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .quicklink.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 /* Needs you: a section above the quick links, folded or open by a click on its line (Sean, 2026-12-15) */
 .needs { border-bottom: 1px solid var(--vscode-panel-border, transparent); }
-.needs-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 12px 4px 6px; cursor: pointer; font-weight: 600; }
-.needs-head:hover { background: var(--vscode-list-hoverBackground); }
-.needs-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.needs-head, .fold-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 12px 4px 6px; cursor: pointer; }
+.needs-head { font-weight: 600; }
+.needs-head:hover, .fold-head:hover { background: var(--vscode-list-hoverBackground); }
+.needs-head:focus-visible, .fold-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .needs-head .ql-line { font-weight: normal; }
 .needs .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
-.needs.folded .needs-note, .needs.folded .needs-list { display: none; }
+.needs.folded .needs-note, .needs.folded .needs-list, .needs.folded .fold { display: none; }
+/* Not for you (note 132): its line at the foot of Needs you, not bold, with Clear all while it is open */
+.fold-head .clear-all { flex: none; font-size: 11px; color: var(--vscode-textLink-foreground); }
 .ql-name { flex: 1; }
 .ql-line { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .quicklink.selected .ql-line { color: inherit; }
@@ -49,8 +52,11 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .row .preview { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
 .row .clear { flex: none; visibility: hidden; padding: 0 4px; color: var(--vscode-descriptionForeground); }
 .row:hover .clear, .row:focus-within .clear { visibility: visible; }
+/* Needs me, on a row of Not for you (note 132): shown as its Clear is */
+.row .needs-me { flex: none; visibility: hidden; padding: 0 6px; font-size: 11px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.row:hover .needs-me, .row:focus-within .needs-me { visibility: visible; }
 /* a finger can't hover (Sean, 2026-12-13, on a tablet), and the tap that focuses a row opens its thread, which takes the
-   focus: on a screen that can't hover, Clear is always there */
-@media (hover: none) { .row .clear { visibility: visible; } }
+   focus: on a screen that can't hover, Clear (and Needs me) is always there */
+@media (hover: none) { .row .clear, .row .needs-me { visibility: visible; } }
 .foot { padding: 6px 12px; }
 .more { color: var(--vscode-textLink-foreground); }

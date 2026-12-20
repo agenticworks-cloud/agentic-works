@@ -30,6 +30,14 @@
       "title": "Agentic Works: Leave Connect Claude for Now"
     },
     {
+      "command": "agenticWorks.companySignIn",
+      "title": "Agentic Works: Sign In to Your Company's Claude"
+    },
+    {
+      "command": "agenticWorks.companySignInNotNow",
+      "title": "Agentic Works: Leave Your Company's Claude Sign-In for Now"
+    },
+    {
       "command": "agenticWorks.connectTools",
       "title": "Agentic Works: Connect Your Tools"
     },
@@ -58,8 +66,8 @@
       "title": "Agentic Works: New Codex Tab Beside"
     },
     {
-      "command": "agenticWorks.newClaudeGatewayTab",
-      "title": "Agentic Works: Claude Tab on the Gateway Beside"
+      "command": "agenticWorks.openFirstTab",
+      "title": "Agentic Works: Open the First Claude Tab Beside"
     },
     {
       "command": "agenticWorks.markdownEdit",
@@ -106,6 +114,14 @@
         "when": "false"
       },
       {
+        "command": "agenticWorks.companySignIn",
+        "when": "false"
+      },
+      {
+        "command": "agenticWorks.companySignInNotNow",
+        "when": "false"
+      },
+      {
         "command": "agenticWorks.toolsNotNow",
         "when": "false"
       },
@@ -126,7 +142,7 @@
         "when": "false"
       },
       {
-        "command": "agenticWorks.newClaudeGatewayTab",
+        "command": "agenticWorks.openFirstTab",
         "when": "false"
       },
       {
@@ -146,15 +162,16 @@
       "description": "Claude and Codex tabs, Teams, Jira and Confluence, and your pull requests, in one place.",
       "steps": [
         {
-          "id": "githubFirst",
-          "title": "Sign in to GitHub",
-          "description": "Sign in to GitHub first: your company's tools may download through it, and the PRs tab shows the PRs waiting on you.\n[Sign In to GitHub](command:agenticWorks.githubSignIn)",
+          "id": "companySignIn",
+          "title": "Sign in to your company's Claude",
+          "description": "Sign in to the Claude profile your company set up, with your work account. New Claude tabs start on it.\n[Sign In](command:agenticWorks.companySignIn)\n[Not Now](command:agenticWorks.companySignInNotNow)",
           "media": {
-            "markdown": "media/walkthrough/github.md"
+            "markdown": "media/walkthrough/company-sign-in.md"
           },
-          "when": "agenticWorks.company && config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed",
+          "when": "agenticWorks.companySignIn && config.agenticWorks.agents.enabled && !agenticWorks.agents.failed",
           "completionEvents": [
-            "onContext:kestrel.signedIn"
+            "onContext:perch.companySignedIn",
+            "onCommand:agenticWorks.companySignInNotNow"
           ]
         },
         {
@@ -168,6 +185,18 @@
           "completionEvents": [
             "onContext:perch.claudeConnected",
             "onCommand:agenticWorks.connectClaudeNotNow"
+          ]
+        },
+        {
+          "id": "githubFirst",
+          "title": "Sign in to GitHub",
+          "description": "Sign in to GitHub before your company's tools: they may download through it, and the PRs tab shows the PRs waiting on you.\n[Sign In to GitHub](command:agenticWorks.githubSignIn)",
+          "media": {
+            "markdown": "media/walkthrough/github.md"
+          },
+          "when": "agenticWorks.company && config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed",
+          "completionEvents": [
+            "onContext:kestrel.signedIn"
           ]
         },
         {

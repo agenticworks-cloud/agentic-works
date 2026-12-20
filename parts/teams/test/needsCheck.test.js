@@ -172,9 +172,9 @@ test("tldrWanted: this account's rows with no TL;DR, or one older than their new
     mention: fact('p1', '2026-11-17T09:00:00Z', { postId: 'p0' }) });
   const got = t.n.tldrWanted();
   assert.deepStrictEqual(got.map((i) => [i.key, i.through, i.name, i.kind]), [
-    ['chat:g', 'g2', 'Ops', 'chat'], ['chat:d', 'd1', 'Ben Carter', 'chat'],
-    ['channel:T/C', 'p1', 'Acme › General [secret hidden: x]', 'channel']]);
-  assert.strictEqual(got[2].record.mention.postId, 'p0', "the channel's record, for the post its mention is in");
+    ['chat:d', 'd1', 'Ben Carter', 'oneOnOne'], ['channel:T/C', 'p1', 'Acme › General [secret hidden: x]', 'channel'],
+    ['chat:g', 'g2', 'Ops', 'group']]);
+  assert.strictEqual(got[1].record.mention.postId, 'p0', "the channel's record, for the post its mention is in");
   const u = setup();
   u.n.signedIn('me'); u.other.account('someone-else'); u.other.put(REC);   // another window signed in as someone else
   assert.deepStrictEqual(u.n.tldrWanted(), []);
@@ -242,4 +242,148 @@ test("render hands on the rows it drew, as made, for the list of what needs him 
   assert.strictEqual(t.view().drawn, null);
   t.n.hide();
   assert.strictEqual(t.view().drawn, null, 'signed out');
+});
+
+// ---- Not for you (note 132): the fold, what is wanted and kept, Needs me, Clear all and the counts
+const { createCounts, dayOf } = require('../src/counts');
+const KIM = { key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee', face: 'k', hidden: false,
+  theirs: { id: 'k1', time: '2026-11-17T11:30:00Z', from: 'Kim Lee', text: 'Thanks!', tip: 'Thanks!' } };
+const NO = (forTime, kind = 'thanks') => ({ asks: false, kind, for: forTime, at: '2026-11-17T11:40:00.000Z' });
+const mkCounts = () => createCounts({ dir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'teams-counts-')), 'counts'), now: () => NOW });
+
+test('the fold: with foldOn a sure no is in `folded`, not in rows, the count or the badge; without it she is up', () => {
+  let on = true;
+  const t = setup({ foldOn: () => on });
+  t.n.signedIn('me');
+  t.other.put(REC); t.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) }));
+  t.n.render();
+  const v = t.view();
+  assert.deepStrictEqual([v.rows.map((r) => r.key), v.folded.map((r) => [r.key, r.fold, r.preview]), v.count, v.badge.value, v.drawn.length],
+    [['chat:d'], [['chat:k', true, 'a thanks or an ok']], 1, 1, 2]);
+  on = false; t.n.render();
+  assert.deepStrictEqual([t.view().rows.map((r) => r.key), t.view().folded, t.view().count, t.view().badge.value], [['chat:k', 'chat:d'], [], 2, 2]);
+});
+
+test('tldrWanted: a talk is talk: true and after what puts rows there; kind, reasonId, at and rule', () => {
+  const t = setup();
+  t.n.signedIn('me');
+  // a group kept by Ben's mention; its TL;DR reaches the mention but not Kim's newer message
+  t.other.put({ key: 'chat:g', kind: 'group', id: 'g', name: 'Ops', hidden: false, mention: fact('g1', '2026-11-17T10:00:00Z'),
+    theirs: fact('g2', '2026-11-17T11:30:00Z', { from: 'Kim Lee' }), tldr: TL('2026-11-17T10:00:00Z') });
+  t.other.put({ key: 'chat:m', kind: 'group', id: 'm', name: 'Standup', meeting: true, hidden: false, mention: fact('m1', '2026-11-17T09:00:00Z'),
+    theirs: fact('m1', '2026-11-17T09:00:00Z') });
+  t.other.put({ key: 'chat:d', kind: 'oneOnOne', id: 'd', name: 'Ben Carter', hidden: false, theirs: fact('d1', '2026-11-17T11:00:00Z') });
+  const got = t.n.tldrWanted();
+  assert.deepStrictEqual(got.map((i) => [i.key, i.talk, i.kind, i.reasonId, i.at, i.rule, i.through]), [
+    ['chat:d', false, 'oneOnOne', 'd1', '2026-11-17T11:00:00Z', 'oneOnOne', 'd1'],
+    ['chat:m', false, 'meeting', 'm1', '2026-11-17T09:00:00Z', 'groupMention', 'm1'],
+    ['chat:g', true, 'group', 'g1', '2026-11-17T10:00:00Z', 'groupMention', 'g2']]);
+});
+
+test('tldrWanted, with foldOn: a row with no verdict on its message is wanted, as a run for it, also when its TL;DR reaches the newest; off, or judged, not', () => {
+  let on = true;
+  const t = setup({ foldOn: () => on });
+  t.n.signedIn('me');
+  // Kim's k1 put the row there, and its run read her k2 too, which the next poll made the row's message: its TL;DR
+  // reaches k2, and its verdict is on k1
+  const k2 = fact('k2', '2026-11-17T11:45:00Z', { from: 'Kim Lee' });
+  t.other.put(Object.assign({}, KIM, { theirs: k2, tldr: TL(k2.time), verdict: NO(KIM.theirs.time) }));
+  // a group's talk after its mention, which has no verdict either: still talk's
+  t.other.put({ key: 'chat:g', kind: 'group', id: 'g', name: 'Ops', hidden: false, mention: fact('g1', '2026-11-17T10:00:00Z'),
+    theirs: fact('g2', '2026-11-17T11:30:00Z'), tldr: TL('2026-11-17T10:00:00Z') });
+  assert.deepStrictEqual(t.n.tldrWanted().map((i) => [i.key, i.talk, i.through, i.reasonId, i.at]),
+    [['chat:k', false, 'k2', 'k2', k2.time], ['chat:g', true, 'g2', 'g1', '2026-11-17T10:00:00Z']]);
+  on = false;
+  assert.deepStrictEqual(t.n.tldrWanted().map((i) => i.key), ['chat:g'], "the filter off: today's list");
+  on = true;
+  t.other.put({ key: 'chat:k', verdict: NO(k2.time) });
+  assert.deepStrictEqual(t.n.tldrWanted().map((i) => i.key), ['chat:g'], 'a verdict on its message: not wanted');
+});
+
+test('keepTldr(…, verdict) keeps it with the TL;DR; a second check writing held meanwhile: both kept, the row is up', () => {
+  const t = setup({ foldOn: () => true });
+  t.n.signedIn('me'); t.other.put(KIM); t.n.render();
+  const verdict = NO(KIM.theirs.time);
+  t.other.put({ key: 'chat:k', held: KIM.theirs.time });   // another window's Needs me
+  assert.strictEqual(t.n.keepTldr('chat:k', TL(KIM.theirs.time), () => true, verdict), true);
+  const r = t.store.get('chat:k');
+  assert.deepStrictEqual([r.verdict, r.held, r.tldr.to], [verdict, KIM.theirs.time, KIM.theirs.time]);
+  assert.deepStrictEqual([t.view().rows.map((x) => x.key), t.view().folded], [['chat:k'], []]);
+});
+
+test('needsMe writes held and counts back for the shown at; an older at after a newer message writes nothing', () => {
+  const counts = mkCounts();
+  const t = setup({ foldOn: () => true, counts });
+  t.n.signedIn('me'); t.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) })); t.n.render();
+  assert.strictEqual(t.view().folded.length, 1);
+  t.n.needsMe('chat:k', KIM.theirs.time);
+  assert.deepStrictEqual([t.store.get('chat:k').held, t.view().rows.length, t.view().folded.length, counts.total('teams.oneOnOne.back')], [KIM.theirs.time, 1, 0, 1]);
+  const more = mkCounts();
+  const u = setup({ foldOn: () => true, counts: more });
+  u.n.signedIn('me'); u.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) })); u.n.render();
+  u.other.put({ key: 'chat:k', theirs: { id: 'k2', time: '2026-11-17T11:45:00Z', from: 'Kim Lee', text: 'Also', tip: 'Also' } });
+  u.n.needsMe('chat:k', KIM.theirs.time);
+  assert.deepStrictEqual([!!u.store.get('chat:k').held, more.total('teams.oneOnOne.back')], [false, 0]);
+});
+
+test('clearAll clears the fold rows shown, and leaves one whose message changed and one now up', () => {
+  const t = setup({ foldOn: () => true });
+  t.n.signedIn('me');
+  const T = '2026-11-17T11:00:00Z';
+  const rec = (k) => ({ key: `chat:${k}`, kind: 'oneOnOne', id: k, name: k, hidden: false, theirs: fact(`${k}1`, T, { from: k }), verdict: NO(T) });
+  t.other.put(rec('a')); t.other.put(rec('b')); t.other.put(rec('c'));
+  t.n.render();
+  t.other.put({ key: 'chat:b', theirs: fact('b2', '2026-11-17T11:20:00Z') });   // b: a newer message
+  t.other.put({ key: 'chat:c', held: T });                                      // c: now up
+  t.n.clearAll([{ key: 'chat:a', at: T }, { key: 'chat:b', at: T }, { key: 'chat:c', at: T }]);
+  assert.deepStrictEqual(['a', 'b', 'c'].map((k) => t.store.get(`chat:${k}`).cleared), [T, null, null]);
+});
+
+test("a fold row's counts: in on each day it is drawn, down on the day its verdict was made (Ruling 14)", () => {
+  // the clock at local noon, so a day is the same in any zone (Ruling 2)
+  const noon = new Date(2026, 10, 17, 12, 0).getTime();
+  let clock = noon;
+  const counts = createCounts({ dir: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'teams-counts-')), 'counts'), now: () => clock });
+  const t = setup({ foldOn: () => true, counts, now: () => clock });
+  t.n.signedIn('me');
+  const sent = new Date(noon - 30 * 60000).toISOString();
+  t.other.put(Object.assign({}, KIM, { theirs: Object.assign({}, KIM.theirs, { time: sent }),
+    verdict: { asks: false, kind: 'thanks', for: sent, at: new Date(noon - 20 * 60000).toISOString() } }));
+  t.n.render();
+  clock += 86400000;
+  t.n.render();
+  assert.strictEqual(t.view().folded.length, 1, 'still in the fold the next day');
+  const days = counts.read();
+  assert.deepStrictEqual([days[dayOf(noon)], days[dayOf(clock)]],
+    [{ 'teams.oneOnOne.in': 1, 'teams.oneOnOne.down.thanks': 1 }, { 'teams.oneOnOne.in': 1 }]);
+});
+
+test('two checks on one folder and one counts folder render the same rows: in is 1', () => {
+  const counts = mkCounts();
+  const t = setup({ counts });
+  const u = createNeedsCheck({ store: createNeedsStore({ dir: t.dir }), now: () => NOW, mentionsOnly: () => true,
+    channelsOn: () => true, channelName: () => null, onView: () => {}, log: () => {}, counts });
+  t.n.signedIn('me'); t.other.put(REC);
+  t.n.render(); u.show('me'); u.render(); t.n.render();
+  assert.strictEqual(counts.total('teams.oneOnOne.in'), 1);
+});
+
+test('verdictShape takes by "claude" or "codex", or none, and refuses any other', () => {
+  const { verdictShape } = require('../src/ahead');
+  const v = { asks: false, kind: 'thanks', for: '2026-11-17T11:00:00Z', at: '2026-11-17T11:01:00Z' };
+  for (const by of [undefined, 'claude', 'codex']) assert.strictEqual(verdictShape(by === undefined ? v : Object.assign({ by }, v)), true, String(by));
+  for (const by of ['gemini', '', null, 7, true, {}]) assert.strictEqual(verdictShape(Object.assign({ by }, v)), false, JSON.stringify(by));
+});
+
+test('Needs me on a Codex-judged row counts teams.<rule>.codex.back; a record with no by counts teams.<rule>.back', () => {
+  const counts = mkCounts();
+  const t = setup({ foldOn: () => true, counts });
+  t.n.signedIn('me'); t.other.put(Object.assign({}, KIM, { verdict: Object.assign({ by: 'codex' }, NO(KIM.theirs.time)) })); t.n.render();
+  t.n.needsMe('chat:k', KIM.theirs.time);
+  assert.deepStrictEqual([counts.total('teams.oneOnOne.codex.back'), counts.total('teams.oneOnOne.back')], [1, 0]);
+  const plain = mkCounts();
+  const u = setup({ foldOn: () => true, counts: plain });
+  u.n.signedIn('me'); u.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time) })); u.n.render();
+  u.n.needsMe('chat:k', KIM.theirs.time);
+  assert.deepStrictEqual([plain.total('teams.oneOnOne.codex.back'), plain.total('teams.oneOnOne.back')], [0, 1]);
 });

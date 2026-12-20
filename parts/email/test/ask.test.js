@@ -97,14 +97,33 @@ test("an Ask chat's first sentence hides a key in the subject", () => {
 });
 
 // ---- what a run reads (note 129)
-const { tldrMessages } = require('../src/ask');
+const { tldrMessages, audienceOf } = require('../src/ask');
 const MINE = new Set(['ben.carter@example.com']);
 const em = (id, from, hm, over) => Object.assign({ id, from, receivedDateTime: at(7, ...hm), uniqueBody: { content: 'text ' + id } }, over);
 
 test('tldrMessages gives the emails after his newest, not junk or deleted', () => {
   const out = tldrMessages([em('a', ANA, [9, 0]), em('r', BEN, [10, 0]), em('b', KIM, [11, 0]), em('j', ANA, [11, 30], { folder: 'junk' }),
     em('d', ANA, [11, 40], { folder: 'deleted' })], MINE, (x) => x);
-  assert.deepStrictEqual(out, [{ from: 'Kim Lee', time: at(7, 11, 0), text: 'text b' }]);
+  assert.deepStrictEqual(out, [{ from: 'Kim Lee', time: at(7, 11, 0), text: 'text b', to: '' }]);
+});
+
+test('tldrMessages marks the email with the reason id and gives each its audience', () => {
+  const to = (...p) => ({ toRecipients: p });
+  const out = tldrMessages([em('e1', ANA, [9, 0], to(BEN)), em('e2', KIM, [9, 5], to(BEN, ANA))], MINE, (x) => x, 'e2');
+  assert.deepStrictEqual(out.map((o) => [o.to, o.reason]), [['to you alone', undefined], ['to you and 1 other', true]]);
+  assert.ok(!('reason' in out[0]));
+});
+
+test('audienceOf: alone, and N others, on CC, BCC', () => {
+  const many = Array.from({ length: 12 }, (_, i) => person('P' + i, `p${i}@example.com`));
+  const BEN_UP = person('Ben Carter', 'BEN.CARTER@example.com');
+  assert.strictEqual(audienceOf({ toRecipients: [BEN] }, MINE), 'to you alone');
+  assert.strictEqual(audienceOf({ toRecipients: [BEN_UP], ccRecipients: [] }, MINE), 'to you alone');
+  assert.strictEqual(audienceOf({ toRecipients: [BEN].concat(many) }, MINE), 'to you and 12 others');
+  assert.strictEqual(audienceOf({ toRecipients: [BEN, ANA], ccRecipients: [ANA, KIM] }, MINE), 'to you and 2 others');
+  assert.strictEqual(audienceOf({ toRecipients: [ANA], ccRecipients: [BEN, KIM] }, MINE), 'you on CC');
+  assert.strictEqual(audienceOf({ toRecipients: [ANA], ccRecipients: [KIM] }, MINE), '');
+  assert.strictEqual(audienceOf({}, MINE), '');
 });
 
 test('tldrMessages with no reply of his gives all but his own; the sender is a name, else an address', () => {
@@ -117,5 +136,5 @@ test('tldrMessages hides a key, trims, and never throws on a bare email', () => 
   const { hideText } = require('../src/secretHide');
   const out = tldrMessages([em('a', ANA, [9, 0], { uniqueBody: { content: ' key ' + K + ' \n' } }), { id: 'z' }], MINE, (t) => hideText(t));
   assert.strictEqual(out[0].text, 'key [secret ' + 'hidden: AWS access key]');
-  assert.deepStrictEqual(out[1], { from: '', time: undefined, text: '(no text)' });
+  assert.deepStrictEqual(out[1], { from: '', time: undefined, text: '(no text)', to: '' });
 });

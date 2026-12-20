@@ -20,7 +20,9 @@ owner chose to build step 3 before step 2, on the search the machine already has
 `cdf0183` and included in 1.1.38. Step 4 (the file list) merged locally into main in `3616dc60` and included in 1.1.42.
 On 2026-12-18 a search across repositories was found to read the whole vector store for each copy, and fixed ("Found on
 2026-12-18", under [Building it](#building-it)), built on `works2` from `main` at `24642c20`, merged locally into main
-in `c480e993` and included in 1.1.49.
+in `c480e993` and included in 1.1.49. On 2026-12-19 a search across every repository was made to take about a second,
+each copy's vectors kept in a file the search maps ("Made fast on 2026-12-19", under [Building it](#building-it)),
+built on `works2` from `main` at `15247dbd`, merged locally into main in `9a36af2c` and included in 1.1.50.
 
 ## Why
 
@@ -350,7 +352,9 @@ not bare, and all 15 repositories are ranked together. Each alone, on the meanin
 **Found on the way:** files with Windows line endings never get vectors today. The indexer hashes a section's text from
 the file's bytes, which keep the carriage returns, then reads the file again in text mode to embed it, which drops
 them: the hashes never match, and the section is skipped without a word. A one-line fix in the indexer, outside step 1;
-the test kept the indexer as built. Here it touched 64 of 71,396 sections, in 28 files, none an answer.
+the test kept the indexer as built. Here it touched 64 of 71,396 sections, in 28 files, none an answer. Fixed on
+2026-12-19, when it had left 4,155 sections in 59 copies without vectors ("Made fast on 2026-12-19", under step 3's
+[Building it](#building-it)).
 
 **Results: the agents.** *(2026-12-07)*
 
@@ -718,7 +722,8 @@ marked)*
 - **The store.** Per copy, a keyword index (`keywords.db`). Where SQLite is 3.43 or newer, it does not keep the
   sections' text (FTS5 without content, its rows still deletable); older SQLite keeps it, as today. Per machine, one
   vector store (`vectors.db`): a vector per section text and model, 8-bit with a scale per vector, with when it was
-  last used and the credential rules its text was screened under.
+  last used and the credential rules its text was screened under. Since 2026-12-19, beside each keyword index, a file
+  of the copy's vectors (`vectors.bin`), which the searches read ("Made fast on 2026-12-19", below).
 - **Until the pack,** the vectors are today's MiniLM's. Stored at 8 bits they lose nothing on step 1's questions:
   today's MiniLM by meaning scored the same at 8 bits as at full size in every column (inside, meaning-only, 27.8 at 5
   and 38.9 at 10; identifier-known 67.9 and 80.8; outside 5.6 and 11.1).
@@ -767,8 +772,9 @@ marked)*
   seconds whose three are unchanged; any keyword pass of a copy that finishes counts as its check, not only a search's.
   *(my call)* Vectors are made 32 sections at a time, so a check waits at most one batch. The changed sections' vectors
   go ahead of the queue only for a copy that is at most one section in ten short of vectors; any other copy waits its
-  turn. A copy's vectors in memory are read again when the copy changes; when only another copy has added vectors (a
-  section the two share), at most once a minute.
+  turn. A copy's vectors, in memory or in its file, are read again when the copy changes; when only another copy has
+  added vectors (a section the two share), at most once a minute, and only for a copy short of some ("Made fast on
+  2026-12-19", below).
 - **A tab's server** waits 20 seconds for the service's answer, then answers by keywords from disk, as it does while the
   service starts. It looks for the service as it starts, and starts it when none is there, or an older one is (Versions,
   above), at most once every 30 seconds. An error inside the service reaches the agent as an error (MCP's `isError`),
@@ -935,13 +941,58 @@ marked)*
   repository waits: "Indexing 3/137", with a spinner; paused from the status bar, "Indexing paused 3/137"; waiting on
   the battery, the disk or the switches' file, "Indexing waits 3/137". Its tooltip names the repository being indexed
   and how far it has got, or why it waits. A click pauses or resumes. The pause is a file beside the indexes, so it
-  outlasts a restart; while it holds, as on battery, a search still checks its own copy.
+  outlasts a restart; while it holds, as on battery, a search still checks its own copy. Since 2026-12-19 the status
+  bar is hidden by default, and the footer's panel and pill say the same (below).
 - **The footer's panel** lists the copies of the tab's folder, then the window's folders, each with its switch and where
   its value comes from, or "this copy" and Back. Its head switch is the machine's, and its title says so.
   Changed on 2026-12-11: where the value comes from says what that place is, "from workspace ~" or "from main checkout
   ~/git/x", with the home folder as `~` *(Sean asked whether the tab's folder "from /home/sahn" was right: it was, the
   value of the `~` workspace that holds the folder, but it read as if the home folder were indexed, which it never is)*.
   Built on `works6`, merged locally into main in `a4f80969` and included in 1.1.40.
+  Changed on 2026-12-19: the panel shows the totals and what the indexer is doing *(Sean, once the status bar was
+  hidden by default (note 102): "we need to show that somewhere, right? … can we there show up the total
+  stats(doesnot have to be realitime updated), and what we were showing on the status bar?"; then "yes" to this)*:
+
+  ```
+   Codebase search [on] on this machine · as of 9:20:12 AM                              refresh  ×
+   Indexing: 3 of 12 indexed · now awp: vectors 50 of 300                                 pause
+                   indexed      files    sections   with vectors   search
+   repositories    158 of 161   48,210   402,113    97%            by meaning in 150 of 159
+   this window     1 of 1       14       94         100%           by meaning
+   repositories counted at 9:20:12 AM · 1 set aside: it stopped the indexer twice · 3 switched off
+
+   folder   setting   files   sections   with vectors   search    state
+   works    on        14      94         94             meaning   up to date
+  ```
+
+  - **The line** under the head says what the status bar item says, from the same state (`indexing()` in
+    `searchStatusBar.js`): "Indexing: 3 of 12 indexed · now awp: vectors 50 of 300", "Indexing paused: 3 of 12
+    indexed" with resume, or "Indexing waits, on battery: 3 of 12 indexed" (or under 2 GiB free, or the switches'
+    file) with pause. Its button is the status bar's click. It is gone while nothing waits. The extension tells every
+    page the state as it changes, read every 3 seconds as the item reads it, so the line moves while the panel is open.
+  - **The pill.** While a repository waits, the footer's "index" reads "index 3/12", with a spinner while the indexer
+    indexes; its tooltip says how far it has got, or why it waits. *(my call)*
+  - **The totals** are the service's (`totals`): over every copy it keeps up to date, not only the window's. Indexed,
+    a copy with an index that waits for nothing and is not set aside, of the copies kept up to date; their files and
+    sections and the share with a vector; searched by meaning, of those with sections (the 90% rule). Under the table,
+    the time of the count, and the copies set aside and switched off. They are counted as the panel opens and at its
+    refresh, never at its 5-second polls, since a count reads every copy's index. With no service running, the row
+    says so in place of the counts; also when it does not answer, or has not read the switches yet. *(my calls: the
+    service counts, as it already walks every copy for `codebase_status`; "indexed" as the status bar counts it)*
+  - **This window** is the window's folders that are searched (on, and not left out whole by `.codebaseignore`),
+    summed from the rows below; indexed, those up to date. It takes the place of the head's summary ("6 of 7 folders
+    on · by keywords, vectors being made · 2,243 files · 96% with vectors"). The head keeps the machine's switch and
+    the time the panel was read. *(my call)*
+  - **Transcriptions** get a row of their own once they are indexed *(Sean: "and transcriptions in the future")*.
+  - The status bar item stays, for whoever turns the status bar back on.
+  - **The pause's words.** The pause comes from the panel too, so what a search and `codebase_status` tell the agent
+    says "indexing paused by the user", and a repo's Search tab "paused by you", rather than "from the status bar".
+    The walkthrough's step points at the **index** button rather than the status bar. *(my calls)*
+  - **Known limits.** The line counts as the status bar does, a copy set aside among those that wait for nothing; the
+    table leaves it out, so while one is set aside and others wait, the two can differ by it. The totals are not
+    checked against a live VS Code run: the host and page tests cover the panel, the service's tests its count.
+  - Built on `works4`, on the branch `trim-bars` from `main` at `bf991dc5`, with the installer's change, merged locally
+    into main in `3047a0e7` and included in 1.1.50.
 - **The Repos part.** A workspace's tab gains a Codebase search section after its permissions: one switch, "Search the
   repositories in {label}", and a line on what it covers. A repo's tab gains Search, after PRs, Commits and
   Permissions, as drawn under Switches, above. With search off on the machine both say so, and their switches still
@@ -957,9 +1008,22 @@ marked)*
   tabs, the footer's panel and the status bar item are covered by their host tests and the offline suites, not by a
   live VS Code run. The offline suites assume a Python without fastembed, so they search by keywords only.
 - **Known limits** of the second stage, as built:
-  - The first search across every repository reads every repository's vectors into memory: about 380 MB for 980,000
-    sections. They are let go after 10 minutes unused. Planned to take seconds, it took minutes until 2026-12-18
-    (below).
+  - The first search across every repository maps every repository's vectors file into memory: about 380 MB for
+    980,000 sections, held in the system's file cache. They are let go after 10 minutes unused. Planned to take seconds,
+    it took minutes until 2026-12-18, then 11 s (16 s read from disk), and since 2026-12-19 about 1 s (1.3 s read from
+    disk), 0.3 s warm (below). A copy whose file is not written yet, or that is short of vectors once the store has
+    moved since its file was written, is read through the store as before: up to 2 s for the largest copy here. The
+    indexer writes the file at the end of the copy's next pass, and a copy outside its roots gets none while it stays
+    out: a temporary worktree no longer searched lately, that its repository's searches still pick, is read through
+    the store each time a search reads its vectors again.
+  - Each change rewrites the copy's whole file, twice (at the end of its keyword pass and of its vectors): 1.6 s and 114
+    MiB for the largest copy here. Until then a search reads that copy through the store. For the tab's own copy the
+    first write falls inside the search's check, which waits 2 s at most: right after an edit to one of the largest
+    copies, a search may stop waiting and read it through the store. *(my call, from the review: left as it is)* A pass
+    that changes more than 200 files, as after a switch of branch, moves the generation with each 200 it commits: a
+    search of that copy while it runs reads it through the store again after each.
+  - A file the service has mapped stays on disk, its name gone, until that copy's next search or the 10 minutes'
+    let-go, as the vectors it held in memory did before: so too once a credential's section has been dropped.
   - The Agents part knows only its own window's loose folders as holders, the service every window's: a copy inside
     another window's loose folder can show a different "from" in the footer than the service goes by.
 - **Found on 2026-12-18** *(Sean asked whether a question about a project in another repository, named nowhere in the
@@ -991,6 +1055,79 @@ marked)*
     without numpy, since without it no vector is stored. Left as it was: each hour's idle upkeep reads the whole store
     once (`finish_rescreen()`; `rules` has no index), off the search path. *(my call)*
   - Built on `works2` from `main` at `24642c20`, merged locally into main in `c480e993` and included in 1.1.49.
+- **Made fast on 2026-12-19** *(Sean asked why a search took 14 s and whether it could be made "super fast", then said
+  "sounds good" to three changes: each repository's vectors kept as one file the service maps into memory, the vector
+  count stored with that file, and the query turned into a vector once per search)*:
+  - **Where the seconds went,** in the 11 s above: about 7 s reading each copy's vectors through its sections, a row at
+    a time; 2.6 s counting them the same way; 0.5 s turning the query into a vector again for each of 93 repositories;
+    1 s scoring. Read from disk, the first two were 8 s and 6.4 s of the 16 s.
+  - **A file of each copy's vectors,** `vectors.bin`, beside its keyword index: the vectors at 8 bits in the sections'
+    order, then each row's scale, its file (a number), lines and section name, the files' paths, and last what it was
+    made from and where each part lies, which its last 8 bytes mark as whole. A search maps it into memory (on Windows,
+    where a mapped file cannot be replaced, it reads it whole) and scores the vectors where they lie: nothing is read a
+    row at a time, nor copied. *(my call: the format)*
+  - **Its counts in it:** the copy's files, sections and vectors, with the keyword index's generation and a mark made
+    each time the keyword index is made, so that the file of an index deleted and built again is never taken, whatever
+    its generation. A search reads the counts from the file's last bytes, not through the store. *(my call)*
+  - **Written by the indexer alone,** at the end of a keyword pass that went through and of a run of vectors that
+    finished, when the file is missing, not whole, of another index or generation, or short of a vector the store holds
+    for one of the copy's sections (another copy made it). It is written beside it, made whole on disk, then put in its
+    place in one step: a search reads the old file or the new, never a part. A search writes nothing. A file cut short,
+    or not one, is passed over: what it says of itself, each part's type, each row's file and the names' places are
+    checked as it is read, and the copy is then read through the store, as before, until the indexer writes the file
+    again. One it cannot write (the disk full, the index locked) it only does not write: the pass's work stands. A file
+    written from a reading the keyword index has since moved on from (another process's pass, at that moment) is not
+    put in place, and is taken away again if the index moved on just as it went in. A long pass moves the generation
+    with each part it commits on the way (every 200 files changed), so the file of before is not taken should the pass
+    go no further. The file goes with its keyword index; one left half written by a crash goes with the upkeep once a
+    day old, and one left without its keyword index at once. *(my call)*
+  - **A credential's section dropped** takes the file with it at once, as the section's vector goes from the store and
+    its words from the keyword index, since the file holds each section's name; and with it any file being written at
+    that moment from a reading before the drop. So too when the pass that drops it gives way before its end, or runs
+    where no vectors can be made: the next pass through where they can writes the file again. A long pass does it with
+    the first part it commits after the drop, with the mark to wipe the keyword index, so that a pass cut short there
+    leaves no file holding the name, and the next update wipes the rest. *(my call, from the review)*
+  - **Open files:** a search keeps each copy's file mapped, and so open, while it holds that copy's vectors: 97 for a
+    search across 97 repositories. The service raises its limit of open files to 4,096 where it is lower (256 on macOS,
+    unless the process that started it raised it). *(my call, from the review)*
+  - **When a search takes it,** or the vectors it keeps in memory: while they match the keyword index (its mark and
+    generation) and hold all the store has for the copy. That is always when every section has its vector; else for a
+    minute after they were read, and then while the store has not moved. Otherwise the copy is read through the store,
+    as before, and kept in memory. *(my call)*
+  - **The query's vector once a search,** not once a repository: the searches' model keeps the last 16 queries'
+    vectors, and lets them go with it.
+  - **Each file's best section** by a partial sort: among the most similar 64 rows, or 8 for each file asked for if
+    more, widened four times over while too few files are among them, up to the 4,000 as before. A row as similar as
+    the last of them comes in too, so a tie goes to the earlier row, as in a sort of them all. *(my call)*
+  - **Files with Windows line endings** get their vectors now (Found on the way, under step 1). Here 4,155 sections in
+    59 copies had none: each of those copies was short of vectors for good, so once the store moved it was read through
+    the store again, and a cold search took 12 s once more. *(my call: fixed here, since it undid the rest)*
+  - **The same search, there,** on a copy of the indexes, the store moved since the files were written, a few runs
+    each: 1.2 to 1.4 s cold read from disk, against 16 s; 1.0 to 1.15 s cold from memory, against 11 s; 0.25 to 0.4 s
+    warm, against 1.5 s. By meaning across 97 repositories, four of which were searched by keywords before, for want of
+    vectors. A new process's cold search spends 0.3 s of it loading numpy and fastembed, which the service does once,
+    0.13 s loading the model, which it lets go after 10 minutes unused, and 0.02 s checking the files (0.07 s read from
+    disk). On the same indexes the indexer before this gave the same answer, line for line, to three searches, in 10 to
+    18 s each.
+  - **What it costs:** 780 MiB of files here, against the 360 MB estimated: a file a copy, each worktree's its own (1.9
+    million rows in 161 files), where the store holds a section's vector once for all its copies (800 MiB). Writing all
+    161 took 12 s, the largest 1.6 s; the indexer's check that each is up to date and whole, 0.03 to 0.05 s for all,
+    3 ms at most for one.
+  - **Reviewed** by a fresh reviewer: with fixes, all made (above: a credential's section dropped, open files, ties, a
+    file not whole or not written; each part's type checked), with the tests it asked for, the upkeep's removals and an
+    index from 1.1.49 among them. A wipe no longer leaves the update's later waits at its own 2 s. Not made: deleting a
+    stale file where no vectors can be made, since a stale file is never read and a credential's case is covered;
+    `trackfd=False` for the mapping (Python 3.13 and later only), since the raised limit covers every version; checking
+    each file's width against the query's, since a store holding the model's vectors at another width fails the same
+    way; moving the file's write out of the search's check (Known limits). *(my call)*
+  - **Reviewed again,** the fixes alone, by a fresh reviewer: all addressed, and two more found, both fixed (above).
+    Taking the file away lists the folder and then deletes what it listed, so another process's file put in place
+    between the two stayed: the writer now checks the keyword index before and after it puts the file in place. And a
+    pass cut short after a part it committed left the file of before taken, with any dropped section's name in it.
+    Found while testing that, and left as it was before: an update that fails partway leaves its connection, and the
+    keyword index's lock for writing, open until Python's collector frees it (a connection's cache of statements makes
+    a cycle): another update meanwhile waits for it, 30 s at most. *(my call)*
+  - Built on `works2` from `main` at `15247dbd`, merged locally into main in `9a36af2c` and included in 1.1.50.
 
 ## Step 4: the file list with each message
 
@@ -1029,8 +1166,9 @@ automatically instead of relying on Claude to call the search tool")*:
   time and 77 s after, against 30 ms inside a repository once the model is loaded (1.9 s for the first). The message
   would long have gone without the list, and the service would go on working for nothing. *(my call, from that
   measurement)* Most of those seconds were the whole store read for each copy, fixed on 2026-12-18 ("Found on
-  2026-12-18", under [Building it](#building-it)): ranking them all now takes 11 s (16 s read from disk), and 1.7 s
-  once read, still far past the 300 ms a message waits, so the call stands.
+  2026-12-18", under [Building it](#building-it)): ranking them all then took 11 s (16 s read from disk), and 1.7 s
+  once read. Since 2026-12-19 ("Made fast on 2026-12-19", there) about 1 s, and 0.25 to 0.4 s once read: still past the
+  300 ms a message waits, so the call stands.
 - **No threshold yet:** the top five, uncut, as step 1's B. Each message that asked for a list writes one line to
   Perch's output, `file list: 5 files, top score 0.62` or `file list: none (why)`, so a threshold can be set from real
   messages. *(my call)*
@@ -1075,7 +1213,8 @@ automatically instead of relying on Claude to call the search tool")*:
   - a folder-level "on" with no user-level one does not turn the machine on. A notice, once, says that search now
     covers every repository and offers Turn On; until then search is off.
 - While the indexer works, a status bar item shows how far it has got, and a click pauses or resumes it. It is hidden
-  when there is nothing to do. *(my call)*
+  when there is nothing to do. *(my call)* Since 2026-12-19, with the status bar hidden by default, the footer's index
+  panel and its pill show it too.
 - Someone with search on at user level before this version gets all of it with the update, without being asked again:
   the pack, the wider scope, the old environment deleted. *(my call, following the owner's "once turned on, it starts
   by itself")*
@@ -1106,7 +1245,7 @@ Turning search on, with the pack's download failing:
    |             |                 | [trial fails] no new download for this pack; keywords go on     |
    |             |                 |   either way the footer's search status says why                |
    |             |                 |<-- progress ---------------------------------|                   |
-   |<-- status bar "Indexing 3 of 137" (click: pause)                             |                   |
+   |<-- the index pill and panel, the status bar: "Indexing 3 of 137" (pause)     |                   |
 ```
 
 A search from a tab, its own repository fresh, or not indexed yet:

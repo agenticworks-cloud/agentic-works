@@ -4,7 +4,7 @@
 // node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
 const assert = require('assert');
-const { PHASES, phaseOfSkill, skillOfSlash, resolveSkill, phaseFromEvents, skillOfCommand, pluginOfSkill, ledgerOfInput, ledgerFromEvents, parseLedger, planTasks, planOfArgs, taskProgress } = require('../src/phase');
+const { PHASES, phaseOfSkill, skillOfSlash, resolveSkill, phaseFromEvents, skillOfCommand, pluginOfSkill, ledgerOfInput, ledgerFromEvents, withLedger, parseLedger, planTasks, planOfArgs, taskProgress } = require('../src/phase');
 const fs = require('fs'), os = require('os'), path = require('path');
 
 assert.deepStrictEqual(PHASES, ['Design', 'Plan', 'Build', 'Finish']);
@@ -91,13 +91,46 @@ assert.strictEqual(ledgerOfInput({ file_path: '/git/r/.superpowers/sdd/p/progres
 assert.strictEqual(ledgerOfInput({ prompt: 'Append to "/a/.superpowers/sdd/one/progress.md", then read `/b/.superpowers/sdd/two/progress.md`.' }), '/b/.superpowers/sdd/two/progress.md', 'the last one');
 assert.strictEqual(ledgerOfInput('echo x >> .superpowers/sdd/p/progress.md'), '.superpowers/sdd/p/progress.md', 'relative, as written');
 for (const none of [{ command: 'ls .superpowers/sdd/' }, { file_path: '/a/.superpowers/sdd/p/notes.md' }, { file_path: '/a/.superpowers/sdd/p/q/progress.md' }, null, undefined]) assert.strictEqual(ledgerOfInput(none), null, JSON.stringify(none));
+// a relative one in a command: from the folder its cds took it to (Sean, 2026-12-19: a tab in ~/works lost Build 6/9
+// when a call named the worktree's ledger after a cd)
+assert.strictEqual(ledgerOfInput({ command: 'cd /git/r.wt && tail -3 .superpowers/sdd/p/progress.md' }), '/git/r.wt/.superpowers/sdd/p/progress.md');
+assert.strictEqual(ledgerOfInput({ command: 'cd /git/r; cd sub.wt && cat ./.superpowers/sdd/p/progress.md' }), '/git/r/sub.wt/.superpowers/sdd/p/progress.md', 'cds in turn');
+assert.strictEqual(ledgerOfInput({ command: 'cd "/git/my repo" 2>/dev/null && cat .superpowers/sdd/p/progress.md' }), '/git/my repo/.superpowers/sdd/p/progress.md', 'a quoted folder');
+assert.strictEqual(ledgerOfInput({ command: 'cd ~/w && cat .superpowers/sdd/p/progress.md' }), '~/w/.superpowers/sdd/p/progress.md', 'home, as written');
+assert.strictEqual(ledgerOfInput({ command: 'cd sub && cat .superpowers/sdd/p/progress.md' }), 'sub/.superpowers/sdd/p/progress.md', 'a relative cd: still the tab\'s folder\'s');
+assert.strictEqual(ledgerOfInput({ command: 'cd /a && cat /b/.superpowers/sdd/p/progress.md' }), '/b/.superpowers/sdd/p/progress.md', 'an absolute one as it is');
+assert.strictEqual(ledgerOfInput({ command: 'cd; cat .superpowers/sdd/p/progress.md' }), '~/.superpowers/sdd/p/progress.md', 'a bare cd: home');
+assert.strictEqual(ledgerOfInput({ command: 'cd && cat .superpowers/sdd/p/progress.md' }), '~/.superpowers/sdd/p/progress.md', 'a bare cd, then &&');
+for (const [command, why] of [['cat .superpowers/sdd/p/progress.md; cd /a', 'a cd after it'], ['cd "$WS" && cat .superpowers/sdd/p/progress.md', 'a folder it cannot know'],
+  ['cd /a; cd - && cat .superpowers/sdd/p/progress.md', 'back, to a folder it cannot know'], ['cd $W; cd sub && cat .superpowers/sdd/p/progress.md', 'below a folder it cannot know'],
+  ['echo cd /a; cat .superpowers/sdd/p/progress.md', 'cd as a word, not a command'],
+  // a substitution is a folder it cannot know, unquoted too: not a bare cd (review, 2026-12-20: `cd $(…)` was read as `cd ~`)
+  ['cd $(git rev-parse --show-toplevel) && cat .superpowers/sdd/p/progress.md', 'a substitution'],
+  ['cd "$(git rev-parse --show-toplevel)" && cat .superpowers/sdd/p/progress.md', 'a quoted substitution'],
+  ['cd `git rev-parse --show-toplevel` && cat .superpowers/sdd/p/progress.md', 'a substitution in backquotes'],
+  ['cd -P /a && cat .superpowers/sdd/p/progress.md', 'an option']]) assert.strictEqual(ledgerOfInput({ command }), '.superpowers/sdd/p/progress.md', why);
+// a pattern or a variable names no one ledger
+for (const command of ['ls /a/.superpowers/sdd/*/progress.md', 'cat .superpowers/sdd/$P/progress.md', 'cat /a/.superpowers/sdd/{p,q}/progress.md', 'ls /a/.superpowers/sdd/p?/progress.md'])
+  assert.strictEqual(ledgerOfInput({ command }), null, command);
+// an input naming no ledger is not searched, however long: a 100 KB run took seconds of the host's time (review, 2026-12-20)
+for (const input of [{ command: 'echo ' + 'A'.repeat(100000) }, { prompt: 'B'.repeat(100000) }]) {
+  const t = Date.now();
+  assert.strictEqual(ledgerOfInput(input), null);
+  assert(Date.now() - t < 500, 'a long input with no ledger in it: ' + (Date.now() - t) + ' ms');
+}
 const bash = (id, command, extra) => Object.assign({ kind: 'tool_use', id, name: 'Bash', input: { command } }, extra);
 assert.strictEqual(ledgerFromEvents([bash('1', 'cat /a/.superpowers/sdd/p/progress.md'), { kind: 'tool_use', id: '2', name: 'Read', input: { file_path: '/b/.superpowers/sdd/q/progress.md' } }, bash('3', 'ls')]), '/b/.superpowers/sdd/q/progress.md', 'the most recent');
 assert.strictEqual(ledgerFromEvents([{ kind: 'text', text: '/a/.superpowers/sdd/p/progress.md' }]), null, 'tool calls only');
 // phaseFromEvents: in Build, the ledger and the skill's args as hints; never in another phase, and none when there are none
 const useA = (id, skill, args) => ({ kind: 'tool_use', id, name: 'Skill', input: { skill, args } });
 assert.deepStrictEqual(phaseFromEvents([useA('a', 'trivialpowers:subagent-driven-development', 'docs/plans/x.md'), res('a'), bash('b', 'cat /w/.superpowers/sdd/x/progress.md', { sub: true })]),
-  { phase: 'Build', skill: 'trivialpowers:subagent-driven-development', args: 'docs/plans/x.md', ledger: '/w/.superpowers/sdd/x/progress.md' }, 'a sub-agent\'s call names it too');
+  { phase: 'Build', skill: 'trivialpowers:subagent-driven-development', args: 'docs/plans/x.md', ledgers: ['/w/.superpowers/sdd/x/progress.md'] }, 'a sub-agent\'s call names it too');
+// every ledger named, the newest first and each once: when the newest cannot be read, taskProgress tries the same plan's
+assert.deepStrictEqual(phaseFromEvents([useA('a', 'subagent-driven-development'), res('a'), bash('b', 'cat /w/.superpowers/sdd/x/progress.md'), bash('c', 'cat /v/.superpowers/sdd/y/progress.md'),
+  bash('d', 'cd /w && tail .superpowers/sdd/x/progress.md'), { kind: 'tool_use', id: 'e', name: 'Agent', input: { prompt: 'Task 7; parked: .superpowers/sdd/x/progress.md' }, sub: false }]).ledgers,
+['.superpowers/sdd/x/progress.md', '/w/.superpowers/sdd/x/progress.md', '/v/.superpowers/sdd/y/progress.md'], 'newest first, each once, a cd\'s folder joined');
+assert.strictEqual(withLedger(Array.from({ length: 8 }, (_, i) => `/r${i}/.superpowers/sdd/p/progress.md`), '/n/.superpowers/sdd/p/progress.md').length, 8, 'at most eight kept');
+assert.deepStrictEqual(withLedger(['/a/.superpowers/sdd/p/progress.md', '/b/.superpowers/sdd/p/progress.md'], '/b/.superpowers/sdd/p/progress.md'), ['/b/.superpowers/sdd/p/progress.md', '/a/.superpowers/sdd/p/progress.md'], 'named again: first');
 assert.deepStrictEqual(phaseFromEvents([bash('b', 'cat /w/.superpowers/sdd/x/progress.md'), ...ok('a', 'writing-plans')]), { phase: 'Plan', skill: 'writing-plans' }, 'not in Plan');
 assert.deepStrictEqual(phaseFromEvents([{ kind: 'user', text: '/subagent-driven-development docs/plans/x.md' }]), { phase: 'Build', skill: 'subagent-driven-development', args: 'docs/plans/x.md' }, 'a slash command\'s args');
 assert.strictEqual(planOfArgs('run "docs/superpowers/plans/2026-x.md" please'), 'docs/superpowers/plans/2026-x.md');
@@ -110,20 +143,34 @@ assert.strictEqual(planOfArgs('no plan here'), null);
   const dir = path.join(repo, '.superpowers', 'sdd', 'x'), ledger = path.join(dir, 'progress.md'); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(ledger, '# SDD ledger — plan: docs/plans/x.md\n' + [1, 2, 3, 4, 5].map((n) => `Task ${n}: complete (commits a..b)\n`).join('') + 'Task 6: dispatched\n');
   const B = (o) => Object.assign({ phase: 'Build', skill: 'subagent-driven-development' }, o);
-  assert.deepStrictEqual(await taskProgress(B({ ledger })), { done: 5, total: 9 }, 'the plan relative to the ledger\'s repo, whatever the tab\'s folder');
-  assert.deepStrictEqual(await taskProgress(B({ ledger: '.superpowers/sdd/x/progress.md' }), { cwd: repo }), { done: 5, total: 9 }, 'a relative ledger: the tab\'s folder\'s');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: [ledger] })), { done: 5, total: 9 }, 'the plan relative to the ledger\'s repo, whatever the tab\'s folder');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: ['.superpowers/sdd/x/progress.md'] }), { cwd: repo }), { done: 5, total: 9 }, 'a relative ledger: the tab\'s folder\'s');
   assert.deepStrictEqual(await taskProgress(B({ args: 'docs/plans/x.md' }), { cwd: repo }), { done: 5, total: 9 }, 'no ledger named: the one at the git root of the plan in its args');
   assert.deepStrictEqual(await taskProgress(B({ args: path.join(plans, 'x.md') }), { cwd: '/' }), { done: 5, total: 9 }, 'an absolute plan');
+  // the newest named, unless it cannot be read: then the same plan's named before it, never another plan's (Sean, 2026-12-19)
+  const gone = (p, d = 'gone') => path.join(root, d, '.superpowers', 'sdd', p, 'progress.md');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: ['.superpowers/sdd/x/progress.md', ledger] }), { cwd: root }), { done: 5, total: 9 }, 'relative to a folder not the tab\'s: the one named before');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: [gone('x'), gone('x', 'gone2'), ledger] })), { done: 5, total: 9 }, 'two of the same plan\'s that cannot be read: the next');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: [ledger, gone('x')] })), { done: 5, total: 9 }, 'the newest, when it can be read');
+  assert.strictEqual(await taskProgress(B({ ledgers: [gone('y'), ledger] })), null, 'another plan\'s that cannot be read: no count, never the old plan\'s');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: [gone('x')], args: path.join(plans, 'x.md') })), { done: 5, total: 9 }, 'none named can be read: the same plan\'s, from its args');
+  assert.strictEqual(await taskProgress(B({ ledgers: [gone('y')], args: path.join(plans, 'x.md') })), null, 'another plan named: not the args\'');
+  // that plan's ledger, with no plan line, at the root of the args' plan's repo: still no count, never its progress
+  // against the args' plan's tasks
+  const other = path.join(repo, '.superpowers', 'sdd', 'y'); fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'progress.md'), 'Task 1: complete\nTask 2: complete\n');
+  assert.strictEqual(await taskProgress(B({ ledgers: [gone('y')], args: path.join(plans, 'x.md') })), null, 'another plan named, its ledger in the args\' repo: not the args\' plan');
+  fs.rmSync(other, { recursive: true, force: true });
   fs.writeFileSync(path.join(plans, 'abs.md'), '### Task 1: a\n### Task 2: b\n');
   fs.writeFileSync(ledger, `# SDD ledger — plan: ${path.join(plans, 'abs.md')}\nTask 1: complete\n`);
-  assert.deepStrictEqual(await taskProgress(B({ ledger })), { done: 1, total: 2 }, 'an absolute plan path in the ledger; read again each time');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: [ledger] })), { done: 1, total: 2 }, 'an absolute plan path in the ledger; read again each time');
   fs.writeFileSync(ledger, 'Task 1: complete\nTask 2: complete\n');
-  assert.strictEqual(await taskProgress(B({ ledger })), null, 'no first line and no plan in the args: no count');
-  assert.deepStrictEqual(await taskProgress(B({ ledger, args: path.join(plans, 'x.md') })), { done: 2, total: 9 }, 'no first line: the plan in the args');
-  for (const [hint, why] of [[B({}), 'no ledger, no plan'], [B({ ledger: path.join(root, 'none', '.superpowers', 'sdd', 'x', 'progress.md') }), 'no such ledger'], [B({ args: path.join(root, 'nowhere.md') }), 'a plan outside any repo'],
-    [{ phase: 'Plan', skill: 'writing-plans', ledger }, 'not Build'], [null, 'no phase']]) assert.strictEqual(await taskProgress(hint), null, why);
+  assert.strictEqual(await taskProgress(B({ ledgers: [ledger] })), null, 'no first line and no plan in the args: no count');
+  assert.deepStrictEqual(await taskProgress(B({ ledgers: [ledger], args: path.join(plans, 'x.md') })), { done: 2, total: 9 }, 'no first line: the plan in the args');
+  for (const [hint, why] of [[B({}), 'no ledger, no plan'], [B({ ledgers: [path.join(root, 'none', '.superpowers', 'sdd', 'x', 'progress.md')] }), 'no such ledger'], [B({ args: path.join(root, 'nowhere.md') }), 'a plan outside any repo'],
+    [{ phase: 'Plan', skill: 'writing-plans', ledgers: [ledger] }, 'not Build'], [null, 'no phase']]) assert.strictEqual(await taskProgress(hint), null, why);
   fs.writeFileSync(ledger, '# SDD ledger — plan: docs/plans/empty.md\nTask 1: complete\n'); fs.writeFileSync(path.join(plans, 'empty.md'), '# no tasks\n');
-  assert.strictEqual(await taskProgress(B({ ledger })), null, 'a plan with no tasks');
+  assert.strictEqual(await taskProgress(B({ ledgers: [ledger] })), null, 'a plan with no tasks');
   fs.rmSync(root, { recursive: true, force: true });
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('phase ok');

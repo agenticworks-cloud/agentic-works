@@ -2,12 +2,16 @@
 // "Needs you" (design note 122): its own polls of Jira and Confluence, the shared folder of records (needsStore.js),
 // the rules that make rows of them (needsYou.js), and this window's view (the sidebar's section and the badge). Rows
 // show only for the account this window shows, and only while the folder is that account's; only then does it write.
-const { LOOK_BACK_MS, ticketFacts, pageFacts, rowsOf, badgeOf, clearPartial } = require('./needsYou');
+const { LOOK_BACK_MS, ticketFacts, pageFacts, rowsOf, countsOf, badgeOf, clearPartial, isPerson } = require('./needsYou');
+const { mentionsOf } = require('./adf');
 
 const OVERLAP_MS = 60 * 1000;   // each poll reads a minute back past the last good one
 const CONF_MAX = 200;           // his pages, and others' new comments, read per poll
 const CONF_PAGE = 50;
 const STOPPED = Symbol('stopped');   // alive() went false, or the folder isn't his: the poll ends quietly
+
+const WATCHED_MS = 20 * 60 * 1000;   // the watched count reads this far back
+const WATCHED_JQL = 'watcher = currentUser() AND (assignee != currentUser() OR assignee is EMPTY) AND updated >= "-20m"';
 
 const iso = (ms) => new Date(ms).toISOString();
 const ms = (s) => Date.parse(s);
@@ -25,11 +29,14 @@ const safeId = (id) => (/^[A-Za-z0-9]+$/.test(String(id)) ? String(id) : null);
  * @param o.onView       told { rows, count, checked, badge } at each render
  * @param o.hideSecrets (text) → the text with its secrets hidden: every title and text a record keeps goes through it
  * @param o.confluenceOn () → whether Confluence is on, asked at each render and each poll
+ * @param o.counts       a counts object (counts.js) the render adds what it drew and what left to, or null: none
+ *                       counted
  */
-function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets = (t) => t }) {
+function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets = (t) => t, counts = null }) {
   let shown = null;            // the account whose rows show; null while none do
   let pollOver = false;        // this window's first poll that wasn't stopped has ended
   let descriptionOff = false;  // the site refused `description ~ currentUser()`: skipped for the session
+  let lastDrawn = null;        // the rows drawn at the last render (null: none shown), for the counts of rows that left
   let myPages = null;          // { meId, map: pageId → { title, url } }, from the first poll and each sweep
 
   // Needs you never breaks the tree, the tabs or the part's start: what it throws is logged, and the caller goes on
@@ -43,8 +50,15 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   function render() {
     safely(() => {
       const records = store.records();
-      const rows = ours() ? rowsOf(records, { confluenceOn: !!confluenceOn() }) : [];
+      const shows = ours();
+      const rows = shows ? rowsOf(records, { confluenceOn: !!confluenceOn() }) : [];
       onView({ rows, count: rows.length, checked: pollOver || records.length > 0, badge: badgeOf(rows) });
+      const before = lastDrawn;
+      lastDrawn = shows ? rows : null;
+      if (counts && shows) {
+        const byKey = new Map(records.map((r) => [r.key, r]));
+        for (const [name, key] of countsOf(before, rows, byKey)) counts.add(name, key);
+      }
     });
   }
   function show(meId) { shown = meId; render(); }
@@ -268,6 +282,33 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     } finally { render(); }
   }
 
+  /**
+   * Note 132's relaxation, counted and not acted on: tickets he watches but isn't assigned, updated in the last 20
+   * minutes; each comment there by a person who isn't him and doesn't mention him counts `jira.watched.comment`, and
+   * its ticket `jira.watched.ticket`. Reads only; nothing it throws reaches the caller.
+   */
+  async function watched(o) {
+    if (!counts || !o.alive() || !claim(o.meId)) return;
+    const s = session(o);
+    try {
+      const since = iso(now() - WATCHED_MS);
+      const issues = await s.wait(s.api.search(WATCHED_JQL, { fields: 'summary', max: 50 }));
+      for (const issue of issues || []) {
+        const comments = await s.wait(s.api.commentsSince(issue.key, since));
+        let any = false;
+        for (const c of comments || []) {
+          if (!c || !isPerson(c.author) || c.author.accountId === s.meId || mentionsOf(c.body).includes(s.meId)) continue;
+          if (!s.live()) throw STOPPED;
+          counts.add('jira.watched.comment', c.id);
+          any = true;
+        }
+        if (any && s.live()) counts.add('jira.watched.ticket', issue.key);
+      }
+    } catch (e) {
+      if (e !== STOPPED) log(e);
+    }
+  }
+
   /** What today's polls read of a ticket (the tree, the tabs, his tickets): its comments, without its history. */
   function fromComments(issue, comments, meId) {
     safely(() => {
@@ -304,7 +345,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   // another window's writes, and this one's, show within a second; a change never polls (polled.json wakes it too)
   const listening = store.onDidChange(() => render());
 
-  return { show, hide, claim, signedIn, poll, sweep, fromComments, answered, clear, render, dispose: () => listening.dispose() };
+  return { show, hide, claim, signedIn, poll, sweep, watched, fromComments, answered, clear, render, dispose: () => listening.dispose() };
 }
 
 module.exports = { createNeedsCheck };

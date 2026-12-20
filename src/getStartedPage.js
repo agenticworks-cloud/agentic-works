@@ -9,17 +9,21 @@
 //
 // Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details }], email: { domain, value }
 //   or null, claude: { companyGateway, keyCommand, keyRunning }, secretCheck: { on, offHere }, github: { logins }, teams: { rowId,
-//   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }] }
+//   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }], companySignIn: { waiting, where,
+//   text, privateOffered } or null }
 //   (teams.code: { userCode, verificationUri } while the page's Teams sign-in waits on its code, else null; the
 //   address is shown as text, never a link)
+//   (companySignIn: the company's sign-in step's (note 133): its Sign In out, where its page opened, the last answer's
+//   line, and whether Sign In in a Private Window is offered)
 //   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
 //   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
 //   (perch.connectClaude.request's replies; of: the request's type) or agents {error}; jira {error} (null once signed in);
 //   email {error} (null once saved); email {git} (after a save, once git is done: what it does with the address, ''
-//   for nothing).
+//   for nothing); openStep {step} (that step opened, and its details shown, as a click on its name does).
 // Page to host: ready; agents {request} (a Connect Claude or renamed gateway form message: getKey runs the company's
 //   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; teamsCopyCode; teamsCancel;
 //   notNow {step}; chooseSkillPack; secretsOn; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
+//   companySignIn {privateWindow?} (the sign-in step's Sign In; privateWindow: Sign In in a Private Window);
 //   openSettings; tool {message} (a tools row's message, {type, id, ...}). No VS Code dependency. A link in the details
 //   (https only: src/stepDetails.js) VS Code opens itself, as it does any link clicked in a webview, and in a trusted
 //   workspace without asking; the host opening it too, with openExternal, opened it twice and asked first (2026-12-05).
@@ -71,6 +75,23 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
         if (v.box.value === '' || v.box.value === v.prefill) { v.box.value = value; v.prefill = value; }
       };
       v.emailError = (text) => { v.error.textContent = text || ''; v.error.hidden = !text; };
+    },
+
+    // the company's sign-in step (note 133): the host has the Agents part sign its profile in; Sign In in a Private
+    // Window only when the last answer offers it; that answer's line, read out; nothing to press while one waits
+    companySignIn(v) {
+      v.signInButton = button('Sign In', '', () => post({ type: 'companySignIn' }));
+      v.privateButton = button('Sign In in a Private Window', 'secondary', () => post({ type: 'companySignIn', privateWindow: true }));
+      v.signInNotNow = button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'companySignIn' }));
+      v.line = el('p', 'error'); v.line.hidden = true; v.line.setAttribute('role', 'alert');
+      v.body.append(row(v.signInButton, v.privateButton, v.signInNotNow), v.line);
+      v.update = (s) => {
+        const c = s.companySignIn || {};
+        const text = typeof c.text === 'string' ? c.text : '';
+        v.line.textContent = text; v.line.hidden = !text;
+        v.privateButton.hidden = !c.privateOffered;
+        for (const b of [v.signInButton, v.privateButton, v.signInNotNow]) b.disabled = !!c.waiting;
+      };
     },
 
     tools(v) {
@@ -226,6 +247,16 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     paintDetails();
   }
 
+  // the host's word to open a step (the sign-in step's, with no email saved: the email step): opened, and its details
+  // shown, as a click on its name does; an id with no step changes nothing
+  function openStep(id) {
+    if (!views.has(id)) return;
+    openIds.add(id);
+    chosen = id;
+    paintOpen();
+    paintDetails();
+  }
+
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (!m || typeof m !== 'object') return;
@@ -244,7 +275,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       if (!v) return;
       if (m.error !== undefined) v.emailError(m.error ? String(m.error) : '');
       if (typeof m.git === 'string') v.gitLine(m.git);
-    }
+    } else if (m.type === 'openStep' && typeof m.step === 'string') openStep(m.step);
   });
   post({ type: 'ready' });
 }

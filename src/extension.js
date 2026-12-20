@@ -56,10 +56,11 @@ function claimGetStartedRequest() {
   return request;
 }
 // The parts' context keys the Get started page ticks on: VS Code cannot read one back, so Agentic Works notes their setContext
-// (and chirp.signInCodeWaiting, a Teams code waiting, which it shows; and the parts' change signals,
-// <prefix>.connection, on which the Connections page asks the part again)
+// (and chirp.signInCodeWaiting, a Teams code waiting, which it shows; perch.newTabReady, on which a first run's tab
+// opens; perch.companySignInOpened, where the sign-in step's page opened, which it shows (note 133); and the parts'
+// change signals, <prefix>.connection, on which the Connections page asks the part again)
 const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected', 'perch.skillPackChosen', 'chirp.signedIn', 'jay.signedIn',
-  'chirp.signInCodeWaiting', ...CONNECTION_KEYS];
+  'perch.companySignedIn', 'chirp.signInCodeWaiting', 'perch.newTabReady', 'perch.companySignInOpened', ...CONNECTION_KEYS];
 const PRS_VIEW_COMMAND = 'workbench.view.extension.kestrel';   // kestrel's panel view container id
 // each side bar container, by the part that shows it (src/sideBar.js)
 const SIDE_BAR_PARTS = { perch: 'agents', pigeon: 'email', jay: 'jira', gannet: 'repos', chirp: 'teams' };
@@ -290,8 +291,9 @@ class AgenticWorks {
       .catch((err) => this.log(`${key} could not be set: ${errorText(err)}`));
   }
 
-  // agenticWorks.company: a valid company file; agenticWorks.companyTools: valid, with at least one MCP server. A key that cannot
-  // be set is logged, as setFailed does.
+  // agenticWorks.company: a valid company file; agenticWorks.companyTools: valid, with at least one MCP server;
+  // agenticWorks.companySignIn: valid, naming a sign-in profile (signIn: the walkthrough's sign-in step, note 133). A
+  // key that cannot be set is logged, as setFailed does.
   /**
    * The company's skills copied, each the user hasn't turned off in the Skills list (src/skillChoices.js), and those
    * turned off removed. Its failure is logged; returns the pass's result, or null.
@@ -336,7 +338,8 @@ class AgenticWorks {
 
   setCompanyContexts() {
     const c = this.company;
-    const keys = { 'agenticWorks.company': c.ok, 'agenticWorks.companyTools': c.ok && c.company.mcpServers.length > 0 };
+    const keys = { 'agenticWorks.company': c.ok, 'agenticWorks.companyTools': c.ok && c.company.mcpServers.length > 0,
+      'agenticWorks.companySignIn': c.ok && !!c.company.signIn };
     return Promise.all(Object.entries(keys).map(([key, value]) => Promise.resolve(vscode.commands.executeCommand('setContext', key, value))
       .catch((err) => this.log(`${key} could not be set: ${errorText(err)}`))));
   }
@@ -657,7 +660,7 @@ class AgenticWorks {
     if (requested && requested.terminalCwd) await open('a terminal', () => vscode.window.createTerminal({ cwd: requested.terminalCwd }).show());
     else if (first || requested) await open('a terminal', () => vscode.commands.executeCommand('workbench.action.terminal.focus'));
     if (requested || !finished) await open('its Get started page', () => this.getStarted.open());
-    if (requested) this.getStarted.firstRun();   // a chat tab on the company gateway, empty, once its key is known to work
+    if (requested) this.getStarted.firstRun();   // a Claude tab, empty, once the profile new tabs start on can run
     // last: opened first, the side bar ended on Explorer in a fresh window (installer run, 2026-11-24)
     if (on('agents')) {
       this.openedPerch = true;   // the side bar's last view isn't opened after it (SideBarMemory.restore)
@@ -736,8 +739,11 @@ function start(context, options = {}) {
   };
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownEdit', orOlder('markdown.reopenAsSource', 'workbench.action.reopenTextEditor')));
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')));
-  // the Get started page (the walkthrough stays on VS Code's Welcome page)
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', () => { r.getStarted.open(); }));
+  // the Get started page (the walkthrough stays on VS Code's Welcome page), at a step when one is asked for ({ step }:
+  // the Agents part's Open Get Started, from its warning that no company email is saved; note 133)
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', (opts) => {
+    r.getStarted.open({ step: opts && typeof opts.step === 'string' ? opts.step : undefined });
+  }));
   // Agentic Works: Connections (docs/notes/110-connections.md), at a row when a part's view links to one ({ row }); its
   // host made with it, before the parts start: a part looks for the command when it first links to it
   r.connections = new Connections({ agenticWorks: r, vscode, log: (l) => r.log(l), now: options.now, timers: options.timers });
@@ -754,6 +760,11 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.codebaseSearchNotNow', () => {}));
   // the walkthrough's Connect Claude step, left for now: its completion event; the step is also done once Claude is connected (perch.claudeConnected)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.connectClaudeNotNow', () => {}));
+  // the walkthrough's company sign-in step (note 133): the Agents part signs the company's sign-in profile in and says
+  // how it went (the Get started page's step asks it quietly, and says that itself); left for now: its completion
+  // event. The step is also done once that profile is signed in (perch.companySignedIn).
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.companySignIn', () => vscode.commands.executeCommand('perch.companySignIn')));
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.companySignInNotNow', () => {}));
   // Connect your tools (the walkthrough's step, shown with a company file that lists servers): the panel, or a note
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.connectTools', () => {
     if (!r.hasTools()) return vscode.window.showInformationMessage(NO_TOOLS);
@@ -766,8 +777,8 @@ function start(context, options = {}) {
   // the walkthrough's first step: the Claude tab first start opened (Agents' own Open: the last tab, or a picker)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.goToClaude', () => vscode.commands.executeCommand('perch.open')));
   // A tab, Claude or Codex, beside the walkthrough, which keeps most of the width (no tab is opened on first start:
-  // Sean, 2026-11-24): the Connect Claude form's New tab, and a company installer's first run's tab on the gateway.
-  // Resolves to the command's answer; one that says no new tab opened (perch.openGatewayTab's 'revealed', 'notReady',
+  // Sean, 2026-11-24): the Connect Claude form's New tab, and a company installer's first run's tab.
+  // Resolves to the command's answer; one that says no new tab opened (perch.openFirstTab's 'revealed', 'notReady',
   // 'failed') waits for no new group. An argument given goes to the Agents command (a { fill } is typed in the new
   // tab); Agentic Works gives none since the talk step and its "Hello" went (Sean, 2026-12-18).
   const besideWalkthrough = async (command, spec) => {
@@ -783,10 +794,9 @@ function start(context, options = {}) {
   };
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeTab', (spec) => besideWalkthrough('perch.newClaude', spec)));
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newCodexTab', (spec) => besideWalkthrough('perch.newCodex', spec)));
-  // a company installer's first run, with gateway.openTabOnTalk (src/getStarted.js): a Claude tab on the gateway, an
-  // open one shown rather than another opened (perch.openGatewayTab), not perch.newClaude, whose saved backend may lag a
-  // gateway just saved
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeGatewayTab', (spec) => besideWalkthrough('perch.openGatewayTab', spec)));
+  // a company installer's first run, with gateway.openTabOnTalk (src/getStarted.js): a Claude tab on the profile new
+  // tabs start on, once it can run, an open one shown rather than another opened (perch.openFirstTab, note 133)
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openFirstTab', (spec) => besideWalkthrough('perch.openFirstTab', spec)));
   // the PRs part reads the logins the GitHub CLI holds; signing in is gh's own, without a terminal (startGithubSignIn).
   // Already signed in, it says so first and offers another account. From here (the Command Palette, Connect Your
   // Tools) the code comes in a notification with Copy Code & Open GitHub; the Get started page shows its own.

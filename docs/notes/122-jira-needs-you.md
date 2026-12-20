@@ -93,6 +93,9 @@ As of main `92b524d1`, before this was built:
 
 ## What counts
 
+*The rules as the code has them on 2026-12-18, beside the other parts', and where the code differs from this section:
+[note 132](132-needs-you-rules.md).*
+
 Needs you has one row per ticket or page *(my call, as one row per chat in 121)*. A ticket or page is in it while one
 of these holds. In each, "someone else" is a person who is not him: a comment or change by an app, an automation
 rule or a bot (an account whose `accountType` is `app`) never counts, while a customer or an external collaborator

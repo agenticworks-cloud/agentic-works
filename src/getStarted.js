@@ -10,8 +10,9 @@
 // "Settled while planning 0.5", and the 0.5.2 bullet.)
 //
 // With the company file's gateway.openTabOnTalk, a company installer's first run (its request file: firstRun) opens a
-// Claude tab on the gateway by itself, empty, beside the page (agenticWorks.newClaudeGatewayTab): once the gateway is
-// ready (perch.gatewayReady now, not a Not Now), while this page is open and the Agents part running, alongside any
+// Claude tab by itself, empty, beside the page (agenticWorks.openFirstTab), on the profile new tabs start on: once the
+// Agents part says that profile can run (perch.newTabReady now, not a Not Now: the company's sign-in profile once
+// signed in, the gateway's once ready; note 133), while this page is open and the Agents part running, alongside any
 // other Perch tab. One open at a time, one tab a first run; a failed open is tried again a few times while the page is
 // open. The talk step it was named for is gone, and with it the tab outside a first run, Open Claude Tab, New Claude
 // Tab and New Codex Tab, and the "Hello" typed in (Sean, 2026-12-18: "during walk through, we let the user say hello,
@@ -19,13 +20,18 @@
 // The Teams step's own sign-in is started in place ({ inPlace: true }): the device code (chirp.signInCode, read
 // while chirp.signInCodeWaiting) shows in the step with Copy code & open (chirp.copyCode) and Cancel
 // (chirp.cancelSignIn), and is never logged.
-// With the company file's email section (0.5.7), the email step after GitHub asks for the user's address on the
+// With the company file's email section (0.5.7), the email step, the first, asks for the user's address on the
 // company's domain (emailSave), kept in globalState EMAIL_KEY, which Agentic Works' parts share: the Agents part gives it to
 // the gateway's key helper and Connect Your Tools to its sign-in commands, in the environment variable email.env. It
 // fills the Jira form's email too. It is never logged. Not Now ticks the step with nothing saved. With the email
 // section's gitOrgs, each save also has git commit as the address in those organizations' repos (src/gitIdentity.js),
 // and the page shows a line saying what git does with it; an address saved before that gets git set once, at a start
-// (applySavedGitAddress).
+// (applySavedGitAddress). Each save is told to the Agents part too (perch.companyEmailSaved): the company's sign-in
+// profile signs in as the address (note 133).
+// With the company file's signIn (note 133), the sign-in step after the email signs in the company's sign-in profile
+// through the Agents part (perch.companySignIn, quiet: the step says its own line). While it waits, the step says so
+// and where its page opened (perch.companySignInOpened); then the answer's line, a refusal's with Sign In in a Private
+// Window when offered. It is ticked once that profile is signed in (perch.companySignedIn), or with Not Now.
 // Once every step the user's choices call for has been done or Not Now'd (a part's steps while the user's own switch
 // for it is on, whatever this workspace says and whether it started; the others while shown), the walkthrough is
 // finished on this machine (finishedFile), for every app, profile and window here; from then on Agentic Works opens
@@ -63,11 +69,13 @@ const CARRIED_KEY = 'agenticWorks.getStarted.carriedOver';
 // in lower case and sorted, as one string; at a start, git is set again only when they aren't these
 const GIT_APPLIED_KEY = 'agenticWorks.email.gitApplied';
 const gitApplied = (address, orgs) => [address, ...orgs.map((o) => o.toLowerCase()).sort()].join(' ');
-const OPEN_GATEWAY_TAB = 'agenticWorks.newClaudeGatewayTab';
-const TAB_OPEN = ['opened', 'revealed'];   // perch.openGatewayTab's answers when a tab is there
+const OPEN_FIRST_TAB = 'agenticWorks.openFirstTab';
+const TAB_OPEN = ['opened', 'revealed'];   // perch.openFirstTab's answers when a tab is there
 // the pack new chats get, as the details name it (a test holds these to PACKS in parts/agents/src/skillPacks.js)
 const SKILL_PACK_LABELS = { tstack: 'tstack', pstack: 'pstack', superpowers: 'Superpowers', trivialpowers: 'Trivialpowers', none: 'no skill pack' };
-const ORDER_COMPANY = ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+// the company's: the email first, as the company's sign-in profile signs in with it (note 133)
+const ORDER_COMPANY = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets',
+  'codebase', 'parts'];
 const ORDER_AGENTIC_WORKS = ['claude', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts'];
 const STEP_IDS = [...new Set([...ORDER_COMPANY, ...ORDER_AGENTIC_WORKS])];
 const NAMES = {
@@ -75,11 +83,14 @@ const NAMES = {
   secrets: 'Check messages for secrets', codebase: 'Search your code by meaning', parts: 'Choose your parts',
 };
 // the part a step belongs to: shown while that part is on and not failed
-const PART_OF = { github: 'pullRequests', claude: 'agents', skillPack: 'agents', secrets: 'agents', codebase: 'agents', teams: 'teams', jira: 'jira' };
+const PART_OF = { github: 'pullRequests', companySignIn: 'agents', claude: 'agents', skillPack: 'agents',
+  secrets: 'agents', codebase: 'agents', teams: 'teams', jira: 'jira' };
 // a step done on the page shows its part's view in the side bar: [part, view container]; the walkthrough done, Repos
-const VIEW_OF = { github: ['repos', 'gannet'], claude: ['agents', 'perch'], skillPack: ['agents', 'perch'], teams: ['teams', 'chirp'], jira: ['jira', 'jay'] };
+const VIEW_OF = { github: ['repos', 'gannet'], companySignIn: ['agents', 'perch'], claude: ['agents', 'perch'],
+  skillPack: ['agents', 'perch'], teams: ['teams', 'chirp'], jira: ['jira', 'jay'] };
 const FINISHED_VIEW = ['repos', 'gannet'];
-const NOT_NOW = { claude: 'agenticWorks.connectClaudeNotNow', tools: 'agenticWorks.toolsNotNow', codebase: 'agenticWorks.codebaseSearchNotNow' };
+const NOT_NOW = { companySignIn: 'agenticWorks.companySignInNotNow', claude: 'agenticWorks.connectClaudeNotNow',
+  tools: 'agenticWorks.toolsNotNow', codebase: 'agenticWorks.codebaseSearchNotNow' };
 // GitHub's sign-in, by its phase (src/githubSignIn.js)
 const WAIT_GITHUB = { starting: "Starting GitHub's sign-in…", code: 'Copy the code, then enter it on GitHub in your browser.',
   // gh waits on a code this page has none of to show (a wording of gh's not known here): gh from 2.101 copies the
@@ -90,6 +101,17 @@ const WAIT_BROWSER = 'Finish signing in in your browser.';
 const WAIT_CLAUDE = 'Signing in to Claude in the terminal…';
 // the company's key helper is running (Get a key, with gateway.keyCommand): in the Agents part, which keeps the key
 const waitKey = (name) => `Getting your ${name} key…`;
+// the company's sign-in step (note 133): perch.companySignIn is out, its page opened `where` when the Agents part says
+const waitSignIn = (name, where) => `Signing in to ${name}…${where ? ` The page opened in ${where}.` : ''}`;
+// perch.companySignIn's answers, by the profile's name, as the step's line: these, a refusal's own text, or
+// SIGN_IN_FAILED
+const SIGN_IN_LINES = {
+  noEmail: (name) => `Save your email in the step above first: ${name} signs in with it.`,
+  closed: () => 'The sign-in window was closed. Press Sign In to try again.',
+  busy: () => 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In again.',
+  gone: (name) => `${name} isn't set up on this machine, so it can't sign in here. Press Not Now to go on.`,
+};
+const SIGN_IN_FAILED = "The sign-in didn't finish. Press Sign In to try again.";
 // the helper's last line, as a sentence after it: what it is doing (signing in, a window open)
 const asSentence = (line) => { const t = str(line).trim(); return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?…]$/.test(t) ? '' : '.') : ''; };
 // a configuration change of these refreshes the page
@@ -119,6 +141,11 @@ class GetStarted {
     // and whether a first run asks for one
     this.autoTab = { inFlight: false, timer: null, tries: 0, settled: false, firstRun: false };
     this.autoTabRetriesMs = AUTO_TAB_RETRIES_MS;   // a test makes them short
+    // the company's sign-in step (companySignIn): its Sign In out, and the last answer's line and private window offer
+    this.companySignInStep = { waiting: false, text: '', privateOffered: false };
+    // the page has said it is ready (its first state is there to open a step in), and a step asked for before (open)
+    this.pageReady = false;
+    this.stepAsked = '';
     // the GitHub, Claude, Teams and Jira controls' host half (src/signInActions.js)
     this.signIn = new SignInActions({ agenticWorks, vscode, post: (m) => this.post(m), onChange: () => this.refresh(), log,
       ghLogins: () => this.ghLogins() });
@@ -134,9 +161,12 @@ class GetStarted {
     }));
   }
 
-  open() {
+  // `step`: a step's id for the page to open at (the Agents part's Open Get Started, from its warning that no company
+  // email is saved, asks for the email step; note 133)
+  open({ step } = {}) {
     if (this.panel) {
       this.panel.reveal();
+      this.openStep(step);
       return this.panel;
     }
     const vscode = this.vscode;
@@ -144,6 +174,8 @@ class GetStarted {
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
     this.panel = panel;
     this.watching = false;
+    this.pageReady = false;
+    this.stepAsked = '';
     const messages = panel.webview.onDidReceiveMessage((m) => this.onMessage(m));
     panel.onDidDispose(() => {
       messages.dispose();
@@ -157,7 +189,15 @@ class GetStarted {
         .catch((err) => this.log(`Get started: the tools check failed: ${errorMessage(err)}`));
     }
     this.signIn.readLogins();
+    this.openStep(step);
     return panel;
+  }
+
+  // the page opens a step: at once when it is ready, else once it is (onMessage's ready), after its first state
+  openStep(step) {
+    if (typeof step !== 'string' || !step) return;
+    if (this.pageReady) this.post({ type: 'openStep', step });
+    else this.stepAsked = step;
   }
 
   reveal() { if (this.panel) this.panel.reveal(); }
@@ -181,9 +221,14 @@ class GetStarted {
   running(id) { return this.agenticWorks.parts.has(id) && this.agenticWorks.state(id) === 'on'; }
 
   ctx(k) { return !!(this.agenticWorks.contexts && this.agenticWorks.contexts.get(k) === true); }
+  // a context that holds text ('' while it holds none)
+  ctxText(k) { return str(this.agenticWorks.contexts && this.agenticWorks.contexts.get(k)); }
 
-  // the company file's gateway.openTabOnTalk: a first run's Claude tab on the gateway opens by itself
+  // the company file's gateway.openTabOnTalk: a first run's Claude tab opens by itself
   autoTabOn() { const c = this.company(); return !!(c && c.gateway && c.gateway.openTabOnTalk); }
+
+  // the company file names a sign-in profile (signIn, note 133): the sign-in step is shown, with the Agents part on
+  hasSignIn() { const c = this.company(); return !!(c && c.signIn); }
 
   // Each step's signal now
   signals() {
@@ -192,6 +237,7 @@ class GetStarted {
     const tools = this.agenticWorks.tools;
     return {
       github: ctx('kestrel.signedIn'),
+      companySignIn: ctx('perch.companySignedIn'),
       claude: c && c.gateway ? ctx('perch.gatewayReady') : ctx('perch.claudeConnected'),
       skillPack: ctx('perch.skillPackChosen'),
       tools: !!(tools && tools.allConnected()),
@@ -267,10 +313,11 @@ class GetStarted {
 
   // the steps left in `done` for the record: as shown, but with each part as the user switched it (onForUser), so that
   // a part that failed to start, or that this workspace switches off, still has its steps counted, and one only this
-  // workspace switches on has none
+  // workspace switches on has none; the sign-in step only while the company file names its profile
   leftForUser(done) {
     return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS)
-      .filter((id) => !done[id] && (PART_OF[id] ? this.onForUser(PART_OF[id]) : this.shown(id)));
+      .filter((id) => !done[id] && (id !== 'companySignIn' || this.hasSignIn())
+        && (PART_OF[id] ? this.onForUser(PART_OF[id]) : this.shown(id)));
   }
 
   // Done or All settings: Choose your parts is done, and the finish looked for even when a switch did the step, as the
@@ -312,13 +359,15 @@ class GetStarted {
   // An earlier build's record, at its first start on this build (CARRIED_KEY): every step the user's parts call for
   // (leftForUser) done or Not Now'd but Connect Claude, the mark a refused gateway key erases, is a walkthrough finished
   // (Sean's VS Code of its own, 2026-12-13: Get started at every reload, its Talk mark gone, which a refused key erased
-  // until 1.1.40; the talk step itself is gone since 2026-12-18). Looked at once, so a record this build started is
-  // finished only by finishing: at its own first start, Choose your parts is never done (only the page marks it). Once
-  // means once it has an answer, finished or a record that doesn't count: one that counts but couldn't be recorded (a
-  // company file not valid, the file refused) is looked at again at the next start.
+  // until 1.1.40; the talk step itself is gone since 2026-12-18). The company's sign-in step counts as done too: a
+  // record from before it never had it, and its profile shows up signed out in the tabs' lists and on the Connections
+  // page instead (note 133). Looked at once, so a record this build started is finished only by finishing: at its own
+  // first start, Choose your parts is never done (only the page marks it). Once means once it has an answer, finished
+  // or a record that doesn't count: one that counts but couldn't be recorded (a company file not valid, the file
+  // refused) is looked at again at the next start.
   carryOver() {
     if (this.store.get(CARRIED_KEY)) return;
-    const counts = !this.leftForUser({ ...this.noteDone(), claude: true }).length;
+    const counts = !this.leftForUser({ ...this.noteDone(), claude: true, companySignIn: true }).length;
     if (counts) this.recordFinished();
     if (counts && !this.finished()) return;
     Promise.resolve(this.store.update(CARRIED_KEY, true))
@@ -366,6 +415,7 @@ class GetStarted {
     if (id === 'tools') return this.agenticWorks.hasTools();
     if (id === 'email') { const c = this.company(); return !!(c && c.email); }
     if (id === 'parts') return true;
+    if (id === 'companySignIn' && !this.hasSignIn()) return false;
     return this.on(PART_OF[id]);
   }
 
@@ -380,18 +430,23 @@ class GetStarted {
     const c = this.company();
     const done = this.noteDone();
     const signIn = this.signIn.state();   // the GitHub, Claude, Teams and Jira controls' state (clears a Teams wait once signed in)
+    const profile = this.hasSignIn() ? c.signIn.name : '';   // the company's sign-in profile's name
     const names = {
       ...NAMES,
       email: (c && c.steps.email) || 'Your email',
+      companySignIn: (c && c.steps.signIn) || `Sign in to ${profile}`,
       claude: (c && c.steps.gateway) || 'Connect Claude',
       tools: (c && c.steps.tools) || 'Connect your tools',
     };
     const gwName = (c && c.gateway && c.gateway.name) || '';
     const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
+    const companySignIn = profile ? this.companySignInState() : null;
     const waiting = { github: gh ? WAIT_GITHUB[gh.phase] || '' : '', teams: this.signIn.waiting('teams') ? WAIT_BROWSER : '',
-      claude: this.signIn.waiting('claude') ? WAIT_CLAUDE : this.signIn.waiting('key') && gwName ? [waitKey(gwName), asSentence(this.signIn.keyProgress)].filter(Boolean).join(' ') : '' };
+      claude: this.signIn.waiting('claude') ? WAIT_CLAUDE : this.signIn.waiting('key') && gwName ? [waitKey(gwName), asSentence(this.signIn.keyProgress)].filter(Boolean).join(' ') : '',
+      companySignIn: companySignIn && companySignIn.waiting ? waitSignIn(profile, companySignIn.where) : '' };
     // the details in the company file's words; the gateway step's are the company gateway's while one is named
-    const words = { gateway: gwName, title: str(c && c.title), skillPack: (c && c.skillPack && SKILL_PACK_LABELS[c.skillPack.default]) || '' };
+    const words = { gateway: gwName, title: str(c && c.title), skillPack: (c && c.skillPack && SKILL_PACK_LABELS[c.skillPack.default]) || '',
+      signIn: profile };
     const steps = (c ? ORDER_COMPANY : ORDER_AGENTIC_WORKS).filter((id) => this.shown(id))
       .map((id) => ({ id, name: names[id], done: !!done[id], waiting: waiting[id] || '',
         details: stepDetails(id, { companyGateway: !!gwName, words, note: c && c.notes ? c.notes[id] : '' }) }));
@@ -399,10 +454,21 @@ class GetStarted {
       title: `Get started with ${(c && c.title) || 'Agentic Works'}`,
       steps,
       email: c && c.email ? { domain: c.email.domain, example: c.email.example, value: this.email() } : null,
+      companySignIn,
       ...signIn,
       secretCheck: this.secretCheck(),
       parts: [...this.agenticWorks.parts.values()].map((e) => ({ id: e.part.id, title: e.part.title, on: this.agenticWorks.isEnabled(e.part.id) })),
     };
+  }
+
+  // The sign-in step's control: its Sign In out, where its page opened (the Agents part's word, while it waits), and
+  // the last answer's line, with Sign In in a Private Window when the answer offered it. Signed in another way (a tab's
+  // Sign In), the line goes, as the Teams step's note does.
+  companySignInState() {
+    const s = this.companySignInStep;
+    const signedIn = this.ctx('perch.companySignedIn');
+    return { waiting: s.waiting, where: s.waiting ? this.ctxText('perch.companySignInOpened') : '',
+      text: signedIn ? '' : s.text, privateOffered: !signedIn && s.privateOffered };
   }
 
   // ---- to the page: a post to a page that has closed (or been replaced) is dropped
@@ -438,9 +504,12 @@ class GetStarted {
       switch (m.type) {
         case 'ready':
           this.post({ type: 'state', state: this.state() }, panel);
-          if (panel === this.panel) this.watching = true;
+          if (panel === this.panel) { this.watching = true; this.pageReady = true; }
           if (this.agenticWorks.hasTools()) this.post({ type: 'rows', rows: this.agenticWorks.toolsNow().rows() }, panel);
+          // a step asked for before the page was ready (open): opened now, in the state just sent, once
+          if (panel === this.panel && this.stepAsked) { this.post({ type: 'openStep', step: this.stepAsked }, panel); this.stepAsked = ''; }
           break;
+        case 'companySignIn': await this.companySignIn(m.privateWindow === true, panel); break;
         case 'chooseSkillPack': await run('perch.chooseSkillPack'); break;   // the list of packs; a pick ticks the step by its context
         case 'emailSave': {
           const c = this.company();
@@ -448,6 +517,9 @@ class GetStarted {
           const value = companyEmail(c, m.email);
           if (!value) { this.post({ type: 'email', error: `Enter your address ending in @${c.email.domain}.` }, panel); break; }
           await this.store.update(EMAIL_KEY, value);
+          // the Agents part signs the company's sign-in profile in as the address (note 133); not running, it takes the
+          // saved one at its start, so a failure says nothing
+          await Promise.resolve().then(() => run('perch.companyEmailSaved')).catch(() => {});
           this.markDone('email');
           this.post({ type: 'email', error: null }, panel);
           this.refresh();
@@ -530,12 +602,41 @@ class GetStarted {
   set keyPollMs(ms) { this.signIn.keyPollMs = ms; }
   pollKey() { return this.signIn.pollKey(); }
 
+  // ---- the company's sign-in step (note 133)
+
+  // Sign In, or Sign In in a Private Window: the Agents part signs the company's sign-in profile in, quietly (the step
+  // says the answer); a press while one is out does nothing. The command failing (the Agents part not running) is
+  // logged, and the line says the sign-in didn't finish; with no email saved, the page opens the email step.
+  async companySignIn(privateWindow, panel) {
+    const s = this.companySignInStep;
+    if (!this.hasSignIn() || s.waiting) return;
+    Object.assign(s, { waiting: true, text: '', privateOffered: false });
+    this.refresh();
+    let answer = null;
+    try {
+      answer = await this.vscode.commands.executeCommand('perch.companySignIn', { quiet: true, privateWindow });
+    } catch (err) {
+      this.log(`Get started: companySignIn: ${errorMessage(err)}`);
+    }
+    const a = answer && typeof answer === 'object' ? answer : {};
+    const said = Object.keys(SIGN_IN_LINES).find((k) => a[k] === true);
+    const refusal = str(a.text).trim();
+    let text = SIGN_IN_FAILED;
+    let privateOffered = false;   // after a refusal only, as the Agents part offers it
+    if (a.ok === true) text = '';
+    else if (said) text = SIGN_IN_LINES[said](this.hasSignIn() ? this.company().signIn.name : '');
+    else if (refusal) { text = refusal; privateOffered = a.privateOffered === true; }
+    Object.assign(s, { waiting: false, text, privateOffered });
+    this.refresh();
+    if (said === 'noEmail') this.post({ type: 'openStep', step: 'email' }, panel);
+  }
+
   // ---- a company installer's first run's tab (gateway.openTabOnTalk)
 
-  // A company installer's first run (the request file): a Claude tab on the gateway opens by itself once the gateway is
-  // ready, alongside other Perch tabs, empty (Sean, 2026-11-27: "if it's first time, and if the ai gateway's connection
-  // is already there, it should open a chat tab"; 2026-12-18: "open by itself just empty"). A refused key or no
-  // gateway: none, until a key the gateway takes.
+  // A company installer's first run (the request file): a Claude tab opens by itself once the profile new tabs start on
+  // can run, alongside other Perch tabs, empty (Sean, 2026-11-27: "if it's first time, and if the ai gateway's
+  // connection is already there, it should open a chat tab"; 2026-12-18: "open by itself just empty"): the company's
+  // sign-in profile once signed in, the gateway's once its key works (note 133). Neither: none, until one can.
   firstRun() {
     Object.assign(this.autoTab, { firstRun: true, settled: false, tries: 0 });
     this.refresh();
@@ -545,8 +646,8 @@ class GetStarted {
   maybeOpenTab() {
     const a = this.autoTab;
     if (!a.firstRun || !this.autoTabOn() || !this.panel || a.inFlight || a.timer || a.settled) return;
-    // the gateway ready now: the claude step done by Not Now alone is not it
-    if (!this.ctx('perch.gatewayReady') || !this.running('agents')) return;
+    // the profile new tabs start on able to run now, as the Agents part says: a step done by Not Now alone is not it
+    if (!this.ctx('perch.newTabReady') || !this.running('agents')) return;
     a.inFlight = true;
     const panel = this.panel;
     this.autoOpen(panel).catch((err) => this.log(`Get started: the Claude tab could not be opened: ${errorMessage(err)}`));
@@ -556,7 +657,7 @@ class GetStarted {
     const a = this.autoTab;
     let result = 'failed';
     try {
-      result = await this.vscode.commands.executeCommand(OPEN_GATEWAY_TAB);
+      result = await this.vscode.commands.executeCommand(OPEN_FIRST_TAB);
     } catch (err) {
       this.log(`Get started: the Claude tab could not be opened: ${errorMessage(err)}`);
       result = 'failed';

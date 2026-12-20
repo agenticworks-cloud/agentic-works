@@ -35,6 +35,15 @@ class EmailSidebar {
         case 'tab': call('tab', m.tab); break;
         case 'open': call('open', m.id); break;
         case 'clear': call('clear', m.id); break;
+        // Needs me on a Not for you row, and Clear all on its line (note 132): each thread's id and the id of the email
+        // its row was shown for, as strings; Clear all's, 200 at most. One without them is dropped
+        case 'needsMe': if (typeof m.id === 'string' && typeof m.emailId === 'string') call('needsMe', { id: m.id, emailId: m.emailId }); break;
+        case 'clearAll': {
+          const rows = (Array.isArray(m.rows) ? m.rows : []).filter((r) => r && typeof r.id === 'string' && typeof r.emailId === 'string')
+            .slice(0, 200).map((r) => ({ id: r.id, emailId: r.emailId }));
+          if (rows.length) call('clearAll', rows);
+          break;
+        }
         case 'more': call('more'); break;
         case 'search': call('search', m.words); break;
         case 'closeSearch': call('closeSearch'); break;
@@ -70,8 +79,9 @@ class EmailSidebar {
       return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri)) });
     }) : list);
     const rows = withFaces(this.state.rows);
-    // Needs you's rows, above the quick links, have faces too
-    const needs = this.state.needs && Array.isArray(this.state.needs.rows) ? Object.assign({}, this.state.needs, { rows: withFaces(this.state.needs.rows) }) : this.state.needs;
+    // Needs you's rows, above the quick links, have faces too, and so do Not for you's (note 132)
+    const n = this.state.needs;
+    const needs = n && Array.isArray(n.rows) ? Object.assign({}, n, { rows: withFaces(n.rows) }, Array.isArray(n.folded) ? { folded: withFaces(n.folded) } : {}) : n;
     webview.postMessage(Object.assign({ type: 'state' }, this.state, rows === undefined ? {} : { rows }, needs === undefined ? {} : { needs }));
   }
 }

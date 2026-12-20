@@ -130,11 +130,29 @@ function ruleId(name) {
 }
 
 // a label before the topic, as Haiku may answer, echoing its prompt's "reply with a new topic": "New topic: tab icons",
-// "**New topic:** tab icons", "Topic: tab icons", "New Topic - tab icons"
-const LABEL = /^[*_\s]*(?:new\s+)?topic\s*[*_]*\s*(?::|[-–—]\s)\s*[*_]*\s*/i;
+// "**New topic:** tab icons", "Topic: tab icons", "New Topic - tab icons"; or setting NEW against the SAME it is
+// asked for: "NEW: tab icons"
+const LABEL = /^[*_\s]*(?:new(?:\s+topic)?|topic)\s*[*_]*\s*(?::|[-–—]\s)\s*[*_]*\s*/i;
+// the label's words with nothing after them, which are no topic
+const LABEL_ALONE = /^(?:new(?:\s+topic)?|topic)$/i;
+// the answer that keeps the topic, in any case, with any marks around it
+const SAME = /^[^a-z0-9]*same[^a-z0-9]*$/i;
 
 /** A topic without a label before it: one kept before labels were taken off is shown, and asked about, without it. */
 function unlabel(topic) { return String(topic == null ? '' : topic).replace(LABEL, '').trim(); }
+
+/** A topic without the marks an answer may put around it: quotes and bold or italic marks, and at its end punctuation. */
+function unmarked(text) { return text.replace(/^["'`*_\s]+/, '').replace(/[.,;:!?…\s"'`*_]+$/, '').trim(); }
+
+/**
+ * A topic kept with a tab, as it comes back: without a label before it, and '' for one that is no topic, as an earlier
+ * version kept from an answer of the label alone ("NEW") or with SAME behind it ("NEW: SAME"), each as an answer's
+ * reading takes it. Any other is as it was kept, a typed one's own marks and all.
+ */
+function kept(topic) {
+  const t = unlabel(topic);
+  return SAME.test(t) || LABEL_ALONE.test(unmarked(t)) ? '' : t;
+}
 
 // the last line of an answer, set apart from the rest by a blank line, or by a line that ends as a sentence or a label does
 const LAST_LINE = /(?:\n[ \t]*\n|[.!?:…][ \t"'`*_]*\n)\s*([^\n]*\S[^\n]*)\s*$/;
@@ -160,9 +178,9 @@ function parse(answer, asked = WORDS, reply = '') {
 
 function oneAnswer(answer, most) {
   const text = unlabel(answer.replace(/\s+/g, ' ').trim().replace(/^["'`*_\s]+|["'`*_\s]+$/g, ''));   // the label off first: "Topic: SAME" is SAME
-  if (/^[^a-z0-9]*same[^a-z0-9]*$/i.test(text)) return { same: true };
-  const topic = text.replace(/^["'`*_\s]+/, '').replace(/[.,;:!?…\s"'`*_]+$/, '').trim();
-  if (!topic || !/[a-z0-9]/i.test(topic) || /^(?:new\s+)?topic$/i.test(topic) || words(topic) > most.words || topic.length > most.length) return null;
+  if (SAME.test(text)) return { same: true };
+  const topic = unmarked(text);
+  if (!topic || !/[a-z0-9]/i.test(topic) || LABEL_ALONE.test(topic) || words(topic) > most.words || topic.length > most.length) return null;
   return { topic };
 }
 
@@ -188,4 +206,16 @@ function modelMissing(text) {
   return line ? line.trim().slice(0, MODEL_LINE) : '';
 }
 
-module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, typed, smallModel, modelMissing, limit, limitOf, readRule, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, SETTING, SETTING_TARGET, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };
+// Codex's words when its backend won't serve the model asked for (note 135). Codex 0.159.0 has no wording of its own:
+// `codex exec` prints the server's error as it came, after "ERROR:". The ChatGPT backend's: "The '<model>' model is not
+// supported when using Codex with a ChatGPT account."; the OpenAI API's: "The model `<model>` does not exist or you do not
+// have access to it." (code "model_not_found")
+const CODEX_NO_MODEL = /model is not supported when using Codex|model `[^`\n]*` does not exist or you do not have access|"model_not_found"/i;
+
+/** The line of a failed `codex exec`'s output that says its model isn't served there, cut to 300 characters; '' for none. */
+function codexModelMissing(text) {
+  const line = String(text == null ? '' : text).split('\n').find((l) => CODEX_NO_MODEL.test(l));
+  return line ? line.trim().slice(0, MODEL_LINE) : '';
+}
+
+module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, kept, typed, smallModel, modelMissing, codexModelMissing, limit, limitOf, readRule, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, SETTING, SETTING_TARGET, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };

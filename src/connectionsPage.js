@@ -114,9 +114,10 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   }
 
   // The controls of today's claude row and of a profile's row, made again only when what they show changes: Connect
-  // Claude's control on the row that has it; a profile's way's own on the others (Sign In for a Claude sign-in, Log In
-  // and Device Code for ChatGPT, Change… for the rest, and after those and Connect Claude's control, but the company's); and Rename and Remove on a profile the user added (removable).
-  // A profile's buttons post { type: 'profile', action, id }, with its own id.
+  // Claude's control on the row that has it; a profile's way's own on the others (Sign In for a Claude sign-in, Log
+  // In and Device Code for ChatGPT, Change… for the rest, and after those and Connect Claude's control, but the
+  // company's: its sign-in profile, locked, has Sign In alone, note 133); and Rename and Remove on a profile the user
+  // added (removable). A profile's buttons post { type: 'profile', action, id }, with its own id.
   function rowControl(v, r, withClaude) {
     const profile = isProfile(r.id), removable = profile && r.removable === true;
     const key = JSON.stringify([withClaude, profile && !withClaude ? text(r.way) : '', removable, r.company === true]);
@@ -125,7 +126,7 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     const act = (action) => () => post({ type: 'profile', action, id: r.id.slice(PROFILE.length) });
     const buttons = [];
     if (profile && !withClaude) {
-      if (r.way === 'signIn') buttons.push(button('Sign In', '', act('signIn')), button('Change…', 'secondary', act('change')));
+      if (r.way === 'signIn') buttons.push(button('Sign In', '', act('signIn')), ...(r.company === true ? [] : [button('Change…', 'secondary', act('change'))]));
       else if (r.way === 'chatgpt') buttons.push(button('Log In', '', act('signIn')), button('Device Code', 'secondary', act('deviceCode')), button('Change…', 'secondary', act('change')));
       else buttons.push(button('Change…', '', act('change')));
     } else if (profile && r.company !== true) buttons.push(button('Change…', 'secondary', act('change')));   // after Connect Claude's control

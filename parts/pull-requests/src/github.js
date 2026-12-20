@@ -134,14 +134,14 @@ function defaultRequest(token, body) {
   });
 }
 
-/** A CheckRun or StatusContext node -> { name, state }. */
+/** A CheckRun node -> { name, state }; a StatusContext node -> { name, state, commitStatus: true }. */
 function normalizeChecks(contexts) {
   const FAILED_RUN = ['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
   return (contexts || []).filter(Boolean).map((c) => {
     if (c.__typename === 'StatusContext' || c.context !== undefined) {
       const state = c.state === 'PENDING' || c.state === 'EXPECTED' ? 'pending'
         : c.state === 'FAILURE' || c.state === 'ERROR' ? 'failure' : 'success';
-      return { name: c.context, state };
+      return { name: c.context, state, commitStatus: true };
     }
     const state = c.status !== 'COMPLETED' ? 'pending' : FAILED_RUN.includes(c.conclusion) ? 'failure' : 'success';
     return { name: c.name, state };

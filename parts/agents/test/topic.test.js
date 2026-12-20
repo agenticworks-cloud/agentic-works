@@ -107,6 +107,29 @@ for (const a of ['new topic', 'New Topic.', 'topic']) assert.strictEqual(Topic.p
 assert.strictEqual(Topic.unlabel('new topic: tab icons'), 'tab icons');
 assert.strictEqual(Topic.unlabel('tab icons'), 'tab icons');
 assert.strictEqual(Topic.unlabel(''), '');
+// "New:" alone is a label too (Sean, 2026-12-19: the working line showed "NEW:" before the topic, as Haiku had
+// answered, setting NEW against the prompt's SAME; asked again with "Current topic: NEW: …", it answered so again)
+for (const [a, want] of [['NEW: release notes draft', 'release notes draft'], ['New: tab icons', 'tab icons'],
+  ['**NEW:** tab icons', 'tab icons'], ['New - tab icons', 'tab icons'], ['"NEW: acme login flow."', 'acme login flow']])
+  assert.deepStrictEqual(Topic.parse(a), { topic: want }, JSON.stringify(a));
+assert.deepStrictEqual(Topic.parse('NEW: SAME'), same, 'a label before SAME is SAME');
+for (const a of ['NEW:', '**New:**', 'NEW', 'New.']) assert.strictEqual(Topic.parse(a), null, JSON.stringify(a));
+// the word starting a topic, with no colon or spaced dash after it, is the topic's own; and the word is "new" alone, not
+// one that starts with it ("news:")
+for (const a of ['new login page', 'news feed layout', 'new-user flow', 'news: feed layout', 'newsletter - signup form'])
+  assert.deepStrictEqual(Topic.parse(a), { topic: a }, a);
+// one kept with it before, as that tab's was: shown, and asked about, without it
+assert.strictEqual(Topic.unlabel('NEW: release notes draft'), 'release notes draft');
+assert.strictEqual(Topic.unlabel('new login page'), 'new login page');
+// a topic kept with a tab, as it comes back: one that is no topic, as an earlier version kept from an answer of the label
+// alone ("NEW") or with SAME behind it ("NEW: SAME"), comes back as none; any other as it was kept, its label taken off
+for (const t of ['NEW', 'New', 'New topic', 'NEW: SAME', 'Topic: same', '**New**', 'New.', '', undefined]) assert.strictEqual(Topic.kept(t), '', String(t));
+for (const [t, want] of [['NEW: release notes draft', 'release notes draft'], ['new login page', 'new login page'],
+  ['Same day delivery', 'Same day delivery'], ['release notes draft!', 'release notes draft!']])
+  assert.strictEqual(Topic.kept(t), want, t);
+// the label alone is what an answer's reading takes for it, its marks off: a topic with the word and letters other than
+// a to z is a topic, kept as it is
+for (const t of ['new 로그인 페이지', '로그인 페이지 new', 'topic 🎯']) assert.strictEqual(Topic.kept(t), t, t);
 for (const a of ['', '  ', '...', '""', 'one two three four five six seven', 'a'.repeat(41), 'The message is about something else entirely and so here is a long topic', undefined, null])
   assert.strictEqual(Topic.parse(a), null, JSON.stringify(a));
 // a reply parroted back as the topic (Sean, 2026-12-10: the working line showed "yes" after he approved a design;

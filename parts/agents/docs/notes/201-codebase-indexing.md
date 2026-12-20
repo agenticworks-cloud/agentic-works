@@ -132,20 +132,65 @@ Checked against Perch 0.6.55 and the Claude Agent SDK it ships (0.3.284):
 
 ## How the agents learn to use it
 
-Not through a harness: Perch adds nothing to any turn. The agents learn of the tool from text they
-load into their own prompt, once a session:
+Not through a harness: the agent finds the tool, decides to call it, and words the query itself. Inside a repository,
+Perch adds one thing to a message, the file list ([note 206](206-codebase-search-across-repos.md), step 4). As built
+through note 206, brought up to date on 2026-12-19.
 
-1. **The tool's description**, which both CLIs send to the model with the tool: when to use it (you
-   do not know the name), when not to (exact names: grep), and what to do with the hits (Read two to
-   four files; do not carry the list forward).
-2. **The MCP server's instructions**, returned in the handshake. Claude Code puts them in its system
-   prompt, as it does for every MCP server that gives some; whether Codex uses them is not verified.
-3. **The repository's own instruction files**, if more is needed: a line in `CLAUDE.md` for Claude
-   Code, in `AGENTS.md` for Codex.
+**What the agent reads,** once a session, so it sits in the cached prefix and costs nothing per turn as long as it does
+not change between turns:
 
-All three are fixed text read once a session, so they sit in the cached prefix and cost nothing per
-turn, as long as they do not change between turns. Whether they steer well is measured, not
-assumed: by Phase 0's numbers and the test under *Success*.
+1. **The tool's description**, which both CLIs send to the model with the tool:
+
+   > Search your repositories by meaning. Use it when you do not know the names of the files, functions or settings
+   > involved: describe what the code or document does, in plain words. It returns the files whose sections match
+   > best, most relevant first, with the matching line range: the repository you are in first, then the best of your
+   > other repositories, each with its name. Read the first file; read another only if the first does not answer the
+   > question. When you know an exact name, use grep instead.
+
+   Its arguments: `query`; `repo`, one repository by its name; `top_k`, how many files (5 in a repository, 8 outside
+   one).
+2. **The MCP server's instructions**, returned in the handshake. Claude Code puts them in its system prompt, as it does
+   for every MCP server that gives some; whether Codex uses them is not verified:
+
+   > codebase_search finds files in your repositories by meaning, the one you are in first. Use it first when a
+   > question describes what something does without naming its files or identifiers; use grep for exact names.
+3. **The repository's own instruction files**, if more is needed: a line in `CLAUDE.md` for Claude Code, in `AGENTS.md`
+   for Codex.
+
+Whether they steer well is measured, not assumed: by Phase 0's numbers, the test under *Success*, and note 206's
+step 1.
+
+**What a search does:**
+
+1. **The agent decides to search, or not.** Nothing makes it. In note 206's step 1, Claude searched in 57 of 93 runs
+   inside a repository and in 47 of 54 from outside one; Codex in none.
+2. **It writes the query in its own words:** the user's phrase, or what it guesses the code does. It can name one
+   repository, and ask for more files.
+3. **The tab's server hands the query to the machine's search service,** which turns the words into a vector with the
+   model that made every section's vector (all-MiniLM-L6-v2, 384 dimensions), scores every section by how close its
+   vector is, and keeps each file's best section.
+4. **Where it searches:** in a repository, its own five best files, then up to three from the other repositories;
+   outside one (a loose folder such as `~/works`, or none), every repository ranked together, eight files; with
+   `repo`, that one alone. A copy whose vectors are not made yet is searched by keywords, and the first line says so.
+5. **What comes back:** a first line saying how and over what it searched ("Files by relevance across 93
+   repositories, by meaning:"), then a line a file: the repository, the path, the section's lines and name, and its
+   score. The agent never sees the index, only these lines.
+6. **The agent reads the first file,** another only if the first does not answer, and answers from them.
+7. **If the service does not answer in 20 s,** the tab's server answers from the index on disk, by keywords, from the
+   tab's own copy only, and says so; in a tab inside Agentic Works a last line says the other repositories were not
+   searched.
+
+**Where it goes wrong:**
+
+- **No search.** The agent's choice, above. Codex needs the line in `AGENTS.md`.
+- **The words.** The model reads words in pieces, and a short name matches on its pieces. On 2026-12-19, from a tab
+  outside any repository, a project's name written as one word found the project's main class first. Written as two
+  words in a question ("what is the …"), the class fell out of the top eight, and one of the two words brought in
+  files of an unrelated database whose name starts with it. A sentence on what the code does matches better than a
+  bare name; an exact name is grep's.
+- **Time.** A search across every repository maps each repository's file of vectors into memory: about 1 s the first
+  time here, 1.3 s read from disk, and 0.3 s after (note 206, "Made fast on 2026-12-19"). Until 2026-12-19 it read
+  them through the store: 11 s, 16 s from disk.
 
 ## Phases
 

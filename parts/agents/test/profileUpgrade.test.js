@@ -201,6 +201,26 @@ assert.strictEqual(
   assert.throws(() => U.setUpWalkthrough(P.emptyList(), 'codex:api', ctx()), /No such way/, 'Claude\'s ways only');
 }
 
+// a gateway key saved, the company naming a sign-in profile: the last used stays when there is one (note 133), so a
+// sign-in done first in Get started stays where new tabs start; with none, the gateway becomes it
+{
+  const marked = (l) => l.profiles.filter((p) => p.walkthrough).map((p) => p.id);
+  const gatewayFile = '~/gw.env';
+  const listed = P.ensureCompanySignIn(P.ensureCompany(P.emptyList(), { name: 'Acme' }), { name: 'Claude Enterprise', folder: '~/.claude' });
+  assert.deepStrictEqual(listed.profiles.map((p) => p.id), ['company-sign-in', 'company']);
+  const signedIn = P.noteUsed(listed, 'company-sign-in');
+  const r = U.setUpWalkthrough(signedIn, 'gateway', { company: true, companySignIn: true, gatewayFile });
+  assert.deepStrictEqual([r.id, r.list.last.claude, marked(r.list)], ['company', 'company-sign-in', ['company']], 'the last used stays; the walkthrough\'s mark on the gateway\'s');
+  const none = U.setUpWalkthrough(listed, 'gateway', { company: true, companySignIn: true, gatewayFile });
+  assert.deepStrictEqual([none.list.last.claude, marked(none.list)], ['company', ['company']], 'none used yet: the gateway\'s');
+  const gone = U.setUpWalkthrough({ ...signedIn, last: { claude: 'p-9', codex: null } }, 'gateway', { company: true, companySignIn: true, gatewayFile });
+  assert.strictEqual(gone.list.last.claude, 'company', 'a last used no longer listed is none');
+  const plain = U.setUpWalkthrough(signedIn, 'gateway', { company: true, gatewayFile });
+  assert.deepStrictEqual([plain.list.last.claude, marked(plain.list)], ['company', ['company']], 'without the company\'s sign-in profile: the gateway\'s, as before');
+  const subscription = U.setUpWalkthrough(P.noteUsed(listed, 'company'), 'subscription', { company: true, companySignIn: true, newId: () => 'p-1' });
+  assert.strictEqual(subscription.list.last.claude, subscription.id, 'another way: its profile, as before');
+}
+
 // legacyWay.
 const w = (t, o = {}) => U.legacyWay(t, o);
 assert.strictEqual(w({ kind: 'claude', gateway: true }), 'gateway');

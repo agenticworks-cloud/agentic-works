@@ -158,4 +158,65 @@ assert.deepStrictEqual(P.cleanList('garbage'), P.emptyList());
   assert.deepStrictEqual([P.byId(clash, 'company').name, P.byId(clash, 'p-h').name], [n201, `${n201} 2`]);
   assert.strictEqual(P.uniqueName(hand, n201), `${n201} 2`);
 }
+// the company's sign-in profile (note 133): before the gateway's, locked, its folder kept
+{
+  const ids = (x) => P.ordered(x).map((p) => p.id);
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const SI = { name: 'Claude Enterprise', folder: '~/.claude' };
+  const fresh = P.ensureCompanySignIn(P.ensureCompany(P.emptyList(), { name: 'Acme' }), SI);
+  assert.deepStrictEqual(ids(fresh), ['company-sign-in', 'company'], 'a new machine: first, before the gateway\'s');
+  assert.deepStrictEqual(P.byId(fresh, 'company-sign-in'), { id: 'company-sign-in', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, folder: '~/.claude' });
+  assert.strictEqual(P.lastUsed(fresh, 'claude').id, 'company-sign-in', 'new tabs start on it');
+  assert.deepStrictEqual(P.cleanList(JSON.parse(JSON.stringify(fresh))), fresh, 'a reload keeps it');
+  let base = P.emptyList();
+  for (const [id, name] of [['p-1', 'One'], ['p-2', 'Two']]) ({ list: base } = P.addProfile(base, { name, vendor: 'claude', way: 'apiKey', keyFile: '~/k' + id }, { id }));
+  // the gateway's moved by the user: just before it; none: first
+  const moved = P.moveProfile(P.ensureCompany(base, { name: 'Acme' }), 'company', null);
+  assert.deepStrictEqual(ids(P.ensureCompanySignIn(moved, SI)), ['p-1', 'p-2', 'company-sign-in', 'company'], 'just before the gateway\'s');
+  assert.deepStrictEqual(ids(P.ensureCompanySignIn(base, SI)), ['company-sign-in', 'p-1', 'p-2'], 'no gateway profile: first');
+  // own folder: made kept; again with another name: the name follows; place, folder, made and walkthrough kept; one
+  // profile only
+  const own = P.ensureCompanySignIn(P.ensureCompany(base, { name: 'Acme' }), { name: 'Claude Enterprise', folder: '~/.claude-acme', made: { folder: true } });
+  assert.deepStrictEqual(P.byId(own, 'company-sign-in').made, { folder: true }, 'made kept');
+  const walk = clone(own);
+  walk.profiles.find((p) => p.id === 'company-sign-in').walkthrough = true;
+  const again = P.ensureCompanySignIn(walk, { name: ' Claude Max ', folder: '~/.other' });
+  assert.deepStrictEqual(ids(again), ids(own), 'again: one only, in its place');
+  assert.deepStrictEqual(P.byId(again, 'company-sign-in'), { id: 'company-sign-in', name: 'Claude Max', vendor: 'claude', way: 'signIn', company: true, walkthrough: true, folder: '~/.claude-acme', made: { folder: true } });
+  // a user's profile with its name takes a number (key match, as ensureCompany's): 'Claude Enterprise 2', its folder
+  // untouched
+  let mine = P.emptyList();
+  ({ list: mine } = P.addProfile(mine, { name: 'claude enterprise', vendor: 'claude', way: 'signIn', folder: '~/.mine' }, { id: 'p-m' }));
+  const taken = P.ensureCompanySignIn(mine, SI);
+  assert.deepStrictEqual(P.byId(taken, 'p-m').name, 'claude enterprise 2', 'the user\'s takes a number');
+  assert.deepStrictEqual(P.byId(taken, 'p-m').folder, '~/.mine', 'its folder untouched');
+  // holdLast: [company, p-1], no last → last.claude 'company'; without holdLast → unset; with last set → unchanged
+  const gw = P.ensureCompany(P.addProfile(P.emptyList(), { name: 'One', vendor: 'claude', way: 'apiKey', keyFile: '~/k' }, { id: 'p-1' }).list, { name: 'Acme' });
+  assert.deepStrictEqual(ids(gw), ['company', 'p-1']);
+  assert.strictEqual(P.ensureCompanySignIn(gw, SI, { holdLast: true }).last.claude, 'company', 'holdLast: where new tabs started');
+  assert.strictEqual(P.ensureCompanySignIn(gw, SI).last.claude, null, 'without holdLast: unset');
+  const set = clone(gw);
+  set.last.claude = 'p-1';
+  assert.strictEqual(P.ensureCompanySignIn(set, SI, { holdLast: true }).last.claude, 'p-1', 'last set: unchanged');
+  // a last used that names no listed Claude profile is as none: held on the first, as new tabs started there; not on
+  // the sign-in profile, signed out, now first
+  const stale = clone(gw);
+  stale.last.claude = 'p-gone';
+  assert.strictEqual(P.lastUsed(stale, 'claude').id, 'company', 'new tabs started on the first');
+  const held = P.ensureCompanySignIn(stale, SI, { holdLast: true });
+  assert.deepStrictEqual([held.last.claude, P.lastUsed(held, 'claude').id], ['company', 'company'], 'stale: held');
+  stale.last.claude = 'p-codex';   // an id of another vendor's is no Claude profile's
+  stale.profiles.push({ id: 'p-codex', name: 'Codex', vendor: 'codex', way: 'chatgpt' });
+  assert.strictEqual(P.ensureCompanySignIn(stale, SI, { holdLast: true }).last.claude, 'company', 'another vendor\'s: held');
+  stale.last.claude = 'company-sign-in';   // its own id, from before it went: listed again, so kept
+  assert.strictEqual(P.ensureCompanySignIn(stale, SI, { holdLast: true }).last.claude, 'company-sign-in', 'its own: kept');
+  // null: off the list, last.claude cleared when it was it, kept when it was another
+  assert.deepStrictEqual(ids(P.ensureCompanySignIn(fresh, null)), ['company'], 'null: off the list');
+  const was = clone(fresh);
+  was.last.claude = 'company-sign-in';
+  assert.strictEqual(P.ensureCompanySignIn(was, null).last.claude, null, 'null: last cleared when it was it');
+  was.last.claude = 'company';
+  assert.strictEqual(P.ensureCompanySignIn(was, null).last.claude, 'company', 'null: last kept when another');
+  for (const f of [(l) => P.renameProfile(l, 'company-sign-in', 'X'), (l) => P.changeProfile(l, 'company-sign-in', { folder: '/x' }), (l) => P.removeProfile(l, 'company-sign-in')]) assert.throws(() => f(fresh), /company's profile/);
+}
 console.log('PROFILES OK');

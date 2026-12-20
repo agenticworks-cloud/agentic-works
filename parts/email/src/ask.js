@@ -104,16 +104,36 @@ async function ask(vscode, spec) {
 
 /**
  * What a TL;DR's run reads of a thread: the emails after his newest, not his own, nor in junk or deleted.
+ * Each adds `to`, the audience (audienceOf); the one with `reasonId` has `reason: true`: the one that put the row there,
+ * which a verdict judges.
  * @param messages  oldest first, as threadOf gives them; mine: a Set of his addresses, lowercase; hide: the text's hiding
  */
-function tldrMessages(messages, mine, hide) {
+function tldrMessages(messages, mine, hide, reasonId = null) {
   const list = messages || [];
   let last = -1;
   list.forEach((m, i) => { if (fromHim(m, mine)) last = i; });
-  return list.slice(last + 1).filter((m) => m.folder !== 'junk' && m.folder !== 'deleted').map((m) => ({
+  return list.slice(last + 1).filter((m) => m.folder !== 'junk' && m.folder !== 'deleted').map((m) => Object.assign({
     from: nameOf(m.from), time: m.receivedDateTime,
     text: hide(String((m.uniqueBody && m.uniqueBody.content) || '')).trim() || '(no text)',
-  }));
+    to: audienceOf(m, mine),
+  }, reasonId !== null && m.id === reasonId ? { reason: true } : {}));
 }
 
-module.exports = { tldrMessages, shortName, threadSpec, messageLine, canOpen, open, ask, COMMAND };
+const lowerAddress = (r) => String((r && r.emailAddress && r.emailAddress.address) || '').trim().toLowerCase();
+
+/**
+ * How an email reached him: 'to you alone' (his address the only one in To, none in CC), 'to you and N others' (in To;
+ * N the other distinct addresses in To and CC, his own left out), 'you on CC' (in CC, not To), else '' (BCC, a list).
+ * @param m the email; mine: a Set of his addresses, lowercase
+ */
+function audienceOf(m, mine) {
+  const to = ((m && m.toRecipients) || []).map(lowerAddress);
+  const cc = ((m && m.ccRecipients) || []).map(lowerAddress);
+  if (to.some((a) => mine.has(a))) {
+    const others = new Set(to.concat(cc).filter((a) => a && !mine.has(a)));
+    return others.size === 0 ? 'to you alone' : `to you and ${others.size} other${others.size === 1 ? '' : 's'}`;
+  }
+  return cc.some((a) => mine.has(a)) ? 'you on CC' : '';
+}
+
+module.exports = { tldrMessages, audienceOf, shortName, threadSpec, messageLine, canOpen, open, ask, COMMAND };

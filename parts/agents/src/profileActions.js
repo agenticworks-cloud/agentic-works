@@ -33,18 +33,22 @@ function madeBy(p, home) {
  * What Remove deletes, as its modal says it (Minor 2 compares them): what the profile made (madeBy), and how its folder
  * stands (folderKind: 'own', or 'none' yet, said alike; 'link'; 'other'), '' for no folder.
  */
-function whatGoes(p, home) {
+function whatGoes(p, home, view) {
   const made = madeBy(p, home), kind = made.folder ? folderKind(made.folder, home, p.id) : '';
-  return { made, kind: kind === 'none' ? 'own' : kind };
+  // an own folder on an account another Claude profile is on isn't signed out (note 133): that profile's name
+  const shared = made.folder && (kind === 'none' || kind === 'own') ? view.accountSharedWith(p) : '';
+  return { made, kind: kind === 'none' ? 'own' : kind, shared };
 }
 /**
  * What Remove's modal says (note 205, R57, R58): what goes, or that nothing does; this window's tabs on it; the turns it
- * stops. A folder that is a link, or no folder of its own, goes alone, and nothing is signed out through it.
+ * stops. A folder that is a link, or no folder of its own, goes alone, and nothing is signed out through it; nor is an
+ * own folder whose account `shared` (another profile's name) is on too.
  */
-function removeDetail(p, made, tabs, turns, kind) {
+function removeDetail(p, made, tabs, turns, kind, shared = '') {
   const said = [];
   if (made.folder && kind === 'link') said.push(`Its folder, ${made.folder}, is a link, made by hand: only the link is deleted, and nothing is signed out; what it leads to stays.`);
   else if (made.folder && kind === 'other') said.push(`Its folder, ${made.folder}, is not a folder of its own: only it is deleted, and nothing is signed out.`);
+  else if (made.folder && shared) said.push(`Its own folder, ${made.folder}, is deleted, and its sign-in isn't signed out, as ${shared} is on the same account; what its runs made there moves into ~/.claude first. Conversations stay, in ~/.claude/projects.`);
   else if (made.folder) said.push(`Its sign-in is signed out, and its own folder, ${made.folder}, is deleted; what its runs made there moves into ~/.claude first. Conversations stay, in ~/.claude/projects.`);
   for (const f of made.files) said.push(`Its own ${f === p.gatewayFile ? 'gateway' : 'key'} file, ${f}, is deleted.`);
   if (!said.length) said.push('Nothing on disk is deleted: it is only taken off the list.');
@@ -184,18 +188,18 @@ async function removeAsked(view, p) {
   };
   // asked; then the list as it is now (changed or removed in another window meanwhile, say), and asked again while what
   // goes is not what the modal said (Minor 2)
-  let asked = p, seen = whatGoes(p, home), again = false, q;
+  let asked = p, seen = whatGoes(p, home, view), again = false, q;
   for (;;) {
     const tabs = view.sessions.filter((s) => s.profile === p.id).length;
     const turns = seen.made.folder ? view.sessions.filter((s) => s.kind === 'claude' && s.agent && s.busy && s.ranOn === p.id).length : 0;   // as endProfileRuns ends them
-    const detail = (again ? 'It has changed since you were asked, in another window, say. ' : '') + removeDetail(asked, seen.made, tabs, turns, seen.kind);
+    const detail = (again ? 'It has changed since you were asked, in another window, say. ' : '') + removeDetail(asked, seen.made, tabs, turns, seen.kind, seen.shared);
     const pick = await vscode.window.showWarningMessage(`Remove ${asked.name}?`, { modal: true, detail }, 'Remove');
     if (pick !== 'Remove' || view.closing) return;
     const read = readProfilesFile(view.profiles.file);
     if (!read.ok) { fail(asked.name, `profiles.json could not be read: ${view.profiles.file}`); return; }
     q = P.byId(read.list, p.id);
     if (!q) { view.trace(`profiles: Remove on ${p.id}, which is no longer listed`); vscode.window.showWarningMessage(`Perch: ${asked.name} is no longer listed.`); return; }
-    const now = whatGoes(q, home);
+    const now = whatGoes(q, home, view);
     if (JSON.stringify(now) === JSON.stringify(seen)) break;
     view.trace(`profiles: Remove on ${p.id}: what goes changed as it was asked; asked again`);
     asked = q; seen = now; again = true;
@@ -212,7 +216,7 @@ async function removeAsked(view, p) {
         const settled = prepareFolder(own.folder, '~/.claude', home);
         const left = [...new Set([...unsettledEntries(own.folder, home), ...settled.failed.map((f) => f.name)])].sort();
         if (left.length) { fail(q.name, unsettledReason(left, settled.failed, home)); return; }
-        done.signedOut = await signOutFolder(view, q);
+        if (!seen.shared) done.signedOut = await signOutFolder(view, q);   // a sign-out would sign the other profile out too
       }
       removeFolder(own.folder, home, q.id);   // a link alone; a folder settled, as nothing in it is neither its own nor a link
     }

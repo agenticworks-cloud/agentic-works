@@ -2,7 +2,9 @@
 // "Needs you" (design note 121): between the folder of records every window shares (needsStore.js), the rules that make
 // rows of them (needsYou.js), and this window's view (the sidebar's section and the Teams icon's badge). The rows show
 // only for the account this window shows, and only while the folder is that account's.
-const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, reasonOf, LOOK_BACK_MS } = require('./needsYou');
+const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, reasonOf, ruleOf, tldrOf, countsOf, LOOK_BACK_MS } = require('./needsYou');
+const { placeOf, verdictShape } = require('./ahead');
+const { dayOf } = require('./counts');
 
 /**
  * @param o.store        the shared folder (needsStore.js)
@@ -15,11 +17,17 @@ const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, cle
  *                       rows can't show (no account shown, or the folder another account's)
  * @param o.hideSecrets (text) → the text with its secrets hidden: every text and name a record keeps goes through it
  * @param o.tldrOn       () → whether the rows show their TL;DRs (note 129), asked at each render
+ * @param o.foldOn       () → whether a sure no goes to the fold (note 132), asked at each render. `onView` is told the
+ *                       fold's rows as `folded`; `rows`, `count` and `badge` are the up rows only. tldrWanted asks it
+ *                       too: on, a row with no verdict on its message wants a run
+ * @param o.counts       a counts object (counts.js) the render adds what it drew and what left to, or null: none counted
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  */
-function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t, tldrOn = () => false }) {
+function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t, tldrOn = () => false,
+  foldOn = () => false, counts = null }) {
   let shown = null;        // the account whose rows show; null while none do (signed out, or not known yet)
   let pollOver = false;    // this window's first chat poll is over
+  let lastDrawn = null;    // the rows drawn at the last render (null: none shown), for the counts of rows that left
 
   // Needs you never breaks Chats, the channel mentions, a send or the part's start: what it throws (a record another
   // build wrote, a message shape the rules don't expect) is logged, and the caller goes on
@@ -42,9 +50,18 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
       const records = store.records();
       const only = mentionsOnly();
       const shows = ours();
-      const rows = shows ? rowsOf(records, { mentionsOnly: only, channelsOn: channelsOn(), channelName, tldr: tldrOn() }) : [];
-      onView({ rows: rows.map(pageRow), count: rows.length, mentionsOnly: only, checked: pollOver || records.length > 0, badge: badgeOf(rows),
-        drawn: shows ? rows : null });
+      const on = foldOn();
+      const rows = shows ? rowsOf(records, { mentionsOnly: only, channelsOn: channelsOn(), channelName, tldr: tldrOn(), fold: on }) : [];
+      const up = rows.filter((r) => !r.fold);
+      onView({ rows: up.map(pageRow), folded: rows.filter((r) => r.fold).map(pageRow), count: up.length, mentionsOnly: only,
+        checked: pollOver || records.length > 0, badge: badgeOf(up), drawn: shows ? rows : null });
+      const before = lastDrawn;
+      lastDrawn = shows ? rows : null;
+      if (counts && shows) {
+        const byKey = new Map(records.map((r) => [r.key, r]));
+        // a verdict is counted on the day it was made, on the clock the counts keep their days by (Ruling 14)
+        for (const [name, key] of countsOf(before, rows, byKey, { on, today: dayOf(now()) })) counts.add(name, key);
+      }
     });
   }
 
@@ -180,35 +197,89 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     render();
   }
 
+  // the instant of a time; two spellings of one instant are the same
+  const instant = (iso) => Date.parse(iso);
+  // the record's reason message while it is the one at `at`, else null: a row the page drew is still what it was
+  function reasonAt(stored, at) {
+    const why = reasonOf(stored, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
+    return why && instant(why.message.time) === instant(at) ? why : null;
+  }
+
   /**
-   * The rows a TL;DR is wanted for (note 129): this account's, with none that reaches their newest message, newest
-   * message first. Each has that message's id (`through`), its name hidden (a channel's comes from the teams list), its
-   * kind as the run names it, and its record. Read as if the switch were on, so a fresh TL;DR is never wanted: whether
-   * a run may go is the pass's to ask, before each claim.
+   * Needs me (note 132): the fold's row for the message at `at` is up again, and stays so. Written only while that is
+   * still the record's reason message; `back` is counted.
+   */
+  function needsMe(key, at) {
+    safely(() => {
+      const stored = store.get(key);
+      const why = stored && ours() && reasonAt(stored, at);
+      if (!why) return;
+      write(() => store.put({ key, held: at }));
+      if (counts) counts.add(`teams.${ruleOf(stored, why)}${stored.verdict && stored.verdict.by === 'codex' ? '.codex' : ''}.back`, `${key}|${at}`);
+    });
+    render();
+  }
+
+  /**
+   * Clear all (note 132): each of `rows` ({ key, at }, as the fold showed them) whose reason message is still at `at`
+   * and is in the fold now is cleared as `clear` does; then one render.
+   */
+  function clearAll(rows) {
+    for (const { key, at } of ours() ? rows : []) {
+      safely(() => {
+        const stored = store.get(key);
+        const why = stored && reasonAt(stored, at);
+        if (why && placeOf({ on: foldOn(), verdict: stored.verdict, held: stored.held, at: why.message.time }) === 'fold') {
+          write(() => store.put({ key, cleared: clearedAt(stored) }));
+        }
+      });
+    }
+    render();
+  }
+
+  /**
+   * The rows a TL;DR is wanted for (note 129): this account's, with none that reaches their newest message; and with
+   * the filter on (note 132), those with no verdict on the message that put them there, also when their TL;DR reaches
+   * the newest: a message that came while the run before was out, which that run read but wasn't asked to judge. Those
+   * with `talk` false (none reaches even the message that put the row there, or only a verdict is wanted) come first,
+   * then those with `talk` true, each newest message first. Each has that message's id (`through`), its name hidden (a
+   * channel's comes from the teams list), its kind (`oneOnOne|group|meeting|channel`), its record, and the reason
+   * message's id and time (`reasonId`, `at`) and the `rule`. Read as if the switch were on, so a fresh TL;DR is never
+   * wanted: whether a run may go is the pass's to ask, before each claim; and the claims make one run a newest message,
+   * so one whose run kept no verdict ('not read', say) isn't run again until a newer message comes.
    */
   function tldrWanted() {
     return safely(() => {
       if (!ours()) return [];
       const records = store.records();
       const byKey = new Map(records.map((r) => [r.key, r]));
+      const on = foldOn();
+      const kindOf = (row) => (row.rule === 'oneOnOne' ? 'oneOnOne' : row.ref.kind === 'channel' ? 'channel' : row.meeting ? 'meeting' : 'group');
+      // a verdict on the row's message, compared as placeOf compares them: as instants
+      const judged = (r, at) => verdictShape(r.verdict) && Date.parse(r.verdict.for) === Date.parse(at);
       return rowsOf(records, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn(), channelName, tldr: true })
-        .filter((row) => !row.tldr)
-        .sort((a, b) => Date.parse(b.newest.time) - Date.parse(a.newest.time))
-        .map((row) => ({ key: row.key, through: row.newest.id, name: hideSecrets(row.name || ''),
-          kind: row.kind === 'channel' ? 'channel' : 'chat', record: byKey.get(row.key) }));
+        .map((row) => ({ row, fresh: !!tldrOf(byKey.get(row.key)) }))   // a TL;DR that reaches the newest message
+        .filter(({ row, fresh }) => !fresh || (on && !judged(byKey.get(row.key), row.at)))
+        .map(({ row, fresh }) => ({ row, talk: !fresh && !!row.tldr }))
+        .sort((a, b) => (a.talk - b.talk) || (Date.parse(b.row.newest.time) - Date.parse(a.row.newest.time)))
+        .map(({ row, talk }) => ({ key: row.key, through: row.newest.id, name: hideSecrets(row.name || ''), kind: kindOf(row), talk,
+          reasonId: row.message.id, at: row.at, rule: row.rule, record: byKey.get(row.key) }));
     }) || [];
   }
 
   /**
    * A run's TL;DR (note 129), kept while `alive()` (the run is still the window's, and the folder still its account's)
    * and the folder is the account shown: its lines hidden as every text a record keeps is, and the row drawn at once.
-   * Returns whether it was kept: a write the folder refuses keeps nothing either.
+   * A `verdict` (note 132) goes in the same put. Returns whether it was kept: a write the folder refuses keeps nothing
+   * either.
    */
-  function keepTldr(key, tldr, alive) {
+  function keepTldr(key, tldr, alive, verdict = null) {
     if (!alive() || !ours()) return false;
     const { lines, count, unit, to, at } = tldr;
     const kept = write(() => {
-      store.put({ key, tldr: { lines: lines.map((l) => hideSecrets(l)), count, unit, to, at } });
+      const put = { key, tldr: { lines: lines.map((l) => hideSecrets(l)), count, unit, to, at } };
+      if (verdict) put.verdict = verdict;
+      store.put(put);
       return true;
     }) === true;
     render();
@@ -218,7 +289,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   // another window's writes, and this one's, show within a second
   const listening = store.onDidChange(() => render());
 
-  return { show, signedIn, hide, signedOut, claim, fromList, judge, polled, mention, channelsToCheck, channelAnswered, gone, read, answered, clear, tldrWanted, keepTldr, render, dispose: () => listening.dispose() };
+  return { show, signedIn, hide, signedOut, claim, fromList, judge, polled, mention, channelsToCheck, channelAnswered, gone, read, answered, clear, needsMe, clearAll, tldrWanted, keepTldr, render, dispose: () => listening.dispose() };
 }
 
 module.exports = { createNeedsCheck };

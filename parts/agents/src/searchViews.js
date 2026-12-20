@@ -61,7 +61,8 @@ const ordinal = (n) => {
   const t = n % 100, s = ['th', 'st', 'nd', 'rd'];
   return n + (t >= 11 && t <= 13 ? 'th' : s[n % 10] || 'th');
 };
-const PAUSE = { battery: 'paused: on battery', disk: 'paused: under 2 GiB free', user: 'paused from the status bar' };
+// user: the pause from the footer's index panel, or the status bar's item (note 206)
+const PAUSE = { battery: 'paused: on battery', disk: 'paused: under 2 GiB free', user: 'paused by you' };
 
 /**
  * The index's line for a copy: `Index: {files} files · {state}`. `folder` is a row of codeIndex.status() with the
@@ -86,7 +87,7 @@ function indexLine(folder, meaning) {
 /**
  * The index's row for a copy, the footer panel's columns (Sean, 2026-12-11): { files, sections, vectors, search, state }.
  * `vectors` is null without search by meaning. `search` and `state` say what the footer's do (webview.js indexSearch and
- * indexState), and `state` also says the queue paused from the status bar, as the index line did.
+ * indexState), and `state` also says the queue paused by the user, as the index line did.
  */
 function indexRow(folder, meaning) {
   const f = folder || {};

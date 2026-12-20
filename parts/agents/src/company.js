@@ -342,6 +342,35 @@ function teams(t, home, notes) {
   return { codeCommand: argv };
 }
 
+// signIn: the company's second Claude profile, a sign-in on the company email (note 133). name: the profile's name,
+// which must differ from the gateway profile's (the company's name); browserCommand: the program its sign-in page opens
+// in, checked as teams.codeCommand is. It needs the email section, whose address it signs in as. A bad value is
+// dropped with a note: a bad name drops the profile, a bad program leaves it, its page opening as note 205 steers it.
+const SIGN_IN_NAME_MAX = 200;
+function signIn(s, home, notes, company) {
+  if (s === undefined || s === null) return null;
+  if (!isObject(s)) { notes.push('signIn: must be an object; it is ignored'); return null; }
+  if (!company.email) { notes.push('signIn: needs the email section, whose address it signs in as; it is ignored'); return null; }
+  const name = isString(s.name) ? s.name.trim() : '';
+  if (!name || name.length > SIGN_IN_NAME_MAX) { notes.push(`signIn.name: must be text of 1 to ${SIGN_IN_NAME_MAX} characters; it is ignored`); return null; }
+  if (name.toLowerCase() === company.name.trim().toLowerCase()) {
+    notes.push("signIn.name: must differ from the company's name, which its gateway's profile has; it is ignored");
+    return null;
+  }
+  let browserCommand = null;
+  if (s.browserCommand !== undefined && s.browserCommand !== null) {
+    const c = s.browserCommand;
+    if (!Array.isArray(c) || c.length === 0 || !c.every((w) => isString(w) && w)) {
+      notes.push('signIn.browserCommand: must be a non-empty array of non-empty strings; it is ignored');
+    } else {
+      const argv = [expand(c[0], home), ...c.slice(1)];
+      if (path.isAbsolute(argv[0])) browserCommand = argv;
+      else notes.push('signIn.browserCommand[0]: must be an absolute path or start with ~/; it is ignored');
+    }
+  }
+  return { name, browserCommand };
+}
+
 // topic: the company's rule for a tab's topic, the few words its working line shows while it works (parts/agents/src/topic.js):
 // rule, text the topic question carries; words, the most words a topic may have, 2 to 12 (4 without). Either alone. A bad
 // part is dropped with a note; a tab's own rule wins over it.
@@ -374,11 +403,11 @@ function skillPack(s, notes) {
 }
 
 // notes: the company's own text at the top of a step's details (the GitHub step's, say: how its people get access),
-// keyed as steps is (gateway, talk) or by step id; markdown, rendered by the page's details renderer (escaped, https
-// links only). A bad one is dropped with a note; the rest stay. talk's is still read, and shown nowhere: the talk step
-// is gone (2026-12-18), and a company's file that has one still loads.
+// keyed as steps is (gateway, talk, signIn) or by step id; markdown, rendered by the page's details renderer (escaped,
+// https links only). A bad one is dropped with a note; the rest stay. talk's is still read, and shown nowhere: the
+// talk step is gone (2026-12-18), and a company's file that has one still loads.
 const NOTE_KEYS = { github: 'github', email: 'email', gateway: 'claude', talk: 'agents', tools: 'tools', teams: 'teams',
-  jira: 'jira', secrets: 'secrets', codebase: 'codebase', parts: 'parts' };
+  jira: 'jira', secrets: 'secrets', codebase: 'codebase', parts: 'parts', signIn: 'companySignIn' };
 const NOTE_MAX = 2000;
 function stepNotes(n, notes) {
   const out = {};
@@ -430,16 +459,16 @@ function icons(v, home, dir, notes) {
 function validate(data, home, notes = [], dir = home) {
   if (!isObject(data)) throw new Invalid('', 'the file must hold a JSON object');
   if (!isString(data.name) || !data.name) throw new Invalid('name', 'must be a non-empty string');
-  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null };
-  // optional wording for the Get started page: its title, and the names of its email, gateway and tools steps (talk, the
-  // talk step's, is still checked and kept, and unused: the step is gone since 2026-12-18)
+  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null };
+  // optional wording for the Get started page: its title, and the names of its email, gateway, tools and signIn steps
+  // (talk, the talk step's, is still checked and kept, and unused: the step is gone since 2026-12-18)
   if (data.title !== undefined) {
     if (!isString(data.title) || !data.title) throw new Invalid('title', 'must be a non-empty string');
     company.title = data.title;
   }
   if (data.steps !== undefined) {
     if (!isObject(data.steps)) throw new Invalid('steps', 'must be an object');
-    for (const k of ['email', 'gateway', 'tools', 'talk']) {
+    for (const k of ['email', 'gateway', 'tools', 'talk', 'signIn']) {
       const v = data.steps[k];
       if (v === undefined) continue;
       if (!isString(v) || !v) throw new Invalid(`steps.${k}`, 'must be a non-empty string');
@@ -451,6 +480,7 @@ function validate(data, home, notes = [], dir = home) {
   company.notes = stepNotes(data.notes, notes);
   company.icons = icons(data.icons, home, dir, notes);
   company.teams = teams(data.teams, home, notes);
+  company.signIn = signIn(data.signIn, home, notes, company);
   company.topic = topic(data.topic, notes);
   company.skillPack = skillPack(data.skillPack, notes);
   if (data.gateway !== undefined && data.gateway !== null) company.gateway = gateway(data.gateway, home);
@@ -498,7 +528,7 @@ function hooks(v, home, dir) {
 // the user turns it off.
 const SKILL_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // The ids of Agentic Works' own skills (its skills/ folder, copied by src/skills.js): a company entry with one is dropped, with a note.
-const OWN_SKILL_IDS = ['agentic-works-items', 'agentic-works-topic'];
+const OWN_SKILL_IDS = ['agentic-works-items', 'agentic-works-search', 'agentic-works-topic'];
 function skills(v, home, dir, notes) {
   if (!Array.isArray(v)) throw new Invalid('skills', 'must be an array');
   const seen = new Set();

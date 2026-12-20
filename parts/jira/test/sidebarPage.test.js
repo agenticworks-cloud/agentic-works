@@ -47,7 +47,8 @@ const search = (p, text) => { const i = p.d.querySelector('input.search'); i.val
 // the tree shows one path at a time: the › at a row's end goes down into its ticket, the path row above goes back up
 const drill = (p, ...ks) => { for (const k of ks) p.d.querySelector(`.row[data-key="${k}"] .drill`).click(); };
 const crumbs = (p) => p.d.querySelector('.tree .crumbs');
-const crumbText = (p) => [...crumbs(p).children].map((c) => (c.classList.contains('here') ? [...c.children].map((x) => x.textContent).join(' ') : c.textContent)).join('');
+// "Mine › 1 › 2" (the trail), a space, then the open ticket's title
+const crumbText = (p) => [crumbs(p).querySelector('.trail').textContent, crumbs(p).querySelector('.title').textContent].join(' ');
 
 test('asks for state when ready', () => { assert.deepStrictEqual(page().posted[0], { type: 'ready' }); });
 
@@ -152,6 +153,24 @@ test('the path row: a key goes back to it, the first word to the top, the last t
   p.d.querySelector('.crumbs [data-up="0"]').click();
   assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']); assert.strictEqual(crumbs(p), null);
   for (const b of [...p.d.querySelectorAll('.crumbs button')]) assert.strictEqual(b.type, 'button');
+});
+
+// 2026-12-19, Sean: the blue "only for the Mine > … > …, without the title of …"
+test('the path row: "All › 1 › 2" is one block, the title after it; the open ticket\'s key opens it too', () => {
+  const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
+  const trail = crumbs(p).querySelector('.trail');
+  assert.ok(trail, 'one element holds the path');
+  assert.strictEqual(trail.textContent, 'All › 1 › 2');
+  assert.strictEqual(trail.parentNode, crumbs(p));
+  assert.ok(!trail.querySelector('.title'), 'the title is not in it');
+  const title = crumbs(p).querySelector('.title');
+  assert.strictEqual(title.textContent, 'Build the widget');
+  assert.strictEqual(trail.nextElementSibling, title.closest('button'), 'the title comes right after it');
+  const n = p.posted.length;
+  trail.lastElementChild.click();
+  title.click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-2' }, { type: 'open', key: 'DEMO-2' }]);
+  assert.ok(trail.lastElementChild.title && trail.lastElementChild.title === title.closest('button').title, 'both say what the ticket is');
 });
 
 test('the path is kept across updates; a ticket gone from it leaves the nearest one still there', () => {
@@ -755,22 +774,34 @@ test('the › says which tickets it shows; an empty slot says nothing', () => {
   assert.strictEqual(slot('DEMO-4').title, '', 'no children: no tooltip');
 });
 
-test('the CSS: the › has a fixed slot at the right that lights up; the path row is blue', () => {
+test('the CSS: the › has a fixed slot at the right that lights up; the path is blue, the open ticket\'s title is not', () => {
   assert.match(CSS, /^\.row \.drill \{[^}]*flex: none;[^}]*width: 18px;[^}]*text-align: center;/m);
   assert.match(CSS, /^\.row \.drill:not\(:empty\):hover \{[^}]*background: var\(--vscode-toolbar-hoverBackground\)/m);
-  // VS Code's own blue, its buttons', over the sidebar's colour: a see-through blue still hides the rows scrolling
-  // under it, and a theme with no button colour (High Contrast) leaves the sidebar's own
-  const blue = 'var\\(--vscode-button-background, transparent\\)';
-  assert.match(CSS, new RegExp(`^\\.crumbs \\{[^}]*background: linear-gradient\\(${blue}, ${blue}\\), var\\(--vscode-sideBar-background\\)`, 'm'));
-  // its words in the buttons' own colour, its links too: a link's blue, a quiet grey or the focus blue can't be read on it
-  assert.match(CSS, /^\.crumbs \{[^}]* color: var\(--vscode-button-foreground\)/m);
-  assert.match(CSS, /^\.crumbs button \{[^}]*color: inherit/m);
+  const rule = (sel) => { const r = CSS.match(new RegExp('^' + sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}', 'm')); return r ? r[1] : null; };
+  // the row itself is the sidebar's colour, opaque, so the rows scrolling under it stay hidden; it isn't blue
+  const row = rule('.crumbs');
+  assert.match(row, /background: var\(--vscode-sideBar-background\)/);
+  assert.doesNotMatch(row, /button-background/, 'the row is not blue');
+  assert.match(row, /(?:^|[;\s])color: var\(--vscode-foreground\)/, 'the title in the theme\'s text colour');
+  // "Mine › 12 › 14": one blue block, painted once (pieces painted one by one leave seams), VS Code's buttons'
+  // blue (a theme with none, High Contrast, leaves the sidebar's), its words in the buttons' own colour, rounded; its
+  // words start where the row's padding ends, its blue 4 px before
+  const blue = rule('.crumbs .trail');
+  assert.match(blue, /background: var\(--vscode-button-background, transparent\)/);
+  assert.match(blue, /(?:^|[;\s])color: var\(--vscode-button-foreground, inherit\)/);
+  assert.match(blue, /margin-left: -4px;[^}]*padding: 1px 4px;[^}]*border-radius: 3px/);
+  const pathRules = [...CSS.matchAll(/^(\.crumbs[^{]*)\{([^}]*)\}/gm)];
+  // nothing else in the row takes the buttons' blue, nor their words' colour: the title's own button (.here.name) keeps
+  // the theme's text colour
+  assert.deepStrictEqual(pathRules.filter((r) => /--vscode-button-/.test(r[2])).map((r) => r[1].trim()), ['.crumbs .trail'], 'nothing else in the row takes the buttons\' colours');
+  // the separators quieter without fading the blue under them
+  assert.doesNotMatch(rule('.crumbs .sep'), /opacity/);
+  assert.match(rule('.crumbs .sep'), /color: color-mix\(in srgb, currentColor 70%, transparent\)/);
+  // the title isn't in the block: no rule gives it the blue or the buttons' colour
+  const title = [...CSS.matchAll(/^([^{]*\.title[^{]*)\{([^}]*)\}/gm)].filter((r) => r[1].includes('.crumbs'));
+  assert.ok(title.length && title.every((r) => !/button-/.test(r[2])), 'the title is not blue');
+  assert.match(rule('.crumbs button'), /color: inherit/);
   assert.doesNotMatch(CSS, /^\.crumbs[^{]*\{[^}]*(textLink|descriptionForeground|focusBorder)/m);
-  // every colour a rule of the path row sets is that one, the open ticket's own key and title too: in the theme's text
-  // colour they would be dark grey on the blue in a light theme
-  const set = [...CSS.matchAll(/^\.crumbs[^{]*\{([^}]*)\}/gm)].flatMap((r) => [...r[1].matchAll(/(?:^|[;\s])color: ([^;]+)/g)].map((c) => c[1].trim()));
-  assert.ok(set.length && set.every((c) => c === 'inherit' || c === 'var(--vscode-button-foreground)'), set.join(', '));
-  assert.match(CSS, /^\.crumbs \.sep \{[^}]*opacity: \.7;/m, 'its separators at 70% of it');
 });
 
 test('the CSS: the path row stays at the top of the list as it scrolls, its title cut short; a path reads quieter', () => {

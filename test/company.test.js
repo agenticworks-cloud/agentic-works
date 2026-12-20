@@ -54,7 +54,7 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
-assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null });
+assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
 // one alone. A bad part is dropped with a note; the rest of the file loads
@@ -120,6 +120,35 @@ assert.deepStrictEqual(min.notes, []);
     assert.strictEqual(r.notes.length, 1, JSON.stringify(r.notes));
     assert.ok(r.notes[0].startsWith(note), r.notes[0]);
   }
+// signIn: the company's sign-in profile (note 133): its name, and the program its page opens in
+{
+  const CO = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL' } };
+  const r = read({ ...CO, signIn: { name: ' Claude Enterprise ', browserCommand: ['~/.local/bin/example-sign-in-browser', '--work'] },
+    steps: { signIn: 'Sign in to Claude' }, notes: { signIn: 'Use your work account.' } });
+  assert.strictEqual(r.ok, true, r.error);
+  assert.deepStrictEqual(r.company.signIn, { name: 'Claude Enterprise', browserCommand: ['/h/.local/bin/example-sign-in-browser', '--work'] });
+  assert.deepStrictEqual([r.company.steps.signIn, r.company.notes.companySignIn, r.notes], ['Sign in to Claude', 'Use your work account.', []]);
+  assert.deepStrictEqual(read({ ...CO, signIn: { name: 'Claude Enterprise' } }).company.signIn, { name: 'Claude Enterprise', browserCommand: null });
+  assert.deepStrictEqual([read(CO).company.signIn, read(CO).company.steps.signIn, read(CO).notes], [null, '', []]);
+  assert.strictEqual(read({ ...CO, signIn: { name: 'n'.repeat(200) } }).company.signIn.name.length, 200);
+  // left out with one note; the rest of the file loads, the gateway with it
+  for (const [data, note] of [
+    [{ ...CO, signIn: 'x' }, 'signIn:'], [{ ...CO, signIn: {} }, 'signIn.name:'], [{ ...CO, signIn: { name: '  ' } }, 'signIn.name:'],
+    [{ ...CO, signIn: { name: 'n'.repeat(201) } }, 'signIn.name:'], [{ ...CO, signIn: { name: CO.name.toUpperCase() } }, 'signIn.name:'],
+    [{ ...EXAMPLE, signIn: { name: 'Claude Enterprise' } }, 'signIn:'],   // no email section
+  ]) {
+    const x = read(data);
+    assert.deepStrictEqual([x.ok, x.company.signIn, !!x.company.gateway, x.notes.length], [true, null, true, 1], JSON.stringify(data.signIn));
+    assert.ok(x.notes[0].startsWith(note), x.notes[0]);
+  }
+  // a bad program alone is left out: the profile stays, its page steered as note 205 steers it
+  for (const [browserCommand, note] of [[[], 'signIn.browserCommand:'], ['x', 'signIn.browserCommand:'], [['/bin/x', 7], 'signIn.browserCommand:'],
+    [[''], 'signIn.browserCommand:'], [['relative/x'], 'signIn.browserCommand[0]:']]) {
+    const x = read({ ...CO, signIn: { name: 'Claude Enterprise', browserCommand } });
+    assert.deepStrictEqual([x.company.signIn, x.notes.length], [{ name: 'Claude Enterprise', browserCommand: null }, 1]);
+    assert.ok(x.notes[0].startsWith(note), x.notes[0]);
+  }
+}
 }
 // email: the Get started page asks for the user's address on the company's domain; tools get it in the env named
 {
@@ -336,7 +365,7 @@ for (const [jira, want, note] of [
 }
 // steps.talk: the Talk to Claude or Codex step's name (Sean, 2026-11-24); the step is gone (2026-12-18), and the name is
 // still read, checked as before and unused, so that no company's file breaks
-assert.deepStrictEqual(read({ name: 'T', steps: { talk: 'Talk to Example Gateway' } }).company.steps, { email: '', gateway: '', tools: '', talk: 'Talk to Example Gateway' });
+assert.deepStrictEqual(read({ name: 'T', steps: { talk: 'Talk to Example Gateway' } }).company.steps, { email: '', gateway: '', tools: '', talk: 'Talk to Example Gateway', signIn: '' });
 const g = read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k' } }).company.gateway;
 assert.deepStrictEqual(g, { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', requiredModel: '', env: {}, keyFiles: [], terminal: false, openTabOnTalk: false, routerPrefixes: [], keyCommand: null, budgetCommand: null, usagePage: '' });
 // gateway.openTabOnTalk: a company installer's first run opens a Claude tab on the gateway by itself, empty (named for
@@ -461,10 +490,10 @@ const extra = mut((d) => { d.future = 1; d.mcpServers[0].extra = { a: 1 }; });
 assert.strictEqual(read(extra).ok, true);
 
 // title and steps: optional wording for the Get started page
-{ const r = read(EXAMPLE); assert.strictEqual(r.company.title, ''); assert.deepStrictEqual(r.company.steps, { email: '', gateway: '', tools: '', talk: '' }); }
+{ const r = read(EXAMPLE); assert.strictEqual(r.company.title, ''); assert.deepStrictEqual(r.company.steps, { email: '', gateway: '', tools: '', talk: '', signIn: '' }); }
 { const r = read({ ...clone(EXAMPLE), title: 'Example Works', steps: { gateway: 'Connect Example Gateway', tools: 'Connect Example tools', other: 1 } });
   assert.strictEqual(r.company.title, 'Example Works');
-  assert.deepStrictEqual(r.company.steps, { email: '', gateway: 'Connect Example Gateway', tools: 'Connect Example tools', talk: '' }); }
+  assert.deepStrictEqual(r.company.steps, { email: '', gateway: 'Connect Example Gateway', tools: 'Connect Example tools', talk: '', signIn: '' }); }
 invalid({ ...clone(EXAMPLE), title: '' }, 'title');
 invalid({ ...clone(EXAMPLE), title: 3 }, 'title');
 invalid({ ...clone(EXAMPLE), steps: [] }, 'steps');

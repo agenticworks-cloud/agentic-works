@@ -108,12 +108,13 @@ On its very first start Agentic Works opens the PRs tab once and then a terminal
 **Get started** page in an editor tab. Open the page again any time with **Agentic Works: Get Started** in the Command Palette. It is Agentic Works' own
 page, with each step's controls in place. A step shows while its part is on. Without a company file the steps run:
 Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub, Check
-messages for secrets, Search your code by meaning, Choose your parts. With one: Sign in to GitHub, Your email, Connect
-Claude, Agentic Development Skill Pack, Connect your tools, Sign in to Teams, Connect Jira and Confluence, Check
-messages for secrets, Search your code by meaning, Choose your parts. Your email appears only when the company file has
-an `email`, and Connect your tools only when it lists at least one `mcpServers` entry. The first step not yet done is
-open, the others closed with their tick, and a step once done stays done. VS Code's own walkthrough is still there as a
-fallback, on the Welcome page.
+messages for secrets, Search your code by meaning, Choose your parts. With one: Your email, Sign in to <the company's
+sign-in profile>, Connect Claude, Sign in to GitHub, Agentic Development Skill Pack, Connect your tools, Sign in to
+Teams, Connect Jira and Confluence, Check messages for secrets, Search your code by meaning, Choose your parts. Your
+email appears only when the company file has an `email`, the sign-in only when it has a `signIn`
+([note 133](docs/notes/133-two-claude-profiles-from-the-company.md)), and Connect your tools only when it lists at
+least one `mcpServers` entry. The first step not yet done is open, the others closed with their tick, and a step once
+done stays done. VS Code's own walkthrough is still there as a fallback, on the Welcome page.
 
 Until every step shown has been done or dismissed with Not Now, each start opens the page again. Once they all have,
 the walkthrough is finished on that machine, for good: it is recorded in `~/.config/agentic-works/get-started-finished`,
@@ -121,24 +122,25 @@ and no start opens the page by itself again, in any app or profile there. A sign
 shows on the Connections page. Delete the file and the page comes back at each start until every step shown is done
 or dismissed again.
 
-While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, Connect
-Claude and the skill pack show Perch, Teams and Jira their own. Not Now doesn't, nor does a step done before the page
-opened. When the last step is done the side bar shows Repos. The page keeps the keyboard.
+While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, the
+company's sign-in, Connect Claude and the skill pack show Perch, Teams and Jira their own. Not Now doesn't, nor does a
+step done before the page opened. When the last step is done the side bar shows Repos. The page keeps the keyboard.
 
 **Agentic Works: Connections**, also in the Command Palette, is the page to come back to when a connection has dropped.
-It shows a row for each connection of the parts that are on (GitHub, Claude, your tools, Teams, Jira and Confluence,
-Codex). A row says how that connection is now, why when it isn't connected, what it stopped when it is lost, and what
-its Sign In does, and has its sign-in controls in place. **Check all** asks every service now, and the top line says
-when the page last checked. The Teams, Jira and Confluence, Pull Requests and Repos views link to it with **All
-connections…** while their connection is lost; the AI Sessions view's title bar always has a **Connections** button
-(the plug) that opens it at the Claude row. Its design: [note 110](docs/notes/110-connections.md).
+It shows a row for each connection of the parts that are on (Claude, GitHub, your tools, Teams, Jira and Confluence,
+Codex), in Get started's order. A row says how that connection is now, why when it isn't connected, what it stopped
+when it is lost, and what its Sign In does, and has its sign-in controls in place. **Check all** asks every service
+now, and the top line says when the page last checked. The Teams, Jira and Confluence, Pull Requests and Repos views
+link to it with **All connections…** while their connection is lost; the AI Sessions view's title bar always has a
+**Connections** button (the plug) that opens it at the Claude row. Its design:
+[note 110](docs/notes/110-connections.md).
 
 ## For a company's installer
 
 A company can set Agentic Works up for its people by writing one file, `~/.config/agentic-works/company.json` (the
 `AGENTIC_WORKS_COMPANY_FILE` environment variable overrides the path). Agentic Works reads it at start; an invalid file is noted in
 the Agentic Works output channel and ignored. Two installs that share a HOME but not a company file share one profile
-list, and the one without a company file takes the company's profile off at each start: give one of them its own list
+list, and the one without a company file takes the company's profiles off at each start: give one of them its own list
 with `PERCH_PROFILES_FILE`, the list file's path (`~/.config/agentic-works/profiles.json` by default). The company
 file's fields:
 
@@ -148,20 +150,20 @@ files. Required keys are marked **required**.
 
 - `name` (**required**): the company's name.
 - `title` (optional): a non-empty string; the Get started page reads "Get started with <title>" (default Agentic Works).
-- `steps` (optional): `email`, `gateway` and `tools`, each an optional non-empty string naming that step of the Get
-  started page (defaults Your email, Connect Claude, Connect your tools). A `talk` is still checked the same way, so an
-  older file keeps loading, and names nothing: the talk step is gone.
+- `steps` (optional): `email`, `signIn`, `gateway` and `tools`, each an optional non-empty string naming that step of
+  the Get started page (defaults Your email, Sign in to <`signIn`'s name>, Connect Claude, Connect your tools). A `talk`
+  is still checked the same way, so an older file keeps loading, and names nothing: the talk step is gone.
 - `notes` (optional): the company's own text at the top of a step's details, such as how its people get GitHub
-  access: keys `github`, `email`, `gateway`, `tools`, `teams`, `jira`, `secrets`, `codebase`, `parts`; each markdown of
-  up to 2000 characters, rendered like Agentic Works' own (escaped, https links only). A bad one is ignored with a note.
-  A `talk` note is still read, and shown nowhere.
+  access: keys `github`, `email`, `signIn`, `gateway`, `tools`, `teams`, `jira`, `secrets`, `codebase`, `parts`; each
+  markdown of up to 2000 characters, rendered like Agentic Works' own (escaped, https links only). A bad one is ignored
+  with a note. A `talk` note is still read, and shown nowhere.
 - `email` (optional): `domain` (**required**, such as `example.com`), `env` (an upper-case environment variable
   name, not one the system uses) and `example` (the name part shown in grey before `@<domain>`, such as `first.last`;
-  `your.name` without one). The Get started page then has an email step after GitHub's: a box showing
+  `your.name` without one). The Get started page then has an email step, its first: a box showing
   `<example>@<domain>` in grey, **Save** (only an address on that domain; a bare name gets `@<domain>`) and **Not Now**. The address stays in Agentic Works' own storage,
-  is never logged, starts the Jira step's email, and goes in `env` to the gateway's `keyCommand`, to
-  `teams.codeCommand` and to the `command` sign-ins of `mcpServers` (their environment, never their command line), so
-  they can fill it in.
+  is never logged, starts the Jira step's email, is the account of the `signIn` profile, and goes in `env` to the
+  gateway's `keyCommand`, to `teams.codeCommand`, to `signIn.browserCommand` and to the `command` sign-ins of
+  `mcpServers` (their environment, never their command line), so they can fill it in.
   With `gitOrgs`, a list of the company's GitHub organizations (such as `["acme-co"]`), each **Save** also has git
   (2.36 or later) commit as the address in their repos, over https or ssh: the address goes in
   `~/.config/agentic-works/company.gitconfig`, which the global git config includes for those repos (an `[includeIf
@@ -196,15 +198,16 @@ files. Required keys are marked **required**.
   optional `requiredModel`, `env` (strings; a key without `requiredModel` is saved all the same, each of `env`'s model
   names it doesn't list set to the first chat model it has), `keyFiles` (other places the key is saved), `terminal` (true, so
   terminal `claude` is set up by default too), `openTabOnTalk` (true: on the first start a company installer asks for,
-  once the gateway is ready, Get started opens a Claude tab on it by itself, empty, beside the page; named for the talk
-  step it once belonged to) and `routerPrefixes` (non-empty strings: the gateway's model names that
-  start with one are its routers, which pick a model for each request, and get a menu group of their own; none by
-  default), and `keyCommand` (a non-empty array of strings, the program and its arguments, its first word an
-  absolute path or starting with `~/`: a key helper that prints a fresh key on stdout and nothing else, progress and
-  errors on stderr; exit 0 with a key, 2 when the person didn't finish signing in, anything else a failure). With a
-  `keyCommand`, **Get a key** runs it (no shell, stdin closed, at most 12 minutes) and checks and saves the key it
-  prints; when it can't, the step says why (the helper's last stderr line, key-shaped words masked), with **Try
-  again** and the manual way (the key page, the key field, **Check and save**).
+  Get started opens a Claude tab by itself, empty, beside the page, on the profile new tabs start on, once it can run:
+  the `signIn` profile once signed in, the gateway's once ready; named for the talk step it once belonged to) and
+  `routerPrefixes` (non-empty strings: the gateway's model names that start with one are its routers, which pick a
+  model for each request, and get a menu group of their own; none by default), and `keyCommand` (a non-empty array of
+  strings, the program and its arguments, its first word an absolute path or starting with `~/`: a key helper that
+  prints a fresh key on stdout and nothing else, progress and errors on stderr; exit 0 with a key, 2 when the person
+  didn't finish signing in, anything else a failure). With a `keyCommand`, **Get a key** runs it (no shell, stdin
+  closed, at most 12 minutes) and checks and saves the key it prints; when it can't, the step says why (the helper's
+  last stderr line, key-shaped words masked), with **Try again** and the manual way (the key page, the key field,
+  **Check and save**).
 - `jira` (optional): `site` (an https URL, the company's Atlassian site) and `email` (the person's email), each
   optional, filled in on the Connect Jira and Confluence step so only an API token is left to type. A user-level
   `jira.site` setting wins over the file's site. Never a token: any other key is ignored. Unlike the rest of the
@@ -217,6 +220,22 @@ files. Required keys are marked **required**.
   the program can fill it in. It is stopped once the code stops waiting (signed in, cancelled or run out). Exit 0, or
   2 when the window was closed, ends quietly. If the program can't be started or fails, Microsoft's page opens in the
   browser instead. A bad value is dropped with a note, as `jira`'s is.
+- `signIn` (optional; it needs `email`): a second Claude profile from the company, beside the gateway's, signed in on
+  the address the email step saves, such as the company's Claude Enterprise. `name` (**required**: 1 to 200
+  characters, not the company's `name`, which the gateway's profile has) names it. `browserCommand` (optional: a
+  non-empty array of strings, the program and its arguments, its first word an absolute path or starting with `~/`)
+  names the program its sign-in page opens in: the browser the company's other sign-ins share, so its single sign-on
+  asks once. Everyone with the file gets the profile, signed out, just before the gateway's in the list. It can't be
+  renamed or removed, as the gateway's can't, nor changed; on a new machine it is first, and new tabs start on it. Get
+  started has its step after the email step. The program is run with no shell and no input, the address in `email.env`;
+  its last two arguments are the sign-in page's address and the callback prefix (the page's `redirect_uri`, on this
+  machine). It opens the page, catches its browser's request to the callback, prints that address on a line of its own
+  and exits 0, and Agentic Works requests it, which ends the sign-in; exit 2 means its window was closed, or no callback
+  came in time, and ends the sign-in; anything else, or no program, and the page opens in the browser as any Claude
+  sign-in's does. It is stopped once the sign-in is over, and after 15 minutes at most. The profile may share its
+  account with one of the person's own, whose Remove then signs nothing out. A bad `signIn` is dropped with a note, as
+  `jira`'s is, and a bad `browserCommand` alone, the page then opening in the browser. Its design:
+  [note 133](docs/notes/133-two-claude-profiles-from-the-company.md).
 - `topic` (optional): how a tab's topic is picked, the few words that show what it is working on while it works.
   `rule` is text of 1 to 500 characters, such as `"Start with the Jira key when the message has one."`. `words` is
   the most words a topic may have, a whole number from 2 to 12 (4 by default). Both are optional, and both are added
@@ -283,10 +302,11 @@ files. Required keys are marked **required**.
   version of each name. With the catalog on, the Skills tab shows them under its node by `category`: the groups named
   in `open` first and open, the rest by name and closed. The URL may not hold `${token}`.
 
-  Agentic Works' own skills (its `skills/` folder, today `agentic-works-items` and `agentic-works-topic`) are copied the same way at every
-  start, with a company file or without one, and recorded in `~/.config/agentic-works/own-skills-2.json` (begun as a
-  copy of an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote,
-  is left alone.
+  Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`, `agentic-works-search`
+  ([note 134](docs/notes/134-search-everywhere.md)) and `agentic-works-topic`) are copied the same way at every start,
+  with a company file or without one, and recorded in `~/.config/agentic-works/own-skills-2.json` (begun as a copy of
+  an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote, is left
+  alone.
   A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
 - `secretFilter` (optional, on an entry of `mcpServers`): `true` puts Agentic Works' `aw-mcp-filter` in front of that
   server, so what the secret check's rules find in its answers is hidden before an agent reads it
@@ -328,10 +348,11 @@ files. Required keys are marked **required**.
 
 What Agentic Works does with it (the design and what was built: [note 101](docs/notes/101-agentic-works.md), the 0.4 and 0.5 bullets under Follow-ups):
 
-- **Sign in to GitHub** is the Get started page's first step (without a company file it comes later), since a server's
-  `install` downloads through that sign-in.
-- The page's heading reads "Get started with" and the company's `title`; its email, Claude and tools steps are named
-  by `steps.email`, `steps.gateway` and `steps.tools`.
+- **Your email**, with `email`, is the Get started page's first step, and, with `signIn`, the company's sign-in comes
+  next, since it signs in with that address. **Sign in to GitHub** comes just after Connect Claude, before Connect
+  your tools (without a company file it comes later), since a server's `install` downloads through that sign-in.
+- The page's heading reads "Get started with" and the company's `title`; its email, sign-in, Claude and tools steps are
+  named by `steps.email`, `steps.signIn`, `steps.gateway` and `steps.tools`.
 - **Connect Claude** offers the company's gateway only. The other ways (a Claude subscription, an Anthropic API key,
   AWS Bedrock, and Codex's ChatGPT login, OpenAI API key or Bedrock) are a tab's footer away, whenever the person
   likes. With `gateway.terminal`, `claude` in the terminal uses the same connection, and its address in `~/.claude/settings.json` follows whichever of `baseUrls` answers.
@@ -378,7 +399,9 @@ Installing Agentic Works also installs, through its extension pack:
 ## Issues
 
 Agentic Works takes issues, not pull requests: its changes come from its maintainer. To report a problem or ask for
-something, [open an issue](https://github.com/agenticworks-cloud/agentic-works/issues).
+something, [open an issue](https://github.com/agenticworks-cloud/agentic-works/issues). A vulnerability is reported
+privately: see [SECURITY.md](SECURITY.md), which also says how to check a release and everything Agentic Works
+connects to.
 
 ## Licence
 
@@ -463,3 +486,19 @@ files that say what is in front sit together at the top of the first. The new ve
 can't fetch again; an older Agentic Works beside it, in another VS Code or a window not yet reloaded, keeps working
 with the old folders, which go once none is installed or running. Built on folders-under-one-name, merged locally into
 main in `6de2a253` and included in 1.1.47.
+
+[docs/notes/134-search-everywhere.md](docs/notes/134-search-everywhere.md): A name asked about, looked up everywhere you
+can see: a Claude tab asked about a name it can't place, a project, system, team or code name, looks it up on its own,
+with the person's own access, in their mail, Teams chats, files, Jira and Confluence (in the repository first, when
+the tab works in one), trying the ways people write the name, and answers in two to four sentences, then its sources
+and the places it couldn't search. Agentic Works' own skill `agentic-works-search` does it with the tools the tab
+already has; nothing is indexed or kept on the laptop. Measured with ten real names, it found nine, against two
+without it, in about a minute a name. Built on search-everywhere, merged locally into main in `2d51f9da` and included
+in 1.1.50.
+
+[docs/notes/136-checking-a-release.md](docs/notes/136-checking-a-release.md): Checking a release, and what leaves the
+machine: `node scripts/verify-release.js` checks that a release's .vsix holds only the public source at its tag, the
+npm packages its lockfile pins and vsce's own files, and that its installer is the tag's and installs that .vsix.
+[SECURITY.md](SECURITY.md) says how to report a vulnerability, how changes are checked, and every host Agentic Works
+connects to, a list a test keeps in step with the code. Built on security-md, merged locally into main in `56a0d378`
+and included in 1.1.50.

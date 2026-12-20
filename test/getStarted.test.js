@@ -14,6 +14,9 @@ const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
 const src = path.join(__dirname, '..', 'src');
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 
 const temps = [];
 process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -106,6 +109,8 @@ async function activateFirst(env, options = {}) {
 }
 
 const EXAMPLE = require('./fixtures/exampleCompany');
+// a company file naming a sign-in profile (note 133), which needs the email section
+const SIGN_IN = { ...EXAMPLE, email: { domain: 'example.com' }, signIn: { name: 'Claude Enterprise' } };
 const expandHome = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 function fakeTools() {
   const made = [];
@@ -190,8 +195,10 @@ test('words and order from the company file; steps of a part that is off are hid
   const s = await pageSetup({ ...EXAMPLE, title: 'Example Works', steps: { gateway: 'Connect Example Gateway' } });
   const st = await s.stateOf();   // the last state posted after ready
   assert.strictEqual(st.title, 'Get started with Example Works');
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['github', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
-  assert.deepStrictEqual(st.steps.slice(1, 3).map((x) => x.name), ['Connect Example Gateway', 'Agentic Development Skill Pack']);
+  // no email section and no signIn: neither step; GitHub just before the skill pack (note 133)
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.slice(0, 3).map((x) => x.name), ['Connect Example Gateway', 'Sign in to GitHub', 'Agentic Development Skill Pack']);
+  assert.strictEqual(st.companySignIn, null, 'no sign-in step: nothing of it in the state');
   assert.deepStrictEqual(st.steps.map((x) => [x.done, x.waiting]), st.steps.map(() => [false, '']));
   assert.deepStrictEqual(st.claude, { companyGateway: 'Example Gateway', keyCommand: false, keyRunning: false, refused: null });
   assert.deepStrictEqual(st.parts.map((p) => [p.id, p.on]), [['agents', true], ['jira', true], ['pullRequests', true], ['repos', true], ['teams', true]]);
@@ -215,11 +222,11 @@ test('no talk step: steps.talk and notes.talk are still accepted, and name nothi
   await s.extension.deactivate();
 });
 
-test('email: a step of its own after GitHub when the company file asks; saved, kept for the tools, never logged', async () => {
+test('email: a step of its own, the first, when the company file asks; saved, kept for the tools, never logged', async () => {
   const company = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL', example: 'first.last' }, steps: { email: 'Your work email' }, jira: { email: 'old@example.com' } };
   const s = await pageSetup(company);
   let st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['github', 'email', 'claude', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
   const step = st.steps.find((x) => x.id === 'email');
   assert.deepStrictEqual([step.name, step.done], ['Your work email', false]);
   assert.ok(step.details, 'it has details');
@@ -346,6 +353,213 @@ test('email: an address saved before git was set from it (or before the company 
     await x.extension.deactivate();
   }
   assert.strictEqual(calls.length, before);
+});
+
+// ---- the company's sign-in step (note 133): its second Claude profile, a sign-in on the company email, signed in by
+// the Agents part (perch.companySignIn); right after the email step, before the gateway's, when the file names one
+test("the company's sign-in step: after the email, before the gateway's, named from the file; ticked by perch.companySignedIn or Not Now", async () => {
+  const views = [];
+  let s = await pageSetup({ ...SIGN_IN, notes: { signIn: 'Sign in with your **work** account.' } });
+  s.ui.commands['workbench.view.extension.perch'] = () => { views.push('perch'); };
+  const st = await s.stateOf();
+  assert.deepStrictEqual(st.steps.map((x) => x.id).slice(0, 4), ['email', 'companySignIn', 'claude', 'github']);
+  const step = st.steps.find((x) => x.id === 'companySignIn');
+  assert.deepStrictEqual([step.name, step.done, step.waiting], ['Sign in to Claude Enterprise', false, '']);
+  assert.deepStrictEqual(st.companySignIn, { waiting: false, where: '', text: '', privateOffered: false });
+  // its details: the company's note first, then what the profile is, by its name
+  assert.ok(step.details.startsWith('<p>Sign in with your <strong>work</strong> account.</p>\n<p><strong>Claude Enterprise</strong> is a Claude profile your company set up for you'), step.details.slice(0, 300));
+  // ticked by the Agents part's word that its profile is signed in, and kept; done on the page, the Agents view shows
+  await s.run('setContext', 'perch.companySignedIn', true);
+  assert.strictEqual((await s.step('companySignIn')).done, true);
+  assert.deepStrictEqual(views, ['perch']);
+  await s.run('setContext', 'perch.companySignedIn', false);
+  assert.strictEqual((await s.step('companySignIn')).done, true, 'kept');
+  await s.extension.deactivate();
+  // named by the company file's steps.signIn; Not Now ticks it and runs Agentic Works' command, the walkthrough's
+  s = await pageSetup({ ...SIGN_IN, steps: { signIn: 'Sign in to Example Claude' } });
+  assert.strictEqual((await s.step('companySignIn')).name, 'Sign in to Example Claude');
+  const notNow = s.ui.commands['agenticWorks.companySignInNotNow'];
+  assert.strictEqual(typeof notNow, 'function', "Agentic Works' own command");
+  const ran = [];
+  s.ui.commands['agenticWorks.companySignInNotNow'] = (...a) => { ran.push(a); return notNow(...a); };
+  await s.page.receive({ type: 'notNow', step: 'companySignIn' });
+  assert.deepStrictEqual(ran, [[]]);
+  assert.strictEqual((await s.step('companySignIn')).done, true);
+  await s.extension.deactivate();
+  // the Agents part off: hidden, as its other steps are
+  s = await pageSetup(SIGN_IN, { 'agenticWorks.agents.enabled': false });
+  assert.deepStrictEqual((await s.stateOf()).steps.map((x) => x.id), ['email', 'github', 'tools', 'teams', 'jira', 'parts']);
+  await s.extension.deactivate();
+});
+
+// Review focus 1 of the plan: a company file without signIn shows no sign-in step, and the walkthrough's finish never
+// waits on it, whether looked for as a step is done (leftForUser) or in an earlier build's record (carryOver)
+test('without signIn: no sign-in step, and the walkthrough finishes without one', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  const company = { ...EXAMPLE, email: { domain: 'example.com' } };
+  const all = ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
+  try {
+    let s = await pageSetup(company, {}, { ...doneBut('parts'), 'agenticWorks.getStarted.carriedOver': true });
+    const st = await s.stateOf();
+    assert.ok(!st.steps.some((x) => x.id === 'companySignIn'), 'no sign-in step');
+    assert.strictEqual(st.companySignIn, null);
+    assert.strictEqual(fs.existsSync(file), false, 'Choose your parts left: not yet');
+    await s.page.receive({ type: 'partsDone' }); await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), true, 'Done: finished, with no sign-in step to wait on');
+    await s.extension.deactivate();
+    fs.rmSync(file);
+    s = await pageSetup(company, {}, doneBut('claude'));
+    assert.strictEqual(fs.existsSync(file), true, "an earlier build's record, done but Connect Claude: finished at the start");
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// An install from before: its record has the earlier build's steps, and no sign-in step, which it never had. The
+// walkthrough is finished (carryOver counts the new step as done, as it does Connect Claude), and nothing opens by
+// itself (note 133: the profile shows up signed out in the tabs' lists and on the Connections page instead)
+test("an earlier build's record finished but for the new sign-in step: finished", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  try {
+    const env = firstStartSetup({});
+    const company = path.join(env.root, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ ...SIGN_IN, mcpServers: [] }));
+    process.env.AGENTIC_WORKS_COMPANY_FILE = company;
+    const earlier = ['github', 'email', 'claude', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+    env.store.map.set('agenticWorks.firstStart.done', true);
+    env.store.map.set('agenticWorks.getStarted.done', Object.fromEntries(earlier.map((id) => [id, true])));
+    await activateFirst(env);
+    assert.strictEqual(fs.existsSync(file), true, 'finished');
+    assert.deepStrictEqual(env.order, [], 'nothing opens by itself');
+    await env.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+test("the sign-in step: Sign In runs perch.companySignIn quietly; waiting and where; each answer's line", async () => {
+  const s = await pageSetup(SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+  const calls = [];
+  let finish;
+  const waitFor = () => { s.ui.commands['perch.companySignIn'] = (...a) => { calls.push(a); return new Promise((r) => { finish = r; }); }; };
+  const now = async () => ({ state: (await s.stateOf()).companySignIn, waiting: (await s.step('companySignIn')).waiting });
+  waitFor();
+  const pending = s.page.receive({ type: 'companySignIn' });
+  await tick();
+  assert.deepStrictEqual(calls, [[{ quiet: true, privateWindow: false }]], 'quiet: the step says its own line');
+  assert.deepStrictEqual(await now(), { state: { waiting: true, where: '', text: '', privateOffered: false }, waiting: 'Signing in to Claude Enterprise…' });
+  // where its page opened, from the Agents part
+  await s.run('setContext', 'perch.companySignInOpened', "your company's sign-in window");
+  assert.deepStrictEqual(await now(), { state: { waiting: true, where: "your company's sign-in window", text: '', privateOffered: false },
+    waiting: "Signing in to Claude Enterprise… The page opened in your company's sign-in window." });
+  await s.page.receive({ type: 'companySignIn' });
+  assert.strictEqual(calls.length, 1, 'pressed again while it waits: nothing');
+  // refused: its text, and Sign In in a Private Window offered
+  const LANDED = 'The sign-in landed on kim.lee@acme.example, not ana.silva@example.com, so Claude Enterprise stays signed out.';
+  finish({ text: LANDED, privateOffered: true });
+  await pending;
+  await s.run('setContext', 'perch.companySignInOpened', '');
+  assert.deepStrictEqual(await now(), { state: { waiting: false, where: '', text: LANDED, privateOffered: true }, waiting: '' });
+  // Sign In in a Private Window: the same sign-in, its page in a private window; the line goes as it starts
+  waitFor();
+  const again = s.page.receive({ type: 'companySignIn', privateWindow: true });
+  await tick();
+  assert.deepStrictEqual(calls[1], [{ quiet: true, privateWindow: true }]);
+  assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: true, where: '', text: '', privateOffered: false });
+  finish({ ok: true });
+  await again;
+  assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: false, where: '', text: '', privateOffered: false }, 'signed in: no line');
+  // each other answer's line, with no private window
+  for (const [answer, line] of [
+    [{ closed: true }, 'The sign-in window was closed. Press Sign In to try again.'],
+    [{ busy: true }, 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Sign In again.'],
+    [{ text: "Claude Enterprise's account wasn't confirmed in time.", privateOffered: false }, "Claude Enterprise's account wasn't confirmed in time."],
+    [{ ok: false }, "The sign-in didn't finish. Press Sign In to try again."],
+    [{ gone: true }, "Claude Enterprise isn't set up on this machine, so it can't sign in here. Press Not Now to go on."],
+  ]) {
+    s.ui.commands['perch.companySignIn'] = async () => answer;
+    await s.page.receive({ type: 'companySignIn' });
+    assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: false, where: '', text: line, privateOffered: false }, JSON.stringify(answer));
+  }
+  // signed in another way (a tab's Sign In): a refusal's line goes, as the Teams step's note does
+  s.ui.commands['perch.companySignIn'] = async () => ({ text: LANDED, privateOffered: true });
+  await s.page.receive({ type: 'companySignIn' });
+  await s.run('setContext', 'perch.companySignedIn', true);
+  assert.deepStrictEqual((await s.stateOf()).companySignIn, { waiting: false, where: '', text: '', privateOffered: false });
+  await s.run('setContext', 'perch.companySignedIn', false);
+  // no email saved: the line says so, and the page opens the email step
+  s.ui.commands['perch.companySignIn'] = async () => ({ noEmail: true });
+  await s.page.receive({ type: 'companySignIn' });
+  assert.strictEqual((await s.stateOf()).companySignIn.text, 'Save your email in the step above first: Claude Enterprise signs in with it.');
+  assert.deepStrictEqual(s.page.posted.filter((m) => m.type === 'openStep'), [{ type: 'openStep', step: 'email' }]);
+  // the Agents part not running (no command): logged, and the line says the sign-in didn't finish
+  delete s.ui.commands['perch.companySignIn'];
+  await s.page.receive({ type: 'companySignIn' });
+  assert.strictEqual((await s.stateOf()).companySignIn.text, "The sign-in didn't finish. Press Sign In to try again.");
+  assert.ok(s.ui.out.some((l) => l.startsWith('Get started: companySignIn: ')), s.ui.out.join('\n'));
+  // VS Code's walkthrough's Sign In (agenticWorks.companySignIn): the Agents part's, not quiet, with its own notices
+  calls.length = 0;
+  s.ui.commands['perch.companySignIn'] = (...a) => { calls.push(a); return { ok: true }; };
+  await s.run('agenticWorks.companySignIn');
+  assert.deepStrictEqual(calls, [[]], 'no options');
+  assert.ok(!s.ui.out.some((l) => /ana\.silva/i.test(l)), 'the email is never logged');
+  await s.extension.deactivate();
+});
+
+test('an email saved tells the Agents part (perch.companyEmailSaved)', async () => {
+  const s = await pageSetup(SIGN_IN);
+  const told = [];
+  s.ui.commands['perch.companyEmailSaved'] = (...a) => { told.push({ args: a, saved: s.store.get('agenticWorks.email') }); };
+  await s.page.receive({ type: 'emailSave', email: 'ana.silva@other.example' });
+  assert.deepStrictEqual(told, [], 'refused: nothing saved, nothing told');
+  await s.page.receive({ type: 'emailSave', email: 'Ana.Silva@example.com' });
+  assert.deepStrictEqual(told, [{ args: [], saved: 'ana.silva@example.com' }], 'told once it is saved, and given nothing of it');
+  // the Agents part not there to tell (it takes the saved address at its start): the save stands, and nothing is said
+  s.ui.commands['perch.companyEmailSaved'] = async () => { throw new Error('not running'); };
+  await s.page.receive({ type: 'emailSave', email: 'kim.lee@example.com' });
+  assert.strictEqual(s.store.get('agenticWorks.email'), 'kim.lee@example.com');
+  assert.deepStrictEqual(s.page.posted.filter((m) => m.type === 'email').pop(), { type: 'email', error: null });
+  assert.ok(!s.ui.out.some((l) => /not running|@example\.com/.test(l)), s.ui.out.join('\n'));
+  await s.extension.deactivate();
+});
+
+// The Agents part's Open Get Started, from its warning that no company email is saved, opens the page at the email step
+// (note 133)
+test('agenticWorks.getStarted with { step }: the page opens at that step', async () => {
+  const s = await pageSetup(SIGN_IN);   // the page open, and ready
+  const asked = (page) => page.posted.filter((m) => m.type === 'openStep');
+  await s.run('agenticWorks.getStarted');
+  assert.deepStrictEqual(asked(s.page), [], 'no step asked for: none');
+  const revealed = s.page.revealed;
+  await s.run('agenticWorks.getStarted', { step: 'email' });
+  assert.deepStrictEqual(asked(s.page), [{ type: 'openStep', step: 'email' }], 'a page that is ready: at once');
+  assert.strictEqual(s.page.revealed, revealed + 1, 'and shown');
+  // a page not ready yet: after its first state
+  s.page.dispose();
+  await s.run('agenticWorks.getStarted', { step: 'email' });
+  const page = s.ui.panels.filter((p) => p.viewType === 'agenticWorks.getStarted').pop();
+  assert.notStrictEqual(page, s.page, 'a new page');
+  await s.run('setContext', 'jay.signedIn', true);   // a state sent before the page is ready
+  await tick();
+  assert.deepStrictEqual(asked(page), [], 'not before the page is ready');
+  await page.receive({ type: 'ready' });
+  assert.deepStrictEqual(asked(page), [{ type: 'openStep', step: 'email' }]);
+  const types = page.posted.map((m) => m.type);
+  assert.ok(types.lastIndexOf('state') < types.indexOf('openStep'), types.join());
+  // once: the page drawn again (ready again) isn't sent it again; and only a step's id is asked for
+  await page.receive({ type: 'ready' });
+  await s.run('agenticWorks.getStarted', { step: 7 });
+  await s.run('agenticWorks.getStarted', 'email');
+  assert.strictEqual(asked(page).length, 1);
+  await s.extension.deactivate();
 });
 
 test('under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH, a gitAddress not stubbed refuses rather than change this machine\'s git config', async () => {
@@ -1109,23 +1323,27 @@ test("teams.codeCommand that can't be started: Microsoft's page opens in the bro
   await s.extension.deactivate();
 });
 
-// ---- gateway.openTabOnTalk: a company installer's first run (its request file) opens a Claude tab on the gateway by
-// itself, empty. The talk step it was named for is gone, and with it the tab outside a first run, Open Claude Tab and
-// the "Hello" typed in (Sean, 2026-12-18: "during walk through, we let the user say hello, let's get rid of this
-// step"; the first run's tab: "open by itself just empty")
+// ---- gateway.openTabOnTalk: a company installer's first run (its request file) opens a Claude tab by itself, empty,
+// on the profile new tabs start on, once that profile can run (perch.newTabReady, note 133). The talk step it was
+// named for is gone, and with it the tab outside a first run, Open Claude Tab and the "Hello" typed in (Sean,
+// 2026-12-18: "during walk through, we let the user say hello, let's get rid of this step"; the first run's tab: "open
+// by itself just empty")
 const AUTO = { ...EXAMPLE, gateway: { ...EXAMPLE.gateway, openTabOnTalk: true } };
-// perch.sessionCount and perch.openGatewayTab, faked: `count` and `answer` are what they say, each call recorded
+// perch.sessionCount and perch.openFirstTab, faked: `count` and `answer` are what they say, each call recorded; and
+// Agentic Works' agenticWorks.openFirstTab, which runs perch.openFirstTab beside the page, watched (`ran`)
 function fakePerch(s, { count = 0, answer = 'opened' } = {}) {
-  const f = { calls: [], args: [], count, answer };
+  const f = { calls: [], args: [], ran: [], count, answer };
   s.ui.commands['perch.sessionCount'] = () => { f.calls.push('sessionCount'); return typeof f.count === 'function' ? f.count() : f.count; };
-  s.ui.commands['perch.openGatewayTab'] = (...a) => { f.calls.push('openGatewayTab'); f.args.push(a); return typeof f.answer === 'function' ? f.answer() : f.answer; };
+  s.ui.commands['perch.openFirstTab'] = (...a) => { f.calls.push('openFirstTab'); f.args.push(a); return typeof f.answer === 'function' ? f.answer() : f.answer; };
+  const root = s.ui.commands['agenticWorks.openFirstTab'];
+  if (root) s.ui.commands['agenticWorks.openFirstTab'] = (...a) => { f.ran.push('agenticWorks.openFirstTab'); return root(...a); };
   return f;
 }
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 // a tab 'opened' waits up to a second for its editor group (besideWalkthrough), which the stub never makes
 const until = async (pred) => { for (let i = 0; i < 300 && !pred(); i++) await new Promise((r) => setTimeout(r, 10)); };
 
-test('openTabOnTalk outside a first run: the gateway ready opens no tab, and the page has no Open Claude Tab or New tab', async () => {
+test('openTabOnTalk outside a first run: the profile new tabs start on able to run opens no tab, and the page has no Open Claude Tab or New tab', async () => {
   const s = await pageSetup(AUTO);
   const f = fakePerch(s);
   const ran = [];
@@ -1134,9 +1352,10 @@ test('openTabOnTalk outside a first run: the gateway ready opens no tab, and the
   assert.ok(!st.steps.some((x) => x.id === 'agents'), 'no talk step');
   assert.strictEqual(st.agents, undefined, 'nothing about a tab in the state');
   await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
   await new Promise((r) => setTimeout(r, 50));
-  assert.deepStrictEqual(f.calls, [], 'the gateway ready: no tab, and no Perch tab counted');
+  assert.deepStrictEqual(f.calls, [], 'able to run: no tab, and no Perch tab counted');
   for (const m of [{ type: 'openTab' }, { type: 'newTab', kind: 'claude' }, { type: 'newTab', kind: 'codex' }]) await s.page.receive(m);
   await settle();
   assert.deepStrictEqual([f.calls, ran], [[], []], 'Open Claude Tab and New Claude Tab / New Codex Tab are gone with the step');
@@ -1159,6 +1378,7 @@ test('a refused key: Connect undone, the reason shown; a working key ticks Conne
   // a new key the gateway takes: ready, Connect done again; no tab
   await s.run('setContext', 'perch.gatewayRefused', false);
   await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
   await new Promise((r) => setTimeout(r, 50));
   st = await s.stateOf();
@@ -1169,20 +1389,23 @@ test('a refused key: Connect undone, the reason shown; a working key ticks Conne
   await s.extension.deactivate();
 });
 
-test('a first run (asked for by the request file): the gateway ready opens a Claude tab on it, empty, alongside other Perch tabs; once', async () => {
+test('a first run (asked for by the request file): the profile new tabs start on able to run opens a Claude tab on it, empty, alongside other Perch tabs; once', async () => {
   const s = await pageSetup(AUTO);
   const f = fakePerch(s, { count: 2 });
   s.agenticWorks.getStarted.firstRun();
   await settle();
-  assert.deepStrictEqual(f.calls, [], 'not before the gateway is ready (its key is being checked)');
-  await s.run('setContext', 'perch.gatewayReady', true);
-  await until(() => f.calls.includes('openGatewayTab'));
-  assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'other Perch tabs open: the gateway tab is shown or opened all the same');
-  assert.deepStrictEqual(f.args, [[]], 'empty: nothing typed in it (Sean, 2026-12-18: "open by itself just empty")');
-  await until(() => s.agenticWorks.getStarted.autoTab.settled);
+  assert.deepStrictEqual(f.calls, [], 'not before it can run (a key being checked, a sign-in not done)');
   await s.run('setContext', 'perch.gatewayReady', true);
   await settle();
-  assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'once');
+  assert.deepStrictEqual(f.calls, [], "the gateway ready isn't it: new tabs may start on another profile");
+  await s.run('setContext', 'perch.newTabReady', true);
+  await until(() => f.calls.includes('openFirstTab'));
+  assert.deepStrictEqual([f.ran, f.calls], [['agenticWorks.openFirstTab'], ['openFirstTab']], 'beside the page; other Perch tabs open: shown or opened all the same');
+  assert.deepStrictEqual(f.args, [[]], 'empty: nothing typed in it (Sean, 2026-12-18: "open by itself just empty")');
+  await until(() => s.agenticWorks.getStarted.autoTab.settled);
+  await s.run('setContext', 'perch.newTabReady', true);
+  await settle();
+  assert.deepStrictEqual(f.calls, ['openFirstTab'], 'once');
   assert.strictEqual(s.store.get('agenticWorks.getStarted.autoTabOpened'), undefined, 'nothing recorded: a later start has no first run');
   await s.extension.deactivate();
 });
@@ -1191,14 +1414,17 @@ test('a first run with a refused key: no chat tab until a key the gateway takes;
   const s = await pageSetup(AUTO);
   const f = fakePerch(s);
   s.agenticWorks.getStarted.firstRun();
+  // new tabs start on the gateway, whose key is refused: it can't run
   await s.run('setContext', 'perch.gatewayRefused', 'Key is blocked');
   await s.run('setContext', 'perch.gatewayReady', false);
+  await s.run('setContext', 'perch.newTabReady', false);
   await settle();
   assert.deepStrictEqual(f.calls, []);
   await s.run('setContext', 'perch.gatewayRefused', false);
   await s.run('setContext', 'perch.gatewayReady', true);
-  await until(() => f.calls.includes('openGatewayTab'));
-  assert.deepStrictEqual([f.calls, f.args], [['openGatewayTab'], [[]]]);
+  await s.run('setContext', 'perch.newTabReady', true);
+  await until(() => f.calls.includes('openFirstTab'));
+  assert.deepStrictEqual([f.calls, f.args], [['openFirstTab'], [[]]]);
   await s.extension.deactivate();
 });
 
@@ -1206,7 +1432,7 @@ test('a first run: Agents off, the page closed, or no openTabOnTalk: no tab', as
   let s = await pageSetup(AUTO, { 'agenticWorks.agents.enabled': false });
   let f = fakePerch(s);
   s.agenticWorks.getStarted.firstRun();
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
   assert.deepStrictEqual(f.calls, [], 'Agents off: none');
   await s.extension.deactivate();
@@ -1215,7 +1441,7 @@ test('a first run: Agents off, the page closed, or no openTabOnTalk: no tab', as
   f = fakePerch(s);
   s.agenticWorks.getStarted.firstRun();
   s.page.dispose();
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
   assert.deepStrictEqual(f.calls, [], 'the page closed: none');
   await s.extension.deactivate();
@@ -1223,7 +1449,7 @@ test('a first run: Agents off, the page closed, or no openTabOnTalk: no tab', as
   s = await pageSetup(EXAMPLE);
   f = fakePerch(s);
   s.agenticWorks.getStarted.firstRun();
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
   assert.deepStrictEqual(f.calls, [], 'without the opt-in: none');
   await s.extension.deactivate();
@@ -1235,30 +1461,75 @@ test('a first run\'s tab: one open at a time; a failed one is tried again a few 
   let release;
   f.answer = () => new Promise((r) => { release = r; });
   s.agenticWorks.getStarted.firstRun();
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await s.run('setContext', 'perch.claudeConnected', true);
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
-  assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'refreshes while one is out start no other');
+  assert.deepStrictEqual(f.calls, ['openFirstTab'], 'refreshes while one is out start no other');
   release('revealed');
   await settle();
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
-  assert.deepStrictEqual(f.calls, ['openGatewayTab'], 'there: no other');
+  assert.deepStrictEqual(f.calls, ['openFirstTab'], 'there: no other');
   await s.extension.deactivate();
 
   s = await pageSetup(AUTO);
   f = fakePerch(s, { answer: 'failed' });
   s.agenticWorks.getStarted.autoTabRetriesMs = [5, 5];
   s.agenticWorks.getStarted.firstRun();
-  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
   await new Promise((r) => setTimeout(r, 60));
   await settle();
-  assert.deepStrictEqual(f.calls.filter((c) => c === 'openGatewayTab').length, 3, 'tried, then tried again twice');
-  await s.run('setContext', 'perch.gatewayReady', true);
+  assert.deepStrictEqual(f.calls.filter((c) => c === 'openFirstTab').length, 3, 'tried, then tried again twice');
+  await s.run('setContext', 'perch.newTabReady', true);
   await settle();
-  assert.deepStrictEqual(f.calls.filter((c) => c === 'openGatewayTab').length, 3, 'tried enough for this window');
+  assert.deepStrictEqual(f.calls.filter((c) => c === 'openFirstTab').length, 3, 'tried enough for this window');
+  await s.extension.deactivate();
+});
+
+// The first run's tab with the company's sign-in step (note 133): new tabs start on the sign-in profile, first in the
+// list, so the tab waits on its sign-in, not on the gateway; skipped, on a gateway key that makes the gateway the
+// profile new tabs start on (the Agents part says which can run: perch.newTabReady)
+const AUTO_SIGN_IN = { ...SIGN_IN, gateway: AUTO.gateway };
+
+test('a first run whose sign-in step passes: the tab opens once perch.newTabReady is true, on the profile new tabs start on', async () => {
+  const s = await pageSetup(AUTO_SIGN_IN, {}, { 'agenticWorks.email': 'ana.silva@example.com' });
+  const f = fakePerch(s);
+  let finish;
+  s.ui.commands['perch.companySignIn'] = () => new Promise((r) => { finish = r; });
+  s.agenticWorks.getStarted.firstRun();
+  const signingIn = s.page.receive({ type: 'companySignIn' });
+  await settle();
+  assert.deepStrictEqual(f.calls, [], 'not while it signs in');
+  // the Agents part: signed in, the profile now the last used and able to run; no gateway key yet
+  await s.run('setContext', 'perch.companySignedIn', true);
+  await s.run('setContext', 'perch.newTabReady', true);
+  finish({ ok: true });
+  await signingIn;
+  await until(() => f.calls.includes('openFirstTab'));
+  assert.deepStrictEqual([f.ran, f.calls, f.args], [['agenticWorks.openFirstTab'], ['openFirstTab'], [[]]], "the Agents part's tab on the profile new tabs start on, empty");
+  assert.strictEqual((await s.step('companySignIn')).done, true);
+  await s.extension.deactivate();
+});
+
+test('a first run with the sign-in step skipped: no tab until a gateway key works, then one', async () => {
+  const s = await pageSetup(AUTO_SIGN_IN);
+  const f = fakePerch(s);
+  s.agenticWorks.getStarted.firstRun();
+  await s.page.receive({ type: 'notNow', step: 'companySignIn' });
+  // new tabs start on the sign-in profile, signed out: it can't run, whatever a key the installer left says
+  await s.run('setContext', 'perch.gatewayReady', true);
+  await s.run('setContext', 'perch.newTabReady', false);
+  await settle();
+  assert.deepStrictEqual(f.calls, [], "the profile new tabs start on can't run: no tab");
+  // a key saved in the gateway's step: new tabs start on the gateway, which can run
+  await s.run('setContext', 'perch.newTabReady', true);
+  await until(() => f.calls.includes('openFirstTab'));
+  await until(() => s.agenticWorks.getStarted.autoTab.settled);
+  await s.run('setContext', 'perch.newTabReady', true);
+  await settle();
+  assert.deepStrictEqual([f.calls, f.args], [['openFirstTab'], [[]]], 'one, empty');
   await s.extension.deactivate();
 });
 

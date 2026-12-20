@@ -69,7 +69,7 @@ test('detailPrs batches 20 and maps one PR to the exact Pr', async () => {
     id: 'PR_7', url: 'https://github.com/acme/widgets/pull/7', number: 7, title: 'Add widget', repo: 'acme/widgets', account: '',
     state: 'OPEN', author: 'octo-dev', origin: null, canUpdateBranch: false, isDraft: false, updatedAt: '2026-01-05T00:00:00Z', headOid: 'head7', mergeable: 'MERGEABLE', mergeState: 'BLOCKED',
     reviewDecision: 'REVIEW_REQUIRED',
-    checks: [{ name: 'test', state: 'success' }, { name: 'ci/legacy', state: 'pending' }],
+    checks: [{ name: 'test', state: 'success' }, { name: 'ci/legacy', state: 'pending', commitStatus: true }],
     reviews: [
       { body: 'looks fine', state: 'COMMENTED', commitOid: 'head7', submittedAt: '2026-01-05T00:01:00Z' },
       { body: '', state: 'CHANGES_REQUESTED', commitOid: null, submittedAt: '2026-01-05T00:02:00Z' },
@@ -118,11 +118,24 @@ test('normalizes status contexts', () => {
     { __typename: 'CheckRun', name: 'i', status: 'COMPLETED', conclusion: 'FAILURE' },
     { __typename: 'CheckRun', name: 'j', status: 'QUEUED' },
   ]), [
-    { name: 'a', state: 'pending' }, { name: 'b', state: 'failure' }, { name: 'c', state: 'success' },
+    { name: 'a', state: 'pending', commitStatus: true }, { name: 'b', state: 'failure', commitStatus: true },
+    { name: 'c', state: 'success', commitStatus: true },
     { name: 'd', state: 'success' }, { name: 'e', state: 'success' }, { name: 'f', state: 'failure' },
     { name: 'g', state: 'failure' }, { name: 'h', state: 'failure' }, { name: 'i', state: 'failure' }, { name: 'j', state: 'pending' },
   ]);
   assert.deepStrictEqual(normalizeChecks(null), []);
+});
+
+test('a commit status is marked as one, a check run is not', () => {
+  // A bot can hold a commit status pending until a person approves (design 101, "States", rule 6).
+  const [status, untyped, run] = normalizeChecks([
+    { __typename: 'StatusContext', context: 'sign-off', state: 'PENDING' },
+    { context: 'old/ci', state: 'PENDING' },
+    { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS' },
+  ]);
+  assert.strictEqual(status.commitStatus, true);
+  assert.strictEqual(untyped.commitStatus, true, 'a status read without its __typename');
+  assert.strictEqual(run.commitStatus, undefined);
 });
 
 test('errors map to kinds', async () => {
@@ -193,6 +206,15 @@ test('more than 50 checks: a synthetic pending check keeps the row running, neve
   const g = fake(ok({ data: { nodes: [node], rateLimit: { remaining: 4000, resetAt: 'r', cost: 1 } } }));
   const [done] = (await createClient({ request: g.request }).detailPrs('tok', ['PR_7'])).prs;
   assert.strictEqual(rowState(done).rule, 9);
+  // the review bot's blockers on the head: a pending commit status no longer counts, but checks past the first page
+  // may still be running (design 101, "States", rule 6)
+  const marker = Buffer.from(JSON.stringify({ blockers: ['touches control paths'], findings: [] })).toString('base64');
+  node.reviews.nodes = [{ author: { login: 'review-bot' }, body: `<!-- pr-auto-review-findings: ${marker} -->`, state: 'COMMENTED',
+    commit: { oid: node.headRefOid }, submittedAt: '2026-01-05T00:03:00Z' }];
+  ctx.pageInfo = { hasNextPage: true };
+  const h = fake(ok({ data: { nodes: [node], rateLimit: { remaining: 4000, resetAt: 'r', cost: 1 } } }));
+  const [held] = (await createClient({ request: h.request }).detailPrs('tok', ['PR_7'])).prs;
+  assert.strictEqual(rowState(held).rule, 6, 'the bot\'s blockers on the head: more checks past the first page still running');
 });
 
 test('GraphQL RATE_LIMITED and a 403 with no remaining points are rate waits until x-ratelimit-reset', async () => {

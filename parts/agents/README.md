@@ -149,7 +149,7 @@ extension cannot remove them. Tabs carry their profile's icon, can be
 dragged, split, and reordered, and open beside your editor. The **+** in
 the editor title bar opens the list of your profiles, to start a new one on
 one of them ([Tabs](#tabs)). The icon is a company's mark
-(`icons.claude`) on the company's profile, and on another its way's,
+(`icons.claude`) on the company's profiles, and on another its way's,
 Claude's own, Codex's or the cube, or one picked for it
 ([profiles](#profiles-in-the-footer)), as is its badge in the sidebar's tab
 strip, and a switch in its footer shows at once. A working tab's icon turns
@@ -213,10 +213,11 @@ puts the focus in it:
   Claude (Connect your tools opens when it has no token yet); off, it
   takes it out, the token kept. With a `skillList` in the company file,
   the node, on, holds the catalog's skills by group (its open groups
-  first and open, the rest closed; a group's row opens or closes it),
+  first, every group closed at first; a group's row opens or closes it),
   each with its version and its description on hover. Agentic Works
   fetches the list once a window, and again on ↻ or the switch turned
-  on. The search finds them too.
+  on. The search finds them too. A line under the node and all it holds
+  sets it apart from the skills below.
 - **Rules**: the rules the topic of the tab in front is picked by (see
   below), the one that wins first: the tab's own, the company's, then
   Agentic Works' own. Hover for the rule and its word limit. Click to open
@@ -293,9 +294,9 @@ once. A Codex tab asks a small GPT model, on its own profile too (on
 Bedrock, the tab's own model). Neither question is kept as a session, so
 Sessions doesn't list it. The topic is kept with the tab, and a message
 that goes on with it leaves it as it is. A label the model puts before the
-topic (*New topic:*) is left out, and an answer that explains itself first
-is read from its last line. Each answer, taken or not, is a line in the
-Agents output channel.
+topic (*New topic:*, or *NEW:* alone) is left out, and an answer that
+explains itself first is read from its last line. Each answer, taken or
+not, is a line in the Agents output channel.
 Click the topic to change it where it is: Enter saves it, Escape leaves it,
 and a click elsewhere saves it; nothing in it clears it, for the next
 message to name. The line goes on around the box without drawing it again,
@@ -458,7 +459,9 @@ Perch). The design and the measurements are in
    way make one: a Claude sign-in (the login already in `~/.claude`, or
    a new one in the browser), an API key, Bedrock or a gateway for
    Claude; ChatGPT, an OpenAI key or Bedrock for Codex. A company's
-   install comes with the company's gateway profile.
+   install comes with the company's profiles: its gateway's and, where
+   the company file names one (`signIn`), a sign-in of the company's,
+   which new tabs on a new machine start on.
    [Profiles](#profiles-in-the-footer) and [Logins](#logins) have each
    one.
 
@@ -537,8 +540,8 @@ that opens the Connections page at the tab's profile.
   or F2 on the row, makes the name a field in its row, with the list still open. Enter saves; Escape puts the name
   back; a click outside closes the list and keeps the old name. A name that can't be used (taken, ignoring case;
   empty; over 200 characters) says why under the field. The tabs on the profile stay on it, and nothing restarts,
-  even during a turn. Every profile but the company's, which the company file names, can be renamed here or with
-  **Rename** on the Connections page.
+  even during a turn. Every profile but the company's (its gateway's and its sign-in's), which the company file names,
+  can be renamed here or with **Rename** on the Connections page.
 - **Moving.** Drag a row up or down, as a tab in VS Code: a line shows where it will land, and the list stays open. A
   press that moves less than 4 pixels is still a click. Alt+↑ and Alt+↓ move the focused row one place; Escape stops a
   drag. Every profile moves, the company's too, and **＋ Add your own…** stays last. The order is one for the machine,
@@ -595,25 +598,26 @@ names the account. A refused sign-in, where a private window can be opened, offe
 **The Connections page** shows the profiles where Claude's row was, in the list's order, each with its state
 (`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
 **Device Code** for ChatGPT, then **Change…**, and **Rename** and **Remove** on those you added. The profile Connect
-Claude set up has Connect Claude's control in place of its way's, then **Change…** unless it is the company's. The
-Sessions view's **Connections** button opens the page at the active tab's profile, and the list's plug at its own
-tab's.
+Claude set up has Connect Claude's control in place of its way's, then **Change…** unless it is the company's gateway
+profile. The company's sign-in profile has **Sign In** alone. The Sessions view's **Connections** button opens the
+page at the active tab's profile, and the list's plug at its own tab's.
 
 - **Change…** opens the profile's name, its icon (below) and its way's form. A Claude sign-in's, ChatGPT's and the
-  one Connect Claude set up show a line in place of the form: only their name and icon change there. The company's
-  **Change…** is Connect Claude's, where its key is set. A Save that changes only the name or the icon keeps them at
-  once and checks nothing; one that changes a setting, or nothing, is checked as before. The Claude tabs on it take up
-  a changed setting, after a turn that runs.
+  one Connect Claude set up show a line in place of the form: only their name and icon change there. On the company's
+  gateway profile, **Change…** is Connect Claude's, where its key is set. A Save that changes only the name or the icon
+  keeps them at once and checks nothing; one that changes a setting, or nothing, is checked as before. The Claude tabs
+  on it take up a changed setting, after a turn that runs.
 - **Remove** asks first, saying what goes and how many tabs are on it. It deletes only what the profile made for
   itself, in `~/.config/agentic-works/profiles/<id>/`: a sign-in's folder, once what its runs made there has moved
-  into `~/.claude` and Claude Code's own sign-out has run there; and its own key or gateway file. The conversations
-  stay, and so do `~/.claude`, `~/.codex` and the files Connect Claude saved.
+  into `~/.claude` and Claude Code's own sign-out has run there (not when another profile is on the same account, as
+  the company's sign-in profile may be: the folder then goes without it); and its own key or gateway file. The
+  conversations stay, and so do `~/.claude`, `~/.codex` and the files Connect Claude saved.
 
 **A profile's icon** shows on its tabs, in the editor and in the sidebar's tab strip, at the head of the working line,
 as the footer's mark, and in the pill's list. There are four: Claude's, Codex's, the cube (a cube in outline, Agentic
 Works' own drawing) and the company's mark, where the company file has one. A profile starts on its way's: Claude's for
 a Claude sign-in, a gateway or an Anthropic key; Codex's for ChatGPT or an OpenAI key; the cube for Bedrock, Claude's or
-Codex's. The company's profile shows the company's mark. Another is picked in the **Icon** row of a profile's
+Codex's. The company's profiles show the company's mark. Another is picked in the **Icon** row of a profile's
 **Change…**, where its way's own reads `default`; picking that one makes it follow its way again. The picks are kept in
 `~/.config/agentic-works/profile-icons.json`, by profile id, and every window follows the file, so a pick shows at
 once, mid-turn too, and nothing restarts; Remove deletes a profile's entry. While a tab works, its icon moves on the
@@ -626,7 +630,7 @@ without its mark) shows as its way's. The design is note 205's
 every VS Code on the machine. Keys are in files readable by you alone: Connect Claude's
 `~/.config/agentic-works/anthropic-key`, the OpenAI key's `~/.config/agentic-works/openai-key`, and a profile's own
 in its folder. Each is flushed to disk before it is put in place. Two installs that share a HOME but not a company
-file share the list, and the one without a company file takes the company's profile off at each start: give one of
+file share the list, and the one without a company file takes the company's profiles off at each start: give one of
 them its own list with `PERCH_PROFILES_FILE`. A profile removed in one window while another window's tab still runs on
 it can leave its folder behind, unlisted, to delete by hand.
 
@@ -812,7 +816,9 @@ current item at the top of `~/.cache/agentic-works` (`current.teams`, `current.j
 `~/.cache/agentic-works/email`) count too, while they are there, until a later release drops them. They follow
 "Read from Jira, Confluence, Teams, …" of the workspace the tab works in, wherever in it, and a tab in no workspace
 reads them without asking. Only reading, only those files by name, and never through a link
-([note 108](../../docs/notes/108-permissions.md#copies)). Where these and the agents part's other folders are, and
+([note 108](../../docs/notes/108-permissions.md#copies)). Needs you's counts, in each part's
+`~/.config/agentic-works/<part>/counts/`, aren't among them: a tab asks before it reads one, as for the rest of home's
+own ([note 132](../../docs/notes/132-needs-you-rules.md)). Where these and the agents part's other folders are, and
 what becomes of an older version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Codex: the SDK runs `codex exec`, which is non-interactive. Approvals
@@ -952,19 +958,53 @@ what a file is; note 111, *A tab that read an item*).
 **A TL;DR made ahead.** For each chat, channel and email thread in Teams' and Email's Needs you, a small model writes
 one or two short lines ahead of time, what waits on you first
 ([note 129](../../docs/notes/129-needs-you-ready-ahead.md)). Those parts ask the hidden command
-`perch.itemLinesReady` whether a run could go now (the switch, the program and the Claude sign-in; it changes nothing),
-then call `perch.makeItemLines` with the newest messages, their secrets hidden.
+`perch.itemLinesReady` whether a run could go now (the switch, the day's runs, the program and its sign-in; it
+prepares nothing), then call `perch.makeItemLines` with the newest messages, their secrets hidden.
 A run goes as a topic is named: on Haiku, or the profile's own model where it has no Haiku; one turn, no tools, no MCP
 servers, hooks off and no session kept; on the Claude profile last used, in `~/.cache/agentic-works/tldr`, and stopped
 after 60 seconds. Unlike a topic's, its prompt goes on stdin, not as an argument, so another user of the machine can't
-read the messages in the process list. The conversation's name and its messages sit in a fenced block, as data, each
-name and sender on one line. Of its answer, two lines of at most 200 characters are kept, hidden again. Each run is a
+read the messages in the process list. A machine with no Claude (no Claude profile; Claude Code not signed in: no login
+in `~/.claude`, no Anthropic key, no `ANTHROPIC_API_KEY`, `CLAUDE_CODE_USE_BEDROCK` or gateway; AWS credentials alone
+don't count) runs it on Codex instead ([note 135](../../docs/notes/135-needs-you-on-codex.md)): `codex exec -`, the
+prompt on stdin, on the Codex profile last used, else Codex's own login, on its catalog's small model at low effort
+(on Bedrock, its default model), falling back to Codex's default where that model isn't served. Every tool is off
+(`src/quietCodex.js`: no shell, no MCP servers, no web search, no plugins or skills, not the user's `config.toml`),
+not only writes: the messages may ask the model to do things, and a read-only sandbox could still read any of your
+files. Before its first run, each `codex` program the machine has, for each model, is run once against a stand-in
+server on 127.0.0.1, with a fake key, an empty temp home and its proxies pointed at a local listener
+(`src/codexCheck.js`), and is used only if what it sends carries no tool and nothing tried another host; it is checked
+again after a Codex update. A machine with Claude never runs Codex, even when its Claude can't. The answer says which
+ran it (`by`), and its output line says "on Codex (the model)". The conversation's name and its messages sit in a fenced
+block, as data, each name and sender on one line. Of its answer, two lines of at most 200 characters are kept, hidden
+again. Each run is a
 line in the Agents output: how many lines came from how many messages, or why none, never their text. Ask, given the
 lines, draws them at the end of the chat it shows, in a Claude tab not in a turn: your message "TL;DR", tagged with
 what was read ("12 messages read, to 14:01"), and the lines as its answer; a new chat's box is then empty, but for a
 message's line. Nothing is sent: they go with your next message, in a `<tldr_ahead>` block after the sentence naming
 the item, and a chat read back later draws that block as the TL;DR it was. `agents.needsYouTldr.enabled` (on by
 default) turns it off: nothing is read or run, and Ask is as above.
+
+**Not for you.** While `agents.needsYouFilter.enabled` is on too (on by default), Teams and Email ask each run to
+judge (`judge` in the request) and mark the message that put the row there (`reason`); Email's emails also say whom
+each went to (`to`: "to you alone", "to you and 12 others", "you on CC"). A run that reads that message whole is asked,
+after its lines, for a verdict line: `VERDICT: yes`, `VERDICT: unsure`, or `VERDICT: no, ` and the kind that fits
+best, of ten, from "a file-share notice" to "nothing asked of you"; no only when it is sure. Every verdict line is
+taken out before the lines are kept, and the answer adds `verdict`, `{ asks, kind }`: `asks` true, false or null
+(unsure), `kind` the kind's id or null. With no verdict that can be read, or verdict lines that don't all say the
+same, it adds `unjudged: 'no verdict'`. A run whose 8,000 characters cut or leave out the marked message is asked as
+above and adds `unjudged: 'not read'`; one not asked to judge, or with this switch off, is asked as above, byte for
+byte. The output's line for a run ends with its verdict (`yes`, `unsure`, or `no` and the kind's id), or why it is
+unjudged; never the kind's words.
+Teams and Email keep the verdict and fold the rows it is sure ask nothing (their READMEs). Every Needs you run, this
+switch on or off, is one of the day's 100: each start of `claude`, Haiku's fallback included, is counted just before
+it in `~/.config/agentic-works/agents/counts/` as `runs.<teams|email|other>.<reason|talk>` (a start of `codex` as
+`runs.<teams|email|other>.<reason|talk>.codex`, against the same 100), every window and editor
+together, from local midnight. Past 100, `perch.itemLinesReady` answers
+`{ ok: false, why: "the day's 100 runs are used", cap: true }` and a run gives none; a window's first refusal of the
+day says so in the Agents output, and `capped.<HH>` keeps the hour, once across windows. A run for talk, such as a
+group chat's messages after the @mention that keeps its row, waits 15 minutes from the conversation's last run, and
+one for a message that puts the row there 2, as Teams' and Email's claims decide
+([note 132](../../docs/notes/132-needs-you-rules.md)).
 
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from
@@ -974,12 +1014,16 @@ writing returns.
 **Queueing.** Enter always sends. While the agent is working, the message
 is queued behind the current turn and marked so. Claude Code queues it
 itself; Codex takes one turn at a time, so perch holds the queue and feeds
-it as each turn ends. The × on a queued message takes it back until its
-turn starts (its words stay in the box's history: press the up arrow to
-get them back); once a turn has taken it up, the tab says it was too
-late. Stop ends the turn. On a Codex tab it also drops what is queued; on
-a Claude tab a queued message runs next, so take it back first if it
-should not.
+it as each turn ends. Queued messages keep the end of the transcript, just
+over the box: what the turn goes on to say is drawn above them, so they
+stay in view however long it runs, and each takes its place in the
+conversation when its turn starts. Until then, the × on a queued message
+drops it (its words stay in the box's history: press the up arrow to get
+them back), and the ✎ takes it back into the box, its words after whatever
+is there, to be changed and sent again. Once a turn has taken a message
+up, the tab says it was too late. Stop ends the turn. On a Codex tab it
+also drops what is queued; on a Claude tab a queued message runs next, so
+take it back first if it should not.
 
 **Secret check.** Before a message goes, Send looks in it, in the page
 and on the text alone, for something that looks like a password or key:
@@ -1174,9 +1218,9 @@ Budget row links to the company's usage page. See [the design](docs/notes/204-ga
 
 Build's task count (Sean, 2026-11-24): in Build the pill reads `Build 5/9`,
 the tasks marked complete in subagent-driven-development's ledger
-(`.superpowers/sdd/<plan>/progress.md`, the one the session last named) of
-the `### Task <N>:` headings in its plan; with no ledger found it is the
-plain `Build`.
+(`.superpowers/sdd/<plan>/progress.md`) of the `### Task <N>:` headings in
+its plan. The ledger is the newest one the session named that can be read,
+of the same plan; with no ledger found it is the plain `Build`.
 
 ## Codebase search
 
@@ -1232,9 +1276,10 @@ note: a search pack.
   switch can turn it off even where the machine has search on.
 - **The index stays on the machine with the code.** It is kept in
   `~/.cache/codebase-index/`, outside the repository, private to you: a
-  keyword index per folder, one vector store for the machine, which the
-  copies of a repository share, and the service's own files (its lock and
-  socket, what it is doing, a file per window, and its log). The log,
+  keyword index per folder, with a file of the folder's vectors that the
+  searches read; one vector store for the machine, which the copies of a
+  repository share; and the service's own files (its lock and socket,
+  what it is doing, a file per window, and its log). The log,
   `service.log`, says when the service started and stopped, and why, and
   what failed; never a query or your code's text. Past 1 MiB it is moved
   to `service.log.1`. The index is brought up to date from the files
@@ -1261,7 +1306,13 @@ note: a search pack.
   the file until nothing has written it for 30 days. Only the indexer
   makes an index again: the footer's panel and the searches only read.
   When the rules change, the next update drops what now counts as a
-  credential, with its vectors, and leaves no copy in the index's files.
+  credential, with its vectors, and leaves no copy in the index's files,
+  the folder's file of vectors among them.
+- **How an agent uses it.** From the tool's description and the server's
+  instructions alone, the agent decides whether to search and words the
+  query itself; it sees only the hits, a line a file, and reads the
+  first. Step by step, and where it goes wrong:
+  [note 201](docs/notes/201-codebase-indexing.md#how-the-agents-learn-to-use-it).
 - **Codex may need telling.** Claude reaches for the tool by itself;
   Codex, in testing, kept to `rg`. A line in the repository's `AGENTS.md`
   ("use `codebase_search` when you do not know the names involved")
@@ -1277,7 +1328,7 @@ note: a search pack.
   context: the best of the tab's repository. It waits 300 ms at most, and
   goes without a list when nothing answers by then, when the repository is
   searched by keywords only, when the tab's folder is in no repository
-  (ranking every repository takes far too long), or for one of Claude
+  (ranking every repository takes too long), or for one of Claude
   Code's own commands. The message's tag says
   how many files went, and its tooltip names them; Perch's output has a
   line for each, with the top score or why there was none.
@@ -1290,24 +1341,36 @@ note: a search pack.
   of the machine meanwhile. The highest among the windows with search on
   counts.
 - **Its switches and its state, in the footer.** Under a tab, the
-  **index** button next to **sub-agents** opens a table: the copies of
-  the tab's own folder first, then the window's folders, each with a
-  switch, where its value comes from (a workspace, a copy's own, or "this
-  copy" with a **Back** to drop it), and its index — files and sections
-  indexed, how many sections have vectors, whether it is searched by
-  keywords or by meaning, and its state: being built, its place in the
-  queue, paused and why, set aside, or up to date. The switch in the
-  header is the machine's, as the command and the setting are. The table
-  is read from the indexes' files every few seconds while the panel is
-  open, so a first build shows its counts growing; it only reads, and
-  never starts a build.
-- **A status bar item** shows while the service is indexing and a
-  repository waits: "Indexing 3/137" with a spinner, "Indexing paused
-  3/137" when paused, or "Indexing waits 3/137" on battery, low disk, or
-  an unreadable switches file. Its tooltip names the repository and how
-  far it has got, or why it waits; a click pauses or resumes. The pause
-  is kept on disk, so it outlasts a restart; while it holds, a search
-  still brings its own repository's keywords up to date.
+  **index** button next to **sub-agents** opens a panel. The switch in
+  its header is the machine's, as the command and the setting are.
+  While the service is indexing and a repository waits, a line under the
+  header says how far it has got ("Indexing: 3 of 12 indexed · now awp:
+  vectors 50 of 300"), or that it is paused, or waits and why (on
+  battery, low disk, an unreadable switches file), with a button that
+  pauses or resumes it; the **index** button then reads "index 3/12",
+  with a spinner while it indexes. The pause is kept on disk, so it
+  outlasts a restart; while it holds, a search still brings its own
+  repository's keywords up to date.
+- **The totals, in the same panel:** every repository the search
+  service keeps up to date, not only the window's — how many are
+  indexed, their files and sections, how many sections have vectors,
+  and how many repositories are searched by meaning, with those set
+  aside and switched off — counted as the panel opens and when you
+  click refresh; and this window's folders, summed.
+- **Then each folder:** the copies of the tab's own folder first, then
+  the window's folders, each with a switch, where its value comes from
+  (a workspace, a copy's own, or "this copy" with a **Back** to drop
+  it), and its index — files and sections indexed, how many sections
+  have vectors, whether it is searched by keywords or by meaning, and
+  its state: being built, its place in the queue, paused and why, set
+  aside, or up to date. This table is read from the indexes' files every
+  few seconds while the panel is open, so a first build shows its counts
+  growing; the panel only reads, and never starts a build.
+- **A status bar item** says the same as the panel's line, for whoever
+  shows VS Code's status bar (Agentic Works' installer hides it):
+  "Indexing 3/137" with a spinner, "Indexing paused 3/137", or "Indexing
+  waits 3/137". Its tooltip names the repository and how far it has got,
+  or why it waits; a click pauses or resumes.
 - **From the Repos part's tabs.** A workspace's tab has a Codebase
   search section with one switch for all the repositories in it; a
   checked-out repository's tab has a **Search** link, beside PRs,
@@ -1370,7 +1433,7 @@ is shown as full again. perch re-reads after each Codex turn it runs.
   process (after its current turn, if one is running) and the next
   message resumes the same conversation on the new profile, as after a
   window reload; the prompt cache starts over. Under a tab on a gateway
-  the gauge shows the company's budget on the company's profile, where
+  the gauge shows the company's budget on the gateway's profile, where
   its file names one, and nothing else: the gateway's usage is not
   reported here, and the line under each answer shows its tokens and
   which models answered.

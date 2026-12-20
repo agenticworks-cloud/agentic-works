@@ -247,6 +247,39 @@ function rowsOf(records, { confluenceOn }) {
   return rows.sort((a, b) => ms(b.time) - ms(a.time));
 }
 
+/** The rule a row comes in by (note 132): a ticket's reason, or one of a page's three. */
+function ruleOf(row) {
+  if (row.kind !== 'conf') return `jira.${row.why}`;
+  if (row.why === 'mention') return row.where === 'comment' ? 'confluence.mentionComment' : 'confluence.mentionPage';
+  return 'confluence.comment';
+}
+
+/**
+ * The counts of one render, as [name, key]: each row drawn as `<rule>.in`; then, for each row of `before` (the rows
+ * drawn last time; null: none) whose key and time are no longer drawn and whose record is still there, `<rule>.cleared`
+ * when the record's `clearedAt` reaches the row's time, else `<rule>.answered` when its `myComment` (a ticket's
+ * `myMove`) does. The key is the row's key and time: no name or text.
+ * @param {Array|null} before
+ * @param {Array} rows
+ * @param {Map<string, object>} byKey the current records, by key
+ */
+function countsOf(before, rows, byKey) {
+  const keyOf = (row) => `${row.key}|${row.time}`;
+  const out = rows.map((row) => [`${ruleOf(row)}.in`, keyOf(row)]);
+  if (!before) return out;
+  const drawn = new Set(rows.map(keyOf));
+  const reaches = (t, at) => !!t && ms(t) >= ms(at);
+  for (const row of before) {
+    const r = byKey.get(row.key);
+    if (drawn.has(keyOf(row)) || !r) continue;
+    if (reaches(r.clearedAt, row.time)) out.push([`${ruleOf(row)}.cleared`, keyOf(row)]);
+    else if (reaches(row.kind === 'conf' ? r.myComment : r.myMove, row.time)) {
+      out.push([`${ruleOf(row)}.answered`, keyOf(row)]);
+    }
+  }
+  return out;
+}
+
 /** The badge: a 0 hides it. A row's name is the ticket's key, or the page's title. */
 function badgeOf(rows) {
   if (!rows.length) return { value: 0, tooltip: '' };
@@ -262,4 +295,4 @@ function clearPartial(r) {
   return at ? { key: r.key, clearedAt: at } : { key: r.key };
 }
 
-module.exports = { LOOK_BACK_MS, ASSIGN_COMMENT_MS, isPerson, ticketFacts, pageFacts, hideRecord, merge, reasonOf, rowsOf, badgeOf, clearPartial };
+module.exports = { LOOK_BACK_MS, ASSIGN_COMMENT_MS, isPerson, ticketFacts, pageFacts, hideRecord, merge, reasonOf, rowsOf, ruleOf, countsOf, badgeOf, clearPartial };

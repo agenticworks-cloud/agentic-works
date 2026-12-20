@@ -92,8 +92,16 @@
         "title": "Agents: Count the Open Tabs"
       },
       {
-        "command": "perch.openGatewayTab",
-        "title": "Agents: Open a Claude Tab on the Gateway"
+        "command": "perch.openFirstTab",
+        "title": "Agents: Open the First Claude Tab"
+      },
+      {
+        "command": "perch.companyEmailSaved",
+        "title": "Agents: Note the Company Email Saved in Get Started"
+      },
+      {
+        "command": "perch.companySignIn",
+        "title": "Agents: Sign In to the Company's Claude Profile"
       },
       {
         "command": "perch.newCodex",
@@ -302,7 +310,15 @@
           "when": "false"
         },
         {
-          "command": "perch.openGatewayTab",
+          "command": "perch.openFirstTab",
+          "when": "false"
+        },
+        {
+          "command": "perch.companyEmailSaved",
+          "when": "false"
+        },
+        {
+          "command": "perch.companySignIn",
           "when": "false"
         },
         {
@@ -558,6 +574,11 @@
           "default": true,
           "description": "Make a TL;DR of each chat and email in Needs you before you ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines, which show on the row's hover and at the end of the chat Ask opens. Off, nothing is read or run for it."
         },
+        "agents.needsYouFilter.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Move what asks nothing of you to Not for you. The run that makes a Needs you row's TL;DR also says whether it asks something of you; a row it is sure asks nothing goes to a folded Not for you at the bottom of Needs you, out of the badge, with Needs me to bring it back. Off, nothing is judged and every row stays in Needs you."
+        },
         "agents.secretCheck.enabled": {
           "type": "boolean",
           "default": true,
@@ -775,7 +796,7 @@
     "test": "npm run -s test:offline && node test/harness.mjs",
     "package": "vsce package",
     "vscode:uninstall": "node ./src/secretHookInstall.js --uninstall",
-    "test:offline": "node test/meter.test.js && node test/usageShare.test.js && node test/phase.test.js && node test/skillPacks.test.js && node test/companyHooks.test.js && node test/pstackModels.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/knotIcon.test.js && node test/cubeIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/profiles.test.js && node test/profileUpgrade.test.js && node test/profileStore.test.js && node test/profileFolder.test.js && node test/profileAccounts.test.js && node test/profileIcons.test.js && node test/profileLaunch.test.js && node test/signInBrowser.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/oldInstalls.test.js && node test/codeIndex.test.js && python3 test/codescope_test.py && node test/searchSwitches.test.js && python3 test/codeindex_test.py && python3 test/codeservice_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/toolSecrets.test.js && node test/secretHook.test.js && node test/secretWindows.test.js && node test/secretHookInstall.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/chips.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node audio/test/replace.test.js && node audio/test/remind.test.js && node audio/test/notifier.test.js && node test/searchStatusBar.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js && node test/permissionsTab.test.js && node test/agentCommand.test.js && node test/secretServer.test.js && node test/awSecret.test.js && node test/mcpAnswers.test.js && node test/mcpOutput.test.js && node test/mcpFilter.test.js && node test/awMcpFilter.test.js && node test/mcpFiltered.test.js && node test/itemLines.test.js"
+    "test:offline": "node test/meter.test.js && node test/usageShare.test.js && node test/phase.test.js && node test/skillPacks.test.js && node test/companyHooks.test.js && node test/pstackModels.test.js && node test/explorer.test.js && node test/claudeAgent.test.js && node test/gateway.test.js && node test/gatewayCheck.test.js && node test/terminalClaude.test.js && node test/firstTab.test.js && node test/barIcon.test.js && node test/workingIcon.test.js && node test/splashIcon.test.js && node test/knotIcon.test.js && node test/cubeIcon.test.js && node test/gatewayForm.test.js && node test/keyCommand.test.js && node test/budgetCommand.test.js && node test/budget.test.js && node test/budgetReader.test.js && node test/claudeConnections.test.js && node test/profiles.test.js && node test/profileUpgrade.test.js && node test/profileStore.test.js && node test/profileFolder.test.js && node test/profileAccounts.test.js && node test/profileIcons.test.js && node test/profileLaunch.test.js && node test/signInBrowser.test.js && node test/signInProgram.test.js && node test/connectClaude.test.js && node test/relay.test.js && node test/prices.test.js && node test/codexMeter.test.js && node test/models.test.js && node test/binaries.test.js && node test/oldInstalls.test.js && node test/codeIndex.test.js && python3 test/codescope_test.py && node test/searchSwitches.test.js && python3 test/codeindex_test.py && python3 test/codeservice_test.py && node test/codexAuth.test.js && node test/codexBedrock.test.js && node test/codexWatch.test.js && node test/markdown.test.js && node test/secretCheck.test.js && node test/toolSecrets.test.js && node test/secretHook.test.js && node test/secretWindows.test.js && node test/secretHookInstall.test.js && node test/topic.test.js && node test/settingsCarryOver.test.js && node test/sessionStore.test.js && node test/handoff.test.js && node test/prSessions.test.js && node test/itemChats.test.js && node test/chips.test.js && node test/voice.test.js && node audio/test/recorder.test.js && node audio/test/engine.test.js && node audio/test/replace.test.js && node audio/test/remind.test.js && node audio/test/notifier.test.js && node test/searchStatusBar.test.js && node test/host.test.js && node test/page.test.js && node test/permissions.test.js && node test/permissionsTab.test.js && node test/agentCommand.test.js && node test/secretServer.test.js && node test/awSecret.test.js && node test/mcpAnswers.test.js && node test/mcpOutput.test.js && node test/mcpFilter.test.js && node test/awMcpFilter.test.js && node test/mcpFiltered.test.js && node test/itemLines.test.js && node test/quietCodex.test.js && node test/quietCodexLive.test.js && node test/codexCheck.test.js"
   },
   "devDependencies": {
     "jsdom": "^25.0.0"

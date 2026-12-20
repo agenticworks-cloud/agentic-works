@@ -29,34 +29,79 @@ function resolveSkill(name, commands) {
 }
 
 // The last workflow skill in the main conversation: a Skill call once its result has come back ok, or a user slash command.
-// In Build, the hints for its task count (taskProgress): `ledger`, the last SDD ledger any tool call named, and `args`, what
-// the skill was given; each only when there is one.
+// In Build, the hints for its task count (taskProgress): `ledgers`, the SDD ledgers tool calls named, the newest first, and
+// `args`, what the skill was given; each only when there is one.
 function phaseFromEvents(events) {
   const calls = new Map();   // Skill calls waiting for their result, by tool_use id
-  let found = null, ledger = null;
+  let found = null, ledgers = [];
   for (const e of events || []) {
     if (!e) continue;
     let skill = null, args = null;
-    if (e.kind === 'tool_use') { const l = ledgerOfInput(e.input); if (l) ledger = l; }
+    if (e.kind === 'tool_use') { const l = ledgerOfInput(e.input); if (l) ledgers = withLedger(ledgers, l); }
     if (e.kind === 'tool_use' && e.name === 'Skill' && !e.sub) calls.set(e.id, e.input);
     else if (e.kind === 'tool_result' && calls.has(e.id)) { const i = calls.get(e.id); calls.delete(e.id); if (!e.isError && i) { skill = i.skill; args = i.args; } }
     else if (e.kind === 'user') { skill = skillOfSlash(e.text); if (skill) args = String(e.text).slice(skill.length + 1).trim(); }
     const phase = phaseOfSkill(skill);
     if (phase) found = Object.assign({ phase, skill }, typeof args === 'string' && args ? { args } : {});
   }
-  if (found && found.phase === 'Build' && ledger) found.ledger = ledger;
+  if (found && found.phase === 'Build' && ledgers.length) found.ledgers = ledgers;
   return found;
 }
 
 // ---- Build's task count (Sean, 2026-11-24): from subagent-driven-development's ledger, <repo>/.superpowers/sdd/<plan>/progress.md
 
-// The last SDD ledger a tool call's input names (a command, a file path, a prompt), as written there; null if none.
-const LEDGER_RE = /[^\s"'`()<>|;&=\\]*\.superpowers\/sdd\/[^\s"'`()<>|;&=\\/]+\/progress\.md/g;
+// The last SDD ledger a tool call's input names (a command, a file path, a prompt), as written there; null if none. A plan
+// folder with a pattern or a variable in it ('*', '$P', '{p,q}') names no one ledger. A relative one in a shell command is
+// joined to the folder the command's cds took it to before it (Sean, 2026-12-19: a tab in ~/works lost its count when a
+// call named a worktree's ledger after a cd), where that folder can be known.
+const LEDGER_RE = /[^\s"'`()<>|;&=\\]*\.superpowers\/sdd\/[^\s"'`()<>|;&=\\/*?[\]{}$]+\/progress\.md/g;
+const ABSOLUTE_RE = /^(?:\/|~(?:\/|$)|[A-Za-z]:[\\/])/;
+// An input that does not hold '.superpowers/sdd/' is not searched: on a long unbroken run (100 KB of base64, say) the
+// search took seconds of the extension host's time (review, 2026-12-20).
+const SDD = '.superpowers/sdd/';
 function ledgerOfInput(input) {
+  const command = input && typeof input === 'object' && typeof input.command === 'string' ? input.command : null;
+  let last = null;
+  if (command && command.includes(SDD)) for (const m of command.matchAll(LEDGER_RE)) last = m;
+  if (last) {
+    const dir = ABSOLUTE_RE.test(last[0]) ? undefined : cdBefore(command, last.index);
+    return typeof dir === 'string' ? require('path').posix.join(dir, last[0]) : last[0];
+  }
   let s; try { s = typeof input === 'string' ? input : JSON.stringify(input); } catch (_) { return null; }
-  const all = typeof s === 'string' ? s.match(LEDGER_RE) : null;
+  const all = typeof s === 'string' && s.includes(SDD) ? s.match(LEDGER_RE) : null;
   return all ? all[all.length - 1] : null;
 }
+// The folder a command's cds before `at` took it to, as written ('~' for home); undefined when none did (the tab's folder),
+// null when one went where it cannot be known: back or with an option (`cd -`, `cd -P x`), or to a variable, a
+// substitution or a pattern.
+const CD_RE = /(?:^|&&|\|\||[;|(\n{])\s*cd(?=\s|$|[;&|)<>])/g;
+function cdBefore(command, at) {
+  const head = command.slice(0, at);
+  let dir;
+  for (const m of head.matchAll(CD_RE)) {
+    const to = cdArg(head, m.index + m[0].length);
+    if (to === null || /^-|[$`*?]/.test(to)) dir = null;
+    else if (ABSOLUTE_RE.test(to)) dir = to;
+    else if (dir !== null) dir = dir === undefined ? to : require('path').posix.join(dir, to);
+  }
+  return dir;
+}
+// The word after a cd, from `i`, its quotes taken off: '~' when there is none (a bare cd goes home); null when it cannot
+// be read (a quote left open, nothing there) or is a substitution, `$(…)`, unquoted too.
+function cdArg(s, i) {
+  while (s[i] === ' ' || s[i] === '\t') i++;
+  if (i >= s.length || /[\n;&|)<>]/.test(s[i])) return '~';
+  let word = '';
+  while (i < s.length && !/[\s;&|()<>]/.test(s[i])) {
+    if (s[i] === '"' || s[i] === "'") { const j = s.indexOf(s[i], i + 1); if (j < 0) return null; word += s.slice(i + 1, j); i = j + 1; }
+    else if (s[i] === '$' && s[i + 1] === '(') return null;
+    else word += s[i++];
+  }
+  return word || null;
+}
+// The ledgers named so far, with `l` the newest: each once, at most LEDGERS of them.
+const LEDGERS = 8;
+function withLedger(ledgers, l) { return [l, ...(Array.isArray(ledgers) ? ledgers : []).filter((x) => x !== l)].slice(0, LEDGERS); }
 function ledgerFromEvents(events) {
   let ledger = null;
   for (const e of events || []) if (e && e.kind === 'tool_use') { const l = ledgerOfInput(e.input); if (l) ledger = l; }
@@ -82,30 +127,44 @@ function planOfArgs(args) {
 }
 
 /**
- * Build's progress, { done, total }, from the phase's hints: its ledger, else the one the plan in its args has, at
- * <git root of the plan>/.superpowers/sdd/<plan's name>/progress.md. Relative paths are the tab's folder's. Null when there
- * is no ledger, no plan, a plan with no tasks, or anything cannot be read.
+ * Build's progress, { done, total }, from the phase's hints. The ledger counted is the first that can be read of: the ones
+ * `ledgers` names for the newest one's plan (its .superpowers/sdd/<plan> folder), the newest first; then, when the plan in
+ * its args has that name, the one at <git root of that plan>/.superpowers/sdd/<plan's name>/progress.md. Never another
+ * plan's (Sean, 2026-12-19). Relative paths are the tab's folder's. Null when there is no ledger, no plan, a plan with no
+ * tasks, or anything cannot be read.
  */
 async function taskProgress(hint, { cwd, fs = require('fs') } = {}) {
   const path = require('path');
   if (!hint || hint.phase !== 'Build') return null;
   const base = cwd || process.cwd();
+  const resolve = (p) => path.resolve(base, p.replace(/^~(?=\/|$)/, require('os').homedir()));
   try {
-    let ledger = hint.ledger ? path.resolve(base, hint.ledger.replace(/^~(?=\/)/, require('os').homedir())) : null;
-    const argPlan = planOfArgs(hint.args) ? path.resolve(base, planOfArgs(hint.args)) : null;
-    if (!ledger && argPlan) {
-      let root = path.dirname(argPlan);
-      while (!(await exists(fs, path.join(root, '.git')))) { const up = path.dirname(root); if (up === root) return null; root = up; }
-      ledger = path.join(root, '.superpowers', 'sdd', path.basename(argPlan, '.md'), 'progress.md');
+    const named = (Array.isArray(hint.ledgers) ? hint.ledgers : []).filter((l) => typeof l === 'string' && planOfLedger(l));
+    const argPlan = planOfArgs(hint.args) ? resolve(planOfArgs(hint.args)) : null;
+    const name = named.length ? planOfLedger(named[0]) : argPlan ? path.basename(argPlan, '.md') : null;
+    if (!name) return null;
+    const tries = named.filter((l) => planOfLedger(l) === name).map(resolve);
+    if (argPlan && path.basename(argPlan, '.md') === name) {
+      const root = await gitRoot(fs, path.dirname(argPlan));
+      if (root) tries.push(path.join(root, '.superpowers', 'sdd', name, 'progress.md'));
     }
+    let ledger = null, text = null;
+    for (const t of tries) { try { text = await fs.promises.readFile(t, 'utf8'); ledger = t; break; } catch (_) { /* the next */ } }
     if (!ledger) return null;
-    const parsed = parseLedger(await fs.promises.readFile(ledger, 'utf8'));
+    const parsed = parseLedger(text);
     const root = ledger.slice(0, ledger.lastIndexOf(path.sep + '.superpowers' + path.sep + 'sdd' + path.sep));
     const plan = parsed.plan ? path.resolve(root, parsed.plan) : argPlan;
     if (!plan) return null;
     const total = planTasks(await fs.promises.readFile(plan, 'utf8'));
     return total ? { done: Math.min(parsed.done, total), total } : null;
   } catch (_) { return null; }
+}
+// The plan a ledger's path is for: <plan> in .../.superpowers/sdd/<plan>/progress.md.
+function planOfLedger(l) { const m = /\.superpowers\/sdd\/([^/]+)\/progress\.md$/.exec(l); return m ? m[1] : null; }
+// The nearest folder at or above `dir` with a .git (a worktree's is a file); null if none.
+async function gitRoot(fs, dir) {
+  const path = require('path');
+  for (let d = dir; ; d = path.dirname(d)) { if (await exists(fs, path.join(d, '.git'))) return d; if (path.dirname(d) === d) return null; }
 }
 async function exists(fs, p) { try { await fs.promises.stat(p); return true; } catch (_) { return false; } }
 
@@ -142,4 +201,4 @@ function pluginOfSkill(name) {
   return cut > 0 ? name.slice(0, cut) : null;
 }
 
-module.exports = { PHASES, phaseOfSkill, skillOfSlash, resolveSkill, phaseFromEvents, skillOfCommand, pluginOfSkill, ledgerOfInput, ledgerFromEvents, parseLedger, planTasks, planOfArgs, taskProgress };
+module.exports = { PHASES, phaseOfSkill, skillOfSlash, resolveSkill, phaseFromEvents, skillOfCommand, pluginOfSkill, ledgerOfInput, ledgerFromEvents, withLedger, parseLedger, planTasks, planOfArgs, taskProgress };

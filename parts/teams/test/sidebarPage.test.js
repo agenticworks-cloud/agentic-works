@@ -976,3 +976,89 @@ test('an ended or all-day meeting draws no bell even when told on', () => {
   ] })));
   assert.deepStrictEqual(todayRows(p).map((r) => !!r.querySelector('button.bell')), [false, false, true]);
 });
+
+// Not for you (note 132): the folded rows after the Needs you list
+const folded = (o) => need(Object.assign({ key: 'chat:f1', ref: { kind: 'chat', id: 'f1' }, name: 'Ana Silva', preview: 'a thanks or an ok', fold: true, at: '2026-12-18T10:00:00Z' }, o));
+const twoFolded = () => [folded(), folded({ key: 'chat:k', ref: { kind: 'chat', id: 'k' }, name: 'Kim Lee', at: '2026-12-18T11:00:00Z' })];
+
+test('Not for you is closed at first, opens on a click, and stays open across a reload', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()], { folded: twoFolded() }) }));
+  const head = p.d.querySelector('.fold-head');
+  assert.ok(/Not for you/.test(head.textContent) && /2/.test(head.textContent));
+  assert.ok(head.compareDocumentPosition(p.d.querySelector('.list.needs')) & p.w.Node.DOCUMENT_POSITION_PRECEDING);
+  assert.strictEqual(head.getAttribute('aria-expanded'), 'false');
+  assert.strictEqual(p.d.querySelectorAll('.fold-list .row').length, 0);
+  assert.strictEqual(head.querySelector('button.clear-all'), null);
+  click(p, head);
+  const rows = [...p.d.querySelectorAll('.fold-list .row')];
+  assert.deepStrictEqual(rows.map((r) => r.querySelector('.preview').textContent), ['a thanks or an ok', 'a thanks or an ok']);
+  const nm = rows[0].querySelector('button.needs-me');
+  assert.deepStrictEqual([nm.textContent, nm.title, rows[0].dataset.at], ['Needs me', 'Needs me: back to Needs you', '2026-12-18T10:00:00Z']);
+  assert.ok(nm.compareDocumentPosition(rows[0].querySelector('button.clear')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.strictEqual(p.saved().foldOpen, true);
+  const q = page({ saved: p.saved() });
+  q.send(state({ needs: needs([need()], { folded: twoFolded() }) }));
+  assert.strictEqual(q.d.querySelectorAll('.fold-list .row').length, 2);
+});
+
+test('Needs me posts needsMe and opens nothing; Clear on a fold row posts clear', () => {
+  const p = page({ saved: { foldOpen: true } });
+  p.send(state({ needs: needs([], { folded: twoFolded() }) }));
+  const r = p.d.querySelector('.fold-list .row[data-needs="chat:k"]');
+  click(p, r.querySelector('button.needs-me'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'needsMe', key: 'chat:k', at: '2026-12-18T11:00:00Z' });
+  click(p, r.querySelector('button.clear'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'clear', key: 'chat:k' });
+  assert.strictEqual(p.posted.filter((m) => m.type === 'open').length, 0);
+});
+
+test('a tap on a folded row selects it, so its Needs me shows where nothing hovers', () => {
+  const p = page({ saved: { foldOpen: true } });
+  p.send(state({ needs: needs([], { folded: twoFolded() }) }));
+  assert.strictEqual(p.d.querySelectorAll('.fold-list .row.selected').length, 0);
+  click(p, p.d.querySelector('.fold-list .row[data-needs="chat:k"]'));
+  const sel = [...p.d.querySelectorAll('.row.selected')];
+  assert.deepStrictEqual(sel.map((x) => x.dataset.needs), ['chat:k']);
+  assert.ok(sel[0].parentElement.classList.contains('fold-list'));
+  assert.ok(sel[0].querySelector('button.needs-me'));
+});
+
+test('Clear all posts the rows shown, and does not fold the part', () => {
+  const p = page({ saved: { foldOpen: true } });
+  p.send(state({ needs: needs([], { folded: twoFolded() }) }));
+  click(p, p.d.querySelector('.fold-head button.clear-all'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'clearAll', rows: [{ key: 'chat:f1', at: '2026-12-18T10:00:00Z' }, { key: 'chat:k', at: '2026-12-18T11:00:00Z' }] });
+  assert.strictEqual(p.d.querySelectorAll('.fold-list .row').length, 2, 'still open');
+  const f = p.d.querySelector('input.filter'); f.value = 'Kim'; f.dispatchEvent(new p.w.Event('input', { bubbles: true }));
+  assert.strictEqual(p.d.querySelectorAll('.fold-list .row').length, 1);
+  click(p, p.d.querySelector('.fold-head button.clear-all'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'clearAll', rows: [{ key: 'chat:k', at: '2026-12-18T11:00:00Z' }] });
+});
+
+test('no folded rows: no Not for you line', () => {
+  const p = page();
+  p.send(state({ needs: needs([need()]) }));
+  assert.strictEqual(p.d.querySelector('.fold-head').hidden, true);
+  p.send(state({ needs: needs([need()], { folded: [] }) }));
+  assert.strictEqual(p.d.querySelector('.fold-head').hidden, true);
+  assert.strictEqual(p.d.querySelector('.fold-list').hidden, true);
+});
+
+test("the host: needsMe and clearAll reach their handlers; one without a key doesn't", () => {
+  require('./vscodeStub').install();
+  const { Sidebar } = require('../src/sidebar');
+  const sb = new Sidebar({ fsPath: '/x', path: '/x' });
+  const got = [];
+  sb.onNeedsMe((m) => got.push(['me', m])); sb.onClearAll((r) => got.push(['all', r]));
+  const web = { webview: { options: {}, cspSource: '', postMessage() {}, onDidReceiveMessage(fn) { web.fn = fn; }, asWebviewUri: (u) => u } };
+  sb.resolveWebviewView(web, {}, {});
+  web.fn({ type: 'needsMe', key: 'chat:k', at: 'T' });
+  web.fn({ type: 'needsMe', at: 'T' }); web.fn({ type: 'needsMe', key: 'chat:k' });
+  web.fn({ type: 'clearAll', rows: [{ key: 'a', at: 'T' }, { key: 'b' }, null, { at: 'T' }] });
+  web.fn({ type: 'clearAll' });
+  web.fn({ type: 'clearAll', rows: Array.from({ length: 250 }, (_, i) => ({ key: 'k' + i, at: 'T' })) });
+  assert.deepStrictEqual(got.slice(0, 2), [['me', { key: 'chat:k', at: 'T' }], ['all', [{ key: 'a', at: 'T' }]]]);
+  assert.strictEqual(got.length, 3);
+  assert.strictEqual(got[2][1].length, 200);
+});

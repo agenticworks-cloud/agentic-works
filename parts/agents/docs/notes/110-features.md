@@ -837,6 +837,9 @@ so a provider would not have reached it either.
 
 ### What leaves the machine
 
+The Agents part's share, by kind of data. Every host Agentic Works connects to, what goes there, when, and what stops
+it: SECURITY.md's [What leaves the machine](../../../../SECURITY.md#what-leaves-the-machine).
+
 | Data | Destination |
 | --- | --- |
 | Conversations | Each vendor, through its own agent |

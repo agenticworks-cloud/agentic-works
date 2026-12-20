@@ -114,7 +114,7 @@ the PR's latest commit.
 | 2 | Merge conflict (`mergeable: CONFLICTING`) | "conflicts" | prompt: "resolve the merge conflicts on PR {ref} ({url})" |
 | 3 | Any check on head finished as failure, timed-out, cancelled, or action-required | "CI failed: {first failed check name}" (+ "and N more") | prompt: "check the failing `{name}` check on PR {ref} ({url})" |
 | 5 | A reviewer requested changes (`reviewDecision: CHANGES_REQUESTED`), unless every review requesting changes is on an older commit while checks still run on the head: then rule 6 *(Sean, 2026-11-19: a re-review is under way and will replace it)* | "changes requested" | prompt: "check only the blocking review comments ([severe] or critical) on PR {ref} ({url}) and fix those; leave the minor ones" (Sean, 2026-11-20) |
-| 6 | Checks still pending or queued on head, or GitHub hasn't computed mergeability yet (`UNKNOWN`) | "checks {done}/{total}" spinner while checks run; else "waiting for GitHub" spinner *(Sean, 2026-11-29: #451 read "checks 5/5" with none running, just after its base moved)* | nothing |
+| 6 | Checks still pending or queued on head, or GitHub hasn't computed mergeability yet (`UNKNOWN`). Once the review bot's summary on head lists approval blockers (rule 4), a pending commit status no longer counts: the bot may hold one open until a person approves *(Sean, 2026-12-20: "the PR in the PRs window is forever spinning")* | "checks {done}/{total}" spinner while checks run; else "waiting for GitHub" spinner *(Sean, 2026-11-29: #451 read "checks 5/5" with none running, just after its base moved)* | nothing |
 | 7 | Behind base and that blocks it: `mergeStateStatus: BEHIND`, or `BLOCKED` while GitHub says the branch can be updated (`viewerCanUpdateBranch`) | "update branch" | updates the branch in place (see "Updating a branch"); after GitHub refuses, "update branch: ask agent", prompt: "update PR {ref} with its base branch ({url})" |
 | 4 | The review bot's summary on head lists approval blockers: reasons it may not approve, such as a control path, not code to fix | "needs human review" (dim; not in the badge) | opens the PR on GitHub; the tooltip lists the bot's reasons |
 | 8 | Blocked for another reason (`BLOCKED`) | "needs human review" when a review is required (`REVIEW_REQUIRED`), else "blocked" | opens the PR on GitHub |
@@ -132,6 +132,17 @@ agent in any project can find the PR.
 
 Rule 3 deliberately comes before rule 6. A PR with one failed check and two
 still running shows the failure, so Sean can start on it right away.
+
+Rule 6 comes before rule 4, so a PR still running checks shows them, not "needs human review". A review bot that
+may not approve can also hold a commit status (GitHub's older statuses, not a check run) pending until a person
+approves, which kept rule 6 matching forever (Sean, 2026-12-20: "security review is done as human review needed
+right? but the PR in the PRs window is forever spinning", then "yes" to this). So once the bot's summary on head
+lists blockers, a pending commit status doesn't count as running, and the row reads "needs human review" as soon as
+the check runs finish. The "checks {done}/{total}" count still counts it as not done, as GitHub does. Without
+blockers on head, a pending commit status still counts: it may be a CI that reports by status. A status-based CI
+still running beside the bot's blockers reads "needs human review" early; the PR waits on a person either way, and
+a failure still shows by rule 3. The bot's own check run, and checks past the first page ("more checks"), still
+count as running *(builder's call)*.
 
 ### Events
 
@@ -353,8 +364,12 @@ summaries"), not as anything specific to one reviewer.
   **not** dismiss stale approvals. What keeps **merge** from showing early
   there is the first point above: its reviewer runs as a check on every
   push.
-- `blockers.length` and `findings.length` give the counts. The entries'
-  contents are not shown.
+- `blockers.length` and `findings.length` give the counts. The blockers'
+  text is rule 4's tooltip (Sean, 2026-11-20); the findings' contents are
+  not shown.
+- A bot that may not approve can hold a commit status pending until a
+  person approves. With its blockers on head, a pending commit status
+  doesn't count as running (States, after the table; Sean, 2026-12-20).
 - A marker that fails to decode is ignored, as if absent.
 
 **Fallback** when no review on head carries the marker: unresolved review

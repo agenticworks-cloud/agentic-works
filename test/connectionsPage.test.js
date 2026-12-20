@@ -10,6 +10,9 @@ const { pageRows, addAt, LINES } = require(path.join(root, 'src', 'connectionRow
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 
 const NOW = new Date(2026, 10, 29, 14, 30).getTime();
 const TITLES = { agents: 'Agents', jira: 'Jira & Confluence', teams: 'Teams', pullRequests: 'Pull Requests', repos: 'Repos' };
@@ -85,9 +88,9 @@ test('rows are drawn in order, with their names, lines and marks', () => {
   p.state(stateOf());
   assert.strictEqual(p.d.querySelector('h1').textContent, 'Connections for Acme Works');
   assert.ok(p.d.body.textContent.includes('Checked 14:30'));
-  assert.deepStrictEqual([...p.d.querySelectorAll('.step')].map((s) => s.dataset.id), ['github', 'claude', 'tools', 'teams', 'jira', 'codex']);
+  assert.deepStrictEqual([...p.d.querySelectorAll('.step')].map((s) => s.dataset.id), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
   assert.deepStrictEqual([...p.d.querySelectorAll('.step > .head .name')].map((n) => n.textContent),
-    ['Sign in to GitHub', 'Connect Acme AI Gateway', 'Connect your Acme tools', 'Sign in to Teams', 'Connect Jira and Confluence', 'Codex']);
+    ['Connect Acme AI Gateway', 'Sign in to GitHub', 'Connect your Acme tools', 'Sign in to Teams', 'Connect Jira and Confluence', 'Codex']);
   const github = p.row('github');
   assert.strictEqual(github.querySelector('.mark').textContent, '✗');
   assert.strictEqual(github.querySelector('.line').textContent, 'Signed out');
@@ -123,14 +126,14 @@ test('a row not connected is open, and a connected one closed; a click on a name
   p.row('claude').querySelector('.name').click();
   assert.deepStrictEqual(p.out.filter((m) => m.type !== 'agents'), [{ type: 'select', row: 'claude' }]);
   assert.ok(p.out.some((m) => m.type === 'agents' && m.request.type === 'gatewayReady'), 'its control asks for its state once opened');
-  assert.deepStrictEqual(p.open(), ['github', 'claude', 'tools', 'teams', 'codex']);
+  assert.deepStrictEqual(p.open(), ['claude', 'github', 'tools', 'teams', 'codex']);
   assert.strictEqual(p.details().querySelector('.detailsTitle').textContent, 'Connect Acme AI Gateway', 'its details are shown');
   p.row('teams').querySelector('.name').click();
-  assert.deepStrictEqual(p.open(), ['github', 'claude', 'tools', 'codex']);
+  assert.deepStrictEqual(p.open(), ['claude', 'github', 'tools', 'codex']);
   // a new state keeps what was toggled, and a row not toggled follows its own state
   const signedOut = rowsOf({ ...ANSWERS, jira: { rows: [{ id: 'jira', state: 'signedOut' }] } });
   p.state(stateOf({ rows: signedOut }));
-  assert.deepStrictEqual(p.open(), ['github', 'claude', 'tools', 'jira', 'codex']);
+  assert.deepStrictEqual(p.open(), ['claude', 'github', 'tools', 'jira', 'codex']);
   // the name is reachable and works from the keyboard
   const name = p.row('claude').querySelector('.name');
   assert.strictEqual(name.tabIndex, 0);
@@ -311,7 +314,7 @@ test("a removable row has Rename and Remove; the company's has neither; Add come
   assert.ok(change('profile:p-1').classList.contains('secondary'), 'beside Sign In: secondary');
   assert.ok(!change('profile:p-k').classList.contains('secondary'), 'alone: primary');
   assert.deepStrictEqual(labels('profile:p-k'), ['Change…', 'Rename', 'Remove']);
-  assert.deepStrictEqual(list(), ['github', 'profile:company', 'profile:p-1', 'profile:p-c', 'profile:p-k', '＋ Add a profile…', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['profile:company', 'profile:p-1', 'profile:p-c', 'profile:p-k', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
   // each posts { type: 'profile', action, id }, with the profile's own id; Add with none
   p.out.length = 0;
   const press = (id, label) => [...p.row(id).querySelectorAll('button')].find((b) => b.textContent === label).click();
@@ -322,15 +325,21 @@ test("a removable row has Rename and Remove; the company's has neither; Add come
     ...[['signIn', 'p-1'], ['signIn', 'p-c'], ['deviceCode', 'p-c'], ['change', 'p-k'], ['change', 'p-1'], ['rename', 'p-1'], ['remove', 'p-k']].map(([action, id]) => ({ type: 'profile', action, id })),
     { type: 'profile', action: 'add' },
   ]);
+  // the company's sign-in profile (note 133): Sign In alone, as it can't be changed, renamed or removed
+  p.state(profileState([{ id: 'profile:company-sign-in', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, walkthrough: false, removable: false, state: 'signedOut' }, ...PROFILE_ROWS]));
+  assert.deepStrictEqual(labels('profile:company-sign-in'), ['Sign In']);
+  p.out.length = 0;
+  press('profile:company-sign-in', 'Sign In');
+  assert.deepStrictEqual(p.out, [{ type: 'profile', action: 'signIn', id: 'company-sign-in' }]);
   // a profile gone: its row goes, and Add follows the last one left
   p.state(profileState(PROFILE_ROWS.slice(0, 2)));
-  assert.deepStrictEqual(list(), ['github', 'profile:company', 'profile:p-1', '＋ Add a profile…', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['profile:company', 'profile:p-1', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
   // none yet: Add alone, in Claude's place
   p.state(profileState([]));
-  assert.deepStrictEqual(list(), ['github', '＋ Add a profile…', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(list(), ['＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
   // today's claude and codex rows (Agents not running, or an older part): no Add
   p.state(stateOf());
-  assert.deepStrictEqual(list(), ['github', 'claude', 'tools', 'teams', 'jira', 'codex']);
+  assert.deepStrictEqual(list(), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
 });
 
 test('a name with markup shows as text', () => {

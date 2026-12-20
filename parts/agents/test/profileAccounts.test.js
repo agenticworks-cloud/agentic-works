@@ -103,6 +103,15 @@ assert.deepStrictEqual(A.judge({ want: { email: 'me@example.com' }, landed: acct
 assert.deepStrictEqual(A.judge({ want: null, landed: acct('ops@acme.example', 'a1', 'o2'), others: [acme] }), { ok: true });
 assert.deepStrictEqual(A.judge({ want: null, landed: acct('me@example.com', 'a9', 'o9'), others: [acme, { name: 'X', account: null }] }), { ok: true });
 
+// the pair (note 133): the company's sign-in profile and one of the user's own may share an account, once rule 1 passes
+const mine = { name: 'Mine', account: acct('ben.carter@acme.example', 'a1', 'o1'), pair: true };
+const ben = acct('ben.carter@acme.example', 'a1', 'o1'), ana = acct('ana.silva@acme.example', 'a2', 'o1');
+assert.deepStrictEqual(A.judge({ want: { email: 'Ben.Carter@acme.example' }, landed: ben, others: [mine] }), { ok: true });
+assert.deepStrictEqual(A.judge({ want: { email: 'ben.carter@acme.example' }, landed: ana, others: [{ ...mine, account: ana }] }), { ok: false, rule: 2, other: 'Mine' });
+assert.deepStrictEqual(A.judge({ want: null, landed: ben, others: [mine] }), { ok: false, rule: 2, other: 'Mine' }, 'no email kept: no pair');
+assert.deepStrictEqual(A.judge({ want: { email: 'ben.carter@acme.example' }, landed: ben, others: [{ ...mine, pair: false }] }), { ok: false, rule: 2, other: 'Mine' });
+assert.deepStrictEqual(A.judge({ want: { email: 'ben.carter@acme.example' }, landed: ben, others: [mine, { name: 'Kim', account: ben }] }), { ok: false, rule: 2, other: 'Kim' });
+
 // wrongAccount
 assert.strictEqual(A.wrongAccount({ email: 'me@example.com' }, { email: 'ME@example.com' }), false);
 assert.strictEqual(A.wrongAccount({ email: 'me@example.com' }, { email: 'ops@acme.example' }), true);
@@ -115,5 +124,17 @@ assert.strictEqual(
 assert.strictEqual(
   A.refusalText({ name: 'Personal', landedEmail: 'ops@acme.example', want: 'me@example.com' }),
   'The sign-in landed on ops@acme.example, not me@example.com, so Personal stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as me@example.com, then press Sign In again. If me@example.com isn\'t this profile\'s account, remove the profile and add it again.');
+// the company's profile (note 133) can't be removed, and its account is the email Get started saved: a rule-1 refusal
+// has no sentence on removing it, but one on changing that email, a way out of a mistyped one; the rest as for any.
+// One of the user's own keeps its sentence
+assert.strictEqual(
+  A.refusalText({ name: 'Claude Enterprise', landedEmail: 'kim.lee@acme.example', want: 'ben.carter@acme.example', company: true }),
+  'The sign-in landed on kim.lee@acme.example, not ben.carter@acme.example, so Claude Enterprise stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as ben.carter@acme.example, then press Sign In again. If ben.carter@acme.example isn\'t your company email, change it in Get started\'s email step.');
+assert.strictEqual(
+  A.refusalText({ name: 'Claude Enterprise', landedEmail: 'ops@acme.example', otherName: 'Personal', want: 'ben.carter@acme.example', company: true }),
+  'The sign-in landed on ops@acme.example, which Personal already uses, so Claude Enterprise stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as ben.carter@acme.example, then press Sign In again.');
+assert.strictEqual(
+  A.refusalText({ name: 'Personal', landedEmail: 'ops@acme.example', want: 'me@example.com', company: false }),
+  A.refusalText({ name: 'Personal', landedEmail: 'ops@acme.example', want: 'me@example.com' }));
 
 console.log('profileAccounts tests passed');

@@ -18,6 +18,8 @@ class Sidebar {
     this.openers = [];
     this.clearers = [];
     this.morers = [];
+    this.needsMeHandlers = [];
+    this.clearAllHandlers = [];
     this.calendarHandlers = [];
     this.showers = [];
     this.companyAppHandlers = [];
@@ -54,6 +56,12 @@ class Sidebar {
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
       // Clear on a Needs you row: its record's key
       else if (m && m.type === 'clear' && m.key) for (const fn of this.clearers) fn(String(m.key));
+      // Needs me on a Not for you row, and Clear all on the part's head (note 132): the keys and times the check needs
+      else if (m && m.type === 'needsMe' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.needsMeHandlers) fn({ key: m.key, at: m.at });
+      else if (m && m.type === 'clearAll' && Array.isArray(m.rows)) {
+        const rows = m.rows.filter((r) => r && typeof r.key === 'string' && typeof r.at === 'string').slice(0, 200).map((r) => ({ key: r.key, at: r.at }));
+        if (rows.length) for (const fn of this.clearAllHandlers) fn(rows);
+      }
       // More chats… at the foot of Chats
       else if (m && m.type === 'moreChats') for (const fn of this.morers) fn();
       else if (m && CALENDAR.has(m.type)) for (const fn of this.calendarHandlers) fn({ type: m.type, id: m.id == null ? null : String(m.id) });
@@ -97,7 +105,10 @@ class Sidebar {
       return r;
     };
     const out = Object.assign({ type: 'state', reduceMotion, meName: this.meName() }, this.state, { chats: this.state.chats.map(withFace) });
-    if (out.needs) out.needs = Object.assign({}, out.needs, { rows: out.needs.rows.map(withFace) });
+    if (out.needs) {
+      out.needs = Object.assign({}, out.needs, { rows: out.needs.rows.map(withFace) });
+      if (out.needs.folded) out.needs.folded = out.needs.folded.map(withFace);
+    }
     // no badge on this view: the Teams icon's is the hidden chirp.badge view's, as VS Code adds up a container's badges
     webview.postMessage(out);
   }
@@ -105,6 +116,10 @@ class Sidebar {
   onOpen(fn) { this.openers.push(fn); }
   /** Clear on a Needs you row: fn(key). */
   onClear(fn) { this.clearers.push(fn); }
+  /** Needs me on a Not for you row: fn({ key, at }), both strings. */
+  onNeedsMe(fn) { this.needsMeHandlers.push(fn); }
+  /** Clear all on the Not for you head: fn(rows), at most 200 of { key, at }. */
+  onClearAll(fn) { this.clearAllHandlers.push(fn); }
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
   /** More chats…: fn(), for one more page of the chat list. */
   onMore(fn) { this.morers.push(fn); }

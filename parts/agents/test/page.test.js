@@ -157,6 +157,9 @@ assert.strictEqual(q.querySelector('.unq'), null, 'one the host gave no id to ca
   ev('a', { kind: 'unqueued', qid: 'q-4', ok: false, why: 'unsupported' });
   const r4 = byText('cannot');
   assert.deepStrictEqual([r4.classList.contains('queued'), r4.querySelector('.unq'), r4.querySelector('.tag').textContent, [...paneA.querySelectorAll('.status')].pop().textContent], [true, null, 'queued', 'This version of Claude Code cannot take a queued message back; it will run.']);
+  // its turn starts later all the same: an ordinary bubble then
+  ev('a', { kind: 'dequeued', qid: 'q-4' });
+  assert.deepStrictEqual([r4.classList.contains('queued'), r4.querySelector('.tag')], [false, null], 'one that could not be taken back is settled once taken up');
   // dropped with a stopped turn: the bubble goes, and the host's note says how many
   ev('a', { kind: 'unqueued', qid: 'q-5', ok: true, quiet: true });
   assert.deepStrictEqual([byText('dropped'), paneA.querySelectorAll('.status').length], [undefined, before + 2]);
@@ -1625,6 +1628,15 @@ assert.ok(!puOf().textContent.includes('$600'), 'none of the budget'); $mu.click
 host({ type: 'tabs', tabs: [with_(A, onProfile(ACME, { backend: 'gateway', started: true })), B], active: 'a', gateway: Object.assign({}, GW, { exists: true, ok: true }) });
 host({ type: 'budget', budget: null });
 assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title], [['—'], 'Usage through the gateway is not reported here. The line under each answer shows its tokens.']);
+// the company's sign-in profile (note 133) is the company's too, but no gateway: its tab ignores the budget
+{
+  const SIGN_IN = { id: 'company-sign-in', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, icon: 'claude' };
+  host({ type: 'tabs', tabs: [with_(A, onProfile(SIGN_IN, { backend: 'subscription', started: true })), B], active: 'a', gateway: GW }); host({ type: 'budget', budget: BV });
+  assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title], [['—'], 'No reading yet for Claude Enterprise.\nThe line under each answer shows this tab\'s tokens.'], 'its own reading, none yet: not the budget');
+  { const n = out.length; $mu.click(); assert.deepStrictEqual(out.slice(n), [], 'its click opens the panel, as on any sign-in'); }
+  assert.ok(shown(puOf()) && !puOf().textContent.includes('$600'), 'none of the budget in the panel'); $mu.click();
+  host({ type: 'budget', budget: null });
+}
 host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0;   // what the clicks above sent is not the next section's
 
 // ---- note 208: "+" opens the list of profiles, each with its models and their efforts, to open a tab on
@@ -1848,8 +1860,10 @@ assert.deepStrictEqual(out.splice(0), [], 'no file to open');
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list: null } }] });
 assert.deepStrictEqual([$('#past .row').classList.contains('off'), $('#past .row button.sw').getAttribute('aria-checked'), items().length], [true, 'false', 1], 'off: dimmed, and nothing under it');
-// on, with a list (note 101): its groups under it, the company's open ones first and open, the rest by name and closed, each
-// with its count; a group's skills by name, with their version, the description on hover, and nothing to open
+// on, with a list (note 101): its groups under it, the company's open ones first, the rest by name, each with its count, and
+// every one closed the first time (Sean, 2026-12-19: "when you open up the skills tab, by defualt the first tree node
+// expands? … show everything collapsed for the first time"); a group's skills by name, with their version, the description
+// on hover, and nothing to open
 const cat = (list) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list } },
   { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
@@ -1862,11 +1876,14 @@ cat({ skills: [
   { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' },
   { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' },
   { name: 'type-a', version: '1.2.0', group: 'platform', description: 'Ay types.' }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '2'], ['type-a', '1.2.0'], ['type-z', '2.1.0'], ['dev', '1'], ['tooling', '1'], ['acme-core', 'core']]);
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '2'], ['dev', '1'], ['tooling', '1'], ['acme-core', 'core']], 'every group closed, the company\'s first');
 const row = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
-assert.deepStrictEqual([row('type-a').title, row('platform').querySelector('.tw').textContent, row('dev').querySelector('.tw').textContent], ['type-a 1.2.0\nAy types.', '▾', '▸']);
+assert.deepStrictEqual([row('type-a').title, row('platform').querySelector('.tw').textContent, row('dev').querySelector('.tw').textContent], ['type-a 1.2.0\nAy types.', '▸', '▸']);
+row('platform').click();   // a group's row opens or closes it, kept as the list comes again
+assert.deepStrictEqual(items().slice(1, 5), [['platform', '2'], ['type-a', '1.2.0'], ['type-z', '2.1.0'], ['dev', '1']]);
+assert.strictEqual(row('platform').querySelector('.tw').textContent, '▾');
 out.length = 0; row('type-a').click(); assert.deepStrictEqual(out.splice(0), [], 'a skill of the catalog: nothing to open');
-row('dev').click();   // a group's row opens or closes it, kept as the list comes again
+row('dev').click();
 assert.deepStrictEqual(items().slice(4, 6), [['dev', '1'], ['dev-a', '0.3.0']]);
 row('platform').click();
 assert.deepStrictEqual(items().slice(1, 4), [['platform', '2'], ['dev', '1'], ['dev-a', '0.3.0']]);
@@ -1889,13 +1906,40 @@ search('core');
 assert.deepStrictEqual(items(), [['acme-core', 'core']], 'nothing of the catalog matches: none of it shown');
 search('');
 assert.deepStrictEqual(items().length, 6, 'cleared: as it was');
+// a line under the catalog: its node and all under it above, the rest below (Sean, 2026-12-20: "is agentic-works-items under
+// …'s skills or not? hard to tell, can we have a horizontal devider?"); shown while rows show on both sides of it
+const lined = () => $$('#past .rows > *').filter(shown).map((r) => (r.classList.contains('sep') ? '—' : (r.querySelector('.t') || r).textContent));
+assert.deepStrictEqual(lined(), ["Acme's skills", 'platform', 'dev', 'dev-a', 'tooling', '—', 'acme-core'], 'between the catalog and the rest');
+search('zed');
+assert.deepStrictEqual(lined(), ["Acme's skills", 'platform', 'type-z'], 'nothing found below it: no line');
+search('core');
+assert.deepStrictEqual(lined(), ['acme-core'], 'nothing found above it: no line');
+search('acme');
+assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'acme-core'], 'found on both sides: the line stays');
+assert(/#past \.sep \{[^}]*border-top: 1px solid var\(--vscode-panel-border\)/.test(css), 'a line, in the panel border\'s colour');
+search('');
 cat({ skills: [] });
 assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['No skills listed.', ''], ['acme-core', 'core']]);
-// two open groups: in the company's order, not by name, both open
+assert.deepStrictEqual(lined(), ["Acme's skills", 'No skills listed.', '—', 'acme-core'], 'under the catalog\'s note too');
+host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
+  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },
+  { name: 'x', source: 'yours', description: '', file: '/x' }] });
+assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off: under its node');
+// the row right under the line hidden by the search, one further down found: the line stays
+host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
+  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },
+  { name: 'x', source: 'yours', description: '', file: '/x' }, { name: 'y', source: 'yours', description: 'For Acme.', file: '/y' }] });
+search('acme');
+assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'y'], 'found further down, past a row the search hides: the line stays');
+search('');
+// two open groups: in the company's order, not by name, and closed like the rest
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['ops', 'data'],
     list: { skills: [{ name: 'data-x', version: '1.0.0', group: 'data', description: '' }, { name: 'ops-x', version: '1.0.0', group: 'ops', description: '' }, { name: 'aa-x', version: '1.0.0', group: 'aa', description: '' }] } } }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['ops', '1'], ['ops-x', '1.0.0'], ['data', '1'], ['data-x', '1.0.0'], ['aa', '1']]);
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['ops', '1'], ['data', '1'], ['aa', '1']]);
+assert.strictEqual($('#past .sep'), null, 'nothing below the catalog: no line');
+host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [{ name: 'x', source: 'yours', description: '', file: '/x' }] });
+assert.strictEqual($('#past .sep'), null, 'no catalog: no line');
 etab('Sessions').click(); out.length = 0;
 host({ type: 'past', failed: ['codex'], sessions: [] });
 assert.deepStrictEqual([rows().length, $('#past .none').textContent], [0, 'The sessions of Codex could not be read.'], 'nothing to list says why');
@@ -2143,11 +2187,12 @@ window.close();
   assert.deepStrictEqual(icons(line(1)), ['copy'], 'Codex: copy only');
   e('b', { kind: 'text', text: 'codex again' }); e('b', { kind: 'result', ok: true, subagents: { working: 0, finished: 1, interrupted: 0, list: [{ name: 'desk_audio', state: 'finished', reports: 1 }] } });
   assert.deepStrictEqual([...line(1).children].map((c) => c.className), ['sa', 'acts', 'subs'], 'with sub-agents: the icons end the line, before the table that opens under it');
-  // a replay: a message queued during a turn and taken up since sits, an ordinary bubble marked `dequeued`, between the
-  // turn's last text and its result. The line keeps ⧉, with that text
+  // a replay: a message queued during a turn and taken up since comes, an ordinary bubble marked `dequeued`, between the
+  // turn's last text and its result; it is drawn after the result's line, as the live page had it. The line keeps ⧉,
+  // with that text
   e('a', { kind: 'clear' }); e('a', { kind: 'user', text: 'q', queued: false }); e('a', { kind: 'text', text: 'the answer' });
   e('a', { kind: 'user', text: 'later', queued: false, dequeued: true }); e('a', { kind: 'result', ok: true, duration_ms: 1000, at: 'a5', session: 's-1' });
-  assert.deepStrictEqual([[...pf.$$('.pane')[0].querySelectorAll('.msg.user')].pop().className, icons(line(0))], ['msg user', ['fork', 'copy']], 'drawn as an ordinary message; the line keeps ⧉');
+  assert.deepStrictEqual([[...pf.$$('.pane')[0].querySelectorAll('.log > .msg')].slice(-2).map((m) => m.className), icons(line(0))], [['msg result', 'msg user'], ['fork', 'copy']], 'drawn as an ordinary message, under the line, which keeps ⧉');
   line(0).querySelector('.copy').click(); assert.deepStrictEqual(pf.out.pop(), { type: 'copy', text: 'the answer' });
   pf.w.close();
 }
@@ -2740,12 +2785,21 @@ window.close();
     assert(!p9.shown(btn), 'a window with no folder: nothing to index');
     tabs9({ index: true });
     assert.deepStrictEqual([p9.shown(btn), btn.textContent, btn.getAttribute('aria-pressed'), p9.shown(box())], [true, 'index', 'false', false]);
-    out9.length = 0; btn.click();
-    assert.deepStrictEqual([out9.pop(), p9.shown(box()), what(), btn.getAttribute('aria-pressed'), hsw()], [{ type: 'indexStatus', sid: 'c' }, true, 'Reading the indexes…', 'true', null], 'asked of the host, which reads the indexes');
+    const polls = [];
+    { const realEvery = p9.w.setInterval; p9.w.setInterval = (f) => { polls.push(f); return 1e9 + polls.length; };   // a handle no real timer has
+      out9.length = 0; try { btn.click(); } finally { p9.w.setInterval = realEvery; } }
+    assert.deepStrictEqual([out9.pop(), p9.shown(box()), what(), btn.getAttribute('aria-pressed'), hsw()], [{ type: 'indexStatus', sid: 'c', totals: true }, true, 'Reading the indexes…', 'true', null], 'asked of the host, which reads the indexes, and counts the repositories as the panel opens');
+    // every few seconds while open, what the indexer has done; never the repositories counted again, as a count reads
+    // every copy's index
+    assert.strictEqual(polls.length, 1, 'polled while open');
+    polls[0]();
+    assert.deepStrictEqual(out9.pop(), { type: 'indexStatus', sid: 'c' }, 'a poll: the indexes read again, the repositories not counted');
     const f = (name, files, sections, vectors, extra) => Object.assign({ name, root: '/w/' + name, kind: 'folder', on: true, off: false, built: true, files, sections, vectors, updated: 1, updating: false, embedding: false, ignore: [] }, extra);
     const AT = Date.parse('2026-10-27T10:00:00Z'), asOf = ' · as of ' + new Date(AT).toLocaleTimeString();
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('fennets', 1908, 12000, 12000), f('tools', 300, 900, 450, { embedding: true }), f('lattice', 0, 0, 0, { built: false }), f('old', 5, 5, 0, { off: true, ignore: ['*'] }), f('half', 10, 100, 50), f('near', 20, 1000, 999), f('mine', 40, 200, 200, { on: false })] });
-    const rows = () => [...box().querySelectorAll('tr')].slice(1).map((tr) => [...tr.children].map((td) => td.textContent));
+    const cells = (tr) => [...tr.children].map((td) => td.textContent);
+    const rows = () => [...box().querySelectorAll('table.ixf tr')].slice(1).map(cells);
+    const sums = () => [...box().querySelectorAll('table.ixsum tr')].map(cells), line = () => box().querySelector('.ixline');
     assert.deepStrictEqual(rows(), [
       ['fennets', 'on', '1,908', '12,000', '12,000', 'meaning', 'up to date'],
       ['tools', 'on', '300', '900', '450', 'keywords', 'making vectors'],
@@ -2755,23 +2809,72 @@ window.close();
       ['near', 'on', '20', '1,000', '999', 'meaning', 'up to date'],
       ['mine', 'off', '40', '200', '200', '—', 'off'],
     ], 'each folder: its switch, its counts, how it is searched, and what is happening to it; one section short is not a build in progress');
-    assert.strictEqual(what(), 'Codebase search is on on this machine · 6 of 7 folders on · by keywords, vectors being made · 2,243 files · 96% with vectors' + asOf, 'the folders that are on, summed; by meaning as a whole only once every searched folder is');
-    assert.deepStrictEqual([hsw().textContent, hsw().getAttribute('aria-pressed'), box().querySelector('.hint'), box().querySelector('tr td').title], ['on', 'true', null, '/w/fennets'], 'the workspace\'s switch; search by meaning installed: no hint; a row names its path');
+    assert.strictEqual(what(), 'Codebase search is on on this machine' + asOf, 'the head: the machine\'s switch, and when the panel was read');
+    // the totals (note 206): this window's folders that are searched (on, and not left out whole by .codebaseignore),
+    // summed; indexed, those up to date; by meaning as a whole once every one with sections is. The repositories' row
+    // waits for the service's count
+    assert.deepStrictEqual(sums(), [['', 'indexed', 'files', 'sections', 'with vectors', 'search'], ['this window', '2 of 5', '2,238', '14,000', '96%', 'by meaning in 2 of 4']]);
+    assert.deepStrictEqual([line(), box().querySelector('.ixnote')], [null, null], 'nothing indexing: no line; no count of the repositories: no note');
+    assert.deepStrictEqual([hsw().textContent, hsw().getAttribute('aria-pressed'), box().querySelector('.hint'), box().querySelector('table.ixf tr td').title], ['on', 'true', null, '/w/fennets'], 'the workspace\'s switch; search by meaning installed: no hint; a row names its path');
     out9.length = 0; hsw().click();
     assert.deepStrictEqual([out9.pop(), hsw().disabled], [{ type: 'searchToggle', sid: 'c' }, true], 'the workspace\'s switch asks the host, and waits for the answer');
-    const rsw = (i) => [...box().querySelectorAll('tr')][i].querySelector('.sw');
+    const rsw = (i) => [...box().querySelectorAll('table.ixf tr')][i].querySelector('.sw');
     out9.length = 0; rsw(7).click();
     assert.deepStrictEqual([out9.pop(), rsw(7).disabled, rsw(1).getAttribute('aria-pressed')], [{ type: 'searchFolder', sid: 'c', root: '/w/mine', kind: 'folder', on: true }, true, 'true'], 'a folder\'s switch: that folder, the other way');
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: false, usable: true, meaning: false, folders: [f('fennets', 1908, 12000, 0, { on: false }), f('tools', 300, 900, 0, { updating: true })] });
-    assert.deepStrictEqual([what(), rows(), hsw().textContent, hsw().getAttribute('aria-pressed'), hsw().disabled, /not installed/.test(box().querySelector('.hint').textContent)],
-      ['Codebase search is off on this machine · 1 of 2 folders on · by keywords · 300 files' + asOf, [['fennets', 'off', '1,908', '12,000', '—', '—', 'off'], ['tools', 'on', '300', '900', '—', 'keywords', 'indexing files']], 'off', 'false', false, true],
+    assert.deepStrictEqual([what(), rows(), sums()[1], hsw().textContent, hsw().getAttribute('aria-pressed'), hsw().disabled, /not installed/.test(box().querySelector('.hint').textContent)],
+      ['Codebase search is off on this machine' + asOf, [['fennets', 'off', '1,908', '12,000', '—', '—', 'off'], ['tools', 'on', '300', '900', '—', 'keywords', 'indexing files']], ['this window', '0 of 1', '300', '900', '—', 'by keywords'], 'off', 'false', false, true],
       'off for the workspace, one folder on by its own setting; keywords only: no vector counts, and how to add search by meaning');
-    // the tab's copies and their switches (note 206): the head says the machine's switch and how far the service has got;
-    // a copy borrowing its value says from where, one with its own says so and offers the way back
-    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, progress: { copies: 10, waiting: 3, paused: null },
+    // the repositories' row: the service's count over every repository it keeps up to date, as the panel opened or at
+    // its refresh, kept through the polls; set aside and switched off beside it, with the time of the count
+    const COUNTED = Date.parse('2026-10-27T09:20:12Z');
+    const REPOS = { copies: 161, indexed: 158, failed: 1, files: 48210, sections: 402113, vectors: 390050, by_meaning: 150, with_sections: 159, off: 3 };
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], totals: { meaning: true, at: COUNTED, repositories: REPOS } });
+    assert.deepStrictEqual([sums().slice(1), box().querySelector('.ixnote').textContent],
+      [[['repositories', '158 of 161', '48,210', '402,113', '97%', 'by meaning in 150 of 159'], ['this window', '1 of 1', '14', '94', '100%', 'by meaning']],
+        'repositories counted at ' + new Date(COUNTED).toLocaleTimeString() + ' · 1 set aside: it stopped the indexer twice · 3 switched off']);
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)] });
+    assert.deepStrictEqual(sums()[1][1], '158 of 161', 'a poll: the count kept');
+    out9.length = 0; box().querySelector('.mxh .again').click();
+    assert.deepStrictEqual(out9.pop(), { type: 'indexStatus', sid: 'c', totals: true }, 'refresh: the repositories counted again');
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], totals: { meaning: true, at: COUNTED, repositories: Object.assign({}, REPOS, { indexed: 161, failed: 0, off: 0, by_meaning: 159 }) } });
+    assert.deepStrictEqual([sums()[1], box().querySelector('.ixnote').textContent], [['repositories', '161 of 161', '48,210', '402,113', '97%', 'by meaning'], 'repositories counted at ' + new Date(COUNTED).toLocaleTimeString()]);
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], totals: { meaning: false, at: COUNTED, repositories: Object.assign({}, REPOS, { failed: 2 }) } });
+    assert.deepStrictEqual([sums()[1].slice(4), / 2 set aside: each stopped the indexer twice /.test(box().querySelector('.ixnote').textContent)], [['—', 'by keywords'], true], 'the service with no search by meaning: keywords');
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('new', 5, 50, 0), f('empty', 0, 0, 0)] });
+    assert.deepStrictEqual(sums()[2].slice(4), ['0%', 'by keywords'], 'search by meaning installed, no folder by meaning yet: keywords');
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('empty', 0, 0, 0)] });
+    assert.deepStrictEqual(sums()[2].slice(4), ['—', '—'], 'nothing in it: neither');
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], totals: null, totalsWhy: 'The search service is not running, so the other repositories are not counted.' });
+    assert.deepStrictEqual([sums()[1], box().querySelector('table.ixsum tr:nth-child(2) td:nth-child(2)').colSpan, box().querySelector('.ixnote')], [['repositories', 'The search service is not running, so the other repositories are not counted.'], 5, null], 'none counted: why, in the row');
+    // what the indexer is doing (note 206), as the status bar says it: the host tells every page as it changes; a line
+    // under the head with its pause, and the footer's pill
+    p9.host({ type: 'indexing', indexing: { state: 'indexing', ready: 7, copies: 10, why: null, job: { name: 'awp', phase: 'vectors', done: 50, total: 1300 } } });
+    assert.deepStrictEqual([line().querySelector('.what').textContent, line().querySelector('button').textContent, btn.textContent, btn.classList.contains('spin'), btn.title],
+      ['Indexing: 7 of 10 indexed · now awp: vectors 50 of 1,300', 'pause', 'index 7/10', true, 'Codebase search: indexing, 7 of 10 repositories indexed'], 'indexing: where it is, and the pill counts with a spinner');
+    assert.strictEqual(box().children[1], line(), 'the line right under the head');
+    out9.length = 0; line().querySelector('button').click();
+    assert.deepStrictEqual([out9.pop(), line().querySelector('button').disabled], [{ type: 'searchPause', sid: 'c' }, true], 'its button asks the host to pause, and waits for the answer');
+    p9.host({ type: 'indexing', indexing: { state: 'paused', ready: 7, copies: 10, why: null, job: null } });
+    assert.deepStrictEqual([line().querySelector('.what').textContent, line().querySelector('button').textContent, btn.textContent, btn.classList.contains('spin'), btn.title],
+      ['Indexing paused: 7 of 10 indexed', 'resume', 'index 7/10', false, 'Codebase search: indexing paused, 7 of 10 repositories indexed']);
+    p9.host({ type: 'indexing', indexing: { state: 'waits', ready: 7, copies: 10, why: 'on battery', job: null } });
+    assert.deepStrictEqual([line().querySelector('.what').textContent, line().querySelector('button').textContent, btn.classList.contains('spin'), btn.title],
+      ['Indexing waits, on battery: 7 of 10 indexed', 'pause', false, 'Codebase search: indexing waits, on battery; 7 of 10 repositories indexed']);
+    p9.host({ type: 'indexing', indexing: { state: 'indexing', ready: 9, copies: 10, why: null, job: null } });
+    assert.strictEqual(line().querySelector('.what').textContent, 'Indexing: 9 of 10 indexed', 'no job named: no "now"');
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], indexing: null });
+    assert.deepStrictEqual([line(), btn.textContent, btn.classList.contains('spin'), btn.hasAttribute('title')], [null, 'index', false, false], 'an answer says nothing waits: no line, and the plain pill');
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], indexing: { state: 'indexing', ready: 3, copies: 12, why: null, job: null } });
+    assert.deepStrictEqual([line().querySelector('.what').textContent, btn.textContent], ['Indexing: 3 of 12 indexed', 'index 3/12'], 'as a push does');
+    p9.host({ type: 'indexing', indexing: null });
+    assert.deepStrictEqual([line(), btn.textContent], [null, 'index']);
+    // the tab's copies and their switches (note 206): the head says the machine's switch; a copy borrowing its value says
+    // from where, one with its own says so and offers the way back
+    p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true,
       folders: [f('a', 10, 100, 100, { kind: 'checkout', from: 'workspace', place: '/git' }), f('b', 10, 100, 100, { kind: 'checkout', from: 'copy', place: '/git/b', back: '/git' }), f('c', 10, 100, 100, { kind: 'checkout', from: 'copy', place: '/git/c', back: null })] });
-    const rowText = (i) => [...box().querySelectorAll('tr')][i].children[1].textContent, backButton = (i) => [...box().querySelectorAll('tr')][i].querySelector('button.back');
-    assert.ok(/^Codebase search is on on this machine · 7 of 10 repositories indexed/.test(what()));
+    const rowText = (i) => [...box().querySelectorAll('table.ixf tr')][i].children[1].textContent, backButton = (i) => [...box().querySelectorAll('table.ixf tr')][i].querySelector('button.back');
+    assert.strictEqual(what(), 'Codebase search is on on this machine' + asOf);
     assert.strictEqual(hsw().title, 'Codebase search is on on this machine: click to turn it off, in your user settings. Each tab takes a change up from its next message.');
     assert.deepStrictEqual([rowText(1).includes('from workspace /git'), backButton(1), rowText(2).includes('this copy'), backButton(2).textContent, backButton(3).textContent], [true, null, true, 'Back to /git', 'Back']);
     out9.length = 0; backButton(2).click();
@@ -2824,7 +2927,7 @@ window.close();
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [1, 4, 11, 12, 13, 21, 22, 23, 101, 111].map((n) => f('q' + n, 5, 50, 50, { queued: n })) });
     assert.deepStrictEqual(rows().map((r) => r[6]), ['1st', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th'].map((o) => o + ' in the queue'), 'a place in the queue, in words');
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: false, why: 'No Python here can run codebase search (3.8 or newer, with SQLite FTS5): set agents.codebaseIndex.python.', folders: [{ name: 'fennets', root: '/w/fennets', on: true }] });
-    assert.deepStrictEqual([what(), rows(), box().querySelector('.hint')], ['Codebase search is on on this machine · 1 folder · No Python here can run codebase search (3.8 or newer, with SQLite FTS5): set agents.codebaseIndex.python.' + asOf, [['fennets', 'on', '—', '—', '—', '—', '']], null], 'no Python: said in the header, the switches still there');
+    assert.deepStrictEqual([what(), rows(), box().querySelector('.hint'), box().querySelector('table.ixsum')], ['Codebase search is on on this machine · No Python here can run codebase search (3.8 or newer, with SQLite FTS5): set agents.codebaseIndex.python.' + asOf, [['fennets', 'on', '—', '—', '—', '—', '']], null, null], 'no Python: said in the header, the switches still there, nothing to total');
     out9.length = 0; p9.host({ type: 'event', sid: 'c', ev: { kind: 'result', ok: true, duration_ms: 5 } });
     assert.deepStrictEqual(out9.pop(), { type: 'indexStatus', sid: 'c' }, 'a turn ended while open: what its searches brought up to date');
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: false, folders: [], why: 'No folder is open in this window: nothing to search.' });
@@ -2834,7 +2937,7 @@ window.close();
     out9.length = 0; p9.host({ type: 'event', sid: 'c', ev: { kind: 'result', ok: true, duration_ms: 5 } });
     assert.deepStrictEqual(out9.filter((o) => o.type === 'indexStatus'), [], 'closed: not asked');
     btn.click();
-    assert.deepStrictEqual([out9.pop(), what()], [{ type: 'indexStatus', sid: 'c' }, 'No folder is open in this window: nothing to search.'], 'opened again: the last answer while the new one is read');
+    assert.deepStrictEqual([out9.pop(), what()], [{ type: 'indexStatus', sid: 'c', totals: true }, 'No folder is open in this window: nothing to search.'], 'opened again: the last answer while the new one is read');
     tabs9({ index: false });
     assert.deepStrictEqual([p9.shown(btn), p9.shown(box()), btn.getAttribute('aria-pressed')], [false, false, 'false'], 'no folder any more: the panel closes with the button');
     p9.w.close();
@@ -3457,6 +3560,89 @@ window.close();
     assert(/\.work \.topic\.editing \{[^}]*min-width: 5em[^}]*overflow: visible/.test(css) && /\.work:has\(> \.topic\.editing\) > \.what \{[^}]*flex-shrink: 1000/.test(css));
     assert(/\.work \.topic\.editing \{[^}]*display: flex[^}]*gap: /.test(css) && /\.work \.topic\.editing input \{[^}]*min-width: 0/.test(css), 'the dot before it counted in its place');
     pz.w.close();
+  }
+  // ---- queued messages keep to the transcript's end, as Claude Code's own panel keeps them (Sean, 2026-12-20: "when there
+  // are many queued messages, we do not have a better way instead of scrolling up?"): what the turn goes on to say is
+  // drawn above them, so they stay in view just over the box; a ✎ takes one back into the box, words and all
+  {
+    const pq = page(ICONS); pq.out.length = 0;
+    const two = (active) => pq.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A', topic: 'the topic' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active });
+    two('a');
+    const e = (sid, ev) => pq.host({ type: 'event', sid, ev });
+    const pane = pq.$$('.pane')[0], paneB = pq.$$('.pane')[1];
+    // the transcript in order: a sent message by its words (Q: still queued), a turn's line as 'line', the rest by their text
+    const order = (pn = pane) => [...pn.querySelectorAll('.log > .msg')].map((m) => m.classList.contains('user') ? (m.classList.contains('queued') ? 'Q:' : 'U:') + m.promptText : m.classList.contains('result') ? 'line' : m.textContent);
+    e('a', { kind: 'user', text: 'first' }); e('a', { kind: 'text', text: 'working on it' });
+    e('a', { kind: 'user', text: 'then this', queued: true, qid: 'q-1' });
+    e('a', { kind: 'user', text: 'and this', queued: true, qid: 'q-2' });
+    e('a', { kind: 'delta', text: 'more ' }); e('a', { kind: 'delta', text: 'output' });
+    assert.deepStrictEqual(order(), ['U:first', 'working on it', 'more output', 'the topic', 'Q:then this', 'Q:and this'], 'the turn goes on above the queue, its topic line too');
+    e('a', { kind: 'text', text: 'more output' }); e('a', { kind: 'note', text: 'a note' }); e('a', { kind: 'result', ok: true, duration_ms: 1000 });
+    assert.deepStrictEqual(order().slice(2), ['more output', 'a note', 'line', 'Q:then this', 'Q:and this'], 'and its line');
+    // between turns too: the line lets none through live (the host says when a turn takes one up), so a note and the
+    // topic under it go above both
+    e('a', { kind: 'note', text: 'between turns' });
+    assert.deepStrictEqual(order().slice(4), ['line', 'between turns', 'the topic', 'Q:then this', 'Q:and this'], 'still last after the line');
+    // its turn starts: an ordinary bubble where it is, after the line and before the one still waiting; its answer under it
+    e('a', { kind: 'dequeued', qid: 'q-1' }); e('a', { kind: 'text', text: 'second answer' }); e('a', { kind: 'result', ok: true });
+    assert.deepStrictEqual(order().slice(4), ['line', 'between turns', 'U:then this', 'second answer', 'line', 'Q:and this'], 'taken up: its answer under it, the queue still last');
+    // ✎ on a queued message: out of the queue and back into the box, after what is there
+    const q2 = [...pane.querySelectorAll('.user.queued')].pop();
+    const ed = q2.querySelector('.unq.edit'), x = q2.querySelector('.unq:not(.edit)');
+    assert(ed && /^Edit:/.test(ed.title) && /message box/.test(ed.title) && x, 'a ✎ beside the ×, which says where the words go');
+    pq.$('#input').value = 'half typed';
+    ed.click();
+    assert.deepStrictEqual([pq.out.pop(), ed.disabled, x.disabled], [{ type: 'unqueue', sid: 'a', qid: 'q-2' }, true, true], 'asked once: both wait for the answer');
+    e('a', { kind: 'unqueued', qid: 'q-2', ok: true });
+    assert.deepStrictEqual([pq.$('#input').value, pane.querySelectorAll('.user.queued').length], ['half typed and this', 0], 'its words after the draft; the bubble gone');
+    // on a tab not in front: into that tab's draft, in the box when it comes to the front
+    e('b', { kind: 'user', text: 'go' }); e('b', { kind: 'user', text: 'codex later', queued: true, qid: 'c-1' });
+    paneB.querySelector('.unq.edit').click(); pq.out.pop();
+    e('b', { kind: 'unqueued', qid: 'c-1', ok: true });
+    assert.strictEqual(pq.$('#input').value, 'half typed and this', 'the box of the tab in front is not touched');
+    two('b'); assert.strictEqual(pq.$('#input').value, 'codex later', 'the words wait as its draft');
+    two('a'); pq.$('#input').value = 'x';
+    // its draft has words now: another ✎ there puts its words after them, not in their place
+    e('b', { kind: 'user', text: 'and then', queued: true, qid: 'c-2' });
+    paneB.querySelector('.unq.edit').click(); pq.out.pop();
+    e('b', { kind: 'unqueued', qid: 'c-2', ok: true });
+    two('b'); assert.strictEqual(pq.$('#input').value, 'codex later and then', 'after the words its draft had');
+    two('a'); assert.strictEqual(pq.$('#input').value, 'x');
+    // too late, its turn had started: the bubble is an ordinary one, the page says so, and nothing goes in the box
+    e('a', { kind: 'user', text: 'late', queued: true, qid: 'q-3' });
+    const q3 = [...pane.querySelectorAll('.user.queued')].pop(); q3.querySelector('.unq.edit').click(); pq.out.pop();
+    e('a', { kind: 'unqueued', qid: 'q-3', ok: false, why: 'taken' });
+    assert.deepStrictEqual([pq.$('#input').value, q3.classList.contains('queued'), q3.querySelector('.unq'), [...pane.querySelectorAll('.status')].pop().textContent], ['x', false, null, 'Not removed: its turn had already started.']);
+    // one Claude Code cannot take back waits at the end all the same, and is an ordinary bubble once its turn starts
+    e('a', { kind: 'user', text: 'stuck', queued: true, qid: 'q-4' }); e('a', { kind: 'unqueued', qid: 'q-4', ok: false, why: 'unsupported' });
+    e('a', { kind: 'text', text: 'still this turn' });
+    assert.deepStrictEqual(order().slice(-3), ['still this turn', 'the topic', 'Q:stuck'], 'what the turn says, and the topic under it, above the one waiting');
+    e('a', { kind: 'result', ok: true }); e('a', { kind: 'dequeued', qid: 'q-4' });
+    assert.deepStrictEqual(order().slice(-2), ['line', 'U:stuck'], 'taken up: an ordinary bubble, and no topic under it (its turn is starting)');
+    // one the host gave no id to cannot be told when it runs: it stays where it was sent, as before
+    e('a', { kind: 'user', text: 'nameless', queued: true }); e('a', { kind: 'text', text: 'after it' });
+    assert.deepStrictEqual(order().slice(-3), ['Q:nameless', 'after it', 'the topic']);
+    // cleared while one waits: the transcript starts again, and nothing of the old queue keeps its end
+    e('a', { kind: 'user', text: 'waiting', queued: true, qid: 'q-5' }); e('a', { kind: 'clear' });
+    e('a', { kind: 'user', text: 'q' }); e('a', { kind: 'user', text: 'later', dequeued: true });
+    e('a', { kind: 'text', text: 'rest of the answer' }); e('a', { kind: 'turnEnd', at: 'a1', session: 's' });
+    assert.deepStrictEqual(order(), ['U:q', 'rest of the answer', 'line', 'U:later', 'the topic'], 'cleared: the turn read back above the one that waited on it');
+    // a replay: a message taken up since (dequeued) comes where it was queued, before the rest of the turn it waited on
+    // and that turn's line; it is drawn after them, as the live page had it, and each turn's end lets the next one through
+    e('a', { kind: 'clear' });
+    e('a', { kind: 'user', text: 'q' }); e('a', { kind: 'text', text: 'the answer' });
+    e('a', { kind: 'user', text: 'later', dequeued: true }); e('a', { kind: 'user', text: 'later still', dequeued: true });
+    e('a', { kind: 'text', text: 'rest of the answer' }); e('a', { kind: 'turnEnd', at: 'a1', session: 's' });
+    e('a', { kind: 'text', text: 'answer to later' }); e('a', { kind: 'turnEnd', at: 'a2', session: 's' });
+    e('a', { kind: 'text', text: 'answer to later still' }); e('a', { kind: 'turnEnd', at: 'a3', session: 's' });
+    assert.deepStrictEqual(order(), ['U:q', 'the answer', 'rest of the answer', 'line', 'U:later', 'answer to later', 'line', 'U:later still', 'answer to later still', 'line'], 'each under the line of the turn it waited on');
+    e('a', { kind: 'clear' }); e('a', { kind: 'user', text: 'q' }); e('a', { kind: 'user', text: 'later', dequeued: true }); e('a', { kind: 'turnEnd' }); e('a', { kind: 'text', text: 'its answer' });
+    assert.deepStrictEqual(order(), ['U:q', 'U:later', 'its answer', 'the topic'], 'a turn that ended with no line to draw still ends');
+    // the same from a live tab's own record, whose turns end with a result: that line lets the next one through too
+    e('a', { kind: 'clear' }); e('a', { kind: 'user', text: 'q' }); e('a', { kind: 'text', text: 'the answer' }); e('a', { kind: 'user', text: 'later', dequeued: true });
+    e('a', { kind: 'result', ok: true }); e('a', { kind: 'text', text: 'answer to later' });
+    assert.deepStrictEqual(order(), ['U:q', 'the answer', 'line', 'U:later', 'answer to later', 'the topic'], 'a result ends the turn it waited on');
+    pq.w.close();
   }
   if (!scriptFailed) process.exitCode = 0;   // it got here: the 1 set at the top is cleared, unless a page script failed
   console.log('PAGE OK');

@@ -243,6 +243,22 @@ The rows are kept in `~/.config/agentic-works/jira/needs/` (mode 700,
 files 600), shared by every window and editor, so a Clear holds
 everywhere. Sign Out, or signing in here as another account, empties it.
 
+Needs you's counts are in `~/.config/agentic-works/jira/counts/`, by
+day, for 90 days. They hold no text, name or address, as each count is
+a file named by a hash, so Sign Out leaves them. Each row drawn counts
+as `<rule>.in`, then `<rule>.cleared` or `<rule>.answered` if it leaves
+that way, once a day for its fact, across windows. The rules are
+`jira.mention`, `jira.assigned` and `jira.comment`, and
+`confluence.mentionComment`, `confluence.mentionPage` and
+`confluence.comment`. After a sweep, at most once each 15 minutes
+across windows, one search reads the tickets you watch and aren't
+assigned that changed in the last 20 minutes, and counts their comments
+of those 20 minutes by people, not you, that don't mention you:
+`jira.watched.comment` and `jira.watched.ticket`, what a rule for
+watched tickets would let in. No model judges these rows, and nothing
+shows the counts: they are read by hand, or by an agent
+([note 132](../../docs/notes/132-needs-you-rules.md)).
+
 The design, and what it can miss:
 [note 122](../../docs/notes/122-jira-needs-you.md).
 

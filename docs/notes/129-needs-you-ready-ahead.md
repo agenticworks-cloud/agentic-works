@@ -73,8 +73,8 @@ like*).
 - **Conversations outside Needs you, and Jira's and Confluence's Needs you** ([note 122](122-jira-needs-you.md))
   *(Sean, to my proposal)*.
 - **Gmail,** which Email doesn't read yet ([note 125](125-gmail.md), not approved).
-- **Codex.** Ask makes Claude chats (note 111), so the lines need a Claude sign-in; without one nothing is made *(Sean,
-  to my proposal)*.
+- **Codex.** Ask makes Claude chats (note 111), so Ask needs a Claude sign-in. The lines no longer do: a machine with
+  only Codex runs them on Codex ([note 135](135-needs-you-on-codex.md)) *(Sean, to my proposal)*.
 - **The whole history,** or everything since the chat last looked: the newest part only, as in note 111.
 - **Replying,** or doing anything else in the conversation.
 - **An Ask on a Needs you row.** The rows keep only Clear; Ask stays on the conversation's tab and on its messages.

@@ -6,6 +6,9 @@ const { SignInActions } = require('../src/signInActions');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 const tick = () => new Promise((r) => setImmediate(r));
 
 // one fake Agentic Works with its running parts; `answers`: command id -> the answer (or a function of the arguments)

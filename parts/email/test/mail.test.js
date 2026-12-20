@@ -145,6 +145,14 @@ test('sentSince reads Sent Items from a time, every page', async () => {
   assert.strictEqual(fetch.calls[1].url, `${B}/next`);
 });
 
+test('inboxSince reads the Inbox from a time, 100 to a page, every page, with only what the CC count reads', async () => {
+  const { fetch, mail } = mailOver([json(200, { value: [{ id: 'a' }], '@odata.nextLink': `${B}/next` }), json(200, { value: [{ id: 'b' }] })]);
+  assert.deepStrictEqual(await mail.inboxSince('2026-12-06T09:00:00.000Z'), [{ id: 'a' }, { id: 'b' }]);
+  assert.strictEqual(urls(fetch)[0], `${B}/me/mailFolders/inbox/messages?$filter=receivedDateTime ge 2026-12-06T09:00:00.000Z`
+    + '&$select=id,conversationId,receivedDateTime,from,toRecipients,ccRecipients&$top=100');
+  assert.strictEqual(fetch.calls[1].url, `${B}/next`);
+});
+
 /** A fake mailbox's answers by URL: Deleted Items `del` (with `del-sub` inside), Junk Email `junk`, Drafts `drafts`. */
 function mailbox(pages, { kinds = {}, onKinds } = {}) {
   let n = 0;
@@ -472,6 +480,13 @@ test('reply posts the HTML as the comment of replyAll or reply', async () => {
 test('me() gives his addresses from mail, userPrincipalName and smtp proxyAddresses', async () => {
   const { fetch, mail } = mailOver([json(200, { mail: 'Sean@example.com', userPrincipalName: 'sean@example.com', proxyAddresses: ['SMTP:Sean@example.com', 'smtp:sean.a@example.com', 'X500:/o=x'] }), json(200, { mail: null, userPrincipalName: 'a@example.com' })]);
   assert.deepStrictEqual(await mail.me(), ['sean@example.com', 'sean.a@example.com']);
-  assert.strictEqual(urls(fetch)[0], `${B}/me?$select=mail,userPrincipalName,proxyAddresses`);
+  assert.strictEqual(urls(fetch)[0], `${B}/me?$select=mail,userPrincipalName,proxyAddresses,displayName`);
   assert.deepStrictEqual(await mail.me(), ['a@example.com']);
+});
+
+test('whoAmI() gives his name and his addresses from one /me; no name, an empty one', async () => {
+  const { fetch, mail } = mailOver([json(200, { displayName: ' Sean Ahn ', mail: 'Sean@example.com', userPrincipalName: 'sean@example.com' }), json(200, { displayName: null, mail: 'a@example.com' })]);
+  assert.deepStrictEqual(await mail.whoAmI(), { name: 'Sean Ahn', addresses: ['sean@example.com'] });
+  assert.deepStrictEqual(urls(fetch), [`${B}/me?$select=mail,userPrincipalName,proxyAddresses,displayName`]);
+  assert.deepStrictEqual(await mail.whoAmI(), { name: '', addresses: ['a@example.com'] });
 });

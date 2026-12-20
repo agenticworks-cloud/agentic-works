@@ -32,6 +32,7 @@ WANTED_SETTINGS = {
     # so the Claude tab's group keeps its place on the right (note 102)
     "workbench.editor.enablePreview": False,
     "workbench.editor.closeEmptyGroups": False,
+    "workbench.statusBar.visible": False,  # no status bar (Sean, 2026-12-19; note 102)
 }
 # --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
@@ -73,11 +74,24 @@ ACTIVITY_BAR = [
 BAD_ACTIVITY_BAR = ("the company file's activityBar isn't a list of %s; the default icons were written"
                     % ", ".join(name for name, _ in ACTIVITY_BAR))
 
-# Claude Code's and Codex's "open" buttons, which they put on every editor's title bar (Get started included; Sean,
-# 2026-11-25). Hidden as a right-click in the title bar would: VS Code keeps that per profile in state.vscdb, as
-# {menu id: [command ids]}; there is no setting for it. Their diff buttons (accept, reject) are left alone.
+# Agents' two buttons, "Agents: New Tab…" and "Agents: Sessions…", are the only ones left on an editor's title bar
+# (Sean, 2026-12-19). Hidden as a right-click in the title bar would: VS Code keeps that per profile in state.vscdb, as
+# {menu id: [command ids]}; there is no setting for it, and a hide holds for every editor's title bar, a file's too.
+# - Claude Code's and Codex's "open" buttons, which they put on every editor's title bar (Get started included; Sean,
+#   2026-11-25). Their diff buttons (accept, reject) are left alone.
+# - VS Code's Split Editor (Right, or Down when splits go down: one command). On a Claude or Codex tab it only opens an
+#   empty group, as VS Code shows a webview once; Ctrl+\ and a tab's right-click menu still split.
+# - VS Code's Unlock Group, on every Claude or Codex tab as Agents locks a group that holds only them (note 106), so
+#   that a click doesn't undo the lock; and Lock Group, its twin in a floating window. The Command Palette has both.
 HIDDEN_COMMANDS_KEY = "menu.hiddenCommands"
-HIDDEN_TITLE_COMMANDS = ["claude-vscode.editor.openLast", "claude-vscode.terminal.open", "chatgpt.openSidebar"]
+HIDDEN_TITLE_COMMANDS = [
+    "claude-vscode.editor.openLast",
+    "claude-vscode.terminal.open",
+    "chatgpt.openSidebar",
+    "workbench.action.splitEditor",
+    "workbench.action.unlockEditorGroup",
+    "workbench.action.lockEditorGroup",
+]
 
 # The panel's Debug Console tab (Sean, 2026-11-29), as Run and Debug's icon is hidden above. Hidden as a right-click on
 # the tab would: VS Code keeps the panel's tabs in state.vscdb as it keeps the activity bar's icons (the same composite
@@ -87,7 +101,7 @@ HIDDEN_PANELS = ["workbench.panel.repl"]
 
 
 def hidden_commands(value: Optional[str]) -> Optional[str]:
-    """menu.hiddenCommands with the vendor title buttons added to EditorTitle; None when the value isn't such JSON."""
+    """menu.hiddenCommands with the hidden title buttons added to EditorTitle; None when the value isn't such JSON."""
     try:
         data = json.loads(value) if value else {}
     except ValueError:

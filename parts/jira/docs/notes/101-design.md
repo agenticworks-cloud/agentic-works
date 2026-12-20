@@ -207,9 +207,10 @@ The tree shows one level at a time:
   The last title opens its ticket, as the row did. Clicking any row
   still opens its ticket; only the › goes down.
 - **The path row** stays at the top of the list as it scrolls, and its
-  title is cut short to fit *(builder's call)*. It is blue, so it reads
-  as the heading of the rows under it, and they start where it starts
-  (see "The path row in blue", below).
+  title is cut short to fit *(builder's call)*. Its path is blue, so it
+  reads as the heading of the rows under it, and they start where it
+  starts (see "The path row in blue" and "Only the path in blue, not the
+  title", below).
 - **Kept:** the path is saved in the view's state, so it survives
   refreshes, Mine | All and reloads. When a ticket on it is gone, or
   has no children left, the view goes to the nearest level still there.
@@ -283,6 +284,28 @@ it 23 px in. Now:
 
 Built on works4, from local main at `9d5d96c3`, merged locally into main
 in `0632ab71` and included in 1.1.48.
+
+**Only the path in blue, not the title (2026-12-19).** *("the blue
+background, i wanted it only for the Mine > … > …, without the
+title of …")* The whole path row was blue, the open ticket's title
+too. Now:
+
+- **The path**, `Mine › 12 › 14`, is one blue block (the same
+  buttons' blue and words' colour as before), rounded at its ends. It is
+  one element, painted once: pieces painted one by one left thin seams
+  where they met *(builder's call)*. Its words still start at the
+  sidebar's 8 px; its blue reaches 4 px past them.
+- **The title** follows it, 6 px on, in the theme's text colour on the
+  sidebar's own background, and is still cut short to fit.
+- **The row** is the sidebar's colour, still opaque, so the rows
+  scrolling under it stay hidden. The separators are 70% of the words'
+  colour, no longer faded with the blue under them.
+- **The open ticket's key** in the block opens its ticket, as its title
+  does; both show the ticket's tooltip. All, Mine and the other keys go
+  back up, as before.
+
+Built on works6b, from local main at `15247dbd`, merged locally into
+main in `db9fe4eb` and included in 1.1.50.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and

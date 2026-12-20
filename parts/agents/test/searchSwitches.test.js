@@ -67,7 +67,7 @@ try {
   assert.strictEqual(indexLine(row(), false), 'Index: 10 files · keywords ready');
   assert.strictEqual(indexLine(row({ queued: 1, paused: 'battery' }), false), 'Index: 10 files · keywords ready · 1st in the queue · paused: on battery');
   assert.strictEqual(indexLine(row({ queued: 12, paused: 'disk' }), false), 'Index: 10 files · keywords ready · 12th in the queue · paused: under 2 GiB free');
-  assert.strictEqual(indexLine(row({ queued: 2, paused: 'user' }), false), 'Index: 10 files · keywords ready · 2nd in the queue · paused from the status bar');
+  assert.strictEqual(indexLine(row({ queued: 2, paused: 'user' }), false), 'Index: 10 files · keywords ready · 2nd in the queue · paused by you');
   assert.strictEqual(indexLine(row({ paused: 'user' }), false), 'Index: 10 files · keywords ready', 'paused with nothing waiting: not said');
   // the index's row, the footer panel's columns (Sean, 2026-12-11: "can we have sections and vectors, etc, on the main window tab?")
   assert.deepStrictEqual(indexRow(row({ files: 2233, sections: 41870, vectors: 41870 }), true), { files: 2233, sections: 41870, vectors: 41870, search: 'meaning', state: 'up to date' });
@@ -77,7 +77,7 @@ try {
   assert.deepStrictEqual([state({ on: false }), state({ off: true }), state({ failed: true }), state({ updating: true }), state({ embedding: true })],
     ['off', 'off: .codebaseignore is *', 'set aside: it stopped the indexer twice', 'indexing files', 'making vectors']);
   assert.deepStrictEqual([state({ built: false }), state({ built: false, queued: 2 }), state({ vectors: 100, queued: 3 }), state({ vectors: 0, queued: 1, paused: 'battery' }), state({ vectors: 0, queued: 1, paused: 'user' }), state({ vectors: 100, paused: 'user' })],
-    ['not built yet', 'not built yet, 2nd in the queue', '3rd in the queue', 'paused: on battery', 'paused from the status bar', 'up to date']);
+    ['not built yet', 'not built yet, 2nd in the queue', '3rd in the queue', 'paused: on battery', 'paused by you', 'up to date']);
   assert.strictEqual(indexRow(row({ on: false }), true).search, '—');
   assert.strictEqual(indexLine(row({ queued: 21 }), false), 'Index: 10 files · keywords ready · 21st in the queue');
   console.log('searchSwitches.test: ok');

@@ -10,7 +10,7 @@ const { stepDetails, renderDetails, detailsFile, httpsUrl, DETAILS_DIR } = requi
 const { STEP_IDS } = require(path.join(src, 'getStarted'));
 
 // ---- every step id has a details file; the gateway step has both of its own; no file is left over
-assert.deepStrictEqual([...STEP_IDS].sort(), ['claude', 'codebase', 'email', 'github', 'jira', 'parts', 'secrets', 'skillPack', 'teams', 'tools']);
+assert.deepStrictEqual([...STEP_IDS].sort(), ['claude', 'codebase', 'companySignIn', 'email', 'github', 'jira', 'parts', 'secrets', 'skillPack', 'teams', 'tools']);
 const wanted = new Set();
 for (const id of STEP_IDS) {
   for (const companyGateway of [false, true]) {
@@ -26,7 +26,9 @@ assert.deepStrictEqual([detailsFile('claude', { companyGateway: true }), details
 // step"), its two files with it: no details for it, and none says "Hello" is typed in a tab
 assert.strictEqual(stepDetails('agents', { words: { gateway: 'Example Gateway' } }), '', 'no talk step: no details');
 for (const f of fs.readdirSync(DETAILS_DIR)) assert.ok(!fs.readFileSync(path.join(DETAILS_DIR, f), 'utf8').includes('Hello'), f);
-assert.deepStrictEqual(fs.readdirSync(DETAILS_DIR).sort(), [...wanted].map((f) => `${f}.md`).sort(), 'one file per step, and no other');
+const files = fs.readdirSync(DETAILS_DIR).sort();
+assert.ok(files.includes('companySignIn.md'), "the company's sign-in step has its own");
+assert.deepStrictEqual(files, [...wanted].map((f) => `${f}.md`).sort(), 'one file per step, and no other');
 // a company's note goes first, rendered by the same rules: escaped, https links only
 {
   const plain = stepDetails('github');
@@ -74,6 +76,18 @@ assert.strictEqual(renderDetails('{{other}} {{gateway}} {{title}}', { gateway: '
 assert.strictEqual(renderDetails('{{skillPack}}', { skillPack: 'tstack' }), '<p>tstack</p>');
 assert.strictEqual(renderDetails('{{skillPack}}'), '<p>Trivialpowers</p>');
 assert.ok(stepDetails('skillPack').includes('Until you pick, new chats get Trivialpowers.'));
+
+// ---- {{signIn}}: the company's sign-in profile's name (note 133), escaped as the other words are
+assert.strictEqual(renderDetails('{{signIn}}', { signIn: 'Claude <b>Enterprise</b>' }), '<p>Claude &lt;b&gt;Enterprise&lt;/b&gt;</p>');
+assert.strictEqual(renderDetails('{{signIn}}'), '<p>your company&#39;s Claude profile</p>', 'none given');
+// the sign-in step's details name the profile, and the company's note (its notes.signIn) goes first
+{
+  const own = stepDetails('companySignIn', { words: { signIn: 'Claude Enterprise' } });
+  assert.ok(own.startsWith('<p><strong>Claude Enterprise</strong> is a Claude profile your company set up for you'), own.slice(0, 200));
+  assert.ok(own.includes('new Claude tabs start on Claude Enterprise.') && !own.includes('{{'), 'every placeholder filled');
+  const noted = stepDetails('companySignIn', { words: { signIn: 'Claude Enterprise' }, note: 'Sign in with your **work** account.' });
+  assert.strictEqual(noted, `<p>Sign in with your <strong>work</strong> account.</p>\n${own}`);
+}
 
 // ---- links: https only; any other is its text
 for (const bad of ['javascript:alert.call', 'http://example.com', 'file:///etc/passwd', 'command:workbench.action.reloadWindow', 'vscode://x', 'data:text/html,x', '//example.com', 'example.com']) {

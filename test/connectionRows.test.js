@@ -6,6 +6,9 @@ const { STATES, LINES, cleanAnswer, pageRows, addAt, asOfText } = require('../sr
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 
 const NOW = new Date(2026, 10, 29, 14, 30).getTime();
 const at = (h, m, day = 29) => new Date(2026, 10, day, h, m).getTime();
@@ -35,7 +38,8 @@ test("an answer keeps only Row's fields, cut to size", () => {
 
 test("the rows come in Get started's order", () => {
   const ids = (over) => rowsOf(over).map((r) => r.id);
-  assert.deepStrictEqual(ids({ company: ACME }), ['github', 'claude', 'tools', 'teams', 'jira', 'codex']);
+  // with a company file GitHub comes after Claude, as on Get started (note 133)
+  assert.deepStrictEqual(ids({ company: ACME }), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
   assert.deepStrictEqual(ids({}), ['claude', 'teams', 'jira', 'github', 'codex']);
   assert.deepStrictEqual(ids({ company: ACME, shown: { ...ALL, tools: false, claude: false } }), ['github', 'teams', 'jira', 'codex']);
 });
@@ -212,8 +216,8 @@ const OLDER = { rows: [ok('claude', { who: 'your Claude subscription' }), ok('co
 
 test("profile rows take Claude's place, in the answer's order", () => {
   const ids = (over) => rowsOf(over).map((r) => r.id);
-  assert.deepStrictEqual(ids({ company: ACME, answers: profiles(COMPANY_P, HOME_P, CODEX_P) }), ['github', 'profile:company', 'profile:p-1', 'profile:p-c', 'tools', 'teams', 'jira']);
-  assert.deepStrictEqual(ids({ company: ACME, answers: profiles(CODEX_P, COMPANY_P, HOME_P) }), ['github', 'profile:p-c', 'profile:company', 'profile:p-1', 'tools', 'teams', 'jira'],
+  assert.deepStrictEqual(ids({ company: ACME, answers: profiles(COMPANY_P, HOME_P, CODEX_P) }), ['profile:company', 'profile:p-1', 'profile:p-c', 'github', 'tools', 'teams', 'jira']);
+  assert.deepStrictEqual(ids({ company: ACME, answers: profiles(CODEX_P, COMPANY_P, HOME_P) }), ['profile:p-c', 'profile:company', 'profile:p-1', 'github', 'tools', 'teams', 'jira'],
     "the answer's order, not the ids'");
   assert.deepStrictEqual(ids({ answers: profiles(COMPANY_P, HOME_P, CODEX_P) }), ['profile:company', 'profile:p-1', 'profile:p-c', 'teams', 'jira', 'github'], 'no company file: first, as Claude is');
   // no profile yet: no row in Claude's place, and none in Codex's
@@ -235,7 +239,7 @@ test("an answer keeps a profile row's name, vendor and way, and its marks only a
 });
 
 test("an older Agents part's claude and codex rows still show", () => {
-  const TODAY = ['github', 'claude', 'tools', 'teams', 'jira', 'codex'];
+  const TODAY = ['claude', 'github', 'tools', 'teams', 'jira', 'codex'];
   const ids = (agents) => rowsOf({ company: ACME, answers: { agents } }).map((r) => r.id);
   assert.deepStrictEqual(ids(OLDER), TODAY);
   assert.deepStrictEqual(['claude', 'codex'].map((id) => one(id, { answers: { agents: OLDER } }).line), ['Connected with your Claude subscription', 'Connected with ChatGPT']);
@@ -284,6 +288,9 @@ test("a profile row's details: what it stopped, and what its button does", () =>
   // a walkthrough profile that isn't the company's has Change… beside Connect Claude's control
   assert.deepStrictEqual(details(profile('p-w', { vendor: 'claude', way: 'apiKey', walkthrough: true })),
     [{ stopped: '', does: "Connect Claude's ways in, as on Get started.", change: NAME_ICON }]);
+  // the company's sign-in profile (note 133): its Sign In, and no Change…, as it is locked
+  assert.deepStrictEqual(details(profile('company-sign-in', { vendor: 'claude', way: 'signIn', company: true, state: 'signedOut' })),
+    [{ stopped: 'New messages in Claude tabs.', does: "Runs Claude Code's sign-in for this profile, in a terminal." }]);
 });
 
 test("one row has Connect Claude's control, marked here: today's claude row, or the walkthrough's profile (R64)", () => {
@@ -302,9 +309,9 @@ test("one row has Connect Claude's control, marked here: today's claude row, or 
 
 test("Add a profile… comes after the profile rows, or stands in Claude's place while there are none", () => {
   const place = (over) => { const o = { company: null, shown: ALL, ...over }; return addAt(rowsOf(o), o); };
-  assert.strictEqual(place({ company: ACME, answers: profiles(COMPANY_P, HOME_P, CODEX_P) }), 4, 'after the last profile row');
+  assert.strictEqual(place({ company: ACME, answers: profiles(COMPANY_P, HOME_P, CODEX_P) }), 3, 'after the last profile row');
   assert.strictEqual(place({ answers: profiles(COMPANY_P, HOME_P, CODEX_P) }), 3);
-  assert.strictEqual(place({ company: ACME, answers: profiles() }), 1, "none yet: in Claude's place, after GitHub");
+  assert.strictEqual(place({ company: ACME, answers: profiles() }), 0, "none yet: in Claude's place, first");
   assert.strictEqual(place({ answers: profiles() }), 0, 'first, with no company file');
   assert.strictEqual(place({ answers: profiles(), shown: { claude: true, codex: true } }), 0, 'Agents alone');
   // not with today's rows (Agents not running, not answered yet or not in time, an older part), nor with Agents off

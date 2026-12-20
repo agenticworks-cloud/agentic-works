@@ -252,6 +252,28 @@ function make(o = {}) {
     assert(Date.now() - tf < 600, `took ${Date.now() - tf} ms`);
     slow.forEach((c) => c.destroy()); await new Promise((r) => srv.close(r));
 
+    // the index panel's totals (note 206): the service's totals op; null with no service, for an answer not of the shape
+    // (an older service's "no such op" among them), or past its time
+    assert.strictEqual(await ix.totals(), null, 'totals: no service, null');
+    const TOTALS = { meaning: true, totals: { repositories: { copies: 161, indexed: 158, failed: 1, files: 48210, sections: 402113, vectors: 390050, by_meaning: 150, with_sections: 159, off: 3 } } };
+    srv = await listen((c) => { c.on('data', (d) => { asked = JSON.parse(String(d)); c.end(JSON.stringify(TOTALS) + '\n'); }); });
+    assert.deepStrictEqual([await ix.totals(), asked], [TOTALS, { op: 'totals' }]);
+    await new Promise((r) => srv.close(r));
+    srv = await listen((c) => { c.on('data', () => c.end('{"meaning":false,"totals":null}\n')); });
+    assert.deepStrictEqual(await ix.totals(), { meaning: false, totals: null }, 'a service that has not read the switches yet: no totals');
+    await new Promise((r) => srv.close(r));
+    for (const odd of [{ error: "no such op: 'totals'" }, { meaning: 'yes', totals: null }, { meaning: true }, { meaning: true, totals: 'x' }, { meaning: true, totals: { repositories: 3 } }, { meaning: true, totals: {} }]) {
+      srv = await listen((c) => { c.on('data', () => c.end(JSON.stringify(odd) + '\n')); });
+      assert.strictEqual(await ix.totals(), null, `an answer not of the shape: ${JSON.stringify(odd)}`);
+      await new Promise((r) => srv.close(r));
+    }
+    const mute = [];
+    srv = await listen((c) => { mute.push(c); });
+    const tt = Date.now();
+    assert.strictEqual(await ix.totals(300), null, 'a service that does not answer in time');
+    assert(Date.now() - tt < 600, `took ${Date.now() - tt} ms`);
+    mute.forEach((c) => c.destroy()); await new Promise((r) => srv.close(r));
+
     let got = null;
     srv = await listen((c) => { c.on('data', (d) => { const m = JSON.parse(String(d)); if (m.op === 'stop') { got = m; c.write('{"ok":true}\n'); srv.close(); } else c.end('{"ok":true,"version":"1","pid":1}\n'); }); });
     assert.strictEqual(await ix.stopService(2000), true);
@@ -295,6 +317,8 @@ function make(o = {}) {
         const w = new CodeIndex({ root: ROOT, home: mk(), spawn: () => { ran++; throw new Error('ran'); } });
         w.startService(); w.writeScope('w2', { folders: [], threads: 1 }); w.removeScope('w2');
         assert.strictEqual(await w.ping(), null); assert.strictEqual(await w.stopService(), false); assert.strictEqual(await w.probe(), false);
+        const answers = await new Promise((res) => { const s = net.createServer((c) => c.on('data', () => c.end('{"meaning":true,"totals":null}\n'))); s.listen(w.socketPath, () => res(s)); });
+        try { assert.strictEqual(await w.totals(), null, 'the totals not asked for, even of a service that would answer'); } finally { await new Promise((r) => answers.close(r)); }
         assert.strictEqual(ran, 0);
         assert(!fs.existsSync(path.join(base, 'windows', 'w2.json')));
       } finally { Object.defineProperty(process, 'platform', d); }

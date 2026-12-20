@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
-const { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim } =
+const { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim, ccOnly } =
   require('../src/rules');
 
 const ME = new Set(['sean@example.com']);
@@ -80,4 +80,23 @@ test('cleanSubject drops RE:, FW: and Fwd: in any case, however many', () => {
   assert.strictEqual(cleanSubject('RE: '), '(no subject)');
   assert.strictEqual(cleanSubject(''), '(no subject)');
   assert.strictEqual(cleanSubject(undefined), '(no subject)');
+});
+
+test("ccOnly keeps a person's mail with him on CC and not in To; not one To him, an automated sender's or his own", () => {
+  const cc = (id, conversationId, from, to, ccs) => ({ id, conversationId, from: person(from),
+    toRecipients: to.map(person), ccRecipients: ccs.map(person) });
+  const SEAN = new Set(['sean@example.com', 'sean.ahn@example.com']);
+  const kept = cc('m1', 'c1', 'ben.carter@example.com', ['ana.silva@example.com'], ['Sean.Ahn@Example.com']);
+  const messages = [
+    kept,
+    cc('m2', 'c2', 'ben.carter@example.com', ['sean@example.com'], ['sean.ahn@example.com']),     // To him too
+    cc('m3', 'c3', 'noreply@example.com', ['ana.silva@example.com'], ['sean@example.com']),        // automated
+    cc('m4', 'c4', 'sean@example.com', ['ana.silva@example.com'], ['sean@example.com']),           // his own
+    cc('m5', 'c5', 'ben.carter@example.com', ['ana.silva@example.com'], ['kim.lee@example.com']),  // not on CC
+    cc('m6', 'c6', 'ben.carter@example.com', ['ana.silva@example.com'], []),
+    { id: 'm7', conversationId: 'c7', from: person('ben.carter@example.com'), toRecipients: [] },   // no CC list
+    null,
+  ];
+  assert.deepStrictEqual(ccOnly(messages, SEAN), [{ id: 'm1', conversationId: 'c1' }]);
+  assert.deepStrictEqual(ccOnly(undefined, SEAN), []);
 });

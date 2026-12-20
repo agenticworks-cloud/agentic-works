@@ -218,8 +218,9 @@ done stays done (globalState `agenticWorks.getStarted.done`). The order and each
 
 | Step | Shown | Done when |
 |---|---|---|
-| Sign in to GitHub | with a company file first, else fifth; Pull Requests on | `kestrel.signedIn` |
+| Sign in to <the profile> (`steps.signIn`; `companySignIn`) | company file's `signIn`; Agents on | `perch.companySignedIn`, or Not Now |
 | Connect Claude (the company's `steps.gateway` name with a gateway) | Agents on | `perch.gatewayReady` or `perch.claudeConnected`, or Not Now |
+| Sign in to GitHub | with a company file after Connect Claude, else fifth; Pull Requests on | `kestrel.signedIn` |
 | Connect your tools (`steps.tools`) | company file lists `mcpServers` | `agenticWorks.toolsConnected`, or Not Now |
 | Sign in to Teams | Teams on | `chirp.signedIn` |
 | Connect Jira and Confluence | Jira on | `jay.signedIn` |
@@ -233,8 +234,10 @@ once, finished for good*, in the follow-ups).
 
 *Since 2026-12-18 there is no Talk step (Talk to Claude or Codex, `steps.talk`, done by `perch.messageSent`), on the
 page or in VS Code's walkthrough: No talk step, in the follow-ups.* The email, skill pack and secrets steps came later
-(in the follow-ups too). With a company file the order is GitHub, email, Claude, skill pack, tools, Teams, Jira,
-secrets, code, parts; without one it is Claude, skill pack, Teams, Jira, GitHub, secrets, code, parts.
+(in the follow-ups too). With a company file the order is email, the company's sign-in, Claude, GitHub, skill pack,
+tools, Teams, Jira, secrets, code, parts, the sign-in only when the file names its profile (`signIn`); GitHub was first,
+before the email, until 2026-12-19 ([note 133](133-two-claude-profiles-from-the-company.md)). Without one it is Claude,
+skill pack, Teams, Jira, GitHub, secrets, code, parts.
 VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only
 Agentic Works may use), so it also sits on VS Code's Welcome page, and **Agentic Works: Get Started** opens it again. Its steps, each
 shown only while its part is switched on and started (`when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed`; Connect
@@ -244,8 +247,9 @@ In order (the walkthrough's steps, which the page above replaces at first start)
 
 | Step | Button | Done when |
 |---|---|---|
-| Sign in to GitHub, first (only with `agenticWorks.company`; step `githubFirst`) *(0.4.3)* | Agentic Works: Sign In to GitHub | as the later Sign in to GitHub step, which a company file hides (`!agenticWorks.company`): a server's `install` downloads through this sign-in |
+| Sign in to your company's Claude (only with `agenticWorks.companySignIn`, a company file's `signIn`; step `companySignIn`) *(note 133)* | Sign In (`agenticWorks.companySignIn`, hidden: the Agents part's `perch.companySignIn`), or Not Now (`agenticWorks.companySignInNotNow`, hidden) | the company's sign-in profile is signed in (`perch.companySignedIn`), or Not Now runs |
 | Connect Claude | Connect Claude (Agents: Connect Claude…, a panel of the ways Claude can run: the company's gateway only, else an LLM gateway, a Claude subscription, an Anthropic API key or AWS Bedrock; no Codex only since 0.4.3), or Not Now (`agenticWorks.connectClaudeNotNow`, hidden from the palette) | Claude is connected (`perch.claudeConnected`), or Not Now runs. It replaced 0.3's Use an LLM gateway (optional) step and its `agenticWorks.gatewayNotNow` *(0.4)* |
+| Sign in to GitHub, after Connect Claude (only with `agenticWorks.company`; step `githubFirst`) *(0.4.3; first until 2026-12-19, note 133)* | Agentic Works: Sign In to GitHub | as the later Sign in to GitHub step, which a company file hides (`!agenticWorks.company`): a server's `install` downloads through this sign-in |
 | Connect your tools (only with `agenticWorks.companyTools`) | Agentic Works: Connect Your Tools (a panel, `agenticWorks.tools`, one row per MCP server in the company file, each signed in its own way and checked, then registered with Claude Code at user scope; with no servers the command says "Your company file lists no tools."), or Not Now (`agenticWorks.toolsNotNow`, hidden) | every row is connected (`agenticWorks.toolsConnected`, which Agentic Works sets after each change of a row: its check passed and Claude Code was given it), or Not Now runs *(0.4)* |
 | Search your code (optional) | Agentic Works: Turn On Codebase Search, or Not Now | either runs; on goes through Agents: Toggle Codebase Search (which checks for a Python) and never turns it off; the installer leaves it off *(Sean, 2026-11-24)* |
 | Sign in to Teams | Sign In to Teams (`agenticWorks.teamsSignIn`, hidden): with a company file and a tools row whose `doneWhen.file` is the expanded `teams.signIn.tokenFile`, the Connect Your Tools panel opens and runs that row's sign-in (unless it is connected already); else Teams: Sign In (`chirp.signIn`) | Teams is signed in (`chirp.signedIn`): chirp watches its token file, so a tools row's sign-in ticks it by itself |
@@ -254,14 +258,15 @@ In order (the walkthrough's steps, which the page above replaces at first start)
 | Choose your parts | Agentic Works: Settings | that command runs |
 
 "Done" follows VS Code's own completion events. The Choose your parts step, and Search your code's two buttons, are
-ticked when their command runs (`onCommand:`); Connect Claude when Claude is connected, Connect your tools when
-every tool is (`onContext:`), or their Not Now. The three sign-in steps are ticked only once that part is actually signed in (`onContext:`): each
-part sets its own context key, in its own namespace so it still works as an extension of its own, true when signed
-in and false when signed out or stopped, and sends it only when it changes. chirp sets `chirp.signedIn` when a login
-works and clears it when signed out; jay sets `jay.signedIn` while it runs with a sign-in; kestrel sets
-`kestrel.signedIn` when gh lists a login and clears it when gh has none. *(Sean's first-time-user test, 2026-11-24:
-with `onCommand:` the Teams step was ticked although the Microsoft sign-in had been abandoned.)* The pages say what
-each sign-in does, for a first-time user. The step for Choose your parts has no `when`.
+ticked when their command runs (`onCommand:`); Connect Claude when Claude is connected, the company's sign-in when its
+profile is signed in, Connect your tools when every tool is (`onContext:`), or their Not Now. The three sign-in steps
+are ticked only once that part is actually signed in (`onContext:`): each part sets its own context key, in its own
+namespace so it still works as an extension of its own, true when signed in and false when signed out or stopped, and
+sends it only when it changes. chirp sets `chirp.signedIn` when a login works and clears it when signed out; jay sets
+`jay.signedIn` while it runs with a sign-in; kestrel sets `kestrel.signedIn` when gh lists a login and clears it when
+gh has none. *(Sean's first-time-user test, 2026-11-24: with `onCommand:` the Teams step was ticked although the
+Microsoft sign-in had been abandoned.)* The pages say what each sign-in does, for a first-time user. The step for
+Choose your parts has no `when`.
 
 ### The side bar's view at a start (2026-12-15)
 
@@ -842,7 +847,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **Walkthrough with a company file:** **Sign in to GitHub** is the first step (a second copy of the step, `when`
     `agenticWorks.company`; the existing one keeps its place, `when` `!agenticWorks.company`; both tick on `kestrel.signedIn`).
     **Connect Claude** then offers the company's gateway only: **Codex only** goes too, since a Codex tab's footer
-    already offers ChatGPT login, an OpenAI API key or Bedrock; the footer line names both.
+    already offers ChatGPT login, an OpenAI API key or Bedrock; the footer line names both. *Since 2026-12-19 GitHub's
+    step comes just after Connect Claude, on the page and in the walkthrough, and the email step is the company order's
+    first: [note 133](133-two-claude-profiles-from-the-company.md).*
   - **Tools installed from the panel:** a server's optional `install` in the company file:
     `{ "github": { "repo": "owner/name", "tag": "latest" | "<tag>", "assets": { "darwin-arm64": "<asset>",
     "darwin-x64": …, "linux-x64": …, "linux-arm64": … } }, "to": "~/.local/bin/<name>" }`. When `register.command`
@@ -908,7 +915,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **Steps and order:** with a company file: GitHub, the gateway (the company's only: key field in place), Talk to
     Claude or Codex, Connect your tools (when it lists servers), Teams, Jira, Search your code, Choose your parts.
     Without one: Connect Claude (subscription, gateway, API key, Bedrock inline), Talk to Claude or Codex, Teams, Jira,
-    GitHub, Search your code, Choose your parts. Steps of a part that is off are hidden, as today.
+    GitHub, Search your code, Choose your parts. Steps of a part that is off are hidden, as today. *Since 2026-12-19
+    GitHub's step comes just after the gateway's, and the company order starts with the email step and the company's
+    sign-in: [note 133](133-two-claude-profiles-from-the-company.md); today's order is under First start, above.*
   - **The pieces it reuses:** the logic behind today's panels (the gateway check and save, Connect Claude's ways, the
     Tools rows, Jira's sign-in) is moved behind one host that the page talks to; the separate panels stay reachable
     from their commands for later use, but the page never opens them.
@@ -1086,7 +1095,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     (`agenticWorks.getStarted.autoTabOpened`); a failed open is tried again after 1, 3 and 10 s while the page is open.
     With no Perch tab open (`perch.sessionOpen`) and the gateway ready, the step offers **Open Claude Tab**.
     *Since 2026-12-18 there is no talk step, and the tab opens by itself only on a company installer's first run,
-    empty: No talk step, below.*
+    empty: No talk step, below. Since 2026-12-19 it opens on the profile new tabs start on, once that can run
+    (`perch.newTabReady`), through `agenticWorks.openFirstTab` and the Agents part's `perch.openFirstTab`: note 133.*
   - *The Teams code:* the page's Sign In to Teams calls `chirp.signIn` with `{ inPlace: true }`, so the code opens
     neither the Teams view nor a notification. The Teams part sets `chirp.signInCodeWaiting` while a code waits and
     answers `chirp.signInCode`; the step shows the code large, its address as text, **Copy code & open**
@@ -1189,10 +1199,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     included in 1.1.44; tests for five cases no test caught, merged in `8de75044`)*:
     - *The file:* the catalog's entry may say `"skillList": { "url": "https://…", "open": ["<group>", …] }`: an https
       address that answers a GET with a JSON array of the catalog's skills, each `{ name, semanticVersion, category,
-      description }` (other fields ignored). `open` names the groups shown first and open until the user closes them.
-      It is allowed only on the skill catalog, and only when its `register` is `http`: the list is fetched with the
-      register's headers, the saved token in them as Claude Code gets it. A bad value makes the file invalid, as a bad
-      `skillCatalog` does. No token in the address.
+      description }` (other fields ignored). `open` names the groups shown first; since 2026-12-19 they start closed
+      like the rest (below), and the name `open` is kept so company files written for it still work. It is allowed only
+      on the skill catalog, and only when its `register` is `http`: the list is fetched with the register's headers, the
+      saved token in them as Claude Code gets it. A bad value makes the file invalid, as a bad `skillCatalog` does. No
+      token in the address.
     - *The fetch:* Agentic Works' `agenticWorks.skillCatalogList` (Tools.catalogList), so the token never leaves Agentic
       Works: `{ skills: [{ name, version, group, description }] }`, the newest version of each name (by its numbers),
       or `{ error }` (no token yet, an HTTP status, no answer in 10 s, not a list). Never logged with the token. The
@@ -1200,11 +1211,20 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       turning the catalog on. Until the answer comes the node says "Loading…".
     - *The tree:* the catalog's row is the node, named "<company>'s skills", with its one switch. On, it opens on its
       groups (by each skill's `category`; none, "other"), each with its count: those `open` names first, in that order,
-      and open; the rest by name, closed. A group's leaves are its skills, by name: the name, its version, and its
-      description on hover. A click on a leaf does nothing: the catalog is one switch, and fetching a skill into the
-      user's own folder is a separate step *(my call)*. Off, the node has nothing under it. Which groups the user opened
-      or closed is kept for the window *(my call)*. The search box finds leaves by name, description or group, showing
-      each match with its group and the node.
+      then the rest by name. Every group starts closed *(Sean, 2026-12-19: "when you open up the skills tab, by defualt
+      the first tree node expands? if we do, can we not do that? show everything collapsed for the first time"; before,
+      the `open` groups started open; built on works7, merged locally into main in `63c545a1` and included in 1.1.50)*.
+      The node itself stays as it was, showing its groups: it has no twisty to close *(my call)*. A group's leaves are
+      its skills, by name: the name, its version, and its description on hover. A click on a leaf does nothing: the
+      catalog is one switch, and fetching a skill into the user's own folder is a separate step *(my call)*. Off, the
+      node has nothing under it. Which groups the user opened or closed is kept for the window *(my call)*. The search
+      box finds leaves by name, description or group, showing each match with its group and the node.
+    - *A line under it (2026-12-20)* *(Sean, with a screenshot of the Skills tab: "is agentic-works-items under …'s
+      skills or not? hard to tell, can we have a horizontal devider?"; it isn't: it is Agentic Works' own skill; built
+      on skills-divider, merged locally into main in `bf15f5a7` and included in 1.1.50)*: a thin line, in the panel
+      border's colour, under the node and all it holds, above the rows that follow, so a skill with no twisty below it
+      doesn't read as one of the catalog's groups. Drawn whether the catalog is on or off, when other skills follow it;
+      the search hides it while either side shows nothing *(my call)*.
     - *The company's copied skills* (its file's `skills`) are no longer under a header of the company's name: each is an
       ordinary row with its switch, `core` beside one on by default, among the user's skills. The header line ("…'s
       skills · N of M on", All on, All off) is gone: the skills a company copies aren't its catalog *(Sean: "do we need
@@ -1214,9 +1234,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   window asked for the address; "can we have email entry box in the walk through?", the domain prefilled, and "as a
   separate step, in case, someone opts out from" the gateway)*.
   - *The file:* `email: { domain, env }` and `steps.email` (`src/company.js`; a bad section is dropped with a note).
-  - *The step* (company order, after GitHub, only with the section): a box ending in `@<domain>` with the cursor
-    before the `@` (since 0.5.15: an empty box showing `your.name@<domain>` in grey, focused when the step opens;
-    a bare name gets `@<domain>` on Save), **Save** (an address on the domain, kept lowercase) and **Not Now**; still editable once ticked.
+  - *The step* (company order, after GitHub, and first since 2026-12-19, note 133; only with the section): a box
+    ending in `@<domain>` with the cursor before the `@` (since 0.5.15: an empty box showing `your.name@<domain>` in
+    grey, focused when the step opens; a bare name gets `@<domain>` on Save), **Save** (an address on the domain, kept
+    lowercase) and **Not Now**; still editable once ticked.
   - *Where it goes:* globalState `agenticWorks.email`, which the parts share (a part's context is made from Agentic Works'); never
     logged. A setting was the other choice, but Agentic Works contributes none of its own today. The Jira form's email starts
     with it. The gateway's `keyCommand` (the Agents part, page and panel alike) and each `command` sign-in's terminal
@@ -1563,6 +1584,23 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the answer is cleaned rather than the question changed)*.
   - *Checked:* the Agents tests (the page's, the host's and the topic's), and Haiku's own answers to the prompt the tab
     had sent, which are now read as the topics they meant. Not yet seen in VS Code.
+- **A bare "NEW:" before a topic is a label too — Built on topic-new-label, merged locally into main in `c13eded3` and
+  included in 1.1.50** *(Sean, 2026-12-19: "why do we have NEW: for the current topic?", then "yes" to the fix as
+  described)*. A tab's working line showed its topic with "NEW:" before it: Haiku had answered so, setting NEW against
+  the SAME its question asks for, and the label was kept, as only a label with the word "topic" in it was left out.
+  Asked again with that topic as the current one, it answered the same way: the tab's topic before it had the label too.
+  A bare `New:` or `New -`, in any case and in bold or not, is now left out as `New topic:` is: SAME behind it is SAME,
+  and the word alone (`NEW`) is no topic. A topic that starts with the word itself ("new login page", "new-user flow")
+  is the topic's own, as is one that starts with a longer word ("news: feed layout"). A topic kept with the label comes
+  back without it at the window's next start, and is asked about without it. The question is as it was, as above *(my
+  call)*. An earlier version kept the word alone (`NEW`) as a topic, and `NEW: SAME` too: such a topic comes back as
+  none, for the next message to name *(my call, after a review)*.
+  - *Checked:* the topic tests, and a host test of tabs coming back with such topics. Each part of the change, undone
+    alone, fails them: the label, the word alone, SAME behind it on a kept topic, and "new" as a whole word. The
+    Agents part's offline tests pass. Not yet seen in VS Code.
+  - *Known limits:* other labels Haiku might make up ("Updated topic:") still show, and so do `NEW` on a line of its
+    own above the topic, `**NEW**` with no colon after it, and a dash with no spaces (`NEW—tab icons`). A topic typed
+    with `New:` before it keeps it until the window's next start.
 - **The working line says Compacting… while Claude compacts — Built (1.1.40)** *(Sean,
   2026-12-11: "when context is compacted on claude, atm, above the composer, it shows working... is it possible to say
   compacting...?", then "yes" to the change as described; built on works2, merged locally into main in `02a176dc` and
@@ -2063,7 +2101,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   New Codex Tab) with `{ fill: 'Hello' }`; Agents' `perch.openGatewayTab`, `perch.newClaude` and `perch.newCodex` take
   it as the new tab's prefill, which the page types in the box with the focus there, so Enter sends it. A tab already
   open is only shown, nothing typed; any other argument (a menu's URI) opens an empty tab. *Since 2026-12-18 Get
-  started types "Hello" in no tab: No talk step, below.*
+  started types "Hello" in no tab: No talk step, below. Since 2026-12-19 `perch.openGatewayTab` is
+  `perch.openFirstTab`: note 133.*
 - **GitHub's sign-in without a terminal — Built (0.5.18).** *(Sean, 2026-11-25, at the terminal's "Authenticate Git
   with your GitHub credentials? (Y/n)": "do we have to use the terminal? no way to make it easier?")* gh run with no
   terminal and no input asks nothing (checked with gh 2.45): it prints a one-time code and GitHub's device page and
@@ -2518,7 +2557,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     and 10 s while the page is open. After four failed opens that window gets no tab, even after a refused key and then
     one that works: before, a refused key gave the tries back *(not in the handoff; the merge's review found it. It
     stays, my call: tries are spent only while the gateway is ready, so four failures mean the Agents part couldn't
-    open a tab, which a new key is unlikely to fix)*. The field keeps its name *(my call)*.
+    open a tab, which a new key is unlikely to fix)*. The field keeps its name *(my call)*. *Since 2026-12-19 the tab
+    opens on the profile new tabs start on, once that can run (`perch.newTabReady`), not on the gateway once
+    `perch.gatewayReady`: [note 133](133-two-claude-profiles-from-the-company.md).*
   - *Gone with the step (my calls):* the rest of its tab: the tab that opened by itself once ever outside a first run
     (its record, `agenticWorks.getStarted.autoTabOpened`), Open Claude Tab, New Claude Tab and New Codex Tab on the
     page, and the refused key's clearing of that record. A refused key still undoes Connect Claude.
@@ -2528,8 +2569,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     globalState, unread. The Agents part's `perch.sessionCount`, `perch.sessionOpen`, `perch.messageSent` and
     `perch.gatewayAnswered`, and `agenticWorks.newCodexTab` (hidden from the palette), have no caller now.
     `agenticWorks.newClaudeTab` stays for the Connect Claude form's New tab, `agenticWorks.newClaudeGatewayTab` for
-    the first run's tab. The walkthrough's page for the step also said how a tab's profile and sign-in work (more
-    tabs, the footer's pill, *Signing in*); no step says it now.
+    the first run's tab (`agenticWorks.openFirstTab` since 2026-12-19, note 133). The walkthrough's page for the step
+    also said how a tab's profile and sign-in work (more tabs, the footer's pill, *Signing in*); no step says it now.
   - *Checked:* the root tests and the Agents part's offline tests. The Get started, page, step details, manifest and
     loader tests were changed first and failed on the old code. In a copy, each put back was caught: "Hello" in the
     first run's tab, the tab outside a first run, New tab's message, and the tab before the gateway is ready. Not yet
@@ -2547,6 +2588,84 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   running, in another VS Code or a window not yet reloaded; it deletes them once none is. The items skill reads both
   versions' current files and takes the one brought to the front last. The names in VS Code and in the code are a
   second change.
+- **Needs you's rules, in one place, and a model after them — Built on works3** *(Sean, 2026-12-18: "atm needs you
+  folders for email chat, they have programmatic rule and llm rules right?", then "what about jira and confluence? let's
+  document all the code-based rules. then, think about model-based filters"; [note 132](132-needs-you-rules.md), its
+  model approved by him the same day ("looks good"); built on works3, from local main at `9d5d96c3`, merged locally into
+  main in `de77fd98` and included in 1.1.50)*. Before it, what landed in Needs you, stayed and left, in Email, Teams,
+  Jira and Confluence, was decided by code alone; the one model, note 129's, wrote a TL;DR for a row already there. The
+  note lists each part's rules and checks as they were, what they let through and miss, and fourteen places where the
+  code differs from notes 117, 121 and 122. Then its design, *Not for you*, now built: in Email and Teams, the TL;DR's
+  run also says whether a row asks something of him, and one it is sure doesn't moves to a folded line under Needs you
+  that the badge doesn't count, with Needs me to bring it back and Clear all; no new model call, at most 100 runs a day,
+  talk's runs 15 minutes apart, and daily counts in each part of its rows, and of what each relaxed rule would let in,
+  before any is relaxed. No rule is relaxed. Its live checks are Sean's.
+- **Two Claude profiles from the company: its gateway and a sign-in — Built on works3** *(Sean, 2026-12-19: "i
+  realize the ai gateway maybe down sometimes, however, the claude enterprise is always available, … so maybe we setup
+  both ai gateway claude enterprise profiles as default?"; [note 133](133-two-claude-profiles-from-the-company.md),
+  approved the same day, "yes"; built on works3, from local main at `bf991dc5`, merged locally into main in `3f40cea9`
+  and included in 1.1.50)*. A company file's `signIn` names a second Claude profile, a sign-in on the company email
+  through the company's single sign-on, beside its gateway's. Everyone with the file gets both, the sign-in profile just
+  before the gateway's and locked as it is, and new tabs on a new machine start on the sign-in; nothing switches between
+  them by itself. Get started's email step comes first, the sign-in's step after it, and Sign in to GitHub moves to just
+  before the skill pack, after Connect Claude, on the page and in VS Code's walkthrough, and GitHub's row after Claude's
+  on the Connections page; a company installer's first run opens its tab on the profile new tabs start on, once that can
+  run. The sign-in opens in the company's own browser program (`signIn.browserCommand`), where its other sign-ins are,
+  so its single sign-on is signed in to once. The sign-in profile may share its account with a profile of the user's
+  own, whose Remove then signs nothing out.
+- **A name asked about, looked up everywhere you can see — Built on search-everywhere** *(Sean, 2026-12-19, of
+  someone outside engineering asking a tab about a project's name: "it may not show up from a repo as you have no
+  access to any repo. however, in some emails or jira ticket or teams chat it may show up", and "it seems we want to
+  extend the search by meaning to everywhere, right?"; then "yes" to searching each place live, the tab trying the
+  ways people write the name, and an index by meaning later; [note 134](134-search-everywhere.md), approved the same
+  day ("looks good"); built on works5's branch search-everywhere, from local main at `bf991dc5`, merged locally into
+  main in `2d51f9da` and included in 1.1.50)*. A Claude tab asked about a name it can't place looks it up on its own,
+  with the person's own access, in their mail, Teams chats and chat names, files, Jira and Confluence, and in the code
+  index where they have repositories, trying the name as typed, joined, hyphenated and as an acronym or what it stands
+  for. Asked in a repository, it looks there first; a well-known product, or a public standard and its letters, it
+  answers from what it knows. It answers in two to four sentences, then its sources: Jira keys that open in the Jira
+  part, pages and files by link, mail by subject, sender and date, chat messages by their chat's name, sender and date,
+  and the places it could not search, a place signed out with where to sign in. Agentic Works' own skill
+  `agentic-works-search` does it with the tools the tab already has; nothing is indexed or kept on the laptop. Measured
+  with ten real names, it found nine, against two without it, at a median of 61 seconds a name against 9. Codex tabs
+  come later: they have none of these tools today.
+- **Needs you on Codex — Built on works6b** *(Sean, 2026-12-19: "what if a company uses only codex?", then "yes" to a
+  design; [note 135](135-needs-you-on-codex.md), approved by him the same day ("approve"); built on works6b, from local
+  main at `3e467a91`, merged locally into main in `66db606b` and included in 1.1.50)*. A machine with no Claude, but
+  with Codex, gets the TL;DRs and Not for you on a small GPT model, run as tab topics run on Codex but with every tool
+  off and the prompt on stdin. A machine with Claude runs on Claude, as today, and never on Codex. One cap of 100 runs a
+  day for both, and the counts say which model judged.
+- **Checking a release, and what leaves the machine — Built on security-md** *(Sean, 2026-12-19: "is there a tool or
+  scanner that can help people to determin the state of the project? like no malice code inside", then "do your
+  suggestions first"; [note 136](136-checking-a-release.md); works4, from local main at `65359e6b`, merged locally into
+  main in `56a0d378` and included in 1.1.50)*. Anyone can check a release from a clone:
+  `node scripts/verify-release.js [<version>]` checks that the release can't be changed and its files are the ones it
+  recorded, GitHub's attestations, that the installer installs its .vsix and is the one the tag makes, that every file
+  in the .vsix is the tag's, a locked npm package's or one of vsce's own, and that the site's installer is the
+  release's; on 1.1.49 every check passed. [SECURITY.md](../../SECURITY.md) says how to report a vulnerability, how
+  changes are checked, with no second reviewer, and what leaves the machine: every host Agentic Works, its installer and
+  the programs it starts connect to, what goes there, when, and what stops it. `test/securityHosts.test.js` fails when a
+  shipped file names a host the list doesn't have, or the list names one no code does. Five findings are left to Sean,
+  the meter still reading in cost mode among them.
+- **A reply that quotes you is a mention in Teams — Built on quoted-reply-is-mention** *(Sean, 2026-12-20, of a
+  colleague's reply in a group chat: "[a colleague] sent me a message yesterday, even mentioned me. why did n't the
+  need you folder have that and the chat was not blinking?", then "yes" to counting it as an @mention;
+  [note 121](121-teams-needs-you.md), *A reply that quotes him*; works4, from local main at `9e60bd6b`, merged locally
+  into main in `6817cae8` and included in 1.1.50)*. The message was Teams' Reply with quote of one of his messages,
+  with no @mention: Teams keeps a quote with no mention, and the part counted only mentions. Now someone else's reply
+  that quotes one of his messages is a mention of him: its chat's row pulses with the red @, and a group chat lands in
+  Needs you with mentions only on, until he answers or clears it. His own quote of his own message, a quote of someone
+  else's, and Teams' older form of a quote aren't.
+- **A PR that waits on a person stops spinning — Built on waits-on-person** *(Sean, 2026-12-20, of a PR its review
+  bot may not approve: "security review is done as human review needed right? but the PR in the PRs window is forever
+  spinning", then "yes" to the fix; [the PRs part's design](../../parts/pull-requests/docs/notes/101-design.md),
+  *States*; works4, from local main at `5de81730`, merged locally into main in `8c061d29` and included in 1.1.50)*. The
+  bot had posted its summary on the head, with a reason it may not approve, and held a commit status pending until a
+  person approves. The row counted that status as a check still running, and running checks come before "needs human
+  review", so the spinner never stopped. Now, once the bot's summary on the head lists blockers, a pending commit
+  status doesn't count as running: the row reads "needs human review", with the bot's reasons in its tooltip, as soon
+  as the check runs finish. Check runs still running, and a pending commit status with no blockers from the bot, still
+  spin.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

@@ -251,6 +251,20 @@ test('mentions only: an unread group mention counts, plain unread messages do no
   assert.deepStrictEqual([reads(h, 'a'), reads(h, 'b'), reads(h, 'c')], [1, 1, 1], 'nothing changed, nothing read');
 });
 
+test('mentions only: a reply quoting one of his messages pulses and needs him like an @mention; his quote of his own does not', async () => {
+  ui.focused = true;
+  const quoting = (id, from, time) => msg(id, from, time, '<attachment id="q"></attachment><p>Thanks. Is there an epic?</p>', {
+    attachments: [{ id: 'q', contentType: 'messageReference', content: JSON.stringify({ messageId: 'q', messagePreview: 'the plan is in the doc',
+      messageSender: { application: null, device: null, user: { id: 'me', displayName: 'Sean Ahn' } } }) }] });
+  const mine = msg('q', 'me', at('09:00'), 'the plan is in the doc');
+  const world = { chats: [chat('a', { lastMessagePreview: msg('ra', 'b', at('11:00')) }), chat('s', { lastMessagePreview: msg('ps', 'b', at('11:30')) })],
+    messages: { a: [quoting('ra', 'b', at('11:00')), mine], s: [msg('ps', 'b', at('11:30')), quoting('rs', 'me', at('10:30')), mine] } };
+  start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).chats.map((r) => [r.id, r.unread, r.mention]), [['a', true, true], ['s', true, false]]);
+  assert.deepStrictEqual(needsOf(view).rows.map((r) => [r.key, r.mention, r.preview]), [['chat:a', true, 'Ben: Thanks. Is there an epic?']]);
+  assert.deepStrictEqual(badge(), { value: 1, tooltip: '1 chat needs you: Chat a' });
+});
+
 test('a group mention read elsewhere loses its red @ in Chats, and stays in Needs you until he posts after it', async () => {
   ui.focused = true;
   const world = { chats: [chat('a', { lastMessagePreview: msg('pa', 'b', at('11:00')) })], messages: { a: [msg('pa', 'b', at('11:00'), 'x', MENTION)] } };
@@ -4695,10 +4709,11 @@ test('Needs you ahead: a mention lands a group chat in Needs you; one run gets t
     const mark = ui.out.length;
     const h = start(aheadWorld(), { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => tldrIn(h, 'chat:g'));
-    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time
-    assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:g', name: 'Ops', unit: 'message', kind: 'chat', me: 'Sean Ahn', messages: [
+    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time. With Not for you's filter on (note 132),
+    // the run is asked to judge, and Ana's mention, the message that put the row there, is marked
+    assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:g', name: 'Ops', unit: 'message', kind: 'group', me: 'Sean Ahn', judge: true, part: 'teams', trigger: 'reason', messages: [
       { from: 'Ben Carter', time: '2026-11-17T11:50:00Z', text: 'Deploy moved to Thursday' },
-      { from: 'Ana Silva', time: '2026-11-17T11:55:00Z', text: `@Sean the key is ${SHORT}, can you check?` },
+      { from: 'Ana Silva', time: '2026-11-17T11:55:00Z', text: `@Sean the key is ${SHORT}, can you check?`, reason: true },
     ] }]);
     assert.ok(h.fetch.calls.some((c) => c.path === '/chats/g/messages?$top=50'), 'the chat\'s newest 50');
     assert.deepStrictEqual(tldrIn(h, 'chat:g'), { lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: 2, unit: 'message',
@@ -4729,6 +4744,9 @@ test('Needs you ahead: a poll with nothing newer makes no run; a newer message w
     await h.api.refresh(); await settle();
     assert.strictEqual(agents.calls.length, 1, 'within two minutes of the last run: none yet');
     clock += 61000;
+    await h.api.refresh(); await settle();
+    assert.strictEqual(agents.calls.length, 1, 'talk (not the message that put the row there) waits 15 minutes: none yet');
+    clock += 15 * 60000;
     await h.api.refresh(); await until(() => tldrIn(h, 'chat:g').to === at('11:58'));
     assert.deepStrictEqual(agents.calls.map((c) => c.messages.map((m) => m.time)), [[at('11:50'), at('11:55')], [at('11:50'), at('11:55'), at('11:58')]]);
     assert.strictEqual(tldrIn(h, 'chat:g').to, at('11:58'));
@@ -4868,9 +4886,9 @@ test("Needs you ahead: a channel mention the channel pass finds: its post and re
     await pass(h); await until(() => agents.calls.length > 0);
     assert.strictEqual(agents.calls.length, 1);
     const spec = agents.calls[0];
-    assert.deepStrictEqual([spec.key, spec.kind, spec.unit, spec.me], [`teams:channel:${TEAM}/${CHAN}`, 'channel', 'message', 'Sean Ahn']);
+    assert.deepStrictEqual([spec.key, spec.kind, spec.unit, spec.me, spec.judge, spec.part, spec.trigger], [`teams:channel:${TEAM}/${CHAN}`, 'channel', 'message', 'Sean Ahn', true, 'teams', 'reason']);
     assert.deepStrictEqual(spec.messages, [
-      { from: 'Ben Carter', time: '2026-11-18T10:00:00Z', text: 'second' },
+      { from: 'Ben Carter', time: '2026-11-18T10:00:00Z', text: 'second', reason: true },
       { from: 'Ana Silva', time: '2026-11-18T10:05:00Z', text: 'can you review it?' },
       { from: 'Ben Carter', time: '2026-11-18T10:10:00Z', text: 'thanks' },
     ], 'the post, then its replies, oldest first');
@@ -4985,8 +5003,9 @@ test("Needs you ahead: a tab whose poll Teams throttled, closed before a poll of
     await until(() => (lastState(view).status || {}).kind === 'throttle');
     assert.strictEqual(lastState(view).status.kind, 'throttle');
     panel.dispose();
-    // Ben writes again, past the two minutes from the last run: the next chats poll's round makes the new TL;DR
-    clock += 3 * 60000;
+    // Ben writes again, past the 15 minutes from the last run (talk, not the message that put the row there): the next
+    // chats poll's round makes the new TL;DR
+    clock += 16 * 60000;
     const newer = msg('g4', 'b', at('11:58'), 'and the rollback plan');
     w.chats[0] = chat('g', { topic: 'Ops', lastMessagePreview: newer }); w.messages.g.unshift(newer);
     h.api.chatPoller.kick(); await until(() => tldrIn(h, 'chat:g').to === at('11:58'));
@@ -5559,4 +5578,390 @@ test("a change made by another window's store redraws Today and the Calendar tab
     other.dispose();
     assert.deepStrictEqual([bellOfRow(view, 'lunch'), tabBell(panel, 'lunch')], ['off', 'off']);
   } finally { dropCompanion(); }
+});
+
+// ---- Not for you (note 132): with the filter on, the TL;DR's run also judges whether the message that put the row
+// there asks something of him; a row it is sure asks nothing goes to the fold, out of the badge, with Needs me and
+// Clear all, and is listed after Needs you. teams/counts keeps what was let in, what moved, and what was left
+// unjudged, and why.
+const { createCounts, dayOf } = require('../src/counts');
+const FILTER = 'agents.needsYouFilter.enabled';
+const kim = (id, time, html) => msg(id, 'k', time, html, { from: { user: { id: 'k', displayName: 'Kim Lee' } } });
+/** Kim Lee's one-to-one: her message after his lands it in Needs you. */
+function kimWorld(text = 'Thanks, that works') {
+  const hers = kim('k2', at('11:50'), text);
+  return { chats: [one('k', hers, { members: [mem('me', 'Sean Ahn'), mem('k', 'Kim Lee')] })],
+    messages: { k: [hers, msg('k1', 'me', at('11:40'), 'the keys are in the vault')] } };
+}
+/** Ops, a group chat: Ben asks the room, then Ana's @mention of Sean, which asks nothing of him. */
+function fyiWorld() {
+  const mention = ana('g3', at('11:55'), '<p>@Sean FYI the deploy is done</p>', MENTION);
+  return { chats: [chat('g', { topic: 'Ops', lastMessagePreview: mention })],
+    messages: { g: [mention, msg('g2', 'b', at('11:50'), 'anyone seen the logs?'), msg('g1', 'me', at('11:40'), 'on it')] } };
+}
+/** As linesOf, with what a run asked to judge adds: its verdict, or (null) none, and `extra`. */
+const judged = (verdict, extra) => (spec) => Object.assign(linesOf(spec), verdict ? { verdict } : null, extra);
+const thanks = judged({ asks: false, kind: 'thanks' });
+/** Needs you's state on the page; none yet before the first render. */
+const needsNow = (view) => ((lastState(view) || {}).needs) || { rows: [], folded: [] };
+const upKeys = (view) => needsNow(view).rows.map((r) => r.key);
+const foldKeys = (view) => (needsNow(view).folded || []).map((r) => r.key);
+/** The day's counts in the window's teams/counts, on the tests' clock. */
+const countsIn = (h) => createCounts({ dir: path.join(h.configDir, 'teams', 'counts'), now: nowAt }).read()[dayOf(nowAt())] || {};
+/** A TL;DR run's reads of a chat: its newest 50 (a poll reads 20). */
+const fullRead = (h, id) => h.fetch.calls.filter((c) => c.path === `/chats/${id}/messages?$top=50`).length;
+
+test("Not for you: the filter on, the run judges Kim's message, marked; its sure no moves her row to the fold, out of the badge, and is counted", async () => {
+  ui.focused = true;
+  let release; const held = new Promise((r) => { release = r; });
+  const agents = agentsStandIn({ answer: (spec) => held.then(() => thanks(spec)) });
+  try {
+    const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => agents.calls.length > 0);
+    assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:k', name: 'Kim Lee', unit: 'message', kind: 'oneOnOne', me: 'Sean Ahn',
+      judge: true, part: 'teams', trigger: 'reason', messages: [{ from: 'Kim Lee', time: at('11:50'), text: 'Thanks, that works', reason: true }] }]);
+    // no delay: the row is in Needs you, and the badge counts it, until its verdict comes
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1]);
+    release(); await until(() => foldKeys(view).length > 0);
+    // kept with the TL;DR: the message it judged, when it was made, and no question of hers
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false });
+    assert.deepStrictEqual([upKeys(view), needsNow(view).folded.map((r) => [r.key, r.preview, r.at]), badge()],
+      [[], [['chat:k', 'a thanks or an ok', at('11:50')]], { value: 0, tooltip: '' }]);
+    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.down.thanks': 1 });
+  } finally { agents.off(); }
+});
+
+test("Not for you: a question in Kim's message keeps her row up whatever the verdict, counted as judged and kept up", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    const h = start(kimWorld('Can you check the keys?'), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => (folderOf(h).get('chat:k') || {}).verdict);
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: true });
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1]);
+    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.up': 1 });
+  } finally { agents.off(); }
+});
+
+test('Not for you: the filter off, no verdict is asked, and one kept leaves the row up, in the badge; on again it folds at once, with no run, and off again it is back', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn();   // lines only, as a run not asked to judge answers
+  ui.config[FILTER] = false;
+  try {
+    const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:k'));
+    // today's kind, which an older Agents part knows too
+    assert.deepStrictEqual(agents.calls.map((c) => [c.judge, c.part, c.trigger, c.kind]), [[false, 'teams', 'reason', 'chat']]);
+    // a verdict on her message, kept while the filter was on (another window's run, before it went off)
+    folderOf(h).put({ key: 'chat:k', verdict: { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false } });
+    await settle(300);
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1], 'off');
+    ui.setConfig(FILTER, true);
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [[], ['chat:k'], 0], 'on again, at once');
+    await settle(60);
+    assert.strictEqual(agents.calls.length, 1, 'no run: the TL;DR kept reaches her message');
+    ui.setConfig(FILTER, false);
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1], 'off again, at once');
+  } finally { agents.off(); delete ui.config[FILTER]; }
+});
+
+test("Not for you: a group's @mention is judged at once; talk after it waits 15 minutes, not 2, runs as talk's, and moves the row only by its verdict on the mention", async () => {
+  ui.focused = true;
+  // the mention's run: an FYI; talk's first: the mention not read; its second: a mention in passing, made later
+  const answers = [judged({ asks: false, kind: 'fyi' }), judged(null, { unjudged: 'not read' }),
+    judged({ asks: false, kind: 'passing' }, { at: '2026-11-17T12:30:05.000Z' })];
+  const agents = agentsStandIn({ answer: (spec) => answers[agents.calls.length - 1](spec) });
+  try {
+    let clock = nowAt();
+    const w = fyiWorld();
+    const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
+    await until(() => foldKeys(view).length > 0);
+    // Ben's question is to the room: for an @mention, only the mention's own text could keep the row up
+    assert.deepStrictEqual([agents.calls[0].trigger, folderOf(h).get('chat:g').verdict.question, needsNow(view).folded[0].preview], ['reason', false, 'an FYI']);
+    const talk = (id, hm, text) => { const m = msg(id, 'b', at(hm), text); w.chats[0] = chat('g', { topic: 'Ops', lastMessagePreview: m }); w.messages.g.unshift(m); };
+    talk('g4', '11:58', 'and the rollback plan');
+    clock += 2 * 60000 + 1000;
+    await h.api.refresh(); await settle();
+    assert.deepStrictEqual([agents.calls.length, foldKeys(view)], [1, ['chat:g']], 'two minutes on: no run, and talk leaves the row in the fold');
+    clock += 13 * 60000;
+    await h.api.refresh(); await until(() => tldrIn(h, 'chat:g').to === at('11:58'));
+    const t = agents.calls[1];
+    assert.deepStrictEqual([t.trigger, t.judge, t.kind, t.messages.filter((m) => m.reason).map((m) => m.time)], ['talk', true, 'group', [at('11:55')]]);
+    assert.deepStrictEqual([foldKeys(view), needsNow(view).folded[0].preview], [['chat:g'], 'an FYI'], "talk's run judged nothing: the verdict before stands");
+    talk('g5', '12:10', 'rolled back');
+    clock += 15 * 60000 + 1000;
+    await h.api.refresh(); await until(() => (needsNow(view).folded[0] || {}).preview === 'a mention in passing');
+    // talk's verdict is on the mention, so it takes the place of the one before
+    assert.deepStrictEqual(folderOf(h).get('chat:g').verdict, { asks: false, kind: 'passing', for: at('11:55'), at: '2026-11-17T12:30:05.000Z', question: false });
+    assert.ok(!Object.keys(countsIn(h)).some((n) => n.includes('unjudged')), "talk's runs judge no row of their own: none counted unjudged");
+  } finally { agents.off(); }
+});
+
+test('Not for you: Needs me on the page brings the row back up, in this window and in another on the same folder, and is counted', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar(); const badge1 = ui.treeViews['chirp.badge'];
+    await until(() => foldKeys(view).length > 0);
+    const h2 = start(kimWorld(), { now: nowAt, configDir: h.configDir }); const view2 = ui.resolveSidebar(); const badge2 = ui.treeViews['chirp.badge'];
+    await until(() => foldKeys(view2).length > 0);
+    assert.deepStrictEqual([badge1.badge.value, badge2.badge.value], [0, 0]);
+    view.webview._receive({ type: 'needsMe', key: 'chat:k', at: needsNow(view).folded[0].at });
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge1.badge.value], [['chat:k'], [], 1], 'here, at once');
+    await until(() => upKeys(view2).length > 0);
+    assert.deepStrictEqual([upKeys(view2), foldKeys(view2), badge2.badge.value], [['chat:k'], [], 1], 'the other window, from the folder');
+    assert.deepStrictEqual([folderOf(h2).get('chat:k').held, countsIn(h)['teams.oneOnOne.back'], agents.calls.length], [at('11:50'), 1, 1]);
+  } finally { agents.off(); }
+});
+
+test("Not for you: Clear all on the page clears the fold's rows as it showed them; a row a newer message brought up meanwhile is left", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    const w = kimWorld();
+    const bens = msg('b2', 'b', at('11:45'), 'Thanks!');
+    w.chats.push(one('b', bens)); w.messages.b = [bens];
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => foldKeys(view).length === 2);
+    const shown = needsNow(view).folded.map((r) => ({ key: r.key, at: r.at }));
+    // Ben writes again, as another window's poll records it: his row is up until its verdict comes
+    folderOf(h).put({ key: 'chat:b', theirs: { id: 'b3', time: at('11:58'), from: 'Ben Carter', text: 'One more: can you look?', tip: 'One more: can you look?' } });
+    await until(() => upKeys(view).includes('chat:b'));
+    view.webview._receive({ type: 'clearAll', rows: shown });
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:b'], [], 1]);
+    assert.deepStrictEqual([folderOf(h).get('chat:k').cleared, !!folderOf(h).get('chat:b').cleared], [at('11:50'), false]);
+    assert.strictEqual(countsIn(h)['teams.oneOnOne.cleared.fold'], 1);
+  } finally { agents.off(); }
+});
+
+test("Not for you: the day's runs used, nothing is claimed or read and the row stays up, unjudged: counted so with the filter on", async () => {
+  for (const filter of [true, false]) {
+    ui.focused = true;
+    const agents = agentsStandIn({ ready: () => ({ ok: false, why: "the day's 100 runs are used", cap: true }) });
+    ui.config[FILTER] = filter;
+    try {
+      const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar();
+      await until(() => agents.asked.length > 0); await settle(60);
+      assert.deepStrictEqual([agents.calls.length, fullRead(h, 'k'), fs.existsSync(claimsDir(h))], [0, 0, false], `filter ${filter}`);
+      assert.deepStrictEqual([upKeys(view), badge().value], [['chat:k'], 1], `filter ${filter}`);
+      assert.deepStrictEqual(countsIn(h), Object.assign({ 'teams.oneOnOne.in': 1 }, filter ? { 'teams.oneOnOne.unjudged.cap': 1 } : {}), `filter ${filter}`);
+      h.api.dispose();
+    } finally { agents.off(); delete ui.config[FILTER]; }
+  }
+});
+
+test('Not for you: the Agents part not ready (no Claude sign-in): no run goes, and the rows in the fold stay there', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ ready: () => ({ ok: false, why: 'no Claude sign-in' }) });
+  try {
+    // Kim's row folded by an earlier run; Ana's mention in Ops waits for its first
+    const w = aheadWorld(); const k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
+    const kept = { key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee', face: 'k', hidden: false,
+      theirs: { id: 'k2', time: at('11:50'), from: 'Kim Lee', text: 'Thanks, that works', tip: 'Thanks, that works' },
+      tldr: { lines: ['Kim thanks you.'], count: 1, unit: 'message', to: at('11:50'), at: '2026-11-17T11:51:00.000Z' },
+      verdict: { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T11:51:00.000Z', question: false } };
+    start(w, { now: nowAt, configDir: folderWith([kept]) }); const view = ui.resolveSidebar();
+    await until(() => agents.asked.length > 0); await settle(60);
+    assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [0, ['chat:g'], ['chat:k'], 1]);
+  } finally { agents.off(); }
+});
+
+test("Not for you: needs-you.teams lists Needs you's rows, then the fold's: how many, and each one's name, ids and kind; the filter off, the list as before", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: (spec) => (spec.key === 'teams:chat:k' ? thanks(spec) : linesOf(spec)) });
+  try {
+    const w = aheadWorld(); const k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
+    const h = start(w, { now: nowAt }); ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('# Not for you'));
+    const ops = ['## Ops', '  ids: chat id g', `  newest: Ana Silva, ${stamp(at('11:55'))}: @Sean the key is ${SHORT}, can you check?`, ...headerLines(tldrIn(h, 'chat:g'), '  ')];
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '', ...ops, '',
+      '# Not for you: 1, judged by a small model to ask nothing of you; Needs me in the sidebar brings one back.',
+      '',
+      '## Kim Lee',
+      '  ids: chat id k',
+      '  not for you: a thanks or an ok',
+      ''].join('\n'));
+    ui.setConfig(FILTER, false);
+    assert.strictEqual(listOf(h), [...LIST_HEAD, '', ...ops, '',
+      '## Kim Lee',
+      '  ids: chat id k',
+      `  newest: Kim Lee, ${stamp(at('11:50'))}: Thanks, that works`,
+      ...headerLines(tldrIn(h, 'chat:k'), '  '),
+      ''].join('\n'));
+  } finally { agents.off(); delete ui.config[FILTER]; }
+});
+
+test('Not for you: a run for the message that put the row there, left unjudged, is counted by why with the filter on; off, or after Sign Out, not', async () => {
+  const cases = [['not read', judged(null, { unjudged: 'not read' }), 'unjudged.notRead'],
+    ['no verdict', judged(null, { unjudged: 'no verdict' }), 'unjudged.noVerdict'],
+    ['a verdict of another shape', judged({ asks: false, kind: 'gossip' }), 'unjudged.noVerdict'],
+    ['no lines', () => ({ none: 'x' }), 'unjudged.failed'],
+    ['thrown', () => { throw new Error('x'); }, 'unjudged.failed']];
+  for (const [how, answer, event] of cases) {
+    for (const filter of [true, false]) {
+      ui.focused = true;
+      const agents = agentsStandIn({ answer });
+      ui.config[FILTER] = filter;
+      try {
+        const mark = ui.out.length;
+        const h = start(kimWorld(), { now: nowAt }); ui.resolveSidebar();
+        await until(() => tldrIn(h, 'chat:k') || tldrSaid(mark).length > 0);
+        assert.deepStrictEqual(countsIn(h), Object.assign({ 'teams.oneOnOne.in': 1 }, filter ? { [`teams.oneOnOne.${event}`]: 1 } : {}), `${how}, filter ${filter}`);
+        assert.ok(!('verdict' in folderOf(h).get('chat:k')), `${how}, filter ${filter}: no verdict kept`);
+        h.api.dispose();
+      } finally { agents.off(); delete ui.config[FILTER]; }
+    }
+  }
+  // Sign Out while the run is out: his doing, not a failure; and the counts stay
+  ui.focused = true;
+  let release; const held = new Promise((r) => { release = r; });
+  const agents = agentsStandIn({ answer: () => held.then(() => ({ none: 'x' })) });
+  try {
+    const mark = ui.out.length;
+    const h = start(kimWorld(), { now: nowAt }); ui.resolveSidebar();
+    await until(() => agents.calls.length > 0);
+    await ui.commands['chirp.signOut'](); await settle();
+    release(); await until(() => tldrSaid(mark).length > 0);
+    assert.deepStrictEqual([tldrSaid(mark), countsIn(h)], [['TL;DR of Kim Lee: none: x'], { 'teams.oneOnOne.in': 1 }]);
+  } finally { agents.off(); }
+});
+
+test('Not for you: a run stopped by a Sign Out, or by the filter going off, counts nothing unjudged, also when it throws (Ruling 9)', async () => {
+  const got = {};   // each case's counts, the run ended
+  // a Sign Out while the run's read, or the run, is out; then it throws
+  for (const where of ['the read', 'the run']) {
+    ui.focused = true;
+    let release; const held = new Promise((r) => { release = r; });
+    let reading = false;
+    const agents = agentsStandIn({ answer: () => held.then(() => { throw new Error('x'); }) });
+    try {
+      const mark = ui.out.length;
+      const w = kimWorld();
+      if (where === 'the read') {
+        w.fail = async (p) => {
+          if (p !== '/chats/k/messages?$top=50') return null;
+          reading = true; await held; return new Response('{}', { status: 404 });
+        };
+      }
+      const h = start(w, { now: nowAt }); ui.resolveSidebar();
+      await until(() => (where === 'the read' ? reading : agents.calls.length > 0));
+      await ui.commands['chirp.signOut'](); await settle();
+      release(); await until(() => tldrSaid(mark).length > 0);
+      got[`a Sign Out, then ${where} throws`] = [tldrSaid(mark).length, countsIn(h)];
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+  // the filter switched off while the run is out (asked to judge): however it ends
+  const cases = [['no lines', () => ({ none: 'x' })], ['thrown', () => { throw new Error('x'); }],
+    ['not read', judged(null, { unjudged: 'not read' })]];
+  for (const [how, answer] of cases) {
+    ui.focused = true;
+    let release; const held = new Promise((r) => { release = r; });
+    const agents = agentsStandIn({ answer: (spec) => held.then(() => answer(spec)) });
+    try {
+      const mark = ui.out.length;
+      const h = start(kimWorld(), { now: nowAt }); ui.resolveSidebar();
+      await until(() => agents.calls.length > 0);
+      ui.setConfig(FILTER, false);
+      release(); await until(() => tldrIn(h, 'chat:k') || tldrSaid(mark).length > 0);
+      got[`the filter off, then ${how}`] = [agents.calls[0].judge, countsIn(h)];
+      h.api.dispose();
+    } finally { agents.off(); delete ui.config[FILTER]; }
+  }
+  const none = { 'teams.oneOnOne.in': 1 };
+  assert.deepStrictEqual(got, {
+    'a Sign Out, then the read throws': [1, none], 'a Sign Out, then the run throws': [1, none],
+    'the filter off, then no lines': [true, none], 'the filter off, then thrown': [true, none], 'the filter off, then not read': [true, none],
+  });
+});
+
+test("Not for you: Kim's message that came while her row's run was out is judged too: one more run, for it, after the two minutes; its no folds the row", async () => {
+  ui.focused = true;
+  // her first message's run: unsure; her second's: a thanks
+  const answers = [judged({ asks: null, kind: null }), thanks];
+  const agents = agentsStandIn({ answer: (spec) => answers[agents.calls.length - 1](spec) });
+  try {
+    let clock = nowAt();
+    // she wrote A (11:50), then B (11:52) after the poll that found A and before the run read the chat: the chat is
+    // read, so no poll reads its messages, and the list shows A until the next poll
+    const w = kimWorld();
+    const b = kim('k3', at('11:52'), 'All set now');
+    w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:59') };
+    w.messages.k.unshift(b);
+    const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
+    await until(() => (folderOf(h).get('chat:k') || {}).verdict);
+    assert.deepStrictEqual([agents.calls[0].trigger, agents.calls[0].messages.map((m) => [m.time, !!m.reason]), folderOf(h).get('chat:k').verdict.for,
+      tldrIn(h, 'chat:k').to], ['reason', [[at('11:50'), true], [at('11:52'), false]], at('11:50'), at('11:52')]);
+    // the next poll finds B, the row's message now, with no verdict on it; within two minutes of the run, no run yet
+    w.chats[0] = Object.assign({}, w.chats[0], { lastMessagePreview: b });
+    clock += 60000;
+    await h.api.refresh(); await settle(60);
+    assert.deepStrictEqual([agents.calls.length, upKeys(view)], [1, ['chat:k']]);
+    clock += 61000;
+    await h.api.refresh(); await until(() => foldKeys(view).length > 0);
+    assert.deepStrictEqual([agents.calls.length, (agents.calls[1] || {}).trigger, ((agents.calls[1] || {}).messages || []).filter((m) => m.reason).map((m) => m.time)],
+      [2, 'reason', [at('11:52')]]);
+    assert.deepStrictEqual([folderOf(h).get('chat:k').verdict.for, foldKeys(view), badge().value], [at('11:52'), ['chat:k'], 0]);
+  } finally { agents.off(); }
+});
+
+test('Not for you: a message whose run kept its TL;DR but no verdict (not read, no verdict, an older Agents part) runs no more while no newer message comes', async () => {
+  const cases = { 'not read': judged(null, { unjudged: 'not read' }), 'no verdict': judged(null, { unjudged: 'no verdict' }), 'an older Agents part': linesOf };
+  for (const [how, answer] of Object.entries(cases)) {
+    ui.focused = true;
+    const agents = agentsStandIn({ answer });
+    try {
+      let clock = nowAt();
+      const h = start(kimWorld(), { now: () => clock }); const view = ui.resolveSidebar();
+      await until(() => tldrIn(h, 'chat:k'));
+      // later passes, past the two minutes between runs and the ten a failed run waits
+      for (const minutes of [3, 11]) {
+        clock = nowAt() + minutes * 60000;
+        await h.api.refresh(); await settle(60);
+      }
+      assert.deepStrictEqual([agents.calls.length, upKeys(view), !!folderOf(h).get('chat:k').verdict], [1, ['chat:k'], false], how);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('his first name typed in a group chat (note 132): the message and the chat are counted once, across polls', async () => {
+  ui.focused = true;
+  const hit = msg('n2', 'b', at('11:55'), 'Sean, can you look?');
+  const world = { chats: [chat('g', { lastMessagePreview: hit }), chat('d', { chatType: 'oneOnOne', lastMessagePreview: msg('n3', 'b', at('11:56'), 'Sean?') })],
+    messages: { g: [hit, msg('n1', 'b', at('11:50'), 'Seanna said hi')], d: [msg('n3', 'b', at('11:56'), 'Sean?')] } };
+  const h = start(world, { now: nowAt }); ui.resolveSidebar(); await settle();
+  const names = () => Object.fromEntries(Object.entries(countsIn(h)).filter(([k]) => k.startsWith('teams.firstName.')));
+  assert.deepStrictEqual(names(), { 'teams.firstName.message': 1, 'teams.firstName.chat': 1 }, "the one-to-one's is not counted");
+  const next = msg('n4', 'b', at('11:58'), 'anyone?');
+  world.chats[0] = chat('g', { lastMessagePreview: next }); world.messages.g.unshift(next);
+  await h.api.refresh(); await settle();
+  assert.ok(reads(h, 'g') >= 2, 'read again');
+  assert.deepStrictEqual(names(), { 'teams.firstName.message': 1, 'teams.firstName.chat': 1 }, 'once a day, whatever the polls');
+  assert.ok(!JSON.stringify(countsIn(h)).includes('Sean'));
+});
+
+test("his first name typed in a group chat (note 132): a message the count can't read is logged, and the chat's poll goes on", async () => {
+  ui.focused = true;
+  // Ben's newest is unread; his message before it, read already, has mentions of a shape Graph never gives
+  const odd = msg('n2', 'b', at('11:57'), 'Sean, can you look?', { mentions: {} });
+  const newest = msg('n3', 'b', at('11:59'), 'ok');
+  const world = { chats: [chat('g', { lastMessagePreview: newest, viewpoint: { lastMessageReadDateTime: at('11:58') } })], messages: { g: [newest, odd] } };
+  const mark = ui.out.length;
+  const h = start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(lastState(view).chats.map((r) => [r.id, r.unread, r.unreadCount]), [['g', true, 1]], "the reads ended: Chats has the chat's unread count");
+  assert.ok(ui.out.slice(mark).some((l) => /TypeError/.test(l) && /nameCalls/.test(l)), 'logged');
+  assert.deepStrictEqual(Object.keys(countsIn(h)).filter((k) => k.startsWith('teams.firstName.')), []);
+});
+
+test("Not for you: the run's by reaches the record, and a Codex-judged row counts apart, down and back", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'thanks' }, { by: 'codex' }) });
+  try {
+    const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => foldKeys(view).length > 0);
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict, { asks: false, kind: 'thanks', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false, by: 'codex' });
+    view.webview._receive({ type: 'needsMe', key: 'chat:k', at: needsNow(view).folded[0].at });
+    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.codex.down.thanks': 1, 'teams.oneOnOne.codex.back': 1 });
+  } finally { agents.off(); }
 });

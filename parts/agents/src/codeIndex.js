@@ -176,12 +176,27 @@ class CodeIndex {
     return ok ? { files: r.files, why: typeof r.why === 'string' ? r.why : null } : null;
   }
 
+  /**
+   * The index panel's totals (note 206): the service's count over every copy it keeps up to date, { meaning, totals:
+   * { repositories: { copies, indexed, failed, files, sections, vectors, with_sections, by_meaning, off } } }, totals
+   * null before the service has read the switches; null when no service answers in `timeoutMs`, on Windows, or for an
+   * answer not of that shape (an older service's "no such op" among them).
+   */
+  async totals(timeoutMs = 10000) {
+    if (process.platform === 'win32') return null;
+    const r = await this._ask({ op: 'totals' }, timeoutMs);
+    if (!r || typeof r.meaning !== 'boolean' || !('totals' in r)) return null;
+    const t = r.totals;
+    if (t !== null && !(t && typeof t === 'object' && t.repositories && typeof t.repositories === 'object')) return null;
+    return { meaning: r.meaning, totals: t };
+  }
+
   /** The service's progress.json (its queue, what it is doing, and why it is paused), parsed; null when there is none. */
   progress() {
     try { const j = JSON.parse(fs.readFileSync(path.join(this.baseDir(), 'progress.json'), 'utf8')); return j && typeof j === 'object' ? j : null; } catch (_) { return null; }
   }
 
-  /** Whether the user paused the indexer (from the status bar): the file `paused` in the service's folder. */
+  /** Whether the user paused the indexer (from the index panel or the status bar): the file `paused` in the service's folder. */
   paused() { return fs.existsSync(path.join(this.baseDir(), 'paused')); }
 
   /** Pause the indexer, or let it go on: the file is made (0600) or removed. */

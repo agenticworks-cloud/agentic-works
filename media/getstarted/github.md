@@ -5,8 +5,8 @@ code. **Copy code & open** copies it and opens GitHub's device page in your brow
 it. The step then sets git up to use the sign-in, says who you are signed in as, and the PRs tab fills in. **Cancel**
 stops it; a code lasts 15 minutes. **Add Another Account** signs in one more.
 
-With your company's setup this step comes first: tools your company set up for Claude may be downloaded from GitHub
-with this same sign-in, in **Connect your tools**.
+With your company's setup this step comes before **Connect your tools**: tools your company set up for Claude may be
+downloaded from GitHub with this same sign-in.
 
 This step is ticked once `gh` has a login.
 

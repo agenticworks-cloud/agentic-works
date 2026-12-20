@@ -891,12 +891,19 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   and step names, as Get started does *(my call)*. Since 2026-12-03 both pages are smaller, since this one read
   large. The title is at 1.2em (was 1.4em) and each row's name is at the text's own size, bold (was 1.1em).
   Merged locally into main in b19938d and included in 1.1.34.
-- **Its rows** are Get started's sign-in steps, with their names and their controls in place: Sign in to GitHub,
-  Connect Claude (or the company's `steps.gateway`), Connect your tools (a row per company tool, as there), Sign in to
+- **Its rows** are Get started's sign-in steps, with their names and their controls in place: Connect Claude (or the
+  company's `steps.gateway`), Sign in to GitHub, Connect your tools (a row per company tool, as there), Sign in to
   Teams, Connect Jira and Confluence. Codex, which has no step, gets one *(my guess, agreed)*, named `Codex`, with
-  Log In and Device Code. In Get started's order ([call 25](#design-calls)). A part that is off has no row, as on
-  Get started. Get started's other steps (Talk to…, Search your code, Choose your parts) aren't connections and have
-  none *(my call)*.
+  Log In and Device Code. In Get started's order ([call 25](#design-calls); GitHub's row was first with a company
+  file until 2026-12-19). A part that is off has no row, as on Get started. Get started's other steps (Talk to…,
+  Search your code, Choose your parts) aren't connections and have none *(my call)*.
+  - Since profiles ([note 205](../../parts/agents/docs/notes/205-profiles.md), *The Connections page*), Claude's place
+    holds a row per profile, each with its way's buttons. A Claude sign-in's are **Sign In** and then **Change…**, for
+    its name and icon; a profile the user added has **Rename** and **Remove** too.
+  - Since 2026-12-19 the company's sign-in profile's row has **Sign In** alone: the profile is locked, as the
+    gateway's is, and a Change… asked for it anyway does nothing, which the output says. Like the gateway's profile, it
+    shows the company's mark (`icons.claude`, where the file has one) in a tab's footer and list; a tab on it shows no
+    gateway budget, which shows on the gateway's profile only ([note 133](133-two-claude-profiles-from-the-company.md)).
 - **A part and the tool that keeps its sign-in** (Jira and a company `command` row, say) can disagree: the Jira part
   signed out while the row's check still passes. The row then shows the part's state, with the tool's under it, as a
   note. Its button is the part's own one-click way back first (Teams and Jira: Refresh, which signs in again with what
@@ -1266,10 +1273,11 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     listener skips these five keys. Why: the design leaves Get started as it is, and a re-render at every part's poll
     could interrupt typing in its Jira form. If wrong: Get started refreshes less often than the keys change, and
     shows none of them.
-25. **The rows' order and names** are Get started's: with a company file GitHub, Claude, your tools, Teams, Jira;
+25. **The rows' order and names** are Get started's: with a company file Claude, GitHub, your tools, Teams, Jira;
     without one Claude, Teams, Jira, GitHub. Then Codex, named `Codex`. GitHub's accounts read `<login> · gh` or
     `<login> · VS Code`, then the account's state and its reason, each with its Sign In; connected, the row reads
-    `Signed in as <logins>`.
+    `Signed in as <logins>`. *With a company file GitHub came first until 2026-12-19, when it moved after Claude as
+    on Get started ([note 133](133-two-claude-profiles-from-the-company.md)).*
 26. **The tools rows** are checked when the page is made, if they never were, as Get started checks them; not when
     it comes to the front. Each keeps when it was last checked.
 27. **The views' link** shows only while the view shows a lost connection: the Teams view signed out; Jira's or

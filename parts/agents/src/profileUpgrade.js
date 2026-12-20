@@ -73,7 +73,9 @@ function profileForWay(list, way, ctx = {}) {
  * (listedFor: the company's, for the gateway with a usable company file; else one on the same login folder, gateway
  * file, key file, or AWS profile and region), so none is made twice; else the walkthrough's own, when it is of that way
  * and not the company's, edited to the new target (`edited`); else a new one, named as the upgrade names it (`made`).
- * That profile alone is marked, and it is Claude's last used; one marked before stays as it is, unmarked.
+ * That profile alone is marked, and it is Claude's last used; one marked before stays as it is, unmarked. But a
+ * gateway key saved while the company names a sign-in profile (`ctx.companySignIn`, note 133) leaves a last used that
+ * is listed as it is, so new tabs stay where a sign-in done first in Get started put them.
  * @returns {{ list: object, id: string, edited: boolean, made: boolean }}
  */
 function setUpWalkthrough(list, way, ctx = {}) {
@@ -86,7 +88,9 @@ function setUpWalkthrough(list, way, ctx = {}) {
       : madeFor(list, way, ctx);
   const next = JSON.parse(JSON.stringify(r.list));   // a profile reused is in the caller's list: marked on a copy
   for (const p of next.profiles) { if (p.id === r.id) p.walkthrough = true; else delete p.walkthrough; }
-  return { list: P.noteUsed(next, r.id), id: r.id, edited, made: !listed && !edited };
+  const last = (next.last || {}).claude;
+  const held = way === 'gateway' && !!ctx.companySignIn && !!last && next.profiles.some((p) => p.id === last && p.vendor === 'claude');
+  return { list: held ? next : P.noteUsed(next, r.id), id: r.id, edited, made: !listed && !edited };
 }
 
 /** The list with Claude's profile for the way Connect Claude was on, else the last tab's place, made and set as last

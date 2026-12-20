@@ -1,6 +1,6 @@
-// The Email sidebar page: the search box while it is open, the Needs you section, quick links, an All-folders picker,
-// the Focused/Other toggle, then a flat list of three-line rows. Everything is built with createElement/textContent;
-// message data never reaches innerHTML.
+// The Email sidebar page: the search box while it is open, the Needs you section (Not for you at its foot), quick
+// links, an All-folders picker, the Focused/Other toggle, then a flat list of three-line rows. Everything is built with
+// createElement/textContent; message data never reaches innerHTML.
 (function () {
   'use strict';
   const vscode = acquireVsCodeApi();
@@ -17,7 +17,20 @@
   needsHead.append(needsTw, needsName, needsLine);
   const needsNote = el('div', 'note needs-note'); needsNote.hidden = true;
   const needsList = el('div', 'list needs-list'); needsList.setAttribute('role', 'list'); needsList.setAttribute('aria-label', 'Needs you');
-  needsSec.append(needsHead, needsNote, needsList);
+  // Not for you (note 132): the threads a model is sure ask nothing of him, after Needs you's list, while there are
+  // any. Its line, with their count, opens and closes them: closed at first, and as he leaves it for the page's life.
+  // Open, the line has Clear all, which clears the rows shown; each row has Needs me beside its Clear
+  const notForSec = el('div', 'fold'); notForSec.hidden = true;
+  const notForHead = el('div', 'fold-head'); notForHead.setAttribute('role', 'button'); notForHead.tabIndex = 0;
+  const notForTw = el('span', 'tw'), notForCount = el('span', 'ql-line');
+  const clearAll = btn('Clear all', 'clear-all', (e) => {
+    e.stopPropagation();   // the line's own click opens and closes it
+    if (notForRows.length) post({ type: 'clearAll', rows: notForRows.map((r) => ({ id: r.id, emailId: r.emailId })) });
+  });
+  notForHead.append(notForTw, el('span', 'ql-name', 'Not for you'), notForCount, clearAll);
+  const notForList = el('div', 'list fold-list'); notForList.setAttribute('role', 'list'); notForList.setAttribute('aria-label', 'Not for you');
+  notForSec.append(notForHead, notForList);
+  needsSec.append(needsHead, needsNote, needsList, notForSec);
   let needsOpen = true;
   const drawFold = () => {
     needsTw.textContent = needsOpen ? '▾' : '▸'; needsHead.setAttribute('aria-expanded', String(needsOpen));
@@ -27,6 +40,19 @@
   needsHead.addEventListener('click', fold);
   needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fold(); } });
   drawFold();
+  let notForOpen = false;
+  let notForRows = [];   // the fold's rows as the last state has them
+  const drawNotFor = () => {
+    notForSec.hidden = !notForRows.length;
+    notForTw.textContent = notForOpen ? '▾' : '▸'; notForHead.setAttribute('aria-expanded', String(notForOpen));
+    notForCount.textContent = String(notForRows.length);
+    clearAll.hidden = !notForOpen; notForList.hidden = !notForOpen;
+    notForList.replaceChildren(...(notForOpen ? notForRows.map(renderRow) : []));
+  };
+  const toggleNotFor = () => { notForOpen = !notForOpen; drawNotFor(); };
+  notForHead.addEventListener('click', toggleNotFor);
+  // Enter on Clear all is the button's own
+  notForHead.addEventListener('keydown', (e) => { if (e.target === notForHead && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleNotFor(); } });
   const quick = el('div', 'quicklinks');
   const foldersWrap = el('div', 'folders-wrap');
   const foldersLabel = el('label', 'folders-label', 'All folders');
@@ -84,6 +110,8 @@
     if (n.note) needsNote.append(el('span', null, n.note.text));
     needsList.replaceChildren();
     for (const r of n.rows || []) needsList.append(renderRow(r));
+    notForRows = Array.isArray(n.folded) ? n.folded : [];
+    drawNotFor();
 
     quick.replaceChildren();
     for (const q of s.quickLinks || []) {
@@ -142,6 +170,12 @@
     top.append(el('span', 'name', r.name), el('span', 'time', r.time));
     const sub = el('div', 'line subject-line');
     sub.append(el('span', 'subject', r.subject));
+    // a row of Not for you (note 132): Needs me, beside its Clear, brings it back up for the email it was shown for
+    if (r.fold) {
+      const m = btn('Needs me', 'needs-me', (e) => { e.stopPropagation(); post({ type: 'needsMe', id: r.id, emailId: r.emailId }); });
+      m.title = 'Needs me: back to Needs you';
+      sub.append(m);
+    }
     if (r.clearable) {
       const c = btn('✕', 'clear', (e) => { e.stopPropagation(); post({ type: 'clear', id: r.id }); });
       c.title = 'Clear'; c.setAttribute('aria-label', 'Clear');

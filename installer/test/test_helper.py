@@ -87,8 +87,19 @@ class SettingsTests(_Case):
                 "workbench.activityBar.location": "top",
                 "workbench.editor.enablePreview": False,
                 "workbench.editor.closeEmptyGroups": False,
+                "workbench.statusBar.visible": False,
             },
         )
+
+    def test_status_bar_hidden_unless_the_user_set_it(self) -> None:
+        # Sean, 2026-12-19: no status bar by default. View > Appearance > Status Bar writes the key, and a value the
+        # user set is kept, so a status bar turned back on stays on through later installs
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.statusBar.visible"], False)
+        (self.user / "settings.json").write_text(json.dumps({"workbench.statusBar.visible": True}))
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.statusBar.visible"], True,
+                      "a value the user set is kept")
 
     def test_files_open_in_tabs_of_their_own_and_an_emptied_group_stays(self) -> None:
         # Sean, in the profile (2026-11-28): a file opened from the Explorer replaced the one before it (VS Code's preview
@@ -217,6 +228,7 @@ class SettingsTests(_Case):
             b'{"chat.disableAIFeatures":true,"workbench.startupEditor":"none",'
             b'"workbench.secondarySideBar.defaultVisibility":"hidden","workbench.activityBar.location":"top",'
             b'"workbench.editor.enablePreview":false,"workbench.editor.closeEmptyGroups":false,'
+            b'"workbench.statusBar.visible":false,'
             b'"agents.firstStart.openClaudeTab":false}'  # false: the Agents part already opened its tab
         )
         (self.user / "settings.json").write_bytes(raw)
@@ -558,20 +570,26 @@ class LayoutTests(_Case):
         con.close()
         return json.loads(row[0]) if row else {}
 
-    def test_vendor_title_buttons_hidden_with_the_layout(self) -> None:
-        # Claude Code's and Codex's "open" buttons sit on every editor's title bar (Get started included); hidden as
-        # a right-click in the title bar would, in the same one-time write as the icons
+    def test_title_buttons_hidden_with_the_layout(self) -> None:
+        # Agents' two buttons are the only ones left on an editor's title bar (Sean, 2026-12-19): Claude Code's and
+        # Codex's "open" buttons (on every editor's, Get started included), VS Code's Split Editor, and its Unlock
+        # Group (on every Claude or Codex tab, whose group Agents locks) with Lock Group, its twin in a floating
+        # window; hidden as a right-click in the title bar would, in the same one-time write as the icons
         self.assertEqual(self._layout()[0], 0)
         self.assertEqual(self._hidden_commands(), {"EditorTitle": [
-            "claude-vscode.editor.openLast", "claude-vscode.terminal.open", "chatgpt.openSidebar"]})
+            "claude-vscode.editor.openLast", "claude-vscode.terminal.open", "chatgpt.openSidebar",
+            "workbench.action.splitEditor", "workbench.action.unlockEditorGroup", "workbench.action.lockEditorGroup"]})
 
     def test_hidden_title_buttons_merge_with_what_is_there(self) -> None:
-        mine = {"EditorTitle": ["workbench.action.splitEditor", "chatgpt.openSidebar"], "ViewTitle": ["x.y"]}
+        # the user's own hides kept, in their order; ours added after them, each once
+        mine = {"EditorTitle": ["markdown.showPreviewToSide", "workbench.action.splitEditor", "chatgpt.openSidebar"],
+                "ViewTitle": ["x.y"]}
         self._make_db({"menu.hiddenCommands": json.dumps(mine)})
         self.assertEqual(self._layout()[0], 0)
         self.assertEqual(self._hidden_commands(), {"EditorTitle": [
-            "workbench.action.splitEditor", "chatgpt.openSidebar", "claude-vscode.editor.openLast",
-            "claude-vscode.terminal.open"], "ViewTitle": ["x.y"]})
+            "markdown.showPreviewToSide", "workbench.action.splitEditor", "chatgpt.openSidebar",
+            "claude-vscode.editor.openLast", "claude-vscode.terminal.open", "workbench.action.unlockEditorGroup",
+            "workbench.action.lockEditorGroup"], "ViewTitle": ["x.y"]})
 
     def test_hidden_title_buttons_left_alone_when_not_json(self) -> None:
         self._make_db({"menu.hiddenCommands": "not json"})
@@ -921,6 +939,7 @@ class ProfileTests(_Case):
         "workbench.activityBar.location": "top",
         "workbench.editor.enablePreview": False,
         "workbench.editor.closeEmptyGroups": False,
+        "workbench.statusBar.visible": False,
     }
 
     def _list(self, location: str = "-3919205c", name: str = "Acme Works") -> None:

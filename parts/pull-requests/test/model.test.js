@@ -165,6 +165,45 @@ test('needs human review waits on someone else: not in the badge, reasons in the
   assert.deepStrictEqual(rowState(pr()).detail, []);
 });
 
+test('a commit status left pending once the review bot may not approve waits on a person, not on checks', () => {
+  // The bot posts its summary, then holds a commit status pending until someone approves: no spinner forever.
+  const held = { name: 'sign-off', state: 'pending', commitStatus: true };
+  const s = rowState(pr({ reviews: [summary(1, 0)], mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED',
+    checks: [{ name: 'test', state: 'success' }, held] }));
+  assert.strictEqual(s.rule, 4);
+  assert.strictEqual(s.text, 'needs human review');
+  assert.strictEqual(s.dot, 'dim');
+  assert.deepStrictEqual(s.action, { kind: 'open' });
+  // nothing else running: updating the branch restarts nothing
+  assert.deepStrictEqual(rowState(pr({ reviews: [summary(1, 0)], mergeState: 'BEHIND', checks: [held] })).detail, []);
+});
+
+test('a pending commit status still spins without the review bot\'s blockers on the head', () => {
+  const status = { name: 'ci/legacy', state: 'pending', commitStatus: true };
+  assert.strictEqual(rowState(pr({ checks: [status] })).rule, 6);
+  assert.strictEqual(rowState(pr({ reviews: [summary(0, 2)], checks: [status] })).rule, 6, 'findings only: the bot may approve');
+  assert.strictEqual(rowState(pr({ reviews: [summary(1, 0, 'old')], checks: [status] })).rule, 6, 'blockers on an older commit');
+});
+
+test('check runs still running spin even when the review bot may not approve', () => {
+  const held = { name: 'sign-off', state: 'pending', commitStatus: true };
+  const s = rowState(pr({ reviews: [summary(1, 0)], checks: [{ name: 'test', state: 'pending' }, held] }));
+  assert.strictEqual(s.rule, 6);
+  assert.strictEqual(s.text, 'checks 0/2');
+  // past the first page of checks: unknown ones may still be running
+  assert.strictEqual(rowState(pr({ reviews: [summary(1, 0)], checks: [held, { name: 'more checks', state: 'pending' }] })).rule, 6);
+});
+
+test('an older request for changes stands once only the held commit status is pending', () => {
+  // The bot has reviewed the head, so no re-review is under way to replace the request (design 101, "States", rule 5).
+  const stale = { body: 'x', state: 'CHANGES_REQUESTED', commitOid: 'old1', submittedAt: '2026-01-01T00:00:00Z' };
+  const held = { name: 'sign-off', state: 'pending', commitStatus: true };
+  const s = rowState(pr({ reviewDecision: 'CHANGES_REQUESTED', reviews: [stale, summary(1, 0)],
+    checks: [{ name: 'test', state: 'success' }, held] }));
+  assert.strictEqual(s.rule, 5);
+  assert.strictEqual(s.text, 'changes requested');
+});
+
 test('behind base comes before checks running: the update restarts them anyway', () => {
   const running = [{ name: 'review', state: 'pending' }, { name: 'test', state: 'success' }];
   const s = rowState(pr({ mergeState: 'BEHIND', checks: running }));

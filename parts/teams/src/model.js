@@ -2,6 +2,7 @@
 // What a chat row shows: its name, preview, unread state and count, and whether it mentions Sean (design 101, "Row states";
 // the rules are in "Builder's decisions from the plan").
 const { htmlToText } = require('./html');
+const { quoteOf } = require('./quotes');
 
 const PREVIEW_CHARS = 80;
 const TOOLTIP_CHARS = 1000;
@@ -77,8 +78,15 @@ function tooltipText(chat, meId, hide = (t) => t) {
   return `${u.id === meId ? 'You' : u.displayName}: ${text}`;
 }
 
+/**
+ * Whether a message calls on Sean: it @mentions him, or it is someone else's reply that quotes one of his messages,
+ * which Teams keeps with no mention (note 121, "A reply that quotes him").
+ */
 function mentionsUser(message, meId) {
-  return (message.mentions || []).some((m) => m && m.mentioned && m.mentioned.user && m.mentioned.user.id === meId);
+  const him = (m) => m && m.mentioned && m.mentioned.user && m.mentioned.user.id === meId;
+  if ((message.mentions || []).some(him)) return true;
+  const q = fromId(message) !== meId && quoteOf(message);
+  return !!(q && q.fromId === meId);
 }
 
 const isMeeting = (chat) => chat.chatType === 'meeting';

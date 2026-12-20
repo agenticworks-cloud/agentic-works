@@ -16,6 +16,7 @@ const { isDefaultFolder, writeAtomic } = require('./profileFolder');
 const { SIGN_IN_CLEARS, SIGN_IN_REMOVES } = require('./profileLaunch');
 const Share = require('./usageShare');
 const SignInBrowser = require('./signInBrowser');
+const SignInProgram = require('./signInProgram');
 
 const CACHE_KEY = 'perch.meter.limits';    // where ~/.claude's reading was kept before it was shared (usageShare): read once
 const CODEX_SECRET = 'perch.codex.apiKey';   // where an earlier build kept the OpenAI key, in VS Code's secret storage (moveCodexKey)
@@ -78,6 +79,9 @@ class MeterHost {
     this.claudeProgram = program || (() => ({ path: '', from: 'none' }));
     this.signIn = null;                // the login running in a terminal, while it is waited for
     this.signInOpening = null;         // while a login asks where its page opens, before its terminal is there: { dir, ended }
+    this.signInsEnded = new Map();     // why each folder's last sign-in ended, by folderKey (endedWhy)
+    // told (dir, where) as a steered sign-in's page opens, and (dir, '') as the sign-in ends; dir as folderKey keys it
+    this.onSignInOpened = null;
     this.loginPollMs = 2000;
     this.pagePollMs = 250;             // how often a steered sign-in looks for the page Claude Code hands over (note 205)
     this.pageWaitMs = 15000;           // with none by then, its account is named as for a sign-in that opens as before
@@ -417,6 +421,13 @@ class MeterHost {
   busy() { return !!this.signIn || !!this.signInOpening; }
 
   /**
+   * Why the last sign-in in `claudeDir` (none given: ~/.claude) ended: 'closed' when the company's sign-in window was
+   * closed (runSignInProgram), else '' (a login, its terminal closed, the wait run out, Remove). '' too while one waits
+   * there, and before any.
+   */
+  endedWhy(claudeDir) { return this.signInsEnded.get(folderKey(claudeDir)) || ''; }
+
+  /**
    * Resolves true once a login is there, in `claudeDir` (none given: ~/.claude), false when the wait runs out. Polled; the
    * credentials file may not exist yet. While that folder's login runs in a terminal, this is that login's wait (see
    * watchSignIn).
@@ -441,21 +452,30 @@ class MeterHost {
    * is there that was not there when it began, until the terminal is closed (on Windows it closes as the program ends),
    * or until the wait runs out. The credentials of an old login may still be there, so their being there is not enough.
    * Resolves true when a new login is there. `steer`, for a sign-in whose page opens where login planned it: the page
-   * Claude Code hands the script in its folder is looked for until it comes, then opened (openSignInPage); the folder
-   * goes with the sign-in.
-   * @param {{ plan: { argv: string[], where: string, private: boolean }, dir: string, email?: string }|null} [steer]
+   * Claude Code hands the script in its folder is looked for until it comes, then opened (openSignInPage), or given to
+   * the company's sign-in program when the steer has one (runSignInProgram, note 133); the folder goes with the
+   * sign-in, and the program, still running, is stopped. `s.end(ok, why)` ends it, `why` kept for endedWhy: 'closed'
+   * when the company's sign-in window was closed, else ''.
+   * @param {{ plan: { argv: string[], where: string, private: boolean }|null, dir: string, email?: string,
+   *   program?: { argv: string[], env: object }|null, folder: string }|null} [steer]  plan: null for a program with no
+   *   browser known here; folder: the sign-in's, as folderKey keys it
    */
   watchSignIn(terminal, claudeDir, steer = null) {
     const was = this.loginStamp(claudeDir), t0 = Date.now();
     const landed = () => { const now = this.loginStamp(claudeDir); return !!now && now !== was; };
-    let finish, over = false, pageTimer = null;
-    const s = { terminal, dir: folderKey(claudeDir), done: new Promise((resolve) => { finish = resolve; }) };
-    s.end = (ok) => {
-      if (over) return;
-      over = true; clearInterval(timer); clearInterval(pageTimer); closed.dispose();
+    let finish, pageTimer = null;
+    // over: once it has ended; program: the company's sign-in program, while it runs (runSignInProgram)
+    const s = { terminal, dir: folderKey(claudeDir), over: false, program: null, done: new Promise((resolve) => { finish = resolve; }) };
+    this.signInsEnded.delete(s.dir);   // a new sign-in there: none ended yet
+    s.end = (ok, why = '') => {
+      if (s.over) return;
+      s.over = true; clearInterval(timer); clearInterval(pageTimer); closed.dispose();
+      if (s.program) s.program.stop();
       if (steer) SignInBrowser.dropCatcher(steer.dir);
       if (this.signIn === s) this.signIn = null;
+      this.signInsEnded.set(s.dir, why);
       finish(ok);
+      this.signInOpened(s.dir, '');
       // a login landed in a folder a tab is on: its reading, asked now (~/.claude's is the window's poll's, as its file changes)
       if (ok) this.signedIn(claudeDir);
     };
@@ -476,7 +496,7 @@ class MeterHost {
           return;
         }
         clearInterval(pageTimer);   // opened once: a page handed over again is the terminal's to show
-        this.openSignInPage(url, steer);
+        if (steer.program) this.runSignInProgram(url, steer, s); else this.openSignInPage(url, steer);
       }, this.pagePollMs));
     }
     this.signIn = s;
@@ -513,22 +533,81 @@ class MeterHost {
   /**
    * The page Claude Code handed over, `url`, opened as `plan` says, and where said, with the account to sign in as. A page
    * that isn't Anthropic's isn't opened: the terminal shows its link, and the account is named as for a sign-in that
-   * opens as before. A browser that doesn't start leaves the page to the system's browser, as before, with that notice.
+   * opens as before. A browser that doesn't start leaves the page to the system's browser, as before, with that notice,
+   * and so does no plan (a sign-in for the company's program, with no browser known here). `why`: the company's sign-in
+   * program didn't open it (runSignInProgram), said first. Where it opened is told to onSignInOpened.
    */
-  async openSignInPage(url, { plan, email }) {
+  async openSignInPage(url, { plan, email, folder }, why = '') {
     if (!SignInBrowser.isSignInPage(url)) {
       this.trace('sign-in: the page Claude Code handed over isn\'t Anthropic\'s, so it isn\'t opened: the terminal shows its link');
       if (email) vscode.window.showInformationMessage(asBefore(email));
       return;
     }
-    if (await SignInBrowser.launch([...plan.argv, url])) {
-      vscode.window.showInformationMessage(`Perch: the sign-in opened in ${plan.where}${plan.private ? ', where no account is signed in' : ''}.${email ? ` Sign in there as ${email}.` : ''}`);
+    if (plan && await SignInBrowser.launch([...plan.argv, url])) {
+      vscode.window.showInformationMessage(`Perch: ${why ? `${why}, so ` : ''}the sign-in opened in ${plan.where}${plan.private ? ', where no account is signed in' : ''}.${email ? ` Sign in there as ${email}.` : ''}`);
+      this.signInOpened(folder, plan.where);
       return;
     }
-    this.trace(`sign-in: ${plan.argv[0]} didn't start, so the page goes to the system's browser`);
+    if (plan) this.trace(`sign-in: ${plan.argv[0]} didn't start, so the page goes to the system's browser`);
     // the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again (ruling 7, note 130)
     Promise.resolve(vscode.env.openExternal(url)).catch((e) => this.trace(`sign-in: the page couldn't be opened: ${(e && e.message) || e}`));
-    if (email) vscode.window.showInformationMessage(asBefore(email));
+    if (email) vscode.window.showInformationMessage(why ? `Perch: ${why}, so the sign-in opened in your browser: ${asBefore(email).slice('Perch: '.length)}` : asBefore(email));
+    this.signInOpened(folder, 'your browser');
+  }
+
+  /**
+   * The page Claude Code handed over, `url`, given to the company's sign-in program (`steer.program`, note 133), the
+   * callback prefix after it: the `redirect_uri` the page names, on this machine. The program opens it in its own
+   * browser, where the company's other sign-ins are, and once it runs it is said so, and where the page opened told;
+   * one that can't be started (not installed yet, its company file already there, say) is said nothing of, and the
+   * fallback below alone says where the page opened. Its end, unless the sign-in is over by then (which stopped it):
+   * exit 0 with a callback line, requested here as the browser would have, and nothing more; exit 2, its window
+   * closed, ends the sign-in as closing its terminal would ('closed'); anything else, and the page opens as planned
+   * (openSignInPage), saying why. So does a page whose callback isn't on this machine, given to no program; one that
+   * isn't Anthropic's isn't opened. The callback line holds a one-time code: never traced, shown or passed on.
+   */
+  async runSignInProgram(url, steer, s) {
+    const anthropic = SignInBrowser.isSignInPage(url), prefix = anthropic ? SignInProgram.callbackOf(url) : '';
+    if (!prefix) {
+      if (anthropic) this.trace('sign-in: the page\'s callback isn\'t on this machine, so the company\'s sign-in program isn\'t run');
+      return this.openSignInPage(url, steer, anthropic ? 'the sign-in\'s callback isn\'t on this machine' : '');
+    }
+    const run = s.program = SignInProgram.startSignInProgram([...steer.program.argv, url, prefix], { env: steer.program.env, timeoutMs: LOGIN_WAIT_MS });
+    this.trace('sign-in: its page goes to the company\'s sign-in program');
+    if (await run.started && !s.over) {
+      vscode.window.showInformationMessage(`Perch: the sign-in opened in your company's sign-in window.${steer.email ? ` Sign in there as ${steer.email}.` : ''}`);
+      this.signInOpened(s.dir, 'your company\'s sign-in window');
+    }
+    const r = await run.done;
+    if (s.program === run) s.program = null;
+    if (s.over) return;   // its answer is no longer wanted
+    // its end, by its exit or signal: never its output, which may hold the callback's code
+    const ended = `the company's sign-in program ${r.error ? `couldn't be started (${r.error})` : `ended with ${r.signal || `code ${r.code}`}`}`;
+    if (r.code === 2) {
+      this.trace(`sign-in: ${ended}, its window closed, so the sign-in ends`);
+      this.closeSignIn(s, 'closed');
+      return;
+    }
+    let why = r.code === 3 ? 'the company\'s sign-in program found no browser to open' : 'the company\'s sign-in program didn\'t open it', more = '';
+    if (r.code === 0) {
+      const line = SignInProgram.callbackLine(r.out, prefix);
+      if (line && await SignInProgram.deliverCallback(line)) { this.trace(`sign-in: ${ended}, and its callback was answered`); return; }
+      if (s.over) return;
+      why = 'the company\'s sign-in program gave no sign-in back';
+      more = line ? ', its callback unanswered' : ', giving no callback';
+    }
+    this.trace(`sign-in: ${ended}${more}, so the page opens as planned`);
+    return this.openSignInPage(url, steer, why);
+  }
+
+  /**
+   * Tells onSignInOpened where the page of the sign-in in folder `dir` (as folderKey keys it) opened, `where`, while
+   * that sign-in waits; '' as it ends. Nothing once the window is closing.
+   */
+  signInOpened(dir, where) {
+    if (this.disposed || typeof this.onSignInOpened !== 'function') return;
+    if (where && !(this.signIn && this.signIn.dir === dir)) return;   // over meanwhile: its end has been told
+    try { this.onSignInOpened(dir, where); } catch (e) { this.trace(`sign-in: where its page opened couldn't be told: ${(e && e.message) || e}`); }
   }
 
   /**
@@ -546,10 +625,14 @@ class MeterHost {
    * Log in to the subscription, with Claude Code's own sign-in run in a terminal: in `claudeDir`, a sign-in profile's
    * folder of its own, else in ~/.claude. One at a time: pressed again while one waits, its terminal is brought back.
    * Given `email`, the account it is for, its page opens where that account is, or, with `privateWindow`, in a private
-   * window, where this machine's browser allows (openingFor); else as before, with a notice naming the account.
+   * window, where this machine's browser allows (openingFor); else as before, with a notice naming the account. Given
+   * `program`, the company's sign-in program (note 133), its page goes to that program wherever a page can be handed
+   * over (steerable), the plan kept for when the program doesn't open it (runSignInProgram).
    * Returns true when a sign-in was opened, false when none was.
+   * @param {{ claudeDir?: string, email?: string, privateWindow?: boolean,
+   *   program?: { argv: string[], env: object }|null }} [o]
    */
-  async login({ claudeDir, email, privateWindow = false } = {}) {
+  async login({ claudeDir, email, privateWindow = false, program: companyProgram = null } = {}) {
     const waiting = () => {
       if (this.signIn) this.signIn.terminal.show();
       vscode.window.showInformationMessage('Perch: a Claude login is already waiting for you, in the Claude login terminal.');
@@ -572,14 +655,16 @@ class MeterHost {
       // Where its page opens (note 205, "Where a sign-in opens"): Claude Code opens it with the program BROWSER names, here
       // a script in a folder of the sign-in's own that hands the page over (SignInBrowser.makeCatcher), and the page is
       // opened as planned (watchSignIn). Asked only where it can be steered, so a sign-in that can't opens at once. None
-      // opens after the window closes, or after Remove ended it meanwhile (endSignIn)
+      // opens after the window closes, or after Remove ended it meanwhile (endSignIn). With the company's program (note
+      // 133), the page is handed over for it even with no plan, which is then for when it doesn't open the page
       let opening = null, catcher = null;
-      if (this.steerable() && (email || privateWindow)) {
+      const toProgram = !!companyProgram && this.steerable();
+      if (toProgram || (this.steerable() && (email || privateWindow))) {
         const asking = this.signInOpening = { dir: own, ended: false };
         try { opening = await this.openingFor({ email, privateWindow }); } finally { this.signInOpening = null; }
         if (this.disposed || asking.ended) return false;
       }
-      if (opening) {
+      if (opening || toProgram) {
         try { catcher = SignInBrowser.makeCatcher(this.context.globalStorageUri.fsPath); } catch (e) {
           this.trace(`sign-in: no folder for its page, so it opens as before: ${(e && e.message) || e}`);
         }
@@ -590,7 +675,7 @@ class MeterHost {
       const terminal = vscode.window.createTerminal(Object.assign({ name: 'Claude login' }, run.options));
       terminal.show();
       if (run.text) terminal.sendText(run.text);
-      this.watchSignIn(terminal, claudeDir, catcher ? { plan: opening, dir: catcher.dir, email } : null);
+      this.watchSignIn(terminal, claudeDir, catcher ? { plan: opening, dir: catcher.dir, email, program: toProgram ? companyProgram : null, folder: own } : null);
       if (!catcher && email) vscode.window.showInformationMessage(asBefore(email));
       return true;
     }
@@ -639,8 +724,12 @@ class MeterHost {
     if (!key) return;
     if (this.signInOpening && this.signInOpening.dir === key) this.signInOpening.ended = true;
     if (!this.signingIn(claudeDir)) return;
-    const s = this.signIn;
-    s.end(false);
+    this.closeSignIn(this.signIn);
+  }
+
+  /** Sign-in `s` over without a login, `why` kept for endedWhy, then its terminal closed, as closing it would. */
+  closeSignIn(s, why = '') {
+    s.end(false, why);
     try { s.terminal.dispose(); } catch (_) { /* closed already */ }
   }
 
@@ -654,4 +743,4 @@ class MeterHost {
   }
 }
 
-module.exports = { MeterHost };
+module.exports = { MeterHost, folderKey };

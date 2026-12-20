@@ -24,7 +24,7 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   **More…** adds 25 more. The Inbox shows its Focused emails, as Outlook does, with **Other** first inside it. A row
   in your own email names who it went to ("To: Ana Silva, +1"). A draft opens in Outlook on the web. Open folders are
   read again after each check that works, **Check Now**'s too, while the view is on screen. Only Needs you's rows
-  count in the badge, wherever Outlook sorted them, and only they can be cleared.
+  count in the badge, wherever Outlook sorted them, and only they and Not for you's (below) can be cleared.
 - **The search**: the magnifying glass in the title bar, or **Email: Search**, opens a search box at the top of the
   sidebar, above Needs you, with your last search's words in it. Type words ("budget", or `from:ana`,
   `subject:budget`) and press Enter to search all your mail, as Outlook does. The results are the list under the quick
@@ -59,27 +59,57 @@ company's own app or a token file, Email has mail if that login does (the Teams 
 What Email keeps is in `~/.config/agentic-works/email/`, shared by every window and editor on the machine: the emails
 that count, your clears, where the checks got to, and the replies being sent. The copies agents read are in
 `~/.cache/agentic-works/copies/email/`: one for each open thread, deleted when the last tab showing it closes in any
-window, and `~/.cache/agentic-works/current.email`, the thread last in front. All of it is readable only by you, and Teams' **Sign Out**, or a
-sign-in as another account, deletes it. What the secret check's rules find (a key, a token, a password) is hidden in
-the copies and in the list's subjects and previews, while the thread's tab shows the real text; an agent can use a
-hidden value only through `aw-secret`, once you allow its command
-([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these folders are, and what happens to an older
+window, and `~/.cache/agentic-works/current.email`, the thread last in front. All of it is readable only by you, and
+Teams' **Sign Out**, or a sign-in as another account, deletes it, but for Needs you's counts (below). What the secret
+check's rules find (a key, a token, a password) is hidden in the copies and in the list's subjects and previews, while
+the thread's tab shows the real text; an agent can use a hidden value only through `aw-secret`, once you allow its
+command ([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these folders are, and what happens to an older
 version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Each Needs you thread can have a TL;DR made ahead: one or two short lines, what waits on you first, which show when you
 hover the row, at the end of the chat **Ask** opens, and in the thread's copy. Email reads the thread and hands the
 emails after your last reply, their secrets hidden, to the Agents part, which runs a small model; it does so while the
 Agents part is on, and its setting `agents.needsYouTldr.enabled` too (on by default). One window makes each TL;DR,
-after claiming the thread in `~/.config/agentic-works/email/claims/`, which Sign Out empties with the rest.
-`~/.cache/agentic-works/needs-you.email` lists the threads in Needs you now, each with its TL;DR, for an agent asked
-"what needs me?"; it goes with the copies, and when that setting is turned off
-([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
+after claiming the thread in `~/.config/agentic-works/email/claims/`, which Sign Out empties with the rest. The
+Agents part makes at most 100 runs a day, Email's and Teams' together
+([note 132](../../docs/notes/132-needs-you-rules.md)). `~/.cache/agentic-works/needs-you.email` lists the threads in
+Needs you now, each with its TL;DR, for an agent asked "what needs me?"; it goes with the copies, and when that setting
+is turned off ([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
+
+With the Agents part's `agents.needsYouFilter.enabled` on too (on by default), the run that makes a thread's TL;DR
+also says whether its newest email that counts asks something of you; it is told your name beside your address, and
+whom each email went to ("to you alone", "to you and 12 others", "you on CC"). A thread it is sure asks nothing goes
+to **Not for you**: a line at the foot of Needs you with its own count, closed at first, and open or closed as you
+leave it for the page's life. Needs you's count and the badge leave it out. Open, the line has **Clear all**, and each
+row shows the kind the model gave ("a newsletter", "a sales follow-up") in place of the first words, with **Needs
+me** beside its **Clear**. Needs me brings the thread back up to Needs you, in every window, until a newer email of it
+counts, which is judged afresh. Needs me and Clear all act only on a thread whose row is still the email shown, and
+Clear all clears it only up to that email, so one that came since stays. `needs-you.email` then ends with a *Not for
+you* part: each thread's subject, conversation id and kind. With this setting, the TL;DR's or the Agents part off,
+nothing is judged and every thread is in Needs you; the verdicts kept fold their threads again when it is back on
+([note 132](../../docs/notes/132-needs-you-rules.md)). Where the Agents part ran the TL;DR on Codex, because the
+machine has no Claude, those counts carry `.codex`: `email.toYou.codex.down.<kind>`, `email.toYou.codex.up`,
+`email.toYou.codex.back` ([note 135](../../docs/notes/135-needs-you-on-codex.md)).
+
+Needs you's counts are in `~/.config/agentic-works/email/counts/`, by day, for 90 days. They hold no text, name or
+address, as each count is a file named by a hash, so Sign Out leaves them. Each thread drawn counts as
+`email.toYou.<event>`, across windows; the events are Teams': `in` (once a day for its email), `up` or `down.<kind>`
+(its verdict, once, on the day it was made), `back` (Needs me), `cleared.up|fold`, `answered.up|fold`, and
+`unjudged.cap|failed|notRead|noVerdict`. A reply sent from a thread's tab is recorded as a clear, so it counts as one.
+Once a day, after a check that worked, one window reads the Inbox's mail since the last such read, 24 hours back at
+most, and counts what came from a person with you on CC and not in To, by email and by thread: `email.cc.email` and
+`email.cc.thread`, what a rule that took CC would let in, with no model run. A sender is judged a person by its address
+alone, with no header read, so these may count high. `cc-read.json` beside them keeps where that read began. Nothing
+shows the counts: they are read by hand, or by an agent ([note 132](../../docs/notes/132-needs-you-rules.md)).
 
 ## Settings
 
 | Setting | Default | What it does |
 |---|---|---|
 | `email.agentFiles` | on | Writes copies of the email threads you open, for agents to read; off deletes them. |
+
+Needs you's TL;DRs and Not for you follow the Agents part's `agents.needsYouTldr.enabled` and
+`agents.needsYouFilter.enabled`, both on by default (above).
 
 The part's switch, `agenticWorks.email.enabled`, is in the root README's
 [table](../../README.md#switching-parts-on-and-off); switching Email off deletes the copies too.

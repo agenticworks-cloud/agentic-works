@@ -72,7 +72,7 @@ function setup(o = {}) {
   const store = createNeedsStore({ dir, watch: noWatch });
   const views = []; const logs = [];
   let confOn = o.confOn !== undefined ? o.confOn : true;
-  const check = createNeedsCheck({ store, now: () => NOW, log: (e) => logs.push(e), onView: (v) => views.push(v), confluenceOn: () => confOn });
+  const check = createNeedsCheck({ store, now: () => NOW, log: (e) => logs.push(e), onView: (v) => views.push(v), confluenceOn: () => confOn, counts: o.counts || null });
   check.show(ME);
   const s = { dir, store, check, views, logs, last: () => views[views.length - 1], setConf: (v) => { confOn = v; } };
   made.push(s);
@@ -547,4 +547,104 @@ test('signedIn: a sign-in made in this window owns the folder: another account\'
   assert.deepStrictEqual(s.last().rows.map((r) => r.key), ['jira:ACME-2']);
   s.check.signedIn(ME);
   assert.strictEqual(s.last().count, 1, 'his own folder: kept as it is');
+});
+
+// ---- the counts (note 132)
+const fakeCounts = () => { const list = []; return { list, add: (n, k) => { list.push([n, k]); return true; }, once: () => true }; };
+
+test('the rows drawn are counted in, and a row cleared or answered afterwards is counted as it left', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts });
+  const api = jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }),
+    'ACME-2': ticket('ACME-2', { comments: [mentioning('c2', ana, -9)] }) });
+  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(counts.list.map((c) => c[0]).sort(), ['jira.mention.in', 'jira.mention.in']);
+  assert.deepStrictEqual(counts.list.map((c) => c[1]).sort(), [`jira:ACME-1|${at(-10)}`, `jira:ACME-2|${at(-9)}`]);
+  counts.list.length = 0;
+  s.check.clear('jira:ACME-1');
+  s.check.answered('jira', 'ACME-2', { comment: true });
+  assert.deepStrictEqual(counts.list.filter((c) => !c[0].endsWith('.in')).sort(), [
+    ['jira.mention.answered', `jira:ACME-2|${at(-9)}`], ['jira.mention.cleared', `jira:ACME-1|${at(-10)}`]]);
+});
+
+test('without counts, or with no account shown, nothing is counted and nothing throws', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts });
+  s.check.hide();
+  await s.check.poll({ api: jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }), conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(counts.list, [], 'rows not shown: none counted');
+  const plain = setup();
+  await plain.check.poll({ api: jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }), conf: confluence(), meId: ME, alive });
+  await plain.check.watched({ api: jira({}), meId: ME, alive });
+  assert.strictEqual(plain.last().count, 1);
+});
+
+const watchedApi = (tickets) => {
+  const api = jira(tickets, { hits: (q) => (q.startsWith('watcher') ? Object.keys(tickets) : []) });
+  const search = api.search;
+  api.searches = [];
+  api.search = async (jql, opts) => { api.searches.push([jql, opts]); return search(jql, opts); };
+  return api;
+};
+
+test('watched counts a person\'s comment on a watched ticket, not his own, an app\'s, nor one that mentions him', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts });
+  const api = watchedApi({
+    'ACME-1': ticket('ACME-1', { comments: [comment('c1', ben, -10), comment('c2', ana, -5), comment('c3', me, -4)] }),
+    'ACME-2': ticket('ACME-2', { comments: [comment('c4', me, -3), comment('c5', person('acc-bot', 'Automation', 'app'), -3), mentioning('c6', ben, -2)] }),
+    'ACME-3': ticket('ACME-3', { comments: [comment('c7', ben, -30)] }) });
+  await s.check.watched({ api, meId: ME, alive });
+  assert.deepStrictEqual(api.searches, [['watcher = currentUser() AND (assignee != currentUser() OR assignee is EMPTY) AND updated >= "-20m"',
+    { fields: 'summary', max: 50 }]]);
+  assert.deepStrictEqual(counts.list, [['jira.watched.comment', 'c1'], ['jira.watched.comment', 'c2'], ['jira.watched.ticket', 'ACME-1']]);
+});
+
+test('watched asks for the comments of the last 20 minutes', async () => {
+  const s = setup({ counts: fakeCounts() });
+  const api = watchedApi({ 'ACME-1': ticket('ACME-1') });
+  const asked = [];
+  const since = api.commentsSince;
+  api.commentsSince = async (k, at0) => { asked.push([k, at0]); return since(k, at0); };
+  await s.check.watched({ api, meId: ME, alive });
+  assert.deepStrictEqual(asked, [['ACME-1', at(-20)]]);
+});
+
+test('two checks in one slot search once; the next slot searches again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jira-counts-'));
+  const { createCounts } = require('../src/counts');
+  const api = watchedApi({ 'ACME-1': ticket('ACME-1', { comments: [comment('c1', ben, -10)] }) });
+  const a = createCounts({ dir, now: () => NOW }); const b = createCounts({ dir, now: () => NOW });
+  const one = setup({ counts: a }); const two = setup({ counts: b });
+  NOW = T0;
+  // what the sweep does: the slot's first caller reads
+  for (const [c, s] of [[a, one], [b, two], [a, one]]) {
+    if (c.once('jira.watched.' + Math.floor(NOW / 900000))) await s.check.watched({ api, meId: ME, alive });
+  }
+  assert.strictEqual(api.searches.length, 1);
+  NOW += 900000;
+  if (a.once('jira.watched.' + Math.floor(NOW / 900000))) await one.check.watched({ api, meId: ME, alive });
+  assert.strictEqual(api.searches.length, 2);
+});
+
+test('watched does nothing once alive() is false or the folder is another account\'s, and logs a throw without throwing', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts });
+  const api = watchedApi({ 'ACME-1': ticket('ACME-1', { comments: [comment('c1', ben, -10)] }) });
+  await s.check.watched({ api, meId: ME, alive: () => false });
+  nameFolder(s.dir, 'acc-other');
+  await s.check.watched({ api, meId: ME, alive });
+  assert.strictEqual(api.searches.length, 0);
+  nameFolder(s.dir, ME);
+  // alive() turns false during the search: stopped quietly, nothing counted
+  let on = true;
+  api.search = async () => { on = false; return [{ key: 'ACME-1' }]; };
+  await s.check.watched({ api, meId: ME, alive: () => on });
+  assert.deepStrictEqual(counts.list, []);
+  // a throw is logged and ends it
+  s.logsExpected = true;
+  api.search = async () => { throw fail(500); };
+  await s.check.watched({ api, meId: ME, alive });
+  assert.strictEqual(s.logs.length, 1);
+  assert.deepStrictEqual(counts.list, []);
 });

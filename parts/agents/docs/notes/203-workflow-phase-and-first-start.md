@@ -238,14 +238,35 @@ The other phases are unchanged, and Build without a ledger is the plain `Build`.
 - **Total** is the number of `### Task <N>:` headings in the plan the ledger's first line names
   (`# SDD ledger — plan: <path>`, relative to the ledger's repo root, or absolute).
 - **Which ledger.** A tab's folder is often not where the ledger is (the session works in one repo, the plan is built in
-  a worktree), so the ledger is the last one any tool call of the session named: a path containing `/.superpowers/sdd/`
-  and ending `/progress.md`, in a command, a file path or a sub-agent's prompt (`ledgerOfInput` in `src/phase.js`, a
-  regex over the input's text). Else the plan in the Build skill's args: its ledger is at its repo's git root, under the
-  plan's basename. A ledger with no first line takes its plan from the args too. Else no count.
+  a worktree), so the ledgers are the ones the session's tool calls named: a path containing `/.superpowers/sdd/` and
+  ending `/progress.md`, in a command, a file path or a sub-agent's prompt (`ledgerOfInput` in `src/phase.js`, a regex
+  over the input's text). The tab keeps the last eight named, the newest first (`ledgers`), and counts from the first
+  that can be read of those for the newest one's plan (its `.superpowers/sdd/<plan>` folder). Else the plan in the Build
+  skill's args, when it has that name or no ledger was named: its ledger is at its repo's git root, under the plan's
+  basename. A ledger with no first line takes its plan from the args too. Else no count.
 - **Freshness.** `taskProgress` reads both files without blocking: as the phase is set, as a tool call names a ledger,
   as the main conversation's tool results come back (at most every two seconds), and as each turn ends. Any read error
-  is no count. A reopened tab finds the ledger in its record: `claudePhase` also parses the lines that name one.
+  is no count. A reopened tab finds the ledgers in its record: `claudePhase` also parses the lines that name one.
 - The count is in memory only, sent with the tab as `phase.progress`; never saved.
+
+**A count that went missing (Sean, 2026-12-19).** "task 7 is being built with trivialpowers, why does it not say the
+task number in the tooltip? it was showing task 6 earlier". The tab, in `~/works`, had counted from a worktree's ledger
+named by its full path. Then a call named the same ledger by a path relative to the worktree, after a `cd` into it. That
+path became the ledger, it was read from the tab's folder, the read failed, and the count went. Asked whether to fix it
+so: "yes". Since then:
+
+- A relative ledger in a shell command is joined to the folder the command's `cd`s took it to before it:
+  `cd /git/r.wt && tail .superpowers/sdd/p/progress.md` names `/git/r.wt/.superpowers/sdd/p/progress.md`. After a
+  `cd -`, a `cd` with an option (`cd -P x`), or a `cd` to a variable, a substitution (`$(…)`, quoted or not) or a
+  pattern, it stays as written. A bare `cd` goes home.
+- A path whose plan folder holds a pattern or a variable (`*`, `?`, `{p,q}`, `$P`) names no ledger.
+- Only an input that holds `.superpowers/sdd/` is searched: on a 100 KB unbroken run (base64, say) the search took
+  seconds of the extension host's time.
+- A ledger that cannot be read never replaces one of the same plan that can: the newest named is tried first, then the
+  same plan's named before it, then the one at the git root of the plan in the args. A newer ledger of another plan that
+  cannot be read gives no count, never the old plan's.
+- The hint is `ledgers`, where it was `ledger`; `phaseFromEvents` gives it from a record too.
+- The count is still the tasks done (`6 of 9`), not the task under way.
 
 ## Built
 

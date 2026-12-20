@@ -27,6 +27,9 @@ const { HANDLED } = require('../src/signInActions');
 const src = path.join(__dirname, '..', 'src');
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 const tick = () => new Promise((r) => setImmediate(r));
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 
@@ -281,7 +284,7 @@ test('the command opens one page; a second open brings it forward, at the new ro
   assert.deepStrictEqual([s.pages().length, p.title, p.column, p.options], [1, 'Connections', -1, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] }]);
   assert.match(p.webview.html, /script-src 'nonce-[0-9a-f]+'/);
   let st = await s.stateOf();
-  assert.deepStrictEqual([st.title, st.pick, st.rows.map((r) => r.id)], ['Acme Works', null, ['github', 'claude', 'tools', 'teams', 'jira', 'codex']]);
+  assert.deepStrictEqual([st.title, st.pick, st.rows.map((r) => r.id)], ['Acme Works', null, ['claude', 'github', 'tools', 'teams', 'jira', 'codex']]);
   // a view's link: the same page, brought forward, at its row
   await s.open({ row: 'teams' });
   st = await s.stateOf();
@@ -324,8 +327,8 @@ test('opening asks every running part, plainly, and checks the tools never check
   const st = await s.stateOf();
   assert.deepStrictEqual([st.checkedAt, st.checkedText, st.checking], [NOW, 'Checked 14:05', false]);
   assert.deepStrictEqual(st.rows.map((r) => [r.id, r.mark, r.line, r.asOfText]), [
-    ['github', '✓', 'Signed in as lee', 'as of 14:05'],
     ['claude', '✓', 'Connected with Acme AI Gateway', 'as of 14:05'],
+    ['github', '✓', 'Signed in as lee', 'as of 14:05'],
     ['tools', '!', 'Not checked yet', 'as of 14:00'],
     ['teams', '✓', 'Signed in as lee@acme.example', 'as of 14:05'],
     ['jira', '✓', 'Signed in as lee@acme.example on https://acme.atlassian.net', 'as of 14:05'],
@@ -598,12 +601,12 @@ test('a profile action runs only while its row is drawn', async () => {
   s.parts.answers.agents = () => late.promise;
   const p = await s.open();
   // Agents hasn't answered yet: Claude's place shows today's row, and no profile's is drawn
-  assert.deepStrictEqual((await s.stateOf()).rows.map((r) => r.id), ['github', 'claude', 'tools', 'teams', 'jira', 'codex']);
+  assert.deepStrictEqual((await s.stateOf()).rows.map((r) => r.id), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
   await p.receive({ type: 'profile', action: 'remove', id: 'p-1' });
   assert.deepStrictEqual(ran, [], 'not before');
   late.resolve(profilesNow());
   const st = await s.stateOf();
-  assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt], [['github', 'profile:company', 'profile:p-1', 'profile:p-c', 'tools', 'teams', 'jira'], 4]);
+  assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt], [['profile:company', 'profile:p-1', 'profile:p-c', 'github', 'tools', 'teams', 'jira'], 3]);
   // drawn: the page's own Remove runs it, with the profile's id
   const page = livePage(p);
   await page.sync();
@@ -712,14 +715,14 @@ test("Agents running with no profile yet: ＋ Add a profile… stands alone in C
   const page = livePage(p);
   await page.sync();
   let st = await s.stateOf();
-  assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt, page.list()], [['github', 'claude', 'tools', 'teams', 'jira', 'codex'], null,
-    ['github', 'claude', 'tools', 'teams', 'jira', 'codex']], "not answered yet: today's rows, and no Add");
+  assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt, page.list()], [['claude', 'github', 'tools', 'teams', 'jira', 'codex'], null,
+    ['claude', 'github', 'tools', 'teams', 'jira', 'codex']], "not answered yet: today's rows, and no Add");
   // Agents answers: it has no profile
   late.resolve({ rows: [] });
   await page.sync();
   st = await s.stateOf();
-  assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt], [['github', 'tools', 'teams', 'jira'], 1], "no row in Claude's place or Codex's");
-  assert.deepStrictEqual(page.list(), ['github', '＋ Add a profile…', 'tools', 'teams', 'jira'], "Add in Claude's place, after GitHub");
+  assert.deepStrictEqual([st.rows.map((r) => r.id), st.addAt], [['github', 'tools', 'teams', 'jira'], 0], "no row in Claude's place or Codex's");
+  assert.deepStrictEqual(page.list(), ['＋ Add a profile…', 'github', 'tools', 'teams', 'jira'], "Add in Claude's place, first");
   page.button(page.d.body, '＋ Add a profile…').click();
   await settle();
   assert.deepStrictEqual(ran, [[{ action: 'add' }]]);
@@ -929,6 +932,29 @@ test("with a tools row keeping their token files, Teams and Jira show their own 
   const gs = getStarted.posted.filter((m) => m.type === 'state').pop().state;
   assert.deepStrictEqual([gs.teams.rowId, gs.jira.rowId], ['acme365', 'acme365']);
   await s.extension.deactivate();
+});
+
+// The rows come in Get started's order (note 110, call 25), read from the two pages of one window: Get started's
+// steps, kept to the ids both have, are the rows' ids in the same order. With a company file that names every step
+// (its email, its sign-in profile, its tools), both have claude, github, tools, teams and jira (note 133 moved GitHub
+// after Claude on both); without one, claude, teams, jira and github
+test("the rows' order is Get started's, on the ids both have, with a company file and without", async () => {
+  const BOTH = ['claude', 'github', 'tools', 'teams', 'jira'];
+  const both = (ids) => ids.filter((id) => BOTH.includes(id));
+  const EVERY_STEP = { ...ACME, email: { domain: 'acme.example' }, signIn: { name: 'Claude Enterprise' } };
+  for (const [company, ids] of [[EVERY_STEP, BOTH], [null, ['claude', 'teams', 'jira', 'github']]]) {
+    const s = await pageSetup({ company });
+    const rows = (await s.stateOf(await s.open())).rows.map((r) => r.id);
+    await s.run('agenticWorks.getStarted');
+    const getStarted = s.ui.panels.find((x) => x.viewType === 'agenticWorks.getStarted');
+    await getStarted.receive({ type: 'ready' });
+    await settle();
+    const steps = getStarted.posted.filter((m) => m.type === 'state').pop().state.steps.map((x) => x.id);
+    const which = company ? 'a company file' : 'none';
+    assert.deepStrictEqual(both(steps), ids, `${which}: Get started's steps`);
+    assert.deepStrictEqual(both(rows), both(steps), `${which}: the rows in Get started's order`);
+    await s.extension.deactivate();
+  }
 });
 
 test('once closed, the page asks nothing', async () => {

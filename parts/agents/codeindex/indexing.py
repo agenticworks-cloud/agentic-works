@@ -53,7 +53,7 @@ def forget(root):
 
 
 def user_paused(base):
-    """Whether the user paused indexing from the status bar: a file <base>/paused."""
+    """Whether the user paused indexing, from the footer's index panel or the status bar: a file <base>/paused."""
     return os.path.exists(os.path.join(base, 'paused'))
 
 

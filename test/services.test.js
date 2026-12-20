@@ -6,6 +6,9 @@ const { Services } = require('../src/services');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+// A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
+// node stops, and with 0 unless this says otherwise. The end sets it again
+process.exitCode = 1;
 
 test('a use sees a value offered before or after it, and its going', () => {
   const s = new Services({ log: () => {} });

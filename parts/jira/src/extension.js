@@ -23,6 +23,7 @@ const { siteOrigin } = require('./jiraLinks');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
+const { createCounts } = require('./counts');
 const { hideText, holderFor } = require('./secretHide');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { hideRecord } = require('./needsYou');
@@ -222,8 +223,10 @@ function activate(context, deps = {}) {
   let needsView = { rows: [], count: 0, checked: false };
   // signedIn: the window shows an account (the sidebar shows the section only then)
   const needsState = () => ({ ...needsView, signedIn: !!(s.running || s.starting) });
+  // Needs you's counts (note 132), by day: the rows its rules let in and how they leave, and the watched count
+  const counts = createCounts({ dir: path.join(configDir, 'jira', 'counts'), now });
   const needs = createNeedsCheck({
-    store: needsStore, now, log, confluenceOn: () => cfg('confluence.enabled', true) !== false, hideSecrets: hideShort,
+    store: needsStore, now, log, counts, confluenceOn: () => cfg('confluence.enabled', true) !== false, hideSecrets: hideShort,
     onView: (v) => {
       needsView = { rows: v.rows, count: v.count, checked: v.checked };
       badgeView.badge = v.badge;
@@ -714,6 +717,8 @@ function activate(context, deps = {}) {
     await ensureSession();
     if (!live(g0)) return;
     await needs.sweep(needsArgs(g0));
+    // the watched count (note 132): once a 15-minute slot across windows, after a sweep that didn't throw
+    if (live(g0) && counts.once('jira.watched.' + Math.floor(now() / 900000))) await needs.watched(needsArgs(g0));
   }
   const needsPoller = addPoller('needs', pollNeeds, NEEDS_MS);
   const needsPollers = [needsPoller, addPoller('sweep', sweepNeeds, SWEEP_MS)];

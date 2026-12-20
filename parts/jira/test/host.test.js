@@ -2951,3 +2951,23 @@ test('Needs you: Sign Out in another window empties the folder here too', async 
   assert.deepStrictEqual(needsFiles(h), []);
   assert.strictEqual(needsBadge().value, 0);
 });
+
+test('Needs you: a sweep reads the watched count once in each 15-minute slot (note 132)', async () => {
+  const h = start();
+  await settle(80);
+  const watched = () => h.fetch.calls.filter((c) => c.jql && c.jql.startsWith('watcher = currentUser()')).length;
+  // the sweep's timer, the only 15-minute one with Confluence off
+  const sweep = async () => {
+    const due = [...h.timers.pending].filter(([, t]) => t.ms === 15 * 60000);
+    for (const [id, t] of due) { h.timers.pending.delete(id); t.fn(); }
+    await settle(80);
+    return due.length;
+  };
+  assert.strictEqual(watched(), 1, 'the first sweep reads');
+  h.clock.t += 14 * 60000;
+  assert.strictEqual(await sweep(), 1);
+  assert.strictEqual(watched(), 1, 'a second sweep in the same slot does not');
+  h.clock.t += 60000;
+  assert.strictEqual(await sweep(), 1);
+  assert.strictEqual(watched(), 2, 'the next slot\'s first sweep reads again');
+});

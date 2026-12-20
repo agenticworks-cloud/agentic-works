@@ -12,11 +12,12 @@ chirp is not made by or affiliated with Microsoft.
 
 - **Sidebar:** chirp's icon in the Activity Bar. A filter box, which
   has the focus when you switch to the sidebar, then **Needs you**, then Chats
-  (unread ones in bold, a red pulsing `@` on those that mention you),
-  then Teams and Channels. Needs you lists the chats and channels waiting
+  (unread ones in bold, a red pulsing `@` on those that mention you: an
+  @mention, or someone's reply that quotes one of your messages), then
+  Teams and Channels. Needs you lists the chats and channels waiting
   on you, and the badge counts them: a one-to-one chat the other person
-  spoke last in; a group chat's @mention; with the switch off, a group
-  chat's new messages; and a channel post's @mention. A row leaves when you
+  spoke last in; a group chat's mention; with the switch off, a group
+  chat's new messages; and a channel post's mention. A row leaves when you
   answer there, or clear it with the button on the row; with the switch
   off, a group chat's new messages also leave once you read the chat. The
   switch is in the Teams view's `…` menu: **Count Every New Message** and
@@ -237,11 +238,54 @@ while the Agents part is on, and its setting
 `agents.needsYouTldr.enabled` too (on by default). One window makes each
 TL;DR, after claiming the conversation in
 `~/.config/agentic-works/teams/needs/claims/`, which Sign Out empties
-with the records. `~/.cache/agentic-works/needs-you.teams` lists the
-rows in Needs you now, each with its TL;DR, for an agent asked "what
-needs me?"; it goes at Sign Out, and when `teams.agentFiles` or that
-setting is turned off
+with the records. A run for a newer message that doesn't put the row
+there, such as a group chat's talk after the @mention that keeps it,
+goes at most every 15 minutes, so the TL;DR may be that far behind; and
+the Agents part makes at most 100 runs a day, Teams' and Email's
+together ([note 132](../../docs/notes/132-needs-you-rules.md)).
+`~/.cache/agentic-works/needs-you.teams` lists the rows in Needs you
+now, each with its TL;DR, for an agent asked "what needs me?"; it goes
+at Sign Out, and when `teams.agentFiles` or that setting is turned off
 ([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
+
+With the Agents part's `agents.needsYouFilter.enabled` on too (on by
+default), the run that makes a row's TL;DR also says whether the
+message that put the row there asks something of you. A row it is sure
+asks nothing goes to **Not for you**: a line at the foot of Needs you,
+with its own count, closed at first, and open or closed across a reload
+as you left it. Needs you's count and the badge leave it out. Open, the
+line has **Clear all**, and its rows, which the filter box filters too,
+each show the kind the model gave ("a file-share notice", "a thanks or
+an ok") in place of the message, with **Needs me** before the ✓. Needs
+me brings the row back up to Needs you, in every window, until a newer
+message puts it there again, which is judged afresh. Needs me and Clear
+all act only on a row whose message is still the one shown, and Clear
+all only on the rows shown. A question of theirs keeps a row up,
+whatever the model says: in a one-to-one, a `?` outside a link in their
+messages since your last; for an @mention, in that message.
+`needs-you.teams` then ends with a *Not for you* part: each row's name,
+ids and kind. With this setting, the TL;DR's or the Agents part off,
+nothing is judged and every row is in Needs you; the verdicts kept fold
+their rows again when it is back on
+([note 132](../../docs/notes/132-needs-you-rules.md)). Where the Agents part ran the TL;DR on Codex, because the
+machine has no Claude, the counts of a row moved down, up or back carry `.codex` after the rule:
+`teams.<rule>.codex.down.<kind>`, `teams.<rule>.codex.up`, `teams.<rule>.codex.back`
+([note 135](../../docs/notes/135-needs-you-on-codex.md)).
+
+Needs you's counts are in `~/.config/agentic-works/teams/counts/`, by
+day, for 90 days. They hold no text, name or address, as each count is
+a file named by a hash, so Sign Out leaves them. Each row drawn counts
+under its rule as `teams.<rule>.<event>`, across windows: the rule is
+`oneOnOne`, `groupMention`, `channelMention` or `groupNew`; the event
+`in` (once a day for its message), `up` or `down.<kind>` (its verdict,
+once, on the day it was made), `back` (Needs me), `cleared.up|fold`,
+`answered.up|fold`, or `unjudged.cap|failed|notRead|noVerdict`.
+`teams.firstName.message` and `teams.firstName.chat` count today's
+messages by others in group and meeting chats, among those a poll reads
+already, that come after your last post and have your first name as a
+word but no mention of you: what a looser rule would let in, with no
+model run. Nothing shows the counts: they are read by hand, or by an
+agent ([note 132](../../docs/notes/132-needs-you-rules.md)).
 
 **Download** on an image or file saves it to `~/Downloads`; **Open** saves
 it to a new folder of its own under the system's temp folder

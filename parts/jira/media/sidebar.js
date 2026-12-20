@@ -299,17 +299,20 @@
     }
   }
   // The path row above the children shown (Sean, 2026-12-15; jay note 101): "All › 12 › 14 Build the widget".
-  // The first word, the view's own name, goes back to the top, a key back to it, and the last title opens its ticket.
+  // The first word, the view's own name, goes back to the top, a key back to it, and the last key and title open its
+  // ticket. "All › 12 › 14" is one element, the blue block; the title follows it, outside (Sean, 2026-12-19).
   function crumbRow(path) {
     const r = el('div', 'crumbs'); r.setAttribute('role', 'navigation'); r.setAttribute('aria-label', 'Path');
     const btn = (cls, text, up) => { const b = el('button', cls, text); b.type = 'button'; if (up !== undefined) b.dataset.up = String(up); return b; };
-    r.append(btn('crumb', state.mode === 'mine' ? 'Mine' : 'All', 0));
+    const here = (cls, n) => { const b = btn('here ' + cls); b.dataset.key = n.key; b.title = tooltip(n); return b; };
+    const trail = el('span', 'trail');
+    trail.append(btn('crumb', state.mode === 'mine' ? 'Mine' : 'All', 0));
     path.forEach((n, i) => {
-      r.append(el('span', 'sep', ' › '));
-      if (i < path.length - 1) { r.append(btn('crumb', shortKey(n.key), i + 1)); return; }
-      const here = btn('here'); here.dataset.key = n.key; here.title = tooltip(n);
-      here.append(el('span', 'key', shortKey(n.key)), el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
-      r.append(here);
+      trail.append(el('span', 'sep', ' › '));
+      if (i < path.length - 1) { trail.append(btn('crumb', shortKey(n.key), i + 1)); return; }
+      const key = here('key', n); key.textContent = shortKey(n.key); trail.append(key);
+      const name = here('name', n); name.append(el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
+      r.append(trail, name);
     });
     return r;
   }

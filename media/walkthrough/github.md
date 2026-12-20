@@ -6,8 +6,8 @@ It uses the GitHub CLI's sign-in. **Agentic Works: Sign In to GitHub** opens a t
 questions there; it usually opens your browser to finish signing in. When it's done the terminal closes and the PRs tab
 fills in, with every account you have signed in to.
 
-With your company's setup, this step comes first: tools your company set up for Claude may be downloaded from
-GitHub with that same sign-in (in **Connect your tools**).
+With your company's setup, this step comes before **Connect your tools**: tools your company set up for Claude may be
+downloaded from GitHub with that same sign-in.
 
 This step is ticked once `gh` has a login.
 

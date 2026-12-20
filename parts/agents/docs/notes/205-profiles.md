@@ -5,9 +5,12 @@ Proposal, 2026-12-03. Status: design approved by Sean the same day; built, 2026-
 from `main` at `1a9191d`, merged locally into main in `760da70` (2026-12-06)
 and included in 1.1.38. [Where a sign-in opens](#where-a-sign-in-opens), added 2026-12-18, is built the same day on
 branch `works2` from `main` at `48ab0d3c`, merged locally into main in `b313fe08` and included in 1.1.48
-([Built](#built)). The plan's decisions and the build's are under [Build rulings](#build-rulings). Written against
-Agentic Works 1.1.33: "today" below, and the line numbers before [Build rulings](#build-rulings), are that code's. How a
-user works with profiles: the README's [Profiles, in the footer](../../README.md#profiles-in-the-footer).
+([Built](#built)). A second company profile, a sign-in beside the gateway's, is root
+[note 133](../../../../docs/notes/133-two-claude-profiles-from-the-company.md)'s, built on works3 on 2026-12-19 to 20;
+where it changes this note's rules, they say so. The plan's decisions and the build's are under
+[Build rulings](#build-rulings). Written against Agentic Works 1.1.33: "today" below, and the line numbers before
+[Build rulings](#build-rulings), are that code's. How a user works with profiles: the README's
+[Profiles, in the footer](../../README.md#profiles-in-the-footer).
 
 ## Why
 
@@ -200,7 +203,8 @@ The ways, each as it is today:
   Change…).
 - **Order:** the user's, as the footer's list sets it (The footer), the company's profile movable too *(Sean,
   2026-12-05)*. Until then, and for a profile that comes later: the company's first, then the rest in the order they
-  were added *(my call)*.
+  were added *(my call)*. The company's sign-in profile, when it comes, goes just before the company's, wherever that
+  is (note 133).
 - **Keys and settings** live in files and in the list, not in one VS Code's storage, so every install on the machine
   has them *(my call)*. The OpenAI key moves out of VS Code's secret storage into a file of its own, as the Anthropic
   key is kept. Bedrock's profile and region move from globalState into the profile.
@@ -228,8 +232,18 @@ The ways, each as it is today:
 - **The company's profile** exists when there is a company file. It is an AI gateway profile with the company's
   gateway: its file, its addresses and its budget ([note 204](204-gateway-budget.md)). It is named after the company
   file's `name` *(my call: of the file's names, that is the short one)*, and it can't be renamed or removed.
-- **A fresh install** has only the company's profile, or none without a company file. A login already in `~/.claude`,
-  a saved key or AWS credentials don't make one: the user adds them.
+- **The company's sign-in profile** (since 2026-12-19,
+  [note 133](../../../../docs/notes/133-two-claude-profiles-from-the-company.md)) exists when the company file names
+  one (`signIn`, with its `email` section): a Claude sign-in profile, id `company-sign-in`, named by `signIn.name`,
+  whose account is the company email saved in Get started's email step, never typed in Add. It can't be renamed or
+  removed, as the company's can't, nor changed: its Connections row has Sign In alone. Added, it goes just before the
+  company's profile, so on a new machine it is first, and new tabs start on it. Its sign-in opens in the company's
+  own program where the file names one ([Where a sign-in opens](#where-a-sign-in-opens)), and it may share its
+  account with one profile of the user's own (rule 2,
+  [The account a sign-in lands on](#the-account-a-sign-in-lands-on)).
+- **A fresh install** has only the company's profiles (its gateway's, and its sign-in profile where the file names
+  one), or none without a company file. A login already in `~/.claude`, a saved key or AWS credentials don't make one:
+  the user adds them.
 - **An upgrade** makes the profiles that its tabs and Connect Claude were on, and the one Codex's backend setting
   names (below), and no others: a login no tab used makes none *(my call, from "no personal profile until the user add
   one")*.
@@ -509,12 +523,16 @@ and effort. The ⋯ menu's and the Command Palette's New Claude Tab and New Code
   tab goes first where it went before profiles: Connect Claude's way, else an earlier build's choice of the gateway
   for new tabs, else the gateway when `agents.claude.defaultBackend` names it.
 - **The walkthrough.** Its Connect Claude step makes its profile the last used, so new Claude tabs start there: on a
-  company install, on the company's gateway.
+  company install, on the company's gateway. Since 2026-12-19, with a company file that names a sign-in profile, Get
+  started's sign-in step makes that profile the last used once its sign-in passes, and a gateway key saved makes the
+  company's the last used only while no Claude profile is (note 133).
 - **The installer's first tab** opens on Claude's profile last used (else its first listed) when it can start now;
   else on Codex's, when that can; else it is a Claude tab with no profile, its list open on Add. Nothing else counts:
   not a key in the environment, a gateway file no profile uses, or `agents.claude.defaultBackend`. On a fresh company
-  install whose gateway has no key yet, the first tab is the last kind. It doesn't move once Connect Claude has run:
-  its next message opens the list.
+  install whose gateway has no key yet, the first tab is the last kind; and so it is where the company file names a
+  sign-in profile, once the gateway's key file is written too, while that profile, the one new tabs start on, is signed
+  out ([note 133](../../../../docs/notes/133-two-claude-profiles-from-the-company.md#known-limits), *An installer's
+  first tab*). It doesn't move once Connect Claude has run: its next message opens the list.
 
 ### Adding a profile
 
@@ -561,7 +579,10 @@ and effort. The ⋯ menu's and the Command Palette's New Claude Tab and New Code
   first one added while no profile uses `~/.claude`. If `~/.claude` already holds a login, Add says whose, and offers to
   use it, or to sign in in a folder of its own, so `~/.claude`'s login is never replaced *(my call)*. It holds one when
   its login reads, or when `~/.claude.json` names an account (on macOS the read fails while the Keychain is locked).
-  Every other Claude sign-in profile gets `~/.config/agentic-works/profiles/<id>/claude/`.
+  Every other Claude sign-in profile gets `~/.config/agentic-works/profiles/<id>/claude/`. The company's sign-in
+  profile's folder is chosen by that rule when it is added, never taking a login it finds in `~/.claude`, and is then
+  kept: it can't be removed and added again. Coming back after a company file without it, it takes the folder it had
+  (note 133).
 - **Shared by links.** That folder shares everything in `~/.claude` through symbolic links, except what is the
   account's, which is its own: its login (`.credentials.json`), its `.claude.json`, and the other own entries under
   [Build rulings](#build-rulings) (tokens, the organization's settings, the account's caches, live sessions, locks,
@@ -594,7 +615,8 @@ under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rul
 - **A sign-in profile names its account.** Add a Profile's Claude sign-in asks for an **Account email** beside the
   name. Sign in… needs it, and it is checked to look like an email. Use This Login doesn't ask: the profile takes the
   account `~/.claude` holds, checked against the other profiles as a landed login is (rule 2 below). The email is
-  not a login, and nothing secret.
+  not a login, and nothing secret. The company's sign-in profile's account is the company email Get started saved,
+  and follows it; with none saved, its Sign In opens nothing and says so (note 133).
   - Sign in… keeps the email once the profile is saved and before the terminal opens, so the sign-in is checked
     against it. If it can't be written, the profile is taken off the list again and the panel says why: a profile
     without its account would sign in unchecked by rule 1 *(build ruling)*.
@@ -650,7 +672,10 @@ under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rul
   2. another Claude sign-in profile has the same account (account and organization ids): the account that profile
      names with its ids, or, for one that names none yet or only its email, the account its folder's login is for.
      That folder counts only while it holds a login: a signed-out folder's `.claude.json` may still name the account
-     it had *(build ruling)*.
+     it had *(build ruling)*. Since 2026-12-19 one pair may share an account: the company's sign-in profile and a
+     profile of the user's own ([note 133](../../../../docs/notes/133-two-claude-profiles-from-the-company.md)). The
+     other of the pair doesn't refuse a login that rule 1 accepts for the profile signing in, which must have an
+     account email kept that the login matches; otherwise rule 2 refuses it as above, as it does for any other two.
 - **An account that can't be read** (the file isn't written in time, can't be read, or names no account): the login is
   not counted, and not signed out, since it may be right. The profile reads as on an unconfirmed account, like signed
   out, and doesn't run, even when its folder names its own account: its tabs' messages wait with Sign In, the footer
@@ -681,7 +706,9 @@ under [Profiles, in the footer](../../README.md#profiles-in-the-footer). The rul
     on ops@acme.example, which Acme Enterprise already uses, so Personal stays signed out. claude.ai in your browser
     is signed in as that account: log out there, or sign in as me@example.com, then press Sign In again." A rule-1
     refusal adds, since the account kept may be the mistake: " If me@example.com isn't this profile's account, remove
-    the profile and add it again." *(final review)*.
+    the profile and add it again." *(final review)*. The company's sign-in profile can't be removed, and its account is
+    the email Get started saved, so its refusal adds in its place " If <email> isn't your company email, change it in
+    Get started's email step." (note 133).
   - The Add panel and Connect Claude's panel say it in the panel. A sign-in started from a tab, the footer or a row
     says it as a warning, "Perch: " and the sentence, as the success message is said; never both *(final review)*.
   - That sentence, or the one for an account not read in time, is kept for the row and the panel, and is the reason a
@@ -749,6 +776,13 @@ every login that lands.
 - **Which sign-ins.** Every sign-in that names an account: Sign In… in the Add panel, Sign In on a Connections row, a
   tab's Sign In, the footer's Log In, and Connect Claude's Log In for a profile with an account. One that names none
   opens as before, unless it is a private window's sign-in (below).
+- **The company's sign-in profile** (since 2026-12-19,
+  [note 133](../../../../docs/notes/133-two-claude-profiles-from-the-company.md)). With the company file's
+  `signIn.browserCommand`, its page goes to that program, not a browser, wherever a page can be handed over, even with
+  no browser here to steer to. The program opens it in the browser where the company's other sign-ins are, and gives
+  back the callback's address, which the window requests itself, as the browser would have; its window closed ends
+  the sign-in. Where it doesn't open the page, the page opens as below, with a notice saying why. Its Sign In in a
+  Private Window opens as below, never in the program.
 - **The page, handed over.** Claude Code opens its sign-in page with the program `BROWSER` names, when that is set,
   passing the page's address as its one argument. A path with a space in it works; a program with words after it
   doesn't (checked with Claude Code 2.1.352). A sign-in that is steered runs with `BROWSER` set to a script made for
@@ -793,6 +827,8 @@ every login that lands.
     in. Sign in there as me@example.com."
   - Opened as before: "Perch: sign in as me@example.com. If claude.ai in your browser is signed in as another account,
     log out there first, or open the link the terminal shows in a private window."
+  - Given to the company's program (note 133): "Perch: the sign-in opened in your company's sign-in window. Sign in
+    there as me@example.com."
 - **A browser that doesn't start** (its program isn't there, or it ends with an error within a moment) leaves the page
   to the system, opened as VS Code opens a link, with the opened-as-before notice *(my call)*.
 - **Still on the wrong account.** A refused sign-in, where a private window can be opened, offers **Sign In in a
@@ -840,13 +876,15 @@ every login that lands.
   - Change… on every profile the user added ([A profile's icon](#a-profiles-icon)): after Sign In, after Log In and
     Device Code, and after Connect Claude's control, it is the quieter button, for the name and the icon only;
   - Rename and Remove on the profiles the user added;
+  - on the company's sign-in profile, Sign In alone (note 133);
   - `＋ Add a profile…` after the profile rows.
 - **What it stopped** reads `<n> Claude tabs on this profile`, for this window's tabs.
 - **The Sessions view's Connections button** opens the page at the active tab's profile row, or at none. The plug in
   the footer's list does the same for its own tab.
 - **Get started's Connect Claude** ticks on the walkthrough's profile; with none marked, on Claude's last used, else
   its first listed; with no Claude profile, not at all. It ticks as today: a gateway once its key's check has passed,
-  any other way when it can start a process now. A key in the environment no longer ticks it.
+  any other way when it can start a process now. A key in the environment no longer ticks it. Since 2026-12-19 the
+  company's sign-in profile is left out of that fallback: its sign-in is a step of its own (note 133).
 
 ### Rename and Remove
 
@@ -861,7 +899,10 @@ every login that lands.
     links are deleted, never what the links point at;
   - a key file or gateway file of its own.
 
-  A folder that is itself a link is not signed out: only the link goes, and Remove says so. Today's files stay,
+  A folder that is itself a link is not signed out: only the link goes, and Remove says so. Nor is a folder of its own
+  whose account another Claude sign-in profile is on, such as the company's sign-in profile sharing a user's account
+  (rule 2's pair, note 133): a sign-out could end that profile's login too, so the folder goes without one, and the
+  question says why. Where that login is in the Keychain (macOS), it stays there, unused. Today's files stay,
   because terminal `claude` may read them: `~/.claude`'s and `~/.codex`'s logins,
   `~/.config/agentic-works/anthropic-key` and the gateway file. A profile on them is only taken off the list.
   Conversations stay: they are in `~/.claude/projects`. A tab on a removed profile waits at its next message, with
@@ -1190,7 +1231,7 @@ design says above, the design says it now.
   other's write, and one of the two changes is lost. That is accepted: a person changes the list in one window at a
   time, and each write is whole.
 - Two installs that share a HOME but not a company file share one profile list, and the one without a company file
-  takes the company's profile off at each start. Give one of them its own list with `PERCH_PROFILES_FILE`.
+  takes the company's profiles off at each start. Give one of them its own list with `PERCH_PROFILES_FILE`.
 - The file reads as a list only when it is an object whose `profiles`, if there, is an array, and whose `version`, if
   there, is 1. Anything else can't be read. An empty file, or one of spaces only, reads as a missing one does: an
   empty list. The error reads `profiles.json could not be read: <path>`.
@@ -1553,7 +1594,7 @@ In each case the message goes back in the box, and the user sends it again.
 **Rename and Remove**
 
 - Rename trims the name. The same name does nothing. The name is checked against the list as it is typed, and again
-  as the file is written. The company's profile has neither Rename nor Remove.
+  as the file is written. The company's profile has neither Rename nor Remove, nor has its sign-in profile (note 133).
 - Renaming in the footer's list *(my calls)*:
   - The ✎ is a button in the name's box, so it sits after the name; a long name is cut and the ✎ kept. It is not in the
     Tab order and is hidden from screen readers, as a button inside a menu item isn't announced: the row gives F2 as
@@ -1693,7 +1734,8 @@ In each case the message goes back in the box, and the user sends it again.
 - The order is the file's: `profiles` in `profiles.json`, as shown. No field is added, so `version` stays 1. An older
   build reads the file as before, the company's first and the rest in the user's order, and its own changes (a rename,
   a profile added or removed, the company's renamed) keep the order. A company profile that comes, or comes back, is put
-  first; a profile added goes last.
+  first; a profile added goes last. The company's sign-in profile, coming or coming back, goes just before the
+  company's, wherever that is (note 133).
 - The page sends `moveProfile` with the profile's id and `before`, the id of the profile it now goes before, or null
   for last. The host judges it on the list as it is then (`moveTo`, beside `renameTo`) and answers the page that asked
   with `profileMoved`, with an error or none: `That profile is no longer listed.` for either profile gone, or `The
@@ -1858,3 +1900,8 @@ A sign-in opens where its account is (What Sean decided; Where a sign-in opens; 
 note, test first, without a plan. Its final review's one Important item, Connect Claude's held login judged by rule
 1 as well (Every sign-in is given it, above), and its Minor items were fixed on the branch before the merge; what it
 raised that the build can't tell is under Left to check live.
+
+The company's sign-in profile (The profiles there are; rule 2's pair; Remove; Where a sign-in opens) was built on
+`works3` on 2026-12-19 to 20, from local `main` at `bf991dc5`; Sean merges it locally, with no pull request. Its
+design, the calls made building it and its plan's record are in root
+[note 133](../../../../docs/notes/133-two-claude-profiles-from-the-company.md).

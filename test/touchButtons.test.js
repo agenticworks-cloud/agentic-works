@@ -65,8 +65,10 @@ const isTouch = (r) => r.at && /^@media\s*\(\s*hover\s*:\s*none\s*\)$/.test(r.at
 // with its selector without :hover (or the one named), with visibility or display: a tap still hits a button hidden
 // by its opacity alone.
 const EXCEPTIONS = {
-  // also shown on the selected row, and a tap selects a row, which stays selected while its chat opens
+  // Teams' Clear and Needs me: also shown on the selected row, and a tap selects a row (in the Not for you list too),
+  // which stays selected while its chat opens
   'parts/teams/media/sidebar.css .row:hover .clear': { selected: true },
+  'parts/teams/media/sidebar.css .row:hover .needs-me': { selected: true },
   // dimmed until hovered, not hidden: there to tap
   'parts/agents/src/webview.js .tab .x:hover': { dimmed: '.tab .x' },
   'parts/agents/src/webview.js #meter .phase.none:hover': { dimmed: '#meter .phase.none' },

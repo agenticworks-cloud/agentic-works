@@ -5,6 +5,7 @@ const crypto = require('crypto');
 
 const PROFILES_FILE = '~/.config/agentic-works/profiles.json';
 const COMPANY_ID = 'company';
+const COMPANY_SIGN_IN_ID = 'company-sign-in';
 const WAYS = { claude: ['signIn', 'gateway', 'apiKey', 'bedrock'], codex: ['chatgpt', 'openaiKey', 'bedrock'] };
 const WAY_LABELS = {
   signIn: 'Claude sign-in', gateway: 'AI gateway', apiKey: 'Anthropic API key', bedrock: 'Bedrock',
@@ -216,8 +217,43 @@ function ensureCompany(list, company) {
   return next;
 }
 
+/**
+ * The list with the company's sign-in profile (note 133) added or renamed, or, for null, without it. Added, it goes
+ * just before the gateway's profile, else first; its folder, `made` and walkthrough flag stay when it is listed
+ * already. With holdLast, a list whose last used Claude profile is none, or an id no listed Claude profile has (as
+ * setUpWalkthrough tells a real one), keeps new tabs on the one that was first before the insert.
+ */
+function ensureCompanySignIn(list, entry, { holdLast = false } = {}) {
+  const next = clone(list);
+  const had = next.profiles.find((p) => p.id === COMPANY_SIGN_IN_ID);
+  if (!entry) {
+    next.profiles = next.profiles.filter((p) => p.id !== COMPANY_SIGN_IN_ID);
+    if (next.last.claude === COMPANY_SIGN_IN_ID) next.last.claude = null;
+    return next;
+  }
+  const first = lastUsed(next, 'claude');
+  const name = String(entry.name).trim();
+  const profile = { id: COMPANY_SIGN_IN_ID, name, vendor: 'claude', way: 'signIn', company: true };
+  if (had && had.walkthrough) profile.walkthrough = true;
+  const source = had || entry;
+  profile.folder = source.folder;
+  if (source.made) profile.made = clone(source.made);
+  if (had) next.profiles[next.profiles.indexOf(had)] = profile;
+  else {
+    const gateway = next.profiles.findIndex((p) => p.id === COMPANY_ID);
+    next.profiles.splice(gateway < 0 ? 0 : gateway, 0, profile);
+    const listed = next.profiles.some((p) => p.vendor === 'claude' && p.id === next.last.claude);
+    if (holdLast && !listed && first) next.last.claude = first.id;
+  }
+  // A user's profile with the company's name takes a number, so no name is lost on the next load.
+  const clash = next.profiles.find((p) => !p.company && key(p.name) === key(profile.name));
+  if (clash) clash.name = uniqueName(next, clash.name);
+  return next;
+}
+
 module.exports = {
-  PROFILES_FILE, COMPANY_ID, WAYS, WAY_LABELS,
+  PROFILES_FILE, COMPANY_ID, COMPANY_SIGN_IN_ID, WAYS, WAY_LABELS,
   emptyList, cleanList, nameError, uniqueName, newProfileId,
   addProfile, renameProfile, changeProfile, removeProfile, moveProfile, ordered, byId, noteUsed, lastUsed, walkthroughOf, ensureCompany,
+  ensureCompanySignIn,
 };

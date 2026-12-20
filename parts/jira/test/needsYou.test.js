@@ -473,3 +473,49 @@ test('hideRecord hides a stored record title and every fact text', () => {
   assert.deepStrictEqual(ny.hideRecord(r, hide), { key: 'jira:A-1', title: 'T H', mention: { id: 'm', text: 'H' }, comment: { id: 'c', text: 'a H' }, assigned: { id: 'a', text: 'H' }, other: 1 });
   assert.deepStrictEqual(ny.hideRecord({ key: 'k', title: null }, hide), { key: 'k', title: null });
 });
+
+const rowOf = (key, kind, why, m, where) => ({ key, kind, why, where, time: at(m) });
+
+test('ruleOf names each row by its rule', () => {
+  assert.strictEqual(ny.ruleOf(rowOf('jira:ACME-1', 'jira', 'mention', 0, 'comment')), 'jira.mention');
+  assert.strictEqual(ny.ruleOf(rowOf('jira:ACME-1', 'jira', 'assigned', 0)), 'jira.assigned');
+  assert.strictEqual(ny.ruleOf(rowOf('jira:ACME-1', 'jira', 'comment', 0, 'comment')), 'jira.comment');
+  assert.strictEqual(ny.ruleOf(rowOf('conf:9', 'conf', 'mention', 0, 'comment')), 'confluence.mentionComment');
+  assert.strictEqual(ny.ruleOf(rowOf('conf:9', 'conf', 'mention', 0, 'body')), 'confluence.mentionPage');
+  assert.strictEqual(ny.ruleOf(rowOf('conf:9', 'conf', 'comment', 0, 'comment')), 'confluence.comment');
+});
+
+test('countsOf counts each row drawn as in, once the rows are the same each time', () => {
+  const rows = [rowOf('jira:ACME-1', 'jira', 'assigned', 5), rowOf('conf:9', 'conf', 'mention', 3, 'body')];
+  assert.deepStrictEqual(ny.countsOf(null, rows, new Map()), [
+    ['jira.assigned.in', `jira:ACME-1|${at(5)}`], ['confluence.mentionPage.in', `conf:9|${at(3)}`]]);
+  assert.deepStrictEqual(ny.countsOf(rows, rows, new Map()).length, 2, 'rows still drawn have not left');
+});
+
+test('countsOf counts a row that left as cleared when the record was cleared, answered when he moved or commented', () => {
+  const before = [rowOf('jira:ACME-1', 'jira', 'comment', 5), rowOf('jira:ACME-2', 'jira', 'mention', 6, 'comment'),
+    rowOf('conf:9', 'conf', 'mention', 7, 'comment'), rowOf('conf:8', 'conf', 'comment', 8, 'comment')];
+  const byKey = new Map([
+    ['jira:ACME-1', { key: 'jira:ACME-1', clearedAt: at(5) }],
+    ['jira:ACME-2', { key: 'jira:ACME-2', myMove: at(9) }],
+    ['conf:9', { key: 'conf:9', myComment: at(7) }],
+    ['conf:8', { key: 'conf:8', clearedAt: at(9), myComment: at(9) }]]);
+  assert.deepStrictEqual(ny.countsOf(before, [], byKey), [
+    ['jira.comment.cleared', `jira:ACME-1|${at(5)}`], ['jira.mention.answered', `jira:ACME-2|${at(6)}`],
+    ['confluence.mentionComment.answered', `conf:9|${at(7)}`], ['confluence.comment.cleared', `conf:8|${at(8)}`]]);
+});
+
+test('countsOf counts nothing for a row that left with its record gone, or neither cleared nor answered', () => {
+  const before = [rowOf('jira:ACME-1', 'jira', 'assigned', 5), rowOf('jira:ACME-2', 'jira', 'assigned', 6)];
+  // a page's myMove is no answer; a record cleared or answered before the row's time is not what took the row out
+  const byKey = new Map([['jira:ACME-2', { key: 'jira:ACME-2', clearedAt: at(4), myMove: at(5) }]]);
+  assert.deepStrictEqual(ny.countsOf(before, [], byKey), []);
+  assert.deepStrictEqual(ny.countsOf([rowOf('conf:9', 'conf', 'mention', 5, 'body')], [], new Map([['conf:9', { key: 'conf:9', myMove: at(9) }]])), []);
+});
+
+test('countsOf keys a row by its time: a newer row of the same record is a new row', () => {
+  const rows = [rowOf('jira:ACME-1', 'jira', 'comment', 9)];
+  const before = [rowOf('jira:ACME-1', 'jira', 'comment', 5)];
+  assert.deepStrictEqual(ny.countsOf(before, rows, new Map([['jira:ACME-1', { key: 'jira:ACME-1', myMove: at(6) }]])), [
+    ['jira.comment.in', `jira:ACME-1|${at(9)}`], ['jira.comment.answered', `jira:ACME-1|${at(5)}`]]);
+});

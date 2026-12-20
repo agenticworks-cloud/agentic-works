@@ -32,7 +32,12 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row.selected .name, .row.selected .preview { color: inherit; }
 .row .count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
 .row .at { color: var(--vscode-errorForeground); font-weight: 700; }
-.section.needs-head { cursor: pointer; }
+.section.needs-head, .section.fold-head { cursor: pointer; }
+.section.fold-head { display: flex; align-items: baseline; }
+.section .clear-all { flex: none; margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: normal; text-transform: none; }
+/* Needs me beside Clear, on a Not for you row: shown on hover like Clear */
+.row .needs-me { flex: none; visibility: hidden; padding: 0 6px; font-size: 11px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.row:hover .needs-me, .row.selected .needs-me, .row .needs-me:focus-visible { visibility: visible; }
 .section .twisty { display: inline-block; width: 12px; }
 .section .needs-line { margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
 /* Today (note 128): the heading's next and Week ↗, then one line a meeting */

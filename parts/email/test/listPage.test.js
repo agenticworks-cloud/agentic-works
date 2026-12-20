@@ -263,3 +263,76 @@ test('a row with a tip has it as its title; one without has none', () => {
   assert.strictEqual(rows[0].title, 'Line one\n\nBen · now');
   assert.ok(!rows[1].hasAttribute('title'));
 });
+
+// ---- Not for you (note 132): the threads a model is sure ask nothing of him, folded at the bottom of Needs you, each
+// with its kind in its preview's place, Needs me beside its Clear, and Clear all on the line while it is open
+const foldRows = [
+  row({ id: 'f1', name: 'Kim Lee', subject: 'Acme weekly', preview: 'a newsletter', clearable: true, fold: true, kind: 'newsletter', emailId: 'e1' }),
+  row({ id: 'f2', name: 'Ben Carter', subject: 'Office closed Friday', preview: 'an announcement', clearable: true, fold: true, kind: 'announcement', emailId: 'e2' }),
+];
+const withFold = (o) => state({ needs: Object.assign({ count: 1, line: '1 · Last checked 05:40', rows: [needsRows[0]], folded: foldRows, note: null }, o) });
+const foldOf = (p) => p.d.querySelector('.needs .fold');
+const foldHead = (p) => p.d.querySelector('.needs .fold .fold-head');
+const foldShown = (p) => [...p.d.querySelectorAll('.fold .fold-list .row')].filter((r) => shown(p, r));
+
+test("Not for you: a line after Needs you's rows with its count, closed at first; a click opens it, its rows say their kind and have Needs me before their Clear", () => {
+  const p = page({ css: true }); p.send(withFold());
+  const head = foldHead(p);
+  assert.ok(p.d.querySelector('.needs-list').compareDocumentPosition(foldOf(p)) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, "after Needs you's list");
+  assert.deepStrictEqual([shown(p, head), head.getAttribute('role'), head.querySelector('.tw').textContent, head.querySelector('.ql-name').textContent,
+    head.querySelector('.ql-line').textContent, head.getAttribute('aria-expanded')], [true, 'button', '▸', 'Not for you', '2', 'false']);
+  assert.deepStrictEqual([foldShown(p).length, shown(p, head.querySelector('button.clear-all'))], [0, false], 'closed: no rows, no Clear all');
+  const before = p.posted.length;
+  click(p.w, head);
+  assert.strictEqual(p.posted.length, before, 'opening it asks the extension nothing');
+  const rows = foldShown(p);
+  assert.deepStrictEqual([head.getAttribute('aria-expanded'), head.querySelector('.tw').textContent], ['true', '▾']);
+  assert.deepStrictEqual(rows.map((r) => [r.querySelector('.name').textContent, r.querySelector('.subject').textContent, r.querySelector('.preview').textContent]),
+    [['Kim Lee', 'Acme weekly', 'a newsletter'], ['Ben Carter', 'Office closed Friday', 'an announcement']]);
+  const me = rows[0].querySelector('button.needs-me');
+  assert.deepStrictEqual([me.textContent, me.title], ['Needs me', 'Needs me: back to Needs you']);
+  assert.ok(me.compareDocumentPosition(rows[0].querySelector('button.clear')) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, 'beside Clear, before it');
+  assert.ok(shown(p, head.querySelector('button.clear-all')), 'open: Clear all on its line');
+  assert.strictEqual(p.d.querySelectorAll('.needs-list .needs-me').length, 0, "Needs you's own rows have no Needs me");
+  p.send(withFold());
+  assert.strictEqual(foldShown(p).length, 2, 'open as the next state comes, for the page');
+  key(p.w, head.querySelector('button.clear-all'), 'Enter');
+  assert.strictEqual(head.getAttribute('aria-expanded'), 'true', 'Enter on Clear all folds nothing');
+  key(p.w, head, 'Enter');
+  assert.deepStrictEqual([head.getAttribute('aria-expanded'), foldShown(p).length], ['false', 0], 'Enter on its line closes it');
+  key(p.w, head, ' ');
+  assert.deepStrictEqual([head.getAttribute('aria-expanded'), foldShown(p).length], ['true', 2], 'Space opens it');
+});
+
+test('Not for you: Needs me posts the thread and the email its row was shown for, Clear on its row posts clear, neither opens it; the row opens', () => {
+  const p = page(); p.send(withFold());
+  click(p.w, foldHead(p));
+  const r = p.d.querySelectorAll('.fold-list .row')[1];
+  const n = p.posted.length;
+  click(p.w, r.querySelector('button.needs-me'));
+  click(p.w, r.querySelector('button.clear'));
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'needsMe', id: 'f2', emailId: 'e2' }, { type: 'clear', id: 'f2' }]);
+  click(p.w, r);
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', id: 'f2' });
+});
+
+test('Not for you: Clear all posts the rows shown, each thread with its email, and leaves the line open', () => {
+  const p = page(); p.send(withFold());
+  const head = foldHead(p);
+  click(p.w, head);
+  const n = p.posted.length;
+  click(p.w, head.querySelector('button.clear-all'));
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'clearAll', rows: [{ id: 'f1', emailId: 'e1' }, { id: 'f2', emailId: 'e2' }] }]);
+  assert.deepStrictEqual([head.getAttribute('aria-expanded'), p.d.querySelectorAll('.fold-list .row').length], ['true', 2], 'still open');
+});
+
+test('Not for you: none folded, no line; Needs you folded, it goes with it', () => {
+  const p = page({ css: true }); p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
+  assert.strictEqual(shown(p, foldHead(p)), false, 'a state with no fold');
+  p.send(withFold({ folded: [] }));
+  assert.strictEqual(shown(p, foldHead(p)), false, 'none folded');
+  p.send(withFold());
+  assert.strictEqual(shown(p, foldHead(p)), true);
+  click(p.w, p.d.querySelector('.needs-head'));
+  assert.strictEqual(shown(p, foldHead(p)), false, 'Needs you folded');
+});

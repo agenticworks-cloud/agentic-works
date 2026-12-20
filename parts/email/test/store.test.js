@@ -452,3 +452,70 @@ test('wipe removes claims/', () => {
   assert.ok(!fs.existsSync(path.join(dir, 'claims')));
   s.dispose();
 });
+
+// ---- the verdict and Needs me (note 132)
+const V = { asks: false, kind: 'newsletter', for: '2026-12-01T10:00:00Z', at: '2026-12-01T10:01:00Z' };
+
+test('a check\'s put keeps the stored verdict and held', () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  s.put(rec('a'));
+  assert.strictEqual(s.putTldr('a', TLDR, V), true);
+  assert.strictEqual(s.hold('a'), true);
+  s.put(rec('a', { subject: 'Acme order a again' }));
+  const r = s.emails()[0];
+  assert.deepStrictEqual(r.verdict, V);
+  assert.strictEqual(r.held, '2026-12-01T10:00:00Z');
+  assert.ok(r.tldr);
+  s.put(rec('a', { verdict: Object.assign({}, V, { asks: true, kind: null }) }));
+  assert.strictEqual(s.emails()[0].verdict.asks, true);
+  s.dispose();
+});
+
+test('putTldr with a verdict stores both; without, no verdict', () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  s.put(rec('a')); s.put(rec('b'));
+  s.putTldr('a', TLDR, V); s.putTldr('b', TLDR);
+  const by = new Map(s.emails().map((r) => [r.id, r]));
+  assert.deepStrictEqual(by.get('a').verdict, V);
+  assert.deepStrictEqual(by.get('a').tldr, TLDR);
+  assert.ok(!('verdict' in by.get('b')));
+  s.dispose();
+});
+
+test('hold writes only a counting record', () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  s.put(rec('a')); s.put(rec('b'));
+  s.clear('conv-b');
+  assert.strictEqual(s.hold('b'), false);
+  assert.strictEqual(s.hold('missing'), false);
+  assert.strictEqual(s.hold('a'), true);
+  const by = new Map(s.emails().map((r) => [r.id, r]));
+  assert.strictEqual(by.get('a').held, '2026-12-01T10:00:00Z');
+  assert.ok(!('held' in by.get('b')));
+  s.dispose();
+});
+
+test('clear through clears the email at that time and leaves one a second later', () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  const c = { conversationId: 'conv' };
+  s.put(rec('a', Object.assign({ receivedDateTime: '2026-12-01T10:00:00Z' }, c)));
+  s.put(rec('b', Object.assign({ receivedDateTime: '2026-12-01T10:00:01Z' }, c)));
+  s.put(rec('z', Object.assign({ receivedDateTime: '2026-12-01T09:00:00Z' }, c)));
+  s.clear('conv', { through: '2026-12-01T10:00:00Z' });
+  const by = new Map(s.emails().map((r) => [r.id, r.state]));
+  assert.deepStrictEqual([by.get('a'), by.get('b'), by.get('z')], ['cleared', 'counting', 'cleared']);
+  s.clear('conv', { before: '2026-12-01T10:00:01Z', through: '2026-12-01T10:00:01Z' });
+  assert.strictEqual(new Map(s.emails().map((r) => [r.id, r.state])).get('b'), 'counting');
+  s.dispose();
+});
+
+test('putTldr keeps the verdict\'s by', () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  s.account('acct-1'); s.put(rec('a')); s.put(rec('b'));
+  const v = { asks: false, kind: 'newsletter', for: '2026-12-01T09:00:00.000Z', at: '2026-12-01T10:01:00.000Z' };
+  assert.strictEqual(s.putTldr('a', TLDR, Object.assign({ by: 'codex' }, v)), true);
+  assert.strictEqual(s.putTldr('b', TLDR, v), true);
+  const byId = new Map(s.emails().map((r) => [r.id, r.verdict]));
+  assert.deepStrictEqual([byId.get('a').by, 'by' in byId.get('b')], ['codex', false]);
+  s.dispose();
+});

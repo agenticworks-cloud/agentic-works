@@ -10,7 +10,7 @@ const { ui } = install();
 const ext = require('../src/extension');
 const { createStore } = require('../src/store');
 const { clock } = require('../src/time');
-const { WELL_KNOWN } = require('../src/mail');
+const { WELL_KNOWN, DELTA_FIELDS } = require('../src/mail');
 
 const SWITCH = 'agenticWorks.teams.enabled';
 const tick = () => new Promise((r) => setImmediate(r));
@@ -37,7 +37,7 @@ test.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: 
 function fakeGraph() {
   const g = { messages: [], sent: [], fail: null, urls: [], thread: [], threadCalls: 0, tag: '', holdSent: null,
     holdThread: null, holdPage: null, folders: [], folderMessages: {}, found: [], otherGone: false, listFail: false,
-    sentitems: null, sentAsks: 0, threads: {}, threadFails: {},
+    sentitems: null, sentAsks: 0, threads: {}, threadFails: {}, inboxSince: [], inboxAsks: [],
     me: { mail: 'sean@example.com', userPrincipalName: 'sean@example.com' }, meFails: null };
   const reply = (status, body, headers = {}) => ({
     status, ok: status < 300, text: async () => JSON.stringify(body), headers: { get: (k) => headers[k.toLowerCase()] || null },
@@ -56,6 +56,8 @@ function fakeGraph() {
     const p = url.replace(GRAPH, '');
     // the folders and the search, each on its exact path, so that the check's reads below still get their answers
     if (p.startsWith('/me/mailFolders/sentitems?') && g.sentitems) { g.sentAsks = g.sentAsks + 1; return reply(g.sentitems, { error: { code: 'x' } }); }
+    // the daily CC count's read of the Inbox (note 132): `inboxSince` answers it, and `inboxAsks` keeps what was asked
+    if (p.startsWith('/me/mailFolders/inbox/messages?')) { g.inboxAsks.push(decodeURIComponent(p)); return reply(200, { value: g.inboxSince }); }
     const named = WELL_KNOWN.find((name) => p.startsWith(`/me/mailFolders/${name}?`));
     if (named) return reply(200, { id: 'folder-' + named });
     if (p.startsWith('/me/mailFolders?')) return g.listFail ? reply(503, { error: { code: 'busy' } }) : reply(200, { value: g.folders });
@@ -400,7 +402,8 @@ test('a signed-in window checks at once and shows the thread as a row, with the 
   assert.strictEqual(rows.length, 1, 'two emails on one thread are one row');
   assert.match(rows[0].faceSrc, /^file:.*photos.*\.svg$/, "the photo's address, for the page");
   assert.deepStrictEqual({ ...rows[0], faceSrc: undefined }, { faceSrc: undefined, id: 'conv-a', name: 'Ana Silva', time: clock(T0 - 10 * MIN), subject: 'RE: Budget',
-    preview: 'Can you send them?', face: { key: 'ana.silva@example.com', name: 'Ana Silva' }, clearable: true, draft: false, tip: '' });
+    preview: 'Can you send them?', face: { key: 'ana.silva@example.com', name: 'Ana Silva' }, clearable: true, draft: false, tip: '',
+    fold: false, kind: null, emailId: 'b' });
   assert.strictEqual(w.page().needs.count, 1);
   assert.strictEqual(w.page().needs.note, null, 'its rows, and no line in their place');
   assert.strictEqual(w.page().pick.key, 'inbox', 'Needs you is its own section: the list under the quick links starts on the Inbox');
@@ -1997,11 +2000,14 @@ test('Needs you ahead: a thread in Needs you gets one run, with the emails after
     const agents = agentsStandIn();
     const mark = ui.out.length;
     await until(() => tldrIn(w, 'q4'));
-    // each email's time is Graph's own, so the TL;DR's `to` is an ISO time; the junk email after them is left out
-    assert.deepStrictEqual(agents.calls, [{ key: 'email:conv-q', name: NAME, unit: 'email', kind: 'email', me: 'sean@example.com', messages: [
-      { from: 'Ana Silva', time: iso(T0 - 60 * MIN), text: `The key is ${SHORT}, by Friday?` },
-      { from: 'Ben Carter', time: iso(T0 - 40 * MIN), text: 'And the totals, please.' },
-    ] }]);
+    // each email's time is Graph's own, so the TL;DR's `to` is an ISO time; the junk email after them is left out. With
+    // Not for you's filter on (note 132), the run judges Ben's, the thread's newest email that counts; Microsoft names
+    // him by no name here, so he is his address
+    assert.deepStrictEqual(agents.calls, [{ key: 'email:conv-q', name: NAME, unit: 'email', kind: 'email', me: 'sean@example.com',
+      judge: true, part: 'email', trigger: 'reason', messages: [
+        { from: 'Ana Silva', time: iso(T0 - 60 * MIN), text: `The key is ${SHORT}, by Friday?`, to: 'to you alone' },
+        { from: 'Ben Carter', time: iso(T0 - 40 * MIN), text: 'And the totals, please.', to: 'to you alone', reason: true },
+      ] }]);
     assert.strictEqual(threadReads(graph, 'conv-q'), 1, 'the thread, read once');
     // kept on the thread's newest email in Needs you, each line hidden, and shown on hover at once
     assert.deepStrictEqual(tldrIn(w, 'q4'), { lines: KEPT, count: 2, unit: 'email', to: iso(T0 - 40 * MIN), at: MADE_AT });
@@ -2894,8 +2900,9 @@ function teamsWindow({ services, sec, globalState }) {
 }
 
 /** One window's Email, on the sign-in its Teams offers through the window's `services`; `state()` is its own view's. */
-function emailWindow({ services, configDir, watchers, now }) {
+function emailWindow({ services, configDir, watchers, now, inboxSince = [] }) {
   const graph = fakeGraph();
+  graph.inboxSince = inboxSince;
   const watch = (dir, cb) => { watchers.push(cb); return { close() {}, on() {} }; };
   const context = { subscriptions: [], services: services.forPart('email'), extensionUri: require('vscode').Uri.file(path.join(__dirname, '..')) };
   ext.activate(context, { fetch: graph.fetch, configDir, cacheDir: tmpConfig(), timers: fakeTimers(), now, watch });
@@ -2905,7 +2912,7 @@ function emailWindow({ services, configDir, watchers, now }) {
 
 /** Two windows, Teams signed in in each with the same sign-in code's tokens, and mail not allowed yet; then window one
  *  allows it, with its Email's Allow mail. */
-async function mailAllowedInWindowOne() {
+async function mailAllowedInWindowOne(inboxSince) {
   ui.commands = {}; ui.executed = []; ui.contexts = {}; ui.trees = []; ui.providers = {}; ui.providerOptions = {}; ui.updates = []; ui.scopes = {}; ui.focused = true;
   ui.config = { [SWITCH]: true, 'teams.signIn.method': 'deviceCode', 'teams.signIn.tokenFile': '', 'teams.agentFiles': false };
   const sec = secrets(); const globalState = memento(); const configDir = tmpConfig(); const watchers = [];
@@ -2914,7 +2921,7 @@ async function mailAllowedInWindowOne() {
     const services = new Services({ log: () => {} });
     const teams = teamsWindow({ services, sec, globalState });
     // window two's clock is past the minute in which a window skips a check another window has just made
-    const email = emailWindow({ services, configDir, watchers, now: first ? () => T0 : () => T0 + 2 * MIN });
+    const email = emailWindow({ services, configDir, watchers, now: first ? () => T0 : () => T0 + 2 * MIN, inboxSince });
     windows.push({ teams, email });
     await pause(50);
     if (first) { await teams.service().signIn(); await pause(50); }
@@ -2925,7 +2932,7 @@ async function mailAllowedInWindowOne() {
   await one.email.allowMail(); await pause(50);
   assert.strictEqual(one.email.state(), 'ready');
   assert.strictEqual(two.email.state(), 'mailNotAllowed', 'window two has heard nothing yet');
-  return { one, two, stop };
+  return { one, two, stop, configDir };
 }
 
 test("mail allowed in one window: the other's Email leaves Allow mail at its Teams' next token read", async () => {
@@ -2955,4 +2962,382 @@ test("mail allowed in one window: the other's own Allow mail moves its Email on,
     assert.strictEqual(two.teams.microsoft.codes(), codes, 'no sign-in code');
     assert.ok(two.email.graph.deltaCalls() > 0, "window two's Email checks");
   } finally { stop(); }
+});
+
+// ---- The daily CC count (note 132): once a day, after a check that worked and with no model run, Email reads the
+// Inbox since the last read and counts the people's mail that has him on CC and not in To, by email and by thread.
+const DAY = 24 * 60 * MIN;
+const CC_FIELDS = 'id,conversationId,receivedDateTime,from,toRecipients,ccRecipients';
+/** One email from Ben, to Ana, with him on CC, `ago` minutes before T0. */
+const ccMail = (id, conv, ago, over = {}) => mailOf(id, conv, BEN, ago, 'FYI', { toRecipients: [ANA], ccRecipients: [SEAN], ...over });
+const ccInbox = () => [ccMail('k1', 'conv-k', 50), ccMail('k2', 'conv-k', 40), ccMail('k3', 'conv-j', 30),
+  ccMail('k4', 'conv-i', 20, { toRecipients: [SEAN] }), ccMail('k5', 'conv-h', 10, { from: { emailAddress: { address: 'noreply@example.com' } } })];
+const markIn = (configDir) => JSON.parse(fs.readFileSync(path.join(configDir, 'email', 'counts', 'cc-read.json'), 'utf8'));
+const ccCountsIn = (configDir, t) => {
+  const all = createCounts({ dir: path.join(configDir, 'email', 'counts'), now: () => t }).read()[dayOf(t)] || {};
+  return Object.fromEntries(Object.entries(all).filter(([name]) => name.startsWith('email.cc.')));
+};
+
+test("the CC count: two windows' checks read the Inbox once a day, 24 hours back, and count Ben's mail with him on CC by email and by thread", async () => {
+  const { one, two, stop, configDir } = await mailAllowedInWindowOne(ccInbox());
+  try {
+    await two.teams.api.refresh(); await pause(50);   // window two's check, two minutes later
+    assert.ok(two.email.graph.deltaCalls() > 0, "window two's Email checked");
+    assert.deepStrictEqual(one.email.graph.inboxAsks, [`/me/mailFolders/inbox/messages?$filter=receivedDateTime ge ${iso(T0 - DAY)}&$select=${CC_FIELDS}&$top=100`]);
+    assert.deepStrictEqual(two.email.graph.inboxAsks, [], 'the day was read by window one');
+    // k1 and k2 are one thread; Ana's own To him, and the noreply, don't count
+    assert.deepStrictEqual(ccCountsIn(configDir, T0), { 'email.cc.email': 3, 'email.cc.thread': 2 });
+    assert.deepStrictEqual(markIn(configDir), { until: iso(T0) });
+    assert.ok(one.email.graph.urls.filter((u) => u.includes('messages/delta')).every((u) => u.includes('$select=' + DELTA_FIELDS)), "the delta's $select is as it was");
+  } finally { stop(); }
+});
+
+test('the CC count: the next day reads from the first read\'s start, and one that is older than a day, from 24 hours back', async () => {
+  const graph = fakeGraph();
+  graph.inboxSince = ccInbox();
+  const w = boot({ offered: true, graph });
+  try {
+    await until(() => graph.inboxAsks.length > 0);
+    await settle();
+    assert.deepStrictEqual(markIn(w.configDir), { until: iso(T0) });
+    w.clock.t = T0 + 20 * 60 * MIN;   // the next day, the mark within 24 hours
+    graph.inboxSince = [ccMail('k6', 'conv-g', 0)];
+    await w.timers.fire(); await until(() => graph.inboxAsks.length > 1);
+    assert.strictEqual(graph.inboxAsks[1].split('&')[0], `/me/mailFolders/inbox/messages?$filter=receivedDateTime ge ${iso(T0)}`);
+    assert.deepStrictEqual(markIn(w.configDir), { until: iso(T0 + 20 * 60 * MIN) });
+    // the same day again: a check, and no read
+    w.clock.t += 5 * MIN;
+    await w.timers.fire(); await settle();
+    assert.strictEqual(graph.inboxAsks.length, 2);
+    w.clock.t = T0 + 20 * 60 * MIN + 3 * DAY;   // the mark is three days old
+    await w.timers.fire(); await until(() => graph.inboxAsks.length > 2);
+    assert.strictEqual(graph.inboxAsks[2].split('&')[0], `/me/mailFolders/inbox/messages?$filter=receivedDateTime ge ${iso(w.clock.t - DAY)}`);
+    assert.deepStrictEqual(ccCountsIn(w.configDir, T0), { 'email.cc.email': 3, 'email.cc.thread': 2 });
+  } finally { w.stop(); }
+});
+
+test('the CC count: a read that fails is logged, writes no mark, and the day is not read again', async () => {
+  const graph = fakeGraph();
+  const base = graph.fetch;
+  graph.fetch = async (url) => (String(url).includes('/mailFolders/inbox/messages?') ? { status: 503, ok: false, text: async () => '{}', headers: { get: () => null } } : base(url));
+  const mark = ui.out.length;
+  const w = boot({ offered: true, graph });
+  try {
+    await until(() => graph.deltaCalls() > 0);
+    await settle();
+    assert.deepStrictEqual(ui.out.slice(mark).filter((l) => l instanceof Error).map((e) => [e.name, e.status]), [['GraphError', 503]], 'logged');
+    assert.throws(() => markIn(w.configDir));
+    assert.deepStrictEqual(ccCountsIn(w.configDir, T0), {});
+    assert.strictEqual(w.state(), 'ready', 'the check is not held up or failed by it');
+  } finally { w.stop(); }
+});
+
+// ---- Not for you (note 132): with the filter on, the TL;DR's run also judges whether the thread's newest email that
+// counts asks something of him; a thread it is sure asks nothing goes to the fold, out of the badge, with Needs me and
+// Clear all, and is listed after Needs you. email/counts keeps what was let in, what moved, and what was left
+// unjudged, and why.
+const { createCounts, dayOf } = require('../src/counts');
+const FILTER = 'agents.needsYouFilter.enabled';
+const KIM = { emailAddress: { name: 'Kim Lee', address: 'kim.lee@example.com' } };
+/** Acme weekly: Kim Lee's newsletter to him, Ana and Ben, then Ana's answer to Kim, with him and Ben on CC, which
+ *  doesn't count. A thread in Needs you whose newest email that counts is Kim's; Microsoft knows his name. */
+function newsGraph() {
+  const graph = fakeGraph();
+  graph.me = Object.assign({}, graph.me, { displayName: 'Sean Ahn' });
+  const news = mailOf('n1', 'conv-n', KIM, 30, 'This week at Acme: the new office opens.', { subject: 'Acme weekly', toRecipients: [SEAN, ANA, BEN] });
+  const answer = mailOf('n2', 'conv-n', ANA, 20, 'Great news!', { subject: 'RE: Acme weekly', toRecipients: [KIM], ccRecipients: [SEAN, BEN] });
+  graph.threads = { 'conv-n': [news, answer] };
+  graph.messages = [news, answer];
+  return graph;
+}
+/** One more thread in `graph`, of one email to him that counts: from `from`, `ago` minutes before T0. */
+function oneMore(graph, id, conv, from, ago, subject, text) {
+  const m = mailOf(id, conv, from, ago, text, { subject });
+  graph.threads[conv] = [m]; graph.messages.push(m);
+  return m;
+}
+/** As linesOf, with what a run asked to judge adds: its verdict, or (null) none, and `extra`. */
+const judged = (verdict, extra) => (spec) => Object.assign(linesOf(spec), verdict ? { verdict } : null, extra);
+/** When a run's answer is made, on the tests' clock: a verdict is counted up or down on the day it was made (Ruling
+ *  14), so it is made on the clock's day, in any zone. */
+const JUDGED_AT = iso(T0);
+const newsletter = judged({ asks: false, kind: 'newsletter' }, { at: JUDGED_AT });
+/** Needs you's threads on the page, and the fold's. */
+const upIds = (w) => w.page().needs.rows.map((r) => r.id);
+const foldIds = (w) => (w.page().needs.folded || []).map((r) => r.id);
+const badge = () => ui.trees.find((t) => t.id === 'pigeon.badge').view.badge;
+const recordIn = (w, id) => w.store().emails().find((r) => r.id === id) || {};
+/** The day's counts in the window's email/counts, on the tests' clock. */
+const countsIn = (w) => createCounts({ dir: path.join(w.configDir, 'email', 'counts'), now: () => w.clock.t }).read()[dayOf(w.clock.t)] || {};
+
+test("Not for you: the filter on, the run judges the thread's newest email that counts, marked, with his name and each email's audience; its sure no moves the thread to the fold, out of the badge, and is counted", async () => {
+  let release; const held = new Promise((r) => { release = r; });
+  const graph = newsGraph();
+  const w = boot({ offered: true, graph });
+  try {
+    const agents = agentsStandIn({ answer: (spec) => held.then(() => newsletter(spec)) });
+    await until(() => agents.calls.length > 0);
+    // Ana's answer is newer, but has him on CC: Kim's is the email that put the thread there
+    assert.deepStrictEqual(agents.calls, [{ key: 'email:conv-n', name: 'Acme weekly', unit: 'email', kind: 'email', me: 'Sean Ahn (sean@example.com)',
+      judge: true, part: 'email', trigger: 'reason', messages: [
+        { from: 'Kim Lee', time: iso(T0 - 30 * MIN), text: 'This week at Acme: the new office opens.', to: 'to you and 2 others', reason: true },
+        { from: 'Ana Silva', time: iso(T0 - 20 * MIN), text: 'Great news!', to: 'you on CC' },
+      ] }]);
+    assert.strictEqual(graph.urls.filter((u) => u.startsWith(GRAPH + '/me?')).length, 1, 'his name and his addresses, from one /me');
+    // no delay: the thread is in Needs you, and the badge counts it, until its verdict comes
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge().value, w.line()], [['conv-n'], [], 1, '1 · Last checked ' + clock(T0)]);
+    release(); await until(() => foldIds(w).length > 0);
+    // kept with the TL;DR on the email it judged: that email's time, and when the verdict was made
+    assert.deepStrictEqual(recordIn(w, 'n1').verdict, { asks: false, kind: 'newsletter', for: iso(T0 - 30 * MIN), at: JUDGED_AT });
+    assert.deepStrictEqual(w.page().needs.folded.map((r) => [r.id, r.emailId, r.kind, r.preview, r.fold]), [['conv-n', 'n1', 'newsletter', 'a newsletter', true]]);
+    assert.ok(w.page().needs.folded[0].tip.startsWith(`${KEPT[0]}\n`), 'its TL;DR still on hover');
+    assert.deepStrictEqual([upIds(w), badge(), w.page().needs.count, w.line(), w.needsNotes()], [[], undefined, 0, 'Last checked ' + clock(T0), ['Nothing needs you.']]);
+    assert.deepStrictEqual(countsIn(w), { 'email.toYou.in': 1, 'email.toYou.down.newsletter': 1 });
+  } finally { w.stop(); }
+});
+
+test("Not for you: the filter off, no verdict is asked or kept and his address is the run's `me`; one kept leaves the thread up, in the badge; on again it folds at once, with no run, and off again it is back", async () => {
+  const graph = newsGraph();
+  const w = boot({ offered: true, graph, config: { [FILTER]: false } });
+  try {
+    const agents = agentsStandIn({ answer: newsletter });   // a verdict, though none was asked
+    await until(() => tldrIn(w, 'n1'));
+    assert.deepStrictEqual(agents.calls.map((c) => [c.judge, c.part, c.trigger, c.me]), [[false, 'email', 'reason', 'sean@example.com']]);
+    assert.strictEqual(recordIn(w, 'n1').verdict, undefined, 'a verdict no run was asked for is not kept');
+    // a verdict on Kim's email, kept while the filter was on (another window's run, before it went off)
+    w.store().putTldr('n1', tldrIn(w, 'n1'), { asks: false, kind: 'newsletter', for: iso(T0 - 30 * MIN), at: MADE_AT });
+    await rerender(w);
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge().value], [['conv-n'], [], 1], 'off');
+    ui.setConfig(FILTER, true);
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge()], [[], ['conv-n'], undefined], 'on again, at once');
+    await settle();
+    assert.strictEqual(agents.calls.length, 1, 'no run: its TL;DR is kept');
+    ui.setConfig(FILTER, false);
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge().value], [['conv-n'], [], 1], 'off again, at once');
+  } finally { w.stop(); }
+});
+
+test('Not for you: Needs me on the page brings the thread back up and keeps it there, and is counted', async () => {
+  const graph = newsGraph();
+  const w = boot({ offered: true, graph });
+  try {
+    const agents = agentsStandIn({ answer: newsletter });
+    await until(() => foldIds(w).length > 0);
+    const shown = w.page().needs.folded[0];
+    await w.send({ type: 'needsMe', id: shown.id, emailId: shown.emailId });
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge().value], [['conv-n'], [], 1], 'at once');
+    assert.deepStrictEqual([recordIn(w, 'n1').held, countsIn(w)['email.toYou.back']], [iso(T0 - 30 * MIN), 1]);
+    // the next check leaves it up, with its verdict and no run
+    w.clock.t += 2 * MIN; await w.timers.fire(); await settle();
+    assert.deepStrictEqual([upIds(w), foldIds(w), agents.calls.length, recordIn(w, 'n1').verdict.kind], [['conv-n'], [], 1, 'newsletter']);
+  } finally { w.stop(); }
+});
+
+test('Not for you: a thread drawn on a later day counts in again, but not its verdict, which counted on the day it was made (Ruling 14)', async () => {
+  const graph = newsGraph();
+  const w = boot({ offered: true, graph });
+  try {
+    const agents = agentsStandIn({ answer: newsletter });
+    await until(() => foldIds(w).length > 0);
+    assert.deepStrictEqual(countsIn(w), { 'email.toYou.in': 1, 'email.toYou.down.newsletter': 1 });
+    // the next day's check draws it again, still in the fold, with no run
+    const first = dayOf(w.clock.t);
+    w.clock.t += 24 * 60 * MIN; await w.timers.fire(); await settle();
+    assert.deepStrictEqual([dayOf(w.clock.t) !== first, foldIds(w), agents.calls.length], [true, ['conv-n'], 1]);
+    assert.deepStrictEqual(countsIn(w), { 'email.toYou.in': 1 });
+  } finally { w.stop(); }
+});
+
+test("Not for you: Clear all clears the fold's threads as the page showed them; one a newer email brought up, one Needs me brought up in another window, and a Needs me for an email its row no longer is, are left", async () => {
+  const graph = newsGraph();
+  oneMore(graph, 'o1', 'conv-o', BEN, 50, 'Office closed Friday', 'The office is closed on Friday.');
+  oneMore(graph, 'p1', 'conv-p', ANA, 70, 'Team lunch photos', 'The photos from the lunch.');
+  const kinds = { 'email:conv-n': 'newsletter', 'email:conv-o': 'announcement', 'email:conv-p': 'fyi' };
+  const w = boot({ offered: true, graph });
+  try {
+    agentsStandIn({ answer: (spec) => judged({ asks: false, kind: kinds[spec.key] })(spec) });
+    await until(() => foldIds(w).length === 3);
+    const shown = w.page().needs.folded.map((r) => ({ id: r.id, emailId: r.emailId }));
+    // meanwhile, as another window keeps them: Ben writes again in his thread, which is up until its run, and Needs me
+    // brings the lunch photos back up
+    const folder = w.store();
+    folder.put({ id: 'o2', conversationId: 'conv-o', receivedDateTime: iso(T0 - 5 * MIN), from: { name: 'Ben Carter', address: 'ben.carter@example.com' },
+      subject: 'RE: Office closed Friday', preview: 'Open again on Monday?', webLink: '', state: 'counting' });
+    folder.hold('p1');
+    await rerender(w);
+    assert.deepStrictEqual([upIds(w), foldIds(w)], [['conv-o', 'conv-p'], ['conv-n']]);
+    // a Needs me shown for Ben's older email: his thread's row is his newer one now
+    await w.send({ type: 'needsMe', id: 'conv-o', emailId: 'o1' });
+    assert.deepStrictEqual([recordIn(w, 'o1').held, countsIn(w)['email.toYou.back']], [undefined, undefined]);
+    await w.send({ type: 'clearAll', rows: shown });
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge().value], [['conv-o', 'conv-p'], [], 2]);
+    assert.deepStrictEqual(['n1', 'o1', 'o2', 'p1'].map((id) => recordIn(w, id).state), ['cleared', 'counting', 'counting', 'counting']);
+    assert.strictEqual(countsIn(w)['email.toYou.cleared.fold'], 1);
+  } finally { w.stop(); }
+});
+
+test("Not for you: Clear all clears a thread only up to the email the page showed: one another window keeps as it clears stays", async () => {
+  const graph = newsGraph();
+  const w = boot({ offered: true, graph });
+  try {
+    agentsStandIn({ answer: newsletter });
+    await until(() => foldIds(w).length > 0);
+    const shown = w.page().needs.folded.map((r) => ({ id: r.id, emailId: r.emailId }));
+    // Kim writes again, and another window's check keeps it just after this window has read the folder for Clear all
+    const emails = path.join(w.configDir, 'email', 'emails');
+    const readdir = fs.readdirSync; let once = false;
+    fs.readdirSync = (p, ...o) => {
+      const names = readdir(p, ...o);
+      if (!once && String(p) === emails) {
+        once = true;
+        w.store().put({ id: 'n3', conversationId: 'conv-n', receivedDateTime: iso(T0 - 2 * MIN), from: { name: 'Kim Lee', address: 'kim.lee@example.com' },
+          subject: 'Acme weekly', preview: 'One more thing.', webLink: '', state: 'counting' });
+      }
+      return names;
+    };
+    try { await w.send({ type: 'clearAll', rows: shown }); } finally { fs.readdirSync = readdir; }
+    assert.ok(once, 'the folder was read');
+    assert.deepStrictEqual(['n1', 'n3'].map((id) => recordIn(w, id).state), ['cleared', 'counting']);
+    assert.deepStrictEqual([upIds(w), foldIds(w)], [['conv-n'], []], "Kim's newer email is up, until its run");
+  } finally { w.stop(); }
+});
+
+test("Not for you: the day's runs used, nothing is claimed or read and the thread stays up, unjudged: counted so with the filter on", async () => {
+  for (const filter of [true, false]) {
+    const graph = newsGraph();
+    const w = boot({ offered: true, graph, config: { [FILTER]: filter } });
+    try {
+      const agents = agentsStandIn({ ready: () => ({ ok: false, why: "the day's 100 runs are used", cap: true }) });
+      await until(() => agents.asked.length > 0); await settle();
+      assert.deepStrictEqual([agents.calls.length, threadReads(graph, 'conv-n'), fs.existsSync(claimsDir(w))], [0, 0, false], `filter ${filter}`);
+      assert.deepStrictEqual([upIds(w), badge().value], [['conv-n'], 1], `filter ${filter}`);
+      assert.deepStrictEqual(countsIn(w), Object.assign({ 'email.toYou.in': 1 }, filter ? { 'email.toYou.unjudged.cap': 1 } : {}), `filter ${filter}`);
+    } finally { w.stop(); }
+  }
+});
+
+test('Not for you: a run left unjudged is counted by why with the filter on; off, or after Sign Out, not', async () => {
+  const cases = [['not read', judged(null, { unjudged: 'not read' }), 'unjudged.notRead'],
+    ['no verdict', judged(null, { unjudged: 'no verdict' }), 'unjudged.noVerdict'],
+    ['a verdict of another shape', judged({ asks: false, kind: 'gossip' }), 'unjudged.noVerdict'],
+    ['no lines', () => ({ none: 'x' }), 'unjudged.failed'],
+    ['thrown', () => { throw new Error('x'); }, 'unjudged.failed']];
+  for (const [how, answer, event] of cases) {
+    for (const filter of [true, false]) {
+      const w = boot({ offered: true, graph: newsGraph(), config: { [FILTER]: filter } });
+      try {
+        const mark = ui.out.length;
+        agentsStandIn({ answer });
+        await until(() => tldrIn(w, 'n1') || tldrSaid(mark).length > 0);
+        assert.deepStrictEqual(countsIn(w), Object.assign({ 'email.toYou.in': 1 }, filter ? { [`email.toYou.${event}`]: 1 } : {}), `${how}, filter ${filter}`);
+        assert.strictEqual(recordIn(w, 'n1').verdict, undefined, `${how}, filter ${filter}: no verdict kept`);
+      } finally { w.stop(); }
+    }
+  }
+  // no address of his from Microsoft, only his name: no run is made. Needs you is as another window's check left it
+  for (const filter of [true, false]) {
+    const graph = newsGraph();
+    graph.me = { displayName: 'Sean Ahn' };
+    const configDir = tmpConfig(); checkedElsewhere(configDir, [graph.messages[0]]);
+    const w = boot({ offered: true, graph, configDir, config: { [FILTER]: filter } });
+    try {
+      const mark = ui.out.length;
+      const agents = agentsStandIn({ answer: newsletter });
+      await until(() => tldrSaid(mark).length > 0);
+      assert.deepStrictEqual([tldrSaid(mark), agents.calls.length], [['TL;DR of Acme weekly: none: no address of his'], 0], `filter ${filter}`);
+      assert.deepStrictEqual(countsIn(w), Object.assign({ 'email.toYou.in': 1 }, filter ? { 'email.toYou.unjudged.failed': 1 } : {}),
+        `no address of his, filter ${filter}`);
+    } finally { w.stop(); }
+  }
+  // Sign Out while the run is out: his doing, not a failure; and the counts stay
+  let release; const held = new Promise((r) => { release = r; });
+  const w = boot({ offered: true, graph: newsGraph() });
+  try {
+    const mark = ui.out.length;
+    const agents = agentsStandIn({ answer: () => held.then(() => ({ none: 'x' })) });
+    await until(() => agents.calls.length > 0);
+    signOut(w); await settle();
+    release(); await until(() => tldrSaid(mark).length > 0);
+    assert.deepStrictEqual([tldrSaid(mark), countsIn(w)], [['TL;DR of Acme weekly: none: x'], { 'email.toYou.in': 1 }]);
+  } finally { w.stop(); }
+});
+
+test('Not for you: a run stopped by a Sign Out, or by the filter going off, counts nothing unjudged, also when it throws (Ruling 9)', async () => {
+  const got = {};   // each case's counts, the run ended
+  // a Sign Out while the run's read of the thread, or the run, is out; then it throws
+  for (const where of ['the read', 'the run']) {
+    let release; const held = new Promise((r) => { release = r; });
+    const graph = newsGraph();
+    if (where === 'the read') { graph.holdThread = held; graph.threadFails['conv-n'] = 404; }
+    const w = boot({ offered: true, graph });
+    try {
+      const mark = ui.out.length;
+      const agents = agentsStandIn({ answer: () => held.then(() => { throw new Error('x'); }) });
+      await until(() => (where === 'the read' ? threadReads(graph, 'conv-n') > 0 : agents.calls.length > 0));
+      signOut(w); await settle();
+      release(); await until(() => tldrSaid(mark).length > 0);
+      got[`a Sign Out, then ${where} throws`] = [tldrSaid(mark).length, countsIn(w)];
+    } finally { w.stop(); }
+  }
+  // the filter switched off while the run is out (asked to judge): however it ends
+  const cases = [['no lines', () => ({ none: 'x' })], ['thrown', () => { throw new Error('x'); }],
+    ['not read', judged(null, { unjudged: 'not read' })]];
+  for (const [how, answer] of cases) {
+    let release; const held = new Promise((r) => { release = r; });
+    const w = boot({ offered: true, graph: newsGraph() });
+    try {
+      const mark = ui.out.length;
+      const agents = agentsStandIn({ answer: (spec) => held.then(() => answer(spec)) });
+      await until(() => agents.calls.length > 0);
+      ui.setConfig(FILTER, false);
+      release(); await until(() => tldrIn(w, 'n1') || tldrSaid(mark).length > 0);
+      got[`the filter off, then ${how}`] = [agents.calls[0].judge, countsIn(w)];
+    } finally { w.stop(); }
+  }
+  const none = { 'email.toYou.in': 1 };
+  assert.deepStrictEqual(got, {
+    'a Sign Out, then the read throws': [1, none], 'a Sign Out, then the run throws': [1, none],
+    'the filter off, then no lines': [true, none], 'the filter off, then thrown': [true, none], 'the filter off, then not read': [true, none],
+  });
+});
+
+test("Not for you: needs-you.email lists Needs you's threads, then the fold's: how many, and each one's subject, ids and kind; the filter off, the list as before", async () => {
+  const graph = aheadGraph();
+  oneMore(graph, 'n1', 'conv-n', KIM, 30, 'Acme weekly', 'This week at Acme: the new office opens.');
+  const w = boot({ offered: true, graph });
+  try {
+    agentsStandIn({ answer: (spec) => (spec.key === 'email:conv-n' ? newsletter(spec) : linesOf(spec)) });
+    await until(() => (listOf(w) || '').includes('# Not for you') && listOf(w).includes(KEPT[1]));
+    const budget = [`## Budget ${SHORT}`, '  ids: conversation id conv-q', `  newest: Ben Carter, ${stampOf(iso(T0 - 40 * MIN))}: And the totals, please.`,
+      ...headerLines(BUDGET_TLDR, '  ')];
+    assert.strictEqual(listOf(w), [...LIST_HEAD, '', ...budget, '',
+      '# Not for you: 1, judged by a small model to ask nothing of you; Needs me in the sidebar brings one back.',
+      '',
+      '## Acme weekly',
+      '  ids: conversation id conv-n',
+      '  not for you: a newsletter',
+      ''].join('\n'));
+    ui.setConfig(FILTER, false);
+    assert.strictEqual(listOf(w), [...LIST_HEAD, '',
+      '## Acme weekly',
+      '  ids: conversation id conv-n',
+      `  newest: Kim Lee, ${stampOf(iso(T0 - 30 * MIN))}: This week at Acme: the new office opens.`,
+      ...headerLines(tldrIn(w, 'n1'), '  '),
+      '', ...budget, ''].join('\n'));
+  } finally { w.stop(); }
+});
+
+test("Not for you: the run's by reaches the record, and a Codex-judged thread counts apart, down and back", async () => {
+  const graph = newsGraph();
+  const w = boot({ offered: true, graph });
+  try {
+    const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'newsletter' }, { at: JUDGED_AT, by: 'codex' }) });
+    await until(() => foldIds(w).length > 0);
+    assert.strictEqual(recordIn(w, 'n1').verdict.by, 'codex');
+    const shown = w.page().needs.folded[0];
+    await w.send({ type: 'needsMe', id: shown.id, emailId: shown.emailId });
+    const c = countsIn(w);
+    assert.deepStrictEqual([c['email.toYou.codex.down.newsletter'], c['email.toYou.codex.back'], c['email.toYou.down.newsletter'], c['email.toYou.back']], [1, 1, undefined, undefined]);
+    assert.strictEqual(agents.calls.length, 1);
+  } finally { w.stop(); }
 });

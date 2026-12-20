@@ -101,6 +101,9 @@ As of main `6ea0fa44`:
 
 ## What counts
 
+*The rules as the code has them on 2026-12-18, beside the other parts', and where the code differs from this section:
+[note 132](132-needs-you-rules.md).*
+
 Needs you has one row per chat or channel *(my call, as one row per thread in Email)*. A chat or channel is in it
 while one of these holds. In each, "a person" means a message from a user who is not him: a message from an app or
 bot (`from.application`), a system event (`messageType` other than `message`) or a deleted message never counts, and
@@ -124,6 +127,9 @@ is skipped when working out who spoke last *(my call)*.
      "posting after it")*, or clears it.
    - Opening the channel no longer takes it out of Needs you. It still stops the pulse in Teams and Channels, as
      today.
+
+Since 2026-12-20, someone else's reply that quotes one of his messages is a mention of him too, in rules 2 and 4 and
+wherever else a mention counts (*A reply that quotes him*, below).
 
 Also *(my calls)*:
 
@@ -531,6 +537,31 @@ and its switch `agents.needsYouTldr.enabled` too (on at first):
   the message that keeps it there, and its TL;DR or "(no TL;DR yet)"; "Nothing needs you." when none do. It is written
   while this account's rows show and the copies (`teams.agentFiles`) and the switch are on, and goes at Sign Out, when
   either is turned off, and when Teams is switched off. A conversation's copy has its TL;DR in its header too.
+
+## A reply that quotes him (2026-12-20)
+
+*(Sean: "[a colleague] sent me a message yesterday, even mentioned me. why did n't the need you folder have that and
+the chat was not blinking?", then "yes" to counting such a reply as an @mention.)*
+
+- **What happened:** the message was Teams' Reply with quote of one of his messages, with no @mention in it. Teams
+  keeps a quote as an `<attachment>` tag in the body and a `messageReference` attachment that names the quoted
+  message's sender, and leaves `mentions` empty. The part counted only `mentions`, so with mentions only on, the
+  default, the group chat had no row in Needs you, and its row in Chats didn't pulse.
+- **A mention of him is now either** an entry in `mentions` with his user id, or a message from someone else that
+  quotes one of his messages in that form. `model.js`'s `mentionsUser` decides it, and all that asks it follows:
+  - the chat's row in Chats pulses with the red @, until he opens the chat;
+  - rule 2: a group chat's mention, whichever way the switch is set, until he answers or clears it;
+  - rule 4: a channel's mention, when the channel search finds the reply;
+  - note 132's counts: such a reply counts under the group mention rule, and no longer as a first-name call.
+- **My calls:**
+  - His own reply quoting his own message isn't a mention of him.
+  - A quote of someone else's message isn't one, whoever it is for.
+  - In a one-to-one, a reply that quotes him now pulses the chat's row, as an @mention does. Needs you's rule there
+    doesn't change: any message from the other person counts already.
+- **Known limits:**
+  - Teams' older form of a quote, a `<blockquote>` the part only hides when it shows the message, isn't read, so it
+    doesn't count.
+  - A channel reply that quotes him counts only when the channel search for his name finds it.
 
 ## Later
 

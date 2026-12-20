@@ -24,6 +24,7 @@ import pathlib
 import re
 import sqlite3
 import subprocess
+import threading
 import time
 import warnings
 
@@ -37,6 +38,15 @@ MAX_CHARS = 2000                # a section's vector is made from its head: abou
 WIPE_WAIT_MS = 2000             # how long a wipe waits for another process's read to end, before the next update has it
 REREAD_S = 60                   # a copy's vectors in memory, read again for what other copies add at most this often
 SCORE_ROWS = 16384              # vectors scored at a time: their float32 copy stays small (24 MB at 384 dimensions)
+QUERIES = 16                    # the queries whose vectors the embedder keeps
+BEST = 4000                     # a search looks for each file's best section among this many of the most similar
+VECTORS = 'vectors.bin'         # a copy's vectors as one file, beside its keyword index (note 206, Made fast on 2026-12-19)
+END = b'AWVECS1\n'              # its last 8 bytes; the 8 before them, the length of what it says of itself
+SIZES = {'i1': 1, 'u1': 1, '<f4': 4, '<i4': 4, '<i8': 8}
+ARRAYS = {'vec': 'i1', 'scale': '<f4', 'file': '<i4', 'start': '<i4', 'end': '<i4', 'name_at': '<i8', 'names': 'u1',
+          'path_at': '<i8', 'paths': 'u1'}            # its arrays, in the order written, and of what type
+INFO = {'model': str, 'made': str, 'gen': int, 'store': int, 'at': (int, float), 'files': int, 'sections': int,
+        'rows': int, 'dim': int, 'arrays': dict}      # what a vectors file says of itself, and of what type
 # a keyword index without the sections' text (FTS5 without content, its rows still deletable: SQLite 3.43): a result
 # reads its lines from the file. Decides the form of a new keyword index only; one keeps the form it was made in
 CONTENTLESS = sqlite3.sqlite_version_info >= (3, 43, 0)
@@ -195,6 +205,149 @@ def _open_store(db, schema):
     db.executescript(STORE.format(s=schema))
 
 
+def best(sims, file, k):
+    """The rows a search shows, from each row's similarity and file number: each file's most similar row, the most
+    similar first (a tie by the row's place), up to k files, from among the BEST most similar rows. A partial sort, the
+    candidates widened only while too few files are found among them; a row as similar as the last candidate is one
+    too, so that a tie goes to the earlier row, as in a sort of them all."""
+    import numpy as np
+    n = len(sims)
+    limit = min(n, BEST)
+    want = min(limit, max(64, 8 * k))
+    neg = -sims
+    while True:
+        if want < n:
+            top = np.flatnonzero(neg <= np.partition(neg, want - 1)[want - 1])      # in the rows' order
+        else:
+            top = np.arange(n)
+        top = top[np.argsort(neg[top], kind='stable')]
+        _, first = np.unique(file[top], return_index=True)
+        picked = top[np.sort(first)][:k]
+        if len(picked) >= k or want >= limit:
+            return picked
+        want = min(limit, want * 4)
+
+
+class Vectors:
+    """A copy's vectors, and where each row's section is: read from its file, mapped into memory, or through the store
+    (note 206, Made fast on 2026-12-19). The rows go in the sections' order; `m` holds them at 8 bits, `scales` a scale a
+    row, `file`, `start` and `end` its file (a number) and lines. `info` says what they were read from: the model, the
+    keyword index's mark and generation (`made`, `gen`), the store's generation (`store`), when they were read or
+    written (`at`), and the copy's counts of files, sections and sections with a vector (`rows`)."""
+
+    def __init__(self, info, m, scales, file, start, end, path, name):
+        self.info, self.m, self.scales, self.file, self.start, self.end = info, m, scales, file, start, end
+        self._path, self._name = path, name            # a file's number -> its path; a row -> its section's name
+
+    def hit(self, i, score):
+        return {'path': self._path(int(self.file[i])), 'start': int(self.start[i]), 'end': int(self.end[i]),
+                'name': self._name(i), 'score': round(float(score), 2)}
+
+
+def _key(info):
+    return info.get('model'), info.get('made'), info.get('gen')
+
+
+def _tail(f, size):
+    """What a vectors file says of itself, each of its keys there and of its type (INFO), its arrays each of its type
+    (ARRAYS) and checked to lie within it; None when it is not one whole."""
+    if size < 16:
+        return None
+    f.seek(size - 16)
+    end = f.read(16)
+    n = int.from_bytes(end[:8], 'little')
+    if end[8:] != END or n > size - 16:
+        return None
+    f.seek(size - 16 - n)
+    info = json.loads(f.read(n).decode('utf-8'))
+    if not (isinstance(info, dict) and all(isinstance(info.get(k), t) and not isinstance(info.get(k), bool)
+                                           for k, t in INFO.items())):
+        return None
+    rows, dim, a = info['rows'], info['dim'], info['arrays']
+    if rows < 0 or dim < 0 or (rows and not dim):
+        return None
+    if set(a) != set(ARRAYS):
+        return None
+    counts = {'vec': rows * dim, 'scale': rows, 'file': rows, 'start': rows, 'end': rows, 'name_at': rows + 1}
+    for name, (at, dtype, count) in a.items():
+        if dtype != ARRAYS[name] or type(at) is not int or type(count) is not int or at < 0 or count < 0 or \
+                at + count * SIZES[dtype] > size - 16 - n or counts.get(name, count) != count:
+            return None
+    return info
+
+
+def read_tail(path):
+    """What a copy's vectors file says of itself, without its arrays; None when there is none, or it is not one whole."""
+    try:
+        with open(path, 'rb') as f:
+            return _tail(f, os.fstat(f.fileno()).st_size)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def load_vectors(path):
+    """A copy's vectors file as Vectors, mapped into memory; read whole where a file that is mapped cannot be replaced
+    (Windows). None when there is none, or it is not one whole: each row's file is one of its paths, and the names and
+    paths lie in order within their bytes."""
+    import numpy as np
+    try:
+        with open(path, 'rb') as f:
+            size = os.fstat(f.fileno()).st_size
+            info = _tail(f, size)
+            if info is None:
+                return None
+            if os.name == 'posix':
+                import mmap
+                buf = mmap.mmap(f.fileno(), size, access=mmap.ACCESS_READ)
+            else:
+                f.seek(0)
+                buf = f.read()
+        a = {k: np.frombuffer(buf, dtype, count, at) for k, (at, dtype, count) in info['arrays'].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    rows, dim = info['rows'], info['dim']
+    names, name_at, paths, path_at = a['names'], a['name_at'], a['paths'], a['path_at']
+    for at, blob in ((name_at, names), (path_at, paths)):
+        if not len(at) or at[0] != 0 or at[-1] != len(blob) or (np.diff(at) < 0).any():
+            return None
+    if rows and (a['file'].min() < 0 or a['file'].max() >= len(path_at) - 1):
+        return None
+    m = a['vec'].reshape(rows, dim) if rows else np.zeros((0, max(dim, 1)), np.int8)
+
+    def text(blob, at, i):
+        return bytes(blob[at[i]:at[i + 1]]).decode('utf-8', 'replace')
+    return Vectors(info, m, a['scale'], a['file'], a['start'], a['end'], lambda j: text(paths, path_at, j),
+                   lambda i: text(names, name_at, i))
+
+
+def _pad(f, to=64):
+    """Zeros to the next multiple of `to` bytes; where the file has got to."""
+    if f.tell() % to:
+        f.write(bytes(to - f.tell() % to))
+    return f.tell()
+
+
+def _remove_vectors(d, before=None):
+    """A copy's vectors file and any left half written, in folder d; with `before`, only those left half written, and
+    not written since that time. True if one was there."""
+    found = False
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return False
+    for name in names:
+        half = name.startswith(VECTORS + '.') and name.endswith('.tmp')
+        if (name == VECTORS and before is None) or half:
+            p = os.path.join(d, name)
+            try:
+                if before is None or os.stat(p).st_mtime < before:
+                    os.unlink(p)
+                    found = True
+            except OSError:
+                pass
+    return found
+
+
 def _read_only(path):
     """A connection that only reads, and makes no file where there is none (mode=ro, which only a URI carries)."""
     return sqlite3.connect(pathlib.Path(os.path.abspath(path)).as_uri() + '?mode=ro', uri=True, timeout=30)
@@ -203,6 +356,13 @@ def _read_only(path):
 def _generation(db, schema='main'):
     r = db.execute("SELECT value FROM %s.meta WHERE key='generation'" % schema).fetchone()
     return int(r[0]) if r else 0
+
+
+def _index_key(db):
+    """The keyword index's mark and generation, as committed now: what a copy's vectors file is held up to, with the
+    model (Vectors' info)."""
+    m = dict(db.execute("SELECT key, value FROM main.meta WHERE key IN ('made', 'generation')").fetchall())
+    return m.get('made') or '', int(m.get('generation') or 0)
 
 
 def _bump(db, schema='main'):
@@ -396,6 +556,7 @@ class Embedder:
         self.threads = threads or min(8, os.cpu_count() or 1)     # one process gains nothing past about 8
         self.cache = cache or os.environ.get('CODEINDEX_MODELS') or os.path.join(os.path.expanduser('~'), '.local', 'share', 'agentic-works', 'codeindex', 'models')
         self.model, self.used = None, 0.0
+        self._queries, self._held = {}, threading.Lock()          # the last QUERIES queries' vectors, the oldest first
 
     def available(self):
         try:
@@ -426,13 +587,29 @@ class Embedder:
         return out / np.where(n == 0, 1, n)
 
     def query(self, text):
+        """The query's vector, normalized, and not to be written to. The last QUERIES are kept: a search across
+        repositories turns its words into a vector once, not once a repository (note 206, Made fast on 2026-12-19)."""
         import numpy as np
+        with self._held:
+            v = self._queries.get(text)
+        if v is not None:
+            self.used = time.time()
+            return v
         v = np.array(list(self._load().embed([text])), dtype=np.float32)[0]
-        return v / (np.linalg.norm(v) or 1)
+        v = v / (np.linalg.norm(v) or 1)
+        v.setflags(write=False)
+        with self._held:
+            self._queries.pop(text, None)
+            while len(self._queries) >= QUERIES:
+                del self._queries[next(iter(self._queries))]
+            self._queries[text] = v
+        return v
 
     def unload(self, idle_s):
         if self.model is not None and time.time() - self.used > idle_s:
             self.model = None
+            with self._held:
+                self._queries = {}
 
 
 class Index:
@@ -450,13 +627,14 @@ class Index:
         self.dir = cache or cache_dir(self.root)
         os.makedirs(self.dir, mode=0o700, exist_ok=True)
         self.path = os.path.join(self.dir, 'keywords.db')
+        self.vectors_file = os.path.join(self.dir, VECTORS)
         self.store = store or store_path()
         self.embedder = embedder
         self.ignore = Ignore(self.root)
         self.progress = {'phase': 'idle', 'done': 0, 'total': 0}
-        self._matrix = None                 # what _vectors() read last, and when
-        self._counts = None                 # what counts() read last, and when
-        self.count_reads = 0                # how many times counts() read the index
+        self._matrix = None                 # the Vectors _vectors() read last
+        self._counts = None                 # what counts() read last, as a Vectors' info says it
+        self.count_reads = 0                # how many times counts() counted through the store
         if not os.path.exists(self.path):
             db = self._db()
             try:
@@ -488,6 +666,8 @@ class Index:
                              "DELETE FROM meta WHERE key = 'updated';")
             if v is None:
                 self._take_in(db)
+            # a new mark: a vectors file written for the index before is not this one's, whatever its generation
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('made', ?)", (os.urandom(8).hex(),))
             # last: a keyword index whose making was cut short is made again, its vectors taken in again
             db.execute("INSERT OR REPLACE INTO meta VALUES ('root', ?)", (self.root,))
             db.execute("INSERT OR REPLACE INTO meta VALUES ('version', ?)", (str(VERSION),))
@@ -620,7 +800,16 @@ class Index:
                 db.execute('INSERT OR REPLACE INTO files VALUES (?,?,?,?)', (rel, st.st_size, st.st_mtime_ns, sha))
                 changed += 1
                 if changed % 200 == 0:
+                    # part of the pass committed, the generation moving with it: should the pass go no further (a
+                    # crash), the copy's vectors file of before is not taken. Once a section has been dropped for a
+                    # credential, the file, which holds its name, goes now, and the mark to wipe the keyword index of
+                    # it is committed with it: the next update, in any process, wipes it
+                    _bump(db)
+                    if gone:
+                        db.execute("INSERT OR REPLACE INTO meta VALUES ('wipe', '1')")
                     db.commit()
+                    if gone:
+                        _remove_vectors(self.dir)
             for rel in set(known) - seen if not yielded else ():
                 gone |= self._drop(db, rel, secret=secret_name(rel))
                 db.execute('DELETE FROM files WHERE path=?', (rel,))
@@ -643,8 +832,15 @@ class Index:
                 _bump(db, 'v')
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('wipe', '1')")
             db.commit()
+            if gone:
+                # and the copy's vectors file, which holds each section's name, goes now, with one being written from a
+                # reading before this (another process's): a pass that gives way, or has no embedder, writes none. The
+                # next pass through with an embedder writes it afresh
+                _remove_vectors(self.dir)
             if db.execute("SELECT 1 FROM meta WHERE key='wipe'").fetchone():
                 self.wipe(db)
+            if not yielded:
+                self._keep_vectors(db)
             db.close()
             self.progress = {'phase': 'idle', 'done': 0, 'total': 0}
             return {'files': len(seen), 'changed': changed, 'removed': removed, **({'yielded': True} if yielded else {})}
@@ -677,7 +873,9 @@ class Index:
         words, where the index keeps no text) stays in the search table's segments until they are merged, and in the
         file's free pages until it is rewritten. The store is never rewritten: its deleted vectors were overwritten in
         place. Done once both journals are written back and emptied too, which another process reading at that moment
-        holds up: until then the mark stays, and the next update, in any process, does it again. True once done."""
+        holds up: until then the mark stays, and the next update, in any process, does it again. True once done. Its
+        shorter wait is its own: the connection waits as long as before once it is done."""
+        wait = db.execute('PRAGMA busy_timeout').fetchone()[0]
         try:
             db.execute("INSERT INTO fts(fts) VALUES('optimize')")
             db.commit()
@@ -690,6 +888,8 @@ class Index:
             return True
         except sqlite3.Error:
             return False
+        finally:
+            db.execute('PRAGMA busy_timeout = %d' % wait)
 
     def embed_missing(self, batch=512, should_yield=None):
         """Vectors for the sections that have none yet in the store, from the embedding model; None when another process
@@ -708,16 +908,18 @@ class Index:
                                  LEFT JOIN v.vectors x ON x.hash = s.hash AND x.model = ?
                                  WHERE x.hash IS NULL GROUP BY s.hash''', (model,)).fetchall()
             self.progress = {'phase': 'meaning', 'done': 0, 'total': len(todo)}
-            src, done = {}, 0
+            src, done, stopped = {}, 0, False
             for k in range(0, len(todo), batch):
                 if should_yield and should_yield():
+                    stopped = True
                     break
                 part, texts = [], []
                 for path, name, s, e, h in todo[k:k + batch]:
                     if path not in src:
                         try:
-                            with open(os.path.join(self.root, path), encoding='utf-8') as f:
-                                src[path] = f.read().split('\n')
+                            # read as update() reads it, its line endings as they are: the text it hashed
+                            with open(os.path.join(self.root, path), 'rb') as f:
+                                src[path] = f.read().decode('utf-8').split('\n')
                         except (OSError, UnicodeDecodeError):
                             src[path] = None
                     if src[path] is None:
@@ -740,6 +942,8 @@ class Index:
                     db.commit()
                 done += len(todo[k:k + batch])
                 self.progress['done'] = done
+            if not stopped:
+                self._keep_vectors(db)
             db.close()
             self.progress = {'phase': 'idle', 'done': 0, 'total': 0}
             return done
@@ -767,30 +971,74 @@ class Index:
         finally:
             db.close()
 
-    def counts(self):
-        """What the keyword index holds: files, sections, sections with a vector for the model, when last indexed. Read
-        again only when the keyword index's generation (or its `updated` mark) changed, or the store's, that at most
-        once a minute, as _vectors; count_reads counts the reads."""
+    def counts(self, marks=None):
+        """What the keyword index holds: files, sections, sections with a vector for the model, when last indexed. The
+        counts are those of the copy's vectors in memory, or its file's, while they are current (_current()); else
+        counted through the store, and kept as long. count_reads counts those counts. `marks`: _marks(), read already."""
         model = self.embedder.model_name if self.embedder else MODEL
-        db = self._db()
+        made, gen, updated = marks or self._marks()
+        for info in (self._matrix and self._matrix.info, self._counts):
+            if info and _key(info) == (model, made, gen) and self._current(info):
+                break
+        else:
+            info = read_tail(self.vectors_file)
+            if not (info and _key(info) == (model, made, gen) and self._current(info)):
+                db = self._db()
+                try:
+                    info = self._read(db, model)
+                finally:
+                    db.close()
+                self.count_reads += 1
+            self._counts = info
+        return {'files': info['files'], 'sections': info['sections'], 'vectors': info['rows'], 'updated': updated}
+
+    def _marks(self):
+        """The keyword index's mark, generation and last whole pass (made, gen, updated), read only: what the copy's
+        vectors, in memory or in its file, are held up to."""
+        db = _read_only(self.path)
         try:
-            gen, store_gen = self.generation(db), self.generation(db, 'v')
-            updated = db.execute("SELECT value FROM meta WHERE key='updated'").fetchone()
-            updated = int(updated[0]) if updated else None
-            c = self._counts
-            if (c and c['model'] == model and c['gen'] == gen and c['updated'] == updated
-                    and (c['store_gen'] == store_gen or time.time() - c['at'] < REREAD_S)):
-                return dict(c['value'])
-            files = db.execute('SELECT COUNT(*) FROM files').fetchone()[0]
-            sections = db.execute('SELECT COUNT(*) FROM sections').fetchone()[0]
-            vectors = db.execute('SELECT COUNT(*) FROM ' + WITH_VECTORS, (model,)).fetchone()[0]
+            m = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('made', 'generation', 'updated')").fetchall())
         finally:
             db.close()
-        value = {'files': files, 'sections': sections, 'vectors': vectors, 'updated': updated}
-        self.count_reads += 1
-        self._counts = {'model': model, 'gen': gen, 'store_gen': store_gen, 'updated': updated, 'at': time.time(),
-                        'value': value}
-        return dict(value)
+        return m.get('made') or '', int(m.get('generation') or 0), int(m['updated']) if m.get('updated') else None
+
+    def _current(self, info):
+        """Whether vectors read as `info` says still hold all the store has for the copy's sections: always when each
+        section has one, whatever other copies add since; else for REREAD_S after they were read, and then for as long
+        as the store's generation has not moved."""
+        if info['rows'] >= info['sections'] or time.time() - info['at'] < REREAD_S:
+            return True
+        try:
+            db = _read_only(self.store)
+            try:
+                return _generation(db) == info['store']
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return False
+
+    def _read(self, db, model, each=None):
+        """One reading of the keyword index and the store, in one transaction: what the copy's vectors are made from
+        (Vectors' info). With `each`, each section with a vector for the model is given to it, in the sections' order, as
+        (path, start, end, name, vec, scale), and `rows` is how many; without, they are counted."""
+        if db.in_transaction:
+            db.rollback()
+        db.execute('BEGIN')
+        try:
+            made, gen = _index_key(db)
+            info = {'model': model, 'made': made, 'gen': gen, 'store': _generation(db, 'v'), 'at': time.time(),
+                    'files': db.execute('SELECT COUNT(*) FROM main.files').fetchone()[0],
+                    'sections': db.execute('SELECT COUNT(*) FROM main.sections').fetchone()[0]}
+            if each is None:
+                info['rows'] = db.execute('SELECT COUNT(*) FROM ' + WITH_VECTORS, (model,)).fetchone()[0]
+            else:
+                info['rows'] = 0
+                for row in db.execute('SELECT s.path, s.start, s.end, s.name, x.vec, x.scale FROM ' + WITH_VECTORS +
+                                      ' ORDER BY s.id', (model,)):
+                    info['rows'] += bool(each(row))
+            return info
+        finally:
+            db.rollback()
 
     def keywords(self, query, k=8, unvectored=False):
         """BM25 over sections, the path and the section's name weighted above its text; a file by its best section.
@@ -817,53 +1065,158 @@ class Index:
                     break
         return list(best.values())
 
-    def _vectors(self):
-        """The sections that have vectors, as one 8-bit matrix with a scale a row. Read again when the copy has changed;
-        when only the store has (another copy added vectors, some maybe for sections this one shares), once a minute."""
-        import numpy as np
+    def _vectors(self, marks=None):
+        """The copy's vectors (Vectors): those in memory while they match the keyword index (its mark and generation)
+        and are current (_current()); else its file's, mapped into memory, on the same terms; else read through the
+        store, as before the file, and kept in memory (note 206, Made fast on 2026-12-19). A search writes nothing: the
+        indexer writes the file. `marks`: _marks(), read already."""
         model = self.embedder.model_name
+        made, gen, _ = marks or self._marks()
+        v = self._matrix
+        if v is not None and _key(v.info) == (model, made, gen) and self._current(v.info):
+            return v
+        v = load_vectors(self.vectors_file)
+        if v is None or _key(v.info) != (model, made, gen) or not self._current(v.info):
+            v = self._read_vectors(model)
+        self._matrix = v
+        return v
+
+    def _read_vectors(self, model):
+        """The copy's vectors read through the store, each by its section's hash (WITH_VECTORS), in one reading."""
+        import numpy as np
+        vecs, scales, file, start, end, names, paths, number = [], [], [], [], [], [], [], {}
+
+        def each(row):
+            path, s, e, name, vec, scale = row
+            if vecs and len(vec) != len(vecs[0]):
+                return False                                # a model's vectors are all of one size
+            if path not in number:
+                number[path] = len(paths)
+                paths.append(path)
+            for to, x in ((vecs, vec), (scales, scale), (file, number[path]), (start, s), (end, e), (names, name)):
+                to.append(x)
+            return True
         db = self._db()
         try:
-            gen, store_gen = self.generation(db), self.generation(db, 'v')
-            c = self._matrix
-            if c and c['model'] == model and c['gen'] == gen and (c['store_gen'] == store_gen or time.time() - c['at'] < REREAD_S):
-                return c['m'], c['scales'], c['rows']
-            got = db.execute('SELECT s.path, s.start, s.end, s.name, x.vec, x.scale FROM ' + WITH_VECTORS,
-                             (model,)).fetchall()
+            info = self._read(db, model, each)
         finally:
             db.close()
-        rows = [g[:4] for g in got]
-        m = np.frombuffer(b''.join(g[4] for g in got), dtype=np.int8).reshape(len(got), -1) if got else np.zeros((0, 1), np.int8)
-        scales = np.array([g[5] for g in got], np.float32)
-        self._matrix = {'model': model, 'gen': gen, 'store_gen': store_gen, 'at': time.time(), 'm': m, 'scales': scales, 'rows': rows}
-        return m, scales, rows
+        info['dim'] = len(vecs[0]) if vecs else 0
+        m = np.frombuffer(b''.join(vecs), np.int8).reshape(len(vecs), -1) if vecs else np.zeros((0, 1), np.int8)
+        return Vectors(info, m, np.array(scales, np.float32), np.array(file, np.int32), np.array(start, np.int32),
+                       np.array(end, np.int32), paths.__getitem__, names.__getitem__)
 
-    def meaning(self, query, k=8):
-        """Cosine similarity of the query's vector to every section's, from their 8-bit values and scales, a block of rows
-        at a time; a file by its best section."""
+    def _keep_vectors(self, db):
+        """The copy's vectors file brought up to date, at the end of a keyword pass that went through or a run of vectors
+        that finished (note 206, Made fast on 2026-12-19): written again when it is missing, or of another model, keyword
+        index or generation, or when the store now holds a vector it is short of, for one of the copy's sections (another
+        copy made it). Only the indexer writes it; without numpy or an embedder that can make vectors, it writes none.
+        Whether it wrote one: one it cannot write (the disk full, the index locked) it only does not write, the pass's
+        or the run's work standing, and a search reads the copy through the store."""
+        if not (self.embedder and self.embedder.available()):
+            return False
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            return False
+        try:
+            if db.in_transaction:
+                db.rollback()
+            db.execute("INSERT OR IGNORE INTO main.meta VALUES ('made', ?)", (os.urandom(8).hex(),))   # an older index
+            db.commit()
+            model = self.embedder.model_name
+            v = load_vectors(self.vectors_file)     # whole, arrays and all: one a search would not take is written again
+            info, v = (v.info if v else None), None
+            if info and _key(info) == (model, *_index_key(db)):
+                if info['rows'] >= info['sections'] or db.execute(
+                        'SELECT COUNT(*) FROM ' + WITH_VECTORS, (model,)).fetchone()[0] == info['rows']:
+                    return False
+            return self._write_vectors(db, model)
+        except (sqlite3.Error, ValueError, MemoryError):
+            return False
+
+    def _write_vectors(self, db, model):
+        """The copy's vectors file written afresh, from one reading of the keyword index and the store: the vectors at 8
+        bits in the sections' order, then each row's scale, file (a number), lines and name, the files' paths, and last
+        what it was made from (Vectors' info) and where each array is. Written beside it, made whole on disk, then put in
+        its place in one step: a search reads the old file or the new, never a part. Not put there when the keyword
+        index has moved on from that reading meanwhile (another process's pass), and taken away again when it moved on
+        just as it went in, too late for that pass's removal (update()) to see it. Whether it was put there."""
         import numpy as np
-        m, scales, rows = self._vectors()
-        if not rows:
+        tmp = '%s.%s.tmp' % (self.vectors_file, os.urandom(4).hex())
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
+                rows = {'scale': [], 'file': [], 'start': [], 'end': [], 'name_at': [0]}
+                names, paths, number, dim = bytearray(), [], {}, []
+
+                def each(row):
+                    path, s, e, name, vec, scale = row
+                    if dim and len(vec) != dim[0]:
+                        return False                        # a model's vectors are all of one size
+                    dim[:] = [len(vec)]
+                    f.write(vec)
+                    if path not in number:
+                        number[path] = len(paths)
+                        paths.append(path)
+                    names.extend((name or '').encode('utf-8', 'replace'))
+                    for k, x in (('scale', scale), ('file', number[path]), ('start', s), ('end', e),
+                                 ('name_at', len(names))):
+                        rows[k].append(x)
+                    return True
+                info = self._read(db, model, each)
+                info['dim'] = dim[0] if dim else 0
+                arrays = {'vec': [0, ARRAYS['vec'], info['rows'] * info['dim']]}
+                blob = [p.encode('utf-8', 'replace') for p in paths]
+                rows.update(names=names, path_at=np.cumsum([0] + [len(b) for b in blob]), paths=b''.join(blob))
+                for k in list(ARRAYS)[1:]:
+                    dtype, values = ARRAYS[k], rows[k]
+                    at = _pad(f)
+                    data = np.asarray(values, dtype).tobytes() if dtype != 'u1' else bytes(values)
+                    f.write(data)
+                    arrays[k] = [at, dtype, len(data) // SIZES[dtype]]
+                info['arrays'] = arrays
+                said = json.dumps(info).encode('utf-8')
+                f.write(said + len(said).to_bytes(8, 'little') + END)
+                f.flush()
+                os.fsync(f.fileno())
+            def current():
+                return _index_key(db) == (info['made'], info['gen'])
+            if not current():
+                return False                        # the keyword index moved on meanwhile (another process's pass)
+            os.replace(tmp, self.vectors_file)
+            if not current():                       # it moved on as the file went in, too late for that pass to see it
+                os.unlink(self.vectors_file)
+                return False
+            return True
+        except OSError:
+            return False
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    def meaning(self, query, k=8, marks=None):
+        """Cosine similarity of the query's vector to every section's, from their 8-bit values and scales, a block of rows
+        at a time; a file by its best section (best()). `marks`: _marks(), read already."""
+        import numpy as np
+        v = self._vectors(marks)
+        n = len(v.scales)
+        if not n:
             return []
         q = self.embedder.query(query)
-        sims = np.concatenate([(m[i:i + SCORE_ROWS].astype(np.float32) @ q) * scales[i:i + SCORE_ROWS]
-                               for i in range(0, len(rows), SCORE_ROWS)])
-        best = {}
-        for i in np.argsort(-sims)[:4000]:
-            path, s, e, name = rows[i]
-            if path not in best:
-                best[path] = {'path': path, 'start': s, 'end': e, 'name': name, 'score': round(float(sims[i]), 2)}
-                if len(best) == k:
-                    break
-        return list(best.values())
+        sims = np.concatenate([(v.m[i:i + SCORE_ROWS].astype(np.float32) @ q) * v.scales[i:i + SCORE_ROWS]
+                               for i in range(0, n, SCORE_ROWS)])
+        return [v.hit(i, sims[i]) for i in best(sims, v.file, k)]
 
     def search(self, query, k=8):
         """By meaning once most sections have vectors, else by keywords. Returns (mode, results). By meaning, up to two
         keyword hits from the sections still without vectors follow, marked `unvectored`: search by meaning cannot see
         them, and they are the newest (note 206, Ahead of the queue)."""
-        c = self.counts()
+        marks = self._marks()
+        c = self.counts(marks)
         if self.embedder and self.embedder.available() and c['sections'] and c['vectors'] >= 0.9 * c['sections']:
-            hits = self.meaning(query, k)
+            hits = self.meaning(query, k, marks)
             if c['vectors'] < c['sections']:
                 paths = {h['path'] for h in hits}
                 hits += [dict(h, unvectored=True) for h in self.keywords(query, k, unvectored=True) if h['path'] not in paths][:2]
@@ -1011,8 +1364,9 @@ def _remove(d, name):
 
 
 def remove_index(root, wait_s=2.0):
-    """Deletes a copy's keyword index and its journals under its update.lock, waiting up to wait_s for it, then its
-    folder if only lock files are left. False when the lock stayed held (nothing deleted); True otherwise."""
+    """Deletes a copy's keyword index and its journals, and its vectors file, under its update.lock, waiting up to
+    wait_s for it, then its folder if only lock files are left. False when the lock stayed held (nothing deleted); True
+    otherwise."""
     d = cache_dir(root, create=False)
     if not os.path.isdir(d):
         return True
@@ -1023,6 +1377,7 @@ def remove_index(root, wait_s=2.0):
         time.sleep(0.05)
     try:
         _remove(d, 'keywords.db')
+        _remove_vectors(d)
     finally:
         lock.release()
     try:
@@ -1050,16 +1405,23 @@ def _stamped(d):
 
 
 def tidy(now=None, old_s=OLD_S, keep_s=KEEP_S):
-    """Deletes the keyword index of each tree that is gone, and each older version's index.db (with its journals) that
-    nothing has written for `old_s` where a keyword index carrying a version stands beside it (its making took the
-    vectors in), else for `keep_s`: a copy not opened since the update keeps them until it is, a month at most. A
-    folder left with only its lock files goes too. How many indexes it deleted."""
+    """Deletes the keyword index of each tree that is gone, with its vectors file, and each older version's index.db
+    (with its journals) that nothing has written for `old_s` where a keyword index carrying a version stands beside it
+    (its making took the vectors in), else for `keep_s`: a copy not opened since the update keeps them until it is, a
+    month at most. A folder left with only its lock files goes too. A vectors file left half written, unwritten for
+    `old_s`, goes; so does one left without its keyword index. How many indexes it deleted."""
     now = now if now is not None else time.time()
     n = 0
+    base = base_dir()
+    for name in os.listdir(base):
+        d = os.path.join(base, name)
+        if os.path.isdir(d):
+            _remove_vectors(d, None if not os.path.exists(os.path.join(d, 'keywords.db')) else now - old_s)
     for d, root in indexes():
         taken = _stamped(d)             # asked before a gone tree's keyword index goes: its making took them in
         if root is not None and not os.path.exists(root):
             n += _remove(d, 'keywords.db')
+            _remove_vectors(d)
         old = os.path.join(d, 'index.db')
         if os.path.exists(old):
             try:

@@ -350,6 +350,7 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   assert.strictEqual(w.id, 'agenticWorks.getStarted');
   const when = Object.fromEntries(w.steps.map((s) => [s.id, s.when]));
   assert.deepStrictEqual(when, {
+    companySignIn: 'agenticWorks.companySignIn && config.agenticWorks.agents.enabled && !agenticWorks.agents.failed',
     githubFirst: 'agenticWorks.company && config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed',
     connectClaude: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', skillPack: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', tools: 'agenticWorks.companyTools', codebaseSearch: 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed', teams: 'config.agenticWorks.teams.enabled && !agenticWorks.teams.failed',
     jira: 'config.agenticWorks.jira.enabled && !agenticWorks.jira.failed', github: 'config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.company',
@@ -358,19 +359,24 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   // a sign-in step is done once its part says it is signed in (a context key it sets), not when its button runs
   const contexts = Object.fromEntries(w.steps.map((s) => [s.id, s.completionEvents.filter((e) => e.startsWith('onContext:'))]));
   assert.deepStrictEqual(contexts, {
-    githubFirst: ['onContext:kestrel.signedIn'],
+    companySignIn: ['onContext:perch.companySignedIn'], githubFirst: ['onContext:kestrel.signedIn'],
     connectClaude: ['onContext:perch.claudeConnected'], skillPack: ['onContext:perch.skillPackChosen'], tools: ['onContext:agenticWorks.toolsConnected'], codebaseSearch: [], teams: ['onContext:chirp.signedIn'], jira: ['onContext:jay.signedIn'], github: ['onContext:kestrel.signedIn'], parts: [],
   });
   const buttonsOf = (id) => [...w.steps.find((st) => st.id === id).description.matchAll(/\(command:([\w.]+)\)/g)].map((x) => x[1]);
-  // with a company file, GitHub comes first (its tools download through gh); without one, it keeps its place
-  assert.deepStrictEqual(w.steps.map((st) => st.id).slice(0, 3), ['githubFirst', 'connectClaude', 'skillPack'], 'GitHub (company), Connect Claude, then the skill pack');
-  assert.deepStrictEqual(w.steps.map((st) => st.id), ['githubFirst', 'connectClaude', 'skillPack', 'tools', 'codebaseSearch', 'teams', 'jira', 'github', 'parts']);
+  // a company's Claude sign-in comes first, then Connect Claude; with a company file GitHub follows (its tools download
+  // through gh); without one, GitHub keeps its place
+  assert.deepStrictEqual(w.steps.map((st) => st.id).slice(0, 3), ['companySignIn', 'connectClaude', 'githubFirst'], 'company sign-in, Connect Claude, then GitHub (company)');
+  assert.deepStrictEqual(w.steps.map((st) => st.id), ['companySignIn', 'connectClaude', 'githubFirst', 'skillPack', 'tools', 'codebaseSearch', 'teams', 'jira', 'github', 'parts']);
   // no talk step, with its New Claude Tab and New Codex Tab (Sean, 2026-12-18: "during walk through, we let the user say
   // hello, let's get rid of this step"); one page per step, and no other
   assert(!w.steps.some((st) => st.id === 'agents'), 'no talk step');
   assert.deepStrictEqual(fs.readdirSync(path.join(root, 'media', 'walkthrough')).sort(), [...new Set(w.steps.map((st) => path.basename(st.media.markdown)))].sort());
   const [ghFirst, ghLater] = ['githubFirst', 'github'].map((id) => w.steps.find((st) => st.id === id));
   assert.deepStrictEqual([ghFirst.title, ghFirst.media.markdown, ghFirst.completionEvents], [ghLater.title, ghLater.media.markdown, ghLater.completionEvents], 'two copies of one step');
+  // the company's copy is no longer first (note 133): it comes before the company's tools, which may download through
+  // it. Its id stays githubFirst, as VS Code keeps a step's tick by its id
+  assert.strictEqual(ghFirst.description, "Sign in to GitHub before your company's tools: they may download through it, and the PRs tab shows the PRs waiting on you.\n[Sign In to GitHub](command:agenticWorks.githubSignIn)");
+  assert.deepStrictEqual(buttonsOf('companySignIn'), ['agenticWorks.companySignIn', 'agenticWorks.companySignInNotNow']);
   assert.deepStrictEqual(buttonsOf('githubFirst'), ['agenticWorks.githubSignIn']);
   assert.deepStrictEqual(buttonsOf('github'), ['agenticWorks.githubSignIn']);
   assert(!w.steps.some((st) => st.id === 'gateway'), 'no gateway step: Connect Claude replaces it');
@@ -393,7 +399,7 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   const title = (id) => (m.contributes.commands.find((c) => c.command === id) || {}).title;
   assert.strictEqual(title('agenticWorks.connectTools'), 'Agentic Works: Connect Your Tools');
   const hidden = new Set(m.contributes.menus.commandPalette.filter((e) => e.when === 'false').map((e) => e.command));
-  for (const id of ['agenticWorks.toolsNotNow', 'agenticWorks.teamsSignIn', 'agenticWorks.jiraSignIn', 'agenticWorks.connectClaudeNotNow']) assert.ok(hidden.has(id), `${id} hidden from the palette`);
+  for (const id of ['agenticWorks.toolsNotNow', 'agenticWorks.teamsSignIn', 'agenticWorks.jiraSignIn', 'agenticWorks.connectClaudeNotNow', 'agenticWorks.companySignIn', 'agenticWorks.companySignInNotNow']) assert.ok(hidden.has(id), `${id} hidden from the palette`);
   assert.ok(!hidden.has('agenticWorks.connectTools'), 'Agentic Works: Connect Your Tools is in the palette');
   const cc = w.steps.find((st) => st.id === 'connectClaude');
   assert.deepStrictEqual(cc.completionEvents, ['onContext:perch.claudeConnected', 'onCommand:agenticWorks.connectClaudeNotNow'], 'done when Claude is connected, or left for now');

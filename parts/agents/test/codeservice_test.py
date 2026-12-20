@@ -475,6 +475,22 @@ try:
     assert oct(os.stat(os.path.join(cache1, 'service.log')).st_mode & 0o777) == '0o600'
     assert logged(cache1) == ['service 1.0.0 started: pid %d, search by meaning %s' % (live.pid, MEANING)], (
         logged(cache1))
+    # started where few files may be open at once (256, as on macOS), it may open more: it keeps a file of vectors mapped
+    # for each repository a search goes across, for 10 minutes
+    if os.path.exists('/proc/self/limits'):
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        few = os.path.join(TMP, 'svc-few')
+        resource.setrlimit(resource.RLIMIT_NOFILE, (256, hard))
+        try:
+            pf = start(few, '--version', '1.0.0')
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        assert wait_for(lambda: (call(os.path.join(few, 'service.sock'), {'op': 'ping'}) or {}).get('ok'))
+        with open('/proc/%d/limits' % pf.pid) as f:
+            line = next(x for x in f if x.startswith('Max open files'))
+        assert int(line.split()[3]) == (4096 if hard == resource.RLIM_INFINITY else min(4096, hard)), line
+        assert stop_service(few)
     assert (service.newer('0.7.45', '0.7.44') and service.newer('0.10.0', '0.9.9')
             and not service.newer('0.7.44', '0.7.44'))
     # the version every side compares is Agentic Works': the nearest package.json above the code named agentic-works
@@ -642,6 +658,17 @@ try:
             p = svc.indexer.progress()
             return not p['job'] and not p['queue']
         assert wait_for(quiet, 60)
+        # the index panel's totals (note 206): over the copies search keeps up to date, every one indexed with nothing
+        # waiting, their indexes' counts summed, how many are searched by meaning (90% of their sections with a
+        # vector), and none set aside or off
+        totals = lambda: svc.answer({'op': 'totals'})
+        held = [indexer.counts(c, model=Fake.model_name) for c in allc]     # the service's embedder's vectors
+        assert all(h['files'] and h['sections'] for h in held), held
+        assert totals() == {'meaning': True, 'totals': {'repositories': {
+            'copies': 5, 'indexed': 5, 'files': sum(h['files'] for h in held),
+            'sections': sum(h['sections'] for h in held), 'vectors': sum(h['vectors'] for h in held),
+            'by_meaning': sum(1 for h in held if h['vectors'] >= 0.9 * h['sections']), 'with_sections': 5,
+            'failed': 0, 'off': 0}}}, (totals(), held)
         ask = lambda here, **kw: svc.answer(dict({'op': 'search', 'here': here, 'query': 'retry backoff',
                                                   'roots': [here]}, **kw))['text']
         t = ask(r1)
@@ -668,6 +695,8 @@ try:
         off = ask(r1)
         assert off.startswith("Search is off for this copy (r1): it was turned off in its repo's tab or a tab's "
                               "footer.\nFrom other repositories:\n"), off
+        t = totals()['totals']['repositories']
+        assert (t['copies'], t['indexed'], t['off']) == (3, 3, 2), t    # r1, and its worktree, which follows r1's switch
         put_switches({})
         assert wait_for(lambda: indexer.indexed(r1) and indexer.indexed(wt1) and quiet(), 60)
         # .codebaseignore '*'
@@ -841,6 +870,37 @@ try:
                         == p7.pid)
         assert open(count).read() == 'x\n'
 
+    # ---- the index panel's totals (note 206), from each copy's counts as indexer.counts reads them (stubbed here): a
+    # copy searched by meaning once 90% of its sections have a vector; indexed, one with an index that waits for nothing
+    # (neither queued nor the job, by the indexer's progress) and is not set aside; the copies switched off apart; none
+    # before a poll has made a world; a failure answered as one
+    class Progress:
+        def progress(self):
+            return {'failed': ['/w/b'], 'queue': [{'root': '/w/c', 'phase': 'keywords'}],
+                    'job': {'root': '/w/g', 'phase': 'meaning'}}
+    held = {'/w/a': {'files': 10, 'sections': 100, 'vectors': 90}, '/w/b': {'files': 5, 'sections': 50, 'vectors': 44},
+            '/w/c': {'files': 2, 'sections': 0, 'vectors': 0}, '/w/d': None,
+            '/w/g': {'files': 1, 'sections': 10, 'vectors': 9}}
+    kept, models = (service.counts, service.indexed), []
+    service.counts = lambda root, model: models.append(model) or held[root]
+    service.indexed = lambda root: held[root] is not None
+    try:
+        tsvc = service.Service('1.0.0', indexer=Progress(), embedder=Fake())
+        assert tsvc.answer({'op': 'totals'}) == {'meaning': True, 'totals': None}
+        tsvc.world = type('World', (), {'roots': ['/w/a', '/w/b', '/w/c', '/w/d', '/w/g'], 'off': ['/w/e', '/w/f']})()
+        got = tsvc.answer({'op': 'totals'})
+        assert got == {'meaning': True, 'totals': {'repositories': {
+            'copies': 5, 'indexed': 1, 'files': 18, 'sections': 160, 'vectors': 143, 'by_meaning': 2,
+            'with_sections': 3, 'failed': 1, 'off': 2}}}, got
+        assert set(models) == {Fake.model_name}, 'vectors counted for the model the service searches with'
+        unavailable = service.Service('1.0.0', indexer=Progress(), embedder=Unavailable())
+        unavailable.world = tsvc.world
+        assert unavailable.answer({'op': 'totals'})['meaning'] is False
+        tsvc.world = type('World', (), {'roots': None, 'off': []})()
+        assert tsvc.answer({'op': 'totals'}) == {'error': 'failed'}
+    finally:
+        service.counts, service.indexed = kept
+
     # ---- in the answers: keyword hits without vectors, marked; the queue paused (in this process, on Task 4's copies)
     if sys.platform.startswith('linux'):
         qn = os.path.realpath(many(TMP, 'qn', 2))          # a fresh copy whose first job stopped the indexer twice
@@ -896,6 +956,20 @@ try:
         text = svc.search([qd], 'zebra')
         assert text == building, text
         idx.stop()
+        # paused by the user (from the footer's index panel, or the status bar): a file beside the indexes
+        open(os.path.join(BASE, 'paused'), 'w').close()
+        try:
+            idx = indexing.Indexer(BASE, '1.0.0', embedder=Fake(), poll_s=0.1)
+            indexers.append(idx)
+            idx.set_roots([qa])
+            idx.start()
+            assert wait_for(lambda: idx.progress()['paused'] == 'user')
+            assert wait_for(lambda: [j['root'] for j in idx.progress()['queue']] == [os.path.realpath(qa)])
+            text = service.Service('1.0.0', indexer=idx, embedder=Fake()).status([qa])
+            assert ', 1st in the queue; indexing paused by the user. Left out' in text, text
+            idx.stop()
+        finally:
+            os.unlink(os.path.join(BASE, 'paused'))
 
     # ---- the tabs' servers (server.py): each call passed to the service, by keywords from disk meanwhile
     def mcp(root, *msgs, env=None, cwd=None):

@@ -373,6 +373,49 @@ host({ type: 'state', state: st({ steps: [] }) });
 host({ type: 'state', state: st({ email: { domain: 'example.com', value: 'saved@example.com' }, steps: [S('email', 'Your work email', true)] }) });
 assert.strictEqual(step('email').querySelector('input[name=email]').value, 'saved@example.com');
 
+// ---- the company's sign-in step (note 133): Sign In and Not Now; Sign In in a Private Window only when the host
+// offers it; the answer's line, read out; while it waits, the host's waiting line and nothing to press
+{
+  const signInState = (companySignIn, waiting = '') => st({ email: { domain: 'example.com', value: '' }, companySignIn,
+    steps: [S('email', 'Your email', true), S('companySignIn', 'Sign in to Claude Enterprise', false, waiting)] });
+  out.length = 0;
+  host({ type: 'state', state: signInState({ waiting: false, where: '', text: '', privateOffered: false }) });
+  const c = step('companySignIn');
+  assert.deepStrictEqual(open(), ['companySignIn'], 'open, the first not done');
+  const labels = () => [...c.querySelectorAll('button')].filter(shown).map((b) => b.textContent);
+  assert.deepStrictEqual(labels(), ['Sign In', 'Not Now']);
+  button(c, 'Sign In').click();
+  assert.deepStrictEqual(out.pop(), { type: 'companySignIn' });
+  button(c, 'Not Now').click();
+  assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'companySignIn' });
+  const line = c.querySelector('[role=alert]');
+  assert.ok(line && !shown(line), 'no line yet');
+  // waiting: the host's waiting line, and every button disabled
+  const WAIT = "Signing in to Claude Enterprise… The page opened in your company's sign-in window.";
+  host({ type: 'state', state: signInState({ waiting: true, where: "your company's sign-in window", text: '', privateOffered: false }, WAIT) });
+  assert.ok(shown(c.querySelector('.waiting')) && c.querySelector('.waiting').textContent === WAIT);
+  assert.deepStrictEqual([...c.querySelectorAll('button')].filter(shown).map((b) => [b.textContent, b.disabled]), [['Sign In', true], ['Not Now', true]]);
+  // refused: its text, read out, and Sign In in a Private Window
+  const LANDED = 'The sign-in landed on kim.lee@acme.example, not ana.silva@example.com, so Claude Enterprise stays signed out.';
+  host({ type: 'state', state: signInState({ waiting: false, where: '', text: LANDED, privateOffered: true }) });
+  assert.ok(shown(line) && line.textContent === LANDED);
+  assert.deepStrictEqual([...c.querySelectorAll('button')].filter(shown).map((b) => [b.textContent, b.disabled]),
+    [['Sign In', false], ['Sign In in a Private Window', false], ['Not Now', false]]);
+  button(c, 'Sign In in a Private Window').click();
+  assert.deepStrictEqual(out.pop(), { type: 'companySignIn', privateWindow: true });
+  // a line without the offer: no Private Window; no line: none shown
+  const CLOSED = 'The sign-in window was closed. Press Sign In to try again.';
+  host({ type: 'state', state: signInState({ waiting: false, where: '', text: CLOSED, privateOffered: false }) });
+  assert.deepStrictEqual([labels(), line.textContent], [['Sign In', 'Not Now'], CLOSED]);
+  host({ type: 'state', state: signInState({ waiting: false, where: '', text: '', privateOffered: false }) });
+  assert.ok(!shown(line));
+  // the host's word to open a step (no email saved: the email step above): it opens, its box ready to type in
+  assert.ok(!open().includes('email'), 'done: closed');
+  host({ type: 'openStep', step: 'email' });
+  assert.deepStrictEqual(open(), ['email', 'companySignIn']);
+  assert.strictEqual(d.activeElement, step('email').querySelector('input[name=email]'));
+}
+
 // ---- teams and jira
 out.length = 0;
 host({ type: 'state', state: st({ teams: { rowId: 'mail' }, jira: { rowId: '', site: 'https://example.atlassian.net', form: true },
@@ -669,6 +712,24 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   pw.dispatchEvent(new pw.MessageEvent('message', { data: { type: 'state', state: st({ steps: [S('claude', 'Connect Claude')] }) } }));
   const sub = pw.document.querySelector('.step[data-id="claude"] .way[data-way="subscription"]');
   assert.ok(button(sub, 'Log In') && !button(sub, 'Log In in a Private Window'), 'Log In alone');
+}
+
+// ---- openStep, on a fresh page: the step the host asks for opens and its details show, as a click on its name does;
+// an id with no step changes nothing
+{
+  const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: () => {} }); } });
+  const pw = page.window, pd = pw.document;
+  const send = (m) => pw.dispatchEvent(new pw.MessageEvent('message', { data: m }));
+  const D = (id, name, done = false) => ({ id, name, done, waiting: '', details: `<p>${id} text</p>` });
+  const now = () => [[...pd.querySelectorAll('.step.open')].map((s) => s.dataset.id), pd.querySelector('#details .detailsTitle').textContent,
+    pd.querySelector('#details .detailsText').innerHTML];
+  send({ type: 'state', state: st({ steps: [D('email', 'Your email', true), D('companySignIn', 'Sign in to Claude Enterprise'), D('parts', 'Choose your parts')] }) });
+  assert.deepStrictEqual(now(), [['companySignIn'], 'Sign in to Claude Enterprise', '<p>companySignIn text</p>']);
+  send({ type: 'openStep', step: 'email' });
+  assert.deepStrictEqual(now(), [['email', 'companySignIn'], 'Your email', '<p>email text</p>']);
+  send({ type: 'openStep', step: 'nope' });
+  send({ type: 'openStep', step: 7 });
+  assert.deepStrictEqual(now(), [['email', 'companySignIn'], 'Your email', '<p>email text</p>']);
 }
 
 console.log('getStartedPage.test.js passed');

@@ -12,8 +12,9 @@ const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
-const { fromPerson, hideRecord, tldrMessages, reasonOf, tldrOf: recordTldr } = require('./needsYou');
-const { createClaims, createAheadPass, listText, stampOf, tldrShape } = require('./ahead');
+const { fromPerson, hideRecord, tldrMessages, reasonOf, asksQuestion, nameCalls, tldrOf: recordTldr } = require('./needsYou');
+const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
+const { createCounts } = require('./counts');
 const { Sidebar } = require('./sidebar');
 const { createFaces } = require('./faces');
 const { createMirror, oneLine } = require('./mirror');
@@ -243,20 +244,28 @@ function activate(context, deps = {}) {
   // Needs you's TL;DRs (note 129) are made and shown only while the Agents part is on, and its switch is too
   const tldrOn = () => vscode.workspace.getConfiguration('agenticWorks').get('agents.enabled', true) !== false
     && vscode.workspace.getConfiguration('agents').get('needsYouTldr.enabled', true) !== false;
+  // Not for you (note 132): a row the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is on
+  // and the filter's own switch is too. Off, no run is asked for a verdict, and every row is in Needs you, as before
+  const foldOn = () => tldrOn()
+    && vscode.workspace.getConfiguration('agents').get('needsYouFilter.enabled', true) !== false;
+  // Needs you's counts (note 132), by day: the rows its rules let in, what the model moved, and what it left unjudged.
+  // Beside the records' folder, not in it: a Sign Out empties that, and leaves these, which hold no text
+  const counts = createCounts({ dir: path.join(configDir, 'teams', 'counts'), now });
   // dispose() has run (the window closing, or Teams switched off): a TL;DR run still out keeps nothing and says nothing
   // (the output closes with the part), and a render after it, that run's or a poll's still out, writes neither the list
   // nor a copy (note 129)
   let disposed = false;
   const mentionsOnly = () => cfg('needsYou.mentionsOnly') !== false;
   const needs = createNeedsCheck({
-    store: needsStore, now, log, channelsOn, hideSecrets: hideShort, tldrOn, mentionsOnly,
+    store: needsStore, now, log, channelsOn, hideSecrets: hideShort, tldrOn, foldOn, counts, mentionsOnly,
     // "Team › Channel" from the teams list: getChannel's lookup, as getChannel is made further down
     channelName: (teamId, id) => {
       const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
       return c ? `${t.name} › ${c.name}` : null;
     },
+    // the badge counts Needs you's rows only; the fold's go to the page as `folded` (note 132)
     onView: (v) => {
-      needsBadge = v.badge; showBadge(); sidebar.update({ needs: { rows: v.rows, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
+      needsBadge = v.badge; showBadge(); sidebar.update({ needs: { rows: v.rows, folded: v.folded, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
       tldrFiles(v);
     },
   });
@@ -270,6 +279,10 @@ function activate(context, deps = {}) {
     wanted: () => needs.tldrWanted(), ready: tldrReady, run: runTldr, log: tldrLog,
   });
   sidebar.onClear((key) => needs.clear(key));
+  // Not for you (note 132): Needs me brings a row of the fold back up, and Clear all clears the fold's rows, each only
+  // while its message is still the one the page showed it for
+  sidebar.onNeedsMe(({ key, at }) => needs.needsMe(key, at));
+  sidebar.onClearAll((rows) => needs.clearAll(rows));
   // More chats…: one more page of 50, read by the next poll, now if none is running
   sidebar.onMore(() => { if (!s.moreChats || s.signedOut) return; s.chatPages++; chatPoller.kick(); });
   // every Sign Out, settings change or account change starts a new generation; poll results from an older one are dropped
@@ -376,6 +389,17 @@ function activate(context, deps = {}) {
       if (todo.includes(c)) checkChat(c, me, messages);
       if (events.includes(c)) s.unwritten.set(c.id, { last: c.lastMessagePreview.id, empty: model.unwritten(messages) });
       if (claimed && (todo.includes(c) || judged.has(c.id))) needs.judge(c, messages, me.id, alive);
+      // a count never fails the chat's poll: what it throws (a message shape it doesn't expect) is logged
+      if (claimed && alive()) { try { countNameCalls(c, messages, me); } catch (e) { log(e); } }
+    }
+    // note 132's count of what a looser rule would let in: his first name typed in a group or meeting chat, today, with
+    // no @mention. Ids only are keys, so a message and a chat count once a day; whatever the setting and the filter
+    function countNameCalls(c, messages, me) {
+      if (c.chatType === 'oneOnOne') return;
+      const day = new Date(now()); day.setHours(0, 0, 0, 0);
+      const ids = nameCalls(messages, me.id, model.first(me.displayName), day.getTime());
+      for (const id of ids) counts.add('teams.firstName.message', id);
+      if (ids.length) counts.add('teams.firstName.chat', c.id);
     }
     // a few at a time, until one stops the reads (and the reads after it), or the poll is no longer the window's
     async function readAll(list) {
@@ -1012,6 +1036,9 @@ function activate(context, deps = {}) {
     tldrHeld = false;
     tldrPass.kick().catch(tldrLog);
   }
+  /** A row left unjudged (note 132), counted by why: `teams.<rule>.unjudged.<why>`, keyed as every count of a row is,
+   *  by its key and the time of the message that put it there (a TL;DR item's `key` and `at`). */
+  const countUnjudged = (item, why) => counts.add(`teams.${item.rule}.unjudged.${why}`, `${item.key}|${item.at}`);
   // A TL;DR run could go now (note 129): the switch on, signed in as someone known and no Sign Out begun (its first
   // step marks it, before its awaits), nothing held, and the Agents part able to run one. Its command missing (the
   // part off, or not installed) throws or answers nothing: not ready, either way
@@ -1022,6 +1049,11 @@ function activate(context, deps = {}) {
     if (!can()) return false;
     try {
       const r = await vscode.commands.executeCommand('perch.itemLinesReady');
+      // the day's runs used (note 132): with the filter on, each row waiting on a run for the message that put it there
+      // stays in Needs you unjudged, and is counted so (once a day, as every count)
+      if (r && r.ok !== true && r.cap === true && foldOn()) {
+        for (const item of needs.tldrWanted()) if (!item.talk) countUnjudged(item, 'cap');
+      }
       // looked at again: a claim makes the claims folder, which a Sign Out while the answer came has just removed
       return !!(r && r.ok === true) && can();
     } catch (e) { return false; }
@@ -1029,36 +1061,78 @@ function activate(context, deps = {}) {
   /**
    * One conversation's TL;DR (note 129): its newest part read (a chat's newest 50 messages; a channel's post that
    * mentions him and its newest 50 replies), and other people's messages after his last, hidden, handed to the Agents
-   * part. Its lines are kept unless the account signed out, or changed, or the switch went off, meanwhile, and only if
-   * the answer is of the shape this build keeps.
+   * part, the message that put the row there marked. Its lines are kept unless the account signed out, or changed, or
+   * the switch went off, meanwhile, and only if the answer is of the shape this build keeps.
+   *
+   * Not for you (note 132): with the filter on (foldOn) the run is asked to judge, and its verdict on that message is
+   * kept with the lines (verdictOf). A run for that message, not talk's, that leaves the row unjudged is then counted
+   * by why: the message not read whole, no verdict this build keeps, or no run made (no lines, not kept, or thrown).
+   * One stopped by a Sign Out or a switch meanwhile is his doing, not a failure, and isn't, however it ends (Ruling 9).
    */
   async function runTldr(item) {
     const g0 = gen;
+    const judge = foldOn();
+    // the run is still the window's: the switch on, the part not stopped, no Sign Out begun or ended. Known before /me
+    // is, so a throw while it is asked can be weighed too; alive, below, adds that the folder is still his account's
+    const live = () => tldrOn() && !disposed && g0 === gen && !userOut();
+    // counted only while the run is live and the filter still on, looked at when it is counted
+    const unjudged = (why) => { if (judge && !item.talk && foldOn() && live()) countUnjudged(item, why); };
     let me, read;
     try {
       me = await ensureMe();
       read = await tldrRead(item);
     } catch (e) {
       if (stopsReads(e)) tldrHeld = true;   // the round's other runs would each read into it: held, as above
+      unjudged('failed');
       throw e;
     }
     // the switch off, a Sign Out begun (as in tldrReady), or ended, or the folder another account's: nothing more of
     // this run; nor once the part has stopped (disposed), when the pass says nothing of it
-    const alive = () => tldrOn() && !disposed && g0 === gen && !userOut() && needsStore.accountId() === me.id;
+    const alive = () => live() && needsStore.accountId() === me.id;
     const gone = () => ({ none: tldrOn() ? 'signed out meanwhile' : 'switched off' });
-    const messages = tldrMessages(read, me.id, hideShort);
+    const messages = tldrMessages(read, me.id, hideShort, item.reasonId);
     if (!messages.length) return { none: 'nothing from others after his last message' };
     if (!alive()) return gone();   // an account gone while it read: nothing of it is run
-    const answer = await vscode.commands.executeCommand('perch.makeItemLines',
-      { key: 'teams:' + item.key, name: item.name, unit: 'message', kind: item.kind, me: me.displayName, messages });
-    if (!answer || !Array.isArray(answer.lines)) return { none: (answer && answer.none) || 'no answer' };
+    // the finer kinds (a one-to-one, a group's, a meeting's) only when judging: an older Agents part knows none of them
+    const kind = judge ? item.kind : item.kind === 'channel' ? 'channel' : 'chat';
+    let answer;
+    try {
+      answer = await vscode.commands.executeCommand('perch.makeItemLines', { key: 'teams:' + item.key, name: item.name, unit: 'message', kind,
+        me: me.displayName, messages, judge, part: 'teams', trigger: item.talk ? 'talk' : 'reason' });
+    } catch (e) { unjudged('failed'); throw e; }
+    if (!answer || !Array.isArray(answer.lines)) {
+      if (alive()) unjudged('failed');   // refused as he signed out, or switched it off: his doing
+      return { none: (answer && answer.none) || 'no answer' };
+    }
     if (!alive()) return gone();
     // the Agents part ships apart from Teams: an answer is kept only in the shape the folder's TL;DRs are drawn in
-    if (!tldrShape(answer)) return { none: 'an answer of another shape' };
+    if (!tldrShape(answer)) { unjudged('failed'); return { none: 'an answer of another shape' }; }
+    const verdict = judge ? verdictOf(item, answer, messages) : null;
     // not kept (the sign-in lost meanwhile, so no row shows, or a write the folder refuses): the run failed, and the
     // same newest message is tried again after ten minutes
-    if (!needs.keepTldr(item.key, answer, alive)) return { none: 'not kept' };
+    if (!needs.keepTldr(item.key, answer, alive, verdict)) { unjudged('failed'); return { none: 'not kept' }; }
+    // asked to judge, and no verdict kept: the message that put the row there not read whole, or none this build keeps
+    if (judge && !verdict) {
+      if (answer.unjudged === 'not read') unjudged('notRead');
+      else if (answer.unjudged === 'no verdict' || answer.verdict !== undefined) unjudged('noVerdict');
+    }
     return { made: true };
+  }
+  /**
+   * A run's verdict as the record keeps it (note 132): `asks` and `kind` as the Agents part answered them, `for` the
+   * time of the message that put the row there, `at` when the answer was made, and `question`, whether a question of
+   * theirs keeps the row up whatever the verdict (asksQuestion): in a one-to-one, in any of the messages the run read;
+   * for an @mention, in that message; else none. Null for an answer with no verdict, or one not of the shape this build
+   * keeps.
+   */
+  function verdictOf(item, answer, messages) {
+    const v = answer.verdict;
+    if (!v || typeof v !== 'object') return null;
+    const reason = messages.find((m) => m.reason === true);
+    const question = item.rule === 'oneOnOne' ? messages.some((m) => asksQuestion(m.text))
+      : (item.rule === 'groupMention' || item.rule === 'channelMention') && !!reason && asksQuestion(reason.text);
+    const kept = Object.assign({ asks: v.asks, kind: v.kind, for: item.at, at: answer.at, question }, answer.by === undefined ? null : { by: answer.by });
+    return verdictShape(kept) ? kept : null;
   }
   /** A chat's newest 50 messages; a channel's post that mentions him, and its newest 50 replies. */
   async function tldrRead(item) {
@@ -1073,35 +1147,48 @@ function activate(context, deps = {}) {
     return (await api.chatMessages(g, item.key.slice('chat:'.length), { top: 50 })).messages;
   }
   /**
-   * A conversation's TL;DR (note 129) for Ask and the copies, by its Needs you record's key: the record's while the
-   * switch is on, the folder is this window's account's and its row shows by today's switches; else null.
+   * A conversation's TL;DR (note 129) for Ask and the copies, by its Needs you record's key: the record's while it
+   * reaches the message that put the row there (talk's runs wait 15 minutes, note 132, so it may be behind the newest),
+   * the switch is on, the folder is this window's account's and its row shows by today's switches; else null.
    */
   function tldrOf(key) {
     if (!tldrOn() || !s.me || needsStore.accountId() !== s.me.id) return null;
     const r = needsStore.get(key);
-    return r && reasonOf(r, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() }) ? recordTldr(r) : null;
+    const why = r && reasonOf(r, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
+    return why ? recordTldr(r, why.message) : null;
   }
   /**
    * The TL;DRs in the files an agent reads (note 129), at each render of Needs you: after a change of its folder (this
    * window's or another's), a poll, or a switch. An open copy is written again when its TL;DR came, changed or went;
    * and the list of what needs him, while this account's rows show, Needs you has checked and the switch is on, is
-   * written when its text changed. Neither stops the render: a write that fails is logged. After dispose(), neither.
+   * written when its text changed: Needs you's rows, then the fold's (note 132), each with its kind's words. Neither
+   * stops the render: a write that fails is logged. After dispose(), neither.
    */
   function tldrFiles(v) {
     if (disposed) return;
     try { if (mirror.tldrChanged()) conversations.recopy(); } catch (e) { log(e); }
-    try { if (v.drawn && v.checked && tldrOn()) mirror.writeList(listText(LIST_TITLE, v.drawn.map(listEntry))); } catch (e) { log(e); }
+    try {
+      if (v.drawn && v.checked && tldrOn()) {
+        const up = v.drawn.filter((r) => !r.fold), fold = v.drawn.filter((r) => r.fold);
+        mirror.writeList(listText(LIST_TITLE, up.map(listEntry), fold.map((r) => Object.assign(listHead(r), { kind: VERDICT_KINDS[r.kind] }))));
+      }
+    } catch (e) { log(e); }
   }
-  /** A row as the list names it: its name, its ids on a line of their own, and the message that keeps it there, hidden
-   *  as the copies are, each one line; its TL;DR's lines are hidden already. */
-  function listEntry(row) {
-    const m = row.message;
+  /** A row's name and ids as the list names them, each one line: its name hidden as the copies are. */
+  function listHead(row) {
     return {
       name: oneLine(hideShort(row.name || '')),
       ids: row.ref.kind === 'channel' ? `team id ${row.ref.teamId}, channel id ${row.ref.id}` : `chat id ${row.ref.id}`,
+    };
+  }
+  /** A row in Needs you as the list names it: its name and ids (listHead), and the message that keeps it there, hidden
+   *  as the copies are, one line; its TL;DR's lines are hidden already. */
+  function listEntry(row) {
+    const m = row.message;
+    return Object.assign(listHead(row), {
       line: oneLine(hideShort(`${m.from}, ${stampOf(m.time)}: ${m.text}`)),
       tldr: row.tldr && Object.assign({}, row.tldr, { lines: row.tldr.lines.map(oneLine) }),
-    };
+    });
   }
   const getChannel = (teamId, id) => {
     const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
@@ -1219,8 +1306,9 @@ function activate(context, deps = {}) {
       if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
       if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); redrawBells(); remindTick(); }
       // the TL;DR switch (note 129), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
-      // off, the list goes, and the render writes the open copies again without their TL;DRs
-      if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agenticWorks.agents')) {
+      // off, the list goes, and the render writes the open copies again without their TL;DRs. Not for you's filter
+      // (note 132) likewise: the rows fold, or come back up, by the verdicts kept, with no run for a verdict alone
+      if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter') || e.affectsConfiguration('agenticWorks.agents')) {
         if (!tldrOn()) mirror.dropList();
         needs.render(); tldrPass.kick().catch(tldrLog);
       }

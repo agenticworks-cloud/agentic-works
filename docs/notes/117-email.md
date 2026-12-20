@@ -120,6 +120,9 @@ opening Outlook to make sure.
 
 ## Which emails count
 
+*The rules as the code has them on 2026-12-18, beside the other parts', and where the code differs from this section:
+[note 132](132-needs-you-rules.md).*
+
 An email counts when all five hold *(Sean)*:
 
 1. **It's in the Inbox.** Mail his rules file into folders doesn't count, and nor does mail he archives, moves or

@@ -12,17 +12,19 @@ const { getGatewayFormHtml } = require('./gatewayForm');
 const { getConnectClaudeHtml } = require('./connectClaude');
 const Connections = require('./claudeConnections');
 const { loadClaudeModels, loadCodexModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, sameModel, fallbackNote } = require('./models');
-const { MeterHost } = require('./meterHost');
+const { MeterHost, folderKey } = require('./meterHost');
 const { ERRORS: METER_ERRORS, summarize: summarizeMeter } = require('./meter');
 const { VoiceHost } = require('./voiceHost');
 const { CodeIndex, newerVersion, ownVersion } = require('./codeIndex');
 const { oldModels } = require('./oldInstalls');
-const { SearchStatusBar } = require('./searchStatusBar');
+const { SearchStatusBar, indexing: indexingOf } = require('./searchStatusBar');
 const { createSearchSwitches } = require('./searchSwitches');
 const { copyOf, workspaceView, copyView, indexLine, indexRow } = require('./searchViews');
 const { resolveProgram, sdkCodex, sdkClaude, terminalRun } = require('./binaries');
 const codexAuth = require('./codexAuth');
 const { bedrockConfig, bedrockModel, configArgs } = require('./codexBedrock');
+const { quietCodexArgs, codexDiagnostics, codexOwnProvider } = require('./quietCodex');
+const CodexCheck = require('./codexCheck');
 const Gateway = require('./gateway');
 const { isPack, NONE: NO_PACK, packOfPlugin, claudeSettings, codexOverride, codexSkillsOverride, readList, installArgs, codexInstallArgs, disableArgs, codexOffId, setPluginEnabled, PACKS, TELL_OFF, TELL_ON, TELL_RULES_ON, TELL_RULES_OFF, TELL_RULES, loadedPacks, baseOf, samePlugin, newChatPack, GAVE_WAY } = require('./skillPacks');
 /** A skill pack's name as the chat says it: tstack, pstack, Superpowers, Trivialpowers, None. */
@@ -46,7 +48,7 @@ const { BudgetReader } = require('./budgetReader');
 const Budget = require('./budget');
 const BUDGET_SIGN_IN_OPEN = 'A gateway sign-in is open in a window; finish it or close it, then try again.';
 const TerminalClaude = require('./terminalClaude');
-const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { companyHookSettings } = require('./companyHooks');
 const { startBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
@@ -65,16 +67,17 @@ const PrSessions = require('./prSessions');
 const ItemChats = require('./itemChats');
 // a Needs you conversation's TL;DR, made ahead (note 129), its lines hidden again as the records hide them
 const ItemLines = require('./itemLines');
+const { createCounts, dayOf } = require('./counts');   // Needs you's runs a day, every window's together (note 132)
 const { hideText } = require('./secretHide');
 const Chips = require('./chips');
-const { phaseOfSkill, skillOfSlash, skillOfCommand, pluginOfSkill, resolveSkill, ledgerOfInput, taskProgress } = require('./phase');
+const { phaseOfSkill, skillOfSlash, skillOfCommand, pluginOfSkill, resolveSkill, ledgerOfInput, withLedger, taskProgress } = require('./phase');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 // profiles (note 205): the named ways a tab connects, one list for the machine
 const P = require('./profiles');
 const { ProfileStore } = require('./profileStore');
 const { claudeLaunchOf, codexLaunchOf, profileReady, CODEX_BACKEND_OF_WAY } = require('./profileLaunch');
 const { legacyWay, profileForWay, upgradeInstall, setUpWalkthrough, SHAPES } = require('./profileUpgrade');
-const { isDefaultFolder, prepareFolder, syncAccountFile, accountEmail, folderKind } = require('./profileFolder');
+const { isDefaultFolder, prepareFolder, syncAccountFile, accountEmail, folderKind, folderFor } = require('./profileFolder');
 const { ACCOUNTS_FILE, readAccounts, landedAccount, judge, setAccount, accountEntry, refusalText, wrongAccount, sameAccount } = require('./profileAccounts');
 const PI = require('./profileIcons');   // the icons a profile can show, and the picks kept beside the list
 const LANDED_WAIT_MS = 30000;   // how long the account a sign-in landed on is waited for, after its login (note 205)
@@ -85,7 +88,7 @@ const ProfileActions = require('./profileActions');   // a profile row's actions
 
 const VENDOR = { claude: 'Claude', codex: 'Codex' };
 /** A phase as src/phase.js finds it, with Build's hints for its task count when it has them. */
-const phaseCopy = (f) => Object.assign({ phase: f.phase, skill: f.skill }, typeof f.args === 'string' ? { args: f.args } : {}, typeof f.ledger === 'string' ? { ledger: f.ledger } : {});
+const phaseCopy = (f) => Object.assign({ phase: f.phase, skill: f.skill }, typeof f.args === 'string' ? { args: f.args } : {}, Array.isArray(f.ledgers) ? { ledgers: f.ledgers.slice() } : {});
 const MODE_NAMES = { default: 'Ask', acceptEdits: 'Edits', plan: 'Plan', auto: 'Auto', bypassPermissions: 'Bypass', 'read-only': 'Read only', 'workspace-write': 'Workspace', 'danger-full-access': 'Full access' };
 
 const MODES = {
@@ -108,6 +111,9 @@ const STATE_KEY = 'perch.sessions.v1';
 const GATEWAY_DEFAULT_KEY = 'perch.claude.newTabsOnGateway';   // an earlier build's: true once its footer put a tab on the gateway, until on another way; read for new Claude tabs (newTabProfile) and the upgrade
 const REFUSED_LOGIN_KEY = 'perch.codex.refusedLogin';   // the authStamp of the Codex login Codex last refused here, until auth.json holds another
 const CONNECTIONS_COMMAND = 'agenticWorks.connections';   // Agentic Works' Connections page, at a row ({ row }); the Sessions view's button opens it
+// Agentic Works' Get started page, at a step ({ step }), and the button that opens it at its email step (note 133)
+const GET_STARTED_COMMAND = 'agenticWorks.getStarted';
+const OPEN_GET_STARTED = 'Open Get Started';
 const CONNECTION_CONTEXT = 'perch.connection';   // a number that goes up whenever the answer of perch.connectionState changes (Agentic Works' Connections page, note 110)
 const CONNECTION_FRESH_MS = 8000;   // a fresh ask waits for its checks this long at most: below the root's 10 s (note 110, call 47)
 const CONNECTION_STALE_MS = 300000;  // a plain ask starts a check again when its answer is older than this
@@ -127,6 +133,9 @@ const NOT_PLAIN_JSON = "~/.claude/settings.json isn't plain JSON, so it was left
 const LEGACY_BACKENDS = ['subscription', 'api', 'apiKey', 'gateway'];
 const CHOICES_KEY = 'perch.claude.choiceByProfile';   // { [profile id]: { model, effort } }: the last chosen on each, in any tab, for a tab new to it
 const PROFILES_UPGRADED_KEY = 'perch.profiles.upgraded';   // true once this install's upgrade to profiles has run (note 205)
+// the company email this install last gave the company's sign-in profile as its account (note 133): its own mark, since
+// another install on the machine may hold another address (syncCompanyAccount)
+const COMPANY_SIGN_IN_EMAIL_KEY = 'perch.companySignIn.email';
 // a Claude profile's way in today's names (D3): the backend its process runs on (Session.backend); off the gateway, the
 // backend of its own an older build saved a tab with (Session.placeState)
 const BACKEND_OF_WAY = { gateway: 'gateway', signIn: 'subscription', apiKey: 'apiKey', bedrock: 'api' };
@@ -522,6 +531,12 @@ const MISSING = { claude: 'Perch runs the claude program that comes with the Cla
 const NOTE_TIMEOUT_MS = 120000;   // notePrMerged's headless run: stopped, and reported, if it has not ended by then
 const TOPIC_TIMEOUT_MS = 30000;   // a tab's topic: Haiku's answer is not waited for longer; the topic stays as it was
 const LINES_TIMEOUT_MS = 60000;   // a Needs you conversation's TL;DR (note 129): stopped after this, and nothing kept
+const RUNS_CAP = 100;   // Needs you's runs a day, every window's together, from local midnight (note 132): none past it
+const RUNS_USED = `the day's ${RUNS_CAP} runs are used`;   // past RUNS_CAP: a run's none, and itemLinesReady's why
+const CODEX_CHECKS_KEY = 'agents.codexChecks';   // globalState: each codex program's check (note 135), the last few
+const CODEX_CHECKS_KEPT = 20;
+const CODEX_VERSION_MS = 10000;   // `codex --version`, for a check's key: stopped after this, the version then unknown
+const CODEX_VERSION_FRESH_MS = 600000;   // a version heard longer ago isn't trusted by itemLinesReady: the run asks again
 const PACK_LIST_MS = 10000;      // a plugin list (note 116): none, for what is installed, if it has not answered by then
 const PACK_INSTALL_MS = 180000;  // one command of a skill pack's Install
 const PACK_FRESH_MS = 30000;     // a plugin list read this recently is not read again as a card opens (listFresh)
@@ -557,6 +572,12 @@ function topicsOn() { return cfg('topic.enabled') !== false; }
  * perch.makeItemLines runs nothing, and perch.itemLinesReady says so.
  */
 function tldrOn() { return cfg('needsYouTldr.enabled') !== false; }
+/**
+ * Whether a TL;DR run asked to judge also says whether the conversation asks something of him
+ * (agents.needsYouFilter.enabled, on unless set to false; note 132). Off, no run is asked for a verdict; the day's
+ * runs are capped all the same.
+ */
+function filterOn() { return cfg('needsYouFilter.enabled') !== false; }
 /**
  * What is kept of a TL;DR run's answer (note 129): hidden, cut, hidden again, fitted. Hidden whole first, so no key is
  * cut in two before the rules see it; cut to its first two lines, their markdown taken out until none is left; each
@@ -756,8 +777,9 @@ class Session {
     this.itemWaiting = !!itemWaiting && !!this.itemKey;
     // a few words on what the tab is about, shown while it works (src/topic.js); kept across turns and with the tab.
     // topicAsks counts the questions put to Haiku about it, so that only the latest message's answer is taken. One kept
-    // with a label before it ("new topic: ...", as Haiku had answered once) comes back without it.
-    this.topic = typeof topic === 'string' ? Topic.unlabel(topic) : '';
+    // with a label before it ("new topic: ...", as Haiku had answered once) comes back without it, and one that is no
+    // topic ("NEW", "NEW: SAME", as an earlier version kept) as none (Topic.kept).
+    this.topic = typeof topic === 'string' ? Topic.kept(topic) : '';
     this.topicAsks = 0;
     this.claimFile = '';
     this.reconcile();
@@ -789,7 +811,7 @@ class Session {
     this.skillCalls = new Map();     // the main conversation's workflow Skill calls (Codex: its skill reads) awaiting their result, id -> { skill, args }
     this.phaseOf = new Map();        // claude session id -> its phase as last known, or null: a switch back reads no record again
     this.progress = null;            // claude only, in Build: { done, total } of the plan's tasks, from its SDD ledger (taskProgress); else null
-    this.lastLedger = null;          // the SDD ledger a tool call of this tab last named, as written there
+    this.ledgers = [];               // the SDD ledgers this tab's tool calls named, as ledgerOfInput found them, the newest first
     this.progressAt = 0; this.progressReading = false; this.progressAgain = false;
     this.agent = null;               // started lazily on first message
     this.history = [];
@@ -1113,7 +1135,7 @@ class Session {
     if (pluginOfSkill(skill) === 'pstack') this.notePackSkill(skill);
     const phase = phaseOfSkill(skill);
     if (!phase) return;
-    const hints = Object.assign({}, typeof args === 'string' && args.trim() ? { args: args.trim() } : {}, phase === 'Build' && this.lastLedger ? { ledger: this.lastLedger } : {});
+    const hints = Object.assign({}, typeof args === 'string' && args.trim() ? { args: args.trim() } : {}, phase === 'Build' && this.ledgers.length ? { ledgers: this.ledgers.slice() } : {});
     if (this.phase && this.phase.phase === phase && this.phase.skill === skill) {
       if (phase === 'Build' && hints.args && hints.args !== this.phase.args) { this.phase = Object.assign({}, this.phase, hints); this.refreshProgress(true); }
       return;
@@ -1165,13 +1187,14 @@ class Session {
     else if (ev.kind === 'tool_result' && !ev.sub) this.refreshProgress(false);   // the ledger may have moved on: read again, at most every couple of seconds
   }
 
-  // ---- Build's task count (Sean, 2026-11-24): '5/9' on the pill, from the SDD ledger the session last named, else the one
-  // its plan has (src/phase.js taskProgress); read again as the phase is set, as tool calls come back, and as a turn ends
-  /** A tool call named an SDD ledger: in Build, it is the one counted. */
+  // ---- Build's task count (Sean, 2026-11-24): '5/9' on the pill, from the SDD ledgers the session named, the newest that
+  // can be read of its plan's, else the one its plan has (src/phase.js taskProgress); read again as the phase is set, as
+  // tool calls come back, and as a turn ends
+  /** A tool call named an SDD ledger: in Build, it is the first tried. */
   noteLedger(l) {
-    if (l === this.lastLedger && (!this.phase || this.phase.ledger === l)) return;
-    this.lastLedger = l;
-    if (this.phase && this.phase.phase === 'Build' && this.phase.ledger !== l) { this.phase = Object.assign({}, this.phase, { ledger: l }); this.refreshProgress(true); }
+    this.ledgers = withLedger(this.ledgers, l);
+    if (!this.phase || this.phase.phase !== 'Build' || (this.phase.ledgers || [])[0] === l) return;
+    this.phase = Object.assign({}, this.phase, { ledgers: withLedger(this.phase.ledgers, l) }); this.refreshProgress(true);
   }
   /** Read the ledger and plan again, without waiting on them; `force` reads now, else no more than once in two seconds. Any failure: no count. */
   refreshProgress(force) {
@@ -2790,12 +2813,16 @@ class PerchView {
     // that asks whether a tab is open (Agentic Works' Get started, perch.sessionCount) counts the tabs VS Code brings back
     this.settled = new Promise((resolve) => { this.settle = resolve; });
     this.sessionOpenShown = undefined;   // what perch.sessionOpen was last set to
+    this.companySignInOpenedShown = '';  // what perch.companySignInOpened was last set to (syncCompanySignInOpened)
+    this.claudeShown = new Map();        // what each context syncClaudeConnected sets was last set to, by its key
     this.leftGroups = new Set();     // editor groups a Perch tab has just left, looked at by unlockGroups
     this.unlockTimer = null;
     this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
+    this.countsNow = Date.now;       // the clock of the day's runs (runCounts, note 132); a test puts its own in place
     // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
     this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
     this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now(), trace: (line) => this.trace(line) });
+    this.meter.onSignInOpened = (dir, where) => this.syncCompanySignInOpened(dir, where);
     // the gateway budget (note 204): one reader for the window's tabs on the company's gateway; every page hears it change
     this.budget = new BudgetReader({ run: (mode, o) => this.runBudget(mode, o), store: context.globalState,
       onChange: () => this.raw({ type: 'budget', budget: this.budgetView() }), now: () => this.now(), log: (l) => this.trace(l) });
@@ -2830,7 +2857,9 @@ class PerchView {
     // answer simply goes without
     this.searchUsable = false; this.searchProbed = null;
     this.codeIndex = new CodeIndex({ root: this.root, python: cfg('codebaseIndex.python') || undefined, oldModels: oldModels('codeindex') });
-    this.searchBar = new SearchStatusBar({ vscode, codeIndex: this.codeIndex });   // its item exists from start(): while search is on and usable
+    // its item exists from start(): while search is on and usable. The pages hear each change of what the indexer does, for
+    // the index panel's line and the footer's pill, the status bar being hidden by default (note 206)
+    this.searchBar = new SearchStatusBar({ vscode, codeIndex: this.codeIndex, onState: (st) => this.raw({ type: 'indexing', indexing: st }) });
     // the machine's search service (note 206): this window's file is named by its id; the first tick, once the probe
     // has answered, writes it and starts the minute's timer (serviceTick)
     this.windowId = randomBytes(8).toString('hex');
@@ -3223,19 +3252,22 @@ class PerchView {
    * `p`, once its account passes too: checkLanded), false when the wait is over without one or that account doesn't
    * pass; undefined, at once, when there is no wait of this press's (none could open, or a press before this one waits
    * for it already). `o` as landedSaid takes it: `quiet` (said by the caller), `unlisted` (`p` not made yet); and
-   * `privateWindow`, its page opened in a private window (meter.login).
+   * `privateWindow`, its page opened in a private window (meter.login); `passSaid` false, its pass not said either
+   * (profileSignIn's). The company's sign-in profile's page goes to the company's program (signInProgramFor), whose
+   * window closed is said (closedSaid).
    */
   async claudeSignIn(email, p, o = {}) {
-    const opened = await this.meter.login({ email, privateWindow: !!o.privateWindow });
+    const opened = await this.meter.login({ email, privateWindow: !!o.privateWindow, program: this.signInProgramFor(p, o.privateWindow) });
     if (opened && p) this.signInStarted(p);
     if (!opened && !this.meter.signingIn()) return undefined;   // no way in was found, or the sign-in waiting is a profile folder's: the user has been told
     if (this.claudeSignInWatched) return undefined;             // a press before this one waits for it already, and will say
     this.claudeSignInWatched = true;
     try {
       let ok = await this.meter.waitForLogin();
+      if (!ok && p) this.closedSaid(p, undefined, o.quiet);
       // a sign-in profile's: the account it landed on, checked; refused, the same sign-in again in a private window, offered
       if (ok && p) ok = (await this.landedSaid(p, o, () => this.claudeSignIn(email, p, Object.assign({}, o, { privateWindow: true })))).ok;
-      if (ok) vscode.window.showInformationMessage('Perch: Claude is logged in. Send your message again.');
+      if (ok && o.passSaid !== false) vscode.window.showInformationMessage('Perch: Claude is logged in. Send your message again.');
       return ok;
     } finally { this.claudeSignInWatched = false; }
   }
@@ -3249,24 +3281,29 @@ class PerchView {
    */
   async landedSaid(p, { quiet = false, unlisted = false } = {}, retry = null) {
     const v = await this.checkLanded(p, this.loginSince(p), { unlisted });
-    if (!v.ok && v.text && !v.gone && !quiet) {
-      if (retry && v.rule && await this.meter.privateOffered()) {
-        // not waited for: the warning stays until it is answered or dismissed. The sign-in again says its own outcome;
-        // one that fails is said here, as is a profile removed before the press, for which none opens
-        Promise.resolve(vscode.window.showWarningMessage('Perch: ' + v.text, PRIVATE_SIGN_IN))
-          .then((pick) => {
-            if (pick !== PRIVATE_SIGN_IN) return undefined;
-            if (!unlisted && !this.profileOf(p.id)) { vscode.window.showWarningMessage(`Perch: ${p.name} is no longer listed.`); return undefined; }
-            return retry();
-          })
-          .catch((e) => {
-            const why = (e && e.message) || String(e);
-            this.trace(`profiles: ${p.id}: its sign-in again in a private window: ${why}`);
-            vscode.window.showErrorMessage('Perch: ' + why);
-          });
-      } else vscode.window.showWarningMessage('Perch: ' + v.text);
-    }
+    if (!v.ok && v.text && !v.gone && !quiet) this.verdictSaid(p, v.text, retry && v.rule && await this.meter.privateOffered() ? retry : null, unlisted);
     return v;
+  }
+
+  /**
+   * A sign-in verdict of profile `p` that doesn't pass, `text`, said as a warning; with `retry` (a refusal, where a
+   * private window can be opened here), offering Sign In in a Private Window, which runs it. Not waited for: the
+   * warning stays until it is answered or dismissed. The sign-in again says its own outcome; one that fails is said
+   * here, as is a profile removed before the press (`unlisted`: `p` not made yet), for which none opens.
+   */
+  verdictSaid(p, text, retry, unlisted = false) {
+    if (!retry) { vscode.window.showWarningMessage('Perch: ' + text); return; }
+    Promise.resolve(vscode.window.showWarningMessage('Perch: ' + text, PRIVATE_SIGN_IN))
+      .then((pick) => {
+        if (pick !== PRIVATE_SIGN_IN) return undefined;
+        if (!unlisted && !this.profileOf(p.id)) { vscode.window.showWarningMessage(`Perch: ${p.name} is no longer listed.`); return undefined; }
+        return retry();
+      })
+      .catch((e) => {
+        const why = (e && e.message) || String(e);
+        this.trace(`profiles: ${p.id}: its sign-in again in a private window: ${why}`);
+        vscode.window.showErrorMessage('Perch: ' + why);
+      });
   }
 
   /**
@@ -3295,7 +3332,10 @@ class PerchView {
    * said is kept for signInVerdict; a pass clears it. A profile removed meanwhile is neither kept for, signed out nor
    * told (`gone`). `unlisted`: `p` is a profile not made yet (walkthroughSignIn): judged with no account of its own,
    * nothing kept for it, and its sentence returned only. While it runs, a start leaves the folder's .claude.json as it
-   * is (prepareProfile), so that no rewrite of the old account is read as the landed one.
+   * is (prepareProfile), so that no rewrite of the old account is read as the landed one. The company's sign-in
+   * profile's account is the company email saved alone (syncCompanyAccount, note 133): with none kept, a landing passes
+   * and nothing is kept for it. A verdict is told to the contexts (syncClaudeConnected) once the folder is no longer
+   * being checked: until then, Get started's don't go by its login (signInUnderway).
    * @returns {Promise<{ ok: true, email: string } | { ok: false, text: string, rule: number, gone?: true } | { ok: false, unconfirmed: true, text: string, gone?: true }>}
    */
   async checkLanded(p, since, { unlisted = false } = {}) {
@@ -3303,8 +3343,9 @@ class PerchView {
     const t0 = Date.now(), dir = Gateway.expandHome(folder, home);
     const checking = this.landingFolders || (this.landingFolders = new Set());
     checking.add(dir);
-    // until its verdict is kept, and a refused login signed out: no reading takes the landed account (adoptAccount)
-    try { return await this.judgeLanded(p, since, folder, home, t0, unlisted); } finally { checking.delete(dir); }
+    // until its verdict is kept, and a refused login signed out: no reading takes the landed account (adoptAccount),
+    // nor do Get started's contexts go by it (signInUnderway), so they are told the verdict once the folder is out
+    try { return await this.judgeLanded(p, since, folder, home, t0, unlisted); } finally { checking.delete(dir); this.syncClaudeConnected(); }
   }
 
   /** checkLanded's wait for the landed account, and its verdict on it. */
@@ -3322,19 +3363,21 @@ class PerchView {
       if (!listed && !unlisted) return { ok: false, unconfirmed: true, text: '', gone: true };
       const text = `Signed in, but the account couldn't be confirmed, so ${p.name} stays signed out. Press Sign In again.`;
       this.trace(`profiles: ${p.id}: the account its sign-in landed on was not read in time`);
-      if (listed) { verdicts.set(p.id, { text, unconfirmed: true }); this.signalConnection(); }
+      if (listed) verdicts.set(p.id, { text, unconfirmed: true });
       return { ok: false, unconfirmed: true, text };
     }
     const want = unlisted ? null : this.accountOf(p.id);
     const v = judge({ want, landed, others: this.otherAccounts(p.id) });
     if (v.ok) {
       const entry = accountEntry(landed, want ? want.email : landed.email);
-      // kept, unless the profile was removed meanwhile
-      try { if (listed) setAccount(this.accountsFile(), p.id, entry); } catch (e) { this.trace(`profiles: ${p.id}: its account could not be kept: ${(e && e.message) || e}`); }
-      verdicts.delete(p.id); this.signalConnection();
+      // kept, unless the profile was removed meanwhile; the company's sign-in profile's account is the company email
+      // saved alone (syncCompanyAccount, note 133), so with none kept for it the landing passes, and nothing is kept
+      const kept = listed && !(p.id === P.COMPANY_SIGN_IN_ID && !(want && want.email));
+      try { if (kept) setAccount(this.accountsFile(), p.id, entry); } catch (e) { this.trace(`profiles: ${p.id}: its account could not be kept: ${(e && e.message) || e}`); }
+      verdicts.delete(p.id);
       return { ok: true, email: landed.email };
     }
-    const text = refusalText({ name: p.name, landedEmail: landed.email, otherName: v.other, want: want ? want.email : 'another account' });
+    const text = refusalText({ name: p.name, landedEmail: landed.email, otherName: v.other, want: want ? want.email : 'another account', company: !!p.company });
     this.trace(`profiles: ${p.id}: its sign-in landed on another account (rule ${v.rule}), refused`);
     if (unlisted) return { ok: false, text, rule: v.rule };   // not made: nothing to keep for it
     if (!listed) return { ok: false, text, rule: v.rule, gone: true };   // removed meanwhile: its folder is Remove's
@@ -3343,7 +3386,6 @@ class PerchView {
     // the account it is on kept as refused, so that the profile doesn't run on it (wrongAccountOf)
     const out = v.rule === 1 && !isDefaultFolder(folder, home) && folderKind(folder, home, p.id) !== 'link' && await ProfileActions.signOutFolder(this, p);
     if (!out) this.keepRefused(p, landed);
-    this.signalConnection();
     return { ok: false, text, rule: v.rule };
   }
 
@@ -3361,16 +3403,19 @@ class PerchView {
   /**
    * Every Claude sign-in profile but `id`, with its account, for rule 2 (judge's `others`): the one kept for it with its
    * ids, else the account its folder's login is for (none kept yet, or kept by its email alone) when a login is there,
-   * else null: a signed-out folder's .claude.json may still name the account it had.
+   * else null: a signed-out folder's .claude.json may still name the account it had. `pair`: this and `id` are the
+   * company's sign-in profile and one of the user's own (note 133), which may share an account (judge).
    */
   otherAccounts(id) {
     const home = require('os').homedir();
     return this.profiles.list.profiles.filter((o) => o.id !== id && o.vendor === 'claude' && o.way === 'signIn').map((o) => {
       const kept = this.accountOf(o.id), folder = o.folder || '~/.claude';
-      if (kept && kept.accountUuid && kept.organizationUuid) return { name: o.name, account: kept };
+      // the pair (note 133): the company's sign-in profile and one of the user's own, never two of the user's own
+      const pair = (id === P.COMPANY_SIGN_IN_ID) !== (o.id === P.COMPANY_SIGN_IN_ID);
+      if (kept && kept.accountUuid && kept.organizationUuid) return { name: o.name, account: kept, pair };
       let login = null;
       try { login = this.readCredentials(folder, home); } catch (_) { /* none to be read */ }
-      return { name: o.name, account: login ? landedAccount(folder, home) : null };
+      return { name: o.name, account: login ? landedAccount(folder, home) : null, pair };
     });
   }
 
@@ -3412,30 +3457,129 @@ class PerchView {
    * meanwhile brings that one back. Never ~/.claude's sign-in for a folder of its own, which would sign the wrong one in.
    * Resolves as claudeSignIn does: true once the login lands and its account passes (checkLanded), false when the wait
    * is over without one or its account is refused or can't be read, else undefined. A verdict that doesn't pass is said
-   * as a warning, unless `quiet` (landedSaid: the Add panel says it); a refusal's offers Sign In in a Private Window.
-   * `privateWindow`: its page opened in a private window (meter.login).
+   * as a warning, unless `quiet` (landedSaid: the Add panel says it); a refusal's offers Sign In in a Private Window. A
+   * pass is said, unless `passSaid` is false (perch.companySignIn's quiet call: Get started says its own line).
+   * `privateWindow`: its page opened in a private window (meter.login). The company's sign-in profile's page goes to
+   * the company's program (signInProgramFor), whose window closed is said (closedSaid). It signs in with the company
+   * email kept as its account: with none, false, and no sign-in opens (noCompanyEmailSaid, unless `quiet`).
    */
-  async profileSignIn(id, { quiet = false, privateWindow = false } = {}) {
+  async profileSignIn(id, { quiet = false, privateWindow = false, passSaid = true } = {}) {
     const p = this.profileOf(id);
     if (!p || p.vendor !== 'claude' || p.way !== 'signIn') return undefined;
     const home = require('os').homedir(), folder = p.folder || '~/.claude';
     const email = (this.accountOf(p.id) || {}).email;
-    if (isDefaultFolder(folder, home)) return this.claudeSignIn(email, p, { quiet, privateWindow });
+    if (p.id === P.COMPANY_SIGN_IN_ID && !email) {
+      this.trace(`profiles: ${p.id}: no sign-in, as no company email is kept for it`);
+      if (!quiet) this.noCompanyEmailSaid(p);
+      return false;
+    }
+    if (isDefaultFolder(folder, home)) return this.claudeSignIn(email, p, { quiet, privateWindow, passSaid });
     const why = this.prepareProfile(p);
     if (why) { vscode.window.showErrorMessage('Perch: ' + why); return undefined; }
     const claudeDir = Gateway.expandHome(folder, home);
-    const opened = await this.meter.login({ claudeDir, email, privateWindow });
+    const opened = await this.meter.login({ claudeDir, email, privateWindow, program: this.signInProgramFor(p, privateWindow) });
     if (opened) this.signInStarted(p);
     if (!opened && !this.meter.signingIn(claudeDir)) return undefined;   // none opened, and the one waiting is another folder's: the user has been told
     if (this.claudeSignInWatched) return undefined;                      // a press before this one waits for it already, and will say
     this.claudeSignInWatched = true;
     try {
       let ok = await this.meter.waitForLogin({ claudeDir });
+      if (!ok) this.closedSaid(p, claudeDir, quiet);
       // the account it landed on, checked (note 205); refused, the same sign-in again in a private window, offered
-      if (ok) ok = (await this.landedSaid(p, { quiet }, () => this.profileSignIn(p.id, { quiet, privateWindow: true }))).ok;
-      if (ok) vscode.window.showInformationMessage(`Perch: ${p.name} is signed in. Send your message again.`);
+      if (ok) ok = (await this.landedSaid(p, { quiet }, () => this.profileSignIn(p.id, { quiet, privateWindow: true, passSaid }))).ok;
+      if (ok && passSaid) vscode.window.showInformationMessage(`Perch: ${p.name} is signed in. Send your message again.`);
       return ok;
     } finally { this.claudeSignInWatched = false; }
+  }
+
+  /**
+   * The company's sign-in program (signIn.browserCommand, note 133) for a sign-in of profile `p`, as meter.login takes
+   * it: `{ argv, env }`, the address the email step saved in its environment, as the company's other programs get it.
+   * Only for the company's sign-in profile, while the company file names a program, and not for a page asked for in a
+   * private window (Sign In in a Private Window); else null.
+   */
+  signInProgramFor(p, privateWindow) {
+    if (!p || p.id !== P.COMPANY_SIGN_IN_ID || privateWindow) return null;
+    const c = this.company(), signIn = c.ok ? c.company.signIn : null;
+    if (!signIn || !signIn.browserCommand) return null;
+    return { argv: signIn.browserCommand, env: { ...process.env, ...companyEmailEnv(c.company, this.context.globalState.get(EMAIL_KEY)) } };
+  }
+
+  /**
+   * A sign-in of profile `p`, in `claudeDir` (none given: ~/.claude), that its company's sign-in window ended as it was
+   * closed (meter.endedWhy, note 133), said unless `quiet` (the caller says it).
+   */
+  closedSaid(p, claudeDir, quiet) {
+    if (!quiet && this.meter.endedWhy(claudeDir) === 'closed') vscode.window.showInformationMessage(`Perch: the sign-in window was closed, so ${p.name} stays signed out.`);
+  }
+
+  /**
+   * perch.companySignIn (Get started's sign-in step, VS Code's walkthrough's, note 133): the company's sign-in profile
+   * signed in as its Sign In signs it in (profileSignIn), its account first following the company email saved
+   * (syncCompanyAccount), and made Claude's last used once it passes, so that new tabs start on it. One sign-in waits
+   * at a time: another waiting has its terminal shown, and none opens. `quiet` (Get started's step, which says its own
+   * line): its outcome not said, its pass included (where its page opened still is: meter.login); else said as a tab's
+   * Sign In says it, a refusal's Sign In in a Private Window being this again. `privateWindow`: its page opened in a
+   * private window.
+   * @returns {Promise<{ ok: true } | { noEmail: true } | { closed: true } | { busy: true } |
+   *   { text: string, privateOffered: boolean } | { ok: false } | { gone: true }>} gone: the profile isn't listed (no
+   *   company file names it, or it couldn't be added here); noEmail: no company email kept as its account; closed: the
+   *   company's sign-in window was closed; text: its account refused, or not confirmed in time; privateOffered: whether
+   *   Sign In in a Private Window can be offered, after a refusal only, where a private window can be opened here, and
+   *   never after an account not confirmed in time (note 205); ok false: the sign-in didn't finish, or none could open
+   */
+  async companyProfileSignIn({ quiet = false, privateWindow = false } = {}) {
+    this.syncCompanyAccount();
+    const p = this.profileOf(P.COMPANY_SIGN_IN_ID);
+    if (!p) {
+      this.trace('profiles: the company\'s sign-in: its profile isn\'t listed here');
+      if (!quiet) vscode.window.showWarningMessage(`Perch: ${(this.companySignIn() || {}).name || 'your company\'s sign-in profile'} isn't set up on this machine, so it can't sign in here.`);
+      return { gone: true };
+    }
+    if (!(this.accountOf(p.id) || {}).email) { if (!quiet) this.noCompanyEmailSaid(p); return { noEmail: true }; }
+    if (this.meter.busy()) {
+      if (this.meter.signIn) this.meter.signIn.terminal.show();
+      if (!quiet) vscode.window.showInformationMessage('Perch: a Claude login is already waiting for you, in the Claude login terminal.');
+      return { busy: true };
+    }
+    const ok = await this.profileSignIn(p.id, { quiet: true, privateWindow, passSaid: !quiet });
+    if (ok === true) { this.noteProfileUsed(p.id); this.syncClaudeConnected(); return { ok: true }; }
+    const folder = this.signInFolder(p);
+    if (ok === false && this.meter.endedWhy(folder) === 'closed') { this.closedSaid(p, folder, quiet); return { closed: true }; }
+    const text = ok === false ? this.signInVerdict(p.id) : '';
+    if (!text) return { ok: false };
+    // a refusal's: an account not confirmed is no matter of the browser (note 205)
+    const privateOffered = !this.signInUnconfirmed(p.id) && await this.meter.privateOffered();
+    if (!quiet) this.verdictSaid(p, text, privateOffered ? () => this.companyProfileSignIn({ privateWindow: true }) : null);
+    return { text, privateOffered };
+  }
+
+  /**
+   * No company email kept as the company's sign-in profile `p`'s account (note 133): said as a warning whose Open Get
+   * Started opens Get started at its email step; not waited for. One that can't be opened (no Agentic Works) is said in
+   * the output.
+   */
+  noCompanyEmailSaid(p) {
+    Promise.resolve(vscode.window.showWarningMessage(`Perch: ${p.name} signs in with your company email, and none is saved. Save it in Get started's email step, then sign in again.`, OPEN_GET_STARTED))
+      .then((pick) => (pick === OPEN_GET_STARTED ? vscode.commands.executeCommand(GET_STARTED_COMMAND, { step: 'email' }) : undefined))
+      .catch((e) => this.trace(`profiles: ${p.id}: Get started couldn't be opened: ${(e && e.message) || e}`));
+  }
+
+  /**
+   * perch.companySignInOpened (note 133): where the page of the sign-in in the company's sign-in profile's folder
+   * opened (meter.onSignInOpened: "your company's sign-in window", a browser's window, or "your browser"), for Get
+   * started's waiting line; '' once that sign-in ends. A page opening for another folder leaves it as it is; the end
+   * that follows one it was set for is that sign-in's, one sign-in waiting at a time, wherever the profile is by then.
+   * Set on change.
+   */
+  syncCompanySignInOpened(dir, where) {
+    if (where) {
+      const p = this.profileOf(P.COMPANY_SIGN_IN_ID);
+      if (!p || folderKey(this.signInFolder(p)) !== dir) return;
+    }
+    if (where === this.companySignInOpenedShown) return;
+    this.companySignInOpenedShown = where;
+    Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.companySignInOpened', where)).catch(() => { /* an older VS Code */ });
   }
 
   // ---- a profile's icon (note 205): its way's until one is picked; the picks are kept in a file beside the list, as
@@ -3748,18 +3892,20 @@ class PerchView {
   }
 
   /**
-   * perch.openGatewayTab (Agentic Works' Get started, with the company file's gateway.openTabOnTalk): once the wait for restored
-   * tabs is over, 'notReady' while the gateway file isn't usable; else an open Claude tab on the gateway is shown
-   * ('revealed'), wherever it is; else a new one opens in an editor ('opened'), whatever the default for new tabs and
-   * the saved backend, which may lag a gateway just saved. 'failed' when none could be opened.
+   * perch.openFirstTab (Agentic Works' Get started's first run, with the company file's gateway.openTabOnTalk, note
+   * 133): once the wait for restored tabs is over, a Claude tab on the profile new tabs start on (P.lastUsed):
+   * 'notReady' while that profile can't run (newTabReady); else an open Claude tab on it is shown ('revealed'),
+   * wherever it is; else a new one opens on it in an editor ('opened'), whatever the default for new tabs. 'failed'
+   * when none could be opened.
    */
-  async openGatewayTab(spec) {
+  async openFirstTab(spec) {
     await this.settled;
     if (this.closing) return 'failed';
-    if (!this.gateway().ok) return 'notReady';
-    const open = this.sessions.find((s) => s.onWindowGateway());   // on this file's gateway: not a profile's own
+    const p = P.lastUsed(this.profiles.list, 'claude');
+    if (!p || !this.newTabReady()) return 'notReady';
+    const open = this.sessions.find((s) => s.kind === 'claude' && s.profile === p.id);
     if (open) { this.focusTab(open); return 'revealed'; }   // shown as it is: nothing typed in a tab already there
-    const s = this.addSession('claude', { gateway: true, location: 'editor', ...tabFill(spec) });
+    const s = this.addSession('claude', { profile: p.id, location: 'editor', ...tabFill(spec) });
     return s ? 'opened' : 'failed';
   }
 
@@ -3940,14 +4086,16 @@ class PerchView {
    * tab's) is. A panel open already turns to add mode, for the tab asked from now.
    * With `edit` (a profile's id), Change… (R12, R54): the same panel on that profile's way's form, its name and settings
    * filled in, the way fixed; no tab moves, and the tabs on it take the change from their next message. The company's
-   * profile opens Connect Claude's own mode, which sets its key; a sign-in, ChatGPT and the walkthrough's show a line in
-   * place of a form. A profile no longer listed is said.
+   * profile opens Connect Claude's own mode, which sets its key; its sign-in profile is locked (note 133): nothing
+   * opens, and the output says so. A sign-in, ChatGPT and the walkthrough's show a line in place of a form. A profile
+   * no longer listed is said.
    * @param {{ from?: string, vendor?: 'claude'|'codex', edit?: string }} o
    */
   addProfile({ from, vendor, edit, open } = {}) {
     if (edit) {
       const p = this.profileOf(edit);
       if (!p) { this.trace(`profiles: Change… on ${edit}, which is not listed`); vscode.window.showWarningMessage('Perch: that profile is no longer listed.'); return null; }
+      if (p.company && p.way === 'signIn') { this.trace(`profiles: Change… on ${p.id}: the company's sign-in profile can't be changed (the company file sets it up)`); return null; }
       if (p.company) { this.trace(`profiles: Change… on ${p.id}: the company's, in Connect Claude`); return this.connectClaude(); }
       this.trace(`profiles: Change… on ${p.id}, ${p.vendor} on ${p.way}`);
       return this.connectClaude({ add: { from: '', edit: p.id } });
@@ -4594,6 +4742,156 @@ class PerchView {
     return { exe, env: h.env, settings: headlessSettingsArgs(h.settings), profile: p.id, name: p.name };
   }
 
+  /**
+   * Whether this machine has Claude (note 135), which then runs every Needs you run, as before; with none, they run on
+   * Codex (backgroundCodex). Claude: a Claude profile in the list; Connect Claude's Anthropic key file; ANTHROPIC_API_KEY,
+   * ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL (a gateway) or CLAUDE_CODE_USE_BEDROCK in this environment or in
+   * ~/.claude/settings.json's env (the meter's settingsEnv, bedrockConfigured); ~/.claude's login (the meter's); a gateway
+   * the machine pins (machinePinned, as claudeLaunch finds it). Never AWS credentials alone, which a company on Codex's
+   * Bedrock has, nor the claude program, which the extension always carries.
+   */
+  machineHasClaude() {
+    if (((this.profiles && this.profiles.list.profiles) || []).some((p) => p.vendor === 'claude')) return true;
+    const on = (env) => !!(env && (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_BASE_URL || (env.CLAUDE_CODE_USE_BEDROCK && !/^(0|false)$/i.test(env.CLAUDE_CODE_USE_BEDROCK))));
+    if (on(process.env)) return true;
+    if (!this.meter) return true;   // nothing to tell by: fail safe, Claude's as before, never Codex
+    const mm = this.meter.meter;
+    return this.meter.canRun('apiKey') || on(mm.settingsEnv ? mm.settingsEnv() : null) || mm.bedrockConfigured() || !!mm.readCredentials() || this.machinePinned();
+  }
+
+  /**
+   * A headless `codex exec` for a Needs you run on a machine with no Claude (note 135): the codex the machine has, as
+   * the topic run finds it (codexProgram), which is checked before its first run (codexChecked); the Codex profile last
+   * used, ready (profileReady), else the machine's own login, not refused; its backend (codexLaunchOf), and the
+   * environment a Codex tab's process gets (codexEnv: no OpenAI key of the shell's; a key profile's as CODEX_API_KEY).
+   * The model: the catalog's small one (Topic.smallModel), at low effort where its entry offers it; on Bedrock, the
+   * default model in Bedrock's form, a small one may not be enabled there, with Bedrock's settings; '' (no -m, Codex's
+   * default, at low effort where the catalog's default entry offers it) when the catalog isn't known. `small`: the
+   * model is the small one, which a refusal may drop. Every tool off (quietCodexArgs), which skips the user's
+   * config.toml: Agentic Works keeps nothing there that a run needs (a Codex profile has no home of its own; Bedrock's
+   * settings go as -c), and its login is still read; a config.toml that sends Codex elsewhere than the run's own
+   * provider (codexOwnProvider) is a why, so that the messages never go to another provider than the one the machine's
+   * Codex is set to.
+   * @returns {{ exe: string, env: object, args: (model: string) => string[], model: string, small: boolean, profile: string, name: string } | { why: string }}
+   */
+  backgroundCodex() {
+    // the machine's codex, whichever version: agents.codex.executable's, the SDK's, the ChatGPT extension's; the check
+    // before its first run is what says it runs with no tool (codexChecked)
+    const exe = this.codexProgram();
+    if (!exe) return { why: "the codex program isn't found" };
+    const p = P.lastUsed(this.profiles.list, 'codex'), ctx = this.profileCtx();
+    if (p) { const ready = profileReady(p, ctx); if (!ready.ok) return { why: `${p.name}: ${ready.reason}` }; }
+    else if (!codexAuth.loggedIn()) return { why: 'Codex is not logged in' };
+    else if (this.codexLoginRefused()) return { why: "Codex's login was refused" };
+    const name = p ? p.name : '', launch = p ? codexLaunchOf(p, ctx) : { backend: 'chatgpt' };
+    const bedrock = launch.backend === 'bedrock' ? launch.bedrock : null;
+    // the run skips config.toml (--ignore-user-config): one that sends Codex to another provider, or its own at another
+    // URL, would be dropped, and the messages go to the run's instead of where the machine's Codex is set to go
+    if (codexOwnProvider(codexAuth.codexHome(), { provider: bedrock ? bedrock.provider : 'openai' })) return { why: "Codex's config.toml picks its own provider, which this run doesn't follow" };
+    // the window's list, else Codex's own, read here: a file read, and the list is filled only once the view opens
+    let cat = this.catalog.codex;
+    if (!cat) { try { cat = loadCodexModels(); } catch (_) { cat = null; } }
+    const slug = bedrock ? bedrock.defaultModel || (cat && cat.defaultModel && cat.defaultModel.slug) || '' : Topic.smallModel(cat);
+    if (bedrock && !slug) return { why: `${name || 'Codex'}: Bedrock has no default model for Codex` };
+    const entry = !slug || !cat ? null : (Array.isArray(cat.models) && cat.models.find((m) => m.value === slug)) || (cat.defaultModel && cat.defaultModel.slug === slug ? cat.defaultModel : null);
+    const model = bedrock ? bedrockModel(slug, bedrock.endpoint) : slug;
+    const low = !!(entry && Array.isArray(entry.efforts) && entry.efforts.includes('low'));
+    const extra = bedrock ? configArgs(bedrockConfig(bedrock)) : [];
+    const env = Object.assign(codexEnv(), launch.backend === 'api' ? { CODEX_API_KEY: launch.apiKey } : {});
+    // low effort where the model run takes it: its own, as its entry says; with no -m, Codex's default, as the catalog's
+    // default entry says
+    const lowDefault = !!(cat && cat.defaultModel && Array.isArray(cat.defaultModel.efforts) && cat.defaultModel.efforts.includes('low'));
+    const args = (m) => quietCodexArgs({ model: m || undefined, low: m ? m === model && low : lowDefault, extra });
+    return { exe, env, args, model: model || '', small: !bedrock && !!model, profile: p ? p.id : '', name };
+  }
+
+  /**
+   * The codex program a Needs you run takes (backgroundCodex), found as a Codex tab's topic run finds it
+   * (headlessCodex): agents.codex.executable, else the SDK's own, else the ChatGPT extension's; '' for none.
+   */
+  codexProgram() { const prog = program('codex'); return prog.path || (prog.from === 'sdk' ? sdkCodex() : ''); }
+
+  /** The model a Codex Needs you run goes on now: the small one, unless its profile's refused it (codexNoSmall). */
+  codexRunModel(run) { return run.small && this.codexNoSmall && this.codexNoSmall.has(run.profile) ? '' : run.model; }
+
+  /** What a codex program says its version is (`codex --version`, bounded): its number, '' when it says nothing. */
+  async codexVersion(run) {
+    const env = { PATH: process.env.PATH || '', HOME: require('os').homedir() };
+    if (process.platform === 'win32') Object.assign(env, { SystemRoot: process.env.SystemRoot || '', USERPROFILE: process.env.USERPROFILE || '' });
+    const ended = await this.runHeadless(run.exe, ['--version'], require('os').tmpdir(), CODEX_VERSION_MS, env);
+    return ended.ok ? CodexCheck.versionOf(ended.out) : '';
+  }
+
+  /** A codex program's check (CodexCheck.checkCodex): its own process, a stand-in server, nothing real sent. */
+  codexCheck(o) { return CodexCheck.checkCodex(o); }
+
+  /**
+   * The checks kept (note 135): this window's, then the lasting ones in globalState (CODEX_CHECKS_KEY), newest last.
+   * A program that misbehaved (sent a tool, tried another host, didn't answer) is kept for good, for that binary and
+   * model; one that couldn't be checked, or didn't end in time, only for the window, so a reload tries it again.
+   */
+  codexChecksKept() {
+    const stored = this.context.globalState.get(CODEX_CHECKS_KEY);
+    return (Array.isArray(stored) ? stored : []).concat([...(this.codexCheckResults || new Map()).values()]);
+  }
+
+  /**
+   * The check kept for this run's program and `model`, found without running anything (itemLinesReady): for its path,
+   * size, time and model, at the version this window last heard it say (codexVersionSeen) within
+   * CODEX_VERSION_FRESH_MS; null when there is none, or its version isn't known that freshly. Then the run asks it
+   * (codexChecked): the same, the kept result without a check; another, a new check. So a launcher whose own file
+   * stays the same through an update is checked again, never shut out by a fail kept for its old version.
+   */
+  codexCheckKept(run, model) {
+    const st = CodexCheck.programStat(run.exe);
+    const seen = (this.codexVersionsSeen || new Map()).get(JSON.stringify([st.path, st.size, st.mtimeMs]));
+    if (!seen || this.countsNow() - seen.at >= CODEX_VERSION_FRESH_MS) return null;
+    const key = CodexCheck.checkKey({ path: st.path, size: st.size, mtimeMs: st.mtimeMs, version: seen.version, model });
+    return this.codexChecksKept().filter((c) => c && CodexCheck.checkKey(c) === key).pop() || null;
+  }
+
+  /** A failed check's why, as a none says it after "no Claude on <host>; ". */
+  codexCheckWhy(c) { return `this Codex (${c.version || 'version unknown'}) ${c.why}, so it isn't used`; }
+
+  /**
+   * Before a Codex Needs you run on `model` (note 135): its program checked, once per key { path, size, mtimeMs,
+   * version, model } (CodexCheck.checkKey), its version asked each time (`codex --version`), so a Codex update is
+   * checked again. Callers at once share one check. Not one of the day's runs; one line in the output when a check
+   * runs, and its result. Resolves '' when it passed, else its why (codexCheckWhy).
+   */
+  codexChecked(run, model) {
+    const st = CodexCheck.programStat(run.exe);
+    const going = this.codexChecking || (this.codexChecking = new Map());
+    const at = JSON.stringify([st.path, st.size, st.mtimeMs, model || '']);
+    if (going.has(at)) return going.get(at);
+    const p = (async () => {
+      const version = await this.codexVersion(run);
+      (this.codexVersionsSeen || (this.codexVersionsSeen = new Map())).set(JSON.stringify([st.path, st.size, st.mtimeMs]), { version, at: this.countsNow() });
+      const id ={ path: st.path, size: st.size, mtimeMs: st.mtimeMs, version, model: model || '' };
+      const key = CodexCheck.checkKey(id);
+      let c = this.codexChecksKept().filter((k) => k && CodexCheck.checkKey(k) === key).pop();
+      if (!c) {
+        const r = await this.codexCheck({ exe: run.exe, args: run.args(model) });
+        c = Object.assign({}, id, r.ok ? { ok: true } : { ok: false, why: r.why });
+        const lasting = c.ok || !/^couldn't be checked|^didn't end the check/.test(c.why);
+        if (lasting) {
+          const stored = this.context.globalState.get(CODEX_CHECKS_KEY);
+          const kept = (Array.isArray(stored) ? stored : []).filter((k) => k && CodexCheck.checkKey(k) !== key).concat([c]).slice(-CODEX_CHECKS_KEPT);
+          await this.context.globalState.update(CODEX_CHECKS_KEY, kept);
+        } else (this.codexCheckResults || (this.codexCheckResults = new Map())).set(key, c);
+        this.trace(`Codex check of ${run.exe} (${version || 'version unknown'}) on ${model || "Codex's default model"}: ${c.ok ? 'passed' : 'failed: ' + c.why}`);
+      }
+      return c.ok ? '' : this.codexCheckWhy(c);
+    })();
+    going.set(at, p);
+    const done = () => { if (going.get(at) === p) going.delete(at); };
+    p.then(done, done);
+    return p;
+  }
+
+  /** Why a Needs you run can't go on a machine with no Claude: that, and why Codex can't run either (backgroundCodex). */
+  noClaude(why) { return `no Claude on ${require('os').hostname()}; ${why}`; }
+
   /** Why a headless Claude Code cannot run here: nothing to sign in with on the window's backend. */
   cannotSignIn() { return `Claude has nothing to sign in with on ${require('os').hostname()} (${this.meter.backend() === 'api' ? 'no API / Bedrock credentials' : 'not logged in'})`; }
 
@@ -4719,15 +5017,54 @@ class PerchView {
   }
 
   /**
+   * The day's runs of Needs you (note 132), in ~/.config/agentic-works/agents/counts, which every window of the machine
+   * shares; their clock is countsNow, read at each call. Made once.
+   */
+  runCounts() {
+    if (!this.dayRuns) {
+      const dir = require('path').join(require('os').homedir(), '.config', 'agentic-works', 'agents', 'counts');
+      this.dayRuns = createCounts({ dir, now: () => this.countsNow() });
+    }
+    return this.dayRuns;
+  }
+
+  /**
+   * Whether the day's runs are used (note 132): RUNS_CAP of them since local midnight, every window's together. The
+   * first time a day in this window, it is said in the output, and the hour counted once across windows (capped.<HH>).
+   */
+  runsUsed() {
+    const counts = this.runCounts();
+    if (counts.total('runs.') < RUNS_CAP) return false;
+    const now = this.countsNow(), day = dayOf(now);
+    if (this.usedDay !== day) {
+      this.usedDay = day;
+      this.trace(`Needs you: ${RUNS_USED}; the rest wait for midnight`);
+      if (counts.once('capped')) counts.add('capped.' + String(new Date(now).getHours()).padStart(2, '0'), 'capped');
+    }
+    return true;
+  }
+
+  /**
    * perch.itemLinesReady (note 129): whether a TL;DR run could go now, asked by Teams and Email before each claim, and
-   * writing nothing in the profile's folder: the switch, then a run's own checks up to its start, in its order, but
-   * that folder not made ready (backgroundClaude, not preparing), which is the run's to do as it starts; nor the run's
-   * own folder made. Never throws: what is thrown is a why.
-   * @returns {Promise<{ ok: true } | { ok: false, why: string }>}
+   * writing nothing in the profile's folder: the switch, then the day's runs (runsUsed, with `cap: true`; note 132),
+   * then a run's own checks up to its start, in its order, but that folder not made ready (backgroundClaude, not
+   * preparing), which is the run's to do as it starts; nor the run's own folder made. On a machine with no Claude
+   * (machineHasClaude), Codex's checks (backgroundCodex), and its program's check as kept (codexCheckKept: a fail is
+   * not ok; none yet is ok, the run checks it first), whose why says there is no Claude. Never throws: what is thrown
+   * is a why.
+   * @returns {Promise<{ ok: true } | { ok: false, why: string, cap?: true }>}
    */
   async itemLinesReady() {
     try {
       if (!tldrOn()) return { ok: false, why: 'switched off' };
+      if (this.runsUsed()) return { ok: false, why: RUNS_USED, cap: true };
+      if (!this.machineHasClaude()) {
+        const run = this.backgroundCodex();
+        if (run.why) return { ok: false, why: this.noClaude(run.why) };
+        // its program's check, as kept: a fail says so; none yet, the run checks it first (codexChecked)
+        const c = this.codexCheckKept(run, this.codexRunModel(run));
+        return c && !c.ok ? { ok: false, why: this.noClaude(this.codexCheckWhy(c)) } : { ok: true };
+      }
       const run = this.backgroundClaude({ prepare: false });
       return run.why ? { ok: false, why: run.why } : { ok: true };
     } catch (e) {
@@ -4745,7 +5082,26 @@ class PerchView {
    * their own models (topicNoHaiku). Kept: the answer's first two lines, hidden again (tldrLines). One line in the
    * output says how many lines came from how many messages, or why none: never a message's text or a line's. Never
    * throws: what is thrown, the request read included, is a none.
-   * @returns {Promise<{ lines: string[], count: number, unit: string, to: string, at: string } | { none: string }>}
+   *
+   * Not for you (note 132): with `judge` true, agents.needsYouFilter.enabled on (filterOn) and the message that put the
+   * row there (its `reason`) read whole (ItemLines.reasonRead), the run also says whether that message asks something
+   * of him: the answer's verdict lines, taken out before the lines are kept, give `verdict`, { asks: true, false
+   * or null (unsure), kind: a kind's id or null } (ItemLines.verdictOf). Asked but not judged, `unjudged` says why:
+   * 'not read', that message not read whole, and nothing more asked of the run; 'no verdict', none that could be read,
+   * or lines that disagree.
+   * Not asked (`judge` not true, or the switch off), neither. The output's line ends with the verdict and its kind's
+   * id, or why unjudged: never a kind's words. Each start of claude, Haiku's fallback too, is one of the day's runs
+   * (runCounts), counted just before it as runs.<part>.<trigger> (`part` teams or email, else other; `trigger` talk,
+   * else reason); once they're used (runsUsed), none, and nothing is made ready or run.
+   *
+   * On Codex (note 135): a machine with no Claude (machineHasClaude) runs the same prompt, on stdin, through `codex exec`
+   * with no tool at all (backgroundCodex), on the catalog's small model at low effort, and reads its answer as Claude's.
+   * Before its first run on a program and model, that program is checked (codexChecked), not counted; one that fails
+   * is a none, "no Claude on <host>; this Codex (<version>) <why>, so it isn't used". Each start is counted as runs.<part>.<trigger>.codex, against the same cap. Where Codex says the small model isn't
+   * served (Topic.codexModelMissing), the run goes once more with no -m, Codex's default, counted, and that profile's
+   * later runs too, until the window reloads (codexNoSmall). The output's line says "on Codex (<model>)". A machine with
+   * Claude never runs Codex, whatever its Claude's state. Every answer says which ran it: `by`, 'claude' or 'codex'.
+   * @returns {Promise<{ lines: string[], count: number, unit: string, to: string, at: string, verdict?: object, unjudged?: string, by: 'claude'|'codex' } | { none: string }>}
    */
   async makeItemLines(spec) {
     let key = '';   // said in the output: a string, '' till read
@@ -4755,36 +5111,86 @@ class PerchView {
       return { none: why };
     };
     try {
-      const { key: k, name, unit, kind, me, messages } = spec || {};   // read in here: what a getter throws is a none
+      // read in here: what a getter throws is a none
+      const { key: k, name, unit, kind, me, messages, judge: verdictWanted, part, trigger } = spec || {};
       if (typeof k === 'string') key = k;
       if (!tldrOn()) return none('switched off');   // nothing read or run
       if (!key || !Array.isArray(messages) || (unit !== 'message' && unit !== 'email')) return none('a request it could not read');
       const read = ItemLines.within(messages);
       if (!read.count) return none('no messages');
-      const run = this.backgroundClaude();
-      if (run.why) return none(run.why);
+      if (this.runsUsed()) return none(RUNS_USED);   // nothing made ready or run
+      const by = this.machineHasClaude() ? 'claude' : 'codex';   // the machine's, never the run's (note 135)
+      const run = by === 'claude' ? this.backgroundClaude() : this.backgroundCodex();
+      if (run.why) return none(by === 'claude' ? run.why : this.noClaude(run.why));
       const dir = tldrDir();   // once a run can go
-      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept }, randomBytes(6).toString('hex'));
-      // on Haiku, or with no --model: the model a new tab with none chosen runs. The prompt goes on stdin, never as an
-      // argument: any user of the machine can read a process's arguments (ps), and it holds other people's messages
-      const go = (haiku) => this.runHeadless(run.exe, ['-p', ...(haiku ? ['--model', 'haiku'] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
-        dir, Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS, run.env, run.profile, { input: prompt });
-      const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), onHaiku = !noHaiku.has(run.profile);
-      let ended = await go(onHaiku);
-      const missing = onHaiku && !ended.ok && tldrOn() ? Topic.modelMissing(ended.out + '\n' + ended.stderr) : '';
-      if (missing) {   // its profile won't serve Haiku: its default model, for this run and its later ones, as topics do
-        if (!noHaiku.has(run.profile)) {
-          noHaiku.add(run.profile);
-          this.trace(`TL;DR of ${key}: no Haiku on its profile: ${missing}; its TL;DRs go on its default model, and its tabs ask their own models, until the window reloads`);
+      // a verdict asked for (note 132), and judged only when the message that put the row there was read whole
+      const asked = verdictWanted === true && filterOn(), judged = asked && ItemLines.reasonRead(read.kept);
+      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept }, randomBytes(6).toString('hex'), { judge: judged });
+      const counts = this.runCounts();
+      const runName = `runs.${part === 'teams' || part === 'email' ? part : 'other'}.${trigger === 'talk' ? 'talk' : 'reason'}`;
+      const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
+      let ended, on = '';
+      if (by === 'claude') {
+        // on Haiku, or with no --model: the model a new tab with none chosen runs. The prompt goes on stdin, never as an
+        // argument: any user of the machine can read a process's arguments (ps), and it holds other people's messages.
+        // Counted just before it starts, as one of the day's runs
+        const go = (haiku) => {
+          counts.add(runName);
+          return this.runHeadless(run.exe, ['-p', ...(haiku ? ['--model', 'haiku'] : []), '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', ...run.settings],
+            dir, ms, run.env, run.profile, { input: prompt });
+        };
+        const noHaiku = this.topicNoHaiku || (this.topicNoHaiku = new Set()), onHaiku = !noHaiku.has(run.profile);
+        ended = await go(onHaiku);
+        const missing = onHaiku && !ended.ok && tldrOn() ? Topic.modelMissing(ended.out + '\n' + ended.stderr) : '';
+        if (missing) {   // its profile won't serve Haiku: its default model, for this run and its later ones, as topics do
+          if (!noHaiku.has(run.profile)) {
+            noHaiku.add(run.profile);
+            this.trace(`TL;DR of ${key}: no Haiku on its profile: ${missing}; its TL;DRs go on its default model, and its tabs ask their own models, until the window reloads`);
+          }
+          if (this.runsUsed()) return none(RUNS_USED);   // the fallback is one of the day's runs too
+          ended = await go(false);
         }
-        ended = await go(false);
+      } else {
+        // the same prompt on stdin, `codex exec -` with no tool at all; counted apart, against the same cap
+        const go = (model) => {
+          counts.add(runName + '.codex');
+          return this.runHeadless(run.exe, run.args(model), dir, ms, run.env, run.profile, { input: prompt });
+        };
+        const noSmall = this.codexNoSmall || (this.codexNoSmall = new Set());
+        // codex echoes the prompt, other people's messages, and its answer on stderr: only its own lines are read or
+        // said (codexDiagnostics), never those
+        const own = (e) => codexDiagnostics(e.stderr, { prompt, answer: e.out }).join('\n');
+        // its program checked first, for this model, once (codexChecked): a fail is a none, nothing run or counted
+        const checked = async (m) => { const why = await this.codexChecked(run, m); return why ? none(this.noClaude(why)) : !tldrOn() ? none('switched off') : null; };
+        let model = this.codexRunModel(run);
+        const first = await checked(model); if (first) return first;
+        ended = await go(model);
+        const missing = run.small && model && !ended.ok && tldrOn() ? Topic.codexModelMissing(own(ended)) : '';
+        if (missing) {   // the small model not served there: Codex's default, for this run and the profile's later ones
+          if (!noSmall.has(run.profile)) {
+            noSmall.add(run.profile);
+            this.trace(`TL;DR of ${key}: Codex won't serve ${model} on ${run.name || "the machine's login"}: ${missing}; its TL;DRs go on Codex's default model until the window reloads`);
+          }
+          if (this.runsUsed()) return none(RUNS_USED);   // the fallback is one of the day's runs too
+          model = '';
+          const again = await checked(model); if (again) return again;   // another model, another check
+          ended = await go(model);
+        }
+        ended = Object.assign({}, ended, { stderr: own(ended) });
+        on = `; on Codex (${model || "Codex's default model"})`;
       }
       if (!tldrOn()) return none('switched off');   // switched off while it was out: its answer isn't taken
       if (!ended.ok) return none(ended.why, ended.stderr);
-      const lines = tldrLines(ended.out);
+      const lines = tldrLines(judged ? ItemLines.withoutVerdict(ended.out) : ended.out);   // a verdict line never one
       if (!lines.length) return none('an empty answer');
-      this.trace(`TL;DR of ${key}: ${lines.length} line${lines.length === 1 ? '' : 's'} from ${read.count} ${unit}${read.count === 1 ? '' : 's'}`);
-      return { lines, count: read.count, unit, to: read.to, at: new Date().toISOString() };
+      const verdict = judged ? ItemLines.verdictOf(ended.out) : null;
+      const unjudged = !asked || verdict ? '' : judged ? 'no verdict' : 'not read';
+      // the verdict said by its kind's id, never its words
+      const said = verdict ? '; verdict: ' + (verdict.asks === true ? 'yes' : verdict.asks === false ? `no (${verdict.kind})` : 'unsure')
+        : unjudged ? `; unjudged: ${unjudged}` : '';
+      this.trace(`TL;DR of ${key}: ${lines.length} line${lines.length === 1 ? '' : 's'} from ${read.count} ${unit}${read.count === 1 ? '' : 's'}` + on + said);
+      const answer = { lines, count: read.count, unit, to: read.to, at: new Date().toISOString() };
+      return Object.assign(answer, verdict ? { verdict } : unjudged ? { unjudged } : {}, { by });
     } catch (e) {
       return none(thrownText(e));
     }
@@ -4950,26 +5356,68 @@ class PerchView {
   /** The way recorded in Connect Claude, or ''. */
   claudeConnection() { const c = this.context.globalState.get(Connections.CONNECTION_KEY); return Connections.WAYS.includes(c) ? c : ''; }
   /**
-   * Whether Get started ticks Connect Claude (perch.claudeConnected): on the walkthrough's profile (P.walkthroughOf, as the
-   * Connections page marks it), else, with none marked, Claude's last used; no Claude profile, no tick (R68). A gateway's
-   * once its key's check has passed, as before profiles: checked for this key, neither refused nor still out (R71). Any
-   * other way's when it can start a process now, read afresh: the pill's reading (profileProblem) can still say signed
-   * out as a sign-in lands.
+   * Whether Claude profile `p` can start a process now, read afresh: a gateway's once its key's check has passed, as
+   * before profiles: checked for this key, neither refused nor still out (R71). Any other way's by profileReady: the
+   * pill's reading (profileProblem) can still say signed out as a sign-in lands.
    */
-  claudeConnected() {
-    const list = this.profiles.list, p = P.walkthroughOf(list) || P.lastUsed(list, 'claude');
-    if (!p) return false;
+  claudeRuns(p) {
     const ctx = this.profileCtx();
     return p.way === 'gateway' ? this.gatewayUsable(ctx.gateway(p.gatewayFile)) : profileReady(p, ctx).ok;
   }
-  /** perch.claudeConnected, sent when it changes: Agentic Works' walkthrough ticks Connect Claude on it. */
+  /**
+   * Whether Get started ticks Connect Claude (perch.claudeConnected): on the walkthrough's profile (P.walkthroughOf, as
+   * the Connections page marks it), else, with none marked, Claude's last used among the profiles but the company's
+   * sign-in profile, whose sign-in is a step of its own (note 133); no such profile, no tick (R68). Ticked while it can
+   * run (claudeRuns).
+   */
+  claudeConnected() {
+    const list = this.profiles.list;
+    const others = Object.assign({}, list, { profiles: list.profiles.filter((q) => q.id !== P.COMPANY_SIGN_IN_ID) });
+    const p = P.walkthroughOf(list) || P.lastUsed(others, 'claude');
+    return !!p && this.claudeRuns(p);
+  }
+  /**
+   * Whether a sign-in of Claude sign-in profile `p`'s folder waits (meter.signingIn), or the account its login landed
+   * on is being checked (checkLanded), as adoptAccount reads them: until its verdict, the login there is none to go by.
+   */
+  signInUnderway(p) {
+    const dir = Gateway.expandHome(p.folder || '~/.claude', require('os').homedir());
+    return this.meter.signingIn(dir) || !!(this.landingFolders && this.landingFolders.has(dir));
+  }
+  /**
+   * Whether Get started ticks its sign-in step (perch.companySignedIn, note 133): the company's sign-in profile listed,
+   * the company email kept as its account (syncCompanyAccount), and able to run (profileReady), so that the step never
+   * ticks on a login nothing was checked against; nor while a sign-in there waits or its account is checked
+   * (signInUnderway), as VS Code's walkthrough keeps a step ticked once its context was true.
+   */
+  companySignedIn() {
+    const p = this.profileOf(P.COMPANY_SIGN_IN_ID);
+    return !!p && !!(this.accountOf(p.id) || {}).email && !this.signInUnderway(p) && profileReady(p, this.profileCtx()).ok;
+  }
+  /**
+   * Whether the profile new tabs start on (P.lastUsed) can run (claudeRuns): perch.newTabReady, which Get started's
+   * first run waits on for its tab (openFirstTab, note 133). No Claude profile, no; a sign-in profile, not while a
+   * sign-in there waits or its account is checked (signInUnderway), so that no tab opens on a login then refused.
+   */
+  newTabReady() {
+    const p = P.lastUsed(this.profiles.list, 'claude');
+    return !!p && !(p.way === 'signIn' && this.signInUnderway(p)) && this.claudeRuns(p);
+  }
+  /**
+   * The contexts that follow what Claude can run with, each sent when it changes: perch.claudeConnected (Agentic
+   * Works' walkthrough ticks Connect Claude on it), perch.companySignedIn and perch.newTabReady (Get started's sign-in
+   * step and its first run's tab, note 133).
+   */
   syncClaudeConnected() {
     this.signalConnection();   // every change of what Claude can run with comes through here: the Connections page may have a new answer
-    let on;
-    try { on = this.claudeConnected(); } catch (e) { this.trace(`connect claude: ${connectErrorText(e)}`); return; }
-    if (on === this.claudeConnectedShown) return;
-    this.claudeConnectedShown = on;
-    Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.claudeConnected', on)).catch(() => { /* an older VS Code */ });
+    const reads = { 'perch.claudeConnected': () => this.claudeConnected(), 'perch.companySignedIn': () => this.companySignedIn(), 'perch.newTabReady': () => this.newTabReady() };
+    for (const [key, read] of Object.entries(reads)) {
+      let on;
+      try { on = read(); } catch (e) { this.trace(`connect claude: ${key}: ${connectErrorText(e)}`); continue; }
+      if (on === this.claudeShown.get(key)) continue;
+      this.claudeShown.set(key, on);
+      Promise.resolve(vscode.commands.executeCommand('setContext', key, on)).catch(() => { /* an older VS Code */ });
+    }
   }
 
   // ---- Agentic Works' Connections page (notes 110, 205): perch.connectionState answers a row per profile, `profile:<id>`,
@@ -5125,10 +5573,11 @@ class PerchView {
    * gets its account at its next sign-in, checkLanded), nor while a sign-in there waits or its landed account is read,
    * nor while what its last sign-in found (signInVerdict: refused, or not confirmed) stands. Other profiles on the same
    * account are left as they are. Once settled for a reading of .claude.json (loginOf), taken or not, or its write
-   * failed (said once), it is looked at again only once that file changes.
+   * failed (said once), it is looked at again only once that file changes. Never the company's sign-in profile, whose
+   * account is the company email saved (syncCompanyAccount, note 133), maybe not saved yet when a login is there.
    */
   adoptAccount(p) {
-    if (!p || !this.profileOf(p.id)) return;
+    if (!p || p.id === P.COMPANY_SIGN_IN_ID || !this.profileOf(p.id)) return;
     const login = this.loginOf(p), seen = this.adoptSeen || (this.adoptSeen = new Map());
     if (!login.account || seen.get(p.id) === login) return;
     const home = require('os').homedir(), folder = p.folder || '~/.claude', dir = Gateway.expandHome(folder, home);
@@ -5166,8 +5615,23 @@ class PerchView {
     const want = typeof entry.email === 'string' ? entry : null;
     if (want && wrongAccount(want, current)) return `Signed in as ${current.email}, not ${want.email}.`;
     if (!sameAccount(current, entry.refused)) return '';
-    const other = this.profiles.list.profiles.find((o) => o.id !== p.id && sameAccount(current, all[o.id]));
+    // the pair may share the account its profile has kept (note 133): only a holder it doesn't let through is named
+    const holders = this.profiles.list.profiles.filter((o) => o.id !== p.id && sameAccount(current, all[o.id]));
+    const other = holders.find((o) => !(want && want.email && (p.id === P.COMPANY_SIGN_IN_ID) !== (o.id === P.COMPANY_SIGN_IN_ID)));
+    if (holders.length && !other) return '';
     return other ? `Signed in as ${current.email}, which ${other.name} already uses.` : `Signed in as ${current.email}, another profile's account.`;
+  }
+
+  /**
+   * The name of another Claude sign-in profile on profile `p`'s account, '' for none: `p`'s account is the one kept for
+   * it when that has its ids, else the one its folder's login is for; the other's is as otherAccounts has it. Remove
+   * asks it before signing a folder out, as that would sign the other out too (note 133).
+   */
+  accountSharedWith(p) {
+    const kept = this.accountOf(p.id), mine = kept && kept.accountUuid && kept.organizationUuid ? kept : this.loginOf(p).account;
+    if (!mine) return '';
+    const other = this.otherAccounts(p.id).find((o) => sameAccount(mine, o.account));
+    return other ? other.name : '';
   }
 
   /**
@@ -5387,7 +5851,10 @@ class PerchView {
           taken = `~/.claude is signed in as ${held.email}, ${why}. Sign in as ${w.email || 'another account'} in the terminal that opened; this panel notes it when you are done.`;
         }
         verdict('subscription', taken || 'Sign in in the terminal that opened; this panel notes it when you are done.', true);
-        const opened = await this.meter.login({ email: w.email, privateWindow });
+        // the company's sign-in profile, listed on ~/.claude (a company file with no gateway): its page goes to the
+        // company's program, as every sign-in of that profile's does (signInProgramFor, note 133)
+        const program = w.listed ? this.signInProgramFor(w.p, privateWindow) : null;
+        const opened = await this.meter.login({ email: w.email, privateWindow, program });
         if (opened && w.listed) this.signInStarted(w.p);
         // none opened: none could be, or the one waiting is a profile folder's, which would never sign ~/.claude in
         if (!opened && !this.meter.signingIn()) { verdict('subscription', this.meter.busy() ? 'Another sign-in is waiting, in the Claude login terminal. Finish it or close it, then press Log In again.' : 'No sign-in could be opened here.'); return; }
@@ -5689,9 +6156,10 @@ class PerchView {
 
   // ---- profiles (note 205): the named ways a Claude tab connects, one list for the machine (src/profileStore.js)
   /**
-   * The list, at activation: the company's profile follows the company file, and an install that ran before gets the
-   * profiles its tabs, Connect Claude and Codex's backend were on, once (perch.profiles.upgraded). A list that can't be
-   * written is used as read, and the upgrade waits for a start that can write it.
+   * The list, at activation: the company's profiles follow the company file, the gateway's and its sign-in profile
+   * (note 133), whose account follows the company email saved (syncCompanyAccount); and an install that ran before
+   * gets the profiles its tabs, Connect Claude and Codex's backend were on, once (perch.profiles.upgraded). A list that
+   * can't be written is used as read, and the upgrade waits for a start that can write it.
    */
   setUpProfiles(ranBefore) {
     const gs = this.context.globalState, c = this.company();
@@ -5699,9 +6167,17 @@ class PerchView {
     this.profileWarns = new Map();   // id -> { key, at, problem } (profileProblem)
     // the icons picked for profiles, by id: a file that can't be read now leaves every profile on its way's, and is said
     this.iconPicks = {}; this.iconsUnreadable = false; this.readIconPicks();
-    // a company file there that can't be read (an installer still writing it, say) leaves the company's profile as it is
-    if (c.ok || c.missing) this.updateProfiles((l) => P.ensureCompany(l, c.ok ? { name: c.company.name } : null), 'the company\'s profile');
-    else this.trace(`profiles: the company's profile is left as it is: ${c.error}`);
+    // a company file there that can't be read (an installer still writing it, say) leaves the company's profiles as
+    // they are. On a list that held a Claude profile before this start, new tabs keep starting where they did, though
+    // the sign-in profile comes first (holdLast); on a new machine they start on it.
+    if (c.ok || c.missing) {
+      this.updateProfiles((l) => {
+        const holdLast = l.profiles.some((p) => p.vendor === 'claude');
+        const withGateway = P.ensureCompany(l, c.ok ? { name: c.company.name } : null);
+        return P.ensureCompanySignIn(withGateway, c.ok ? this.companySignInEntry(withGateway, c) : null, { holdLast });
+      }, 'the company\'s profiles');
+    } else this.trace(`profiles: the company's profile is left as it is: ${c.error}`);
+    this.syncCompanyAccount();
     // at every start, not only the upgrade's: an earlier build of this one may have run the upgrade (R24)
     this.openAiKeyMoved = this.moveOpenAiKey();
     if (gs.get(PROFILES_UPGRADED_KEY) === true) return;
@@ -5709,6 +6185,64 @@ class PerchView {
     const codexBackend = gs.get(CODEX_BACKEND_KEY) === undefined ? '' : this.legacyCodexBackend();
     const o = { ranBefore, connection: this.claudeConnection(), newTabsOnGateway: gs.get(GATEWAY_DEFAULT_KEY) === true, windowBackend: this.meter.backend(), codexBackend, ctx: this.profileCtx() };
     if (this.updateProfiles((l) => upgradeInstall(l, o), 'the upgrade')) gs.update(PROFILES_UPGRADED_KEY, true);
+  }
+  /** The company file's signIn, `{ name, browserCommand }`, while the file loads with one; else null (note 133). */
+  companySignIn() { const c = this.company(); return (c.ok && c.company.signIn) || null; }
+  /**
+   * What the company's sign-in profile is kept or added as in `list` (P.ensureCompanySignIn's entry), for company file
+   * `c` as read: null when it names none. Listed, its folder as it is: a locked profile can't be removed and added
+   * again to move it. Coming back after a file without it, the folder it had (note 133): its own while that is on disk
+   * (Windows has none), else ~/.claude while no Claude sign-in profile has it and its account there is the one kept for
+   * this profile, by its ids. Else as Add chooses a folder (profilePanel's addState): ~/.claude while no Claude sign-in
+   * profile has it and it holds no login, else a folder of its own, made, which Windows doesn't get: there it isn't
+   * added, and the output says so. Another account's login in ~/.claude is never taken: the email may not be saved yet.
+   */
+  companySignInEntry(list, c, platform = process.platform) {
+    const signIn = c && c.ok ? c.company.signIn : null;
+    if (!signIn) return null;
+    const listed = P.byId(list, P.COMPANY_SIGN_IN_ID);
+    if (listed) return { name: signIn.name, folder: listed.folder };
+    const home = require('os').homedir(), own = folderFor(P.COMPANY_SIGN_IN_ID, home);
+    const ownFolder = { name: signIn.name, folder: Gateway.tildePath(own, home), made: { folder: true } };
+    if (platform !== 'win32' && require('fs').existsSync(own)) return ownFolder;
+    const taken = list.profiles.some((p) => p.vendor === 'claude' && p.way === 'signIn' && isDefaultFolder(p.folder || '~/.claude', home));
+    const kept = readAccounts(this.accountsFile())[P.COMPANY_SIGN_IN_ID];
+    if (!taken && sameAccount(kept, landedAccount('~/.claude', home))) return { name: signIn.name, folder: '~/.claude' };
+    // a login there when it reads, or when ~/.claude.json names its account, as Add's claudeLogin
+    const loggedIn = () => { try { return !!this.meter.credentialsOf(); } catch (_) { return false; } };
+    if (!taken && !accountEmail('~/.claude', home) && !loggedIn()) return { name: signIn.name, folder: '~/.claude' };
+    if (platform === 'win32') {
+      this.trace('profiles: the company\'s sign-in profile isn\'t added: ~/.claude is another profile\'s or holds a login, and a folder of its own isn\'t offered on Windows');
+      return null;
+    }
+    return ownFolder;
+  }
+  /**
+   * The company's sign-in profile's account (note 133), its entry in profile-accounts.json, machine-wide as the list
+   * is: the company email saved (EMAIL_KEY, as companyEmail reads it). An entry with no email takes it. One with
+   * another email takes it, its ids and `refused` dropped so that the next sign-in keeps new ones, when a save has just
+   * happened here (`saved`: perch.companyEmailSaved), or when this install's saved email has changed since it last took
+   * one (its mark, COMPANY_SIGN_IN_EMAIL_KEY): another install still holding an older address doesn't flip it back,
+   * and the ids kept stay. Nothing with the profile not listed or no email saved. A file that can't be written is said
+   * in the output, and the mark waits for a start that can write it.
+   */
+  syncCompanyAccount({ saved = false } = {}) {
+    const id = P.COMPANY_SIGN_IN_ID, gs = this.context.globalState;
+    if (!this.profileOf(id)) return;
+    const c = this.company(), email = companyEmail(c.ok ? c.company : null, gs.get(EMAIL_KEY));
+    if (!email) return;
+    const mark = gs.get(COMPANY_SIGN_IN_EMAIL_KEY), changed = typeof mark === 'string' && mark !== '' && mark !== email;
+    try {
+      const file = this.accountsFile(), kept = (readAccounts(file)[id] || {}).email;
+      if (typeof kept !== 'string') {
+        setAccount(file, id, { email });
+        this.trace(`profiles: ${id}: its account is the company email saved`);
+      } else if (kept.trim().toLowerCase() !== email && (saved || changed)) {
+        setAccount(file, id, { email });
+        this.trace(`profiles: ${id}: its account follows the company email saved, which changed; the ids kept for the one before are dropped`);
+      }
+    } catch (e) { this.trace(`profiles: ${id}: its account could not be kept: ${(e && e.message) || e}`); return; }
+    if (mark !== email) gs.update(COMPANY_SIGN_IN_EMAIL_KEY, email);
   }
   /**
    * The OpenAI key an earlier build kept in VS Code's secret storage, moved into its file (MeterHost.moveCodexKey), which
@@ -5859,6 +6393,7 @@ class PerchView {
       wrongAccount: (profile) => this.wrongAccountOf(profile),   // its login on another account than its own (note 205)
       signInVerdict: (id) => this.signInVerdict(id),             // what its last sign-in found, refused or not confirmed
       signInUnconfirmed: (id) => this.signInUnconfirmed(id),     // that, when its account wasn't confirmed: it doesn't run
+      get companySignIn() { return !!view.companySignIn(); },   // the company file names a sign-in profile (note 133)
       // read only when a profile is made for a way (profileForWay)
       get company() { return view.company().ok; },
       get aws() { return view.claudeBedrock(); },   // Connect Claude's Bedrock profile and region
@@ -6932,6 +7467,7 @@ class PerchView {
         to.postMessage({ type: 'linkRules', rules: this.linkRules });
         if (this.connectionsPageShown) to.postMessage({ type: 'connectionsPage', has: true });   // the footer list's plug (syncConnectionsContext)
         to.postMessage(this.secretMessage());
+        to.postMessage({ type: 'indexing', indexing: this.searchBar.state });   // what the indexer does, for the footer's index pill (note 206)
         this.loadCatalogs();
         for (const x of mine) {
           this.replay(x); this.voice.resend(x.id);
@@ -7070,7 +7606,8 @@ class PerchView {
       case 'forkPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.forkPast(p); return; }
       case 'openPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }
       case 'subagentUsage': this.subagentUsage(s); return;
-      case 'indexStatus': this.indexStatus(s); return;
+      case 'indexStatus': this.indexStatus(s, { totals: msg.totals === true }); return;   // totals: the panel opening, or its refresh
+      case 'searchPause': this.searchBar.toggle(); this.indexStatus(s); return;   // the panel's pause, as the status bar's
       case 'searchToggle': this.toggleSearch(true).then(() => this.indexStatus(s), () => this.indexStatus(s)); return;
       case 'searchFolder': this.searchFolder(s, msg.root, msg.on); return;
       case 'searchBack': this.searchFolder(s, msg.root, null); return;
@@ -7118,25 +7655,33 @@ class PerchView {
    * The codebase search index of this workspace, folder by folder, for the panel the footer's "index" opens: every folder
    * with its setting (the panel's switches), and what its index holds, read from the indexes' files by the server's
    * --status (src/codeIndex.js), on or off (an index built before a folder was turned off is still there), so a build in
-   * progress shows its counts growing. Nothing is built here.
+   * progress shows its counts growing; and what the indexer is doing, as the status bar says it. With `totals` (the panel
+   * opening, and its refresh), the service's totals over every repository it keeps up to date, or why there are none
+   * (note 206): read beside the folders, not at the panel's polls. Nothing is built here.
    */
-  async indexStatus(s) {
+  async indexStatus(s, { totals = false } = {}) {
     if (!s) return;
     const say = (o) => { const f = this.surface(s); if (f && f.ready) f.webview.postMessage(Object.assign({ type: 'indexStatus', sid: s.id, at: Date.now() }, o)); };
-    const folders = this.searchFolders(s), base = { on: this.searchOn(), progress: null, folders, home: require('os').homedir() };   // home: the panel says ~ for it
+    const folders = this.searchFolders(s), base = { on: this.searchOn(), indexing: null, folders, home: require('os').homedir() };   // home: the panel says ~ for it
     if (!folders.length) { say(Object.assign(base, { why: 'No folder is open in this window: nothing to search.' })); return; }
     if (!this.searchUsable) await this.probeSearch();
     base.usable = this.searchUsable;
     if (!this.searchUsable) { say(Object.assign(base, { why: this.searchWhyNot() })); return; }
     try {
-      const st = await this.codeIndex.status(folders.map((f) => f.root));
+      const [st, sums] = await Promise.all([this.codeIndex.status(folders.map((f) => f.root)), totals ? this.codeIndex.totals() : null]);
       // a copy's place in the queue, and the queue paused, come from the service's progress.json, which stays after the
-      // service stops: told only while it runs. A copy set aside, and the indexer at a copy (its locks), either way
+      // service stops: told only while it runs, as what the indexer does. A copy set aside, and the indexer at a copy
+      // (its locks), either way
       const live = (f) => (st.service ? f : Object.assign({}, f, { queued: null, paused: null }));
       const by = new Map((st.folders || []).map((f) => [f.root, live(f)]));
-      const pr = st.service && this.codeIndex.progress();
-      const progress = pr && Number.isFinite(pr.copies) && Number.isFinite(pr.waiting) ? { copies: pr.copies, waiting: pr.waiting, paused: typeof pr.paused === 'string' ? pr.paused : null } : null;
-      say(Object.assign(base, { meaning: st.meaning, progress, folders: folders.map((f) => Object.assign({}, by.get(f.root) || {}, f)) }));
+      const out = { meaning: st.meaning, indexing: st.service ? indexingOf(this.codeIndex.progress(), this.codeIndex.paused()) : null, folders: folders.map((f) => Object.assign({}, by.get(f.root) || {}, f)) };
+      if (totals) {
+        if (!st.service) Object.assign(out, { totals: null, totalsWhy: 'The search service is not running, so the other repositories are not counted.' });
+        else if (!sums) Object.assign(out, { totals: null, totalsWhy: 'The search service did not answer.' });
+        else if (!sums.totals) Object.assign(out, { totals: null, totalsWhy: 'The search service has not read the search switches yet.' });
+        else out.totals = Object.assign({ meaning: sums.meaning, at: Date.now() }, sums.totals);
+      }
+      say(Object.assign(base, out));
     } catch (err) { say(Object.assign(base, { error: 'The indexes could not be read: ' + String((err && err.message) || err) })); }
   }
 
@@ -7789,11 +8334,17 @@ function activate(context) {
     vscode.commands.registerCommand('perch.newClaudeGateway', () => perch.addSession('claude', { gateway: true })),
     vscode.commands.registerCommand('perch.newCodex', (spec) => perch.addSession('codex', tabFill(spec))),
     vscode.commands.registerCommand('perch.sessionCount', () => perch.sessionCount()),
-    vscode.commands.registerCommand('perch.openGatewayTab', (spec) => perch.openGatewayTab(spec)),
+    vscode.commands.registerCommand('perch.openFirstTab', (spec) => perch.openFirstTab(spec)),
     vscode.commands.registerCommand('perch.setUpGateway', () => { perch.setUpGateway(); }),
     vscode.commands.registerCommand('perch.connectClaude', () => { perch.connectClaude(); }),
     vscode.commands.registerCommand('perch.chooseSkillPack', () => perch.chooseSkillPack()),
     vscode.commands.registerCommand('perch.connectClaude.request', (msg) => perch.connectRequest(msg)),
+    // Get started's email step saved the company email: the company's sign-in profile's account follows it (note 133),
+    // and whether Claude can run is told again. Hidden from the palette
+    vscode.commands.registerCommand('perch.companyEmailSaved', () => { perch.syncCompanyAccount({ saved: true }); perch.syncClaudeConnected(); }),
+    // Get started's sign-in step (quiet) and VS Code's walkthrough's: the company's sign-in profile signed in, and new
+    // tabs started on it once it passes (note 133). Hidden from the palette
+    vscode.commands.registerCommand('perch.companySignIn', (o) => perch.companyProfileSignIn({ quiet: !!o && o.quiet === true, privateWindow: !!o && o.privateWindow === true })),
     vscode.commands.registerCommand('perch.stop', () => { const s = perch.active(); if (s) s.interrupt(); }),
     vscode.commands.registerCommand('perch.closeTab', () => { const s = perch.active(); if (s) perch.closeSession(s.id); }),
     vscode.commands.registerCommand('perch.handoff', () => perch.handoff()),

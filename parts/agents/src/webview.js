@@ -149,6 +149,10 @@ ${glyphCss}
   .ix button.sw:hover { color: var(--vscode-foreground); }
   .ix button.sw:disabled { opacity: .5; cursor: default; }
   .ix tr.off td { color: var(--vscode-disabledForeground, inherit); }
+  /* the totals over the folders' rows (note 206): a count not made says why across the row */
+  .ix table.ixf { margin-top: 6px; }
+  .ix td.why { white-space: normal; opacity: .75; }
+  .ix .ixnote { margin-top: 2px; opacity: .75; }
   /* the vendor's usage, opened from the footer: the profile and plan, each window of the plan or the cost, and when it
      was read. The profile's name wraps, however long and unbroken, rather than scroll the panel sideways */
   .pu th { cursor: default; }
@@ -179,6 +183,8 @@ ${glyphCss}
   .user .tag { float: right; font-size: 10px; color: var(--vscode-descriptionForeground); margin-left: 8px; }
   .user .unq { float: right; margin: -3px -6px 0 6px; padding: 0 4px; border: none; background: none; color: var(--vscode-descriptionForeground); font-size: 14px; line-height: 1; cursor: pointer; border-radius: 3px; }
   .user .unq:hover { color: var(--vscode-errorForeground); background: var(--vscode-toolbar-hoverBackground); }
+  .user .unq.edit { font-size: 12px; margin-top: -2px; }
+  .user .unq.edit:hover { color: var(--vscode-foreground); }
   .user .unq:disabled { opacity: .4; cursor: default; }
   .user .pics { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
   /* pasted images in a sent message: small, as the vendors' own panels show them; a click shows one at the size it was kept, another puts it back */
@@ -299,6 +305,8 @@ ${glyphCss}
   #past .row.cgroup { padding-left: 16px; }
   #past .row.cleaf, #past .row.cnote { padding-left: 28px; cursor: default; }
   #past .row.cnote .t { color: var(--vscode-descriptionForeground); }
+  /* the line under the company's skill catalog (Sean, 2026-12-20) */
+  #past .sep { margin: 4px; border-top: 1px solid var(--vscode-panel-border); }
   #past .row button.sw { flex: none; margin-left: 2px; padding: 1px 9px; font-size: 10px; line-height: 15px; border-radius: 9px; border: 1px solid var(--vscode-panel-border); background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
   #past .row button.sw.on { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); background: var(--vscode-toolbar-hoverBackground); }
   #past .row button.sw:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
@@ -484,6 +492,8 @@ ${glyphCss}
   #meter .mb:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #meter .mb[aria-pressed="true"] { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #meter .mb.warn { background: var(--vscode-inputValidation-warningBackground); border-color: var(--vscode-inputValidation-warningBorder); color: var(--vscode-foreground); }
+  /* the index pill while the indexer indexes (note 206): a spinner before its count */
+  #meter .mb.spin::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
   /* the skill pack and its workflow phase (notes 203, 116): a pill like the backend's, on the right just before the session
      stats, and on hover or focus a card: the phases, the four packs and None to pick from, and Install on a missing one. The pill,
      when shown, takes the space between the groups. */
@@ -760,6 +770,7 @@ ${glyphCss}
       const hit = new Set();
       if (q) for (const r of rows.children) if (r.classList.contains('cleaf') && r.dataset.t.includes(q)) hit.add(r.dataset.g);
       for (const r of rows.children) {
+        if (r.classList.contains('sep')) continue;
         if (r.classList.contains('file')) { r.hidden = !parent || parent.hidden || !openNodes.has(parent.dataset.f); continue; }
         const under = !node || node.hidden;
         if (r.classList.contains('cleaf')) { r.hidden = under || (q ? !r.dataset.t.includes(q) : !groupOpen.get(r.dataset.g)); continue; }
@@ -767,6 +778,14 @@ ${glyphCss}
         if (r.classList.contains('cnote')) { r.hidden = under || !!q; continue; }
         parent = r; if (r.dataset.t !== undefined) r.hidden = !!q && !r.dataset.t.includes(q) && !(r.dataset.cat && hit.size);
         if (r.dataset.cat) node = r;
+      }
+      // the line under the catalog: shown while rows show on both sides of it
+      for (const s of rows.children) {
+        if (!s.classList.contains('sep')) continue;
+        let above = false, below = false;
+        for (let r = s.previousElementSibling; r && !above; r = r.previousElementSibling) above = !r.hidden;
+        for (let r = s.nextElementSibling; r && !below; r = r.nextElementSibling) below = !r.hidden;
+        s.hidden = !(above && below);
       }
     };
     pastShow = show;
@@ -823,6 +842,9 @@ ${glyphCss}
       rows.append(r);
       if (l) catalogRows(rows, l, c.open || []);
     }
+    // a line under it, so the rows below are plainly not the catalog's (Sean, 2026-12-20: "is agentic-works-items under …'s
+    // skills or not? hard to tell, can we have a horizontal devider?"); drawPast's show hides it while a side shows nothing
+    if (k === 'skills' && list.some((y) => y.catalog) && list.some((y) => !y.catalog)) rows.append(el('div', 'sep'));
     for (const x of list) {
       if (x.catalog) continue;
       const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
@@ -855,10 +877,10 @@ ${glyphCss}
     if (!list.length) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
   }
   // the catalog's skills under its node (note 101): while fetched, or why there are none, one line; else its groups, the
-  // company's open ones first (open, until closed) and the rest by name (closed), each with its count, and under each its
-  // skills by name, with their version and their description on hover. A group's row opens or closes it; a skill has
-  // nothing to open. Which groups are open is kept for the window (groupOpen); the search (drawPast's show) finds skills in
-  // closed groups too.
+  // company's open ones first and the rest by name, each with its count, and under each its skills by name, with their
+  // version and their description on hover. Every group is closed the first time, the company's too (Sean, 2026-12-19:
+  // "show everything collapsed for the first time"). A group's row opens or closes it; a skill has nothing to open. Which
+  // groups are open is kept for the window (groupOpen); the search (drawPast's show) finds skills in closed groups too.
   function catalogRows(rows, l, open) {
     const note = (text) => { const n = el('div', 'row cnote'); n.append(el('span', 'tw', ''), el('span', 't', text), el('span', 'w', '')); rows.append(n); };
     if (l.loading) return note('Loading…');
@@ -868,7 +890,7 @@ ${glyphCss}
     for (const s of l.skills) { const g = s.group || 'other'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(s); }
     const first = open.filter((g) => groups.has(g)), names = [...first, ...[...groups.keys()].filter((g) => !first.includes(g)).sort()];
     for (const g of names) {
-      if (!groupOpen.has(g)) groupOpen.set(g, open.includes(g));
+      if (!groupOpen.has(g)) groupOpen.set(g, false);
       const skills = groups.get(g).slice().sort((a, b) => a.name.localeCompare(b.name));
       const r = el('div', 'row cgroup'); r.dataset.g = g;
       const tw = el('span', 'tw', groupOpen.get(g) ? '▾' : '▸');
@@ -937,7 +959,7 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, jump, dock, work, subs, bgs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, tldr: null, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, tail: [], tldr: null, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = atEnd(log); syncJump(p); repin(p); });
@@ -1035,11 +1057,12 @@ ${glyphCss}
   function placeTopic(p, topic) {
     const line = p.topicLine, span = p.endTopic, ed = p.editing && p.editing.box.parentNode === span ? p.editing : null;
     if (ed && p.holdTopic && span.isConnected) return;
-    const last = p.log.lastElementChild;   // the topic's own line, if last, stays: nothing new has come under it
+    const end = p.tail[0] && p.tail[0].parentNode === p.log ? p.tail[0] : null;   // the messages waiting their turn stay last (see add)
+    const last = end ? end.previousElementSibling : p.log.lastElementChild;   // the topic's own line, if last, stays: nothing new has come under it
     const into = !(topic || ed) || !last || (p.holdTopic && !ed) ? null : last.classList.contains('result') ? last : line;
     if (!into) { if (span.isConnected || line.isConnected) { span.remove(); line.remove(); pin(p); } return; }
     const text = into === line ? topic : topic + ' · ';
-    const placed = into === line ? span.parentNode === line && p.log.lastElementChild === line : into.firstChild === span;
+    const placed = into === line ? span.parentNode === line && line.parentNode === p.log && line.nextElementSibling === end : into.firstChild === span;
     if (ed) {   // the box as it is; in a summary line, the line's dot after it
       const sep = span.querySelector('.sep');
       if (into === line) { if (sep) sep.remove(); } else if (!sep) span.append(el('span', 'sep', ' · '));
@@ -1050,7 +1073,7 @@ ${glyphCss}
       span.textContent = topic; if (into !== line) span.append(el('span', 'sep', ' · '));
       span.title = topicTip(topic);
     }
-    if (into === line) { line.append(span); p.log.append(line); } else { line.remove(); into.prepend(span); }
+    if (into === line) { line.append(span); if (end) p.log.insertBefore(line, end); else p.log.append(line); } else { line.remove(); into.prepend(span); }
     pin(p);   // the transcript keeps to its end, as for anything new in it
   }
   /**
@@ -1204,18 +1227,34 @@ ${glyphCss}
 
   // ---- the codebase search index, folder by folder, opened from the footer's "index": read again every few seconds
   // while open, so a build in progress shows its counts growing, and at the end of each turn
+  // The repositories' totals are counted by the search service as the panel opens and at its refresh, not at the polls
+  // (note 206). What the indexer is doing is the machine's, told by the host as it changes: the panel's line, the pill.
   const INDEX_POLL_MS = 5000;
-  function askIndex(sid) { vscode.postMessage({ type: 'indexStatus', sid }); }
+  let indexingNow = null;
+  function askIndex(sid, totals) { vscode.postMessage(totals ? { type: 'indexStatus', sid, totals: true } : { type: 'indexStatus', sid }); }
   function toggleIndex(sid, open) {
     const p = panes.get(sid); if (!p) return;
     p.ixOpen = open === undefined ? !p.ixOpen : open;
     if (p.ixOpen) closeOthers(p, 'ix');
     p.ix.hidden = !p.ixOpen;
     if (p.ixTimer) { clearInterval(p.ixTimer); p.ixTimer = null; }
-    if (p.ixOpen) { askIndex(sid); drawIndex(p); p.ixTimer = setInterval(() => askIndex(sid), INDEX_POLL_MS); }
+    if (p.ixOpen) { askIndex(sid, true); drawIndex(p); p.ixTimer = setInterval(() => askIndex(sid), INDEX_POLL_MS); }
     syncIndexButton(); pin(p);
   }
-  function syncIndexButton() { const t = cur(), p = t ? panes.get(t.id) : null; $mindex.setAttribute('aria-pressed', p && p.ixOpen ? 'true' : 'false'); }
+  // the footer's "index": while the indexer works, how many repositories are indexed, with a spinner while it indexes
+  function syncIndexButton() {
+    const t = cur(), p = t ? panes.get(t.id) : null, s = indexingNow;
+    $mindex.setAttribute('aria-pressed', p && p.ixOpen ? 'true' : 'false');
+    $mindex.textContent = s ? 'index ' + s.ready + '/' + s.copies : 'index';
+    $mindex.classList.toggle('spin', !!s && s.state === 'indexing');
+    const of = s ? s.ready + ' of ' + s.copies + ' repositories indexed' : '';
+    if (s) $mindex.title = 'Codebase search: ' + (s.state === 'paused' ? 'indexing paused, ' + of : s.state === 'waits' ? 'indexing waits, ' + s.why + '; ' + of : 'indexing, ' + of);
+    else $mindex.removeAttribute('title');
+  }
+  function setIndexing(s) {
+    indexingNow = s || null; syncIndexButton();
+    for (const p of panes.values()) if (p.ixOpen && p.ixData) drawIndex(p);
+  }
   // ---- the vendor's usage, opened from the footer's "usage" or its compact reading: what the meter the page holds says
   // of the active tab's vendor and backend (the plan's windows, or the cost), as it is and as old as it is; refresh and
   // login live here. Presentation state only: the host acts on nothing until a button here asks it to. One of the three
@@ -1330,27 +1369,69 @@ ${glyphCss}
     b.addEventListener('click', () => { b.disabled = true; vscode.postMessage(msg); });
     return b;
   }
+  // how a set of indexes is searched: by meaning once every one with sections is (the server's rule, 90% of a copy's
+  // sections with a vector), else in how many; and what share of their sections has a vector
+  const searchOf = (meaning, n, m) => (!m ? '—' : !meaning || !n ? 'by keywords' : n === m ? 'by meaning' : 'by meaning in ' + n + ' of ' + m);
+  const vectorShare = (meaning, vectors, sections) => (meaning && sections ? Math.round((100 * vectors) / sections) + '%' : '—');
+  // what the indexer is doing (note 206), as the status bar says it, under the head: its button pauses or resumes, as a
+  // click on the status bar does, and the answer redraws the panel
+  function indexLine(p, s) {
+    const line = el('div', 'mxh ixline'), of = s.ready + ' of ' + s.copies + ' indexed';
+    const text = s.state === 'paused' ? 'Indexing paused: ' + of : s.state === 'waits' ? 'Indexing waits, ' + s.why + ': ' + of
+      : 'Indexing: ' + of + (s.job ? ' · now ' + s.job.name + ': ' + s.job.phase + ' ' + num(s.job.done) + ' of ' + num(s.job.total) : '');
+    const b = el('button', null, s.state === 'paused' ? 'resume' : 'pause');
+    b.title = s.state === 'paused' ? 'Resume indexing' : 'Pause indexing until you resume it. A search still brings its own repository up to date.';
+    b.addEventListener('click', () => { b.disabled = true; vscode.postMessage({ type: 'searchPause', sid: p.sid }); });
+    line.append(el('span', 'what', text), b);
+    return line;
+  }
+  // the totals (note 206): every repository the search service keeps up to date, as it counted them when the panel opened
+  // or at its refresh, and this window's folders that are searched (on, and not left out whole by .codebaseignore),
+  // summed from the rows below; indexed, those that wait for nothing
+  function indexTotals(p, u, fs, box) {
+    const table = el('table', 'ixsum'), hr = el('tr');
+    for (const [label, n] of [['', false], ['indexed', true], ['files', true], ['sections', true], ['with vectors', true], ['search', false]]) hr.append(el('th', n ? 'n' : '', label));
+    table.append(hr);
+    const t = p.ixTotals, r = t && t.totals && t.totals.repositories;
+    if (t) {
+      const tr = el('tr'), name = el('td', null, 'repositories');
+      name.title = 'Every repository codebase search keeps up to date on this machine: those of the workspaces the Repos sidebar lists, and every window\\'s folders';
+      tr.append(name);
+      if (r) tr.append(el('td', 'n', num(r.indexed) + ' of ' + num(r.copies)), el('td', 'n', num(r.files)), el('td', 'n', num(r.sections)), el('td', 'n', vectorShare(t.totals.meaning, r.vectors, r.sections)), el('td', null, searchOf(t.totals.meaning, r.by_meaning, r.with_sections)));
+      else { const why = el('td', 'why', t.why || ''); why.colSpan = 5; tr.append(why); }
+      table.append(tr);
+    }
+    const live = fs.filter((f) => f.on && !f.off), sum = (k) => live.reduce((n, f) => n + (f[k] || 0), 0), sections = sum('sections');
+    const withSections = live.filter((f) => f.sections), byMeaning = withSections.filter((f) => f.vectors >= 0.9 * f.sections);
+    const wr = el('tr');
+    wr.append(el('td', null, 'this window'), el('td', 'n', live.filter((f) => indexState(u, f) === 'up to date').length + ' of ' + live.length), el('td', 'n', num(sum('files'))), el('td', 'n', num(sections)), el('td', 'n', vectorShare(u.meaning, sum('vectors'), sections)), el('td', null, searchOf(u.meaning, byMeaning.length, withSections.length)));
+    table.append(wr);
+    box.append(table);
+    if (r) {
+      const said = ['repositories counted at ' + new Date(t.totals.at).toLocaleTimeString()];
+      if (r.failed) said.push(r.failed + ' set aside: ' + (r.failed === 1 ? 'it' : 'each') + ' stopped the indexer twice');
+      if (r.off) said.push(r.off + ' switched off');
+      box.append(el('div', 'ixnote', said.join(' · ')));
+    }
+  }
   function drawIndex(p) {
     const box = p.ix, u = p.ixData; box.textContent = '';
     const head = el('div', 'mxh'), what = el('span', 'what'), again = el('button', 'again', 'refresh'), close = el('button', 'x', '×');
-    again.title = 'Read the indexes again'; close.title = 'Close';
-    again.addEventListener('click', () => askIndex(p.sid)); close.addEventListener('click', () => toggleIndex(p.sid, false));
+    again.title = 'Read the indexes again, and count the repositories again'; close.title = 'Close';
+    again.addEventListener('click', () => askIndex(p.sid, true)); close.addEventListener('click', () => toggleIndex(p.sid, false));
     head.append(what, again, close); box.append(head);
     if (!u) { what.textContent = 'Reading the indexes…'; return; }
     const fs = u.folders || [];
     if (!fs.length) { what.textContent = u.why || u.error || 'No folder is open in this window.'; return; }
     // the machine's switch: the user's settings; a copy or a workspace with a value of its own keeps it
     head.insertBefore(indexSwitch(u.on, 'Codebase search is ' + (u.on ? 'on' : 'off') + ' on this machine: click to turn it ' + (u.on ? 'off' : 'on') + ', in your user settings. Each tab takes a change up from its next message.', { type: 'searchToggle', sid: p.sid }), again);
-    const on = fs.filter((f) => f.on), sum = (k) => on.reduce((n, f) => n + (f[k] || 0), 0), files = sum('files'), sections = sum('sections'), vectors = sum('vectors');
-    const live = on.filter((f) => !f.off && f.sections);   // by meaning as a whole once every folder that is searched is (the server's own rule, 90% of a folder's sections)
-    const mode = !u.meaning ? 'by keywords' : live.length && live.every((f) => f.vectors >= 0.9 * f.sections) ? 'by meaning' : 'by keywords, vectors being made';
-    what.textContent = 'Codebase search is ' + (u.on ? 'on' : 'off') + ' on this machine' + (u.progress ? ' · ' + (u.progress.copies - u.progress.waiting) + ' of ' + u.progress.copies + ' repositories indexed' : '') + ' · ' + (on.length === fs.length ? fs.length + (fs.length === 1 ? ' folder' : ' folders') : on.length + ' of ' + fs.length + ' folders on')
-      + (u.why || u.error ? ' · ' + (u.why || u.error) : on.length ? ' · ' + mode + ' · ' + num(files) + ' files' + (u.meaning && sections ? ' · ' + Math.round((100 * vectors) / sections) + '% with vectors' : '') : '')
-      + (u.at ? ' · as of ' + new Date(u.at).toLocaleTimeString() : '');
+    what.textContent = 'Codebase search is ' + (u.on ? 'on' : 'off') + ' on this machine' + (u.why || u.error ? ' · ' + (u.why || u.error) : '') + (u.at ? ' · as of ' + new Date(u.at).toLocaleTimeString() : '');
     what.title = 'Each folder of the workspace, with its own setting and its own index under ~/.cache/codebase-index/. Keywords are indexed within seconds; '
       + 'vectors, which search by meaning needs, take minutes the first time on a CPU and are made in the background, folder by folder. '
       + (u.meaning ? 'Search by meaning is installed.' : u.meaning === false ? 'Search by meaning is not installed: Agents: Install Codebase Search by Meaning adds it, about 300 MB, once.' : '');
-    const table = el('table'), hr = el('tr');
+    if (indexingNow) box.append(indexLine(p, indexingNow));
+    if (!(u.why || u.error)) indexTotals(p, u, fs, box);
+    const table = el('table', 'ixf'), hr = el('tr');
     for (const [k, label] of INDEX_COLS) hr.append(el('th', k === 'files' || k === 'sections' || k === 'vectors' ? 'n' : '', label));
     table.append(hr);
     for (const f of fs) {
@@ -1370,7 +1451,7 @@ ${glyphCss}
       table.append(tr);
     }
     box.append(table);
-    if (u.meaning === false && on.length) box.append(el('div', 'hint', 'Search by meaning is not installed: keywords only. Agents: Install Codebase Search by Meaning adds it, about 300 MB, once.'));
+    if (u.meaning === false && fs.some((f) => f.on)) box.append(el('div', 'hint', 'Search by meaning is not installed: keywords only. Agents: Install Codebase Search by Meaning adds it, about 300 MB, once.'));
   }
   const usageWhen = (ms) => (typeof ms === 'number' ? new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
   function usageWho(r) {
@@ -1462,7 +1543,14 @@ ${glyphCss}
       p.pinned.hidden = false;
     });
   }
-  function add(p, cls, text) { const d = el('div', 'msg ' + cls, text); p.log.append(d); news(p); pin(p); return d; }
+  // Messages still waiting their turn (p.tail: the queued ones, and on a replay those a turn took from the queue, till that
+  // turn's line) keep the transcript's end, as Claude Code's own page keeps them: anything new goes in above them, so
+  // they stay in view just over the box however much the turn says
+  function add(p, cls, text) { const d = el('div', 'msg ' + cls, text); const end = p.tail[0]; if (end && end.parentNode === p.log) p.log.insertBefore(d, end); else p.log.append(d); news(p); pin(p); return d; }
+  function atTail(p, cls) { const d = el('div', 'msg ' + cls, ''); p.log.append(d); p.tail.push(d); news(p); pin(p); return d; }
+  function dropTail(p, d) { p.tail = p.tail.filter((t) => t !== d); }
+  // a turn's line is drawn: in a replay, the message that waited on that turn (taken up since, drawn last) is through
+  function turnOver(p) { if (p.tail.length && p.tail[0].replayed) p.tail.shift(); }
   // A prompt waiting on the user goes to the pane's dock, above the message box, so the output that follows (a sub-agent
   // still running, say) cannot carry it off; its place in the transcript says it waits. It never takes the keyboard.
   // Answered, or left when its turn ends, it goes back to that place (Sean, 2026-11-28: "the question just flows up away").
@@ -2203,21 +2291,33 @@ ${glyphCss}
     else if (m.kind === 'subagent' && m.state === 'waiting') p.doing = 'Waiting for sub-agents';
     if (m.kind === 'permission' || (m.kind === 'question' && !m.async)) p.asking++; else if (m.kind === 'clear') { p.asking = 0; p.doing = ''; }
     if (m.kind === 'voice') { if (m.phase === 'idle') voice.delete(sid); else voice.set(sid, m); if (sid === active) syncComposer(); return; }
-    p.holdTopic = m.kind === 'user';   // the topic stays off the end under a message just shown (placeTopic)
+    p.holdTopic = m.kind === 'user' || m.kind === 'dequeued';   // the topic stays off the end under a message just shown, or just taken up from the queue (placeTopic)
     switch (m.kind) {
       case 'user': {
         // a new turn's message: its answer is still to come. Not a queued one, nor one taken up from the queue since (a
         // replay has it, marked, where it was queued: before the line of the turn it waited on)
         endLive(p); p.tldr = null;   // a TL;DR drawn before a message of his stays (note 129)
-        if (!m.queued && !m.dequeued) p.answer = ''; if (m.text) p.sent.push(m.text); const d = add(p, 'user' + (m.queued ? ' queued' : ''), '');
+        if (!m.queued && !m.dequeued) p.answer = ''; if (m.text) p.sent.push(m.text);
+        // one waiting its turn keeps the transcript's end (see add): a queued one the host can tell us about when it
+        // starts (by its qid), or, in a replay, one taken up since, till the line of the turn it waited on. A queued one
+        // with no id could not be let through, so it stays where it was sent
+        const waits = (m.queued && m.qid) || m.dequeued;
+        const d = waits ? atTail(p, 'user' + (m.queued ? ' queued' : '')) : add(p, 'user' + (m.queued ? ' queued' : ''), '');
+        if (m.dequeued) d.replayed = true;
         const thumbs = Array.isArray(m.thumbs) ? m.thumbs.filter((t) => typeof t === 'string' && /^data:image\\/(png|jpeg|webp);base64,/.test(t)) : [];
         const unseen = (m.images || 0) - thumbs.length;    // images with no thumbnail are counted instead
         const tags = [m.queued ? 'queued' : '', unseen > 0 ? unseen + (unseen > 1 ? ' images' : ' image') : '', m.tag || ''].filter(Boolean);
-        // a queued message can be taken back until its turn starts; its words stay in the arrow-up history of the box
+        // a queued message can be taken back until its turn starts: × drops it (its words stay in the arrow-up history of
+        // the box), ✎ takes it back into the box, after whatever is there, to be changed and sent again. Either asks the
+        // host once; both wait for its answer
         if (m.queued && m.qid) {
           const x = el('button', 'unq', '\u00d7'); x.type = 'button'; x.title = 'Remove from the queue. Its words stay in the message box\\'s history: press the up arrow there to get them back.';
-          x.addEventListener('click', (e) => { e.stopPropagation(); x.disabled = true; vscode.postMessage({ type: 'unqueue', sid, qid: m.qid }); });
-          d.append(x); p.queued[m.qid] = d;
+          const ed = m.text ? el('button', 'unq edit', '\u270e') : null;
+          if (ed) { ed.type = 'button'; ed.title = 'Edit: take it out of the queue and put its words back in the message box, after anything already there.'; }
+          const ask = (back) => (e) => { e.stopPropagation(); x.disabled = true; if (ed) ed.disabled = true; d.editBack = back; vscode.postMessage({ type: 'unqueue', sid, qid: m.qid }); };
+          x.addEventListener('click', ask(''));
+          if (ed) ed.addEventListener('click', ask(m.text));
+          d.append(x); if (ed) d.append(ed); p.queued[m.qid] = d;
         }
         if (tags.length) {
           const t = el('span', 'tag', tags.join(' · '));
@@ -2305,9 +2405,10 @@ ${glyphCss}
         if (box) d.append(box);
         if (p.mxOpen) askUsage(sid);                     // the session's usage table, open: what the turn added
         if (p.ixOpen) askIndex(sid);                     // the index panel, open: what the turn's searches brought up to date
+        turnOver(p);
         break; }
       // a turn read back from the record: its line is the icons alone, and none when it has nothing to offer
-      case 'turnEnd': { endLive(p); const acts = lineActs(sid, p, m); if (acts) add(p, 'result past', '').append(acts); break; }
+      case 'turnEnd': { endLive(p); const acts = lineActs(sid, p, m); if (acts) add(p, 'result past', '').append(acts); turnOver(p); break; }
       case 'note': { endLive(p); const d = addLinked(p, 'status' + (m.level === 'warn' ? ' warn' : ''), m.text);   // warn: Claude Code moved the session to another model, say
         if (m.vendor) { const t = el('span', 'sw'); t.append(...d.childNodes); d.classList.add('switch'); d.append(badge(m.vendor), t); }   // the tab went on with another vendor here (note 202)
         if (m.nid) d.dataset.nid = m.nid;                 // a note the host can mark done later (a login made)
@@ -2335,7 +2436,10 @@ ${glyphCss}
       case 'dequeued': settleQueued(p, m.qid); break;      // its turn has started: an ordinary bubble now
       case 'unqueued': {
         const d = p.queued[m.qid];
-        if (m.ok) { if (d) d.remove(); delete p.queued[m.qid]; break; }   // taken back, or dropped with a stopped turn (the note says so)
+        if (m.ok) {   // taken back, or dropped with a stopped turn (the note says so); ✎ asked for its words back in the box
+          if (d && d.editBack) { if (sid === active) append(d.editBack); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + d.editBack; }
+          if (d) { d.remove(); dropTail(p, d); }
+          delete p.queued[m.qid]; break; }
         settleQueued(p, m.qid, m.why === 'unsupported');
         add(p, 'status', m.why === 'unsupported' ? 'This version of Claude Code cannot take a queued message back; it will run.' : 'Not removed: its turn had already started.');
         break; }
@@ -2357,7 +2461,7 @@ ${glyphCss}
         break;
       case 'session': p.work.title = 'session ' + m.id; break;
       case 'error': endLive(p); addLinked(p, 'error', m.text); break;
-      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.log.textContent = ''; p.answer = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.tldr = null; p.stick = true; p.sent.length = 0; p.hist = null; break;
+      case 'clear': p.dock.textContent = ''; p.dock.hidden = true; p.cards.clear(); p.log.textContent = ''; p.answer = ''; p.live = null; p.liveText = ''; p.tools = {}; p.queued = {}; p.tail = []; p.tldr = null; p.stick = true; p.sent.length = 0; p.hist = null; break;
       case 'fill': if (sid === active) { $input.value = m.text; grow(); focusInput(); } else p.draft = m.text; break;
       case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
@@ -2408,12 +2512,14 @@ ${glyphCss}
     return true;
   }
 
-  /** A queued message's bubble once it can no longer be taken back: no x; and, unless it is still waiting, no longer marked queued. */
+  /** A queued message's bubble once it can no longer be taken back: no × or ✎; and, unless it is still waiting (then it
+   *  keeps its place at the end and its mark till the host says its turn has started), no longer marked queued. */
   function settleQueued(p, qid, stillQueued) {
     const d = p.queued[qid]; if (!d) return;
-    delete p.queued[qid];
-    const x = d.querySelector('.unq'); if (x) x.remove();
+    for (const b of d.querySelectorAll('.unq')) b.remove();
+    delete d.editBack;
     if (stillQueued) return;
+    delete p.queued[qid]; dropTail(p, d);
     d.classList.remove('queued');
     const tag = d.querySelector('.tag');
     if (tag) { const rest = tag.textContent.split(' · ').filter((t) => t !== 'queued'); if (rest.length) tag.textContent = rest.join(' · '); else tag.remove(); }
@@ -2635,7 +2741,8 @@ ${glyphCss}
   let byProfile = {}, cost = null;
   let meter = null, meterKind = null;
   let budget = null;   // the gateway budget as the host last said (a BudgetView), or null when none applies
-  const gwBudget = (t) => (t && t.kind === 'claude' && t.profile && t.profile.company ? budget : null);   // the budget a tab shows: only a Claude tab on the company's profile
+  // the budget a tab shows: only a Claude tab on the company's gateway profile, not on its sign-in profile (note 133)
+  const gwBudget = (t) => (t && t.kind === 'claude' && t.profile && t.profile.company && t.profile.way === 'gateway' ? budget : null);
   const EACH_ANSWER = 'The line under each answer shows this tab\\'s tokens.';
   const reading = (x) => !!(x && typeof x === 'object' && Array.isArray(x.segments) && Array.isArray(x.lines));
   /**
@@ -3087,7 +3194,15 @@ ${glyphCss}
       if (t && t.id === m.sid && !(menu && menuOwner === 'profiles')) { const list = profileMenu($mp), add = list && list.querySelector('.it.add'); if (add) add.focus(); }
     }
     else if (m.type === 'subagentUsage') { const p = panes.get(m.sid); if (p) { p.mxData = m; if (p.mxOpen) drawUsage(p); } }
-    else if (m.type === 'indexStatus') { const p = panes.get(m.sid); if (p) { p.ixData = m; if (p.ixOpen) drawIndex(p); } }
+    else if (m.type === 'indexStatus') {
+      const p = panes.get(m.sid);
+      if (p) {
+        p.ixData = m;
+        if ('totals' in m) p.ixTotals = { totals: m.totals, why: m.totalsWhy || null };   // kept through the polls, which do not count them
+        if ('indexing' in m) setIndexing(m.indexing); else if (p.ixOpen) drawIndex(p);   // setIndexing redraws the open panels
+      }
+    }
+    else if (m.type === 'indexing') setIndexing(m.indexing);   // what the indexer does, as it changes (note 206)
     else if (m.type === 'commands') { commands[m.kind] = m.list || []; syncComposer(); }
     else if (m.type === 'secretCheck') {
       const strs = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []), perTab = {};
