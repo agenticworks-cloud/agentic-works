@@ -66,7 +66,8 @@ other vendor's record. Perch does not rewrite the prompt or manufacture a shared
 
 A permission request or a question that waits for the user is drawn in a **dock** under the
 transcript, and goes back to its place in the transcript once answered (2026-11-28: Agentic Works'
-[note 103](../../../../docs/notes/103-perch.md#dock)).
+[note 103](../../../../docs/notes/103-perch.md#dock)). It leaves the transcript where it is scrolled
+(2026-12-20).
 
 The bottom of the transcript holds transient work state and panels that need more vertical space:
 

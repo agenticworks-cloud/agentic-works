@@ -59,6 +59,48 @@ const NO_PATHS = new Set(['configuration', 'configurationDefaults']);
 const KNOWN_POINTS = new Set([...NO_PATHS, 'commands', 'keybindings', 'menus', 'views', 'viewsContainers', 'viewsWelcome']);
 // Contribution points only agentic-works.contributes.json may use: a walkthrough is Agentic Works', across the parts.
 const AGENTIC_WORKS_ONLY = new Set(['walkthroughs']);
+const { STEPS_OFF_ALLOWED } = require('../src/company');
+const OWN_SETTINGS = {
+  // the Agents part reads these two, as it does its own; they are declared here, not in its package.json, because every
+  // setting there is `agents.`-prefixed (settingsCarryOver)
+  'agenticWorks.agents.claudeTabButton': {
+    type: 'boolean',
+    default: true,
+    description: 'Show the New Claude Tab buttons and menu entries (the gateway\'s too). Turn off to hide them; Claude tabs already open stay.',
+  },
+  'agenticWorks.agents.codexTabButton': {
+    type: 'boolean',
+    default: true,
+    description: 'Show the New Codex Tab buttons and menu entries. Turn off to hide them; Codex tabs already open stay.',
+  },
+  'agenticWorks.getStarted.stepsOff': {
+    type: 'array',
+    items: { type: 'string', enum: STEPS_OFF_ALLOWED },
+    uniqueItems: true,
+    default: [],
+    description: 'Get started steps to leave out: they are not shown, do not count toward finishing the walkthrough, and their Connections rows are left out. A company file can set this.',
+  },
+  // where the company's published file is, and the version it asks for (src/companySource.js, note 137): the company puts
+  // them in place as it does its file (an installer, Intune), so they are the machine's
+  'agenticWorks.companySource': {
+    type: 'string',
+    default: '',
+    scope: 'machine',
+    markdownDescription: 'Where your company\'s published file is: the path of a `.agenticworks` file, or an `https://` address. At each start Agentic Works takes a newer version from it; when it can\'t be reached, the last copy taken stays in use. Your company usually sets this. [Publish Company File](command:agenticWorks.publishCompany)',
+  },
+  'agenticWorks.companyVersion': {
+    type: 'string',
+    default: '',
+    scope: 'machine',
+    markdownDescription: 'The version of the company file your company asks for: `3` for exactly 3, `>=3` for 3 or later. An install below it says so on the Connections page and keeps working. Your company usually sets this.',
+  },
+  // the side bar dragged closed comes back (src/sideBar.js, docs/notes/101, 2026-12-20), off by default
+  'agenticWorks.sideBar.keep': {
+    type: 'boolean',
+    default: false,
+    description: 'Put the side bar back when it is dragged closed. VS Code hides the side bar when its edge is dragged under the minimum width; with this on, Agentic Works opens its view again. Ctrl+B still hides it.',
+  },
+};
 // Fields the script generates; agentic-works.json setting them would be overwritten silently.
 const GENERATED = ['main', 'activationEvents', 'contributes', 'dependencies', 'extensionPack'];
 
@@ -110,6 +152,11 @@ function buildManifest(root) {
     const key = `agenticWorks.${part.id}.enabled`;
     claim('configuration property', key, 'agenticWorks');
     switches[key] = { type: 'boolean', default: true, order: i, description: `${part.title}: switch this part on or off.` };
+  });
+  // Agentic Works' own settings beside the switches (the company's short list, note 137)
+  Object.entries(OWN_SETTINGS).forEach(([key, schema], i) => {
+    claim('configuration property', key, 'agenticWorks');
+    switches[key] = { ...schema, order: parts.length + i };
   });
   const sections = [{ title: 'Agentic Works', order: 0, properties: switches }];
   const contributes = {};
@@ -213,4 +260,4 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { buildManifest };
+module.exports = { buildManifest, OWN_SETTINGS };

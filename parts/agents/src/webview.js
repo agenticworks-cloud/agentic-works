@@ -142,12 +142,8 @@ ${glyphCss}
   .ix th { cursor: default; }
   .ix th:hover { color: inherit; }
   .ix .hint { margin-top: 4px; }
-  .ix button.sw { padding: 0 6px; font-size: 11px; border-radius: 8px; border: 1px solid var(--vscode-panel-border); background: none; color: inherit; cursor: pointer; }
-  .ix button.sw[aria-pressed="true"] { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   .ix .dim { opacity: .65; margin-left: 4px; } .ix button.back { padding: 0 6px; font-size: 11px; border-radius: 8px; border: 1px solid var(--vscode-panel-border); background: none; color: inherit; cursor: pointer; }
   .ix button.back:hover { color: var(--vscode-foreground); } .ix button.back:disabled { opacity: .5; cursor: default; }
-  .ix button.sw:hover { color: var(--vscode-foreground); }
-  .ix button.sw:disabled { opacity: .5; cursor: default; }
   .ix tr.off td { color: var(--vscode-disabledForeground, inherit); }
   /* the totals over the folders' rows (note 206): a count not made says why across the row */
   .ix table.ixf { margin-top: 6px; }
@@ -307,9 +303,6 @@ ${glyphCss}
   #past .row.cnote .t { color: var(--vscode-descriptionForeground); }
   /* the line under the company's skill catalog (Sean, 2026-12-20) */
   #past .sep { margin: 4px; border-top: 1px solid var(--vscode-panel-border); }
-  #past .row button.sw { flex: none; margin-left: 2px; padding: 1px 9px; font-size: 10px; line-height: 15px; border-radius: 9px; border: 1px solid var(--vscode-panel-border); background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
-  #past .row button.sw.on { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); background: var(--vscode-toolbar-hoverBackground); }
-  #past .row button.sw:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #past .row.off .t { color: var(--vscode-descriptionForeground); }
   #past .row .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
   #past .row .tw:not(:empty) { cursor: pointer; }
@@ -543,6 +536,21 @@ ${glyphCss}
   body.bare .empty { padding: 4px 12px 0; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
   body.bare #past { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 0; }
   body.bare #past .rows { flex: 1; min-height: 0; overflow-y: auto; }
+  /* the switch: the same in every part, which test/switch.test.js checks (note 101, One switch for every tab): a box with
+     a square knob, off at the left, on at the right in the button colour, and neither (rows that differ) dashed with the
+     knob half way. Last here, so that no button rule of this page (the index panel's head) restyles it */
+  button.sw[role="switch"] { position: relative; display: inline-block; flex: none; align-self: center; box-sizing: border-box; width: 28px; height: 14px; margin: 0; padding: 0;
+    vertical-align: middle; border-radius: 2px; border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.6)));
+    background: var(--vscode-checkbox-background, transparent); cursor: pointer; }
+  button.sw[role="switch"] .knob { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 1px; background: var(--vscode-descriptionForeground); }
+  button.sw[role="switch"].on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
+  button.sw[role="switch"].on .knob { left: 16px; background: var(--vscode-button-foreground); }
+  button.sw[role="switch"].mixed { border-style: dashed; background: var(--vscode-inputOption-activeBackground, transparent); }
+  button.sw[role="switch"].mixed .knob { left: 9px; background: var(--vscode-foreground); }
+  button.sw[role="switch"]:hover { border-color: var(--vscode-focusBorder); }
+  button.sw[role="switch"]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  button.sw[role="switch"]:disabled { opacity: 0.5; cursor: default; }
+  /* the switch's end */
 </style></head>
 <body>
   <div id="nt-anchor" aria-hidden="true"></div>
@@ -573,6 +581,12 @@ ${glyphCss}
 <script nonce="${nonce}">
 (function () {
   const vscode = acquireVsCodeApi();
+  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width.
+  // An editor tab's page is never that narrow (a group is 220 px at least), so it never says so
+  let atMinWidth = false;
+  const saySideBarWidth = () => { const w = window.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; vscode.postMessage({ type: 'sideBarNarrow', narrow: n }); } };
+  window.addEventListener('resize', saySideBarWidth); saySideBarWidth();
   const $ = (id) => document.getElementById(id);
   const $tabs = $('tabs'), $add = $('add'), $panes = $('panes'), $empty = $('empty');
   const $composer = $('composer'), $input = $('input'), $send = $('send');
@@ -822,10 +836,11 @@ ${glyphCss}
   // Claude tab can say); what it is and its file on hover; a click opens the file, at the line its entry starts on where known
   function itemRows(rows, k) {
     const list = explorer[k] || [];
-    // a skill's on/off switch: an On/Off pill at the row's right edge (not a left checkbox), so every switch lines up in one
-    // column and its word says what it does. flip is called with the new value.
+    // a skill's on/off switch at the row's right edge (not a left checkbox), so every switch lines up in one column:
+    // Agentic Works' one switch, a knob and no word (note 101, One switch for every tab); its tooltip says what a click
+    // does. flip is called with the new value.
     const mkSwitch = (on, name, flip) => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (on ? ' on' : ''); b.textContent = on ? 'On' : 'Off';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (on ? ' on' : ''); b.append(el('span', 'knob'));
       b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(!!on)); b.setAttribute('aria-label', name);
       b.title = on ? 'On: click to turn off' : 'Off: click to turn on';
       b.addEventListener('click', (e) => { e.stopPropagation(); flip(!on); });
@@ -1363,9 +1378,11 @@ ${glyphCss}
     if (short) return 'vectors ' + num(f.vectors) + ' of ' + num(f.sections);
     return 'up to date';
   }
-  // a switch: the setting as it is, and a click that asks the host to flip it; the answer redraws the panel
-  function indexSwitch(on, title, msg) {
-    const b = el('button', 'sw', on ? 'on' : 'off'); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.title = title;
+  // a switch: the setting as it is, and a click that asks the host to flip it; the answer redraws the panel. Agentic
+  // Works' one switch, a knob and no word (note 101, One switch for every tab); name is what a screen reader says it is
+  function indexSwitch(on, name, title, msg) {
+    const b = el('button', 'sw' + (on ? ' on' : '')); b.append(el('span', 'knob'));
+    b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(!!on)); b.setAttribute('aria-label', name); b.title = title;
     b.addEventListener('click', () => { b.disabled = true; vscode.postMessage(msg); });
     return b;
   }
@@ -1424,7 +1441,7 @@ ${glyphCss}
     const fs = u.folders || [];
     if (!fs.length) { what.textContent = u.why || u.error || 'No folder is open in this window.'; return; }
     // the machine's switch: the user's settings; a copy or a workspace with a value of its own keeps it
-    head.insertBefore(indexSwitch(u.on, 'Codebase search is ' + (u.on ? 'on' : 'off') + ' on this machine: click to turn it ' + (u.on ? 'off' : 'on') + ', in your user settings. Each tab takes a change up from its next message.', { type: 'searchToggle', sid: p.sid }), again);
+    head.insertBefore(indexSwitch(u.on, 'Codebase search on this machine', 'Codebase search is ' + (u.on ? 'on' : 'off') + ' on this machine: click to turn it ' + (u.on ? 'off' : 'on') + ', in your user settings. Each tab takes a change up from its next message.', { type: 'searchToggle', sid: p.sid }), again);
     what.textContent = 'Codebase search is ' + (u.on ? 'on' : 'off') + ' on this machine' + (u.why || u.error ? ' · ' + (u.why || u.error) : '') + (u.at ? ' · as of ' + new Date(u.at).toLocaleTimeString() : '');
     what.title = 'Each folder of the workspace, with its own setting and its own index under ~/.cache/codebase-index/. Keywords are indexed within seconds; '
       + 'vectors, which search by meaning needs, take minutes the first time on a CPU and are made in the background, folder by folder. '
@@ -1436,7 +1453,7 @@ ${glyphCss}
     table.append(hr);
     for (const f of fs) {
       const tr = el('tr', f.on ? '' : 'off'), name = el('td', null, f.name); name.title = f.root + (f.ignore && f.ignore.length ? ' · left out by .codebaseignore: ' + f.ignore.join(', ') : '');
-      const sw = el('td'); sw.append(indexSwitch(f.on, 'Codebase search is ' + (f.on ? 'on' : 'off') + ' for ' + f.name + ': click to turn it ' + (f.on ? 'off' : 'on') + (f.kind === 'folder' ? ', for this folder (a workspace)' : ', for this copy'), { type: 'searchFolder', sid: p.sid, root: f.root, kind: f.kind, on: !f.on }));
+      const sw = el('td'); sw.append(indexSwitch(f.on, 'Codebase search for ' + f.name, 'Codebase search is ' + (f.on ? 'on' : 'off') + ' for ' + f.name + ': click to turn it ' + (f.on ? 'off' : 'on') + (f.kind === 'folder' ? ', for this folder (a workspace)' : ', for this copy'), { type: 'searchFolder', sid: p.sid, root: f.root, kind: f.kind, on: !f.on }));
       if (f.from === 'copy') {
         sw.append(el('span', 'dim', ' this copy '));
         const back = el('button', 'back', f.back ? 'Back to ' + f.back : 'Back'); back.title = f.back ? 'Drop this copy\\'s own setting: it follows ' + f.back + ' again' : 'Drop this copy\\'s own setting';
@@ -2362,8 +2379,9 @@ ${glyphCss}
           btns.append(b);
         }
         p.cards.set(m.id, () => close(m.tool + ': taken back'));   // see 'taken_back'
-        d.append(head, ...(why ? [why] : []), ...pv.body, btns); dockIt(p, d); p.stick = true; break; }
-      case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.keepDocked = !!m.async; dockIt(p, d); p.stick = true; break; }
+        // in the dock, the card shows wherever the transcript is: the transcript stays where the reader is (see dockIt)
+        d.append(head, ...(why ? [why] : []), ...pv.body, btns); dockIt(p, d); break; }
+      case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.keepDocked = !!m.async; dockIt(p, d); break; }
       case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}); break; }   // null: asked in an earlier session, answered or not by what followed
       // a card Claude Code has taken back, its turn stopped while the card was open: settled where it stands, nothing sent
       case 'taken_back': { const settle = p.cards.get(m.id); if (settle) settle(); break; }

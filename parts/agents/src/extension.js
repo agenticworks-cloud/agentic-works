@@ -38,6 +38,7 @@ const PACK_LINES = {
   [NO_PACK]: 'No skill pack: the agent works on its own.',
 };
 const { createPermissionsTab } = require('./permissionsTab');
+const { pickColumn } = require('./column');
 const { createPermissionsHost, describeAllowed, ROWS: PERMISSION_ROWS, FOLDER_ROWS: FOLDER_PERMISSION_ROWS, CENTRAL_ROWS: CENTRAL_PERMISSION_ROWS } = require('./permissions');
 const { checkKey, checkAnthropicKey, probeBaseUrls } = require('./gatewayCheck');
 const KeyCommand = require('./keyCommand');
@@ -3981,18 +3982,31 @@ class PerchView {
    * Agents: Set Up a Gateway…: a form in an editor tab that writes the gateway file (Gateway.saveGateway). The page is
    * shown the file's values but the token, of which only whether there is one; a save answers with the file read back,
    * or what is wrong, shown on the page. One such tab at a time. (Sean, 2026-11-24)
+   * With `getKey` (a Claude tab's Get a Key, getKeyFor), the page's Get a key is pressed for the user, as a click would:
+   * at once on a page in view; a page hidden is gone (VS Code keeps none), so a new or hidden one is pressed when its
+   * page is back and ready, once (this.gatewayPress).
    */
-  setUpGateway(column = vscode.ViewColumn.Active) {
-    if (this.gatewayPanel) { this.gatewayPanel.reveal(); return this.gatewayPanel; }
+  setUpGateway(column = vscode.ViewColumn.Active, { getKey = false } = {}) {
+    if (this.gatewayPanel) {
+      const form = this.gatewayPanel;
+      if (getKey && form.visible && !this.gatewayPress) Promise.resolve(form.webview.postMessage({ type: 'getKey' })).catch(() => { /* the page is gone */ });
+      else if (getKey) this.gatewayPress = true;
+      form.reveal();
+      return form;
+    }
     const panel = vscode.window.createWebviewPanel(GATEWAY_PANEL_TYPE, 'Set Up a Gateway', column, { enableScripts: true, localResourceRoots: [] });
     this.gatewayPanel = panel;
-    panel.webview.html = getGatewayFormHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource });
+    this.gatewayPress = getKey;
+    // its New Claude Tab button follows agenticWorks.agents.claudeTabButton, as the title bars' do (note 137)
+    panel.webview.html = getGatewayFormHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource, newTab: this.tabButton('claude') });
     const post = (m) => { Promise.resolve(panel.webview.postMessage(m)).catch(() => { /* the page is gone */ }); };
     panel.webview.onDidReceiveMessage((msg) => {
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'ready') post({ type: 'state', state: this.gatewayFormState(this.gateway()) });
-      else if (msg.type === 'openFile') this.openGatewayFile();
-      else if (msg.type === 'newTab') Promise.resolve(vscode.commands.executeCommand('perch.newClaudeGateway')).catch((e) => this.trace(`gateway form: ${(e && e.message) || e}`));
+      if (msg.type === 'ready') {
+        post({ type: 'state', state: this.gatewayFormState(this.gateway()) });
+        if (this.gatewayPress) { this.gatewayPress = false; post({ type: 'getKey' }); }
+      } else if (msg.type === 'openFile') this.openGatewayFile();
+      else if (msg.type === 'newTab') { if (this.tabButton('claude')) Promise.resolve(vscode.commands.executeCommand('perch.newClaudeGateway')).catch((e) => this.trace(`gateway form: ${(e && e.message) || e}`)); }
       else if (msg.type === 'getKey') {
         const cg = this.companyGateway();
         if (cg) this.getCompanyKey(cg, post).catch((e) => post({ type: 'keyFailed', text: (e && e.message) || String(e) }));
@@ -4003,6 +4017,29 @@ class PerchView {
     });
     panel.onDidDispose(() => { if (this.gatewayPanel === panel) this.gatewayPanel = null; });
     return panel;
+  }
+
+  /**
+   * A Claude tab's Get a Key, under the gateway's refusal: straight to the key (Sean, 2026-12-21: Connect Claude came
+   * first, and its Set Up… then the form, a page each). On the window's gateway, its form where a file would open, with
+   * the company's Get a key pressed; on a gateway profile with a file of its own, Change… on that profile, whose form
+   * takes the key; off the gateway (an old note's button), Connect Claude, as before.
+   */
+  getKeyFor(s) {
+    if (s && s.onWindowGateway()) { this.setUpGateway(this.fileColumn(), { getKey: !!this.companyGateway() }); return; }
+    const p = s && s.onGateway() ? s.profileOf() : null;
+    if (p) { this.addProfile({ edit: p.id }); return; }
+    vscode.commands.executeCommand('perch.connectClaude');
+  }
+
+  /** Where a tab that is not a chat opens: where a file would, never among the chats (column.js, note 106), as the Permissions tab does; beside them when every group holds chats. */
+  fileColumn() {
+    const groups = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).map((g) => ({
+      viewColumn: g.viewColumn, isActive: !!g.isActive,
+      viewTypes: (g.tabs || []).map((t) => (t && t.input && typeof t.input.viewType === 'string' ? t.input.viewType : '')),
+    }));
+    const column = pickColumn(groups);
+    return column === 'beside' ? vscode.ViewColumn.Beside : column;
   }
 
   /**
@@ -5787,12 +5824,19 @@ class PerchView {
     const cg = this.companyGateway();
     // closed: the panel is gone, and an Add whose check answers after that saves nothing
     const ctx = this.connect = { panel, post, terminal: !!(cg && cg.terminal), pending: null, last: null, bedrockOpen: false, add: mode, closed: false };
-    panel.webview.html = getConnectClaudeHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource });
+    panel.webview.html = getConnectClaudeHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource, newTab: this.tabButton('claude') });
     // the gateway way is the gateway form's: its save, while this panel is open, is the choice (a save from a page is the
-    // page's); none while it adds a profile, whose gateway is its own
+    // page's); none while it adds a profile, whose gateway is its own. A question it leaves, Replace or Keep Mine, comes
+    // to the front of the panel's group, where the form hid it, and the focus stays where it is. So does a save it
+    // can't record: its error is kept for the page made anew, since VS Code tells a hidden page nothing, and said once
     const onSaved = (gw, { from } = {}) => {
       if (from === 'page' || ctx.add) return;
-      this.connectSaved('gateway', { gw }, ctx, post).catch((e) => post({ type: 'verdict', way: 'gateway', text: connectErrorText(e), ok: false, canForce: false }));
+      this.connectSaved('gateway', { gw }, ctx, post).then(() => { if (!ctx.closed && (ctx.last || {}).type === 'conflicts') panel.reveal(undefined, true); },
+        (e) => {
+          if (ctx.closed) return;
+          const said = { type: 'verdict', way: 'gateway', text: connectErrorText(e), ok: false, canForce: false };
+          post(said); ctx.last = said; panel.reveal(undefined, true);
+        });
     };
     this.onGatewaySaved.add(onSaved);
     panel.webview.onDidReceiveMessage((msg) => {
@@ -5830,7 +5874,9 @@ class PerchView {
         return;
       }
       case 'terminal': ctx.terminal = !!msg.on; return;
-      case 'gateway': if (!ctx.page) this.setUpGateway(vscode.ViewColumn.Beside); return;   // beside: this panel stays in view; a page has its own form
+      // the form in this panel's group, in front of it: beside it, past the chats' group Perch locks, VS Code split the
+      // window (Sean, 2026-12-20). A page has its own form
+      case 'gateway': if (!ctx.page) this.setUpGateway(ctx.panel.viewColumn); return;
       case 'subscription': {
         // ~/.claude is signed in for the sign-in profile connectSaved sets up: given its account, and the account the
         // login lands on checked as that profile's (note 205). Log In in a Private Window, offered with a refusal where
@@ -5899,6 +5945,7 @@ class PerchView {
       }
       case 'newTab':
         if (ctx.page) return;   // a page has no tab button
+        if (!this.tabButton('claude')) return;   // nor one the company's or the person's setting hides (note 137)
         // Agentic Works', beside the walkthrough, when Agentic Works is there; else Agents' own
         Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.newClaudeTab'))
           .catch(() => vscode.commands.executeCommand('perch.newClaude'))
@@ -7575,7 +7622,8 @@ class PerchView {
         else if (typeof msg.action === 'string' && msg.action.startsWith('gatewayFile:')) { const p = this.profileOf(msg.action.slice('gatewayFile:'.length)); if (p && p.way === 'gateway') this.openGatewayFile(p.gatewayFile ? Gateway.expandHome(p.gatewayFile, require('os').homedir()) : undefined); }
         else if (msg.action === 'gatewayFile') this.openGatewayFile();
         else if (msg.action === 'gatewayLeave') { if (s && s.onGateway()) { this.putOnWay(s, ''); this.openProfiles(s); } }   // off it, on none: the list, to pick where
-        else if (msg.action === 'gatewayKey' || msg.action === 'connectClaude') vscode.commands.executeCommand('perch.connectClaude');   // its panel, where a key is saved, and the gateway's Get a key
+        else if (msg.action === 'gatewayKey') this.getKeyFor(s);   // straight to the key: the gateway's form, its Get a key pressed
+        else if (msg.action === 'connectClaude') vscode.commands.executeCommand('perch.connectClaude');
         // the ways into Claude and Codex. A button may be an old note's: each acts only on what still applies
         else if (msg.action === 'claudeSettings') this.openSettingsFile();
         else if (msg.action === 'handoffPreview') this.previewHandoff(s);   // what the next message carries after a switch (note 202)
@@ -7729,9 +7777,25 @@ class PerchView {
 
   /** The kinds of tab on offer: one of each agent. A Claude tab moves onto the gateway from its backend menu. */
   freshKinds() {
-    const list = [{ kind: 'claude', label: 'Claude', tab: 'Claude tab', description: 'New Claude Code tab' }];
-    list.push({ kind: 'codex', label: 'Codex', tab: 'Codex tab', description: 'New Codex tab' });
+    const list = [];
+    if (this.tabButton('claude')) list.push({ kind: 'claude', label: 'Claude', tab: 'Claude tab', description: 'New Claude Code tab' });
+    if (this.tabButton('codex')) list.push({ kind: 'codex', label: 'Codex', tab: 'Codex tab', description: 'New Codex tab' });
     return list;
+  }
+
+  /**
+   * Whether the New Claude (or Codex) Tab entries are on offer: agenticWorks.agents.claudeTabButton (codexTabButton),
+   * true unless set false (the company's short list, note 137). The Claude setting hides the gateway's entry too.
+   */
+  tabButton(kind) {
+    try { return vscode.workspace.getConfiguration('agenticWorks').get(`agents.${kind}TabButton`) !== false; } catch (_) { return true; }
+  }
+
+  /** Tells the menus (agenticWorks.claudeTabButton, agenticWorks.codexTabButton) which entries to show. */
+  syncTabButtons() {
+    for (const kind of ['claude', 'codex']) {
+      Promise.resolve(vscode.commands.executeCommand('setContext', `agenticWorks.${kind}TabButton`, this.tabButton(kind))).catch(() => { /* an older VS Code */ });
+    }
   }
 
   /**
@@ -8439,10 +8503,11 @@ function activate(context) {
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
     vscode.commands.registerCommand('perch.secretCheck.offForFolder', () => perch.secretFolder(false)),
     vscode.commands.registerCommand('perch.secretCheck.onForFolder', () => perch.secretFolder(true)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );
+  perch.syncTabButtons();
   perch.start();
   perch.secretFiles();
   perch.moveInstalls();   // not awaited: it never throws, and an install takes minutes

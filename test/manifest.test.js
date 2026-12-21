@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 const script = path.join(root, 'scripts', 'build-manifest.js');
-const { buildManifest } = require(script);
+const { buildManifest, OWN_SETTINGS } = require(script);
 const { readParts } = require(path.join(root, 'src', 'parts.js'));
 
 const tests = [];
@@ -126,10 +126,15 @@ test('an Agentic Works section with the switches first, then one section per par
   assert.strictEqual(Array.isArray(cfg), true);
   assert.deepStrictEqual(cfg.map((c) => c.title), ['Agentic Works', 'Part A', 'Part B']);
   assert.deepStrictEqual(cfg.map((c) => c.order), [0, 1, 2]);
-  assert.deepStrictEqual(Object.keys(cfg[0].properties), ['agenticWorks.a.enabled', 'agenticWorks.b.enabled']);
-  assert.deepStrictEqual(Object.values(cfg[0].properties).map((p) => p.order), [0, 1]);
+  // the switches, then Agentic Works' own settings (note 137), the side bar's last (docs/notes/101, 2026-12-20), off by
+  // default
+  assert.deepStrictEqual(Object.keys(cfg[0].properties), ['agenticWorks.a.enabled', 'agenticWorks.b.enabled', 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.sideBar.keep']);
+  assert.deepStrictEqual(Object.values(cfg[0].properties).map((p) => p.order), [0, 1, 2, 3, 4, 5, 6, 7]);
   const { order, ...sw } = cfg[0].properties['agenticWorks.a.enabled'];
   assert.deepStrictEqual(sw, { type: 'boolean', default: true, description: 'Part A: switch this part on or off.' });
+  const keep = cfg[0].properties['agenticWorks.sideBar.keep'];
+  assert.deepStrictEqual([keep.type, keep.default], ['boolean', false]);
+  assert.match(keep.description, /dragged closed.*Ctrl\+B still hides it\./s);
   assert.deepStrictEqual(Object.keys(cfg[1].properties), ['a.size']);
   assert.deepStrictEqual(Object.keys(cfg[2].properties), ['b.one', 'b.two']);
   assert.deepStrictEqual(cfg[2].properties['b.one'], { type: 'string', default: '' });
@@ -208,19 +213,24 @@ test('real tree builds', () => {
   assert.ok(m.dependencies['@anthropic-ai/claude-agent-sdk'], 'Claude Agent SDK');
   assert.ok(m.dependencies['@openai/codex-sdk'], 'Codex SDK');
   assert.deepStrictEqual(m.extensionPack, ['agenticworks.agentic-works-audio', 'anthropic.claude-code', 'openai.chatgpt']);
-  // Every part has its switch, listed first and in part order.
+  // Every part has its switch, listed first and in part order; then Agentic Works' own settings, the side bar's last
+  // (docs/notes/101, 2026-12-20).
   const parts = readParts(root);
   const cfg = m.contributes.configuration;
   const props = cfg[0].properties;
   assert.strictEqual(cfg[0].title, 'Agentic Works');
-  assert.deepStrictEqual(Object.keys(props), parts.map((p) => `agenticWorks.${p.id}.enabled`));
-  assert.deepStrictEqual(Object.values(props).map((p) => p.order), parts.map((_, i) => i));
+  assert.deepStrictEqual(Object.keys(props), [...parts.map((p) => `agenticWorks.${p.id}.enabled`), 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.sideBar.keep']);
+  // the company's location and version are the machine's, and the location's description links to Publish (note 137)
+  assert.deepStrictEqual([props['agenticWorks.companySource'].scope, props['agenticWorks.companyVersion'].scope], ['machine', 'machine']);
+  assert.match(props['agenticWorks.companySource'].markdownDescription, /\[Publish Company File\]\(command:agenticWorks\.publishCompany\)$/);
+  assert.deepStrictEqual([props['agenticWorks.getStarted.stepsOff'].default, props['agenticWorks.getStarted.stepsOff'].items.enum], [[], ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase']]);
+  assert.deepStrictEqual(Object.values(props).map((p) => p.order), Object.keys(props).map((_, i) => i));
   assert.deepStrictEqual(cfg.slice(1).map((c) => c.title), parts.map((p) => p.title));
   const partProps = parts.reduce((n, p) => {
     const c = JSON.parse(fs.readFileSync(path.join(p.dir, 'package.json'), 'utf8')).contributes.configuration;
     return n + (Array.isArray(c) ? c : c ? [c] : []).reduce((k, b) => k + Object.keys(b.properties || {}).length, 0);
   }, 0);
-  assert.strictEqual(cfg.reduce((n, c) => n + Object.keys(c.properties).length, 0), parts.length + partProps);
+  assert.strictEqual(cfg.reduce((n, c) => n + Object.keys(c.properties).length, 0), parts.length + Object.keys(OWN_SETTINGS).length + partProps);
   for (const p of parts) {
     const sw = props[`agenticWorks.${p.id}.enabled`];
     assert.strictEqual(sw.type, 'boolean', p.id);

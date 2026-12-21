@@ -17,6 +17,7 @@ function page(opts = {}) {
   const clock = { now: opts.now }, timers = [];
   if (opts.now != null) w.Date.now = () => clock.now;
   w.setInterval = (fn, ms) => timers.push({ fn, ms });
+  if (opts.width) w.innerWidth = opts.width;   // the view's width as the page loads (jsdom's 1024 otherwise)
   w.eval(BELL); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const key = (k, target) => (target || w.document).dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
@@ -1061,4 +1062,23 @@ test("the host: needsMe and clearAll reach their handlers; one without a key doe
   assert.deepStrictEqual(got.slice(0, 2), [['me', { key: 'chat:k', at: 'T' }], ['all', [{ key: 'a', at: 'T' }]]]);
   assert.strictEqual(got.length, 3);
   assert.strictEqual(got[2][1].length, 200);
+});
+
+// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when the view is at the side bar's
+// minimum width, so it can tell a drag that shut the side bar from Ctrl+B
+test("the host hears when the view is at the side bar's minimum width, and when it is wide again", () => {
+  const p = page();
+  const narrow = () => p.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow);
+  const width = (w) => { p.w.innerWidth = w; p.w.dispatchEvent(new p.w.Event('resize')); };
+  assert.deepStrictEqual(narrow(), [], 'wide at load: nothing to say');
+  width(170); width(172);
+  assert.deepStrictEqual(narrow(), [true], 'at the minimum, said once');
+  width(0);
+  assert.deepStrictEqual(narrow(), [true], 'hidden is no width');
+  width(300);
+  assert.deepStrictEqual(narrow(), [true, false], 'wide again');
+  width(0);
+  assert.deepStrictEqual(narrow(), [true, false], 'hidden from wide, as Ctrl+B does: nothing said');
+  const n = page({ width: 176 });
+  assert.deepStrictEqual(n.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
 });

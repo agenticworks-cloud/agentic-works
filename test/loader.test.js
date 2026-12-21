@@ -236,13 +236,14 @@ test("the launcher's SNAP_INSTANCE_NAME and its CHROME_DESKTOP are gone before a
   await extension.deactivate();
 });
 
-// Agentic Works' own settings are its parts' switches and nothing else: a read of any other agenticWorks.* key is a
-// setting the manifest never declares (the manifest test checks the switches are declared).
-test('every agenticWorks setting the host reads is a part switch', async () => {
+// Agentic Works' own settings are its parts' switches and the settings it declares itself (OWN_SETTINGS in
+// scripts/build-manifest.js): a read of any other agenticWorks.* key is a setting the manifest never declares (the
+// manifest test checks the switches and own settings are declared).
+test('every agenticWorks setting the host reads is a part switch or an own setting', async () => {
   const { ui, extension, base, root } = setup();
   await activate(extension, base);
   const ids = fs.readdirSync(path.join(root, 'parts')).map((d) => JSON.parse(fs.readFileSync(path.join(root, 'parts', d, 'part.json'), 'utf8')).id);
-  const switches = new Set(ids.map((id) => `agenticWorks.${id}.enabled`));
+  const switches = new Set([...ids.map((id) => `agenticWorks.${id}.enabled`), ...Object.keys(require('../scripts/build-manifest').OWN_SETTINGS)]);
   const reads = [...new Set(ui.reads)].filter((k) => k.startsWith('agenticWorks.'));
   assert.ok(reads.some((k) => switches.has(k)), `the switches are read (${reads})`);
   assert.deepStrictEqual(reads.filter((k) => !switches.has(k)), [], 'undeclared agenticWorks settings read');
@@ -1491,6 +1492,56 @@ test('no company file: both keys false and nothing logged', async () => {
   await env.extension.deactivate();
 });
 
+test("the company's activity bar: a helper spawned at start writes it once VS Code has exited", async () => {
+  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
+  const lock = path.join(process.env.HOME, '.config', 'agentic-works', 'activity-bar.lock');
+  fs.rmSync(choices, { force: true });
+  const env = withCompanyFile({ ...COMPANY, activityBar: ['ai', 'explorer'] });
+  const reads = [];
+  const spawned = [];
+  const options = {
+    ghLogins: async () => [],
+    readActivityBar: async (db) => { reads.push(db); return ['explorer', 'search']; },
+    spawnActivityBar: (cmd, args, opts) => {
+      spawned.push({ cmd, args, opts });
+      return { pid: 99999999, unref() { this.unrefed = true; }, on() { return this; } };
+    },
+  };
+  const agenticWorks = await activate(env.extension, env.base, options);
+  await agenticWorks.activityBarApplied;
+  assert.deepStrictEqual(reads, [path.join(env.root, 'state.vscdb')]);
+  assert.strictEqual(spawned.length, 1);
+  const { cmd, args, opts } = spawned[0];
+  assert.strictEqual(cmd, 'python3');
+  assert.deepStrictEqual(args, ['-I', path.join(src, 'activity-bar.py'), 'apply', path.join(env.root, 'state.vscdb'),
+    '["ai","explorer"]', '--after-pid', String(process.ppid), '--lock', lock, '--expect', '["explorer","search"]']);
+  assert.deepStrictEqual(opts, { detached: true, stdio: 'ignore' });
+  const saved = JSON.parse(fs.readFileSync(choices, 'utf8'));
+  assert.deepStrictEqual(saved, { chosen: {}, written: { activityBar: ['ai', 'explorer'] } });
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(lock, 'utf8')), { pid: 99999999, wanted: ['ai', 'explorer'] });
+  await env.extension.deactivate();
+
+  // the next start, the bar not yet written (the helper gone without writing): no choice; spawned again
+  const again = withCompanyFile({ ...COMPANY, activityBar: ['ai', 'explorer'] });
+  spawned.length = 0;
+  const second = await activate(again.extension, again.base, options);
+  await second.activityBarApplied;
+  assert.strictEqual(spawned.length, 1);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, {});
+  await again.extension.deactivate();
+
+  // nothing read (no python3, no database): nothing spawned, nothing shown
+  const none = withCompanyFile({ ...COMPANY, activityBar: ['ai'] });
+  spawned.length = 0;
+  const third = await activate(none.extension, none.base, { ...options, readActivityBar: async () => null });
+  await third.activityBarApplied;
+  assert.strictEqual(spawned.length, 0);
+  assert.deepStrictEqual(none.ui.errors, []);
+  await none.extension.deactivate();
+  fs.rmSync(choices, { force: true });
+  fs.rmSync(lock, { force: true });
+});
+
 test('a company context key that cannot be set is logged', async () => {
   const env = withCompanyFile(COMPANY);
   env.ui.failSetContext = 100;
@@ -1884,6 +1935,234 @@ test('agenticWorks.toolsNotNow is registered and does nothing', async () => {
   await s.run('agenticWorks.toolsNotNow');
   assert.deepStrictEqual([s.ui.panels.length, s.fakes.made.length, s.fakes.made.flatMap((t) => t.calls)], [0, made, []]);
   await s.extension.deactivate();
+});
+
+// The company's file from a location (src/companySource.js, note 137): read at activation, before the company file and
+// the parts, for at most its wait; past that the start goes on with the copy there is.
+async function withCompanyHome(fn) {
+  const saved = process.env.HOME;
+  process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-loader-company-'));
+  temps.push(process.env.HOME);
+  try {
+    return await fn(process.env.HOME);
+  } finally {
+    process.env.HOME = saved;
+  }
+}
+const companyArchive = (version) => require('../src/companyArchive').pack([{ name: 'company.json', data: Buffer.from(JSON.stringify({ name: 'Acme', version })) }]);
+
+test("the company's location is read before the parts start", () => withCompanyHome(async (home) => {
+  const archive = path.join(home, 'acme.agenticworks');
+  fs.writeFileSync(archive, companyArchive(3));
+  const { extension, base } = setup({ 'agenticWorks.companySource': archive });
+  delete process.env.AGENTIC_WORKS_COMPANY_FILE;
+  const { companyFile, readCompany } = require('../src/company');
+  let seen = null;
+  fake.parts.agents = { activate: () => { seen = readCompany(companyFile()); } };
+  const p = extension.activate(base, { ghLogins: async () => [] });
+  assert.ok(p && typeof p.then === 'function', 'activate waits for the location');
+  assert.strictEqual(await p, undefined, 'and still hands VS Code nothing');
+  for (let i = 0; i < 50 && !activated().includes('agents'); i++) await tick();
+  assert.strictEqual(seen && seen.ok && seen.company.version, 3, 'the parts start with the copy taken');
+  await extension.deactivate();
+}));
+
+test('a location that answers late: the start goes on with the copy there is', () => withCompanyHome(async () => {
+  let release;
+  const fetch = () => new Promise((resolve) => { release = resolve; });
+  const { extension, base } = setup({ 'agenticWorks.companySource': 'https://files.example.com/acme.agenticworks' });
+  const r = await within(extension.activate(base, { ghLogins: async () => [], fetch, companyWait: 20 }), 2000);
+  assert.notStrictEqual(r, 'timed out');
+  for (let i = 0; i < 50 && activated().length < 4; i++) await tick();
+  assert.deepStrictEqual(activated(), ['agents', 'jira', 'pullRequests', 'teams']);
+  release(new Response('nope', { status: 500 }));
+  await extension.deactivate();
+}));
+
+test('a window closed while the location is read starts nothing', () => withCompanyHome(async () => {
+  let release;
+  const fetch = () => new Promise((resolve) => { release = resolve; });
+  const { extension, base } = setup({ 'agenticWorks.companySource': 'https://files.example.com/acme.agenticworks' });
+  const p = extension.activate(base, { ghLogins: async () => [], fetch, companyWait: 200 });
+  await tick();
+  await extension.deactivate();
+  release(new Response('nope', { status: 500 }));
+  await p;
+  for (let i = 0; i < 20; i++) await tick();
+  assert.deepStrictEqual(activated(), [], 'no part started');
+  assert.strictEqual(base.subscriptions.length, 0, 'nothing registered');
+}));
+
+test("the company's location answering late: the version it brings is kept for the Connections page", async () => {
+  for (const [had, brought] of [[null, 4], [2, 3]]) {
+    const { extension, base } = setup();
+    if (had !== null) fs.writeFileSync(process.env.AGENTIC_WORKS_COMPANY_FILE, JSON.stringify({ name: 'Acme', version: had }));
+    let finish;
+    const companySyncDone = new Promise((resolve) => { finish = resolve; });
+    const agenticWorks = await activate(extension, base, { ghLogins: async () => [], companySync: { state: 'pending', reason: 'not yet' }, companySyncDone });
+    assert.strictEqual(agenticWorks.companySync.version, had);
+    finish({ state: 'updated', version: brought });
+    await tick(); await tick();
+    assert.deepStrictEqual([agenticWorks.companySync.state, agenticWorks.companySync.version], ['updated', brought]);
+    await extension.deactivate();
+  }
+});
+
+test("the company's location at this start, kept for the Connections page", async () => {
+  const { extension, base } = setup({ 'agenticWorks.companyVersion': ' >=3 ' });
+  fs.writeFileSync(process.env.AGENTIC_WORKS_COMPANY_FILE, JSON.stringify({ name: 'Acme', version: 2 }));
+  let finish;
+  const companySyncDone = new Promise((resolve) => { finish = resolve; });
+  const agenticWorks = await activate(extension, base, { ghLogins: async () => [], companySync: { state: 'pending', reason: 'not yet' }, companySyncDone });
+  assert.deepStrictEqual(agenticWorks.companySync, { state: 'pending', version: 2, reason: 'not yet', required: '>=3' });
+  finish({ state: 'updated', version: 4 });
+  await tick(); await tick();
+  assert.deepStrictEqual(agenticWorks.companySync, { state: 'updated', version: 4, reason: 'version 4 was taken after this start: parts read it as they next look, all of it from the next start', required: '>=3' });
+  await extension.deactivate();
+  const none = setup();
+  const plain = await activate(none.extension, none.base);
+  assert.deepStrictEqual(plain.companySync, { state: 'none', version: null, reason: '', required: '' });
+  await none.extension.deactivate();
+});
+
+// A location's reasons go to the output channel without a web address's query and fragment (they may carry a key).
+test("the company's location: a reason in the output channel has no query or fragment", async () => {
+  const at = 'https://files.example.com/acme.agenticworks';
+  const { ui, extension, base } = setup();
+  let finish;
+  const companySyncDone = new Promise((resolve) => { finish = resolve; });
+  await activate(extension, base, { ghLogins: async () => [], companySync: { state: 'unreachable',
+    reason: `the file at ${at}?sig=s3cr3t#frag could not be read: ${at}?sig=s3cr3t` }, companySyncDone });
+  const pending = setup();
+  let finishLate;
+  const lateDone = new Promise((resolve) => { finishLate = resolve; });
+  await activate(pending.extension, pending.base, { ghLogins: async () => [], companySync: { state: 'pending', reason: 'not yet' },
+    companySyncDone: lateDone });
+  finishLate({ state: 'unreachable', reason: `${at}?token=s3cr3t answered 500` });
+  finish({ state: 'none' });
+  await tick(); await tick();
+  const lines = [...ui.out, ...pending.ui.out].filter((l) => l.includes('files.example.com'));
+  assert.strictEqual(lines.length, 2, [...ui.out, ...pending.ui.out].join('\n'));
+  for (const l of lines) assert.ok(!l.includes('s3cr3t') && !l.includes('frag'), l);
+  assert.ok(lines[0].includes(`${at} could not be read: ${at}`), lines[0]);
+  await extension.deactivate();
+  await pending.extension.deactivate();
+});
+
+// agenticWorks.companySource cleared: the copy taken from it goes at the next start (the link, or the folder put in
+// where no link could be made), so company.json is read again; company.d may stay.
+test("the company's location cleared: its copy is removed before the company file is read", () => withCompanyHome(async (home) => {
+  const base = path.join(home, '.config', 'agentic-works');
+  const copy = path.join(base, 'company.d', '3-abc');
+  fs.mkdirSync(copy, { recursive: true });
+  fs.writeFileSync(path.join(copy, 'company.json'), JSON.stringify({ name: 'Acme', version: 3 }));
+  fs.writeFileSync(path.join(base, 'company.json'), JSON.stringify({ name: 'Acme', version: 1 }));
+  const link = path.join(base, 'company');
+  for (const kind of ['link', 'folder']) {
+    if (kind === 'link') fs.symlinkSync(path.join('company.d', '3-abc'), link, 'dir');
+    else fs.cpSync(copy, link, { recursive: true });
+    const { ui, extension, base: ctx } = setup({ 'agenticWorks.companySource': '' });
+    delete process.env.AGENTIC_WORKS_COMPANY_FILE;
+    const r = await activate(extension, ctx);
+    assert.strictEqual(fs.existsSync(link) || (() => { try { fs.lstatSync(link); return true; } catch { return false; } })(), false, kind);
+    assert.ok(fs.existsSync(path.join(copy, 'company.json')), `${kind}: company.d stays`);
+    assert.strictEqual(r.company.ok && r.company.company.version, 1, `${kind}: company.json is read again`);
+    const said = ui.out.filter((l) => l.includes('agenticWorks.companySource'));
+    assert.strictEqual(said.length, 1, ui.out.join('\n'));
+    await extension.deactivate();
+  }
+  // nothing there: nothing said
+  const { ui, extension, base: ctx } = setup();
+  delete process.env.AGENTIC_WORKS_COMPANY_FILE;
+  await activate(extension, ctx);
+  assert.ok(!ui.out.some((l) => l.includes('agenticWorks.companySource')), ui.out.join('\n'));
+  await extension.deactivate();
+}));
+
+// Agentic Works' default for the status bar is off (what its installer writes), not VS Code's on: with no company
+// file, turning it on is the person's change, and Publish carries it.
+test('the status bar turned on with no company file is recorded as the person\'s', async () => {
+  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
+  fs.rmSync(choices, { force: true });
+  const { ui, extension, base } = setup();
+  await activate(extension, base);
+  ui.config['workbench.statusBar.visible'] = true;
+  ui.inspect['workbench.statusBar.visible'] = { defaultValue: true, globalValue: true };
+  ui.changeConfig(['workbench.statusBar.visible']);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, { 'workbench.statusBar.visible': true });
+  // and off again follows Agentic Works' default: no choice
+  ui.config['workbench.statusBar.visible'] = false;
+  ui.inspect['workbench.statusBar.visible'] = { defaultValue: true, globalValue: false };
+  ui.changeConfig(['workbench.statusBar.visible']);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, {});
+  await extension.deactivate();
+  fs.rmSync(choices, { force: true });
+});
+
+// A whole start with a company file that sets parts, the status bar and the New Tab buttons: the settings are written,
+// and the change events those writes fire are Agentic Works' own, not the person's choices.
+test("a start with a company file writes its settings, and its own writes are no choices", async () => {
+  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
+  fs.rmSync(choices, { force: true });
+  const env = withCompanyFile({ ...COMPANY, parts: { teams: false }, statusBar: false, newTabs: { claude: false } });
+  const agenticWorks = await activate(env.extension, env.base);
+  await agenticWorks.activityBarApplied;
+  for (let i = 0; i < 5; i++) await tick();
+  const wrote = env.ui.updates.map(([k, v]) => [k, v]).sort();
+  assert.deepStrictEqual(wrote, [['agenticWorks.agents.claudeTabButton', false], ['agenticWorks.teams.enabled', false],
+    ['workbench.statusBar.visible', false]]);
+  const saved = JSON.parse(fs.readFileSync(choices, 'utf8'));
+  assert.deepStrictEqual(saved.chosen, {});
+  assert.deepStrictEqual(saved.written, { 'agenticWorks.teams.enabled': false, 'workbench.statusBar.visible': false,
+    'agenticWorks.agents.claudeTabButton': false });
+  assert.strictEqual(agenticWorks.state('teams'), 'off');
+  await env.extension.deactivate();
+  fs.rmSync(choices, { force: true });
+});
+
+// A choice recorded while the bar's read is out (up to 10 s) is not lost when the bar's pass writes the record.
+test('a choice made while the activity bar is read survives', async () => {
+  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
+  fs.rmSync(choices, { force: true });
+  const env = withCompanyFile({ ...COMPANY, activityBar: ['ai'] });
+  let release;
+  const read = new Promise((resolve) => { release = resolve; });
+  const agenticWorks = await env.extension.start(env.base, { ghLogins: async () => [], readActivityBar: () => read,
+    spawnActivityBar: () => ({ pid: 99999998, unref() {}, on() { return this; } }) });
+  await agenticWorks.ready;
+  await tick();
+  env.ui.config['agenticWorks.repos.enabled'] = false;
+  env.ui.changeConfig(['agenticWorks.repos.enabled']);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, { 'agenticWorks.repos.enabled': false });
+  release(['explorer']);
+  await agenticWorks.activityBarApplied;
+  const saved = JSON.parse(fs.readFileSync(choices, 'utf8'));
+  assert.deepStrictEqual(saved.chosen, { 'agenticWorks.repos.enabled': false }, 'the choice is kept');
+  assert.deepStrictEqual(saved.written.activityBar, ['ai'], "and the bar's pass did its part");
+  await env.extension.deactivate();
+  fs.rmSync(choices, { force: true });
+  fs.rmSync(path.join(process.env.HOME, '.config', 'agentic-works', 'activity-bar.lock'), { force: true });
+});
+
+// The activity bar's read (python, up to 10 s) does not hold up the start: ready, and so the first start's pages, come
+// first; the bar is applied after, its failure logged.
+test('ready does not wait on the activity bar', async () => {
+  const env = withCompanyFile({ ...COMPANY, activityBar: ['ai'] });
+  let release;
+  const read = new Promise((resolve) => { release = resolve; });
+  const agenticWorks = await env.extension.start(env.base, { ghLogins: async () => [], readActivityBar: () => read,
+    spawnActivityBar: () => { throw new Error('no helper here'); } });
+  assert.strictEqual(await within(agenticWorks.ready), undefined, 'ready while the bar read is pending');
+  release(['explorer']);
+  assert.notStrictEqual(await within(agenticWorks.activityBarApplied), 'timed out');
+  await env.extension.deactivate();
+  // a read that throws is logged, not a failed start
+  const bad = withCompanyFile({ ...COMPANY, activityBar: ['ai'] });
+  const r = await bad.extension.start(bad.base, { ghLogins: async () => [], readActivityBar: async () => { throw new Error('no db'); } });
+  await r.ready;
+  await r.activityBarApplied;
+  assert.ok(bad.ui.out.some((l) => l.includes('no db')), bad.ui.out.join('\n'));
+  await bad.extension.deactivate();
 });
 
 (async () => {

@@ -44,6 +44,7 @@ const STEP_PAGE_CSS = `  :root { color-scheme: light dark; }
   button:hover { background: var(--vscode-button-hoverBackground); }
   button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   button.link { background: none; border: none; padding: 0; color: var(--vscode-textLink-foreground); }
+  button:disabled { opacity: 0.5; cursor: default; }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .verdict { margin-top: 6px; white-space: pre-wrap; color: var(--vscode-errorForeground); }
   .verdict.ok { color: var(--vscode-foreground); }

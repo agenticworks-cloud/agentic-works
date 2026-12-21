@@ -213,46 +213,107 @@ class ReleasePublishCheckTest(unittest.TestCase):
 
 @unittest.skipUnless(SCRIPT.exists() and VSIX.exists(), "run `make release` first")
 class ReleaseSiteTest(unittest.TestCase):
-    """make release-site copies dist/'s installer to the Pages clone, only when it is the published one."""
+    """make release-site makes a branch in awp whose one change is site/install, only for the published installer."""
 
-    def site(self, tmp: Path) -> Path:
-        site = tmp / "site"
-        site.mkdir()
-        subprocess.run(["git", "-C", str(site), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(site), "-c", "user.email=t@example.com", "-c", "user.name=t",
-                        "commit", "-q", "--allow-empty", "-m", "empty"], check=True)
-        return site
+    def git(self, repo: Path, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t", *args],
+                              capture_output=True, text=True, check=True).stdout
 
-    def run_site(self, site: Path, published: Path) -> subprocess.CompletedProcess:
+    def site(self, tmp: Path, installer: bytes = b"old installer\n") -> Path:
+        repo = tmp / "awp"
+        repo.mkdir()
+        self.git(repo, "init", "-q", "-b", "main")
+        (repo / "site").mkdir()
+        (repo / "site" / "install").write_bytes(installer)
+        (repo / "site" / "install").chmod(0o755)
+        self.git(repo, "add", "site/install")
+        self.git(repo, "commit", "-q", "-m", "site")
+        self.git(repo, "checkout", "-q", "-b", "other")
+        # other differs from main (a file, and another site/install), so a recipe using HEAD for main fails
+        (repo / "extra.txt").write_text("extra\n")
+        (repo / "site" / "install").write_bytes(b"other's installer\n")
+        self.git(repo, "add", "extra.txt", "site/install")
+        self.git(repo, "commit", "-q", "-m", "other")
+        return repo
+
+    def run_site(self, repo: Path, published: Path) -> subprocess.CompletedProcess:
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
                "GIT_COMMITTER_EMAIL": "t@example.com", "AGENTIC_WORKS_PUBLISHED_INSTALLER": str(published)}
-        return subprocess.run(["make", "-s", "release-site", f"SITE={site}"], cwd=ROOT, env=env,
+        return subprocess.run(["make", "-s", "release-site", f"REPO={repo}"], cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=60)
 
-    def head(self, site: Path) -> str:
-        return subprocess.run(["git", "-C", str(site), "log", "-1", "--format=%s"], capture_output=True,
-                              text=True, check=True).stdout
+    def branches(self, repo: Path) -> list[str]:
+        return self.git(repo, "branch", "--format=%(refname:short)").split()
 
-    def test_release_site_copies_the_installer_byte_for_byte(self):
+    def test_release_site_makes_a_branch_with_the_installer(self):
         with tempfile.TemporaryDirectory() as tmp:
-            site = self.site(Path(tmp))
-            out = self.run_site(site, SCRIPT)
+            repo = self.site(Path(tmp))
+            before = (self.git(repo, "rev-parse", "HEAD"), self.git(repo, "status", "--porcelain"))
+            out = self.run_site(repo, SCRIPT)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-            self.assertEqual((site / "install").read_bytes(), SCRIPT.read_bytes())
-            self.assertIn(f"install: Agentic Works {VERSION}", self.head(site))
-            again = self.run_site(site, SCRIPT)  # nothing new: still fine
-            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertIn(f"Made site-install-{VERSION}: push it and open a PR.", out.stdout)
+            branch = f"site-install-{VERSION}"
+            shown = subprocess.run(["git", "-C", str(repo), "show", f"{branch}:site/install"], capture_output=True,
+                                   check=True).stdout
+            self.assertEqual(shown, SCRIPT.read_bytes())
+            self.assertTrue(self.git(repo, "ls-tree", branch, "site/install").startswith("100755 "))
+            self.assertEqual(self.git(repo, "rev-parse", f"{branch}^"), self.git(repo, "rev-parse", "main"))
+            self.assertEqual(self.git(repo, "diff", "--name-only", "main", branch).strip(), "site/install")
+            self.assertEqual(self.git(repo, "log", "-1", "--format=%s", branch).strip(),
+                             f"install: Agentic Works {VERSION}")
+            self.assertEqual(self.git(repo, "branch", "--show-current").strip(), "other")
+            self.assertEqual((self.git(repo, "rev-parse", "HEAD"), self.git(repo, "status", "--porcelain")), before)
+            self.assertEqual(list((repo / ".git").glob("*index*")), [repo / ".git" / "index"])
+
+    def test_release_site_twice_says_the_branch_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.site(Path(tmp))
+            self.assertEqual(self.run_site(repo, SCRIPT).returncode, 0)
+            again = self.run_site(repo, SCRIPT)
+            self.assertNotEqual(again.returncode, 0)
+            self.assertIn(f"site-install-{VERSION} exists already.", again.stdout + again.stderr)
+            self.assertEqual(list((repo / ".git").glob("*index*")), [repo / ".git" / "index"])
+
+    def test_release_site_when_site_already_has_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self.site(Path(tmp), SCRIPT.read_bytes())
+            out = self.run_site(repo, SCRIPT)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn(f"site/install is already {VERSION}'s.", out.stdout)
+            self.assertEqual(sorted(self.branches(repo)), ["main", "other"])
+            self.assertEqual(list((repo / ".git").glob("*index*")), [repo / ".git" / "index"])
+
+    def test_release_site_refuses_a_main_without_site(self):
+        # before the switch-over (note 138): main has no site/, so a branch adding site/install alone would be wrong
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "awp"
+            repo.mkdir()
+            self.git(repo, "init", "-q", "-b", "main")
+            (repo / "README.md").write_text("Example\n")
+            self.git(repo, "add", "README.md")
+            self.git(repo, "commit", "-q", "-m", "first")
+            # a site/ elsewhere than main, so a recipe reading HEAD instead of main fails
+            self.git(repo, "checkout", "-q", "-b", "other")
+            (repo / "site").mkdir()
+            (repo / "site" / "index.html").write_text("<p>Example</p>\n")
+            self.git(repo, "add", "site/index.html")
+            self.git(repo, "commit", "-q", "-m", "other")
+            before = (self.git(repo, "for-each-ref"), self.git(repo, "count-objects", "-v"))
+            out = self.run_site(repo, SCRIPT)
+            self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)   # the recipe's exit 1; make's is 2
+            self.assertIn("main has no site/ yet: merge the site's files first (note 138).", out.stdout)
+            self.assertEqual((self.git(repo, "for-each-ref"), self.git(repo, "count-objects", "-v")), before)
+            self.assertEqual(list((repo / ".git").glob("*index*")), [repo / ".git" / "index"])
 
     def test_release_site_refuses_an_installer_that_is_not_the_published_one(self):
         with tempfile.TemporaryDirectory() as tmp:
-            site = self.site(Path(tmp))
+            repo = self.site(Path(tmp))
             published = Path(tmp) / "published.sh"
             published.write_bytes(SCRIPT.read_bytes() + b"# rebuilt since\n")
-            out = self.run_site(site, published)
+            out = self.run_site(repo, published)
             self.assertNotEqual(out.returncode, 0, out.stdout)
             self.assertIn("differs from the published", out.stdout + out.stderr)
-            self.assertFalse((site / "install").exists())
-            self.assertEqual(self.head(site).strip(), "empty")
+            self.assertEqual(sorted(self.branches(repo)), ["main", "other"])
 
 
 if __name__ == "__main__":

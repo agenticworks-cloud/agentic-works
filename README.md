@@ -97,6 +97,12 @@ follow in a section of their own, under the part's name: `agents.*`, `teams.*`, 
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
 **Pull Requests: …** and **Repos: …**.
 
+The first section also has `agenticWorks.sideBar.keep`, off by default. VS Code hides the side bar when its edge is
+dragged under the minimum width, and the window then starts without it until you press Ctrl+B. With the setting on,
+a side bar dragged closed on one of Agentic Works' views comes back at once, on that view (at the minimum width: drag
+it wider from there). Ctrl+B, the activity bar and View → Appearance still hide it, and the bottom panel is left as
+VS Code has it. An installer that sets a company's people up may set it for them.
+
 Email's are new; the others were `perch.*`, `chirp.*`, `jay.*`, `kestrel.*` and `gannet.*` in the standalone
 extensions. On its first start each of those parts copies any value you set under the old name to the new one, at
 the same level (user, workspace or folder), unless the new one is already set there; the old entries stay in your
@@ -186,13 +192,23 @@ files. Required keys are marked **required**.
   letter first. A working tab showing Claude's own icon shows Claude's splash breathing in both places, made from
   Claude Code's icon; any other working tab shows a spinner.
   A bad entry is dropped with a note; the rest stay.
-- `activityBar` (optional; Agentic Works' installer reads it, Agentic Works doesn't): the activity bar's icons, in
-  order, from `explorer`, `search`, `scm`, `debug`, `testing`, `extensions`, `ai`, `teams`, `email`, `jira` and
-  `repos`, such as `["repos", "ai", "teams", "jira", "extensions"]`. The others of those are hidden, and so are Claude
-  Code's and Codex's; other extensions' icons are left to VS Code. Without it the installer shows Explorer, Search,
-  Extensions, AI, Teams, Email and Jira, and leaves Repos to VS Code. It is written only on a VS Code that has never
-  started, as the rest of the installer's icons are, so write the company file before running the installer. A bad
-  value gets those default icons, and the installer's Icons step says why.
+- `activityBar` (optional): the activity bar's icons, in order, from `explorer`, `search`, `scm`, `debug`, `testing`,
+  `extensions`, `ai`, `teams`, `email`, `jira` and `repos`, such as `["repos", "ai", "teams", "jira", "extensions"]`.
+  The others of those are hidden, and so are Claude Code's and Codex's; other extensions' icons are left to VS Code.
+  Without it the installer shows Explorer, Search, Extensions, AI, Teams, Email and Jira, and leaves Repos to VS
+  Code. The installer writes it only on a VS Code that has never started, as the rest of its icons, so write the
+  company file before running the installer. A bad value gets those default icons, and the installer's Icons step
+  says why. Agentic Works reads it too: a bar the person hasn't changed takes it from VS Code's next start (macOS and
+  Linux, with `python3`).
+- `parts` (optional): which parts are on, such as `{ "repos": false }`; keys `agents`, `email`, `jira`,
+  `pullRequests`, `repos`, `teams`, each true or false. `statusBar` (optional): true shows VS Code's status bar,
+  false hides it. `newTabs` (optional): `{ "claude": false }` hides the New Claude Tab buttons and menu entries, and
+  `codex` Codex's. `stepsOff` (optional): Get started steps left out, from `email`, `secrets`, `skillPack`,
+  `claude`, `tools` and `codebase`; a step left out isn't shown, doesn't count, and has no Connections row. Each
+  goes to the matching setting at start, unless the person has changed that setting: theirs wins
+  ([note 137](docs/notes/137-publishing-the-company-file.md)). A bad value is dropped with a note, as `jira`'s is.
+- `version` and `published` (optional): the file's version, a whole number (0 without one), and `{ "at", "by" }`,
+  when and from which Agentic Works it was published. Publish writes both.
 - `gateway` (optional): `name` (**required**), `baseUrls` (**required**, a non-empty list of http(s) URLs, tried in
   order, so a VPN address can come first), `keyPage` (**required**, an http(s) URL where a person makes a key), and
   optional `requiredModel`, `env` (strings; a key without `requiredModel` is saved all the same, each of `env`'s model
@@ -209,7 +225,8 @@ files. Required keys are marked **required**.
   last stderr line, key-shaped words masked), with **Try again** and the manual way (the key page, the key field,
   **Check and save**).
 - `jira` (optional): `site` (an https URL, the company's Atlassian site) and `email` (the person's email), each
-  optional, filled in on the Connect Jira and Confluence step so only an API token is left to type. A user-level
+  optional, filled in on the Connect Jira and Confluence step so only an API token is left to type. Publish never
+  carries `email`: it is each person's own. A user-level
   `jira.site` setting wins over the file's site. Never a token: any other key is ignored. Unlike the rest of the
   file, a bad value here is dropped with a note in the Agentic Works output channel, and the rest of the file still loads.
 - `teams` (optional): `codeCommand`, a non-empty array of strings, the program and its arguments, its first word an
@@ -361,6 +378,36 @@ What Agentic Works does with it (the design and what was built: [note 101](docs/
 
 One sign-in can serve two uses: point `teams.signIn.tokenFile` or `jira.signIn.tokenFile` at the file the matching
 server's sign-in writes, and the Teams or Jira step ticks by itself after Connect your tools.
+
+**Publish** makes the company file from a person's own setup
+([note 137](docs/notes/137-publishing-the-company-file.md)). From its first start, each install keeps track of
+what the person changes among the parts, the status bar, the activity bar, the Get started steps left out and the
+New Claude and Codex Tab buttons (`~/.config/agentic-works/own-choices.json`). The status bar counts as off by
+default, as the installer leaves it, so turning it on is a change. With a company file, the activity bar that goes
+in is the person's recorded change to it, not the bar as it shows now.
+**Agentic Works: Publish Company File** (in the Command Palette, and linked from the `agenticWorks.companySource`
+setting) shows what will go in, lets the person untick any of their changes, and writes one file, such as
+`acme.agenticworks`: a zip of the company file in use, the files it names beside it (icons, skills, hooks), and those
+changes, with the next `version`. A key or token in any file it carries, or a file it names that isn't there, stops
+it. A `~/` or absolute path, or one outside the company file's folder, is not carried: it must be on each laptop
+already. `jira.email` is left out: it is each person's own. A file's exec bit goes with it, so a skill's script
+still runs.
+
+Put that file on each laptop, or at a location every install reads, with two machine settings put in place as the
+company file is (an installer, Intune):
+
+- `agenticWorks.companySource`: the path of the `.agenticworks` file (local or on a share), or an `https://` address,
+  such as `https://tools.example.com/acme.agenticworks`. At each start Agentic Works fetches it (at most 10 s, with
+  the last ETag), and takes it when its `version` is newer, unpacked into `~/.config/agentic-works/company/`, which
+  comes before `company.json`. When the location can't be reached, answers with a web page, or holds a broken file,
+  the last copy taken stays in use; with none, individual mode. A bare `company.json` stays where it is today. With
+  the setting cleared, the next start removes that copy, and `company.json` is read again.
+- `agenticWorks.companyVersion`: the version the company asks for, `3` for exactly 3 or `>=3` for 3 or later. An
+  install below it keeps working, and its Connections page says it is behind.
+
+The Connections page's Company file row says which version is in use, and why a location was passed over. Whatever
+the company file says, a change the person made stays theirs. A company can't roll back: an install takes only a
+newer version. To go back, republish the old setup as the next version.
 
 A company installer runs Agentic Works' installer (`agentic-works-install.sh`) with `--no-open` and **never** `--yes`, which would
 answer the standalone-four uninstall for the user. It refuses a machine it wasn't meant for rather than migrating it.

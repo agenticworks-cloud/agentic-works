@@ -29,7 +29,7 @@
 const { MODEL_VARS } = require('./gateway');
 const { MODEL_LABELS } = require('./gatewayForm');
 
-function getConnectClaudeHtml({ nonce, cspSource }) {
+function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
   const models = MODEL_VARS.map((k) => `<label for="add-${k}">${MODEL_LABELS[k]}</label><input id="add-${k}" type="text" spellcheck="false" autocomplete="off">`).join('\n        ');
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
@@ -129,7 +129,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
 
   <div id="saved" hidden>
     <p><strong>Saved.</strong> <span id="terminalNote"></span></p>
-    <div class="row"><button type="button" id="newTab">New Claude Tab</button></div>
+    ${newTab ? '<div class="row"><button type="button" id="newTab">New Claude Tab</button></div>' : ''}
   </div>
   </div>
 
@@ -417,7 +417,7 @@ function getConnectClaudeHtml({ nonce, cspSource }) {
   $('bedrockForce').addEventListener('click', () => bedrock(true));
   $('replace').addEventListener('click', () => { $('conflicts').hidden = true; post({ type: 'replace', keys: conflictKeys.slice() }); });
   $('keep').addEventListener('click', () => { $('conflicts').hidden = true; post({ type: 'keep' }); });
-  $('newTab').addEventListener('click', () => post({ type: 'newTab' }));
+  if ($('newTab')) $('newTab').addEventListener('click', () => post({ type: 'newTab' }));
   window.addEventListener('message', (e) => {
     const m = e.data || {};
     if (m.type === 'state') { show(m.state || {}); $('conflicts').hidden = true; }

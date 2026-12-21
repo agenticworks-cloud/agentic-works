@@ -14,6 +14,8 @@ const { readParts, partContext } = require('./parts');
 const { Services } = require('./services');
 const { SideBarMemory } = require('./sideBar');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
+const { syncAtStart, forgetCopy, plainUrls } = require('./companySource');
+const { SETTINGS, choicesFile, readChoices, writeChoices, noteChange, applyCompany, activityBarLock, activityBarAtStart, defaultFor } = require('./companyChoices');
 const skills = require('./skills');
 const skillChoices = require('./skillChoices');
 const { Tools } = require('./tools');
@@ -26,6 +28,7 @@ const { Connections, CONNECTION_KEYS } = require('./connections');
 const { setCompanyGitAddress } = require('./gitIdentity');
 const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
 const { dropWindowClassName } = require('./windowClass');
+const { publishCompany } = require('./publishCommand');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -89,7 +92,10 @@ class AgenticWorks {
   // again from the old folders (a fake in tests; under the same flag, none runs)
   // `cleanUp`: src/cleanUp.js's step, which deletes the old folders once the parts have started, when nothing older is
   // installed or running (a fake in tests; under the same flag, none runs)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp } = {}) {
+  // `readActivityBar`: src/publish.js's, which runs python on VS Code's state database (a fake in tests; under the same
+  // flag, none runs: it reads nothing); `spawnActivityBar`: child_process.spawn for the helper that writes the company's
+  // activity bar once VS Code has exited (a fake in tests; under the same flag, the real one throws)
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
@@ -104,6 +110,10 @@ class AgenticWorks {
     this.syncSkills = syncSkills || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : skills.syncSkills);
     this.carryOver = carryOver || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./carryOver').carryOver);
     this.cleanUp = cleanUp || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./cleanUp').cleanUp);
+    this.readActivityBar = readActivityBar || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? async () => null : require('./publish').readActivityBar);
+    this.spawnActivityBar = spawnActivityBar || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
+      ? () => { throw new Error('Agentic Works: tests must stub spawnActivityBar (activate(base, { spawnActivityBar }))'); }
+      : require('node:child_process').spawn);
     this.gitAddress = gitAddress || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? async () => { throw new Error('Agentic Works: tests must stub gitAddress (activate(base, { gitAddress }))'); }
       : setCompanyGitAddress);
@@ -674,8 +684,90 @@ class AgenticWorks {
     }
   }
 
+  // The person's changes to the settings the company file also sets, recorded so a newer company file never takes
+  // them back (companyChoices). A failure here is logged and goes no further.
+  noteCompanyChoices(event) {
+    try {
+      const company = this.company && this.company.ok ? this.company.company : {};   // none: Agentic Works' own default applies
+      const keys = SETTINGS.filter((key) => event.affectsConfiguration(key));
+      if (keys.length === 0) return;
+      const file = choicesFile();
+      this.choices = readChoices(file);   // afresh: another window's writes are in the file, not in this record
+      const config = vscode.workspace.getConfiguration();
+      const before = JSON.stringify(this.choices);
+      for (const key of keys) {
+        const info = config.inspect ? config.inspect(key) : null;
+        const value = info && info.globalValue !== undefined ? info.globalValue : (info ? info.defaultValue : config.get(key));
+        noteChange(this.choices, key, value, company, defaultFor(key, info ? info.defaultValue : undefined));
+      }
+      if (JSON.stringify(this.choices) !== before) writeChoices(file, this.choices);
+    } catch (err) {
+      this.log(`Company choices: a change could not be recorded: ${errorText(err)}`);
+    }
+  }
+
+  // At start, with or without a company file: the record is kept from the first start. With one, its values go to the
+  // settings the person has not changed.
+  async applyCompanyValues() {
+    try {
+      const file = choicesFile();
+      this.choices = readChoices(file);
+      if (!this.company || !this.company.ok) return;
+      const config = vscode.workspace.getConfiguration();
+      await applyCompany(this.choices, this.company.company, {
+        current: (key) => {
+          const info = config.inspect ? config.inspect(key) : null;
+          return info && info.globalValue !== undefined ? info.globalValue : (info ? info.defaultValue : config.get(key));
+        },
+        update: (key, value) => config.update(key, value, vscode.ConfigurationTarget.Global),
+        persist: (data) => writeChoices(file, data),
+      });
+      writeChoices(file, this.choices);
+    } catch (err) {
+      this.log(`Company choices: the company file's values could not be applied: ${errorText(err)}`);
+    }
+  }
+
+  // At start, after the settings: the activity bar (note 137), read from VS Code's state database beside Agentic Works'
+  // global storage. The person's change is recorded; with none, a company bar other than the one shown is handed to
+  // src/activity-bar.py, detached, which writes it once VS Code's main process (this extension host's parent) has
+  // exited: VS Code writes that database from memory when it exits. Nothing read (no python3, no database): nothing
+  // happens. A failure is logged, never shown.
+  async applyActivityBar() {
+    try {
+      if (process.platform === 'win32') return;
+      const storage = this.base.globalStorageUri && this.base.globalStorageUri.fsPath;
+      if (!storage) return;
+      const db = path.join(path.dirname(storage), 'state.vscdb');
+      const file = choicesFile();
+      const lockFile = activityBarLock();
+      const company = this.company && this.company.ok ? this.company.company : {};
+      const data = readChoices(file);   // afresh: written by applyCompanyValues, or another window
+      await activityBarAtStart(data, company, {
+        read: () => this.readActivityBar(db),
+        // `current`, the bar as read now: another bar by the time VS Code has exited is the person's change, kept
+        spawn: (wanted, current) => {
+          const script = path.join(__dirname, 'activity-bar.py');
+          const child = this.spawnActivityBar('python3', ['-I', script, 'apply', db, JSON.stringify(wanted),
+            '--after-pid', String(process.ppid), '--lock', lockFile, '--expect', JSON.stringify(current)],
+          { detached: true, stdio: 'ignore' });
+          child.on('error', (err) => this.log(`Activity bar: the helper could not run: ${errorText(err)}`));
+          child.unref();
+          return child.pid;
+        },
+        persist: (d) => writeChoices(file, d),
+        reread: () => readChoices(file),   // afresh after the bar's read: a choice made meanwhile is kept
+        lockFile,
+      });
+      this.choices = data;
+    } catch (err) {
+      this.log(`Activity bar: the company's could not be set: ${errorText(err)}`);
+    }
+  }
+
   onConfigChange(event) {
     if (this.closed) return;           // Agentic Works is stopping: a change now starts nothing
+    this.noteCompanyChoices(event);
     for (const id of this.parts.keys()) {
       if (!event.affectsConfiguration(settingKey(id))) continue;
       // a failure is already in the output channel (queue)
@@ -701,6 +793,8 @@ class AgenticWorks {
 }
 
 let agenticWorks = null;
+// set by deactivate: an activate still waiting on the company's location then starts nothing
+let closed = false;
 
 // The accounts gh is signed in to on github.com, from `gh auth status` (argv, no shell); [] when none or no gh.
 function defaultGhLogins() {
@@ -831,12 +925,26 @@ function start(context, options = {}) {
       vscode.window.showErrorMessage(result.error);
     }
   }));
+  // agenticWorks.companySource cleared: the copy taken from it goes, so company.json is read again (company.js, shared
+  // with Agents, can't read settings); a failure is logged and the copy stays
+  try {
+    if (!String(vscode.workspace.getConfiguration('agenticWorks').get('companySource', '') || '').trim()) {
+      const line = forgetCopy({ home: os.homedir() });
+      if (line) r.log(line);
+    }
+  } catch (err) {
+    r.log(`The company file's copy could not be removed: ${errorText(err)}`);
+  }
   // the company file, read before the parts start; a file that is there but invalid is logged once, as is each value
   // it drops (its notes)
   const file = companyFile();
   r.company = readCompany(file);
   if (!r.company.ok && !r.company.missing) r.log(`${file} is not a valid company file: ${r.company.error}`);
   if (r.company.ok) for (const note of r.company.notes || []) r.log(`${file}: ${note}`);
+  r.companySync = companySyncState(r, options);
+  // the company file's values for the settings the person has not changed; not awaited (it logs its own failure).
+  // The activity bar's comes once the start is ready (below): its python read may take up to 10 s
+  r.companyApplied = r.applyCompanyValues();
   // Agentic Works' own skills, copied at every start, with a company file or without one
   try {
     r.ownSkills = r.syncSkills(skills.ownSkills(context.extensionPath), { log: (l) => r.log(l), record: skills.OWN_RECORD, beginFrom: skills.OLD_OWN_RECORD, gone: 'no longer shipped with Agentic Works' });
@@ -852,6 +960,10 @@ function start(context, options = {}) {
     const now = readCompany(companyFile());
     return now.ok ? r.syncCompanySkills(now.company.skills) : null;
   }));
+  // Agentic Works: Publish Company File (note 137): the company file in use and the person's changes, as one file
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.publishCompany', () =>
+    publishCompany({ vscode, context, findSecrets: require('../parts/agents/src/secretCheck').findSecrets })
+      .catch((err) => { r.log(`Publish failed: ${errorText(err)}`); vscode.window.showErrorMessage(`Publish failed: ${(err && err.message) || err}`); })));
   // the Skills list's switch for the company's skill catalog: written to the choices, then applied here at once
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.applySkillCatalog', () => r.applySkillCatalog()));
   // its skills, for the Skills tab's tree: fetched here, where the token is
@@ -867,15 +979,17 @@ function start(context, options = {}) {
   const companyKeys = r.setCompanyContexts();
   // the side bar's view at a start (docs/notes/101, 2026-12-15): the parts' side bar views say when they show or hide,
   // through a service offered before they start; once the first start is done, the last one is opened again if VS Code
-  // opened the Explorer instead
+  // opened the Explorer instead. The side bar dragged closed (2026-12-20): their pages say when they are at the side
+  // bar's minimum width, and a view hiding then is opened again with agenticWorks.sideBar.keep on
   r.sideBar = new SideBarMemory({
     state: context.workspaceState || memoryState(),
     run: (id) => vscode.commands.executeCommand(id),
     isOn: (container) => { const id = SIDE_BAR_PARTS[container]; return r.parts.has(id) && r.state(id) === 'on'; },
     editorActive: () => { try { return !!vscode.window.tabGroups.activeTabGroup.activeTab; } catch (_) { return false; } },
+    keep: () => { try { return vscode.workspace.getConfiguration('agenticWorks').get('sideBar.keep') === true; } catch (_) { return false; } },
     log: (l) => r.log(l),
   });
-  context.subscriptions.push(r.services.offer('agenticWorks', 'sideBarViews', { shown: (viewId, visible) => r.sideBar.shown(viewId, visible) }));
+  context.subscriptions.push(r.services.offer('agenticWorks', 'sideBarViews', { shown: (viewId, visible) => r.sideBar.shown(viewId, visible), narrowed: (viewId, narrow) => r.sideBar.narrowed(viewId, narrow) }));
   // synchronous, before any part starts: VS Code restores tabs while they start (docs/notes/131-folders-under-one-name.md)
   try {
     r.carryOver({ home: os.homedir(), log: (l) => r.log(l) });
@@ -887,7 +1001,10 @@ function start(context, options = {}) {
   // made once startAll has begun: the watch on the parts' context keys (r.contexts) is in place from its first line
   r.getStarted = new GetStarted({ agenticWorks: r, vscode, store: context.globalState, ghLogins: () => r.ghLogins(), log: (l) => r.log(l),
     gitAddress: (address, orgs) => r.gitAddress(address, orgs) });
-  r.ready = Promise.all([companyKeys, started]).then(() => undefined).catch((err) => r.log(`Agentic Works could not start its parts: ${errorText(err)}`));
+  r.ready = Promise.all([companyKeys, started, r.companyApplied]).then(() => undefined).catch((err) => r.log(`Agentic Works could not start its parts: ${errorText(err)}`));
+  // the company's activity bar, from VS Code's next start: after the settings (ready waits on them) and never holding
+  // up ready, the first start's pages or the parts; not awaited, and `activityBarApplied` is for tests
+  r.activityBarApplied = r.ready.then(() => r.applyActivityBar()).catch((err) => r.log(`Activity bar: ${errorText(err)}`));
   // after the parts have started, and not awaited here: activation does not wait for it
   r.firstStarted = r.ready.then(() => r.firstStart()).catch((err) => r.log(`Agentic Works first start failed: ${errorText(err)}`));
   // then the side bar's last view; the first start's own opening of the Perch view wins. Not awaited; for tests
@@ -905,14 +1022,58 @@ function start(context, options = {}) {
   return r;
 }
 
+// The company's location at this start (note 137), for the Connections page: { state, version, reason, required }.
+// state is syncCompany's ('none', 'current', 'updated', 'unreachable') or 'pending' when it had not answered within
+// its wait (it then goes on behind: a newer file it takes is read by the parts as they next look, all of it from the
+// next start); version is the company file's in use at this start;
+// required is agenticWorks.companyVersion as set.
+function companySyncState(r, options = {}) {
+  const sync = options.companySync || { state: 'none' };
+  const required = String(vscode.workspace.getConfiguration('agenticWorks').get('companyVersion', '') || '').trim();
+  const state = { state: sync.state, version: r.company.ok ? r.company.company.version : null, reason: sync.reason || '', required };
+  // a reason may hold the location: a web address goes to the output channel without its query and fragment
+  if (sync.state === 'updated') r.log(`The company file: version ${sync.version} taken from its location`);
+  else if (sync.state === 'unreachable') r.log(`The company file's location was passed over: ${plainUrls(sync.reason)}`);
+  else if (sync.state === 'pending') r.log(`The company file's location: ${plainUrls(sync.reason)}`);
+  if (sync.state === 'pending' && options.companySyncDone) {
+    options.companySyncDone.then((late) => {
+      if (late.state === 'updated') r.log(`The company file: version ${late.version} taken from its location after this start`);
+      else if (late.state === 'unreachable') r.log(`The company file's location was passed over: ${plainUrls(late.reason)}`);
+      const version = Number.isInteger(late.version) ? late.version : r.companySync.version;   // the copy now in use
+      r.companySync = { ...r.companySync, state: late.state, version,
+        reason: late.state === 'updated' ? `version ${late.version} was taken after this start: parts read it as they next look, all of it from the next start` : late.reason || '' };
+      if (r.connections) r.connections.send();   // the Connections page, when it is open, shows the row's new state
+    }).catch((err) => r.log(`The company file's location: ${plainUrls(errorText(err))}`));
+  }
+  return state;
+}
+
 // VS Code gives what activate returns to any extension that asks (vscode.extensions.getExtension(…).exports), so it
 // returns nothing: Agentic Works' object holds the context, with the secret storage where the Teams part keeps a
-// sign-in code's tokens (docs/notes/101, 2026-12-06).
+// sign-in code's tokens (docs/notes/101, 2026-12-06). With agenticWorks.companySource set, the company's file is read
+// from its location first, waited on for at most 3 s (src/companySource.js, note 137): activate then returns a promise
+// of nothing, and the start goes on with the copy there is whatever happens.
 function activate(context, options) {
-  start(context, options);
+  closed = false;
+  let source = '';
+  try {
+    source = String(vscode.workspace.getConfiguration('agenticWorks').get('companySource', '') || '').trim();
+  } catch (_) { /* no setting: no location */ }
+  if (!source) {
+    start(context, options);
+    return undefined;
+  }
+  const opts = options || {};
+  return syncAtStart({ source, home: os.homedir(), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.companyWait !== undefined ? { wait: opts.companyWait } : {}) })
+    .catch((err) => ({ result: { state: 'unreachable', reason: errorText(err) }, done: null }))
+    .then(({ result, done }) => {
+      if (closed) return;   // the window closed while the location was read: nothing to start
+      start(context, { ...opts, companySync: result, companySyncDone: done });
+    });
 }
 
 async function deactivate() {
+  closed = true;
   if (!agenticWorks) return;
   const r = agenticWorks;
   agenticWorks = null;

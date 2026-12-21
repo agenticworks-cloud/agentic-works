@@ -536,6 +536,10 @@ assert.deepStrictEqual(out.pop(), { type: 'openSettings' });
   assert.strictEqual(out.length, n, 'not twice while it runs');
   assert.ok(button(c, 'Getting a key…') && button(c, 'Getting a key…').disabled && !button(c, 'Get a key'), 'the button says it is running');
   assert.ok(!!button(c, 'Cancel'), 'Cancel while it runs');
+  // and looks it: faded, with no hand over it, beside Cancel, which is to be clicked (Sean, 2026-12-21: "the button is
+  // still clickable")
+  const look = (b) => { const s = w.getComputedStyle(b); return [s.opacity || '1', s.cursor]; };   // jsdom leaves an opacity no rule sets empty: 1
+  assert.deepStrictEqual([look(button(c, 'Getting a key…')), look(button(c, 'Cancel'))], [['0.5', 'default'], ['1', 'pointer']]);
   host({ type: 'state', state: helperState('Getting your Example Gateway key…') });
   assert.ok(shown(c.querySelector('.waiting')) && c.querySelector('.waiting').textContent === 'Getting your Example Gateway key…', 'the step says so (the host\'s waiting line)');
   // it can't: the reason, Try again, Open the key page, the key field, Check and save

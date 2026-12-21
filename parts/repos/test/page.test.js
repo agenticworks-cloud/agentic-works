@@ -854,3 +854,23 @@ console.log('SELECTED ROWS PAGE OK');
   assert.ok(!lines.find((l) => l.startsWith(' add')).includes('data-vscode-context'));
   console.log('TOUCH BUTTONS OK');
 }
+
+// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): narrowWatch tells the host when the view is at the
+// side bar's minimum width, at load and as it changes, so it can tell a drag that shut the side bar from Ctrl+B
+{
+  const win = (w) => { const o = { innerWidth: w, fns: [], addEventListener: (t, fn) => { if (t === 'resize') o.fns.push(fn); } }; o.resize = (nw) => { o.innerWidth = nw; o.fns.forEach((f) => f()); }; return o; };
+  const posted = [], w = win(1024);
+  P.narrowWatch(w, (m) => posted.push(m));
+  assert.deepStrictEqual(posted, [], 'wide at load: nothing to say');
+  w.resize(170); w.resize(172);
+  assert.deepStrictEqual(posted, [{ type: 'sideBarNarrow', narrow: true }], 'at the minimum, said once');
+  w.resize(0);
+  assert.strictEqual(posted.length, 1, 'hidden is no width');
+  w.resize(300);
+  assert.deepStrictEqual(posted.at(-1), { type: 'sideBarNarrow', narrow: false }, 'wide again');
+  w.resize(0);
+  assert.strictEqual(posted.length, 2, 'hidden from wide, as Ctrl+B does: nothing said');
+  const atLoad = []; P.narrowWatch(win(176), (m) => atLoad.push(m));
+  assert.deepStrictEqual(atLoad, [{ type: 'sideBarNarrow', narrow: true }], 'at the minimum when loaded: said at once');
+  console.log('NARROW WATCH OK');
+}

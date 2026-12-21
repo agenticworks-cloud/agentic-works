@@ -45,7 +45,7 @@ const { getStartedHtml } = require('./getStartedPage');
 const { stepDetails } = require('./stepDetails');
 const { companyEmail, EMAIL_KEY } = require('./company');
 const { SignInActions } = require('./signInActions');
-const { CONNECTION_KEYS } = require('./connections');
+const { CONNECTION_KEYS, stepsOff } = require('./connections');
 const { gitAddressLine } = require('./gitIdentity');
 
 const VIEW_TYPE = 'agenticWorks.getStarted';
@@ -316,7 +316,7 @@ class GetStarted {
   // workspace switches on has none; the sign-in step only while the company file names its profile
   leftForUser(done) {
     return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS)
-      .filter((id) => !done[id] && (id !== 'companySignIn' || this.hasSignIn())
+      .filter((id) => !done[id] && !stepsOff(this.vscode).includes(id) && (id !== 'companySignIn' || this.hasSignIn())
         && (PART_OF[id] ? this.onForUser(PART_OF[id]) : this.shown(id)));
   }
 
@@ -412,6 +412,7 @@ class GetStarted {
   }
 
   shown(id) {
+    if (stepsOff(this.vscode).includes(id)) return false;   // the company's short list (note 137)
     if (id === 'tools') return this.agenticWorks.hasTools();
     if (id === 'email') { const c = this.company(); return !!(c && c.email); }
     if (id === 'parts') return true;

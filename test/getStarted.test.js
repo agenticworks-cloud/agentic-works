@@ -664,6 +664,34 @@ test('the last step done on the page records the walkthrough finished on this ma
   }
 });
 
+// The company's short list (note 137): a step in agenticWorks.getStarted.stepsOff isn't shown and doesn't count toward
+// the walkthrough's finish
+test('a step in agenticWorks.getStarted.stepsOff is left out of the page and of the finish', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  try {
+    const s = await pageSetup(null, { 'agenticWorks.getStarted.stepsOff': ['secrets'] });
+    const st = await s.stateOf();
+    assert.ok(st.steps.length > 3 && !st.steps.some((x) => x.id === 'secrets'), 'the page has no secrets step');
+    assert.ok(st.steps.some((x) => x.id === 'codebase'), 'the others stay');
+    for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => {};
+    for (const key of ['kestrel.signedIn', 'jay.signedIn', 'chirp.signedIn', 'perch.claudeConnected']) {
+      await s.run('setContext', key, true); await s.stateOf();
+    }
+    await s.page.receive({ type: 'notNow', step: 'skillPack' });
+    s.ui.config['agents.codebaseIndex.enabled'] = true;
+    s.ui.changeConfig(['agents.codebaseIndex.enabled']);
+    await s.stateOf();
+    await s.page.receive({ type: 'partsDone' }); await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), true, 'finished with secrets never done');
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
 // The side bar's view at a start (docs/notes/101, 2026-12-15): VS Code opens the Explorer on a start that isn't a
 // reload, so Agentic Works opens the last of its own side bar views again, which its parts' views tell it of through
 // the sideBarViews service; a view that shows by itself (a reload), the first start's Perch, or its part off, wins
@@ -708,6 +736,21 @@ test("a start reopens the side bar's last view of Agentic Works', unless it show
     env.views.value.shown('perch.main', false);
     await new Promise((r) => setTimeout(r, 1100));
     assert.strictEqual(env.ws.get('agenticWorks.sideBar.last'), 'none', 'on a view not ours, or closed');
+    await env.extension.deactivate();
+    // the side bar dragged closed (docs/notes/101, 2026-12-20): a view hidden while its page says it is at the side
+    // bar's minimum width is opened again, the focus back in the editor, with agenticWorks.sideBar.keep on; off (the
+    // default) it stays hidden
+    env = await begin({ last: 'chirp', config: { 'agenticWorks.sideBar.keep': true }, editor: true });
+    env.order.length = 0;
+    env.views.value.narrowed('chirp.sidebar', true); env.views.value.shown('chirp.sidebar', false);
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(env.order, ['chirp', 'editor'], 'dragged closed: Teams again, then the focus back in the editor');
+    await env.extension.deactivate();
+    env = await begin({ last: 'chirp' });
+    env.order.length = 0;
+    env.views.value.narrowed('chirp.sidebar', true); env.views.value.shown('chirp.sidebar', false);
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(env.order, [], 'the setting off: it stays hidden');
     await env.extension.deactivate();
     env = await begin({ last: 'chirp', showsItself: true });
     assert.deepStrictEqual(env.order, [], 'a reload: VS Code showed it; nothing opened');

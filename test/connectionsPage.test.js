@@ -401,6 +401,9 @@ test("the walkthrough's row removed while Connect Claude's control fetches a key
   p.out.length = 0;
   getKey.click();
   assert.deepStrictEqual([p.out, getKey.textContent], [[{ type: 'agents', request: { type: 'getKey' } }], 'Getting a key…']);
+  // and looks it: faded, with no hand over it (Sean, 2026-12-21: "the button is still clickable")
+  const look = (b) => { const s = p.d.defaultView.getComputedStyle(b); return [s.opacity || '1', s.cursor]; };   // jsdom leaves an opacity no rule sets empty: 1
+  assert.deepStrictEqual(look(getKey), ['0.5', 'default']);
   // its profile removed in another window meanwhile: its row goes, and no row has the control
   const others = (rows) => rows.filter((r) => r.id !== 'profile:p-1');
   p.state(profileState(others(walkthrough('profile:p-1')), { controls: fetching }));
@@ -410,7 +413,7 @@ test("the walkthrough's row removed while Connect Claude's control fetches a key
   // marked on another profile: the control there says Get a key, not Getting a key…
   p.state(profileState(others(walkthrough('profile:company')), { controls: KEY }));
   assert.ok(p.row('profile:company').contains(getKey));
-  assert.deepStrictEqual([getKey.textContent, getKey.disabled], ['Get a key', false]);
+  assert.deepStrictEqual([getKey.textContent, getKey.disabled, look(getKey)], ['Get a key', false, ['1', 'pointer']]);
 });
 
 test("a Change… row's details say what Change… does, and a sign-in's what Sign In does (R65)", () => {

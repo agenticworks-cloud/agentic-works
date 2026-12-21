@@ -22,6 +22,7 @@ const { randomBytes } = require('node:crypto');
 const { connectionsHtml } = require('./connectionsPage');
 const { cleanAnswer, pageRows, addAt, clock, PROFILE } = require('./connectionRows');
 const { SignInActions, HANDLED } = require('./signInActions');
+const { STEPS_OFF_ALLOWED } = require('./company');
 
 const VIEW_TYPE = 'agenticWorks.connections';
 const PLAIN_MS = 2000;
@@ -42,6 +43,13 @@ const PROFILE_ACTIONS = ['signIn', 'deviceCode', 'change', 'rename', 'remove'];
 const CONNECTION_KEYS = [...SIGNAL_OF.keys()];
 // a configuration change of these draws the page again: the parts' switches, Jira's site and token file, Teams' token file
 const WATCHED_SETTINGS = ['agenticWorks', 'jira', 'teams.signIn.tokenFile'];
+
+// the steps agenticWorks.getStarted.stepsOff leaves out (the company's short list, note 137): the names it allows, as an
+// array, and nothing else; Get started and this page both read it
+function stepsOff(vscode) {
+  const v = vscode.workspace.getConfiguration('agenticWorks').get('getStarted.stepsOff');
+  return Array.isArray(v) ? v.filter((id) => STEPS_OFF_ALLOWED.includes(id)) : [];
+}
 const TIMERS = { set: (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return t; }, clear: (t) => clearTimeout(t) };
 
 const errorMessage = (e) => (e && e.message) || String(e);
@@ -264,7 +272,13 @@ class Connections {
   // they take Claude's place and Codex's goes (pageRows); until then, today's claude and codex rows show (R64)
   shown() {
     const on = (id) => this.on(id);
-    return { github: on('pullRequests') || on('repos'), claude: on('agents'), tools: this.agenticWorks.hasTools(), teams: on('teams'), jira: on('jira'), codex: on('agents') };
+    const off = stepsOff(this.vscode);   // a step left out of Get started has no row here either
+    return { github: on('pullRequests') || on('repos'), claude: on('agents') && !off.includes('claude'), tools: this.agenticWorks.hasTools() && !off.includes('tools'), teams: on('teams'), jira: on('jira'), codex: on('agents'), companyFile: this.companySource() !== '' };
+  }
+  // agenticWorks.companySource, the company's file's location; '' when none is set
+  companySource() {
+    const v = this.vscode.workspace.getConfiguration('agenticWorks').get('companySource', '');
+    return typeof v === 'string' ? v.trim() : '';
   }
   rowIds() { return Object.entries(this.shown()).filter(([, shown]) => shown).map(([id]) => id); }
 
@@ -304,7 +318,7 @@ class Connections {
       const t = id ? tools.find((r) => r.id === id) : null;
       return t && t.doneWhen ? t.doneWhen.file : '';
     };
-    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, now: this.now() });
+    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, companyFile: { source: this.companySource(), sync: this.agenticWorks.companySync }, now: this.now() });
   }
 
   state() {
@@ -424,4 +438,4 @@ class Connections {
   }
 }
 
-module.exports = { Connections, CONNECTION_KEYS, VIEW_TYPE };
+module.exports = { Connections, CONNECTION_KEYS, VIEW_TYPE, stepsOff };

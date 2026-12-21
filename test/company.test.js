@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { companyFile, readCompany, OWN_SKILL_IDS, HOOK_EVENTS } = require('../src/company');
+const { companyFile, readCompany, OWN_SKILL_IDS, HOOK_EVENTS, STEPS_OFF_ALLOWED } =require('../src/company');
 
 const EXAMPLE = { name: 'Example Co',
   gateway: { name: 'Example Gateway', baseUrls: ['https://ai.example.com/llm-api', 'https://public.example.com/llm-api'],
@@ -37,6 +37,15 @@ function invalid(data, at) {
 
 assert.strictEqual(companyFile({ env: { AGENTIC_WORKS_COMPANY_FILE: '/x/c.json' }, home: '/h' }), '/x/c.json');
 assert.strictEqual(companyFile({ env: {}, home: '/h' }), '/h/.config/agentic-works/company.json');
+{ // the copy unpacked from the company's location (src/companySource.js, note 137), when there is one
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-company-file-'));
+  fs.mkdirSync(path.join(h, '.config', 'agentic-works', 'company'), { recursive: true });
+  assert.strictEqual(companyFile({ env: {}, home: h }), path.join(h, '.config', 'agentic-works', 'company.json'), 'a folder without company.json is no copy');
+  fs.writeFileSync(path.join(h, '.config', 'agentic-works', 'company', 'company.json'), '{}');
+  assert.strictEqual(companyFile({ env: {}, home: h }), path.join(h, '.config', 'agentic-works', 'company', 'company.json'));
+  assert.strictEqual(companyFile({ env: { AGENTIC_WORKS_COMPANY_FILE: '/x/c.json' }, home: h }), '/x/c.json');
+  fs.rmSync(h, { recursive: true, force: true });
+}
 
 const ok = read(EXAMPLE);
 assert.strictEqual(ok.ok, true, ok.error);
@@ -54,7 +63,8 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
-assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null });
+assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null,
+  version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
 // one alone. A bad part is dropped with a note; the rest of the file loads
@@ -515,6 +525,36 @@ invalid({ ...clone(EXAMPLE), steps: { tools: 5 } }, 'steps.tools');
   const skillsDir = path.join(__dirname, '..', 'skills');
   const shipped = fs.readdirSync(skillsDir).filter((d) => fs.existsSync(path.join(skillsDir, d, 'SKILL.md'))).sort();
   assert.deepStrictEqual(OWN_SKILL_IDS, shipped);
+}
+
+// the fields for publishing the company file (note 137)
+{
+  const r = read({ name: 'Acme', version: 3, parts: { repos: false }, statusBar: true,
+    newTabs: { claude: false }, stepsOff: ['secrets'], activityBar: ['search', 'ai'] });
+  assert.strictEqual(r.company.version, 3);
+  assert.deepStrictEqual(r.company.parts, { repos: false });
+  assert.strictEqual(r.company.statusBar, true);
+  assert.deepStrictEqual(r.company.newTabs, { claude: false });
+  assert.deepStrictEqual(r.company.stepsOff, ['secrets']);
+  assert.deepStrictEqual(r.company.activityBar, ['search', 'ai']);
+  const d = read({ name: 'Acme' });
+  assert.deepStrictEqual([d.company.version, d.company.parts, d.company.statusBar, d.company.stepsOff],
+    [0, {}, null, null]);
+  assert.deepStrictEqual([d.company.newTabs, d.company.activityBar, d.company.published], [{}, null, null]);
+  const bad = read({ name: 'Acme', version: -1, stepsOff: ['github'], parts: { repos: 'no' } });
+  assert.ok(bad.ok && bad.company.version === 0 && bad.company.stepsOff === null && bad.notes.length === 3);
+  assert.deepStrictEqual(read({ name: 'Acme', stepsOff: [] }).company.stepsOff, []);
+  const pub = read({ name: 'Acme', published: { at: '2026-12-20T10:00:00.000Z', by: '1.2.3' } });
+  assert.deepStrictEqual(pub.company.published, { at: '2026-12-20T10:00:00.000Z', by: '1.2.3' });
+  const more = read({ name: 'Acme', version: 1.5, published: { at: 5 }, statusBar: 'yes',
+    newTabs: { claude: 1, codex: true, x: true }, parts: { teams: true, nope: true }, stepsOff: 'email',
+    activityBar: ['search', 'git'] });
+  assert.ok(more.ok);
+  const c = more.company;
+  assert.deepStrictEqual([c.version, c.published, c.statusBar, c.stepsOff], [0, null, null, null]);
+  assert.deepStrictEqual([c.newTabs, c.parts, c.activityBar], [{ codex: true }, { teams: true }, null]);
+  assert.strictEqual(more.notes.length, 8, JSON.stringify(more.notes));
+  assert.deepStrictEqual(STEPS_OFF_ALLOWED, ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase']);
 }
 
 // the two copies are identical

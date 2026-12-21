@@ -357,6 +357,9 @@ folders, which no workspace covers, so every read asked ([Asked](#asked)).
   "Claude" otherwise *(Sean, for his company's works: its gateway's name)*. The switches are for every Claude tab, whichever
   backend it runs on *(builder's call)*.
 - **All** turns every switch of its column on or off. When the rows differ it shows as neither *(builder's call)*.
+- **A switch looks** like every other in Agentic Works (note [101](101-agentic-works.md), *One switch for every tab*,
+  2026-12-20): a small box with a square knob, at the left off and at the right on; neither is a dashed box with the
+  knob half way.
 - **For Claude, off means the tab asks**, with the card it shows today *(builder's call)*. Nothing is refused that
   would not be refused today.
 - **For Codex, off means the sandbox does not allow it**, since a Codex tab cannot ask. Its two switches stand for

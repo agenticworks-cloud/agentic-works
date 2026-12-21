@@ -3,6 +3,11 @@
   'use strict';
   const vscode = acquireVsCodeApi();
   const d = document;
+  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width
+  let atMinWidth = false;
+  const saySideBarWidth = () => { const w = window.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; vscode.postMessage({ type: 'sideBarNarrow', narrow: n }); } };
+  window.addEventListener('resize', saySideBarWidth); saySideBarWidth();
   const saved = vscode.getState() || {};
   // the tree shows one path at a time: the keys from an epic down to the ticket whose children are shown
   if (!Array.isArray(saved.path)) saved.path = [];

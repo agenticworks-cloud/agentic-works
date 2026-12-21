@@ -22,9 +22,18 @@ PR's title, with the tags and releases. The design, and why it is as it is, is
 - The job reads the private repo (contents, statuses, pull requests) with the workflow's own token. It reads nothing
   from the run that started it.
 - **The App's token**: a GitHub App of the organization, "Agentic Works Publisher", installed on the public repo
-  alone. Its key is a secret and its id a variable of the environment `publish`. A step of the job makes an
-  installation token for the public repo alone (`actions/create-github-app-token`), good for an hour at most; the next
-  step passes it to `publish.js` in its environment, and it is never printed. No other step has the key.
+  and, since note 138, the site repo (below). Its key is a secret and its id a variable of the environment `publish`.
+  A step of the job makes an installation token for the public repo alone (`actions/create-github-app-token`), good
+  for an hour at most; the next step passes it to `publish.js` in its environment, and it is never printed. No other
+  step has the key.
+- **The site repo.** The Pages site's files are awp's `site/`. When the run is given `SITE_REPO`
+  (`agenticworks-cloud/agenticworks-cloud.github.io`) and `SITE_TOKEN`, it then puts each merge's `site/` there as one
+  commit under the PR's title, up to the commit the public code head stands at and no further. The App is installed on
+  the site repo too, and a second step of the job makes an installation token for it alone, contents write only, no
+  workflows permission; neither token can write to the other repo. The site repo's ruleset lets only the App push.
+  Why it is as it is, its summary words and its switch-over:
+  [note 138](../../docs/notes/138-the-site-through-review.md). `make release-site` makes the installer's branch of
+  awp for a PR.
 - It does not merge anything: that is the review's ([security review](../security-review/README.md)).
 
 ## The files

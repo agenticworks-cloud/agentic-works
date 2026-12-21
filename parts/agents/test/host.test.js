@@ -4644,7 +4644,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(v.events(c).filter((e) => e.kind === 'insert').pop().text, 'Hello', 'the message, back in the box');
     m.ui.executed.length = 0;
     v.fire({ type: 'noteAction', sid: c, action: 'gatewayKey' }); await flush();
-    assert.deepStrictEqual(m.ui.executed, ['perch.connectClaude'], 'Get a Key opens the gateway panel, where a key is got');
+    // Get a Key goes straight to the key, with no Connect Claude before it (Sean, 2026-12-21): the gateway form, which
+    // here, with no company gateway, has no Get a key to press, and waits for a token
+    const form = m.ui.panels.filter((p) => p.viewType === 'perch.gatewaySetup' && !p.disposed);
+    assert.deepStrictEqual([form.length, m.ui.executed, m.ui.panels.some((p) => p.viewType === 'perch.connectClaude')], [1, [], false], 'Get a Key opens the gateway form, where a key is saved');
+    form[0].fire({ type: 'ready' });
+    assert.deepStrictEqual(form[0].got.map((x) => x.type), ['state'], 'nothing pressed');
     // the next turn may be refused again, and is said again; no reason given: the status alone
     ag.finish(); await flush();
     v.fire({ type: 'send', sid: c, text: 'again' }); await flush();
@@ -5083,6 +5088,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // the Saved box's button: a Claude tab on the gateway
       p.fire({ type: 'newTab' }); await flush();
       assert(m.ui.executed.includes('perch.newClaudeGateway'), 'New Claude Tab on the Gateway');
+      // hidden by agenticWorks.agents.claudeTabButton (note 137): the button opens nothing
+      m.changeConfig({ 'agents.claudeTabButton': false }); await flush();
+      const ran = m.ui.executed.filter((c) => c === 'perch.newClaudeGateway').length;
+      p.fire({ type: 'newTab' }); await flush();
+      assert.strictEqual(m.ui.executed.filter((c) => c === 'perch.newClaudeGateway').length, ran, 'the setting off: no tab');
+      m.changeConfig({ 'agents.claudeTabButton': true }); await flush();
       // opened again: the same tab; shown the file again, without the token
       m.commands['perch.setUpGateway']();
       assert.strictEqual(forms().length, 1, 'one form at a time');
@@ -5457,6 +5468,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.commands['perch.newClaude']().way(), 'signIn', 'a new tab: on claude (personal), which Connect Claude set up last, so the last used (note 205)');
 
       // New Claude Tab: Agentic Works', beside the walkthrough
+      m.changeConfig({ 'agents.claudeTabButton': false }); await flush();
+      p.fire({ type: 'newTab' }); await flush();
+      assert(!m.ui.executed.includes('agenticWorks.newClaudeTab'), 'the setting off (note 137): no tab');
+      m.changeConfig({ 'agents.claudeTabButton': true }); await flush();
       p.fire({ type: 'newTab' }); await flush();
       assert(m.ui.executed.includes('agenticWorks.newClaudeTab'));
       m.perch.dispose();
@@ -5954,9 +5969,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       p.fire({ type: 'gateway' });
       const form = m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed)[0];
       assert(form, 'the gateway way opens Agents: Set Up a Gateway…');
+      const reveals = p.reveals;
       form.fire({ type: 'save', baseUrl: '', token: 'sk-good', models: {} });
       await until(() => last().type === 'saved');
       assert.deepStrictEqual(last(), { type: 'saved', way: 'gateway', terminalNote: '' });
+      assert.strictEqual(p.reveals, reveals, 'Saved with no question: the panel stays behind the form, which says Saved itself');
       assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'gateway');
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { env: { ANTHROPIC_MODEL: 'router-auto', ANTHROPIC_BASE_URL: PUBLIC, CLAUDE_CODE_USE_BEDROCK: '0' }, apiKeyHelper: `cat '${keyFile}'` }, 'terminal claude on the gateway, its key read from the company\'s key file');
       assert.strictEqual(m.globalState._dump()['perch.terminal.written']['env.ANTHROPIC_BASE_URL'], PUBLIC, 'the record the address re-check follows');
@@ -5966,6 +5983,24 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([s.onGateway(), s.way()], [true, 'gateway'], 'new Claude tabs on the gateway');
       m.perch.dispose();
     } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---- Connect Claude's Set Up…: the gateway form opens in the panel's own group, in front of it. Beside it, VS Code
+  // made a new group whenever the group to its right was the chats', which Perch locks (Sean, 2026-12-20: "it created
+  // yet anohter page, but in a split window")
+  {
+    const m = install(); await flush();
+    for (const [col, want, why] of [[1, 1, 'in the first group'], [3, 3, 'in the third group'], [undefined, -1, 'a panel VS Code puts in no column: the group in front']]) {
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+      p.viewColumn = col;   // where VS Code put the panel
+      p.fire({ type: 'ready' });
+      p.fire({ type: 'gateway' });
+      const form = m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed)[0];
+      assert.strictEqual(form.viewColumn, want, `the gateway form opens where the panel is, ${why}`);
+      form.dispose(); p.dispose();
+    }
+    m.perch.dispose();
   }
 
   // ---- Connect Claude's conflicts survive its page being hidden (the gateway form in front), and are asked again when the file changed
@@ -5984,18 +6019,24 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const m = install(undefined, { config: { 'claude.gatewayEnv': file }, company, meter: { claudeDir, settingsPath } }); await flush();
       m.commands['perch.connectClaude']();
       const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0], last = () => p.got[p.got.length - 1];
+      p.viewColumn = 1;   // where VS Code put the panel
       p.fire({ type: 'ready' });
       p.fire({ type: 'gateway' });
       const form = m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed)[0];
-      assert.strictEqual(form.viewColumn, 2, 'the gateway form opens beside the panel');
-      // the panel hidden: VS Code delivers nothing to its page
+      assert.strictEqual(form.viewColumn, 1, 'the gateway form opens in the panel\'s group, in front of it');
+      // the panel hidden behind the form: VS Code delivers nothing to its page
+      p.show(false);
       const deliver = p.webview.postMessage; let hidden = true;
       p.webview.postMessage = (msg) => (hidden ? Promise.resolve(false) : deliver(msg));
+      const shown = [], reveal = p.reveal.bind(p);
+      p.reveal = (column, preserveFocus) => { shown.push([column, preserveFocus]); return reveal(column, preserveFocus); };
       const n = p.got.length;
       form.fire({ type: 'save', baseUrl: '', token: 'sk-good', models: {} });
       await until(() => m.globalState._dump()['perch.claude.connection'] === 'gateway' && m.perch.connect.pending);
       await flush();
       assert.strictEqual(p.got.length, n, 'nothing reached the hidden page');
+      // its question comes to the front of its group, in front of the form, and the focus stays where it was
+      assert.deepStrictEqual(shown, [[undefined, true]], 'the panel shown where it is, without the focus');
       // shown again: a page made anew asks, and is shown the state, then the conflict
       hidden = false;
       p.fire({ type: 'ready' });
@@ -6015,6 +6056,111 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(p.got.slice(-2).map((x) => x.type), ['state', 'saved']);
       m.perch.dispose();
     } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---- Connect Claude closed while the gateway form's save is still being recorded: its question isn't shown
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-connect-closed-'));
+    const realFetch = globalThis.fetch, realHome = process.env.HOME;
+    try {
+      process.env.HOME = dir;
+      const file = path.join(dir, 'gateway-env'), company = path.join(dir, 'company.json'), keyFile = path.join(dir, 'keys', 'token');
+      const claudeDir = path.join(dir, '.claude'), settingsPath = path.join(claudeDir, 'settings.json');
+      fs.writeFileSync(company, JSON.stringify({ name: 'Example Co', gateway: { name: 'Example Gateway', baseUrls: ['https://public.example.com/llm-api'], keyPage: 'https://ai.example.com/keys', env: { ANTHROPIC_MODEL: 'router-auto' }, keyFiles: [keyFile], terminal: true } }));
+      fs.mkdirSync(claudeDir); fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_MODEL: 'mine' } }));
+      globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'router-auto' }] }), json: async () => ({ data: [{ id: 'router-auto' }] }) });
+      const m = install(undefined, { config: { 'claude.gatewayEnv': file }, company, meter: { claudeDir, settingsPath } }); await flush();
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+      p.viewColumn = 1;
+      p.fire({ type: 'ready' });
+      p.fire({ type: 'gateway' });
+      const form = m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed)[0];
+      p.show(false);
+      const shown = []; p.reveal = (column, preserveFocus) => { shown.push([column, preserveFocus]); };
+      // the panel closed just as the save is recorded, its question asked
+      const recorded = m.perch.connectSaved;
+      m.perch.connectSaved = async function (...a) { await recorded.apply(this, a); p.dispose(); };
+      form.fire({ type: 'save', baseUrl: '', token: 'sk-good', models: {} });
+      await until(() => p.disposed); await flush();
+      assert.deepStrictEqual(shown, [], 'a closed panel is not shown');
+      m.perch.dispose();
+    } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---- the gateway form's save that Connect Claude can't record: the form hid the panel, whose page VS Code tells
+  // nothing while hidden, so its error is kept for the page made anew, and the panel comes to the front of its group as
+  // for a question, the focus left where it is; once shown, it is said no more. A page in view (the form moved to
+  // another group) is told at once; a panel closed meanwhile is left alone
+  for (const how of ['hidden', 'in view', 'closed']) {
+    const closed = how === 'closed';
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-connect-failed-'));
+    const realFetch = globalThis.fetch, realHome = process.env.HOME;
+    try {
+      process.env.HOME = dir;
+      const file = path.join(dir, 'gateway-env'), company = path.join(dir, 'company.json'), keyFile = path.join(dir, 'keys', 'token');
+      const claudeDir = path.join(dir, '.claude'), settingsPath = path.join(claudeDir, 'settings.json');
+      fs.writeFileSync(company, JSON.stringify({ name: 'Example Co', gateway: { name: 'Example Gateway', baseUrls: ['https://public.example.com/llm-api'], keyPage: 'https://ai.example.com/keys', env: { ANTHROPIC_MODEL: 'router-auto' }, keyFiles: [keyFile], terminal: true } }));
+      globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'router-auto' }] }), json: async () => ({ data: [{ id: 'router-auto' }] }) });
+      const m = install(undefined, { config: { 'claude.gatewayEnv': file }, company, meter: { claudeDir, settingsPath } }); await flush();
+      m.commands['perch.connectClaude']();
+      const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+      p.viewColumn = 1;
+      p.fire({ type: 'ready' });
+      p.fire({ type: 'gateway' });
+      const form = m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed)[0];
+      let hidden = how !== 'in view';
+      if (hidden) p.show(false);
+      const deliver = p.webview.postMessage;
+      p.webview.postMessage = (msg) => (hidden ? Promise.resolve(false) : deliver(msg));
+      const shown = [], reveal = p.reveal.bind(p);
+      p.reveal = (column, preserveFocus) => { shown.push([column, preserveFocus]); return reveal(column, preserveFocus); };
+      // terminal claude's settings can't be written; closed, the panel goes just as the save is recorded
+      const denied = Object.assign(new Error(`EACCES: permission denied, open '${settingsPath}'`),
+        { code: 'EACCES', syscall: 'open' });
+      const said = { type: 'verdict', way: 'gateway', text: denied.message, ok: false, canForce: false };
+      m.perch.connectSaved = async () => { if (closed) p.dispose(); throw denied; };
+      const n = p.got.length;
+      form.fire({ type: 'save', baseUrl: '', token: 'sk-good', models: {} });
+      await until(() => shown.length > 0 || p.disposed); await flush(); await wait(20);
+      if (closed) {
+        assert.deepStrictEqual(shown, [], 'a closed panel is not shown');
+      } else if (how === 'in view') {
+        assert.deepStrictEqual([p.got.slice(n), shown], [[said], [[undefined, true]]], 'a page in view told at once');
+      } else {
+        assert.strictEqual(p.got.length, n, 'nothing reached the hidden page');
+        assert.deepStrictEqual(shown, [[undefined, true]], 'the panel shown where it is, without the focus');
+        // shown, its page made anew asks: the state, then the error
+        hidden = false;
+        p.fire({ type: 'ready' });
+        assert.deepStrictEqual(p.got.slice(n), [{ type: 'state', state: p.got[n].state }, said]);
+        const k = p.got.length;
+        p.fire({ type: 'ready' });
+        assert.deepStrictEqual(p.got.slice(k).map((x) => x.type), ['state'], 'the error said once');
+      }
+      m.perch.dispose();
+    } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+
+  // ---- Set Up… with the gateway form open already: shown where it is, not moved to Connect Claude's group
+  {
+    const m = install(); await flush();
+    m.commands['perch.connectClaude']();
+    const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed)[0];
+    p.viewColumn = 1;
+    p.fire({ type: 'ready' });
+    p.fire({ type: 'gateway' });
+    const forms = () => m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed);
+    const form = forms()[0];
+    form.viewColumn = 2;   // moved to another group since
+    const shown = [], reveal = form.reveal.bind(form);
+    form.reveal = (column, preserveFocus) => { shown.push([column, preserveFocus]); return reveal(column, preserveFocus); };
+    p.fire({ type: 'gateway' });
+    assert.deepStrictEqual([forms().length, shown], [1, [[undefined, undefined]]],
+      'the form open already: shown where it is, not opened again');
+    form.dispose(); p.dispose(); m.perch.dispose();
   }
 
   // ---- the model pill on the gateway: the gateway's names, from the file; a model of Claude's catalog is let go when a tab moves there
@@ -8507,6 +8653,27 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // ======================================================================== a Claude tab on the gateway
+  // The company's short list (note 137): agenticWorks.agents.claudeTabButton and codexTabButton, true unless set false,
+  // hide the New Claude (and Claude on the gateway) and New Codex Tab entries, and leave the kind out of the tab lists
+  {
+    const kinds = (m) => m.perch.freshKinds().map((k) => k.kind);
+    const tabButton = (m, key) => m.ui.contexts.filter((c) => c[0] === key).pop();
+    const on = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+    assert.deepStrictEqual([kinds(on), tabButton(on, 'agenticWorks.claudeTabButton'), tabButton(on, 'agenticWorks.codexTabButton')],
+      [['claude', 'codex'], ['agenticWorks.claudeTabButton', true], ['agenticWorks.codexTabButton', true]], 'by default both are on offer');
+    const noClaude = install(undefined, { config: { newTabs: 'editor', 'agents.claudeTabButton': false } }); await flush();
+    assert.deepStrictEqual([kinds(noClaude), tabButton(noClaude, 'agenticWorks.claudeTabButton'), tabButton(noClaude, 'agenticWorks.codexTabButton')],
+      [['codex'], ['agenticWorks.claudeTabButton', false], ['agenticWorks.codexTabButton', true]], 'Claude off');
+    const noCodex = install(undefined, { config: { newTabs: 'editor', 'agents.codexTabButton': false } }); await flush();
+    assert.deepStrictEqual([kinds(noCodex), tabButton(noCodex, 'agenticWorks.codexTabButton')], [['claude'], ['agenticWorks.codexTabButton', false]], 'Codex off');
+    const pkg = require('../package.json'), menus = pkg.contributes.menus;
+    const whens = (cmd) => [...menus['view/title'], ...menus['editor/title']].filter((e) => e.command === cmd).map((e) => e.when);
+    for (const [cmd, key] of [['perch.newClaude', 'claudeTabButton'], ['perch.newClaudeGateway', 'claudeTabButton'], ['perch.newCodex', 'codexTabButton']]) {
+      const w = whens(cmd);
+      assert.ok(w.length >= 2 && w.every((x) => x.includes(`&& agenticWorks.${key}`)), `${cmd}'s menu entries wait for agenticWorks.${key}: ${w}`);
+    }
+  }
+
   // The gateway is a tab's own backend: its process gets the variables of the user's env file, and the machine's settings do
   // not touch it. The file here is a throwaway; the stub points every other test at a path that does not exist, so the
   // developer's own gateway file is never read.
@@ -8520,7 +8687,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // no file yet: nothing offers a tab on the gateway, but the command and the footer's menu still lead to one
       const gwNow = (mm) => { const g = mm.perch.gateway(); return [g.file, g.exists, g.ok]; };   // the window's gateway file: where, there, in order
       assert.deepStrictEqual([gwNow(m), 'gateway' in v.lastTabs()], [[file, false, false], false], 'no file; the tabs say nothing of it, each pill its own profile\'s');
-      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection'), [['perch.claudeConnected', false], ['perch.companySignedIn', false], ['perch.newTabReady', false], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (and, with no Claude profile, that Claude is not connected: R68, nor a profile new tabs start on ready: note 133)');
+      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection' && !c[0].endsWith('TabButton')),[['perch.claudeConnected', false], ['perch.companySignedIn', false], ['perch.newTabReady', false], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (and, with no Claude profile, that Claude is not connected: R68, nor a profile new tabs start on ready: note 133)');
       m.picks.push((i) => i.gateway); assert.strictEqual(await m.commands['perch.new'](), null, 'the quick pick has no gateway entry');
       await m.commands['perch.newClaudeGateway']();
       let t = v.lastTabs(); const g = t.tabs[0].id;
@@ -12403,6 +12570,81 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const m = open(tabs({ id: 'g', profile: 'p-4' }), { profiles: [HOME_P, GW], config: { 'claude.gatewayEnv': path.join(dir, 'sub') + '/../env' } }); await flush();
       assert.deepStrictEqual([m.perch.get('g').onWindowGateway(), m.perch.isWindowGatewayFile(path.join(dir, 'other'))], [true, false]);
     });
+
+    // ---- a Claude tab's Get a Key, under the gateway's refusal, goes straight to the key (Sean, 2026-12-21: Connect Claude
+    // came first, then the form, a page each). On the window's gateway: its form, where a file would open, never among the
+    // chats (column.js), with the company's Get a key pressed once its page is there; a gateway profile with a file of its
+    // own: Change… on it; off the gateway, an old note's: Connect Claude, as before
+    {
+      const chats = (col, isActive) => ({ viewColumn: col, isActive, tabs: [{ label: 'Claude 1', input: { viewType: 'mainThreadWebview-perch.session' } }] });
+      const files = (col, isActive) => ({ viewColumn: col, isActive, tabs: [{ label: 'a.js', input: { uri: {} } }] });
+      const forms = (m) => m.ui.panels.filter((x) => x.viewType === 'perch.gatewaySetup' && !x.disposed);
+      const getKey = (v, sid) => { v.fire({ type: 'noteAction', sid, action: 'gatewayKey' }); return flush(); };
+      const types = (p, from = 0) => p.got.slice(from).map((x) => x.type);
+
+      await it('Get a Key on the company\'s gateway: its form, where files open, and Get a key pressed, once', async (open) => {
+        const m = open(tabs({ id: 'g', profile: 'company' }), { company: acme }); await flush();
+        const v = view(m); await flush();
+        m.ui.groups = [files(1, false), chats(2, true)];   // the chats' group in front, as when a note's button is pressed
+        await getKey(v, 'g');
+        const [p] = forms(m);
+        assert.deepStrictEqual([forms(m).length, p.viewColumn, m.ui.executed.includes('perch.connectClaude'), m.ui.panels.some((x) => x.viewType === 'perch.connectClaude')], [1, 1, false, false], 'the form, in the files\' group; no Connect Claude');
+        await getKey(v, 'g');   // pressed again before its page is there
+        p.fire({ type: 'ready' });
+        assert.deepStrictEqual([types(p), p.got[0].state.preset.name], [['state', 'getKey'], 'Acme Gateway'], 'the page shown, then its Get a key pressed, once');
+        p.fire({ type: 'ready' });   // shown again, after another tab hid it
+        assert.deepStrictEqual(types(p), ['state', 'getKey', 'state'], 'and not pressed again');
+        // pressed again with the form in view: at once, in the same form, brought to the front
+        const r = p.reveals; await getKey(v, 'g');
+        assert.deepStrictEqual([forms(m).length, types(p, 3), p.reveals], [1, ['getKey'], r + 1]);
+        // with the form behind another tab its page is gone: pressed once it is back
+        p.visible = false; await getKey(v, 'g');
+        assert.deepStrictEqual([types(p, 4), p.reveals], [[], r + 2], 'nothing to a page that is not there; the form brought back');
+        p.fire({ type: 'ready' });
+        assert.deepStrictEqual(types(p, 4), ['state', 'getKey']);
+        // closed, and opened again by Get a Key: a new form, pressed once
+        p.dispose(); await getKey(v, 'g');
+        const [q] = forms(m); q.fire({ type: 'ready' }); q.fire({ type: 'ready' });
+        assert.deepStrictEqual([q === p, types(q)], [false, ['state', 'getKey', 'state']]);
+        // a press that waited on a hidden form closed before it came back is not the next form's: Set Up a Gateway…
+        // opens one with nothing pressed
+        q.visible = false; await getKey(v, 'g'); q.dispose();
+        m.commands['perch.setUpGateway'](); const [f] = forms(m); f.fire({ type: 'ready' });
+        assert.deepStrictEqual(types(f), ['state'], 'nothing pressed');
+      });
+
+      await it('Get a Key opens the form in the group in front when it is not the chats\', and beside them when every group is', async (open) => {
+        const m = open(tabs({ id: 'g', profile: 'company' }), { company: acme }); await flush();
+        const v = view(m); await flush();
+        const asked = [], make = m.vscode.window.createWebviewPanel;
+        m.vscode.window.createWebviewPanel = (...a) => { asked.push(a[2]); return make(...a); };
+        m.ui.groups = [files(1, false), files(2, true), chats(3, false)];   // the tabs in the sidebar, a file in front
+        await getKey(v, 'g'); forms(m)[0].dispose();
+        // a chat and then a file in the group in front (agents.lockGroup off): not the chats', as every tab counts
+        m.ui.groups = [chats(1, false), { ...chats(2, true), tabs: [...chats(2).tabs, ...files(2).tabs] }];
+        await getKey(v, 'g'); forms(m)[0].dispose();
+        m.ui.groups = [chats(1, true)];
+        await getKey(v, 'g');
+        assert.deepStrictEqual(asked, [2, 2, m.vscode.ViewColumn.Beside]);
+      });
+
+      await it('Get a Key on a gateway profile with a file of its own: Change… on it, not the window\'s form', async (open) => {
+        const GWP = { id: 'p-g', name: 'Acme LLM', vendor: 'claude', way: 'gateway', gatewayFile: '~/.config/agentic-works/profiles/p-g/gateway.env', made: { gatewayFile: true } };
+        const m = open(tabs({ id: 'g', profile: 'p-g' }), { profiles: [HOME_P, GWP] }); await flush();
+        const v = view(m); await flush();
+        await getKey(v, 'g');
+        const p = m.ui.panels.filter((x) => x.viewType === 'perch.connectClaude' && !x.disposed).pop();
+        p.fire({ type: 'ready' }); await flush();
+        assert.deepStrictEqual([p.title, addState(p).edit.id, forms(m).length, m.ui.executed.includes('perch.connectClaude')], ['Change a Profile', 'p-g', 0, false]);
+      });
+
+      await it('Get a Key off the gateway, an old note\'s: Connect Claude, as before', async (open) => {
+        const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P] }); await flush();
+        const v = view(m); await flush();
+        await getKey(v, 'h');
+        assert.deepStrictEqual([m.ui.executed.filter((c) => c === 'perch.connectClaude').length, forms(m).length], [1, 0]);
+      });
+    }
 
     // ---- Change… (R12, R49, R54): Connect Claude's panel on one profile's own form, its way fixed
     await it('Change… on a gateway: its form filled in, its way fixed; saved over its file, and the tabs on it take it from their next message', async (open) => {

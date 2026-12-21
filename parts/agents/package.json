@@ -363,17 +363,17 @@
         },
         {
           "command": "perch.newClaude",
-          "when": "view == perch.main",
+          "when": "view == perch.main && agenticWorks.claudeTabButton",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "view == perch.main && perch.gateway",
+          "when": "view == perch.main && perch.gateway && agenticWorks.claudeTabButton",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "view == perch.main",
+          "when": "view == perch.main && agenticWorks.codexTabButton",
           "group": "1_new@2"
         },
         {
@@ -450,17 +450,17 @@
         },
         {
           "command": "perch.newClaude",
-          "when": "activeWebviewPanelId == 'perch.session'",
+          "when": "activeWebviewPanelId == 'perch.session' && agenticWorks.claudeTabButton",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "activeWebviewPanelId == 'perch.session' && perch.gateway",
+          "when": "activeWebviewPanelId == 'perch.session' && perch.gateway && agenticWorks.claudeTabButton",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "activeWebviewPanelId == 'perch.session'",
+          "when": "activeWebviewPanelId == 'perch.session' && agenticWorks.codexTabButton",
           "group": "1_new@2"
         },
         {

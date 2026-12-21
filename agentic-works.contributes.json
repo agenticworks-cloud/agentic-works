@@ -14,6 +14,10 @@
       "title": "Agentic Works: Connections"
     },
     {
+      "command": "agenticWorks.publishCompany",
+      "title": "Agentic Works: Publish Company File"
+    },
+    {
       "command": "agenticWorks.githubSignIn",
       "title": "Agentic Works: Sign In to GitHub"
     },

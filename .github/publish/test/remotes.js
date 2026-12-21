@@ -1,7 +1,8 @@
 'use strict';
-// Stand-ins for Publish's two remotes, on real git: the private repo (a makeRepo clone), the public one (a bare repo)
-// and the empty folder a run works in, with APIs that answer from what the test sets and record their calls. The test
-// file sets GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1 at its top, before this runs git.
+// Stand-ins for Publish's remotes, on real git: the private repo (a makeRepo clone), the public one (a bare repo), the
+// site repo when asked for (bare) and the empty folder a run works in, with APIs that answer from what the test sets
+// and record their calls. The test file sets GIT_CONFIG_GLOBAL=/dev/null and GIT_CONFIG_NOSYSTEM=1 at its top, before
+// this runs git.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -26,17 +27,43 @@ function plainGit(cwd, ...args) {
       GIT_COMMITTER_NAME: 'Someone', GIT_COMMITTER_EMAIL: 'someone@example.com' } }).toString().trim();
 }
 
+/** The site's files the private main gets in "Site files (#1)", and the site repo's first commit holds. */
+const SITE_FILES = { 'index.html': '<p>Example Works</p>\n' };
+
+/**
+ * A bare site repo whose main holds one commit of `files` (folder-relative paths), made as a person, not the App. The
+ * same files give the same tree as the private main's `site/`, so the site head matches that merge (note 138).
+ */
+function makeSiteRepo(files) {
+  const siteDir = tempDir('publish-site-');
+  plainGit(siteDir, 'init', '-q', '--bare', '-b', 'main');
+  const seed = tempDir('publish-site-seed-');
+  plainGit(seed, 'init', '-q', '-b', 'main');
+  for (const [file, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(seed, file)), { recursive: true });
+    fs.writeFileSync(path.join(seed, file), content);
+  }
+  plainGit(seed, 'add', '-A');
+  plainGit(seed, 'commit', '-q', '-m', 'The site as it was');
+  plainGit(seed, 'push', '-q', siteDir, 'main');
+  return siteDir;
+}
+
 /**
  * The private repo `priv` (main with a first commit), the empty bare `pubDir`, the empty `workDir`, and the APIs.
- * `merge(n, title, files)` merges a PR n branch into main as '<title> (#n)' and records it as GitHub's merge of PR n
- * (`pulls`); `statuses` is keyed '<sha> <context>'. `run` calls runPublish; `git` calls are in `gitCalls`.
+ * `merge(n, title, files)` merges a PR n branch into main as '<title> (#n)' (a content of null removes the file) and
+ * records it as GitHub's merge of PR n (`pulls`); `statuses` is keyed '<sha> <context>'. `run` calls runPublish; `git`
+ * calls are in `gitCalls`.
+ * With `site`, a bare `siteDir` whose main holds SITE_FILES, and `run` gives Publish the site repo and its token; the
+ * private main gets those files in site/ by the merge "Site files (#1)" unless `siteInMain` is false.
  */
-function makeRemotes() {
+function makeRemotes({ site = false, siteInMain = true } = {}) {
   const priv = makeRepo({ 'a.txt': 'one\n' });
   const pubDir = tempDir('publish-public-');
   plainGit(pubDir, 'init', '-q', '--bare', '-b', 'main');
   const workDir = tempDir('publish-work-');
   plainGit(workDir, 'init', '-q', '-b', 'main');
+  const siteDir = site ? makeSiteRepo(SITE_FILES) : null;
   const statuses = new Map();
   const pulls = new Map();
   const apiCalls = [];
@@ -48,13 +75,17 @@ function makeRemotes() {
 
   const merge = (n, title, files = {}) => {
     priv.branch(`p${n}`);
-    for (const [file, content] of Object.entries(files)) priv.write(file, content);
+    for (const [file, content] of Object.entries(files)) {
+      if (content === null) priv.remove(file); else priv.write(file, content);
+    }
     priv.commit(`Work ${n}`);
     priv.switch('main');
     const sha = priv.merge(`p${n}`, {}, `${title} (#${n})`);
     pulls.set(n, { merged: true, mergeCommitSha: sha });
     return sha;
   };
+  const siteFiles = Object.fromEntries(Object.entries(SITE_FILES).map(([file, text]) => [`site/${file}`, text]));
+  if (site && siteInMain) merge(1, 'Site files', siteFiles);
 
   const privateApi = {
     statusOf: async (sha, context) => {
@@ -117,7 +148,8 @@ function makeRemotes() {
     };
     const env = { privateUrl: priv.dir, publicUrl: pubDir, privateToken: 'private-token-value',
       publicToken: 'public-token-value', appSlug: 'publisher', byHand: false, allow: [], first: false,
-      checked: false, asOneCommit: false, ...envOver };
+      checked: false, asOneCommit: false, ...(site ? { siteUrl: siteDir, siteToken: 'site-token-value' } : {}),
+      ...envOver };
     const { wrapGit, ...rest } = depsOver;
     const deps = { git: wrapGit ? wrapGit(recording) : recording, privateApi, publicApi,
       log: (line) => log.push(line), summary: (markdown) => summary.push(markdown), ...rest };
@@ -125,8 +157,8 @@ function makeRemotes() {
     return { exitCode, log, summary, gitCalls };
   }
 
-  return { priv, pubDir, workDir, merge, statuses, pulls, apiCalls, privateApi, publicApi, run,
+  return { priv, pubDir, workDir, siteDir, merge, statuses, pulls, apiCalls, privateApi, publicApi, run,
     privateReleases, assetData, publicReleases, releaseCalls };
 }
 
-module.exports = { makeRemotes, plainGit };
+module.exports = { makeRemotes, plainGit, SITE_FILES };

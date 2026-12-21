@@ -20,7 +20,8 @@ function vscodeOpens(w) {
   return opened;
 }
 
-function page(saved0) {
+// `width`: the view's width as the page loads (jsdom's 1024 otherwise)
+function page(saved0, width) {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = saved0;
   const opened = vscodeOpens(w);
@@ -29,6 +30,7 @@ function page(saved0) {
   w.setTimeout = (fn, ms) => { timers.set(++tn, { fn, at: clock + ms }); return tn; };
   w.clearTimeout = (id) => { timers.delete(id); };
   const advance = (ms) => { clock += ms; for (const [id, t] of [...timers]) if (t.at <= clock) { timers.delete(id); t.fn(); } };
+  if (width) w.innerWidth = width;
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send, advance, opened, saved: () => saved };
@@ -1486,4 +1488,23 @@ test("hovering a row shows the person, the words' first lines, and the date and 
   const p = page(); p.send(state({ needs: needs([nrow({ text: 'line one\nline two\nline three' })]) }));
   const t = p.d.querySelector('.needs-row').title;
   assert.ok(t.includes('Ben Carter') && t.includes('line one line two') && !t.includes('line three') && t.includes('2026'));
+});
+
+// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when the view is at the side bar's
+// minimum width, so it can tell a drag that shut the side bar from Ctrl+B
+test("the host hears when the view is at the side bar's minimum width, and when it is wide again", () => {
+  const p = page();
+  const narrow = () => p.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow);
+  const width = (w) => { p.w.innerWidth = w; p.w.dispatchEvent(new p.w.Event('resize')); };
+  assert.deepStrictEqual(narrow(), [], 'wide at load: nothing to say');
+  width(170); width(172);
+  assert.deepStrictEqual(narrow(), [true], 'at the minimum, said once');
+  width(0);
+  assert.deepStrictEqual(narrow(), [true], 'hidden is no width');
+  width(300);
+  assert.deepStrictEqual(narrow(), [true, false], 'wide again');
+  width(0);
+  assert.deepStrictEqual(narrow(), [true, false], 'hidden from wide, as Ctrl+B does: nothing said');
+  const n = page(undefined, 176);
+  assert.deepStrictEqual(n.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
 });

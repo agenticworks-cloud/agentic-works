@@ -8,6 +8,14 @@ const virtualConsole = new VirtualConsole(); virtualConsole.on('jsdomError', (e)
 const raw = getConnectClaudeHtml({ nonce: 'n', cspSource: 'x' });
 assert(/Content-Security-Policy[^>]*script-src 'nonce-n'/.test(raw), 'its script runs by nonce only');
 const html = raw.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+// with agenticWorks.agents.claudeTabButton off (note 137), no New Claude Tab button, and the page's script still runs
+{
+  const off = getConnectClaudeHtml({ nonce: 'n', cspSource: 'x', newTab: false }).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+  assert(!/id="newTab"/.test(off), 'no New Claude Tab button');
+  const sent = [];
+  new JSDOM(off, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(m) }); } });
+  assert.deepStrictEqual(sent.map((m) => m.type), ['ready'], 'the page starts as ever');
+}
 const out = [];
 const dom = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))) }); } });
 const w = dom.window, d = w.document, $ = (id) => d.getElementById(id);

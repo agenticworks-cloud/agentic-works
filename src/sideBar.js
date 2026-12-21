@@ -4,6 +4,9 @@
 // last, per window and folder (workspaceState), and at a start opens it again when VS Code didn't. Its parts' views say
 // when they show or hide through the `sideBarViews` service; a view of VS Code's or another extension's can't be told,
 // so a side bar left on one, or closed, records `none` and starts as VS Code starts it.
+// The side bar dragged closed (docs/notes/101, 2026-12-20): VS Code hides the side bar when its edge is dragged under
+// its minimum width (170 px). A view's page says when it is at that width, so a view hiding then was dragged shut, not
+// hidden with Ctrl+B; with agenticWorks.sideBar.keep on, the side bar is opened again on it.
 
 const KEY = 'agenticWorks.sideBar.last';
 const WAIT_MS = 1000;
@@ -14,10 +17,12 @@ const KNOWN = new Set(Object.values(CONTAINERS));
 
 class SideBarMemory {
   // `state`: a memento (workspaceState); `run`: executeCommand; `isOn(container)`: its part on and started;
-  // `editorActive()`: an editor tab had the focus's group; `setTimer`/`clearTimer`: setTimeout's pair (fakes in tests)
-  constructor({ state, run, isOn, editorActive, log, setTimer = setTimeout, clearTimer = clearTimeout }) {
-    Object.assign(this, { state, run, isOn, editorActive, log, setTimer, clearTimer });
+  // `editorActive()`: an editor tab had the focus's group; `keep()`: the agenticWorks.sideBar.keep setting, read as a
+  // view hides; `setTimer`/`clearTimer`: setTimeout's pair (fakes in tests)
+  constructor({ state, run, isOn, editorActive, log, keep = () => false, setTimer = setTimeout, clearTimer = clearTimeout }) {
+    Object.assign(this, { state, run, isOn, editorActive, log, keep, setTimer, clearTimer });
     this.visible = new Set();   // the containers whose view says it is visible
+    this.narrow = new Set();    // the containers whose view's page says it is at the side bar's minimum width
     this.noneTimer = null;      // the second's wait before `none` is recorded
     this.disposed = false;
   }
@@ -33,12 +38,33 @@ class SideBarMemory {
       return;
     }
     this.visible.delete(container);
+    // hidden while at the side bar's minimum width: dragged shut, not hidden with Ctrl+B or the activity bar, which
+    // leave the width alone. With the setting on it is opened again, and shown within the second, no `none` is recorded
+    if (this.narrow.has(container) && this.keep()) this.reopen(container);
     if (this.visible.size || this.noneTimer) return;
     // one of ours replacing another hides the first before it shows the second: wait a second before `none`
     this.noneTimer = this.setTimer(() => {
       this.noneTimer = null;
       if (!this.visible.size && !this.disposed) this.write('none');
     }, WAIT_MS);
+  }
+
+  // a view's page saying it is at the side bar's minimum width, or wide again (src/sideBarTell.js passes it on)
+  narrowed(viewId, narrow) {
+    const container = CONTAINERS[viewId];
+    if (!container || this.disposed) return;
+    if (narrow) this.narrow.add(container); else this.narrow.delete(container);
+  }
+
+  // the side bar opened on one of our views. Opening a container focuses it: with `hadEditor` (an editor tab was
+  // active) the focus goes back to its group
+  async reopen(container, hadEditor = !!this.editorActive()) {
+    try {
+      await this.run(`workbench.view.extension.${container}`);
+      if (hadEditor) await this.run('workbench.action.focusActiveEditorGroup');
+    } catch (err) {
+      this.log(`Agentic Works could not reopen the side bar's view: ${err && err.message}`);
+    }
   }
 
   cancelNone() { if (this.noneTimer) { this.clearTimer(this.noneTimer); this.noneTimer = null; } }
@@ -57,13 +83,7 @@ class SideBarMemory {
     const hadEditor = !!this.editorActive();
     await new Promise((resolve) => { this.setTimer(resolve, WAIT_MS); });
     if (this.disposed || this.visible.size) return;
-    try {
-      await this.run(`workbench.view.extension.${want}`);
-      // opening a container focuses it: the focus goes back where VS Code put it, an editor tab
-      if (hadEditor) await this.run('workbench.action.focusActiveEditorGroup');
-    } catch (err) {
-      this.log(`Agentic Works could not reopen the side bar's view: ${err && err.message}`);
-    }
+    await this.reopen(want, hadEditor);   // the focus goes back where VS Code put it, an editor tab
   }
 
   // Agentic Works stopping (a window closing): a `none` still waiting isn't written, and nothing is after

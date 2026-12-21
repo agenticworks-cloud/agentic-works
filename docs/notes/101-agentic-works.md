@@ -336,6 +336,70 @@ the five registrations, rather than one test in each part's harness)*.
 bar left on Search (starts on the Explorer); the side bar closed at exit; that a closing window doesn't record
 `none` (if it does, the record at exit always says `none`, and the fix is to keep the last visible view as well).
 
+### The side bar dragged closed (2026-12-20)
+
+Sean, 2026-12-20: "atm if you reduce the window width of the explorer sidebar, you can remove the window. is it
+possible not allowing remove?"; of the two ways offered, "make it optional in agentic works and disable removing the
+window on […], do option 1" (the elision is the company's build), option 1 being that the side bar comes back when it
+was dragged closed, and only then; "yes" to the description the same day. Built on works6c, from local main at
+`ca7f938f`, and replayed onto local main as `2bcb7f00`, `d1c15664` and `68bbb690` and included in 1.1.51, where the
+setting is the last of Agentic Works' own settings (`OWN_SETTINGS` in `scripts/build-manifest.js`, note 137).
+
+**Why it happens** (VS Code 1.148): the Primary Side Bar is a view of the workbench's grid with `snap` set and a
+minimum width of 170 px, and the grid hides a view with `snap` when its sash is dragged under the minimum
+(`findFirstSnapIndex`); the bottom panel and the secondary side bar are the same. The one side bar setting is
+`workbench.sideBar.location`: nothing turns the snap off, in VS Code or in code-server. And once closed, the record
+above says `none` at the next start, so the window stays without its side bar until Ctrl+B or View > Appearance >
+Primary Side Bar.
+
+**What changes:**
+
+- **A setting, `agenticWorks.sideBar.keep`, off by default** *(my call on the name and the default; Sean: "make it
+  optional in agentic works")*, in the first section of Settings → Agentic Works. With it on, a side bar dragged
+  closed on one of our five views comes back at once, on that view. Ctrl+B, the activity-bar click and View >
+  Appearance still hide it; the bottom panel (PRs) is left as VS Code has it.
+- **A company's installer turns it on** for its people *(Sean: "disable removing the window on […]")*: it writes
+  the setting when absent, with the others it writes. Laptops set up before get it by running the installer again, or
+  by hand.
+
+**How** *(my calls)*:
+
+- **A drag told from Ctrl+B by the width.** Each of the five views' pages watches `window.innerWidth`, at load and on
+  `resize`, and posts `{ type: 'sideBarNarrow', narrow }` when it goes to or from ≤ 180 px (the side bar's 170 px
+  minimum, with room for the view's chrome; 0 is hidden, not a width). A drag clamps the side bar at its minimum
+  before it snaps shut, so the page has said `narrow: true` by then; Ctrl+B, the activity bar and the menu hide it at
+  whatever width it had. No timer: a slow drag that pauses at the minimum still counts. The one edge: a side bar left
+  at its minimum width and then hidden with Ctrl+B comes back too.
+  - *Known limits:* the pages' tests take 170, 172 and 176 px as narrow and 300 as wide, so the 180 px line itself can
+    move anywhere from 176 to 299 with every test passing; the live check below is what settles it. Found by the break
+    check after the replay.
+- **Passed on by the shared wrapper.** `src/sideBarTell.js` (the five copies, byte for byte) listens on the view's
+  webview for that message and calls the service's `narrowed(viewId, narrow)`; a dispose tells `narrowed(false)`
+  first. A root whose service has no `narrowed` (an older Agentic Works with a newer part) is left alone.
+- **Opened again by the side bar memory.** `SideBarMemory.shown(viewId, false)` with that container in `narrow` and
+  `keep()` true runs `workbench.view.extension.<container>` and, if an editor tab was active, gives the focus back
+  (`workbench.action.focusActiveEditorGroup`): the two commands the start-up restore uses, now in `reopen()`, which
+  restore shares. Shown again within the second, no `none` is recorded. The setting is read as the view hides, so a
+  change takes effect at once. The Repos page's watcher is a pure function, `narrowWatch(win, post)`, as its page
+  tests work; the other four pages have the same lines inline.
+- **It comes back at the minimum width**: VS Code remembers the width at the moment of hiding. Widening it by command
+  (`workbench.action.increaseViewWidth`, 60 px a call) is possible but untested in a window; not in this round.
+
+**Tests:** `test/sideBar.test.js` (hidden while narrow → the two commands, the focus back only with an editor
+active, the record kept when it shows again; nothing with the setting off, a view never narrow, widened again,
+another view narrow, or one not ours, and `none` recorded then; a failing command logged; nothing after dispose);
+`test/sideBarTell.test.js` (the message passed on, as a boolean only and from that message alone, false on dispose; a
+service without `narrowed`, a view without a webview); each part's page test (a resize to 170 says narrow once, 0 says
+nothing, 300 says wide, and 0 after it says nothing either; Repos also narrow at load); the company installer's own test
+expects the setting. *(The message alone, and 0 after 300, were added after the replay, from its break check: the
+wrapper's type check and each page's guard for 0 could be dropped with every test passing.)*
+
+**For Sean to check, live:** with the setting on, drag the side bar shut on AI, on Teams, slowly and fast: it comes
+back on the same view, at its minimum width; drag it wider. Ctrl+B hides it and it stays hidden; the activity-bar
+click too. With the setting off, nothing changes. The side bar at its minimum width, then Ctrl+B: it comes back (the
+known edge). That the 180 px line is right on this VS Code: if a drag shut keeps the side bar shut, the view's page
+never reached ≤ 180 px, and the line needs raising.
+
 ### Links between parts, for now
 
 The existing links keep working unchanged, because the commands and files keep their names. Where a part calls
@@ -802,7 +866,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       rule doesn't apply.
     - *Final fixes.* (1) the company form no longer sends a key kept from another gateway (above). (2) Connect Claude's
       conflicts and Saved are remembered by the host and resent when its page is shown again, and the gateway form
-      opens beside the panel, because a hidden webview drops messages. (3) `writeSettings` re-reads the file and
+      opens beside the panel (until 2026-12-20: *Connect Claude's Set Up… doesn't split the window*, below), because a
+      hidden webview drops messages. (3) `writeSettings` re-reads the file and
       applies each change only if the key still holds its `from`; a key that changed since the plan is returned as a
       conflict and asked again; a `kept` entry that changed is dropped from the record. (4) The installer's git
       step on Ubuntu and Debian runs `apt-get update` and then a non-interactive `apt-get install -y git`; the
@@ -1168,7 +1233,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       cannot figure out what they do"; built on works4, merged locally into main in `dbb173fc` and
       included in 1.1.39)*: an On/Off pill at the
       right end of the row, every switch in one column, where a checkbox at its left was; its word is its state, and
-      its tooltip says what a click does. The catalog's row has the same switch.
+      its tooltip says what a click does. The catalog's row has the same switch. Since 2026-12-20 the pill is Agentic
+      Works' one switch, a knob and no word (*One switch for every tab*, below).
   - *A company's skill catalog, one switch (2026-12-08)* *(Sean, of a company whose skills, 308 of them, sit behind
     its own MCP server, searched and fetched on demand: "just have a on/off swith for the entire set", the switch
     registering the server for Claude; merged locally into main in `ee973fa` and included in 1.1.38)*:
@@ -2666,6 +2732,66 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   status doesn't count as running: the row reads "needs human review", with the bot's reasons in its tooltip, as soon
   as the check runs finish. Check runs still running, and a pending commit status with no blockers from the bot, still
   spin.
+- **The site through review and Publish — Built on works7** *(Sean, 2026-12-20: "don't we want to make it
+  go through the same way that awp -> agentic-works repos do?", then "yes" to a design;
+  [note 138](138-the-site-through-review.md); works7, from local main at `df64e26b`, merged locally into main in
+  `3a282400` and included in 1.1.51)*. The Pages site's files move into awp's `site/`, so a post is a PR read by the
+  Security review; Publish then puts each passed merge's `site/` into the site repo with the App's token, never ahead
+  of the public code repo, and only the App may push there.
+- **A question that waits leaves the transcript where you are — Built on transcript-stays-put** *(Sean, 2026-12-20:
+  "atm, when shown the question answer dialog, the chat window still flows to the end. we fixed this in the past. can
+  you check?", then "yes" to the fix; [note 103](103-perch.md#dock), *A prompt that waits is docked*; works4, from
+  local main at `ca7f938f`, replayed onto local main as `cdfaf687` and included in 1.1.51)*. A question or a permission
+  card that came took the transcript to its end and kept it there, past the rule that a transcript scrolled away from
+  its end stays put (*A way back to the end of the transcript*, above). The jump was left from before the dock, when the
+  card was the transcript's last row; in the dock the card shows wherever the transcript is. Now a card that comes
+  leaves the transcript where it is: scrolled up to read, the reader stays there, and the ↓ at its foot gets its dot; at
+  its end, it keeps to its end as before. A note with buttons, such as the secret check's, still takes the transcript to
+  its end: it isn't docked.
+- **Publishing the company file from your own setup — Built on works2** *(Sean, 2026-12-20: "can we have an admin
+  mode with it?", then "looks good" to [note 137](137-publishing-the-company-file.md); works2, from local main at
+  `9e60bd6b`, merged locally into main in `cf09ef6b` and included in 1.1.51)*. Anyone's install keeps track, from its
+  first start, of what they change on a short list (parts, the activity bar, the status bar, the walkthrough's optional
+  steps, the icons that open a Claude tab), and Publish makes one file of the company file they started from, its files
+  and those changes, for the company to put on laptops itself or at a network location installs read. A person's own
+  choice wins over the company's.
+- **Connect Claude's Set Up… doesn't split the window — Built on gateway-form-no-split** *(Sean, 2026-12-20, after a
+  Claude tab's gateway key was refused and its Get a Key opened Connect Claude: "on broken connectoin to [his
+  company's] gateway, when i click the setup button, it created yet anohter page, but in a split window";
+  gateway-form-no-split, from local main at `8675fec1`, merged locally into main in `8b833268` and included
+  in 1.1.51)*. Set Up… opened the gateway form beside the panel: in VS Code's terms, the group beside the one in front.
+  That group is the chats', which Perch locks (`agents.lockGroup`), and beside a locked group VS Code makes a new one,
+  so every Set Up… split the window. Now the form opens in the panel's own group, in front of it, as the Permissions
+  tab opens among the files (*The Permissions tab opens among the files, not in a new split*, above); open already, it
+  is shown where it is. The panel behind the form still gets its answer: a question the save leaves, Replace or Keep
+  Mine for terminal `claude`'s settings, brings the panel to the front of its group, with the focus left where it is
+  *(my call)*; Saved alone leaves it behind the form, which says Saved itself. A save Connect Claude can't record
+  brings it forward the same way, its error kept for the page made anew and said once *(added after the merge, from its
+  break check: the error had gone to the hidden page, which VS Code tells nothing)*. A Claude tab's Get a Key still
+  opens Connect Claude, so a new key is still two pages away, Connect Claude and then the form (until 2026-12-21: *A
+  Claude tab's Get a Key goes straight to the key*, below) *(left for Sean: the tab's note is to link to the
+  Connections page instead, [note 110](110-connections.md#design-tab))*.
+- **A Claude tab's Get a Key goes straight to the key — Built on get-a-key-straight** *(Sean, 2026-12-21, of the two
+  pages: "suggest?", then "yes" to going straight to the key; get-a-key-straight, from local main at `68bbb690`, merged
+  locally into main in `b4cb7022` and included in 1.1.51)*. Get a Key, under a refused gateway key, now opens the
+  gateway form itself for a tab on the window's gateway (the company's profile, or another on the window's file), with
+  no Connect Claude before it, where a file would open and never among the chats, as the Permissions tab does
+  (`column.js`). On the company's gateway it presses the form's Get a key for you: the company's key helper fetches the
+  key, which is checked and saved as after a click; with no helper, the key page opens in the browser and the form waits
+  for the key to be pasted. With no company gateway there is nothing to press, and the form waits for a token. A form
+  open already is shown where it is and pressed at once; behind another tab its page is gone, so it is pressed once it
+  is back. It is pressed once only, and a press waiting on a form closed in the meantime is dropped *(my calls)*. A tab
+  on a gateway profile with a file of its own gets Change… on that profile, whose form takes the key, and a tab no
+  longer on the gateway (an old note's button) gets Connect Claude, as before *(my calls)*. The note is still to link to
+  the Connections page too ([note 110](110-connections.md#design-tab), stage 2).
+- **A button that can't be clicked looks it — Built on get-a-key-straight** *(Sean, 2026-12-21: "the [his company's]
+  Gateway, when i click the get key, atm, the label switches to getting... however, the button is still clickable";
+  get-a-key-straight, from local main at `68bbb690`, merged locally into main in `b4cb7022` and included in 1.1.51)*.
+  While it fetched a key, Get a key was disabled and a click did nothing, but it looked as before: Get started,
+  Connections and the gateway form had no look for a disabled button. Now one is faded to half, with no hand over it, as
+  on the repo's other pages. On Get started and Connections that shows too on Check all while it checks, and on Get
+  started's sign-in buttons while a sign-in waits. A disabled main button still takes the hover color; Get a key, a
+  secondary one, has none *(my call: left)*.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -2829,7 +2955,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   reads the body of a 401 or 403 as it passes (the response still reaches Claude Code unchanged) and gives the tab the
   gateway's reason, to its first sentence, with token-like words hidden. The first refusal of a turn stops the turn,
   puts the message back in the box, and leaves a note: "The gateway refused this tab's key (401: …). Get a new key,
-  then send the message again.", with **Get a Key** (the gateway panel) and **Leave the Gateway**. *(my calls: once a
+  then send the message again.", with **Get a Key** (the gateway panel, until 2026-12-21: *A Claude tab's Get a Key
+  goes straight to the key*, above) and **Leave the Gateway**. *(my calls: once a
   turn; 429 and 5xx are not refusals and keep Claude Code's own retrying.)*
 - **The side bar says Repos — Built** *(Sean, 2026-11-27, "yes, do that")*. The Repos part's view container was still
   titled GitHub, from the standalone Gannet; it shows repos, GitHub's now and other hosts' later.
@@ -3066,6 +3193,34 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     `TERM_PROGRAM` nor the `VSCODE_GIT_*` variables an editor's terminal sets); an Intel Mac itself; macOS before
     12.3, which has no `readlink -f`, so a `code` that is a link into Cursor would be told only by the link's own
     path.
+- **One switch for every tab** *(Sean, 2026-12-20: "toggle switches in various windows and tabs, they are all
+  different, we can unify with a rectangular looking left-to-right switch? moreve On pill styles and the one on repo
+  search tab is pill style and too big"; to my guess, `off [■   ]  on [   ■]`, "yes"; of three sizes in a mockup, "B";
+  built on one-switch, merged locally into main in `61f7b697` and included in 1.1.51)*:
+  - *Where:* every on/off switch: the Skills tab's (a skill's, and the catalog's), a Claude tab's codebase-search panel
+    (the machine's and each folder's), the Permissions tab's, and the Repos part's (a workspace's or a copy's
+    switches, and Search in a repo's tab and a workspace's). Each stays where it was; only its look changed.
+  - *The look:* a box 28 by 14 pixels with corners of 2, and a square knob of 8. Off, the knob is at the left and grey,
+    the box in the theme's checkbox colours; on, the knob is at the right in the button's foreground colour, the box
+    in the button colour; neither (an All row whose rows differ), a dashed box with the knob half way. It is centred on
+    its line, its border is the focus colour under the pointer, and the index panel's, which wait for their answer, are
+    dimmed meanwhile. It doesn't slide: every answer draws the switch again.
+  - *No word:* the On/Off pills and the panel's on/off buttons are gone. Their tooltips still say what a click does
+    (the Permissions tab's and the Repos part's switches had none, and have none), and a screen reader hears a switch,
+    its name, and on or off (`role="switch"`, `aria-checked`); the panel's were toggle buttons (`aria-pressed`) and are
+    switches now *(my call)*.
+  - *One copy per page:* parts share no files, so each page keeps the switch's rules between the same two comments: the
+    Agents part's page and its Permissions tab, and the Repos part's switches. `test/switch.test.js` finds every copy
+    by its first comment and checks that each is the switch Sean picked, rule for rule, with only its page's scope in
+    front (the Repos part keeps its rules under `.switches`), and that nothing else in those files names the switch.
+    The rules are for `button.sw[role="switch"]`, so a switch without its role isn't drawn as one; in the Agents
+    part's page they come last, so the index panel head's button rule can't restyle them *(my calls)*.
+  - *Left as they are (my call):* checkboxes in forms (Get started's parts, Connect Claude's "Use for `claude` in the
+    terminal too", Email's Reply all) and the two-button choices (Jira or Confluence, Week or Month): none is an
+    on/off switch.
+  - *Known limits:* `test/switch.test.js` looks for other rules that name the switch as `button.sw` or `sw[role`, so a
+    page rule that names it another way, such as `#past .row .sw`, could restyle it on that page alone with every test
+    passing. Found by the break check of the merge in `61f7b697`.
 
 ## Left to the builder
 

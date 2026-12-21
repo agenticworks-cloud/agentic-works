@@ -8,6 +8,11 @@
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const post = (m) => vscode.postMessage(m);
   const btn = (label, cls, fn) => { const b = el('button', cls || '', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
+  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width
+  let atMinWidth = false;
+  const saySideBarWidth = () => { const w = window.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; vscode.postMessage({ type: 'sideBarNarrow', narrow: n }); } };
+  window.addEventListener('resize', saySideBarWidth); saySideBarWidth();
 
   // Needs you: a section above the quick links, its emails always under its line, as Teams' Needs you (Sean,
   // 2026-12-15). A click, Enter or Space on its line folds it; open at first, and folded it stays for the page's life.

@@ -100,6 +100,12 @@ the agent is doing and the message box (`dockIt` in `src/webview.js`).
 
 - Its place in the transcript holds a line, *Waiting for your answer, below*.
 - Output that follows goes into the transcript above the dock, so the card does not move.
+- The transcript stays where it is when a card comes. Scrolled up to read, the reader is left there, and the ↓ at
+  the transcript's foot gets its dot for the line below; at its end, it keeps to its end, as with any output.
+  *(Sean, 2026-12-20: "atm, when shown the question answer dialog, the chat window still flows to the end. we fixed
+  this in the past", then "yes". Until then a card took the transcript to its end, as it had to while the card was
+  its last row, and kept it there, past the rule that a transcript scrolled away from its end stays put; works4,
+  from local main at `ca7f938f`, replayed onto local main as `cdfaf687` and included in 1.1.51)*
 - Several cards wait together, oldest first. The dock takes at most 55% of the pane's height and scrolls beyond
   that.
 - It never takes the keyboard: what is being typed in the message box stays there.

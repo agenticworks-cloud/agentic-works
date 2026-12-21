@@ -8,8 +8,8 @@
 // there; the page says "Getting your <name> key…" until the answer, and when it can't, the reason, Try again and the
 // manual way (Open the key page, the Key, Check and save), which "Paste a key instead" also shows.
 // Messages, page to host: ready; getKey; keyPage; save {baseUrl, token, models, force}; newTab; openFile. Host to page:
-// state {state}; saved {state, answeredAt?, note?}; error {text}; verdict {text, canForce}; keyFailed {text}. No VS Code
-// dependency. (Sean, 2026-11-24)
+// state {state}; saved {state, answeredAt?, note?}; error {text}; verdict {text, canForce}; keyFailed {text}; getKey
+// (press Get a key, for a Claude tab's Get a Key). No VS Code dependency. (Sean, 2026-11-24)
 
 const { MODEL_VARS } = require('./gateway');
 
@@ -20,7 +20,7 @@ const MODEL_LABELS = {
   ANTHROPIC_DEFAULT_HAIKU_MODEL: 'Haiku (ANTHROPIC_DEFAULT_HAIKU_MODEL)',
 };
 
-function getGatewayFormHtml({ nonce, cspSource }) {
+function getGatewayFormHtml({ nonce, cspSource, newTab = true }) {
   const models = MODEL_VARS.map((k) => `<label for="${k}">${MODEL_LABELS[k]}</label><input id="${k}" type="text" spellcheck="false" autocomplete="off">`).join('\n      ');
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
@@ -41,6 +41,7 @@ function getGatewayFormHtml({ nonce, cspSource }) {
   button:hover { background: var(--vscode-button-hoverBackground); }
   button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   button.link { background: none; border: none; padding: 0; color: var(--vscode-textLink-foreground); }
+  button:disabled { opacity: 0.5; cursor: default; }
   .row { display: flex; gap: 8px; align-items: center; margin-top: 16px; }
   #tokenSet { display: flex; gap: 8px; align-items: center; }
   #error, #keyError { color: var(--vscode-errorForeground); margin-top: 10px; white-space: pre-wrap; }
@@ -74,7 +75,7 @@ function getGatewayFormHtml({ nonce, cspSource }) {
   <div id="saved" hidden>
     <p><strong>Saved.</strong> <span id="answered"></span> <span class="muted">Claude tabs on the gateway use it from their next message.</span></p>
     <p id="fitNote" hidden></p>
-    <div class="row"><button type="button" id="newTab">New Claude Tab on the Gateway</button></div>
+    ${newTab ? '<div class="row"><button type="button" id="newTab">New Claude Tab on the Gateway</button></div>' : ''}
   </div>
 <script nonce="${nonce}">
 (function () {
@@ -120,15 +121,16 @@ function getGatewayFormHtml({ nonce, cspSource }) {
   }
   $('replace').addEventListener('click', () => { $('tokenSet').hidden = true; $('token').hidden = false; $('token').focus(); });
   $('openFile').addEventListener('click', () => vscode.postMessage({ type: 'openFile' }));
-  $('newTab').addEventListener('click', () => vscode.postMessage({ type: 'newTab' }));
-  $('getKey').addEventListener('click', () => {
+  if ($('newTab')) $('newTab').addEventListener('click', () => vscode.postMessage({ type: 'newTab' }));
+  function getKey() {
     if (helper()) {
       if (running) return;
       running = true; $('keyError').textContent = ''; $('keyError').hidden = true; $('error').textContent = ''; $('saved').hidden = true;
       showHelper();
     }
     vscode.postMessage({ type: 'getKey' });
-  });
+  }
+  $('getKey').addEventListener('click', getKey);
   $('keyPage').addEventListener('click', () => vscode.postMessage({ type: 'keyPage' }));
   $('paste').addEventListener('click', () => { manual = true; showHelper(); $('token').focus(); });
   $('form').addEventListener('input', () => { $('saved').hidden = true; $('force').hidden = true; });
@@ -146,6 +148,8 @@ function getGatewayFormHtml({ nonce, cspSource }) {
     if (m.type === 'state') { manual = false; failed = false; running = false; $('keyError').hidden = true; show(m.state); $('saved').hidden = true; }
     else if (m.type === 'saved') { running = false; failed = false; $('keyError').hidden = true; show(m.state); $('error').textContent = ''; $('answered').textContent = m.answeredAt ? 'Answered at ' + m.answeredAt + '.' : ''; $('fitNote').textContent = m.note || ''; $('fitNote').hidden = !m.note; $('saved').hidden = false; }
     else if (m.type === 'keyFailed') { $('saved').hidden = true; keyFailed(m.text); }
+    // a Claude tab's Get a Key: pressed for the user, as a click, where there is one to press
+    else if (m.type === 'getKey') { if (preset) getKey(); }
     else if (m.type === 'error' || m.type === 'verdict') {
       // a key from the helper that the check refuses: Try again and the manual way, as for a helper that can't
       if (running) keyFailed('');

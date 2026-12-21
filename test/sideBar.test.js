@@ -18,10 +18,11 @@ function make(o = {}) {
   const t = timers(); const ran = []; const logs = [];
   const mem = new SideBarMemory({ state, setTimer: t.set, clearTimer: t.clear, log: (l) => logs.push(l),
     run: async (id) => { ran.push(id); if (o.fail) throw new Error('no such command'); },
-    isOn: o.isOn || (() => true), editorActive: o.editorActive || (() => false) });
+    isOn: o.isOn || (() => true), editorActive: o.editorActive || (() => false), keep: () => !!o.keep });
   return { mem, state, t, ran, logs };
 }
 const last = (s) => s.state.get(KEY);
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
@@ -118,6 +119,52 @@ test('at a start: a command that fails is logged, and nothing throws', async () 
   const s = make({ init: { [KEY]: 'perch' }, fail: true });
   const done = s.mem.restore(); s.t.run(); await done;
   assert.ok(s.logs.some((l) => /could not reopen the side bar's view: .*no such command/.test(l)), s.logs.join('\n'));
+});
+
+// The side bar dragged closed (docs/notes/101, 2026-12-20): a view that hides while its page says it is at VS Code's
+// minimum width was dragged shut, not hidden with Ctrl+B; with agenticWorks.sideBar.keep on it is opened again
+test('dragged closed: a view hidden while at the minimum width is opened again; the focus goes back to an active editor', async () => {
+  const s = make({ keep: true, editorActive: () => true });
+  s.mem.shown('gannet.main', true);
+  s.mem.narrowed('gannet.main', true);
+  s.mem.shown('gannet.main', false);
+  await tick();
+  assert.deepStrictEqual(s.ran, ['workbench.view.extension.gannet', 'workbench.action.focusActiveEditorGroup']);
+  s.mem.shown('gannet.main', true);   // back within the second: the record stays
+  s.t.run();
+  assert.strictEqual(last(s), 'gannet');
+  const n = make({ keep: true });
+  n.mem.shown('jay.sidebar', true); n.mem.narrowed('jay.sidebar', true); n.mem.shown('jay.sidebar', false);
+  await tick();
+  assert.deepStrictEqual(n.ran, ['workbench.view.extension.jay'], 'no editor active: the view keeps the focus');
+});
+
+test('dragged closed: nothing with the setting off, a view never at the minimum, widened again, another view narrow, or one not ours', async () => {
+  for (const [opts, before, why] of [
+    [{ keep: false }, (m) => m.narrowed('perch.main', true), 'the setting off'],
+    [{ keep: true }, () => {}, 'never at the minimum: Ctrl+B, or the activity bar'],
+    [{ keep: true }, (m) => { m.narrowed('perch.main', true); m.narrowed('perch.main', false); }, 'widened again before it hid'],
+    [{ keep: true }, (m) => m.narrowed('chirp.sidebar', true), 'another view at the minimum'],
+    [{ keep: true }, (m) => m.narrowed('kestrel.prs', true), 'not one of the five'],
+  ]) {
+    const s = make(opts);
+    s.mem.shown('perch.main', true); before(s.mem); s.mem.shown('perch.main', false);
+    await tick();
+    assert.deepStrictEqual(s.ran, [], why);
+    s.t.run();
+    assert.strictEqual(last(s), 'none', `${why}: hidden for good, so none is recorded`);
+  }
+});
+
+test('dragged closed: a command that fails is logged; disposed (a window closing), nothing runs', async () => {
+  const s = make({ keep: true, fail: true });
+  s.mem.shown('perch.main', true); s.mem.narrowed('perch.main', true); s.mem.shown('perch.main', false);
+  await tick();
+  assert.ok(s.logs.some((l) => /could not reopen the side bar's view: .*no such command/.test(l)), s.logs.join('\n'));
+  const d = make({ keep: true });
+  d.mem.shown('perch.main', true); d.mem.narrowed('perch.main', true); d.mem.dispose(); d.mem.shown('perch.main', false);
+  await tick();
+  assert.deepStrictEqual(d.ran, []);
 });
 
 (async () => {

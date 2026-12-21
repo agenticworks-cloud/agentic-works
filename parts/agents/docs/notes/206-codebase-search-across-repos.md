@@ -570,6 +570,8 @@ switch per workspace and one per copy decide what is indexed, the way Permission
 - **Off** deletes the copy's keyword index at once. Its vectors go by the rule in Old vectors, below, so turning it on
   again within 30 days costs only the keyword index: minutes, not hours.
 - **The footer's index panel** shows the same switches for the tab's folders; a change there is the same change.
+- **Every switch here looks** like every other in Agentic Works, the panel's and the Repos tabs' alike (note
+  [101](../../../../docs/notes/101-agentic-works.md), *One switch for every tab*, 2026-12-20).
 - **A window's folder outside every workspace** has only the footer's switch, having no Repos tab. *(my call)*
 - **With the Repos part off** there are no workspaces: search covers the window's folders, each switched from the
   footer. *(my call)*

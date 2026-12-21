@@ -5,6 +5,7 @@
 // a field of Row (a token, a key, a code, file contents) stops here. Agents answers a row per profile (note 205),
 // `profile:<id>`, which the page puts in Claude's place (an older Agents part's `claude` and `codex` rows show as before).
 const path = require('node:path');
+const { meetsRequired, plainUrls } = require('./companySource');
 
 const STATES = ['connected', 'signedOut', 'offline', 'throttled', 'refused', 'unreachable', 'unchecked', 'checking', 'waiting'];
 const LINES = {
@@ -21,11 +22,12 @@ const MAX_ACCOUNTS = 20;
 const MAX_NOTES = 5;
 const AHEAD_MS = 60000;   // a time no later than a minute from now
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const NAMES = { github: 'Sign in to GitHub', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence', codex: 'Codex', claude: 'Connect Claude', tools: 'Connect your tools' };
+const NAMES = { github: 'Sign in to GitHub', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence', codex: 'Codex', claude: 'Connect Claude', tools: 'Connect your tools', companyFile: 'Company file' };
 const PART_NAMES = { agents: 'Agents', jira: 'Jira', teams: 'Teams', pullRequests: 'Pull Requests', repos: 'Repos' };
-// Get started's order (note 110, call 25): with a company file GitHub comes after Claude (note 133)
-const ORDER_COMPANY = ['claude', 'github', 'tools', 'teams', 'jira', 'codex'];
-const ORDER_AGENTIC_WORKS = ['claude', 'teams', 'jira', 'github', 'codex'];
+// Get started's order (note 110, call 25): with a company file GitHub comes after Claude (note 133); the company
+// file's own row, when a location is set, first (note 137)
+const ORDER_COMPANY = ['companyFile', 'claude', 'github', 'tools', 'teams', 'jira', 'codex'];
+const ORDER_AGENTIC_WORKS = ['companyFile', 'claude', 'teams', 'jira', 'github', 'codex'];
 const PART_OF = { claude: 'agents', codex: 'agents', teams: 'teams', jira: 'jira' };
 const STOPPED = {
   teams: "The Teams view's chats and channels.",
@@ -35,6 +37,7 @@ const STOPPED = {
   claude: 'New messages in Claude tabs.',
   codex: 'New messages in Codex tabs.',
   tools: "Claude's use of these tools.",
+  companyFile: "The company's file this install reads its settings, tools and rules from.",
 };
 const DOES = {
   github: 'Signs in with gh in your browser, then refreshes Pull Requests and Repos.',
@@ -181,11 +184,38 @@ function toolsView(tools) {
 // "Connected with" a way in (today's claude and codex rows, and a profile's but a sign-in's or ChatGPT's), "Signed in
 // with" ChatGPT (its who is the service: Agents knows no account there, R65), else "Signed in as" an account
 function lineOf(id, v) {
+  if (id === 'companyFile' && v.line) return v.line;   // its line says its version, or why not (companyFileView)
   if (v.state === 'notRunning') return `${v.name} isn't running.`;
   if (v.state !== 'connected' || !v.who) return LINES[v.state];
   if (isProfile(id) && v.way === 'chatgpt') return `Signed in with ${v.who}`;
   const connectedWith = isProfile(id) ? v.way !== 'signIn' : id === 'claude' || id === 'codex';
   return connectedWith ? `Connected with ${v.who}` : `Signed in as ${v.who}`;
+}
+
+// the company's file (note 137): `sync` is Agentic Works' companySync ({ state, version, reason, required }), `source` the
+// agenticWorks.companySource location. A web address shows without its query and fragment (they may carry a key:
+// plainUrls, src/companySource.js, which the output channel's lines go through too).
+function placeOf(source) {
+  const s = String(source || '').trim();
+  if (/^https?:\/\//i.test(s)) {
+    try { return new URL(s).host; } catch (_) { return plainUrls(s); }
+  }
+  return path.basename(s.replace(/[?#].*$/, '')) || s;
+}
+function companyFileView(source, sync) {
+  const x = isObject(sync) ? sync : {};
+  const version = Number.isInteger(x.version) ? x.version : null;
+  const reason = cut(plainUrls(x.reason));
+  const required = typeof x.required === 'string' ? x.required.trim() : '';
+  const behind = version !== null && !!required && !meetsRequired(version, required);
+  const notes = behind ? [`version ${version}; the company asks for ${required}`] : [];
+  const stopped = "The company's file isn't read from its location; the copy there is, if any, stays in use.";
+  if (x.state === 'pending') return { state: 'checking', line: `checking ${placeOf(source)}`, notes };
+  if (x.state === 'unreachable') {
+    return { state: 'unreachable', line: `${reason || "can't reach it"}; ${version !== null ? `using version ${version}` : 'individual mode'}`, stopped, notes };
+  }
+  if ((x.state === 'current' || x.state === 'updated') && version !== null) return { state: 'connected', line: `version ${version}`, notes };
+  return { state: 'unchecked', notes };
 }
 
 // Claude's place, by Agents' answer (R64): its profiles' rows, in its order, once it has answered with no row of today's
@@ -203,7 +233,7 @@ function profileRows(answer) {
  * Agents' profile rows when it answers them, and Codex's place then goes (note 205). The one row with Connect Claude's
  * control is marked here (connectClaude), for the page and the host's gate alike.
  */
-function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, now }) {
+function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, companyFile = null, now }) {
   const clean = {};
   for (const [part, a] of Object.entries(answers || {})) {
     clean[part] = isObject(a) && Array.isArray(a.rows) ? { rows: cleanAnswer(a, now), pending: a.pending === true } : { error: isObject(a) && a.error === 'timeout' ? 'timeout' : 'notRunning' };
@@ -243,7 +273,9 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
   const stepRow = (id) => {
     let v;
     let tool = null;
-    if (id === 'github') {
+    if (id === 'companyFile') {
+      v = companyFileView(companyFile && companyFile.source, companyFile && companyFile.sync);
+    } else if (id === 'github') {
       v = githubView(clean, { pullRequests: title('pullRequests'), repos: title('repos') });
     } else if (id === 'tools') {
       v = { ...toolsView(tools), stopped: STOPPED.tools };
@@ -295,4 +327,4 @@ function addAt(rows, { company, shown }) {
   return rows.filter((r) => before.includes(r.id)).length;
 }
 
-module.exports = { STATES, LINES, ACCOUNT_DOES, PROFILE, cleanAnswer, pageRows, addAt, asOfText, clock };
+module.exports = { STATES, LINES, ACCOUNT_DOES, PROFILE, cleanAnswer, pageRows, addAt, asOfText, clock, lineOf };

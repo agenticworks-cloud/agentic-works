@@ -1,7 +1,9 @@
 # Publish: puts what the private repo's main has merged, and the review has passed, into the public repo, one public
 # commit for each merge, under the merge's PR title, with its tags and releases. It writes to the public repo,
 # agenticworks-cloud/agentic-works, with a token of the GitHub App "Agentic Works Publisher", made in its own step for
-# that repo alone; this repo it only reads. It runs when a Security review run completes, on a push to main, and by hand.
+# that repo alone, and to the site repo, agenticworks-cloud/agenticworks-cloud.github.io, with a second token of the
+# same App, made in its own step for that repo alone with no workflows permission; this repo it only reads. It runs
+# when a Security review run completes, on a push to main, and by hand.
 #
 # The four inputs of a run by hand are Sean's alone: agents run as him on GitHub, so nothing can tell their runs from
 # his, and each input's description says so where an agent looks before running one.
@@ -61,12 +63,23 @@ jobs:
           repositories: agentic-works
           permission-contents: write
           permission-workflows: write
+      - name: The App's token, for the site repo alone
+        id: site
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PUBLISH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PUBLISH_APP_KEY }}
+          owner: agenticworks-cloud
+          repositories: agenticworks-cloud.github.io
+          permission-contents: write
       - name: Publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PUBLIC_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
           PUBLIC_REPO: agenticworks-cloud/agentic-works
+          SITE_TOKEN: ${{ steps.site.outputs.token }}
+          SITE_REPO: agenticworks-cloud/agenticworks-cloud.github.io
           ALLOW: ${{ inputs.allow }}
           FIRST: ${{ inputs.first }}
           CHECKED: ${{ inputs.checked }}

@@ -19,17 +19,22 @@ tbody th { font-weight: normal; }
 tr.all th { font-weight: 600; }
 tr.all td, tr.all th { border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
 
-/* a switch: on, off, or neither (the rows differ), drawn as a knob half way */
-.sw { position: relative; width: 34px; height: 18px; padding: 0; border-radius: 9px; cursor: pointer;
-  border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.6)));
-  background: var(--vscode-checkbox-background, transparent); }
-.sw .knob { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--vscode-descriptionForeground);
-  transition: left 0.1s; }
-.sw.on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
-.sw.on .knob { left: 18px; background: var(--vscode-button-foreground); }
-.sw.mixed { border-style: dashed; background: var(--vscode-inputOption-activeBackground, transparent); }
-.sw.mixed .knob { left: 10px; background: var(--vscode-foreground); }
-.sw:focus-visible, .retry:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+/* the switch: the same in every part, which test/switch.test.js checks (note 101, One switch for every tab): a box with
+   a square knob, off at the left, on at the right in the button colour, and neither (rows that differ) dashed with the
+   knob half way */
+button.sw[role="switch"] { position: relative; display: inline-block; flex: none; align-self: center; box-sizing: border-box; width: 28px; height: 14px; margin: 0; padding: 0;
+  vertical-align: middle; border-radius: 2px; border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.6)));
+  background: var(--vscode-checkbox-background, transparent); cursor: pointer; }
+button.sw[role="switch"] .knob { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 1px; background: var(--vscode-descriptionForeground); }
+button.sw[role="switch"].on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
+button.sw[role="switch"].on .knob { left: 16px; background: var(--vscode-button-foreground); }
+button.sw[role="switch"].mixed { border-style: dashed; background: var(--vscode-inputOption-activeBackground, transparent); }
+button.sw[role="switch"].mixed .knob { left: 9px; background: var(--vscode-foreground); }
+button.sw[role="switch"]:hover { border-color: var(--vscode-focusBorder); }
+button.sw[role="switch"]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+button.sw[role="switch"]:disabled { opacity: 0.5; cursor: default; }
+/* the switch's end */
+.retry:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .retry { font: inherit; padding: 4px 12px; border: 0; border-radius: 2px; cursor: pointer;
   color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .retry:hover { background: var(--vscode-button-hoverBackground); }

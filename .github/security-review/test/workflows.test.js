@@ -269,7 +269,7 @@ function publishReadsNoRun(text) {
 
 /** publish.yml: the App's token, for the public repo alone, in its own step; the one use of a secret. */
 function publishToken(text) {
-  assert.strictEqual(text.split('secrets.').length - 1, 1, 'secrets. once');
+  assert.strictEqual(text.split('secrets.').length - 1, 2, 'secrets. twice, once in each token step');
   const publish = job(strip(text), 'publish');
   assert.strictEqual(step(publish, "The App's token, for the public repo alone"), [
     "      - name: The App's token, for the public repo alone",
@@ -282,6 +282,16 @@ function publishToken(text) {
     '          repositories: agentic-works',
     '          permission-contents: write',
     '          permission-workflows: write'].join('\n'));
+  assert.strictEqual(step(publish, "The App's token, for the site repo alone"), [
+    "      - name: The App's token, for the site repo alone",
+    '        id: site',
+    '        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc',
+    '        with:',
+    '          client-id: ${{ vars.PUBLISH_APP_CLIENT_ID }}',
+    '          private-key: ${{ secrets.PUBLISH_APP_KEY }}',
+    '          owner: agenticworks-cloud',
+    '          repositories: agenticworks-cloud.github.io',
+    '          permission-contents: write'].join('\n'));
   assert.strictEqual(step(publish, 'Publish'), [
     '      - name: Publish',
     '        env:',
@@ -289,6 +299,8 @@ function publishToken(text) {
     '          PUBLIC_TOKEN: ${{ steps.app.outputs.token }}',
     '          APP_SLUG: ${{ steps.app.outputs.app-slug }}',
     '          PUBLIC_REPO: agenticworks-cloud/agentic-works',
+    '          SITE_TOKEN: ${{ steps.site.outputs.token }}',
+    '          SITE_REPO: agenticworks-cloud/agenticworks-cloud.github.io',
     '          ALLOW: ${{ inputs.allow }}',
     '          FIRST: ${{ inputs.first }}',
     '          CHECKED: ${{ inputs.checked }}',
@@ -473,6 +485,11 @@ test("the checks catch the changes to security-review.yml and publish.yml, and p
     ['secrets.PUBLISH_APP_KEY in the Publish step env', PUBLISH.replace('          ALLOW: ${{ inputs.allow }}\n',
       '          ALLOW: ${{ inputs.allow }}\n          PUBLISH_KEY: ${{ secrets.PUBLISH_APP_KEY }}\n')],
     ['the repositories: line dropped', PUBLISH.replace('          repositories: agentic-works\n', '')],
+    ['the site step\'s repositories: line dropped',
+      PUBLISH.replace('          repositories: agenticworks-cloud.github.io\n', '')],
+    ['permission-workflows: write in the site step', PUBLISH.replace('          repositories: agenticworks-cloud.github.io\n'
+      + '          permission-contents: write\n', '          repositories: agenticworks-cloud.github.io\n'
+      + '          permission-contents: write\n          permission-workflows: write\n')],
     ['no top-level permissions: {}', PUBLISH.replace(/^permissions: \{\}\n/m, '')],
     ['the job if: dropped', PUBLISH.replace("    if: github.ref == 'refs/heads/main'\n", '')],
     ['persisted credentials', PUBLISH.replace('persist-credentials: false', 'persist-credentials: true')],

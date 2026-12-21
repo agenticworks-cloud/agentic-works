@@ -7,11 +7,13 @@ const { JSDOM } = require('jsdom');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.css'), 'utf8');
 
-/** The page; `css`: with its stylesheet, for what the page looks like (getComputedStyle, the sheet's rules). */
-function page({ css = false } = {}) {
+/** The page; `css`: with its stylesheet, for what the page looks like (getComputedStyle, the sheet's rules); `width`:
+ *  the view's width as the page loads (jsdom's 1024 otherwise). */
+function page({ css = false, width } = {}) {
   const dom = new JSDOM(`<!doctype html><head>${css ? `<style>${CSS}</style>` : ''}</head><body></body>`, { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
+  if (width) w.innerWidth = width;
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send };
@@ -335,4 +337,23 @@ test('Not for you: none folded, no line; Needs you folded, it goes with it', () 
   assert.strictEqual(shown(p, foldHead(p)), true);
   click(p.w, p.d.querySelector('.needs-head'));
   assert.strictEqual(shown(p, foldHead(p)), false, 'Needs you folded');
+});
+
+// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when the view is at the side bar's
+// minimum width, so it can tell a drag that shut the side bar from Ctrl+B
+test('the host hears when the view is at the side bar\'s minimum width, and when it is wide again', () => {
+  const p = page();
+  const narrow = () => p.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow);
+  const width = (w) => { p.w.innerWidth = w; p.w.dispatchEvent(new p.w.Event('resize')); };
+  assert.deepStrictEqual(narrow(), [], 'wide at load: nothing to say');
+  width(170); width(172);
+  assert.deepStrictEqual(narrow(), [true], 'at the minimum, said once');
+  width(0);
+  assert.deepStrictEqual(narrow(), [true], 'hidden is no width');
+  width(300);
+  assert.deepStrictEqual(narrow(), [true, false], 'wide again');
+  width(0);
+  assert.deepStrictEqual(narrow(), [true, false], 'hidden from wide, as Ctrl+B does: nothing said');
+  const n = page({ width: 176 });
+  assert.deepStrictEqual(n.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
 });

@@ -456,6 +456,13 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   const html = sh(SB);
   assert.ok(html.includes('from ~/git') && html.includes('Index: 12,430 files · keywords ready') && html.includes('>Create<'));
   assert.ok(html.includes('Search this copy') && html.includes('role="switch"') && html.includes('data-act="searchSet"') && html.includes('data-act="build"') && html.includes('>Build again<'));
+  assert.strictEqual((html.match(/<span class="knob"><\/span><\/button>/g) || []).length, (html.match(/role="switch"/g) || []).length, 'each switch with its knob (note 101, One switch for every tab)');
+  // and drawn as it says: a switch has no word, so its class (on or off) is all that shows what its aria-checked tells
+  // a screen reader
+  const SET = /class="sw ([a-z]+)" role="switch" data-act="searchSet" aria-checked="([a-z]+)"/;
+  const drawn = (h) => SET.exec(h).slice(1);
+  assert.deepStrictEqual([drawn(html), drawn(sh({ ...SB, view: { ...SEV, value: false } }))],
+    [['on', 'true'], ['off', 'false']], 'Search this copy, drawn on or off as it says');
   assert.ok(txt(html).includes('Left out by .codebaseignore: none'));
   assert.ok(!html.includes('Codebase search is off on this machine'));
   const own = txt(sh({ ...SB, view: { ...SEV, from: 'copy', back: '~/git', ignore: { exists: true, patterns: ['a', 'b'] } } }));

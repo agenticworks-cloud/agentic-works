@@ -496,11 +496,21 @@
     return html;
   }
 
-  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, branchItems, firstSel, branchKey, branchMenuHtml, rowHtml, decoOf, openIdsOf, dropGone, frameDraw, workspacesHtml, deleteBoxHtml, renameLineHtml, canDelete, NAME_ROWS, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf, searchFilesHtml };
+  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): `post` hears when the view is at the side bar's
+  // minimum width (170 px in VS Code), where a drag of its edge hides the side bar, at load and as it changes; 0 is
+  // hidden, not a width
+  function narrowWatch(win, post) {
+    let atMinWidth = false;
+    const say = () => { const w = win.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; post({ type: 'sideBarNarrow', narrow: n }); } };
+    win.addEventListener('resize', say); say();
+  }
+
+  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, branchItems, firstSel, branchKey, branchMenuHtml, rowHtml, decoOf, openIdsOf, dropGone, frameDraw, workspacesHtml, deleteBoxHtml, renameLineHtml, canDelete, NAME_ROWS, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf, searchFilesHtml, narrowWatch };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
   const vscode = acquireVsCodeApi();
+  narrowWatch(window, (m) => vscode.postMessage(m));
   const S = window.GannetSelect;
   const saved = vscode.getState() || {};
   const openState = saved.open || {};          // id -> true/false, set by the user; else the row's own default

@@ -38,6 +38,32 @@ function findPlace(git, head, tree) {
 }
 
 /**
+ * The tree SHA of folder `dir` in `rev`, or null when `rev` has no such folder (or `dir` is a file there). The site
+ * target reads awp's `site/` this way: docs/notes/138-the-site-through-review.md, "The shape".
+ */
+function subtreeOf(git, rev, dir) {
+  let sha;
+  try {
+    sha = git(['rev-parse', '--verify', '-q', `${rev}:${dir}`]).trim();
+    return git(['cat-file', '-t', sha]).trim() === 'tree' ? sha : null;
+  } catch (err) {
+    return null;   // git fails when the path is missing
+  }
+}
+
+/**
+ * The newest commit on `end`'s first-parent line, `end` included, whose `dir` folder is the tree `tree`, or null. It
+ * finds where the reviewed site stood on main (note 138, "The shape"); one git call per commit is fine at main's size.
+ */
+function findSubtreePlace(git, end, dir, tree) {
+  const out = git(['log', '--first-parent', '--format=%H', end]);
+  for (const sha of out.split('\n')) {
+    if (sha !== '' && subtreeOf(git, sha, dir) === tree) return sha;
+  }
+  return null;
+}
+
+/**
  * The PR a merge's message names and its title: "<title> (#<n>)" gives the title less that number; "Merge pull request
  * #<n> from <branch>" gives the third line. Anything else, or an empty title, is null.
  */
@@ -53,4 +79,4 @@ function titleOf(message) {
   return null;
 }
 
-module.exports = { treeOf, firstParents, findPlace, titleOf };
+module.exports = { treeOf, firstParents, findPlace, titleOf, subtreeOf, findSubtreePlace };

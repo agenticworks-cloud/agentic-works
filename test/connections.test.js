@@ -21,7 +21,7 @@ const stub = require('./vscodeStub');
 const { fakeSpawn, CODE_TEXT } = require('./fakeGh');
 const { LOGIN_ARGS } = require('../src/githubSignIn');
 const { STEP_IDS } = require('../src/getStarted');
-const { CONNECTION_KEYS } = require('../src/connections');
+const { CONNECTION_KEYS, stepsOff } = require('../src/connections');
 const { HANDLED } = require('../src/signInActions');
 
 const src = path.join(__dirname, '..', 'src');
@@ -1098,6 +1098,55 @@ test("a part's answer reaches the page cut to Row's fields: no token, no time ah
   assert.ok(!sent.includes('tok-secret') && !sent.includes('leak-me'), 'nothing else from it reaches the page');
   assert.ok(!JSON.stringify(s.agenticWorks.connections.answers).includes('tok-secret'), 'nor is it kept');
   await s.extension.deactivate();
+});
+
+// the company's file (note 137): a row only with agenticWorks.companySource set, first, from what the start found
+test("the company file's row shows only with agenticWorks.companySource set, and follows the sync", async () => {
+  const none = await pageSetup();
+  await none.open();
+  assert.ok(!(await none.stateOf()).rows.some((r) => r.id === 'companyFile'), 'no location, no row');
+  await none.extension.deactivate();
+  const s = await pageSetup({ config: { 'agenticWorks.companySource': 'https://files.example.com/acme.agenticworks?k=1' } });
+  s.agenticWorks.companySync = { state: 'pending', version: 2, reason: '', required: '' };
+  await s.open();
+  let st = await s.stateOf();
+  assert.deepStrictEqual(st.rows.map((r) => r.id).slice(0, 2), ['companyFile', 'claude']);
+  assert.deepStrictEqual([st.rows[0].state, st.rows[0].line], ['checking', 'checking files.example.com']);
+  // the background sync finishing: the page is sent the row again
+  s.agenticWorks.companySync = { ...s.agenticWorks.companySync, state: 'updated' };
+  s.agenticWorks.connections.send();
+  st = await s.stateOf();
+  assert.deepStrictEqual([st.rows[0].state, st.rows[0].line], ['connected', 'version 2']);
+  await s.extension.deactivate();
+});
+
+// the company's short list (note 137): a step left out of Get started has no row here
+test('a step in agenticWorks.getStarted.stepsOff has no row on the page', async () => {
+  // baseline: with the company's tools (hasTools()) and nothing off, the tools and claude rows are there
+  const base = await pageSetup();
+  assert.strictEqual(base.agenticWorks.hasTools(), true, 'the tools row can show');
+  await base.open();
+  assert.deepStrictEqual((await base.stateOf()).rows.map((r) => r.id), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
+  await base.extension.deactivate();
+  // tools alone off: only its row goes
+  const t = await pageSetup({ config: { 'agenticWorks.getStarted.stepsOff': ['tools'] } });
+  assert.strictEqual(t.agenticWorks.hasTools(), true);
+  await t.open();
+  assert.deepStrictEqual((await t.stateOf()).rows.map((r) => r.id), ['claude', 'github', 'teams', 'jira', 'codex']);
+  await t.extension.deactivate();
+  // claude and a step with no row (secrets) off
+  const s = await pageSetup({ config: { 'agenticWorks.getStarted.stepsOff': ['tools', 'claude', 'secrets'] } });
+  await s.open();
+  const st = await s.stateOf();
+  assert.deepStrictEqual(st.rows.map((r) => r.id), ['github', 'teams', 'jira', 'codex']);
+  await s.extension.deactivate();
+});
+
+test('stepsOff() keeps the allowed names of an array, and nothing else', () => {
+  const read = (v) => stepsOff({ workspace: { getConfiguration: () => ({ get: () => v }) } });
+  assert.deepStrictEqual(read(['tools', 'secrets']), ['tools', 'secrets']);
+  assert.deepStrictEqual(read(['tools', 'parts', 'bogus', 7, null]), ['tools'], 'a name outside STEPS_OFF_ALLOWED');
+  for (const v of ['tools', 7, {}, null, undefined, true]) assert.deepStrictEqual(read(v), [], `not an array: ${JSON.stringify(v)}`);
 });
 
 (async () => {

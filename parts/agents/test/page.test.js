@@ -65,9 +65,10 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
 const CUBE_MARK = { glyph: 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg', tint: 'currentColor' };
 /** The marks the host gives for `icons`: Claude's and Codex's with their tints, and the cube. */
 const marksOf = (icons) => ({ ...(icons.claude ? { claude: { ...icons.claude, tint: '#D97757' } } : {}), ...(icons.codex ? { codex: { ...icons.codex, tint: 'currentColor' } } : {}), cube: CUBE_MARK });
-function page(icons, marks = marksOf(icons)) {
+// `width`: the view's width as the page loads (jsdom's 1024 otherwise)
+function page(icons, marks = marksOf(icons), width) {
   const out = [], states = [];
-  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', icons, marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))), setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; } });
+  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', icons, marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))), setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; if (width) w.innerWidth = width; } });
   const w = dom.window, d = w.document;
   return { w, d, out, states, host: (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m })), $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)], shown: (n) => !!n && w.getComputedStyle(n).display !== 'none' && (!n.parentElement || n.parentElement === d.body || w.getComputedStyle(n.parentElement).display !== 'none') };
 }
@@ -1831,7 +1832,7 @@ assert.deepStrictEqual([items(), etab('Rules').textContent, etab('Rules').classL
 etab('Commands').click(); out.length = 0;
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], skills: [{ name: 'x', source: 'yours', description: '', file: '/x' }], mcp: [], agents: [], commands: [] });
 assert.deepStrictEqual([items(), etab('Skills').classList.contains('on')], [[['x', 'yours']], true], 'the host\'s kept tab, when the list comes again');
-// the company's copied skills: ordinary rows, each with an On/Off switch (a pill at the row's right edge); an off one dimmed;
+// the company's copied skills: ordinary rows, each with a switch at the row's right edge; an off one dimmed;
 // core ones say so, and a note says what the home holds that the switch doesn't; no header line, no All on or All off
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } },
@@ -1840,8 +1841,13 @@ host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [
   { name: 'x', source: 'yours', description: '', file: '/x' }] });
 assert.strictEqual($('#past .cohd'), null, 'no header line');
 assert.deepStrictEqual(items(), [['acme-core', 'core'], ['acme-extra', ''], ['acme-kept', 'core · edited; left in place'], ['x', 'yours']]);
-assert.deepStrictEqual($$('#past .row').map((r) => [r.classList.contains('off'), (r.querySelector('button.sw') || {}).textContent]), [[false, 'On'], [true, 'Off'], [true, 'Off'], [false, undefined]], 'each switch is an On/Off pill; a row with no switch (yours) has none');
-assert.strictEqual($$('#past .row')[1].querySelector('button.sw').getAttribute('role'), 'switch');
+// each switch is Agentic Works' one switch (note 101; Sean, 2026-12-20: "moreve On pill styles"): a knob and no word, on
+// with its class, and a screen reader told on or off with the skill's name
+const swOf = (r) => { const b = r.querySelector('button.sw'); return b && [b.textContent, b.querySelectorAll('.knob').length, b.classList.contains('on'), b.getAttribute('role'), b.getAttribute('aria-checked'), b.getAttribute('aria-label')]; };
+assert.deepStrictEqual($$('#past .row').map((r) => [r.classList.contains('off'), swOf(r)]),
+  [[false, ['', 1, true, 'switch', 'true', 'acme-core']], [true, ['', 1, false, 'switch', 'false', 'acme-extra']], [true, ['', 1, false, 'switch', 'false', 'acme-kept']], [false, null]],
+  'each switch: a knob, no word; a row with no switch (yours) has none');
+assert(css.trimEnd().endsWith("/* the switch's end */"), "the switch's rules come last, so a button rule of the page (the index panel's head) cannot restyle a switch");
 out.length = 0;
 $$('#past .row')[1].querySelector('button.sw').click();
 assert.deepStrictEqual(out.splice(0), [{ type: 'skillChoice', ids: ['acme-extra'], on: true }], 'a switch: its skill, and no file opened');
@@ -2142,9 +2148,10 @@ window.close();
   for (let i = 0; i < 30; i++) e5({ kind: 'text', text: 'past ' + i });
   e5({ kind: 'busy', busy: false }); e5({ kind: 'status', text: 'idle' });
   assert.strictEqual(log.scrollTop, 4000, 'a resumed session opens on the last thing said');
-  // a prompt that needs an answer is brought into view
+  // a prompt that needs an answer shows in the dock, wherever the transcript is: the reader is left where they are
+  // (Sean, 2026-12-20; it was brought into view at the transcript's end before the dock)
   userScrolls(100); height = 4200; e5({ kind: 'permission', id: 'p', tool: 'Bash', input: {} });
-  assert.strictEqual(log.scrollTop, 4200);
+  assert.strictEqual(log.scrollTop, 100);
   // coming back to a tab shows its end
   userScrolls(50);
   p5.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'b' });
@@ -2797,7 +2804,8 @@ window.close();
     const f = (name, files, sections, vectors, extra) => Object.assign({ name, root: '/w/' + name, kind: 'folder', on: true, off: false, built: true, files, sections, vectors, updated: 1, updating: false, embedding: false, ignore: [] }, extra);
     const AT = Date.parse('2026-10-27T10:00:00Z'), asOf = ' · as of ' + new Date(AT).toLocaleTimeString();
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('fennets', 1908, 12000, 12000), f('tools', 300, 900, 450, { embedding: true }), f('lattice', 0, 0, 0, { built: false }), f('old', 5, 5, 0, { off: true, ignore: ['*'] }), f('half', 10, 100, 50), f('near', 20, 1000, 999), f('mine', 40, 200, 200, { on: false })] });
-    const cells = (tr) => [...tr.children].map((td) => td.textContent);
+    // a switch has no word (note 101, One switch for every tab): it is read as on or off by what it tells a screen reader
+    const cells = (tr) => [...tr.children].map((td) => [...td.childNodes].map((n) => (n.nodeType === 1 && n.matches('button.sw[role="switch"]') ? (n.getAttribute('aria-checked') === 'true' ? 'on' : 'off') + n.textContent : n.textContent)).join(''));
     const rows = () => [...box().querySelectorAll('table.ixf tr')].slice(1).map(cells);
     const sums = () => [...box().querySelectorAll('table.ixsum tr')].map(cells), line = () => box().querySelector('.ixline');
     assert.deepStrictEqual(rows(), [
@@ -2815,15 +2823,17 @@ window.close();
     // waits for the service's count
     assert.deepStrictEqual(sums(), [['', 'indexed', 'files', 'sections', 'with vectors', 'search'], ['this window', '2 of 5', '2,238', '14,000', '96%', 'by meaning in 2 of 4']]);
     assert.deepStrictEqual([line(), box().querySelector('.ixnote')], [null, null], 'nothing indexing: no line; no count of the repositories: no note');
-    assert.deepStrictEqual([hsw().textContent, hsw().getAttribute('aria-pressed'), box().querySelector('.hint'), box().querySelector('table.ixf tr td').title], ['on', 'true', null, '/w/fennets'], 'the workspace\'s switch; search by meaning installed: no hint; a row names its path');
+    assert.deepStrictEqual([hsw().textContent, hsw().querySelectorAll('.knob').length, hsw().classList.contains('on'), hsw().getAttribute('role'), hsw().getAttribute('aria-checked'), hsw().getAttribute('aria-label'), box().querySelector('.hint'), box().querySelector('table.ixf tr td').title],
+      ['', 1, true, 'switch', 'true', 'Codebase search on this machine', null, '/w/fennets'], 'the workspace\'s switch, a knob and no word; search by meaning installed: no hint; a row names its path');
     out9.length = 0; hsw().click();
     assert.deepStrictEqual([out9.pop(), hsw().disabled], [{ type: 'searchToggle', sid: 'c' }, true], 'the workspace\'s switch asks the host, and waits for the answer');
     const rsw = (i) => [...box().querySelectorAll('table.ixf tr')][i].querySelector('.sw');
     out9.length = 0; rsw(7).click();
-    assert.deepStrictEqual([out9.pop(), rsw(7).disabled, rsw(1).getAttribute('aria-pressed')], [{ type: 'searchFolder', sid: 'c', root: '/w/mine', kind: 'folder', on: true }, true, 'true'], 'a folder\'s switch: that folder, the other way');
+    assert.deepStrictEqual([out9.pop(), rsw(7).disabled, rsw(1).getAttribute('aria-checked'), rsw(1).getAttribute('aria-label'), rsw(7).classList.contains('on'), rsw(7).querySelectorAll('.knob').length],
+      [{ type: 'searchFolder', sid: 'c', root: '/w/mine', kind: 'folder', on: true }, true, 'true', 'Codebase search for fennets', false, 1], 'a folder\'s switch: that folder, the other way');
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: false, usable: true, meaning: false, folders: [f('fennets', 1908, 12000, 0, { on: false }), f('tools', 300, 900, 0, { updating: true })] });
-    assert.deepStrictEqual([what(), rows(), sums()[1], hsw().textContent, hsw().getAttribute('aria-pressed'), hsw().disabled, /not installed/.test(box().querySelector('.hint').textContent)],
-      ['Codebase search is off on this machine' + asOf, [['fennets', 'off', '1,908', '12,000', '—', '—', 'off'], ['tools', 'on', '300', '900', '—', 'keywords', 'indexing files']], ['this window', '0 of 1', '300', '900', '—', 'by keywords'], 'off', 'false', false, true],
+    assert.deepStrictEqual([what(), rows(), sums()[1], hsw().classList.contains('on'), hsw().getAttribute('aria-checked'), hsw().disabled, /not installed/.test(box().querySelector('.hint').textContent)],
+      ['Codebase search is off on this machine' + asOf, [['fennets', 'off', '1,908', '12,000', '—', '—', 'off'], ['tools', 'on', '300', '900', '—', 'keywords', 'indexing files']], ['this window', '0 of 1', '300', '900', '—', 'by keywords'], false, 'false', false, true],
       'off for the workspace, one folder on by its own setting; keywords only: no vector counts, and how to add search by meaning');
     // the repositories' row: the service's count over every repository it keeps up to date, as the panel opened or at
     // its refresh, kept through the polls; set aside and switched off beside it, with the time of the count
@@ -2873,7 +2883,7 @@ window.close();
     // from where, one with its own says so and offers the way back
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true,
       folders: [f('a', 10, 100, 100, { kind: 'checkout', from: 'workspace', place: '/git' }), f('b', 10, 100, 100, { kind: 'checkout', from: 'copy', place: '/git/b', back: '/git' }), f('c', 10, 100, 100, { kind: 'checkout', from: 'copy', place: '/git/c', back: null })] });
-    const rowText = (i) => [...box().querySelectorAll('table.ixf tr')][i].children[1].textContent, backButton = (i) => [...box().querySelectorAll('table.ixf tr')][i].querySelector('button.back');
+    const rowText = (i) => cells([...box().querySelectorAll('table.ixf tr')][i])[1], backButton = (i) => [...box().querySelectorAll('table.ixf tr')][i].querySelector('button.back');
     assert.strictEqual(what(), 'Codebase search is on on this machine' + asOf);
     assert.strictEqual(hsw().title, 'Codebase search is on on this machine: click to turn it off, in your user settings. Each tab takes a change up from its next message.');
     assert.deepStrictEqual([rowText(1).includes('from workspace /git'), backButton(1), rowText(2).includes('this copy'), backButton(2).textContent, backButton(3).textContent], [true, null, true, 'Back to /git', 'Back']);
@@ -3377,6 +3387,67 @@ window.close();
     pd.w.close();
   }
 
+  // ---- a docked prompt leaves the transcript where the reader is: the card shows in the dock wherever it is scrolled
+  // (Sean, 2026-12-20: "atm, when shown the question answer dialog, the chat window still flows to the end. we fixed
+  // this in the past")
+  {
+    const ps = page(ICONS);
+    ps.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A', busy: true, busySince: Date.now() })], active: 'a' });
+    const e = (x) => ps.host({ type: 'event', sid: 'a', ev: x });
+    const pane = ps.$$('.pane')[0], log = pane.querySelector('.log'), dock = pane.querySelector('.dock');
+    const jump = pane.querySelector('.jump');
+    let height = 1000;
+    Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
+    const userScrolls = (to) => { log.scrollTop = to; log.dispatchEvent(new ps.w.Event('scroll')); };
+    const seen = () => (jump.hidden ? 'hidden' : jump.classList.contains('news') ? 'dot' : 'shown');
+    const ask = (id, q) => ({ kind: 'question', id, questions: [{ question: q, options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] });
+    const perm = (id, command) => ({ kind: 'permission', id, tool: 'Bash', input: { command }, hasSuggestions: false });
+    for (let i = 0; i < 5; i++) e({ kind: 'text', text: 'past ' + i });
+    userScrolls(300);   // reading up the transcript
+    height = 1100; e(ask('q1', 'Which?'));
+    assert.deepStrictEqual([log.scrollTop, dock.hidden, dock.children.length], [300, false, 1],
+      'a question: the reader stays where they are, and the card shows in the dock');
+    assert.strictEqual(seen(), 'dot', 'its line in the transcript is new below');
+    height = 1200; e({ kind: 'text', text: 'a sub-agent writes on' });
+    assert.strictEqual(log.scrollTop, 300, 'what follows does not carry the reader off');
+    height = 1300; e(perm('p1', 'ls'));
+    assert.deepStrictEqual([log.scrollTop, dock.children.length], [300, 2], 'nor does a permission card');
+    // at its end, the transcript keeps to its end as a card comes, as with any output
+    jump.click(); assert.strictEqual(log.scrollTop, 1300);
+    height = 1400; e(ask('q2', 'And?'));
+    assert.deepStrictEqual([log.scrollTop, seen()], [1400, 'hidden'], 'a question at the end: followed');
+    height = 1500; e(perm('p2', 'pwd'));
+    assert.deepStrictEqual([log.scrollTop, seen()], [1500, 'hidden'], 'a permission card at the end: followed');
+    ps.w.close();
+  }
+
+  // ---- at its end, the transcript goes on following what comes after a docked card, as with any output; a note with
+  // buttons isn't docked, and still takes a reader scrolled up to the end, where it shows (the rules beside the one above)
+  {
+    const ps = page(ICONS);
+    ps.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A', busy: true, busySince: Date.now() })], active: 'a' });
+    const e = (x) => ps.host({ type: 'event', sid: 'a', ev: x });
+    const log = ps.$$('.pane')[0].querySelector('.log');
+    let height = 1000;
+    Object.defineProperty(log, 'scrollHeight', { get: () => height }); Object.defineProperty(log, 'clientHeight', { get: () => 200 });
+    const userScrolls = (to) => { log.scrollTop = to; log.dispatchEvent(new ps.w.Event('scroll')); };
+    for (let i = 0; i < 5; i++) e({ kind: 'text', text: 'past ' + i });
+    assert.strictEqual(log.scrollTop, 1000, 'at the end');
+    // each step grows the transcript by more than the end's slack (40 px): only a transcript that keeps to its end is
+    // at it afterwards. A card's handler can't stop that by itself: the pin after every event finds the end still in
+    // view and keeps to it again, so these steps check the rule, not a card's code
+    height = 1100; e({ kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] });
+    height = 1400; e({ kind: 'text', text: 'a sub-agent writes on' });
+    assert.strictEqual(log.scrollTop, 1400, 'after a question at the end, what follows is followed');
+    height = 1500; e({ kind: 'permission', id: 'p1', tool: 'Bash', input: { command: 'ls' }, hasSuggestions: false });
+    height = 1800; e({ kind: 'text', text: 'and on' });
+    assert.strictEqual(log.scrollTop, 1800, 'after a permission card at the end, what follows is followed');
+    userScrolls(300);   // reading up the transcript
+    height = 1900; e({ kind: 'note', text: 'something to act on.', actions: [{ id: 'x', label: 'Do It' }] });
+    assert.strictEqual(log.scrollTop, 1900, 'a note with buttons takes the transcript to its end');
+    ps.w.close();
+  }
+
   // ---- the topic changed where it is (Sean, 2026-12-07: "atm, when clicking the current topic, it uses the vscodes' top
   // entry box, to edit, can we do in-place or above the topic?"): a click on it, at the transcript's end or on the working
   // line, turns its words into a box with them in it, chosen. Enter saves, Escape leaves it as it was, a click elsewhere
@@ -3643,6 +3714,26 @@ window.close();
     e('a', { kind: 'result', ok: true }); e('a', { kind: 'text', text: 'answer to later' });
     assert.deepStrictEqual(order(), ['U:q', 'the answer', 'line', 'U:later', 'answer to later', 'the topic'], 'a result ends the turn it waited on');
     pq.w.close();
+  }
+  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the page says when it is at the side bar's
+  // minimum width, so the host can tell a drag that shut the side bar from Ctrl+B; an editor group is never that narrow
+  {
+    const pn = page(ICONS); pn.out.length = 0;
+    const narrow = () => pn.out.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow);
+    const width = (w) => { pn.w.innerWidth = w; pn.w.dispatchEvent(new pn.w.Event('resize')); };
+    assert.deepStrictEqual(narrow(), [], 'wide at load: nothing to say');
+    width(170); width(172);
+    assert.deepStrictEqual(narrow(), [true], 'at the minimum, said once');
+    width(0);
+    assert.deepStrictEqual(narrow(), [true], 'hidden is no width');
+    width(300);
+    assert.deepStrictEqual(narrow(), [true, false], 'wide again');
+    width(0);
+    assert.deepStrictEqual(narrow(), [true, false], 'hidden from wide, as Ctrl+B does: nothing said');
+    pn.w.close();
+    const pl = page(ICONS, undefined, 176);
+    assert.deepStrictEqual(pl.out.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
+    pl.w.close();
   }
   if (!scriptFailed) process.exitCode = 0;   // it got here: the 1 set at the top is cleared, unless a page script failed
   console.log('PAGE OK');

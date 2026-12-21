@@ -345,10 +345,13 @@ transcript keeps to its end as more arrives, until you scroll away to
 read; scroll back to the end and it follows again. While it is away
 from its end, a round ↓ button shows at its foot, with a dot once
 something new has come in below; click it to go back to the end.
-Sending a message goes back to the end too. A long tool result is
-clipped and lets the wheel pass, so scrolling the transcript never
-catches on one; click it to open it and scroll inside, click again to
-close it.
+Sending a message goes back to the end too. A permission card or a
+question that waits for you shows just above the message box, wherever
+the transcript is, and leaves the transcript where you were reading.
+Once answered, it goes back to its place in the transcript. A long
+tool result is clipped and lets the wheel pass, so scrolling the
+transcript never catches on one; click it to open it and scroll inside,
+click again to close it.
 
 Agents start lazily: an open tab costs nothing until you send a message.
 

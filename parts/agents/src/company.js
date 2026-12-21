@@ -10,8 +10,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+// The copy Agentic Works unpacked from the company's location (agenticWorks.companySource, note 137) comes before the
+// installer's company.json: ~/.config/agentic-works/company/company.json, when it is there.
 function companyFile({ env = process.env, home = os.homedir() } = {}) {
-  return env.AGENTIC_WORKS_COMPANY_FILE || path.join(home, '.config', 'agentic-works', 'company.json');
+  if (env.AGENTIC_WORKS_COMPANY_FILE) return env.AGENTIC_WORKS_COMPANY_FILE;
+  const dir = path.join(home, '.config', 'agentic-works');
+  const copy = path.join(dir, 'company', 'company.json');
+  return fs.existsSync(copy) ? copy : path.join(dir, 'company.json');
 }
 
 class Invalid extends Error {
@@ -456,10 +461,66 @@ function icons(v, home, dir, notes) {
   return out;
 }
 
+// The fields a published company file carries (note 137). A bad value is dropped with a note, as jira's is.
+// version: a whole number, 0 or more; published: { at, by } (informational); parts: which parts are on (booleans);
+// statusBar: whether the status bar item shows; newTabs: whether a new-tab button shows, per agent; stepsOff: the steps
+// with Not Now that are left out (null: the file says nothing; []: every step shows);
+// activityBar: the activity bar's items, by the installer's names.
+const STEPS_OFF_ALLOWED = ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase'];
+const PART_KEYS = ['agents', 'email', 'jira', 'pullRequests', 'repos', 'teams'];
+const NEW_TAB_KEYS = ['claude', 'codex'];
+const ACTIVITY_BAR_ITEMS = ['explorer', 'search', 'scm', 'debug', 'testing', 'extensions', 'ai', 'teams', 'email', 'jira',
+  'repos'];
+
+function booleanMap(v, keys, at, notes) {
+  const out = {};
+  if (v === undefined || v === null) return out;
+  if (!isObject(v)) { notes.push(`${at}: must be an object; it is ignored`); return out; }
+  for (const k of Object.keys(v)) {
+    if (!keys.includes(k)) notes.push(`${at}.${k}: not one of ${keys.join(', ')}; it is ignored`);
+    else if (typeof v[k] !== 'boolean') notes.push(`${at}.${k}: must be true or false; it is ignored`);
+    else out[k] = v[k];
+  }
+  return out;
+}
+
+function nameList(v, allowed, at, notes) {
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && allowed.includes(x))) {
+    notes.push(`${at}: must be a list of names from ${allowed.join(', ')}; it is ignored`);
+    return null;
+  }
+  return [...new Set(v)];
+}
+
+function publishing(data, notes) {
+  const out = { version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null };
+  if (data.version !== undefined) {
+    if (Number.isInteger(data.version) && data.version >= 0) out.version = data.version;
+    else notes.push('version: must be a whole number, 0 or more; it is ignored');
+  }
+  if (data.published !== undefined && data.published !== null) {
+    const p = data.published;
+    if (isObject(p) && isString(p.at) && p.at && isString(p.by) && p.by) out.published = { at: p.at, by: p.by };
+    else notes.push('published: must be { at, by }, both text; it is ignored');
+  }
+  out.parts = booleanMap(data.parts, PART_KEYS, 'parts', notes);
+  if (data.statusBar !== undefined && data.statusBar !== null) {
+    if (typeof data.statusBar === 'boolean') out.statusBar = data.statusBar;
+    else notes.push('statusBar: must be true or false; it is ignored');
+  }
+  out.newTabs = booleanMap(data.newTabs, NEW_TAB_KEYS, 'newTabs', notes);
+  if (data.stepsOff !== undefined) out.stepsOff = nameList(data.stepsOff, STEPS_OFF_ALLOWED, 'stepsOff', notes);
+  if (data.activityBar !== undefined && data.activityBar !== null) {
+    out.activityBar = nameList(data.activityBar, ACTIVITY_BAR_ITEMS, 'activityBar', notes);
+  }
+  return out;
+}
+
 function validate(data, home, notes = [], dir = home) {
   if (!isObject(data)) throw new Invalid('', 'the file must hold a JSON object');
   if (!isString(data.name) || !data.name) throw new Invalid('name', 'must be a non-empty string');
-  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null };
+  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null,
+    ...publishing(data, notes) };
   // optional wording for the Get started page: its title, and the names of its email, gateway, tools and signIn steps
   // (talk, the talk step's, is still checked and kept, and unused: the step is gone since 2026-12-18)
   if (data.title !== undefined) {
@@ -586,4 +647,4 @@ function companyEmailEnv(company, value) {
   return v && company.email.env ? { [company.email.env]: v } : {};
 }
 
-module.exports = { SKILL_PACK_IDS, companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS, HOOK_EVENTS };
+module.exports = { SKILL_PACK_IDS, STEPS_OFF_ALLOWED, companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS, HOOK_EVENTS };

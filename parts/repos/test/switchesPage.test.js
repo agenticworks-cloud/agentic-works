@@ -29,11 +29,26 @@ assert.strictEqual(html.split(note).length - 1, 3, 'under delete, commit and pus
 assert.ok(html.indexOf('data-row="delete"') < html.indexOf(note) && html.indexOf(note) < html.indexOf('data-row="shell"'));
 assert.ok(PAGE.viewHtml({ ...view, broken: true }, '/git').includes('The switches could not be read, so every tab asks.'));
 assert.ok(!html.includes('The switches could not be read'));
+// every switch is Agentic Works' one switch (note 101, One switch for every tab), whose look is for role="switch": All and
+// each row, each with its knob
+const sws = html.match(/<button type="button" class="sw [^"]*"[^>]*>/g) || [];
+assert.ok(sws.length === view.rows.length + 1 && sws.every((b) => b.includes('role="switch"')), 'All and each row, a switch');
+assert.strictEqual((html.match(/<span class="knob"><\/span><\/button>/g) || []).length, sws.length, 'each with its knob');
 // All: on, off, neither
 const allOf = (h) => /data-row="all"[^>]*aria-checked="([a-z]+)"/.exec(h)[1];
 assert.strictEqual(allOf(html), 'true');
 assert.strictEqual(allOf(PAGE.viewHtml({ ...view, all: false }, '/git')), 'false');
 assert.strictEqual(allOf(PAGE.viewHtml({ ...view, all: null }, '/git')), 'mixed');
+// and drawn that way: a switch has no word, so its class (on, off or mixed) is all that shows what its aria-checked
+// tells a screen reader (note 101, One switch for every tab)
+const drawnAsSaid = (h) => {
+  const sws = [...h.matchAll(/<button type="button" class="sw ([a-z]+)" role="switch"[^>]*aria-checked="([a-z]+)"/g)];
+  return sws.length > 0 && sws.every(([, cls, said]) => ({ on: 'true', off: 'false', mixed: 'mixed' })[cls] === said);
+};
+const differ = { ...view, all: null, rows: view.rows.map((r, i) => ({ ...r, value: i % 2 === 0 })) };
+for (const v of [view, { ...view, all: false }, differ]) {
+  assert.ok(drawnAsSaid(PAGE.viewHtml(v, '/git')), `All ${v.all}: each switch drawn as it says`);
+}
 assert.deepStrictEqual(PAGE.setMessage(view, 'all'), { type: 'set', row: 'all', value: false });
 assert.deepStrictEqual(PAGE.setMessage({ ...view, all: false }, 'all'), { type: 'set', row: 'all', value: true });
 assert.deepStrictEqual(PAGE.setMessage({ ...view, all: null }, 'all'), { type: 'set', row: 'all', value: true });
@@ -100,7 +115,9 @@ for (const sel of css.match(/[^{}]+(?=\{)/g)) for (const s of sel.split(',')) as
   assert.ok(on.includes('<h2>Codebase search</h2>'));
   assert.ok(on.includes('Search the repositories in /git'));
   assert.ok(/aria-checked="true"/.test(on) && on.includes('role="switch"') && on.includes('data-act="search"'));
+  assert.ok(on.includes('<span class="knob"></span></button>'), 'with its knob (note 101, One switch for every tab)');
   assert.ok(/aria-checked="false"/.test(searchHtml({ value: false, machine: true }, '/git')));
+  assert.ok(drawnAsSaid(on) && drawnAsSaid(searchHtml({ value: false, machine: true }, '/git')), 'drawn as it says');
   assert.ok(txt(on).includes("Claude and Codex tabs' codebase_search covers the copies in /git that are on. A copy is turned on or off on its own in its repo's tab, under Search."));
   assert.ok(!on.includes('Codebase search is off on this machine'));
   const off = searchHtml({ value: true, machine: false }, '/git');

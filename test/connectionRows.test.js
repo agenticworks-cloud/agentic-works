@@ -2,13 +2,20 @@
 // Agentic Works' Connections rows (src/connectionRows.js): what a part's answer may carry onto the page, and the page's rows
 // made from the parts' answers, the Tools rows and the company file.
 const assert = require('node:assert');
-const { STATES, LINES, cleanAnswer, pageRows, addAt, asOfText } = require('../src/connectionRows');
+const { STATES, LINES, cleanAnswer, pageRows, addAt, asOfText, lineOf } = require('../src/connectionRows');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 // A run that stops before it says how it went fails: on a wait that never ends, with nothing left to keep it running,
 // node stops, and with 0 unless this says otherwise. The end sets it again
 process.exitCode = 1;
+
+// a line of its own is the company file row's alone: any other row's line comes from its state
+test("a row's own line is the company file row's only", () => {
+  assert.strictEqual(lineOf('companyFile', { state: 'connected', line: 'version 3' }), 'version 3');
+  assert.strictEqual(lineOf('github', { state: 'connected', who: 'pat', line: 'anything' }), 'Signed in as pat');
+  assert.strictEqual(lineOf('teams', { state: 'signedOut', line: 'anything' }), LINES.signedOut);
+});
 
 const NOW = new Date(2026, 10, 29, 14, 30).getTime();
 const at = (h, m, day = 29) => new Date(2026, 10, day, h, m).getTime();
@@ -317,6 +324,58 @@ test("Add a profile… comes after the profile rows, or stands in Claude's place
   // not with today's rows (Agents not running, not answered yet or not in time, an older part), nor with Agents off
   for (const agents of [{ error: 'notRunning' }, { rows: [], pending: true }, { error: 'timeout' }, OLDER]) assert.strictEqual(place({ company: ACME, answers: { agents } }), null, JSON.stringify(agents));
   assert.strictEqual(place({ company: ACME, answers: profiles(HOME_P), shown: { ...ALL, claude: false, codex: false } }), null);
+});
+
+// the company's file (note 137): its version, why not, or that it is behind what the company asks for
+const SRC = 'https://files.example.com/acme.agenticworks?sig=abc#frag';
+const cf = (sync, source = SRC) => one('companyFile', { company: ACME, shown: { ...ALL, companyFile: true }, companyFile: { source, sync } });
+
+test('the company file row shows only when shown, and comes first in both orders', () => {
+  assert.strictEqual(one('companyFile', { company: ACME }), undefined);
+  const on = { ...ALL, companyFile: true };
+  const sync = { source: SRC, sync: { state: 'current', version: 3, reason: '', required: '' } };
+  assert.strictEqual(rowsOf({ company: ACME, shown: on, companyFile: sync })[0].id, 'companyFile');
+  assert.strictEqual(rowsOf({ shown: on, companyFile: sync })[0].id, 'companyFile');
+  assert.strictEqual(rowsOf({ company: ACME, shown: on, companyFile: sync })[0].name, 'Company file');
+});
+
+test('the company file row: current or updated is connected with its version', () => {
+  for (const state of ['current', 'updated']) {
+    const r = cf({ state, version: 3, reason: '', required: '' });
+    assert.deepStrictEqual([r.state, r.line, r.mark, r.open], ['connected', 'version 3', '✓', false]);
+  }
+});
+
+test('the company file row: pending is checking, naming the location without its query', () => {
+  const r = cf({ state: 'pending', version: null, reason: 'slow', required: '' });
+  assert.deepStrictEqual([r.state, r.line], ['checking', 'checking files.example.com']);
+  assert.strictEqual(cf({ state: 'pending', version: 2, reason: '', required: '' }, '/srv/share/acme.agenticworks').line, 'checking acme.agenticworks');
+});
+
+test('the company file row: unreachable says why, and the copy or individual mode', () => {
+  const a = cf({ state: 'unreachable', version: 2, reason: 'the location answered 500', required: '' });
+  assert.deepStrictEqual([a.state, a.line], ['unreachable', 'the location answered 500; using version 2']);
+  const b = cf({ state: 'unreachable', version: null, reason: 'the location answered 500', required: '' });
+  assert.deepStrictEqual([b.state, b.line], ['unreachable', 'the location answered 500; individual mode']);
+  const c = cf({ state: 'unreachable', version: null, reason: `could not read ${SRC}: 500`, required: '' });
+  assert.ok(!c.line.includes('sig=') && !c.line.includes('#frag') && c.line.includes('https://files.example.com/acme.agenticworks'), c.line);
+  assert.ok(!c.reason.includes('sig='));
+  assert.strictEqual(c.reason, '', 'the reason is in the line once');
+});
+
+test('the company file row: after a late sync the new version reads', () => {
+  assert.strictEqual(cf({ state: 'updated', version: 3, reason: 'x', required: '>=3' }).line, 'version 3');
+  assert.deepStrictEqual(cf({ state: 'updated', version: 3, reason: '', required: '>=3' }).notes, []);
+});
+
+test('the company file row: a copy behind what the company asks for is connected, with a note', () => {
+  for (const state of ['current', 'updated']) {
+    const r = cf({ state, version: 2, reason: '', required: '>=3' });
+    assert.deepStrictEqual([r.state, r.line, r.notes], ['connected', 'version 2', ['version 2; the company asks for >=3']]);
+  }
+  assert.deepStrictEqual(cf({ state: 'current', version: 3, reason: '', required: '3' }).notes, []);
+  assert.deepStrictEqual(cf({ state: 'current', version: 2, reason: '', required: '3' }).notes, ['version 2; the company asks for 3']);
+  assert.deepStrictEqual(cf({ state: 'unreachable', version: 2, reason: 'down', required: '>=3' }).notes, ['version 2; the company asks for >=3']);
 });
 
 (async () => {

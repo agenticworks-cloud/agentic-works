@@ -12,12 +12,14 @@ const ROOT = path.join(__dirname, '..');
 // each part with a side bar view, and the view's id as its registration names it
 const PARTS = { agents: "'perch.main'", email: "'pigeon.list'", jira: "'jay.sidebar'", repos: 'GannetSidebar.viewType', teams: "'chirp.sidebar'" };
 
-function fakeView(visible) {
-  const v = { visible, vis: [], gone: [] };
+function fakeView(visible, { webview = true } = {}) {
+  const v = { visible, vis: [], gone: [], msg: [] };
   v.onDidChangeVisibility = (fn) => { v.vis.push(fn); return { dispose() {} }; };
   v.onDidDispose = (fn) => { v.gone.push(fn); return { dispose() {} }; };
+  if (webview) v.webview = { onDidReceiveMessage: (fn) => { v.msg.push(fn); return { dispose() {} }; } };
   v.set = (to) => { v.visible = to; v.vis.forEach((f) => f()); };
   v.dispose = () => { v.visible = false; v.gone.forEach((f) => f()); };
+  v.post = (m) => v.msg.forEach((f) => f(m));   // the page's postMessage
   return v;
 }
 
@@ -25,8 +27,8 @@ function fakeView(visible) {
 // passed back
 {
   const services = new Services({ log: () => {} });
-  const told = [];
-  services.offer('agenticWorks', 'sideBarViews', { shown: (id, visible) => told.push([id, visible]) });
+  const told = [], narrowed = [];
+  services.offer('agenticWorks', 'sideBarViews', { shown: (id, visible) => told.push([id, visible]), narrowed: (id, n) => narrowed.push([id, n]) });
   const context = { services: services.forPart('teams'), subscriptions: [] };
   const resolved = [];
   const provider = { resolveWebviewView: (view, ctx, token) => { resolved.push([view, ctx, token]); return 'done'; } };
@@ -36,12 +38,34 @@ function fakeView(visible) {
   const view = fakeView(true);
   assert.strictEqual(wrapped.resolveWebviewView(view, 'ctx', 'token'), 'done');
   assert.deepStrictEqual(resolved, [[view, 'ctx', 'token']]);
+  // the page saying it is at the side bar's minimum width, and wide again (docs/notes/101, 2026-12-20): passed on as
+  // it is; anything else from the page is the provider's, a message of another type with a boolean narrow too
+  view.post({ type: 'sideBarNarrow', narrow: true }); view.post({ type: 'open', id: 'x' }); view.post({ type: 'sideBarNarrow', narrow: 'yes' }); view.post(null);
+  view.post({ type: 'open', narrow: false });
+  view.post({ type: 'sideBarNarrow', narrow: false }); view.post({ type: 'sideBarNarrow', narrow: true });
+  assert.deepStrictEqual(narrowed, [['chirp.sidebar', true], ['chirp.sidebar', false], ['chirp.sidebar', true]]);
   view.set(false); view.set(true); view.dispose();
   assert.deepStrictEqual(told, [['chirp.sidebar', true], ['chirp.sidebar', false], ['chirp.sidebar', true], ['chirp.sidebar', false]]);
+  assert.deepStrictEqual(narrowed.at(-1), ['chirp.sidebar', false], 'disposed: no longer narrow, before it is told hidden');
   // the service gone (Agentic Works stopping): nothing is told, nothing throws
   context.subscriptions[0].dispose();
-  view.set(true);
-  assert.strictEqual(told.length, 4);
+  view.set(true); view.post({ type: 'sideBarNarrow', narrow: true });
+  assert.deepStrictEqual([told.length, narrowed.length], [4, 4]);
+}
+
+// an older root, whose service has no narrowed, and a view without a webview: nothing throws, shown is still told
+{
+  const services = new Services({ log: () => {} });
+  const told = [];
+  services.offer('agenticWorks', 'sideBarViews', { shown: (id, visible) => told.push([id, visible]) });
+  const context = { services: services.forPart('jira'), subscriptions: [] };
+  const wrapped = toldSideBar(context, 'jay.sidebar', { resolveWebviewView() {} });
+  const view = fakeView(true);
+  wrapped.resolveWebviewView(view);
+  view.post({ type: 'sideBarNarrow', narrow: true }); view.dispose();
+  const bare = fakeView(true, { webview: false });
+  wrapped.resolveWebviewView(bare); bare.set(false);
+  assert.deepStrictEqual(told, [['jay.sidebar', true], ['jay.sidebar', false], ['jay.sidebar', true], ['jay.sidebar', false]]);
 }
 
 // a part on its own, without the service: its provider as it is

@@ -6,6 +6,14 @@ const { getGatewayFormHtml } = require('../src/gatewayForm');
 
 const virtualConsole = new VirtualConsole(); virtualConsole.on('jsdomError', (e) => { console.error('PAGE SCRIPT ERROR:', (e.detail && e.detail.message) || e.message); process.exitCode = 1; });
 const html = getGatewayFormHtml({ nonce: 'n', cspSource: 'x' }).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+// with agenticWorks.agents.claudeTabButton off (note 137), no New Claude Tab on the Gateway button, and the page still runs
+{
+  const off = getGatewayFormHtml({ nonce: 'n', cspSource: 'x', newTab: false }).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+  assert(!/id="newTab"/.test(off), 'no New Claude Tab on the Gateway button');
+  const sent = [];
+  new JSDOM(off, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(m) }); } });
+  assert.deepStrictEqual(sent.map((m) => m.type), ['ready'], 'the page starts as ever');
+}
 const out = [];
 const dom = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))) }); } });
 const w = dom.window, d = w.document, $ = (id) => d.getElementById(id);
@@ -77,10 +85,15 @@ const PRESET_CMD = { name: 'Example Gateway', keyPage: 'https://ai.example.com/a
 host({ type: 'state', state: { file: '/f', exists: false, ok: false, baseUrl: '', tokenSet: false, models: models(), preset: PRESET_CMD } });
 assert.deepStrictEqual([$('form').hidden, $('paste').hidden, $('keyPage').hidden, $('aboutCommand').hidden, $('aboutPreset').hidden, $('getKey').textContent],
   [true, false, true, false, true, 'Get a key'], 'the key helper: Get a key, and Paste a key instead; the field behind it');
+// running, Get a key looks it: faded, with no hand over it (Sean, 2026-12-21: "the button is still clickable")
+const look = (el) => { const s = w.getComputedStyle(el); return [s.opacity || '1', s.cursor]; };   // jsdom leaves an opacity no rule sets empty: 1
+assert.deepStrictEqual(look($('getKey')), ['1', 'pointer'], 'to be clicked');
 $('getKey').click(); assert.deepStrictEqual(out.pop(), { type: 'getKey' });
 assert.deepStrictEqual([$('waiting').hidden, $('waiting').textContent, $('getKey').disabled], [false, 'Getting your Example Gateway key…', true]);
+assert.deepStrictEqual(look($('getKey')), ['0.5', 'default'], 'running: not to be clicked, and it looks it');
 const n = out.length; $('getKey').click(); assert.strictEqual(out.length, n, 'not twice while it runs');
 host({ type: 'keyFailed', text: "The sign-in wasn't completed." });
+assert.deepStrictEqual(look($('getKey')), ['1', 'pointer'], 'Try again: to be clicked again');
 assert.deepStrictEqual([$('waiting').hidden, $('keyError').textContent, $('keyError').hidden, $('getKey').textContent, $('getKey').disabled, $('keyPage').hidden, $('form').hidden, $('token').hidden, $('paste').hidden],
   [true, "The sign-in wasn't completed.", false, 'Try again', false, false, false, false, true], 'the reason, Try again, Open the key page, the Key and Check and save');
 $('keyPage').click(); assert.deepStrictEqual(out.pop(), { type: 'keyPage' });
@@ -98,8 +111,19 @@ host({ type: 'state', state: { file: '/f', exists: false, ok: false, baseUrl: ''
 assert.deepStrictEqual([$('form').hidden, $('paste').hidden, $('keyError').hidden], [true, false, true], 'a fresh state: the helper first again');
 $('paste').click();
 assert.deepStrictEqual([$('form').hidden, $('keyPage').hidden, $('paste').hidden], [false, false, true]);
+// a Claude tab's Get a Key (Sean, 2026-12-21): the host presses Get a key, as a click does, and not twice while it runs
+host({ type: 'state', state: { file: '/f', exists: true, ok: true, baseUrl: 'https://b.example.com', tokenSet: true, models: models(), preset: PRESET_CMD } });
+host({ type: 'getKey' }); assert.deepStrictEqual(out.pop(), { type: 'getKey' });
+assert.deepStrictEqual([$('waiting').hidden, $('waiting').textContent, $('getKey').disabled], [false, 'Getting your Example Gateway key…', true], 'the page waits, as for a click');
+const m0 = out.length; host({ type: 'getKey' }); $('getKey').click(); assert.strictEqual(out.length, m0, 'pressed again while it runs: nothing more');
+host({ type: 'keyFailed', text: 'Cancelled.' });
+// a company gateway without a key helper: pressed too, and the host opens its key page, as for a click
+host({ type: 'state', state: { file: '/f', exists: false, ok: false, baseUrl: '', tokenSet: false, models: models(), preset: { name: 'Example Gateway', keyPage: 'https://ai.example.com/api-access', baseUrl: '' } } });
+host({ type: 'getKey' }); assert.deepStrictEqual(out.pop(), { type: 'getKey' });
 // back to no company: the fields return
 host({ type: 'state', state: { file: '/f', exists: true, ok: true, baseUrl: 'https://gw.example.com', tokenSet: true, models: models(), preset: null } });
 assert.deepStrictEqual([$('baseUrl').hidden, $('models').hidden, d.querySelector('h1').textContent, $('getKey').hidden, $('form').hidden, $('aboutCommand').hidden], [false, false, 'Set up an LLM gateway', true, false, true]);
+// and no Get a key to press
+const m1 = out.length; host({ type: 'getKey' }); assert.strictEqual(out.length, m1, 'no company gateway: nothing pressed');
 
 console.log('gatewayForm tests passed');

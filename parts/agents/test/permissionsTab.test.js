@@ -88,6 +88,7 @@ const text = (h) => h.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\
     rows: ID.slice(5).map((id, i) => ({ id, label: LABEL[i + 5], value: vals[i] })), ...o });
   const h = T.centralHtml(cv([true, true, true, true, true]));
   assert.strictEqual((h.match(/role="switch"/g) || []).length, 6, 'five and All');
+  assert.strictEqual((h.match(/<span class="knob"><\/span><\/button>/g) || []).length, 6, 'each with its knob (note 101, One switch for every tab)');
   assert(h.includes('Acme AI Gateway') && h.includes('For every tab'));
   assert(/data-row="all"[^>]*data-value="false"/.test(h), 'All on: a click turns every one off');
   assert(/data-row="web"[^>]*data-value="false"/.test(h));
@@ -170,6 +171,8 @@ const text = (h) => h.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\
     assert.strictEqual(await opensIn([[1, false, REPO], [2, true, CHAT, CHAT]]), 1, 'from a Claude tab\'s menu: the group that is not the chats\'');
     assert.strictEqual(await opensIn([[1, false, CHAT], [2, false, ''], [3, true, CHAT]]), 2, 'the lowest group that is not the chats\'');
     assert.strictEqual(await opensIn([[1, true, CHAT]]), vscode.ViewColumn.Beside, 'only chats: beside them, never among them');
+    // a chat and then a repo's tab in the group in front (agents.lockGroup off): not the chats', as every tab counts
+    assert.strictEqual(await opensIn([[1, false, CHAT], [2, true, CHAT, REPO]]), 2, 'a chat and a repo\'s tab in front: there, no split');
   }
   console.log('PERMISSIONS TAB OK'); process.exitCode = 0;
 })().catch((e) => { console.error(e); process.exit(1); });

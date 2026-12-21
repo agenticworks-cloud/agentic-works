@@ -104,12 +104,16 @@ release-publish: release-publish-check
 	  --target "$$(git rev-parse HEAD)" --notes-file dist/release-notes.md
 	gh workflow run publish.yml --repo agenticworks-cloud/awp --ref main
 
-## Copy dist/'s installer into the Pages site (a clone of agenticworks-cloud.github.io) as `install`, committed there,
-## once it is byte for byte the published v$(VERSION) one (AGENTIC_WORKS_PUBLISHED_INSTALLER: a local copy, for the
-## tests). Pushing the site is the owner's step, after release-publish
+## Make a branch site-install-$(VERSION) on main in REPO (an awp clone) whose one change is site/install, dist/'s
+## installer, once it is byte for byte the published v$(VERSION) one (AGENTIC_WORKS_PUBLISHED_INSTALLER: a local copy,
+## for the tests). Git plumbing and a temp index: no checkout, index or working file of REPO is touched (note 138).
+## Pushing the branch and opening the PR are the owner's steps, after release-publish. Before the switch-over, while
+## main has no site/, it refuses: a branch whose one file is site/install would start the site without its pages
+REPO ?= .
 PUBLISHED_INSTALLER = https://github.com/agenticworks-cloud/agentic-works/releases/download/v$(VERSION)/agentic-works-install.sh
 release-site:
-	@[ -n "$(SITE)" ] && git -C "$(SITE)" rev-parse --git-dir > /dev/null 2>&1 || { echo "SITE= must name a clone of the Pages repo"; exit 1; }
+	@git -C "$(REPO)" rev-parse --git-dir > /dev/null 2>&1 || { echo "REPO= must name a clone of awp"; exit 1; }
+	@[ "$$(git -C "$(REPO)" cat-file -t main:site 2> /dev/null)" = tree ] || { echo "main has no site/ yet: merge the site's files first (note 138)."; exit 1; }
 	@grep -q '^AGENTIC_WORKS_VERSION="$(VERSION)"$$' dist/agentic-works-install.sh || { echo "dist/ is stale (not $(VERSION)); run make release"; exit 1; }
 	@pub=$${AGENTIC_WORKS_PUBLISHED_INSTALLER:-}; tmp=""; \
 	  if [ -z "$$pub" ]; then \
@@ -118,9 +122,17 @@ release-site:
 	  fi; \
 	  cmp -s "$$pub" dist/agentic-works-install.sh; same=$$?; [ -z "$$tmp" ] || rm -f "$$tmp"; \
 	  [ "$$same" = 0 ] || { echo "dist/agentic-works-install.sh differs from the published v$(VERSION) one; copy the published one"; exit 1; }
-	cp dist/agentic-works-install.sh "$(SITE)/install"
-	git -C "$(SITE)" add install
-	git -C "$(SITE)" diff --cached --quiet || git -C "$(SITE)" commit -q -m "install: Agentic Works $(VERSION)"
+	@br=site-install-$(VERSION); inst="$$PWD/dist/agentic-works-install.sh"; g() { git -C "$(REPO)" "$$@"; }; d=$$(mktemp -d) || { echo "no temp dir"; exit 1; }; trap 'rm -rf "$$d"' EXIT; \
+	  export GIT_INDEX_FILE="$$d/index"; \
+	  g show main:site/install 2> /dev/null | cmp -s - dist/agentic-works-install.sh && { echo "site/install is already $(VERSION)'s."; exit 0; }; \
+	  ! g rev-parse -q --verify "refs/heads/$$br" > /dev/null || { echo "$$br exists already."; exit 1; }; \
+	  blob=$$(g hash-object -w "$$inst") || { echo "couldn't store the installer in $(REPO)"; exit 1; }; \
+	  g read-tree main || { echo "couldn't read main in $(REPO)"; exit 1; }; \
+	  g update-index --add --cacheinfo 100755,$$blob,site/install || { echo "couldn't stage site/install"; exit 1; }; \
+	  tree=$$(g write-tree) || { echo "couldn't write the tree"; exit 1; }; \
+	  commit=$$(g commit-tree -p main -m "install: Agentic Works $(VERSION)" $$tree) || { echo "couldn't commit"; exit 1; }; \
+	  g branch $$br $$commit || { echo "couldn't make $$br"; exit 1; }; \
+	  echo "Made $$br: push it and open a PR."
 
 clean:
 	rm -rf dist

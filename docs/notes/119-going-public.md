@@ -127,7 +127,8 @@ It fails, even if it works, if:
 - The repo is to be public: nothing committed names the company (`test/noCompanyNames.test.js` checks). Tests use
   Acme Works and Example.
 - No key in the repo, a log or a comment. The App's key is a secret of one environment of the private repo; each run
-  makes a token for the public repo alone, good for an hour at most.
+  makes two tokens, each for one repo (the public repo, and the site repo since
+  [note 138](138-the-site-through-review.md)), good for an hour at most.
 - Actions pinned by commit, as the review's are; Node 24, as the review; no new npm dependency.
 - Tests never call GitHub: local bare repos stand in for both repos, as in the review's tests
   (`.github/security-review/test/gitRepo.js`).
@@ -156,7 +157,10 @@ It fails, even if it works, if:
   Audio's step pushes its tag, `agentic-works-audio-v<V>`, to the same repo through GitHub's API
   (`scripts/audio-release.js`, `REPO`); Audio itself goes to the Marketplace. The installer downloads from
   `https://github.com/agenticworks-cloud/agentic-works/releases/...`, and `make release-site` copies the published
-  installer into the Pages site (its own repo, `agenticworks-cloud.github.io`, not touched here). A .vsix is built
+  installer into the Pages site (its own repo, `agenticworks-cloud.github.io`; since
+  [note 138](138-the-site-through-review.md) the site's files are awp's `site/`, so `release-site` makes a branch
+  `site-install-<version>` of local main, with `site/install` replaced, for a PR; Publish's site target then copies it
+  out). A .vsix is built
   from the working tree, filtered by `.vscodeignore` alone, so a file git ignores, such as a part's `.superpowers/`
   mockups, would go in; none is there today.
 - **The name in the repo.** 17 files name `agenticworks-cloud/agentic-works`: the installer, the Makefile,
@@ -307,7 +311,9 @@ written where an agent would look before running one, in each option's descripti
   ([its announcement](https://github.com/microsoft/vsmarketplace/discussions/1708)), and it offers no way to remove a
   single version. Nothing installs Agentic Works from there: the installer installs its own .vsix.
 - `make release-site` checks the installer at the public URL; when it isn't there yet, it says to wait for `Publish`
-  rather than to run `make release-publish` again.
+  rather than to run `make release-publish` again. Once it matches, it no longer touches the site repo: it makes the
+  branch `site-install-<version>` of awp's local main with `site/install` replaced, and Sean pushes it and opens the PR
+  ([note 138](138-the-site-through-review.md)).
 
 <a id="app"></a>
 
@@ -315,12 +321,14 @@ written where an agent would look before running one, in each option's descripti
 
 - A GitHub App of the organization, "Agentic Works Publisher" *(my call: the name)*: Contents read and write,
   Workflows read and write (the public commits carry `.github/workflows/`, which an App can't push without it), and
-  Metadata read; nothing else; no webhook; installed on the public repo alone.
+  Metadata read; nothing else; no webhook; installed on the public repo and the site repo
+  ([note 138](138-the-site-through-review.md)).
 - Its private key is a secret, and its id a variable, of the private repo's environment `publish`, which runs on main
   only.
-- Each run makes an installation token for the public repo alone (`actions/create-github-app-token`, pinned by
-  commit), good for an hour at most, and uses it for the public repo's fetch, push, tags and releases. It is never
-  printed.
+- Each run makes two installation tokens, each for one repo (`actions/create-github-app-token`, pinned by commit),
+  good for an hour at most: one for the public repo, used for its fetch, push, tags and releases; one for the site
+  repo, with contents write only, used for its fetch and push (note 138). Neither can write to the other repo, and
+  neither is ever printed.
 - An App, not a deploy key: a deploy key can push but can't make releases *(my call, said in the chat)*.
 
 <a id="check"></a>
@@ -430,6 +438,10 @@ Sean, an agent          private repo            Security review              Pub
        |                      |                        |                        |-- tags, releases ---->|
 ```
 
+   Since [note 138](138-the-site-through-review.md), the same run then gives the site repo, with the App's second
+   token, one commit for each of those merges that changed `site/`, up to the public head and no further. Its flows
+   are in that note.
+
 2. What the public repo refuses:
 
 ```
@@ -481,9 +493,12 @@ goes the same way, without a key to change: a PR that changes the string, then `
 ## Which file does what
 
 - `.github/workflows/publish.yml`: `Publish`, its triggers, options and queues, the environment `publish`. On the
-  private repo it reads contents, statuses and PRs; the App's token is for the public one.
+  private repo it reads contents, statuses and PRs; the App's token is for the public one, and a second token of the
+  App, for the site repo alone, goes in as `SITE_TOKEN` with `SITE_REPO` ([note 138](138-the-site-through-review.md)).
 - `.github/publish/`: its script and README, with tests in `.github/publish/test/`: the steps of
-  [Publishing](#publish) and of [Releases and tags](#releases).
+  [Publishing](#publish) and of [Releases and tags](#releases), and the site target (`test/site.test.js`, note 138).
+- `site/`: the Pages site's files, which Publish copies to the site repo; `make release-site` makes the branch that
+  puts a release's installer in `site/install` (note 138).
 - `.github/security-review/` and `.github/workflows/security-review.yml`: Check main (`check.js`), run by hand, in a
   job of its own with its limits, queue and status; the workflows' tests (`test/workflows.test.js`) read
   `publish.yml` too.
@@ -493,7 +508,8 @@ goes the same way, without a key to change: a PR that changes the string, then `
   *(my call)*.
 - `scripts/vsix-check.js`, `Makefile` and `test/package.test.js`: `release` checks what each .vsix holds
   ([Releases and tags](#releases)); `release-publish` on `agenticworks-cloud/awp`, only from files the public repo
-  has, starting `Publish` at its end; `release-site`'s message when the installer isn't public yet; `test` runs
+  has, starting `Publish` at its end; `release-site`'s message when the installer isn't public yet, and its branch
+  `site-install-<version>` (note 138); `test` runs
   Publish's tests. `installer/test/test_release.py` checks those two rules.
 - `scripts/audio-release.js` and `test/audioRelease.test.js`: `REPO` the new name, and Audio's .vsix checked as
   Agentic Works' is.

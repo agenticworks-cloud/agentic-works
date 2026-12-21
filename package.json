@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.50",
+  "version": "1.1.51",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -670,6 +670,10 @@
         "title": "Agentic Works: Connections"
       },
       {
+        "command": "agenticWorks.publishCompany",
+        "title": "Agentic Works: Publish Company File"
+      },
+      {
         "command": "agenticWorks.githubSignIn",
         "title": "Agentic Works: Sign In to GitHub"
       },
@@ -1276,17 +1280,17 @@
         },
         {
           "command": "perch.newClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && agenticWorks.claudeTabButton)",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && perch.gateway)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && perch.gateway && agenticWorks.claudeTabButton)",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && agenticWorks.codexTabButton)",
           "group": "1_new@2"
         },
         {
@@ -1438,17 +1442,17 @@
         },
         {
           "command": "perch.newClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && agenticWorks.claudeTabButton)",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && perch.gateway)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && perch.gateway && agenticWorks.claudeTabButton)",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && agenticWorks.codexTabButton)",
           "group": "1_new@2"
         },
         {
@@ -1766,6 +1770,56 @@
             "default": true,
             "order": 5,
             "description": "Teams: switch this part on or off."
+          },
+          "agenticWorks.agents.claudeTabButton": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show the New Claude Tab buttons and menu entries (the gateway's too). Turn off to hide them; Claude tabs already open stay.",
+            "order": 6
+          },
+          "agenticWorks.agents.codexTabButton": {
+            "type": "boolean",
+            "default": true,
+            "description": "Show the New Codex Tab buttons and menu entries. Turn off to hide them; Codex tabs already open stay.",
+            "order": 7
+          },
+          "agenticWorks.getStarted.stepsOff": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "email",
+                "secrets",
+                "skillPack",
+                "claude",
+                "tools",
+                "codebase"
+              ]
+            },
+            "uniqueItems": true,
+            "default": [],
+            "description": "Get started steps to leave out: they are not shown, do not count toward finishing the walkthrough, and their Connections rows are left out. A company file can set this.",
+            "order": 8
+          },
+          "agenticWorks.companySource": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "Where your company's published file is: the path of a `.agenticworks` file, or an `https://` address. At each start Agentic Works takes a newer version from it; when it can't be reached, the last copy taken stays in use. Your company usually sets this. [Publish Company File](command:agenticWorks.publishCompany)",
+            "order": 9
+          },
+          "agenticWorks.companyVersion": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The version of the company file your company asks for: `3` for exactly 3, `>=3` for 3 or later. An install below it says so on the Connections page and keeps working. Your company usually sets this.",
+            "order": 10
+          },
+          "agenticWorks.sideBar.keep": {
+            "type": "boolean",
+            "default": false,
+            "description": "Put the side bar back when it is dragged closed. VS Code hides the side bar when its edge is dragged under the minimum width; with this on, Agentic Works opens its view again. Ctrl+B still hides it.",
+            "order": 11
           }
         }
       },
