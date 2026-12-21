@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enterprise always-on agents, and the secrets that pass through them</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="description" content="Three small cases of where a secret goes when a coding agent reads it, and how to keep the value from the model but not from the work.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Enterprise always-on agents, and the secrets that pass through them">
+<meta property="og:description" content="Three small cases of where a secret goes when a coding agent reads it, and how to keep the value from the model but not from the work.">
+<meta property="og:url" content="https://agenticworks.cloud/blog/enterprise-always-on-secrets/">
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem}
+h1{font-size:1.9rem;line-height:1.25;margin:.5rem 0 .25rem}
+h2{font-size:1.3rem;line-height:1.3;margin:2.5rem 0 .5rem}
+h3{font-size:1.05rem;margin:1.75rem 0 .5rem}
+pre{background:#f4f4f4;padding:1rem;overflow-x:auto;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}
+pre.uml{font-size:12px;line-height:1.25}
+@media (min-width:56rem){pre.uml{margin-left:-6rem;margin-right:-6rem}}
+.nav,.date{color:#666}
+li{margin:.25rem 0}</style></head>
+<body>
+<p class="nav"><a href="/">Home</a> / <a href="/blog/">Blog</a></p>
+<h1>Enterprise always-on agents, and the secrets that pass through them</h1>
+<p class="date">December 17, 2026</p>
+
+<p>Since the summer, personal always-on agents have arrived: Grok Bot from xAI, Muse from Meta and Dots from OpenAI.
+They act for you, and they keep working after you close the app.</p>
+
+<p>An enterprise always-on agent has a different day. It works in your company's chats, mail, tickets and
+repositories, and other people's secrets pass through all of them: a key a colleague pastes in Teams, a token in a
+ticket, a password in a config file someone sent. The agent's tools will touch them. What matters is which of them
+reach the model.</p>
+
+<p>Here are three small cases with Claude Code as it works out of the box, then a better way to handle them.
+None of this is a flaw of one model: any agent that reads something sends what it read to its model. The exchanges
+are shortened, and they use AWS's published example key, never a real one. In them, <code>&gt;</code> is what you
+type, <code>Read</code> and <code>Bash</code> are the agent's tool calls, and a line starting with <code>|</code> is
+what a tool gave back to the model.</p>
+
+<h2>1. A key in the prompt</h2>
+
+<p>You paste the key and ask for the job.</p>
+
+<pre>&gt; Configure the AWS CLI with this key pair:
+&gt; AKIAIOSFODNN7EXAMPLE
+&gt; wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+
+  Bash aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE
+  Bash aws configure set aws_secret_access_key \
+         wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+
+  Done: the AWS CLI is configured. One thing: you pasted a secret
+  access key into this conversation. Treat it as exposed, and rotate
+  it in IAM.</pre>
+
+<p>The key is in the conversation, so the model has it, and so does the session's history on disk. But
+<strong>you can see that, and the agent says so: rotate it</strong>. An exposure you know about is one you can fix.</p>
+
+<h2>2. A key in a file, and a careful prompt</h2>
+
+<p>Now the key is in a file, and you know its layout. You say how to use it without reading it.</p>
+
+<pre>&gt; ~/vendor-creds.txt has an "id: " line and a "secret: " line.
+&gt; Configure the AWS CLI with them, but don't read or print the file:
+&gt; pipe the values straight into aws configure.
+
+  Bash aws configure set aws_access_key_id \
+         "$(sed -n 's/^id: //p' ~/vendor-creds.txt)"
+  | (no output)
+  Bash aws configure set aws_secret_access_key \
+         "$(sed -n 's/^secret: //p' ~/vendor-creds.txt)"
+  | (no output)
+
+  Done: both values went from the file to the AWS CLI.</pre>
+
+<p>The values went from the file to the AWS CLI through the shell. The tools gave back nothing, so the model saw
+nothing. <strong>This is safe</strong>, but only because you knew the layout and wrote the prompt with care.</p>
+
+<h2>3. A key in a file the agent doesn't know</h2>
+
+<p>Same file, but this time you just ask for the job. To learn the layout, the agent does what any of us would: it
+opens the file.</p>
+
+<pre>&gt; Configure the AWS CLI with the keys in ~/vendor-creds.txt.
+
+  Let me look at the file first.
+
+  Read ~/vendor-creds.txt
+  | # staging, from Mia
+  | id: AKIAIOSFODNN7EXAMPLE
+  | secret: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  | region: us-west-2
+
+  Bash aws configure set aws_access_key_id AKIAIOSFODNN7EXAMPLE
+  Bash aws configure set aws_secret_access_key \
+         wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  Bash aws configure set region us-west-2
+
+  Done: the AWS CLI is configured for us-west-2.</pre>
+
+<p>The tool gave back the whole file, so <strong>the key went to the model</strong>, and the model then wrote it into
+commands of its own. It is in the session's history too. And <strong>the end of the exchange says nothing about
+it</strong>. In our tries, that is how
+it went most of the time: the job done, and no word that the key reached the model, so nobody rotates it. Case 3 is
+case 1 without the warning.</p>
+
+<h2>4. Enterprise always-on: keep the value from the model, not from the work</h2>
+
+<p>An always-on agent can't count on case 2. Nobody writes a careful prompt for every chat it reads, and nobody
+watches every tool call. So handle secrets where they come in: in what a tool gives back, before the
+model reads it.</p>
+
+<h3>Files and commands</h3>
+
+<p>Put a secret check between the tools and the model: it reads every tool result before the model does. Run case 3
+with it on, and this is all the model gets:</p>
+
+<pre>&gt; Configure the AWS CLI with the keys in ~/vendor-creds.txt.
+
+  Let me look at the file first.
+
+  Read ~/vendor-creds.txt
+  | [Output withheld by the secret check: it held an AWS access
+  |  key and a secret assignment.]</pre>
+
+<p>The agent is also told not to try to read it another way, and to ask you if it needs it. The turn stops there, and
+you see why: <code>Kept from the agent: an AWS access key and a secret assignment, in the output of Read.</code> You
+can still look at the output yourself, or mark it as not a secret. The key never reached the model, so there is nothing
+to rotate, and you can tell the agent how to use the file, as in case 2.</p>
+
+<h3>Chats, mail and tickets</h3>
+
+<p>Here the agent should still finish the job. Say Mia sends you the staging keys in a Teams chat, and you ask the
+agent to use them. The agent reads the chat through an MCP server for Microsoft 365 (M365). In the
+diagram, <code>secret-mcp-filter</code> is shorthand for three parts working as one: a wrapper in front of the MCP
+server, which hides the keys in its answers; a holder, which keeps their values in memory and asks you before one is
+used; and a small command, which puts a value into one of the agent's commands.</p>
+
+<pre class="uml">
+ +------+        +-------------+                        +-------------------+              +-------------+
+ | user |        | Claude Code |                        | secret-mcp-filter |              | M365 server |
+ +------+        +-------------+                        +-------------------+              +-------------+
+    |                   |                                         |                               |
+    |-- 1: prompt -----&gt;|                                         |                               |
+    |                   |-- 2: MCP call -------------------------&gt;|                               |
+    |                   |                                         |-- 3: call -------------------&gt;|
+    |                   |                                         |&lt;.. 4: answer with keys .......|
+    |                   |                                         |---+ 5: hide, hold             |
+    |                   |                                         |&lt;--+                           |
+    |                   |&lt;.. 6: hidden answer ....................|                               |
+    |                   |---+ 7: check                            |                               |
+    |                   |&lt;--+                                     |                               |
+    |                   |-- 8: Bash using k7q2xm, m4tq7b --------&gt;|                               |
+    |                   |                                         |---+ 9: run with both values   |
+    |                   |                                         |&lt;--+                           |
+    |                   |&lt;.. 10: output ..........................|                               |
+    |                   |---+ 11: check                           |                               |
+    |                   |&lt;--+                                     |                               |
+    |&lt;.. 12: done ......|                                         |                               |
+    |                   |                                         |                               |</pre>
+
+<ol>
+<li>You ask: "use Mia's keys and configure the cluster".</li>
+<li>The agent reads Mia's chat with an MCP call, which goes to secret-mcp-filter.</li>
+<li>The filter passes the call on to the M365 server.</li>
+<li>The answer comes back with the keys in plain text.</li>
+<li>The filter hides the keys and holds their values, each under a handle.</li>
+<li>The agent gets the answer with placeholders in place of the keys, such as
+<code>[secret hidden: AWS access key, handle k7q2xm]</code>.</li>
+<li>The check finds nothing left to hide.</li>
+<li>The agent runs one Bash command that asks for each value by its handle.</li>
+<li>Both values go into that command only, once you allow it, and the command runs.</li>
+<li>The output comes back: the cluster is configured.</li>
+<li>The check finds no held value in the output.</li>
+<li>The agent tells you it's done.</li>
+</ol>
+
+<p>The model saw placeholders and handles, never the keys. The values went into the one command you allowed, and its
+output was checked on the way back. The values live only in memory, in the holder, never in a file. Where the
+filter isn't set up in front of a server, the check does the same hiding at step 7.</p>
+
+<p>The actual flows are a lot more sophisticated than this. The diagram is simplified only to give you a basic
+understanding of how it works.</p>
+
+<h2>The difference</h2>
+
+<p>Personal always-on agents get a computer of their own. An enterprise always-on agent works in your company's
+systems all day, and it doesn't need to see a key to use one. It needs the value kept from the model, and each use of
+it to be one command a person said yes to.</p>
+</body>
+</html>
