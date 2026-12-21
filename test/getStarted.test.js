@@ -196,7 +196,7 @@ test('words and order from the company file; steps of a part that is off are hid
   const st = await s.stateOf();   // the last state posted after ready
   assert.strictEqual(st.title, 'Get started with Example Works');
   // no email section and no signIn: neither step; GitHub just before the skill pack (note 133)
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts']);
   assert.deepStrictEqual(st.steps.slice(0, 3).map((x) => x.name), ['Connect Example Gateway', 'Sign in to GitHub', 'Agentic Development Skill Pack']);
   assert.strictEqual(st.companySignIn, null, 'no sign-in step: nothing of it in the state');
   assert.deepStrictEqual(st.steps.map((x) => [x.done, x.waiting]), st.steps.map(() => [false, '']));
@@ -226,7 +226,7 @@ test('email: a step of its own, the first, when the company file asks; saved, ke
   const company = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL', example: 'first.last' }, steps: { email: 'Your work email' }, jira: { email: 'old@example.com' } };
   const s = await pageSetup(company);
   let st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts']);
   const step = st.steps.find((x) => x.id === 'email');
   assert.deepStrictEqual([step.name, step.done], ['Your work email', false]);
   assert.ok(step.details, 'it has details');
@@ -400,7 +400,7 @@ test('without signIn: no sign-in step, and the walkthrough finishes without one'
   const file = path.join(dir, 'get-started-finished');
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
   const company = { ...EXAMPLE, email: { domain: 'example.com' } };
-  const all = ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts'];
   const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
   try {
     let s = await pageSetup(company, {}, { ...doneBut('parts'), 'agenticWorks.getStarted.carriedOver': true });
@@ -433,7 +433,7 @@ test("an earlier build's record finished but for the new sign-in step: finished"
     const company = path.join(env.root, 'company.json');
     fs.writeFileSync(company, JSON.stringify({ ...SIGN_IN, mcpServers: [] }));
     process.env.AGENTIC_WORKS_COMPANY_FILE = company;
-    const earlier = ['github', 'email', 'claude', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+    const earlier = ['github', 'email', 'claude', 'skillPack', 'teams', 'jira', 'codebase', 'parts'];
     env.store.map.set('agenticWorks.firstStart.done', true);
     env.store.map.set('agenticWorks.getStarted.done', Object.fromEntries(earlier.map((id) => [id, true])));
     await activateFirst(env);
@@ -572,14 +572,14 @@ test('no company file: Agentic Works\' words and order', async () => {
   const s = await pageSetup(null);
   const st = await s.stateOf();
   assert.strictEqual(st.title, 'Get started with Agentic Works');
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'skillPack', 'teams', 'jira', 'github', 'codebase', 'parts']);
   assert.strictEqual(st.steps[0].name, 'Connect Claude');
-  assert.deepStrictEqual(st.steps.slice(1).map((x) => x.name), ['Agentic Development Skill Pack', 'Sign in to Teams', 'Connect Jira and Confluence', 'Sign in to GitHub', 'Check messages for secrets', 'Search your code by meaning', 'Choose your parts']);
+  assert.deepStrictEqual(st.steps.slice(1).map((x) => x.name), ['Agentic Development Skill Pack', 'Sign in to Teams', 'Connect Jira and Confluence', 'Sign in to GitHub', 'Search your code by meaning', 'Choose your parts']);
   assert.deepStrictEqual([st.claude, st.github, st.teams, st.jira], [{ companyGateway: '', keyCommand: false, keyRunning: false, refused: null }, { logins: [], running: false, phase: '', code: null, note: '' }, { rowId: '', note: '', code: null }, { rowId: '', site: '', email: '', form: true }]);
   await s.extension.deactivate();
 });
 
-test('a part that is off or failed hides its steps; Agents off hides Claude, the skill pack, secrets and codebase', async () => {
+test('a part that is off or failed hides its steps; Agents off hides Claude, the skill pack and codebase', async () => {
   fake.parts = {};
   const s = await pageSetup(null, { 'agenticWorks.agents.enabled': false, 'agenticWorks.pullRequests.enabled': false });
   assert.deepStrictEqual((await s.stateOf()).steps.map((x) => x.id), ['teams', 'jira', 'parts']);
@@ -629,7 +629,6 @@ test('a step done on the page shows its part in the side bar, the page keeping t
   s.ui.config['agents.codebaseIndex.enabled'] = true;
   s.ui.changeConfig(['agents.codebaseIndex.enabled']);
   await s.stateOf();
-  await s.page.receive({ type: 'notNow', step: 'secrets' }); await s.stateOf();
   assert.notStrictEqual(views.at(-1), 'gannet', 'a step left: no switch yet');
   await s.page.receive({ type: 'partsDone' }); await s.stateOf();
   assert.strictEqual((await s.stateOf()).steps.every((x) => x.done), true, (await s.stateOf()).steps.filter((x) => !x.done).map((x) => x.id).join());
@@ -653,8 +652,7 @@ test('the last step done on the page records the walkthrough finished on this ma
     }
     await s.page.receive({ type: 'notNow', step: 'skillPack' });
     s.ui.config['agents.codebaseIndex.enabled'] = true;
-    s.ui.changeConfig(['agents.codebaseIndex.enabled']);
-    await s.page.receive({ type: 'notNow', step: 'secrets' }); await s.stateOf();
+    s.ui.changeConfig(['agents.codebaseIndex.enabled']); await s.stateOf();
     assert.strictEqual(fs.existsSync(file), false, 'Choose your parts left: not yet');
     await s.page.receive({ type: 'partsDone' }); await s.stateOf();
     assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'recorded, with when');
@@ -790,13 +788,11 @@ test('the last step, done after Choose your parts, records the walkthrough finis
       await s.run('setContext', key, true); await s.stateOf();
     }
     await s.page.receive({ type: 'partsDone' }); await s.stateOf();
-    await s.page.receive({ type: 'notNow', step: 'skillPack' });
+    await s.page.receive({ type: 'notNow', step: 'skillPack' }); await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), false, 'code search left: not yet');
     s.ui.config['agents.codebaseIndex.enabled'] = true;
-    s.ui.changeConfig(['agents.codebaseIndex.enabled']);
-    await s.stateOf();
-    assert.strictEqual(fs.existsSync(file), false, 'the secret check left: not yet');
-    await s.page.receive({ type: 'notNow', step: 'secrets' }); await s.stateOf();
-    assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'the last step, Not Now on the secret check: recorded, with when');
+    s.ui.changeConfig(['agents.codebaseIndex.enabled']); await s.stateOf();
+    assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'the last step, code search turned on: recorded, with when');
     await s.extension.deactivate();
   } finally {
     delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
@@ -1591,44 +1587,20 @@ test('jiraSignIn with a company row signs it in in place; tool messages go to Co
   await s.extension.deactivate();
 });
 
-test('the secret check step: off by default, done only when pressed; Turn it on writes on for the user and clears an off for the workspace', async () => {
-  const s = await pageSetup(null);
-  let st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.find((x) => x.id === 'secrets'), { ...st.steps.find((x) => x.id === 'secrets'), name: 'Check messages for secrets', done: false });
-  assert.ok(st.steps.find((x) => x.id === 'secrets').details.includes('Not a secret'), 'the details say how to let a test value through');
-  assert.deepStrictEqual(st.secretCheck, { on: false, offHere: false }, 'unset: off (the default)');
-  // Turn it on: on for the user, in user settings, since unset is off
-  await s.page.receive({ type: 'secretsOn' });
-  assert.deepStrictEqual(s.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', true, 1]]);
-  st = await s.stateOf();
-  assert.deepStrictEqual([st.secretCheck, st.steps.find((x) => x.id === 'secrets').done], [{ on: true, offHere: false }, true]);
+// No secret check step (Sean, 2026-12-21: "remove the turn on secret step, by default turn off"): the check is off unless
+// turned on in settings or by its commands. notes.secrets in a company's file still loads, and shows nowhere; a page
+// left open from before that posts secretsOn changes nothing.
+test('no secret check step: off by default, and nothing on the page turns it on', async () => {
+  const s = await pageSetup({ ...EXAMPLE, notes: { secrets: 'Report a leaked key to security.' } });
+  const st = await s.stateOf();
+  assert.ok(!st.steps.some((x) => x.id === 'secrets'), 'no secrets step');
+  assert.ok(!('secretCheck' in st), 'the page is told nothing about it');
+  assert.ok(!JSON.stringify(st).includes('Report a leaked key'), 'the company\'s note for it shows nowhere');
+  await s.page.receive({ type: 'secretsOn' }); await s.stateOf();
+  await s.page.receive({ type: 'notNow', step: 'secrets' }); await s.stateOf();
+  assert.deepStrictEqual(s.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [], 'nothing written');
+  assert.ok(!(await s.stateOf()).steps.some((x) => x.id === 'secrets'));
   await s.extension.deactivate();
-  // already on in the user's settings: on, and the step is not done until pressed
-  const o = await pageSetup(null, { 'agents.secretCheck.enabled': true });
-  st = await o.stateOf();
-  assert.deepStrictEqual([st.secretCheck, st.steps.find((x) => x.id === 'secrets').done], [{ on: true, offHere: false }, false]);
-  await o.extension.deactivate();
-  // off in the user's settings: Turn it on writes on there
-  const g = await pageSetup(null, { 'agents.secretCheck.enabled': false });
-  assert.deepStrictEqual((await g.stateOf()).secretCheck, { on: false, offHere: false });
-  await g.page.receive({ type: 'secretsOn' });
-  assert.deepStrictEqual(g.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', true, 1]]);
-  st = await g.stateOf();
-  assert.deepStrictEqual([st.secretCheck, st.steps.find((x) => x.id === 'secrets').done], [{ on: true, offHere: false }, true]);
-  await g.extension.deactivate();
-  // off for this workspace (Off for this repo): said, and Turn it on takes that off away and writes on for the user
-  const w = await pageSetup(null, { 'agents.secretCheck.enabled': false });
-  w.ui.inspect['agents.secretCheck.enabled'] = { workspaceValue: false };
-  w.ui.changeConfig(['agents.secretCheck.enabled']);
-  assert.deepStrictEqual((await w.stateOf()).secretCheck, { on: false, offHere: true });
-  await w.page.receive({ type: 'secretsOn' });
-  assert.deepStrictEqual(w.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', true, 1], ['agents.secretCheck.enabled', undefined, 2]]);
-  await w.extension.deactivate();
-  // Not Now leaves it as it is
-  const n = await pageSetup(null, { 'agents.secretCheck.enabled': false });
-  await n.page.receive({ type: 'notNow', step: 'secrets' });
-  assert.deepStrictEqual([(await n.step('secrets')).done, n.ui.updates.length], [true, 0]);
-  await n.extension.deactivate();
 });
 
 test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands and tick their steps', async () => {
@@ -1653,15 +1625,30 @@ test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands an
   await p.extension.deactivate();
 });
 
-test('the skill pack step: its button runs perch.chooseSkillPack, and it is done once perch.skillPackChosen is set (note 116)', async () => {
+test('the skill pack step: the packs in place, through perch.skillPacks.request, and done once perch.skillPackChosen is set (note 116)', async () => {
   const s = await pageSetup(null);
-  const ran = [];
-  s.ui.commands['perch.chooseSkillPack'] = () => { ran.push('perch.chooseSkillPack'); };
+  const asked = [];
+  const packs = [{ id: 'tstack', label: 'tstack', line: 'l1', installed: false }, { id: 'none', label: 'None', line: 'l2', installed: true }];
+  let pickReply = { ok: false, line: 'fatal: no network' };
+  s.ui.commands['perch.skillPacks.request'] = async (m) => { asked.push(m); return m.type === 'list' ? { packs, current: 'none' } : pickReply; };
   const st = await s.stateOf();
   assert.deepStrictEqual(st.steps.find((x) => x.id === 'skillPack').name, 'Agentic Development Skill Pack');
   assert.strictEqual(st.steps.find((x) => x.id === 'skillPack').done, false);
-  await s.page.receive({ type: 'chooseSkillPack' });
-  assert.deepStrictEqual(ran, ['perch.chooseSkillPack']);
+  const said = () => s.page.posted.filter((m) => m.type === 'skillPacks');
+  await s.page.receive({ type: 'skillPacks' });
+  assert.deepStrictEqual(asked, [{ type: 'list' }]);
+  assert.deepStrictEqual(said(), [{ type: 'skillPacks', packs, current: 'none' }]);
+  // a pick: busy while it runs; a failed install is said, with the list again
+  await s.page.receive({ type: 'skillPackPick', id: 'tstack' });
+  assert.deepStrictEqual(asked.slice(1), [{ type: 'pick', id: 'tstack' }, { type: 'list' }]);
+  assert.deepStrictEqual(said().slice(1), [{ type: 'skillPacks', busy: 'tstack' }, { type: 'skillPacks', packs, current: 'none', error: 'tstack could not be installed: fatal: no network' }]);
+  pickReply = { ok: true };
+  await s.page.receive({ type: 'skillPackPick', id: 'tstack' });
+  assert.deepStrictEqual(said().slice(3), [{ type: 'skillPacks', busy: 'tstack' }, { type: 'skillPacks', packs, current: 'none' }]);
+  // the Agents part not answering: said, and nothing else
+  s.ui.commands['perch.skillPacks.request'] = async () => { throw new Error('command not found'); };
+  await s.page.receive({ type: 'skillPacks' });
+  assert.deepStrictEqual(said().pop(), { type: 'skillPacks', error: "The skill packs couldn't be listed: command not found" });
   await s.run('setContext', 'perch.skillPackChosen', true);
   assert.strictEqual((await s.step('skillPack')).done, true);
   await s.extension.deactivate();
@@ -1700,7 +1687,7 @@ test('a part switched on the page doesn\'t finish the walkthrough (off and put b
   temps.push(dir);
   const file = path.join(dir, 'get-started-finished');
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
-  const all = ['github', 'claude', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['github', 'claude', 'skillPack', 'teams', 'jira', 'codebase', 'parts'];
   const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
   const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
   try {
@@ -1735,7 +1722,7 @@ test('Done after a part switch records the walkthrough finished; Done while a sw
   temps.push(dir);
   const file = path.join(dir, 'get-started-finished');
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
-  const all = ['github', 'claude', 'skillPack', 'teams', 'jira', 'secrets', 'codebase', 'parts'];
+  const all = ['github', 'claude', 'skillPack', 'teams', 'jira', 'codebase', 'parts'];
   const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
   const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
   try {

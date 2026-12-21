@@ -410,7 +410,7 @@ function skillPack(s, notes) {
 // notes: the company's own text at the top of a step's details (the GitHub step's, say: how its people get access),
 // keyed as steps is (gateway, talk, signIn) or by step id; markdown, rendered by the page's details renderer (escaped,
 // https links only). A bad one is dropped with a note; the rest stay. talk's is still read, and shown nowhere: the
-// talk step is gone (2026-12-18), and a company's file that has one still loads.
+// talk step is gone (2026-12-18), and a company's file that has one still loads. secrets' too: that step went on 2026-12-21.
 const NOTE_KEYS = { github: 'github', email: 'email', gateway: 'claude', talk: 'agents', tools: 'tools', teams: 'teams',
   jira: 'jira', secrets: 'secrets', codebase: 'codebase', parts: 'parts', signIn: 'companySignIn' };
 const NOTE_MAX = 2000;

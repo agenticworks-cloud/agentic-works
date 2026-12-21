@@ -113,10 +113,9 @@ the same level (user, workspace or folder), unless the new one is already set th
 On its very first start Agentic Works opens the PRs tab once and then a terminal, so the bottom panel shows, and its
 **Get started** page in an editor tab. Open the page again any time with **Agentic Works: Get Started** in the Command Palette. It is Agentic Works' own
 page, with each step's controls in place. A step shows while its part is on. Without a company file the steps run:
-Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub, Check
-messages for secrets, Search your code by meaning, Choose your parts. With one: Your email, Sign in to <the company's
+Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub, Search your code by meaning, Choose your parts. With one: Your email, Sign in to <the company's
 sign-in profile>, Connect Claude, Sign in to GitHub, Agentic Development Skill Pack, Connect your tools, Sign in to
-Teams, Connect Jira and Confluence, Check messages for secrets, Search your code by meaning, Choose your parts. Your
+Teams, Connect Jira and Confluence, Search your code by meaning, Choose your parts. Your
 email appears only when the company file has an `email`, the sign-in only when it has a `signIn`
 ([note 133](docs/notes/133-two-claude-profiles-from-the-company.md)), and Connect your tools only when it lists at
 least one `mcpServers` entry. The first step not yet done is open, the others closed with their tick, and a step once

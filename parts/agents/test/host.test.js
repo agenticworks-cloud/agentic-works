@@ -11478,6 +11478,26 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { Date.now = realNow; }
     });
 
+    await it('on a Mac (the login in the Keychain), an account written before the login was noticed counts (note 205)', async (open) => {
+      // No .credentials.json to date the login: it was dated when noticed, less a poll, so an account Claude Code wrote
+      // before then never counted, and a Mac's Claude Enterprise sign-in was "couldn't be confirmed" (2026-12-21). Now
+      // it is dated from the sign-in's start: whatever the folder's .claude.json says after that is this sign-in's
+      const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
+      const folder = folderIn(m, WORK); let landed;
+      m.perch.meter.login = async () => true;
+      m.perch.meter.waitForLogin = () => new Promise((r) => { landed = r; });
+      const w = m.perch.profileSignIn('p-1'); await flush(); await flush();
+      await until(() => landed);
+      fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(folder, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));   // the account first
+      await wait(50);   // noticed later than a poll after it
+      landed(true);
+      assert.deepStrictEqual([await within(w, 1000), m.perch.signInVerdict('p-1')], [true, '']);
+      assert.deepStrictEqual(keptAccounts(m)['p-1'], { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' });
+    });
+
     await it('a wrong login whose sign-out fails is refused all the same (Review Focus 3)', async (open) => {
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
@@ -17452,6 +17472,42 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // None needs no install
     assert.deepStrictEqual(installs.map((x) => x[2]), ['pstack', 'superpowers']);
     assert(m.ui.lists.every((l) => l.disposed), 'each list is let go');
+    m.perch.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // ---- perch.skillPacks.request: the same packs for the Get started page's step, shown in place (note 116): list, and
+  // pick (an install where missing, then the default set)
+  {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-pack-request-')), company = path.join(dir, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', skillPack: { default: 'tstack' } }));
+    const have = [{ id: 'trivialpowers@trivialpowers-dev', name: 'trivialpowers', enabled: true }];
+    const m = install(undefined, { company, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    delete m.perch.readInstalled;
+    const installs = [];
+    m.perch.refreshInstalled = async () => have;
+    m.perch.installedFor = () => have;
+    m.perch.installPackFor = async (kind, profile, id) => { installs.push([kind, id]); if (id === 'superpowers') return { ok: false, line: 'fatal: no network' }; have.push({ id: id + '@x', name: id, enabled: false }); return { ok: true }; };
+    const ask = (msg) => m.commands['perch.skillPacks.request'](msg);
+    const chosen = () => m.ui.contexts.filter((c) => c[0] === 'perch.skillPackChosen');
+    const list = await ask({ type: 'list' });
+    assert.deepStrictEqual(list, { current: 'tstack', packs: [
+      { id: 'tstack', label: 'tstack', line: 'pstack, with no spec and no test written first.', installed: false },
+      { id: 'pstack', label: 'pstack', line: 'A playbook picked for each request.', installed: false },
+      { id: 'superpowers', label: 'Superpowers', line: "The same path as Trivialpowers, from Claude Code's official marketplace.", installed: false },
+      { id: 'trivialpowers', label: 'Trivialpowers', line: 'Design first, then plan, build and finish.', installed: true },
+      { id: 'none', label: 'None', line: 'No skill pack: the agent works on its own.', installed: true },
+    ] }, 'the quick pick\'s packs and lines, the default as current');
+    assert.deepStrictEqual(await ask({ type: 'pick', id: 'superpowers' }), { ok: false, line: 'fatal: no network' });
+    assert.deepStrictEqual([m.globalState.get('perch.skillPack.default'), chosen()], [undefined, []], 'a failed install sets nothing');
+    assert.deepStrictEqual(await ask({ type: 'pick', id: 'pstack' }), { ok: true });
+    assert.deepStrictEqual([m.perch.defaultPack(), chosen(), installs], ['pstack', [['perch.skillPackChosen', true]], [['claude', 'superpowers'], ['claude', 'pstack']]], 'installed, then set');
+    assert.deepStrictEqual(await ask({ type: 'pick', id: 'trivialpowers' }), { ok: true });
+    assert.deepStrictEqual([m.perch.defaultPack(), installs.length], ['trivialpowers', 2], 'one there: no install');
+    assert.strictEqual((await ask({ type: 'list' })).current, 'trivialpowers');
+    assert.deepStrictEqual(await ask({ type: 'pick', id: 'nope' }), { ok: false, line: 'no such skill pack' });
+    assert.deepStrictEqual(await ask({ type: 'other' }), null);
     m.perch.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
   }

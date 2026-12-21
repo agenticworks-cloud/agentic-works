@@ -3392,13 +3392,17 @@ class PerchView {
 
   /**
    * When the login that just landed in profile `p`'s folder was written, on the file system's clock, which its account
-   * is read after (checkLanded): its .credentials.json's time; with none (macOS keeps it in the Keychain), now, less a
-   * poll, as it was seen within one.
+   * is read after (checkLanded): its .credentials.json's time; with none (macOS keeps it in the Keychain), when its
+   * Sign In opened (signInStarted), as Claude Code may write the account before the login is seen, or, with no Sign In
+   * of ours, now, less a poll, as it was seen within one.
    */
   loginSince(p) {
     const home = require('os').homedir(), folder = p.folder || '~/.claude';
     try { return require('fs').statSync(require('path').join(Gateway.expandHome(folder, home), '.credentials.json')).mtimeMs; }
-    catch (_) { return Date.now() - this.meter.loginPollMs; }
+    catch (_) {
+      const opened = this.signInOpenedAt && this.signInOpenedAt.get(p.id);
+      return opened != null ? opened : Date.now() - this.meter.loginPollMs;
+    }
   }
 
   /**
@@ -3420,8 +3424,14 @@ class PerchView {
     });
   }
 
-  /** A new sign-in of profile `p` has opened: what the last one found is no longer said (signInVerdict). */
-  signInStarted(p) { if (this.signInVerdicts && this.signInVerdicts.delete(p.id)) this.signalConnection(); }
+  /**
+   * A new sign-in of profile `p` has opened: what the last one found is no longer said (signInVerdict), and when it
+   * opened is kept, as what its login is dated from with no .credentials.json (loginSince).
+   */
+  signInStarted(p) {
+    (this.signInOpenedAt || (this.signInOpenedAt = new Map())).set(p.id, Date.now());
+    if (this.signInVerdicts && this.signInVerdicts.delete(p.id)) this.signalConnection();
+  }
 
   /** The last refusal or unconfirmed sentence of profile `id`'s sign-in, '' when none (or once one passed). */
   signInVerdict(id) { const v = this.signInVerdicts && this.signInVerdicts.get(id); return (v && v.text) || ''; }
@@ -6601,6 +6611,31 @@ class PerchView {
       return;
     }
   }
+  /**
+   * perch.skillPacks.request: the Agentic Development Skill Pack step, shown in place on the Get started page (note 116).
+   * { type: 'list' } → { packs: [{ id, label, line, installed }], current } (the quick pick's packs, for the profile a new
+   * Claude tab gets; current: the pack new chats get now); { type: 'pick', id } → { ok } once one missing is installed and
+   * the default set (and the step's context with it), or { ok: false, line } with nothing set. Anything else: null.
+   */
+  async skillPacksRequest(msg) {
+    const profile = this.newTabProfile().profile || '';
+    if (msg && msg.type === 'list') {
+      await Promise.resolve(this.refreshInstalled('claude', profile)).catch(() => null);
+      const packs = [...PACKS.map((p) => p.id), NO_PACK].map((id) => ({ id, label: packLabel(id), line: PACK_LINES[id], installed: this.packInstalled('claude', profile, id) }));
+      return { packs, current: this.defaultPack() };
+    }
+    if (msg && msg.type === 'pick') {
+      if (!isPack(msg.id)) return { ok: false, line: 'no such skill pack' };
+      await Promise.resolve(this.refreshInstalled('claude', profile)).catch(() => null);
+      if (!this.packInstalled('claude', profile, msg.id)) {
+        const r = await this.installPackFor('claude', profile, msg.id);
+        if (!r || !r.ok) return { ok: false, line: (r && r.line) || 'the install failed' };
+      }
+      await this.setDefaultPack(msg.id);
+      return { ok: true };
+    }
+    return null;
+  }
   /** The pack a chat runs with: its own, else the default. */
   packOf(s) { return s && isPack(s.pack) ? s.pack : this.defaultPack(); }
   /**
@@ -8404,6 +8439,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.setUpGateway', () => { perch.setUpGateway(); }),
     vscode.commands.registerCommand('perch.connectClaude', () => { perch.connectClaude(); }),
     vscode.commands.registerCommand('perch.chooseSkillPack', () => perch.chooseSkillPack()),
+    vscode.commands.registerCommand('perch.skillPacks.request', (msg) => perch.skillPacksRequest(msg)),
     vscode.commands.registerCommand('perch.connectClaude.request', (msg) => perch.connectRequest(msg)),
     // Get started's email step saved the company email: the company's sign-in profile's account follows it (note 133),
     // and whether Claude can run is told again. Hidden from the palette

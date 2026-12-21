@@ -8,7 +8,7 @@
 // The words (the heading, the steps' names, the company gateway's name) come from the state, never from here.
 //
 // Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details }], email: { domain, value }
-//   or null, claude: { companyGateway, keyCommand, keyRunning }, secretCheck: { on, offHere }, github: { logins }, teams: { rowId,
+//   or null, claude: { companyGateway, keyCommand, keyRunning }, github: { logins }, teams: { rowId,
 //   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }], companySignIn: { waiting, where,
 //   text, privateOffered } or null }
 //   (teams.code: { userCode, verificationUri } while the page's Teams sign-in waits on its code, else null; the
@@ -18,11 +18,12 @@
 //   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
 //   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
 //   (perch.connectClaude.request's replies; of: the request's type) or agents {error}; jira {error} (null once signed in);
-//   email {error} (null once saved); email {git} (after a save, once git is done: what it does with the address, ''
+//   email {error} (null once saved); skillPacks {packs: [{id, label, line, installed}], current, error?} or {busy: id}
+//   (an install running) or {error} (no list); email {git} (after a save, once git is done: what it does with the address, ''
 //   for nothing); openStep {step} (that step opened, and its details shown, as a click on its name does).
 // Page to host: ready; agents {request} (a Connect Claude or renamed gateway form message: getKey runs the company's
 //   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; teamsCopyCode; teamsCancel;
-//   notNow {step}; chooseSkillPack; secretsOn; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
+//   notNow {step}; skillPacks (the packs, asked as the step first opens); skillPackPick {id}; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
 //   companySignIn {privateWindow?} (the sign-in step's Sign In; privateWindow: Sign In in a Private Window);
 //   openSettings; tool {message} (a tools row's message, {type, id, ...}). No VS Code dependency. A link in the details
 //   (https only: src/stepDetails.js) VS Code opens itself, as it does any link clicked in a webview, and in a trusted
@@ -101,28 +102,50 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       v.rows = () => v.tools.show(rows);
     },
 
-    // the Agents part's secret check: off unless the state says it is on; done only when a button is pressed. No button
-    // turns it off
-    secrets(v) {
-      v.status = el('p');
-      v.offHere = el('p', 'muted', "This workspace's .vscode/settings.json turns it off; Turn it on takes that out.");
-      v.keep = button('Keep it on', '', () => post({ type: 'secretsOn' }));
-      v.turnOn = button('Turn it on', '', () => post({ type: 'secretsOn' }));
-      v.secretsNotNow = button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'secrets' }));
-      v.body.append(v.status, v.offHere,
-        el('p', 'muted', 'A message that looks like it holds a password or key waits for you before it goes to Claude or Codex.'),
-        row(v.keep, v.turnOn, v.secretsNotNow));
-      v.update = (s) => {
-        const on = !!(s.secretCheck && s.secretCheck.on === true);
-        v.status.textContent = on ? 'The secret check is on.' : 'The secret check is off.';
-        v.offHere.hidden = on || !(s.secretCheck && s.secretCheck.offHere);
-        v.keep.hidden = !on; v.turnOn.hidden = on; v.secretsNotNow.hidden = on;
-      };
-    },
-
-    // the skill pack list is the Agents part's quick pick: the step is done by what a pick sets; Not Now leaves Trivialpowers as the default
+    // the packs in place, asked of the Agents part as the step first opens, the one new chats get now chosen; Use This
+    // Pack (Install and Use for one not installed) sets it, and the step is done by what that sets; Not Now leaves the
+    // default as it is
     skillPack(v) {
-      v.body.append(row(button('Choose a skill pack', '', () => post({ type: 'chooseSkillPack' })), button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'skillPack' }))));
+      v.packList = el('div', 'packs');
+      v.packLine = el('p', 'muted', 'Loading the skill packs…'); v.packLine.setAttribute('role', 'status');
+      v.packError = el('p', 'error'); v.packError.hidden = true; v.packError.setAttribute('role', 'alert');
+      v.packs = []; v.packRadios = [];
+      const chosen = () => { const r = v.packRadios.find((x) => x.checked); return r ? v.packs.find((p) => p.id === r.value) : null; };
+      v.use = button('Use This Pack', '', () => { const p = chosen(); if (p) post({ type: 'skillPackPick', id: p.id }); });
+      const label = () => { const p = chosen(); v.use.textContent = p && !p.installed ? 'Install and Use' : 'Use This Pack'; v.use.hidden = !p; };
+      v.body.append(v.packLine, v.packList, v.packError, row(v.use, button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'skillPack' }))));
+      v.use.hidden = true;
+      v.onFirstOpen = () => post({ type: 'skillPacks' });
+      v.skillPacks = (m) => {
+        if (m.busy) {
+          const p = v.packs.find((x) => x.id === m.busy);
+          v.packLine.textContent = 'Installing ' + (p ? p.label : m.busy) + '…'; v.packLine.hidden = false;
+          for (const r of v.packRadios) r.disabled = true;
+          v.use.hidden = true;
+          return;
+        }
+        v.packError.textContent = m.error ? String(m.error) : ''; v.packError.hidden = !m.error;
+        v.packLine.textContent = ''; v.packLine.hidden = true;
+        if (Array.isArray(m.packs)) {
+          const keep = chosen();   // a choice not yet used (a failed install) stays chosen
+          v.packs = m.packs.filter((p) => p && typeof p.id === 'string');
+          v.packList.textContent = '';
+          v.packRadios = v.packs.map((p) => {
+            const r = input('radio', 'skillPack'); r.value = p.id;
+            r.addEventListener('change', label);
+            const text = el('span', 'packText');
+            text.append(el('strong', '', p.label || p.id), document.createTextNode(p.installed ? '' : ' · Not installed'));
+            const l = el('label', 'check pack');
+            l.append(r, text, el('span', 'muted packLine', p.line || ''));
+            v.packList.append(l);
+            return r;
+          });
+          const on = (m.error && keep && v.packRadios.find((r) => r.value === keep.id)) || v.packRadios.find((r) => r.value === m.current);
+          if (on) on.checked = true;
+        }
+        for (const r of v.packRadios) r.disabled = false;
+        label();
+      };
     },
 
     codebase(v) {
@@ -276,6 +299,9 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       if (!v) return;
       if (m.error !== undefined) v.emailError(m.error ? String(m.error) : '');
       if (typeof m.git === 'string') v.gitLine(m.git);
+    } else if (m.type === 'skillPacks') {
+      const v = views.get('skillPack');
+      if (v) v.skillPacks(m);
     } else if (m.type === 'openStep' && typeof m.step === 'string') openStep(m.step);
   });
   post({ type: 'ready' });
@@ -289,6 +315,8 @@ function getStartedHtml({ nonce, cspSource }) {
 <title>Get started</title>
 <style nonce="${nonce}">${TOOLS_ROWS_CSS}
 ${STEP_PAGE_CSS}  .gitLine:empty { margin: 0; }
+  label.pack { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; margin: 8px 0; cursor: pointer; }
+  label.pack .packLine { grid-column: 2; }
 </style></head>
 <body>
   <h1>Get started</h1>

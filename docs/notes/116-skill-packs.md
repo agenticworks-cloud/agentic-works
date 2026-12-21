@@ -268,6 +268,16 @@ As it was before the build:
   profile a new Claude tab would get; an Install that fails says why in a warning and the list comes again; a pick
   changes the default only, never an open chat. While an Install runs a notification says "Installing <Pack>…". *(My
   call.)*
+- **On the Get started page, the packs are in the step** *(included in 1.1.53)*. Sean,
+  2026-12-21: "during walkthrough, choosing the development skill pack, show the options in place". The step lists
+  the five as choices, each with its line and "Not installed" on a missing one, the pack new chats get now chosen.
+  **Use This Pack** (**Install and Use** on a missing one) sets the default, and the step is done; Not Now as before.
+  While it installs, the step says "Installing <Pack>…" with nothing to press; a failed install says "<Pack> could not
+  be installed: <why>" and keeps that pack chosen, to try again. The list is the Agents part's, through
+  `perch.skillPacks.request` (`{type: 'list'}`, `{type: 'pick', id}`), asked as the step first opens; the Agents part
+  not answering is said in the step. VS Code's own walkthrough keeps its button and the list above. *(My calls: a
+  choice and a button rather than a pick on click, so that a pack that installs is chosen on purpose; the same lines
+  as the list.)*
 
 <a id="chat"></a>
 

@@ -233,11 +233,12 @@ any app or profile there opens the page by itself again, whatever a step's mark 
 once, finished for good*, in the follow-ups).
 
 *Since 2026-12-18 there is no Talk step (Talk to Claude or Codex, `steps.talk`, done by `perch.messageSent`), on the
-page or in VS Code's walkthrough: No talk step, in the follow-ups.* The email, skill pack and secrets steps came later
-(in the follow-ups too). With a company file the order is email, the company's sign-in, Claude, GitHub, skill pack,
-tools, Teams, Jira, secrets, code, parts, the sign-in only when the file names its profile (`signIn`); GitHub was first,
-before the email, until 2026-12-19 ([note 133](133-two-claude-profiles-from-the-company.md)). Without one it is Claude,
-skill pack, Teams, Jira, GitHub, secrets, code, parts.
+page or in VS Code's walkthrough: No talk step, in the follow-ups.* *Since 2026-12-21 there is no secrets step
+either: A step for the secret check, in the follow-ups.* The email and skill pack steps came later (in the follow-ups
+too). With a company file the order is email, the company's sign-in, Claude, GitHub, skill pack, tools, Teams, Jira,
+code, parts, the sign-in only when the file names its profile (`signIn`); GitHub was first, before the email, until
+2026-12-19 ([note 133](133-two-claude-profiles-from-the-company.md)). Without one it is Claude, skill pack, Teams, Jira,
+GitHub, code, parts.
 VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only
 Agentic Works may use), so it also sits on VS Code's Welcome page, and **Agentic Works: Get Started** opens it again. Its steps, each
 shown only while its part is switched on and started (`when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed`; Connect
@@ -2862,6 +2863,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     already on *(my call)*. `notes.secrets` gives the company's own text; the name isn't the company file's to change,
     like the code search step's *(my call)*. Not added to VS Code's walkthrough *(my call: Get started is the page
     people use)*.
+  - **Removed 2026-12-21** *(Sean, on a test Mac: "remove the turn on secret step, by default turn off"; included
+    in 1.1.53)*. There is no step: the check is off unless `agents.secretCheck.enabled` is set to `true`, in settings or
+    with **Agents: Turn the Secret Check On for This Folder**. The page gets no `secretCheck` state and sends no
+    `secretsOn`; a page left open from before that sends one changes nothing, and a Not Now for `secrets` is ignored.
+    `media/getstarted/secrets.md` is gone. `notes.secrets` in a company's file still loads and shows nowhere, as
+    `notes.talk` does, so no file breaks *(my call)*. A walkthrough already finished stays finished, and one not
+    finished has one step fewer to wait on.
 - **Gannet as the Repos part — Built (1.1.0)** *(Sean, 2026-11-27: "lets get the gannet merged to agentic works, just
   like teams or jira"; the id `repos`, "we can also have bitbucket later")*. Gannet came in with its history under
   `parts/repos`, as the others did. The part is **Repos** rather than GitHub so a Bitbucket host can join it later

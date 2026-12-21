@@ -261,13 +261,50 @@ button(step('codebase'), 'Turn On').click();
 assert.deepStrictEqual(out.pop(), { type: 'codebaseOn' });
 button(step('codebase'), 'Not Now').click();
 assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'codebase' });
-// skill pack: one button, which asks the host to open the list
+// skill pack: the packs in place, asked for as the step first opens; one chosen, Use This Pack
 host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
-step('skillPack').querySelector('.name').click();
-button(step('skillPack'), 'Choose a skill pack').click();
-assert.deepStrictEqual(out.pop(), { type: 'chooseSkillPack' });
-button(step('skillPack'), 'Not Now').click();
-assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'skillPack' });
+{
+  const sp = step('skillPack');
+  assert.ok(!out.some((m) => m.type === 'skillPacks'), 'not asked while closed');
+  sp.querySelector('.name').click();
+  assert.deepStrictEqual(out.pop(), { type: 'skillPacks' }, 'asked as it first opens');
+  assert.ok(sp.textContent.includes('Loading the skill packs…'));
+  assert.ok(!button(sp, 'Choose a skill pack'), 'no list opens elsewhere');
+  const packs = [
+    { id: 'tstack', label: 'tstack', line: 'pstack, with no spec and no test written first.', installed: false },
+    { id: 'trivialpowers', label: 'Trivialpowers', line: 'Design first, then plan, build and finish.', installed: true },
+    { id: 'none', label: 'None', line: 'No skill pack: the agent works on its own.', installed: true },
+  ];
+  host({ type: 'skillPacks', packs, current: 'trivialpowers' });
+  assert.ok(!sp.textContent.includes('Loading'));
+  const radios = [...sp.querySelectorAll('input[type=radio]')];
+  assert.deepStrictEqual(radios.map((r) => r.value), ['tstack', 'trivialpowers', 'none']);
+  assert.deepStrictEqual(radios.map((r) => r.checked), [false, true, false], 'the pack new chats get now is chosen');
+  const label = (id) => radios.find((r) => r.value === id).closest('label').textContent;
+  assert.ok(label('tstack').includes('tstack') && label('tstack').includes('pstack, with no spec') && label('tstack').includes('Not installed'), 'a missing pack says so');
+  assert.ok(label('trivialpowers').includes('Design first') && !label('trivialpowers').includes('Not installed'));
+  assert.ok(button(sp, 'Use This Pack'));
+  radios[0].checked = true; radios[0].dispatchEvent(new w.Event('change'));
+  assert.ok(button(sp, 'Install and Use'), 'a missing pack: its button says it installs');
+  button(sp, 'Install and Use').click();
+  assert.deepStrictEqual(out.pop(), { type: 'skillPackPick', id: 'tstack' });
+  host({ type: 'skillPacks', busy: 'tstack' });
+  assert.ok(sp.textContent.includes('Installing tstack…'));
+  assert.ok(radios.every((r) => r.disabled) && !button(sp, 'Install and Use'), 'nothing to press while it installs');
+  host({ type: 'skillPacks', packs, current: 'trivialpowers', error: 'tstack could not be installed: fatal: no network' });
+  assert.ok(sp.textContent.includes('tstack could not be installed: fatal: no network'));
+  const again = [...sp.querySelectorAll('input[type=radio]')];
+  assert.ok(again.length === 3 && again.every((r) => !r.disabled));
+  assert.strictEqual(again.find((r) => r.checked).value, 'tstack', 'a failed install keeps the choice, to try again');
+  assert.ok(button(sp, 'Install and Use'));
+  host({ type: 'skillPacks', error: "Agents (Claude Code and Codex) isn't running." });
+  assert.ok(sp.textContent.includes("isn't running."), 'the list could not be had: said');
+  host({ type: 'skillPacks', packs: packs.map((p) => ({ ...p, installed: true })), current: 'tstack' });
+  assert.ok(!sp.textContent.includes('could not be installed') && !sp.textContent.includes("isn't running"), 'the line goes with a good answer');
+  assert.ok(button(sp, 'Use This Pack'));
+  button(sp, 'Not Now').click();
+  assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'skillPack' });
+}
 // tools: every row, Not Now
 const row = (o) => Object.assign({ id: 'x', name: 'X', about: '', kind: 'none', page: '', state: 'notConnected', reason: '', prompt: null, conflict: false, signedIn: false }, o);
 const mail = row({ id: 'mail', name: 'Example Mail', kind: 'mcpTool', state: 'connecting', prompt: { text: 'Enter code ABCD', url: 'https://login.example.com/device', code: 'ABCD' } });
@@ -613,33 +650,12 @@ assert.deepStrictEqual(out.pop(), { type: 'openSettings' });
 }
 
 {
-// secrets: off (the default): Turn it on and Not Now, and why when this workspace turned it off; on: Keep it on, no Not
-// Now; never a way to turn it off
-const secretsState = (secretCheck) => st({ secretCheck, steps: [S('secrets', 'Check messages for secrets')] });
-host({ type: 'state', state: secretsState(undefined) });
-assert.ok(open().includes('secrets'), 'the only step not done: open');
+// no secret check step (Sean, 2026-12-21): the page has no way to turn it on, and a step by that id, were one sent, shows
+// no buttons for it
+assert.ok(!raw.includes('secretsOn') && !raw.includes('The secret check is'), 'nothing of the step left in the page');
+host({ type: 'state', state: st({ secretCheck: { on: false, offHere: true }, steps: [S('secrets', 'Check messages for secrets')] }) });
 const sec = step('secrets');
-const says = (t) => [...sec.querySelectorAll('p')].some((x) => shown(x) && x.textContent.includes(t));
-assert.ok(says('The secret check is off.') && !says('The secret check is on.'), 'no word from the host: off, the default');
-assert.ok(!button(sec, 'Keep it on') && !!button(sec, 'Turn it on') && !!button(sec, 'Not Now'));
-host({ type: 'state', state: secretsState({ on: true, offHere: false }) });
-assert.ok(says('The secret check is on.'));
-assert.ok(!!button(sec, 'Keep it on') && !button(sec, 'Turn it on') && !button(sec, 'Not Now'));
-assert.ok(![...sec.querySelectorAll('button')].some((b) => shown(b) && /off/i.test(b.textContent)), 'no button turns it off');
-button(sec, 'Keep it on').click();
-assert.deepStrictEqual(out.pop(), { type: 'secretsOn' });
-host({ type: 'state', state: secretsState({ on: false, offHere: false }) });
-assert.ok(says('The secret check is off.') && !says('The secret check is on.'));
-assert.ok(!button(sec, 'Keep it on') && !!button(sec, 'Turn it on') && !!button(sec, 'Not Now'));
-assert.ok(!says('.vscode/settings.json'));
-button(sec, 'Turn it on').click();
-assert.deepStrictEqual(out.pop(), { type: 'secretsOn' });
-button(sec, 'Not Now').click();
-assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'secrets' });
-host({ type: 'state', state: secretsState({ on: false, offHere: true }) });
-assert.ok(says("This workspace's .vscode/settings.json turns it off; Turn it on takes that out."));
-host({ type: 'state', state: secretsState({ on: true, offHere: false }) });
-assert.ok(!!button(sec, 'Keep it on') && !says('.vscode/settings.json'));
+assert.ok(!sec || (!button(sec, 'Turn it on') && !button(sec, 'Keep it on')), 'no Turn it on');
 }
 
 // words from the company file are text, never markup

@@ -74,17 +74,19 @@ const TAB_OPEN = ['opened', 'revealed'];   // perch.openFirstTab's answers when 
 // the pack new chats get, as the details name it (a test holds these to PACKS in parts/agents/src/skillPacks.js)
 const SKILL_PACK_LABELS = { tstack: 'tstack', pstack: 'pstack', superpowers: 'Superpowers', trivialpowers: 'Trivialpowers', none: 'no skill pack' };
 // the company's: the email first, as the company's sign-in profile signs in with it (note 133)
-const ORDER_COMPANY = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets',
-  'codebase', 'parts'];
-const ORDER_AGENTIC_WORKS = ['claude', 'skillPack', 'teams', 'jira', 'github', 'secrets', 'codebase', 'parts'];
+// No secret check step (Sean, 2026-12-21: "remove the turn on secret step, by default turn off"): the Agents part's
+// secret check is off unless turned on in settings or by its commands.
+const ORDER_COMPANY = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase',
+  'parts'];
+const ORDER_AGENTIC_WORKS = ['claude', 'skillPack', 'teams', 'jira', 'github', 'codebase', 'parts'];
 const STEP_IDS = [...new Set([...ORDER_COMPANY, ...ORDER_AGENTIC_WORKS])];
 const NAMES = {
   github: 'Sign in to GitHub', skillPack: 'Agentic Development Skill Pack', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence',
-  secrets: 'Check messages for secrets', codebase: 'Search your code by meaning', parts: 'Choose your parts',
+  codebase: 'Search your code by meaning', parts: 'Choose your parts',
 };
 // the part a step belongs to: shown while that part is on and not failed
 const PART_OF = { github: 'pullRequests', companySignIn: 'agents', claude: 'agents', skillPack: 'agents',
-  secrets: 'agents', codebase: 'agents', teams: 'teams', jira: 'jira' };
+  codebase: 'agents', teams: 'teams', jira: 'jira' };
 // a step done on the page shows its part's view in the side bar: [part, view container]; the walkthrough done, Repos
 const VIEW_OF = { github: ['repos', 'gannet'], companySignIn: ['agents', 'perch'], claude: ['agents', 'perch'],
   skillPack: ['agents', 'perch'], teams: ['teams', 'chirp'], jira: ['jira', 'jay'] };
@@ -115,7 +117,7 @@ const SIGN_IN_FAILED = "The sign-in didn't finish. Press Sign In to try again.";
 // the helper's last line, as a sentence after it: what it is doing (signing in, a window open)
 const asSentence = (line) => { const t = str(line).trim(); return t ? t[0].toUpperCase() + t.slice(1) + (/[.!?…]$/.test(t) ? '' : '.') : ''; };
 // a configuration change of these refreshes the page
-const WATCHED_SETTINGS = ['agenticWorks', 'agents.codebaseIndex.enabled', 'agents.secretCheck.enabled', 'jira', 'teams.signIn.tokenFile'];
+const WATCHED_SETTINGS = ['agenticWorks', 'agents.codebaseIndex.enabled', 'jira', 'teams.signIn.tokenFile'];
 
 const errorMessage = (e) => (e && e.message) || String(e);
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -374,13 +376,6 @@ class GetStarted {
       .catch((err) => this.log(`Get started: could not record that its earlier steps were looked at: ${errorMessage(err)}`));
   }
 
-  // the Agents part's secret check (off by default): on in this window, and whether this workspace's settings turned it off
-  secretCheck() {
-    const cfg = this.vscode.workspace.getConfiguration('agents');
-    const at = cfg.inspect('secretCheck.enabled') || {};
-    return { on: cfg.get('secretCheck.enabled') === true, offHere: at.workspaceValue === false };
-  }
-
   // the address the email step saved, while it is still one on the company's domain
   email() { return companyEmail(this.company(), this.store.get(EMAIL_KEY)); }
 
@@ -457,7 +452,6 @@ class GetStarted {
       email: c && c.email ? { domain: c.email.domain, example: c.email.example, value: this.email() } : null,
       companySignIn,
       ...signIn,
-      secretCheck: this.secretCheck(),
       parts: [...this.agenticWorks.parts.values()].map((e) => ({ id: e.part.id, title: e.part.title, on: this.agenticWorks.isEnabled(e.part.id) })),
     };
   }
@@ -493,6 +487,20 @@ class GetStarted {
 
   rows(rows) { this.post({ type: 'rows', rows }); }
 
+  // the skill pack step's list, from the Agents part, to the page it is for; `failed` ({ id, line }), a pick that failed
+  // to install, is said with it
+  async sendPacks(panel, failed = null) {
+    let r;
+    try { r = await this.vscode.commands.executeCommand('perch.skillPacks.request', { type: 'list' }); } catch (err) {
+      this.post({ type: 'skillPacks', error: `The skill packs couldn't be listed: ${errorMessage(err)}` }, panel);
+      return;
+    }
+    if (!r || !Array.isArray(r.packs)) { this.post({ type: 'skillPacks', error: "The skill packs couldn't be listed: Agents isn't running." }, panel); return; }
+    const p = failed && r.packs.find((x) => x && x.id === failed.id);
+    const error = failed ? `${(p && p.label) || failed.id} could not be installed: ${failed.line}` : '';
+    this.post({ type: 'skillPacks', packs: r.packs, current: r.current, ...(error ? { error } : {}) }, panel);
+  }
+
   // ---- from the page
 
   async onMessage(m) {
@@ -511,7 +519,17 @@ class GetStarted {
           if (panel === this.panel && this.stepAsked) { this.post({ type: 'openStep', step: this.stepAsked }, panel); this.stepAsked = ''; }
           break;
         case 'companySignIn': await this.companySignIn(m.privateWindow === true, panel); break;
-        case 'chooseSkillPack': await run('perch.chooseSkillPack'); break;   // the list of packs; a pick ticks the step by its context
+        // the packs, shown in the step (note 116): the Agents part's list; a pick installs one missing, then sets it, and
+        // the step is ticked by the context that sets; a failed install is said, with the list again
+        case 'skillPacks': await this.sendPacks(panel); break;
+        case 'skillPackPick': {
+          if (typeof m.id !== 'string') break;
+          this.post({ type: 'skillPacks', busy: m.id }, panel);
+          let r;
+          try { r = await run('perch.skillPacks.request', { type: 'pick', id: m.id }); } catch (err) { r = { ok: false, line: errorMessage(err) }; }
+          await this.sendPacks(panel, r && r.ok ? null : { id: m.id, line: (r && r.line) || 'no answer' });
+          break;
+        }
         case 'emailSave': {
           const c = this.company();
           if (!c || !c.email) break;
@@ -536,7 +554,7 @@ class GetStarted {
           break;
         }
         case 'notNow':
-          if ((m.step === 'email' || m.step === 'secrets' || m.step === 'skillPack') && this.shown(m.step)) {
+          if ((m.step === 'email' || m.step === 'skillPack') && this.shown(m.step)) {
             this.markDone(m.step); this.refresh();
             // the walkthrough's skill pack step is done by that context, as a pick sets it (note 116): Not Now leaves Trivialpowers
             if (m.step === 'skillPack') await Promise.resolve().then(() => run('setContext', 'perch.skillPackChosen', true)).catch(() => { /* an older VS Code */ });
@@ -547,19 +565,6 @@ class GetStarted {
           this.refresh();
           await run(NOT_NOW[m.step]);
           break;
-        case 'secretsOn': {
-          // Keep it on, or Turn it on: on in the user's settings, since unset is off, and an off for this workspace taken away
-          const cfg = this.vscode.workspace.getConfiguration('agents');
-          const at = cfg.inspect('secretCheck.enabled') || {};
-          const T = this.vscode.ConfigurationTarget;
-          this.markDone('secrets');
-          try {
-            if (at.globalValue !== true) await cfg.update('secretCheck.enabled', true, T.Global);
-            if (at.workspaceValue === false) await cfg.update('secretCheck.enabled', undefined, T.Workspace);
-          } catch (err) { this.log(`Get started: could not turn the secret check on: ${errorMessage(err)}`); }
-          this.refresh();
-          break;
-        }
         case 'codebaseOn':
           this.markDone('codebase');
           this.refresh();

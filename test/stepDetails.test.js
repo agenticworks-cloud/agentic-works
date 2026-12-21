@@ -10,7 +10,7 @@ const { stepDetails, renderDetails, detailsFile, httpsUrl, DETAILS_DIR } = requi
 const { STEP_IDS } = require(path.join(src, 'getStarted'));
 
 // ---- every step id has a details file; the gateway step has both of its own; no file is left over
-assert.deepStrictEqual([...STEP_IDS].sort(), ['claude', 'codebase', 'companySignIn', 'email', 'github', 'jira', 'parts', 'secrets', 'skillPack', 'teams', 'tools']);
+assert.deepStrictEqual([...STEP_IDS].sort(), ['claude', 'codebase', 'companySignIn', 'email', 'github', 'jira', 'parts', 'skillPack', 'teams', 'tools']);
 const wanted = new Set();
 for (const id of STEP_IDS) {
   for (const companyGateway of [false, true]) {
