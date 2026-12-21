@@ -2852,7 +2852,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **Turn it on** writes `true` in user settings and removes a `false` at the workspace level. A folder's own `false`
     in a multi-root workspace is left; **Agents: Turn the Secret Check On for This Folder** is for that.
   - **Off by default since 2026-12-20** *(Sean, 2026-12-20, on a test Mac: "can we make it turn off by default, and the
-    step has no way to turn off. it has only turn on switch"; not yet merged)*. The walkthrough reads it as something
+    step has no way to turn off. it has only turn on switch"; included in 1.1.52)*. The walkthrough reads it as something
     to turn on, so it starts off. Unset, or a `check.json` that doesn't say, is off everywhere: the setting's default,
     the Agents part's host, the hook outside the tabs and the step. Someone who set it to `true` keeps it; someone who
     never set it has it go off with the upgrade, and isn't told *(my call: nothing they chose changes)*. The page in a

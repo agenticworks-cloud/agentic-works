@@ -573,7 +573,7 @@ Paths start at the repo's root.
 
   `agenticWorks.toolsConnected` turns false (extension.js:275-277). The credential and the `~/.claude.json` entry are
   left as they are, and the next check that passes shows Connected again (claudeMcp.js:68).
-- **How far along, and the next row** *(not yet merged: branch `tools-progress`)*. Sean, 2026-12-21: "connect your
+- **How far along, and the next row** *(included in 1.1.52)*. Sean, 2026-12-21: "connect your
   tools, when i paste the token, it says connected but it's not moving on". The step is done only when every
   row is connected, and the next row was below the fold. Now, over the rows (more than one), "N of M connected"; a
   connected row folds to its name and "Connected", and a click on its name opens or folds it; and a row that turns
