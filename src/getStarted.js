@@ -374,11 +374,11 @@ class GetStarted {
       .catch((err) => this.log(`Get started: could not record that its earlier steps were looked at: ${errorMessage(err)}`));
   }
 
-  // the Agents part's secret check (on by default): on in this window, and whether this workspace's settings turned it off
+  // the Agents part's secret check (off by default): on in this window, and whether this workspace's settings turned it off
   secretCheck() {
     const cfg = this.vscode.workspace.getConfiguration('agents');
     const at = cfg.inspect('secretCheck.enabled') || {};
-    return { on: cfg.get('secretCheck.enabled') !== false, offHere: at.workspaceValue === false };
+    return { on: cfg.get('secretCheck.enabled') === true, offHere: at.workspaceValue === false };
   }
 
   // the address the email step saved, while it is still one on the company's domain
@@ -548,13 +548,13 @@ class GetStarted {
           await run(NOT_NOW[m.step]);
           break;
         case 'secretsOn': {
-          // Keep it on, or Turn it on: an off at the user or workspace level is taken away, so the default (on) holds
+          // Keep it on, or Turn it on: on in the user's settings, since unset is off, and an off for this workspace taken away
           const cfg = this.vscode.workspace.getConfiguration('agents');
           const at = cfg.inspect('secretCheck.enabled') || {};
           const T = this.vscode.ConfigurationTarget;
           this.markDone('secrets');
           try {
-            if (at.globalValue === false) await cfg.update('secretCheck.enabled', undefined, T.Global);
+            if (at.globalValue !== true) await cfg.update('secretCheck.enabled', true, T.Global);
             if (at.workspaceValue === false) await cfg.update('secretCheck.enabled', undefined, T.Workspace);
           } catch (err) { this.log(`Get started: could not turn the secret check on: ${errorMessage(err)}`); }
           this.refresh();

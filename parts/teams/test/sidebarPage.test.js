@@ -1082,3 +1082,23 @@ test("the host hears when the view is at the side bar's minimum width, and when 
   const n = page({ width: 176 });
   assert.deepStrictEqual(n.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
 });
+
+// A click is a press and a release on the same row. A state arriving in between rebuilt every row, so the browser
+// dropped the click. A state arriving while the button is down waits; the latest is painted just after the click.
+test('a state arriving between press and release waits, so the click still opens its chat', async () => {
+  const p = page(); p.send(state({ chats: [row({ id: 'a', name: 'Ann' }), row({ id: 'b', name: 'Ben' })] }));
+  const press = (t, type, button = 0) => t.dispatchEvent(new p.w.MouseEvent(type, { bubbles: true, button }));
+  const rows = () => [...p.d.querySelectorAll('.chats .row')];
+  const r = rows()[1];
+  press(r, 'pointerdown');
+  p.send(state({ chats: [row({ id: 'a', name: 'Ann', unread: true }), row({ id: 'b', name: 'Ben' }), row({ id: 'c', name: 'Cy' })] }));
+  assert.ok(r.isConnected, 'the pressed row is still there');
+  press(r, 'pointerup'); r.click();
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', ref: { kind: 'chat', id: 'b' } });
+  await new Promise((res) => setTimeout(res, 5));
+  assert.strictEqual(rows().length, 3, 'then the latest state is painted');
+  // a right-button press holds nothing
+  press(rows()[0], 'pointerdown', 2);
+  p.send(state({ chats: [row({ id: 'd', name: 'Di' })] }));
+  assert.strictEqual(rows().length, 1);
+});

@@ -478,9 +478,23 @@
   });
   function scroll() { const r = allRows()[selectedIndex()]; if (r && r.scrollIntoView) r.scrollIntoView({ block: 'nearest' }); }
 
+  // A click is a press and a release on the same row; painting a state rebuilds every row, so one painted in between
+  // drops the click (Sean, 2026-12-21, in the Jira sidebar). While the main button is down a state waits; the latest one
+  // is painted just after the click (a timer, so the click comes first). Not the press below: the focus forgets that one.
+  const applyState = (m) => { state = m; if (!state.moreChats || (moreAsked !== null && state.chats.length !== moreAsked)) moreAsked = null; render(); };
+  let holding = false, held = null;
+  const release = () => {
+    if (!holding) return;
+    holding = false;
+    setTimeout(() => { if (!holding && held) { const m = held; held = null; applyState(m); } }, 0);
+  };
+  d.addEventListener('pointerdown', (e) => { if (e.button === 0) holding = true; }, true);
+  d.addEventListener('pointerup', release, true);
+  d.addEventListener('pointercancel', release, true);
+  window.addEventListener('blur', release);
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'state') { state = m; if (!state.moreChats || (moreAsked !== null && state.chats.length !== moreAsked)) moreAsked = null; render(); }
+    if (m.type === 'state') { if (holding) held = m; else { held = null; applyState(m); } }
     else if (m.type === 'focusFilter') filter.focus();
     else if (m.type === 'openAppForm') openForm();
     else if (m.type === 'appFormResult') formResult(m);

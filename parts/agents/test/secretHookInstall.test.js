@@ -201,6 +201,7 @@ assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
   const transcript = path.join(fhome, 'session.jsonl');   // a Claude Code that takes a replacement
   fs.writeFileSync(transcript, '{"type":"assistant","version":"2.1.333"}\n');
   const fenv = { ...env, HOME: fhome, AW_SECRET_SOCKET_DIR: socks, AW_SECRET_WINDOW: '1' };
+  fs.writeFileSync(path.join(dir, 'check.json'), JSON.stringify({ enabled: true }));   // on: the check is off unless turned on
   const stand = `const fs = require('fs'); require('net').createServer((c) => { let b = ''; c.on('error', () => {}); c.on('data', (d) => {
     b += d; const nl = b.indexOf('\\n'); if (nl < 0) return; fs.appendFileSync(process.argv[2], b.slice(0, nl) + '\\n'); c.end('{}\\n');
   }); }).listen(process.argv[1]);`;

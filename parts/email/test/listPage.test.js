@@ -357,3 +357,23 @@ test('the host hears when the view is at the side bar\'s minimum width, and when
   const n = page({ width: 176 });
   assert.deepStrictEqual(n.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
 });
+
+// A click is a press and a release on the same row. A state arriving in between rebuilt every row, so the browser
+// dropped the click. A state arriving while the button is down waits; the latest is painted just after the click.
+test('a state arriving between press and release waits, so the click still opens its email', async () => {
+  const p = page(); p.send(state({ rows: [row({ id: 'r1' }), row({ id: 'r2', name: 'Ana Silva' })] }));
+  const press = (t, type, button = 0) => t.dispatchEvent(new p.w.MouseEvent(type, { bubbles: true, button }));
+  const rows = () => [...p.d.querySelectorAll('.row')].filter((x) => !x.closest('.needs'));
+  const r = rows().find((x) => x.textContent.includes('Ana Silva'));
+  press(r, 'pointerdown');
+  p.send(state({ rows: [row({ id: 'r0', name: 'Cy Day' }), row({ id: 'r1' }), row({ id: 'r2', name: 'Ana Silva' })] }));
+  assert.ok(r.isConnected, 'the pressed row is still there');
+  press(r, 'pointerup'); click(p.w, r);
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'open', id: 'r2' });
+  await new Promise((res) => setTimeout(res, 5));
+  assert.ok(rows().some((x) => x.textContent.includes('Cy Day')), 'then the latest state is painted');
+  // a right-button press holds nothing
+  press(rows()[0], 'pointerdown', 2);
+  p.send(state({ rows: [row({ id: 'r9', name: 'Di Ng' })] }));
+  assert.ok(rows().some((x) => x.textContent.includes('Di Ng')));
+});

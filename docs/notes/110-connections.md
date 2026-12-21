@@ -573,7 +573,15 @@ Paths start at the repo's root.
 
   `agenticWorks.toolsConnected` turns false (extension.js:275-277). The credential and the `~/.claude.json` entry are
   left as they are, and the next check that passes shows Connected again (claudeMcp.js:68).
+- **How far along, and the next row** *(not yet merged: branch `tools-progress`)*. Sean, 2026-12-21: "connect your
+  tools, when i paste the token, it says connected but it's not moving on". The step is done only when every
+  row is connected, and the next row was below the fold. Now, over the rows (more than one), "N of M connected"; a
+  connected row folds to its name and "Connected", and a click on its name opens or folds it; and a row that turns
+  connected scrolls the next row not connected into view (after it, else the first before it) and puts the focus on
+  its first button. The first show moves nothing (src/toolsRows.js; test/toolsRows.test.js). My calls: the count
+  is hidden with one row; a row opened by hand stays open until it stops being connected.
 - **Reconnecting, by the row's kind.** Its buttons stay enabled, except while it is busy (toolsRows.js:101-102).
+  A folded row shows none: a click on its name opens it.
   - **tokenPage** (an http server): the token is kept in `~/.config/agentic-works/tokens/<id>` (mode 0600) and copied
     into the server's header in `~/.claude.json` (claudeMcp.js:22-28). Open the page, paste, **Check and save**. A
     token that fails its check isn't saved, so the old one stays (tools.js:132-133).

@@ -1508,3 +1508,39 @@ test("the host hears when the view is at the side bar's minimum width, and when 
   const n = page(undefined, 176);
   assert.deepStrictEqual(n.posted.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
 });
+
+// A click is a press and a release on the same row. A state arriving in between rebuilt every row, so the browser
+// dropped the click (Sean, 2026-12-21: the first click on a ticket after picking a project did nothing). A state
+// arriving while the button is down waits, and the latest one is painted just after the click.
+test('a state arriving between press and release waits, so the click still opens its ticket', () => {
+  const p = page(); p.send(state());
+  const press = (t, type) => t.dispatchEvent(new p.w.MouseEvent(type, { bubbles: true, button: 0 }));
+  const row = p.d.querySelector('.row[data-key="DEMO-5"]'), n = p.posted.length;
+  press(row, 'pointerdown');
+  p.send(state({ groups: [{ id: 'g', title: 'Epics', nodes: [node('DEMO-5', 'Beta epic', { kind: 'epic' }), node('DEMO-9', 'Gamma epic', { kind: 'epic' })] }] }));
+  p.send(state({ groups: [{ id: 'g', title: 'Epics', nodes: [node('DEMO-5', 'Beta epic', { kind: 'epic' }), node('DEMO-8', 'Delta epic', { kind: 'epic' })] }] }));
+  assert.ok(row.isConnected, 'the pressed row is still there');
+  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5'], 'nothing painted while the button is down');
+  press(row, 'pointerup'); row.click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-5' }], 'the click opened its ticket');
+  p.advance(0);
+  assert.deepStrictEqual(keys(p), ['DEMO-5', 'DEMO-8'], 'then the latest state is painted');
+});
+
+test('a held state is painted when the press ends some other way', () => {
+  for (const end of ['pointercancel', 'blur']) {
+    const p = page(); p.send(state());
+    p.d.querySelector('.row[data-key="DEMO-5"]').dispatchEvent(new p.w.MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    p.send(state({ groups: [{ id: 'g', title: 'Epics', nodes: [node('DEMO-8', 'Delta epic', { kind: 'epic' })] }] }));
+    if (end === 'blur') p.w.dispatchEvent(new p.w.Event('blur')); else p.d.body.dispatchEvent(new p.w.MouseEvent(end, { bubbles: true }));
+    p.advance(0);
+    assert.deepStrictEqual(keys(p), ['DEMO-8'], end);
+  }
+});
+
+test('a right-button press does not hold states', () => {
+  const p = page(); p.send(state());
+  p.d.querySelector('.row[data-key="DEMO-5"]').dispatchEvent(new p.w.MouseEvent('pointerdown', { bubbles: true, button: 2 }));
+  p.send(state({ groups: [{ id: 'g', title: 'Epics', nodes: [node('DEMO-8', 'Delta epic', { kind: 'epic' })] }] }));
+  assert.deepStrictEqual(keys(p), ['DEMO-8']);
+});

@@ -277,6 +277,7 @@ step('tools').querySelector('.name').click();
 assert.deepStrictEqual([...step('tools').querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail', 'docs']);
 const docsToken = step('tools').querySelector('.tool[data-id="docs"] input[type=password]');
 docsToken.value = ' tok ';
+docsToken.dispatchEvent(new w.Event('input'));   // typed or pasted: Check and save waits for a token
 button(step('tools').querySelector('.tool[data-id="docs"]'), 'Check and save').click();
 assert.deepStrictEqual(out.pop(), { type: 'tool', message: { type: 'token', id: 'docs', token: 'tok' } });
 assert.strictEqual(docsToken.value, '');
@@ -612,14 +613,19 @@ assert.deepStrictEqual(out.pop(), { type: 'openSettings' });
 }
 
 {
-// secrets: on (the default): Keep it on, no Not Now; off: Turn it on and Not Now, and why when this workspace turned it off
+// secrets: off (the default): Turn it on and Not Now, and why when this workspace turned it off; on: Keep it on, no Not
+// Now; never a way to turn it off
 const secretsState = (secretCheck) => st({ secretCheck, steps: [S('secrets', 'Check messages for secrets')] });
 host({ type: 'state', state: secretsState(undefined) });
 assert.ok(open().includes('secrets'), 'the only step not done: open');
 const sec = step('secrets');
 const says = (t) => [...sec.querySelectorAll('p')].some((x) => shown(x) && x.textContent.includes(t));
-assert.ok(says('The secret check is on.'), 'no word from the host: on, the default');
+assert.ok(says('The secret check is off.') && !says('The secret check is on.'), 'no word from the host: off, the default');
+assert.ok(!button(sec, 'Keep it on') && !!button(sec, 'Turn it on') && !!button(sec, 'Not Now'));
+host({ type: 'state', state: secretsState({ on: true, offHere: false }) });
+assert.ok(says('The secret check is on.'));
 assert.ok(!!button(sec, 'Keep it on') && !button(sec, 'Turn it on') && !button(sec, 'Not Now'));
+assert.ok(![...sec.querySelectorAll('button')].some((b) => shown(b) && /off/i.test(b.textContent)), 'no button turns it off');
 button(sec, 'Keep it on').click();
 assert.deepStrictEqual(out.pop(), { type: 'secretsOn' });
 host({ type: 'state', state: secretsState({ on: false, offHere: false }) });

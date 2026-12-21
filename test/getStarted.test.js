@@ -1591,32 +1591,38 @@ test('jiraSignIn with a company row signs it in in place; tool messages go to Co
   await s.extension.deactivate();
 });
 
-test('the secret check step: on by default, done only when pressed; Turn it on clears an off at the user or workspace level', async () => {
+test('the secret check step: off by default, done only when pressed; Turn it on writes on for the user and clears an off for the workspace', async () => {
   const s = await pageSetup(null);
   let st = await s.stateOf();
   assert.deepStrictEqual(st.steps.find((x) => x.id === 'secrets'), { ...st.steps.find((x) => x.id === 'secrets'), name: 'Check messages for secrets', done: false });
   assert.ok(st.steps.find((x) => x.id === 'secrets').details.includes('Not a secret'), 'the details say how to let a test value through');
-  assert.deepStrictEqual(st.secretCheck, { on: true, offHere: false }, 'unset: on (the default)');
-  // Keep it on: done, nothing written
+  assert.deepStrictEqual(st.secretCheck, { on: false, offHere: false }, 'unset: off (the default)');
+  // Turn it on: on for the user, in user settings, since unset is off
   await s.page.receive({ type: 'secretsOn' });
-  assert.strictEqual((await s.step('secrets')).done, true);
-  assert.deepStrictEqual(s.ui.updates.filter((u) => u[0].startsWith('agents.secretCheck')), []);
+  assert.deepStrictEqual(s.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', true, 1]]);
+  st = await s.stateOf();
+  assert.deepStrictEqual([st.secretCheck, st.steps.find((x) => x.id === 'secrets').done], [{ on: true, offHere: false }, true]);
   await s.extension.deactivate();
-  // off in the user's settings: Turn it on takes the off away, so the default (on) holds
+  // already on in the user's settings: on, and the step is not done until pressed
+  const o = await pageSetup(null, { 'agents.secretCheck.enabled': true });
+  st = await o.stateOf();
+  assert.deepStrictEqual([st.secretCheck, st.steps.find((x) => x.id === 'secrets').done], [{ on: true, offHere: false }, false]);
+  await o.extension.deactivate();
+  // off in the user's settings: Turn it on writes on there
   const g = await pageSetup(null, { 'agents.secretCheck.enabled': false });
   assert.deepStrictEqual((await g.stateOf()).secretCheck, { on: false, offHere: false });
   await g.page.receive({ type: 'secretsOn' });
-  assert.deepStrictEqual(g.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', undefined, 1]]);
+  assert.deepStrictEqual(g.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', true, 1]]);
   st = await g.stateOf();
   assert.deepStrictEqual([st.secretCheck, st.steps.find((x) => x.id === 'secrets').done], [{ on: true, offHere: false }, true]);
   await g.extension.deactivate();
-  // off for this workspace (Off for this repo): said, and Turn it on takes that off away too
+  // off for this workspace (Off for this repo): said, and Turn it on takes that off away and writes on for the user
   const w = await pageSetup(null, { 'agents.secretCheck.enabled': false });
   w.ui.inspect['agents.secretCheck.enabled'] = { workspaceValue: false };
   w.ui.changeConfig(['agents.secretCheck.enabled']);
   assert.deepStrictEqual((await w.stateOf()).secretCheck, { on: false, offHere: true });
   await w.page.receive({ type: 'secretsOn' });
-  assert.deepStrictEqual(w.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', undefined, 2]]);
+  assert.deepStrictEqual(w.ui.updates.filter((u) => u[0] === 'agents.secretCheck.enabled'), [['agents.secretCheck.enabled', true, 1], ['agents.secretCheck.enabled', undefined, 2]]);
   await w.extension.deactivate();
   // Not Now leaves it as it is
   const n = await pageSetup(null, { 'agents.secretCheck.enabled': false });

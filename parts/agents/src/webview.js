@@ -319,6 +319,9 @@ ${glyphCss}
   #past .row:hover .fork, #past .row:hover .rename { visibility: visible; }
   #past .row .rename + .fork { margin-left: -4px; }   /* the pair sits together: 2px apart, not the row's 6px gap */
   #past .row .fork:hover, #past .row .rename:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); border-radius: 3px; }
+  /* ⑂'s name for the copy, asked in place (askForkName) */
+  input.forkname { flex: 0 1 18em; width: 18em; min-width: 6em; font: inherit; font-size: 12px; padding: 0 4px; height: 18px; vertical-align: middle;
+    color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); border-radius: 2px; outline: none; }
 
   /* composer: the message on top, the tools in a row beneath. Each kind of tab takes its own vendor's look. */
   #composer { --accent: #D97757; margin: 0 8px 4px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 10px; background: var(--vscode-input-background); flex: none; display: flex; flex-direction: column; }
@@ -824,7 +827,7 @@ ${glyphCss}
       r.append(rn);
       if (p.kind === 'claude') {   // Codex's SDK cannot fork a thread
         const f = el('button', 'fork', '⑂'); f.title = 'Fork: open a copy of this session in a new tab; this one is left as it is';
-        f.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'forkPast', key: p.key }); });
+        f.addEventListener('click', (e) => { e.stopPropagation(); askForkName(f, (p.title || '(untitled)') + ' (fork)', (title) => vscode.postMessage({ type: 'forkPast', key: p.key, title })); });
         r.append(f);
       }
       r.addEventListener('click', () => vscode.postMessage({ type: 'openPast', key: p.key }));
@@ -2278,6 +2281,31 @@ ${glyphCss}
   // ---- the line under an answer: ⑂ forks the tab up to it, ⧉ copies the answer (note 208)
   /** Whether a line's ⑂ is offered: only on a Claude tab still in the session the line is from. */
   const forkable = (sid, session) => { const t = tabs.find((x) => x.id === sid); return !!t && t.kind === 'claude' && !!session && t.session === session; };
+  /**
+   * ⑂'s name for the copy, asked in place (Sean, 2026-12-21: "the fork icon at the end of chat, when clicked can we show
+   * the option of deciding the session name in place?"), on an answer's line and on a past session's row alike: a box
+   * before the button, holding the name the host would give ("<title> (fork)"), chosen to type over. Enter forks with
+   * what is typed, trimmed: '' leaves the name to the host. Escape, or a click elsewhere, forks nothing (my call: a stray
+   * click starts no copy, unlike the topic's box, which saves on one). Its keys and clicks are its own: not the page's, nor
+   * the row's open.
+   */
+  function askForkName(button, name, go) {
+    const at = button.parentNode; if (!at) return;
+    const open = at.querySelector('input.forkname'); if (open) { open.focus(); return; }
+    const box = el('input', 'forkname');
+    box.type = 'text'; box.value = name; box.maxLength = TYPED; box.spellcheck = false;
+    box.setAttribute('aria-label', 'Name of the copy'); box.title = "The new tab's name. Enter forks; Escape cancels.";
+    let done = false;
+    const close = (send) => { if (done) return; done = true; const v = box.value.trim(); box.remove(); if (send) go(v); };
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); close(true); } else if (e.key === 'Escape') { e.preventDefault(); close(false); }
+    });
+    box.addEventListener('click', (e) => e.stopPropagation());
+    box.addEventListener('blur', () => close(false));
+    at.insertBefore(box, button);
+    box.focus(); box.select();
+  }
   function syncForks(sid) { const p = panes.get(sid); if (p) for (const b of p.log.querySelectorAll('.acts .fork')) b.hidden = !forkable(sid, b.forkSession); }
   /** The icons for a line: copy when there is an answer, fork when the turn's last message is known. None: null. */
   function lineActs(sid, p, m) {
@@ -2287,7 +2315,11 @@ ${glyphCss}
     if (m.at) {
       const b = el('button', 'ln fork'); b.type = 'button'; b.title = 'Fork from here'; b.setAttribute('aria-label', 'Fork from here'); b.innerHTML = SVG.fork;
       b.forkAt = m.at; b.forkSession = m.session || ''; b.hidden = !forkable(sid, b.forkSession);
-      b.addEventListener('click', (e) => { e.stopPropagation(); if (b.disabled) return; b.disabled = true; vscode.postMessage({ type: 'forkAt', sid, session: b.forkSession, at: b.forkAt }); });
+      b.addEventListener('click', (e) => {
+        e.stopPropagation(); if (b.disabled) return;
+        const t = tabs.find((x) => x.id === sid);
+        askForkName(b, ((t && t.title) || '') + ' (fork)', (title) => { b.disabled = true; vscode.postMessage({ type: 'forkAt', sid, session: b.forkSession, at: b.forkAt, title }); });
+      });
       acts.append(b);
     }
     if (text) {

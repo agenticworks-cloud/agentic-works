@@ -407,9 +407,22 @@
   searchBox.addEventListener('input', () => { jiraSearch.input(); render(); });
   d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target === searchBox) { searchBox.value = ''; jiraSearch.input(); render(); } });
 
+  // A click is a press and a release on the same row; painting a state rebuilds every row, so one painted in between
+  // drops the click (Sean, 2026-12-21: the first click after picking a project did nothing). While the main button is
+  // down a state waits; the latest one is painted just after the click (a timer, so the click comes first).
+  let pressed = false, held = null;
+  const release = () => {
+    if (!pressed) return;
+    pressed = false;
+    setTimeout(() => { if (!pressed && held) { state = held; held = null; paint(); } }, 0);
+  };
+  d.addEventListener('pointerdown', (e) => { if (e.button === 0) pressed = true; }, true);
+  d.addEventListener('pointerup', release, true);
+  d.addEventListener('pointercancel', release, true);
+  window.addEventListener('blur', release);
   window.addEventListener('message', (e) => {
     const m = e.data || {};
-    if (m.type === 'state') { state = m; paint(); }
+    if (m.type === 'state') { if (pressed) held = m; else { held = null; state = m; paint(); } }
     else if (m.type === 'searchResults') jiraSearch.answer(m);
     else if (m.type === 'confSearchResults') confSearch.answer(m);
     else if (m.type === 'signInResult') signInResult(m);

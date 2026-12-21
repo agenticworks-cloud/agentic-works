@@ -7140,7 +7140,7 @@ class PerchView {
     if (folder) { try { const c = vscode.workspace.getConfiguration('agents', folder.uri); get = (k) => c.get(k); } catch (_) { /* the window's value */ } }
     const invalid = [], list = (name) => this.validExpressions(get('secretCheck.' + name), name, invalid);
     const allowed = this.context.globalState.get(SECRET_ALLOWED_KEY);
-    return { enabled: get('secretCheck.enabled') !== false, ignore: list('ignore'), commands: list('commands'), invalid, allowed: Array.isArray(allowed) ? allowed : [] };
+    return { enabled: get('secretCheck.enabled') === true, ignore: list('ignore'), commands: list('commands'), invalid, allowed: Array.isArray(allowed) ? allowed : [] };
   }
   /** The expressions in `raw` that compile; the others go to `invalid`, with the name of the setting. */
   validExpressions(raw, setting, invalid) {
@@ -7193,14 +7193,14 @@ class PerchView {
         let i = {};
         try { i = vscode.workspace.getConfiguration('agents', f.uri).inspect('secretCheck.' + key) || {}; } catch (_) { /* not set */ }
         const v = i.workspaceFolderValue !== undefined ? i.workspaceFolderValue : i.workspaceValue;
-        if (v !== undefined) out[key] = key === 'enabled' ? v !== false : this.validExpressions(v, key, skip);
+        if (v !== undefined) out[key] = key === 'enabled' ? v === true : this.validExpressions(v, key, skip);
       }
       return out;
     };
     const folders = (vscode.workspace.workspaceFolders || []).map(own);
     const data = {
       extension: this.context.extensionPath || this.root,
-      enabled: user('secretCheck.enabled', true) !== false,
+      enabled: user('secretCheck.enabled', false) === true,
       ignore: this.validExpressions(user('secretCheck.ignore', []), 'ignore', skip),
       commands: this.validExpressions(user('secretCheck.commands', []), 'commands', skip),
       allowed: this.secretConfig().allowed,
@@ -7650,8 +7650,8 @@ class PerchView {
       case 'openSettings': Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.openSettings')).catch(() => { /* Perch on its own: no Agentic Works to answer */ }); return;
       case 'explorerTab': if (EXPLORER_TABS.includes(msg.tab)) this.context.globalState.update(EXPLORER_TAB_KEY, msg.tab); return;   // the tab the explorer shows, for next time
       case 'renamePast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.renamePast(p).then(() => this.sendPast()); return; }
-      case 'forkAt': this.forkAt(String(msg.sid), String(msg.session || ''), String(msg.at || '')); return;
-      case 'forkPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.forkPast(p); return; }
+      case 'forkAt': this.forkAt(String(msg.sid), String(msg.session || ''), String(msg.at || ''), typeof msg.title === 'string' ? msg.title : ''); return;
+      case 'forkPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.forkPast(p, typeof msg.title === 'string' ? msg.title : ''); return; }
       case 'openPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }
       case 'subagentUsage': this.subagentUsage(s); return;
       case 'indexStatus': this.indexStatus(s, { totals: msg.totals === true }); return;   // totals: the panel opening, or its refresh
@@ -7741,7 +7741,7 @@ class PerchView {
    *  `pack` starts it on that skill pack rather than the default, as a fork of a tab is, and no pick gives way in it (note 208);
    *  `packTold` is what its conversation was last told of, with `pack`. A tab on a session with no `pack` given starts with the
    *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 116) */
-  addSession(kind, { fill, location, resume, title, gateway, profile, wayWanted, dir, note, after, pack, packTold } = {}) {
+  addSession(kind, { fill, location, resume, title, named, gateway, profile, wayWanted, dir, note, after, pack, packTold } = {}) {
     if (kind !== 'claude' && kind !== 'codex') return null;
     if (kind === 'claude' && typeof profile !== 'string') ({ profile, wayWanted } = this.newTabProfile(gateway, resume));
     else if (kind === 'codex' && typeof profile !== 'string') ({ profile, wayWanted } = this.lastProfile('codex'));   // Codex's last used, else none
@@ -7754,7 +7754,7 @@ class PerchView {
     // a pick from before the company file named a pack gives way to it now, once (note 116), in a chat that starts on the default
     const gaveWay = isPack(pack) ? '' : this.takeGiveWay();
     const s = new Session(this, resume
-      ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, resume, mode, location: location || this.where(), profile, wayWanted, dir, pack, packTold }
+      ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, named: !!named && !!cleanTitle(title), resume, mode, location: location || this.where(), profile, wayWanted, dir, pack, packTold }
       : { kind, title: `${vendor} ${++this.counters[kind]}`, mode, location: location || this.where(), profile, wayWanted, dir, pack });
     const i = after ? this.sessions.findIndex((t) => t.id === after) : -1;
     if (i >= 0) this.sessions.splice(i + 1, 0, s); else this.sessions.push(s);
@@ -8178,14 +8178,15 @@ class PerchView {
    * on the original, if one is, and the skill pack of that tab, else the one the original was last on (note 116). Codex's
    * SDK cannot fork, and that is said.
    */
-  async forkPast(p) {
+  async forkPast(p, typed = '') {
+    const named = cleanTitle(typed);   // the name typed in ⑂'s box (askForkName in the page): the tab's own, as a rename's is
     let got;
-    try { got = await forkSession(p.kind, p.id, { dir: cwd(), title: cleanTitle(p.title) + ' (fork)' }); }
+    try { got = await forkSession(p.kind, p.id, { dir: cwd(), title: named || cleanTitle(p.title) + ' (fork)' }); }
     catch (err) { vscode.window.showErrorMessage('Perch: ' + String((err && err.message) || err)); return; }
     if (!got || !got.id) return;
     const from = this.owner(p.kind, p.id);
     const kept = from ? { pack: from.pack, told: from.packTold } : this.packRecord(p.kind, p.id);   // as the copy's conversation was last told
-    const s = this.addSession(p.kind, { resume: got.id, title: got.title, profile: from ? from.profile : undefined, wayWanted: from ? from.wayWanted : undefined, pack: kept ? kept.pack : undefined, packTold: kept ? kept.told : undefined });
+    const s = this.addSession(p.kind, { resume: got.id, title: got.title, named: !!named, profile: from ? from.profile : undefined, wayWanted: from ? from.wayWanted : undefined, pack: kept ? kept.pack : undefined, packTold: kept ? kept.told : undefined });
     if (s && from) { s.model = from.model; s.effort = from.effort; s.mode = from.mode; this.persist(); this.sendTabs(); }
     this.sendPast();
   }
@@ -8195,15 +8196,16 @@ class PerchView {
    * set as the tab was at the click, its skill pack too. The tab it came from is not touched. A copy or a tab that can't be
    * made says why; the page is told when it is done, or not, whatever happens (forkDone).
    */
-  async forkAt(sid, session, at) {
+  async forkAt(sid, session, at, typed = '') {
     try {
       const from = this.get(sid);
       if (!from || from.kind !== 'claude' || !at) return;
       if (!session || session !== from.agentSessionId) { vscode.window.showWarningMessage('Perch: that answer is from an earlier conversation of this tab.'); return; }
       const { profile, wayWanted, model, effort, mode, dir, location, pack, packTold } = from;   // as at the click: the tab may change while the copy is made
-      const got = await forkSession('claude', session, { dir: from.workdir(), title: cleanTitle(from.title) + ' (fork)', upTo: at });
+      const named = cleanTitle(typed);   // the name typed in ⑂'s box: the tab's own, as a rename's is
+      const got = await forkSession('claude', session, { dir: from.workdir(), title: named || cleanTitle(from.title) + ' (fork)', upTo: at });
       if (!got || !got.id) return;
-      const s = this.addSession('claude', { resume: got.id, title: got.title, profile, wayWanted, dir, location, pack, after: sid });
+      const s = this.addSession('claude', { resume: got.id, title: got.title, named: !!named, profile, wayWanted, dir, location, pack, after: sid });
       // the copy's conversation was last told of packs what its tab's was (packTell)
       if (s) { s.model = model; s.effort = effort; s.mode = mode; s.packTold = packTold; this.persist(); this.sendTabs(); }
       this.sendPast();

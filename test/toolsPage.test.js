@@ -50,10 +50,23 @@ button('docs', 'Open the page').click();
 assert.deepStrictEqual(out.pop(), { type: 'openPage', id: 'docs' });
 const field = tool('docs').querySelector('input');
 assert.strictEqual(field.type, 'password');
-field.value = ' t ';
+// nothing to check yet: Check and save waits for a token (spaces alone aren't one), and Enter sends nothing
+const typed = (text) => { field.value = text; field.dispatchEvent(new w.Event('input')); };
+assert.strictEqual(button('docs', 'Check and save').disabled, true, 'an empty box: nothing to check');
+typed('   ');
+assert.strictEqual(button('docs', 'Check and save').disabled, true, 'spaces alone');
+const sentBefore = out.length;
+field.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+assert.strictEqual(out.length, sentBefore, 'Enter in an empty box sends nothing');
+typed(' t ');
+assert.strictEqual(button('docs', 'Check and save').disabled, false);
+// another update of the row keeps it as the box says
+host({ type: 'rows', rows: [docs, mail, tickets] });
+assert.strictEqual(button('docs', 'Check and save').disabled, false, 'still has a token: still clickable');
 button('docs', 'Check and save').click();
 assert.deepStrictEqual(out.pop(), { type: 'token', id: 'docs', token: 't' });
 assert.strictEqual(field.value, '', 'the field is cleared once sent');
+assert.strictEqual(button('docs', 'Check and save').disabled, true, 'sent and cleared: waits for the next token');
 
 // a token being typed survives another row's update
 field.value = 'half';
@@ -62,18 +75,39 @@ assert.strictEqual(tool('docs').querySelector('input').value, 'half');
 assert.strictEqual(stateOf('mail'), 'Checking…');
 field.value = '';
 
-// mcpTool with a prompt: its text and Copy code and open
-host({ type: 'rows', rows: [docs, mail, tickets] });
-assert.strictEqual(tool('mail').querySelector('.prompt').textContent, mail.prompt.text);
-assert.ok(shown(tool('mail').querySelector('.prompt')));
+// mcpTool with a prompt: one line from its link and code, and Copy code and open. The tool's own text is written for
+// an agent (what to call next), so it waits, closed, under Details
+const said = (id) => tool(id).querySelector('.promptLine').textContent;
+const details = (id) => tool(id).querySelector('details.promptDetails');
+const agentText = 'To sign in, use a web browser to open the page https://login.example.com/device and enter the code ABCD-1234 to authenticate.\n\nImmediately call the login tool again with complete=true. It will poll and wait for the user to complete sign-in.';
+host({ type: 'rows', rows: [docs, { ...mail, prompt: { ...mail.prompt, text: agentText } }, tickets] });
+assert.strictEqual(said('mail'), 'Enter the code ABCD-1234 at login.example.com/device');
+assert.ok(shown(tool('mail').querySelector('.promptLine')));
+assert.ok(shown(details('mail')), 'the tool\'s own text is there');
+assert.strictEqual(details('mail').open, false, 'closed until asked for');
+assert.strictEqual(details('mail').querySelector('.prompt').textContent, agentText);
 button('mail', 'Copy code and open').click();
 assert.deepStrictEqual(out.pop(), { type: 'copyAndOpen', id: 'mail' });
-// a URL alone: Open; a code alone: Copy code
+// opened, it stays open while the row updates
+details('mail').open = true;
+host({ type: 'rows', rows: [docs, { ...mail, prompt: { ...mail.prompt, text: agentText } }, tickets] });
+assert.strictEqual(details('mail').open, true);
+// a URL alone: Open, and the line says where; a code alone: Copy code, and the line says the code
 host({ type: 'rows', rows: [{ ...mail, prompt: { text: 'Go to https://login.example.com/device', url: 'https://login.example.com/device', code: '' } }] });
 assert.ok(button('mail', 'Open'));
 assert.strictEqual(button('mail', 'Copy code and open'), undefined);
+assert.strictEqual(said('mail'), 'Open login.example.com/device to sign in');
 host({ type: 'rows', rows: [{ ...mail, prompt: { text: 'Enter code: ABCD-1234', url: '', code: 'ABCD-1234' } }] });
 assert.ok(button('mail', 'Copy code'));
+assert.strictEqual(said('mail'), 'Enter the code ABCD-1234');
+// neither: the tool's text is the only guide, so it shows as it is, with no Details
+host({ type: 'rows', rows: [{ ...mail, prompt: { text: 'Sign in from the terminal.', url: '', code: '' } }] });
+assert.strictEqual(shown(tool('mail').querySelector('.promptLine')), false);
+assert.strictEqual(shown(details('mail')), false);
+assert.strictEqual(tool('mail').querySelector('.promptAlone').textContent, 'Sign in from the terminal.');
+assert.ok(shown(tool('mail').querySelector('.promptAlone')));
+host({ type: 'rows', rows: [{ ...mail, prompt: { text: 'Enter code: ABCD-1234', url: '', code: 'ABCD-1234' } }] });
+assert.strictEqual(shown(tool('mail').querySelector('.promptAlone')), false, 'with a code again: the line, not the text');
 button('mail', 'Copy code').click();
 assert.deepStrictEqual(out.pop(), { type: 'copyAndOpen', id: 'mail' });
 assert.deepStrictEqual([...d.querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail'], 'rows gone from the list are removed');

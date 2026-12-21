@@ -813,7 +813,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       different entry of the same name is replaced only on **Replace**. `tokenPage` tokens are kept in
       `~/.config/agentic-works/tokens/<id>`. With no `check`, a row is connected when its `doneWhen` file exists (`none`:
       always). `mcpTool` uses one server process for both calls (60 s, then 15 minutes for `complete`); the code and
-      link are picked from the tool's text. Checks run when the panel opens and after a sign-in, not at start (VS
+      link are picked from the tool's text. The row shows one line from them ("Enter the code ABCD-1234 at
+      microsoft.com/devicelogin") and the tool's own text closed under **Details**: that text is often written for an
+      agent (Microsoft 365's ends "Immediately call the login tool again with complete=true…"), which filled the row
+      on Get started. With neither a code nor a link, the text is the only guide and shows as it is. Checks run when the panel opens and after a sign-in, not at start (VS
       Code keeps a ticked step).
     - *Teams and Jira buttons* find their tools row by file: the row whose `doneWhen` file is the part's
       `signIn.tokenFile`.
@@ -2840,16 +2843,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   prompts, right? can we have a step before [the code search] step?"; "by default it should be turned on")*. The Agents
   part's check (note 110 in parts/agents) runs before every message and is on by default, but no one heard of it until
   it fired. **Check messages for secrets** comes just before **Search your code by meaning**, in both orders, while the
-  Agents part is on. It says whether the check is on (`agents.secretCheck.enabled`, unset is on), and its details list
+  Agents part is on. It says whether the check is on (`agents.secretCheck.enabled`, unset is off since 2026-12-20), and its details list
   what it catches and the four ways through for a value that only looks like a key: Send anyway, Not a secret (its hash
   kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole format. The same check also covers what
   agents' tools return, [note 112](112-secret-check-tool-output.md).
   - On: **Keep it on**. Off: **Turn it on** and **Not Now**; when this workspace's settings turned it off (Off for this
-    repo), the step says so. No off button *(Sean: on by default)*.
-  - **Turn it on** removes a `false` at the user and workspace levels, so the default holds, rather than writing
-    `true` *(my call: a user who never set it keeps no setting)*. A folder's own `false` in a multi-root workspace is
-    left; **Agents: Turn the Secret Check On for This Folder** is for that.
-  - Done only when a button is pressed, not from the setting, so the step is read once even though the check is
+    repo), the step says so. No off button.
+  - **Turn it on** writes `true` in user settings and removes a `false` at the workspace level. A folder's own `false`
+    in a multi-root workspace is left; **Agents: Turn the Secret Check On for This Folder** is for that.
+  - **Off by default since 2026-12-20** *(Sean, 2026-12-20, on a test Mac: "can we make it turn off by default, and the
+    step has no way to turn off. it has only turn on switch"; not yet merged)*. The walkthrough reads it as something
+    to turn on, so it starts off. Unset, or a `check.json` that doesn't say, is off everywhere: the setting's default,
+    the Agents part's host, the hook outside the tabs and the step. Someone who set it to `true` keeps it; someone who
+    never set it has it go off with the upgrade, and isn't told *(my call: nothing they chose changes)*. The page in a
+    tab checks typed messages until the host has told it the setting, as before *(my call: the host tells it at once,
+    and checking a moment too long is the safe side)*.
+  - Done only when a button is pressed, not from the setting, so the step is read once even when the check is
     already on *(my call)*. `notes.secrets` gives the company's own text; the name isn't the company file's to change,
     like the code search step's *(my call)*. Not added to VS Code's walkthrough *(my call: Get started is the page
     people use)*.

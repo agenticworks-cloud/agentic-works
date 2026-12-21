@@ -124,7 +124,7 @@ length are kept beside a hash, so nothing else the page sends can be stored *(my
 Exceptions** forgets them all. Not a secret on a tool-output note
 ([note 112](../../../../docs/notes/112-secret-check-tool-output.md)) keeps the same three beside its hashes.
 
-**Settings.** `agents.secretCheck.enabled` (default `true`) switches the check off. `agents.secretCheck.ignore`: a list of
+**Settings.** `agents.secretCheck.enabled` (default `false` since 2026-12-20, `true` before) switches the check on. `agents.secretCheck.ignore`: a list of
 regular expressions; a matched value that any of them matches in full is never flagged (a trace-id or
 build-id format, say). An invalid expression is skipped, with one note in the tab. `agents.secretCheck.commands`:
 regular expressions; a Bash command one of them matches asks before it runs, for Claude Code's tool output check

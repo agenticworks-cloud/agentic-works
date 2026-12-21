@@ -1765,8 +1765,20 @@ assert.deepStrictEqual($$('#past .etab').map((b) => [b.textContent, b.classList.
 assert.deepStrictEqual($$('#past .row').map((r) => r.title), ['gate run\n/home/me/.claude/projects/-w/c1.jsonl', 'hello', 'supertrend'], 'the name and, on hover, the file the transcript is in');
 assert.deepStrictEqual($$('#past .row').map((r) => !!r.querySelector('.fork')), [true, false, true], 'a fork button on each Claude row; Codex cannot fork from here');
 assert.strictEqual($$('#past .row')[0].querySelector('.fork').title, 'Fork: open a copy of this session in a new tab; this one is left as it is');
-$$('#past .row')[0].querySelector('.fork').click();
-assert.deepStrictEqual(out.splice(0), [{ type: 'forkPast', key: 'claude:c1' }], 'the fork, and not the row\'s own open');
+// ⑂ asks for the copy's name in place, as on an answer's line: Enter forks with it, Escape or a click elsewhere doesn't,
+// and nothing in the box opens the row
+{
+  const row0 = () => $$('#past .row')[0], box = () => row0().querySelector('input.forkname');
+  const kd = (k) => box().dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  row0().querySelector('.fork').click();
+  assert.deepStrictEqual([out.splice(0), box() && box().value], [[], 'gate run (fork)'], 'a box with the name it would get; nothing sent, the row not opened');
+  box().click(); assert.deepStrictEqual(out.splice(0), [], 'a click in the box opens nothing');
+  kd('Escape'); assert.deepStrictEqual([!!box(), out.splice(0)], [false, []], 'Escape: no fork');
+  row0().querySelector('.fork').click(); box().dispatchEvent(new window.FocusEvent('blur'));
+  assert.deepStrictEqual([!!box(), out.splice(0)], [false, []], 'a click elsewhere: no fork');
+  row0().querySelector('.fork').click(); box().value = 'gate run, second try'; kd('Enter');
+  assert.deepStrictEqual([out.splice(0), !!box()], [[{ type: 'forkPast', key: 'claude:c1', title: 'gate run, second try' }], false], 'Enter: forked, with the name typed, and not the row\'s own open');
+}
 assert.deepStrictEqual($$('#past .row').map((r) => !!r.querySelector('.rename')), [true, true, true], 'every row can be renamed, Codex\'s too');
 assert.strictEqual($$('#past .row')[1].querySelector('.rename').title, 'Rename this session');
 $$('#past .row')[1].querySelector('.rename').click();
@@ -2180,8 +2192,25 @@ window.close();
     assert.deepStrictEqual([copy.textContent, copy.classList.contains('done'), copy.getAttribute('aria-label'), held.map((t) => t.ms)], ['copied', true, 'copied', [1200]], 'it says so, to a screen reader too');
     held[0].f();
     assert.deepStrictEqual([copy.textContent, !!copy.querySelector('svg'), copy.classList.contains('done'), copy.getAttribute('aria-label')], ['', true, false, 'Copy'], 'then as it was'); }
-  fork.click(); assert.deepStrictEqual(pf.out.pop(), { type: 'forkAt', sid: 'a', session: 's-1', at: 'a2' });
-  const n = pf.out.length; fork.click(); assert.deepStrictEqual([fork.disabled, pf.out.length], [true, n], 'it waits while its copy is made');
+  // ⑂ asks for the copy's name in place (Sean, 2026-12-21): a box beside it, holding "<title> (fork)", chosen. Enter forks
+  // with what is typed; Escape, or a click elsewhere, forks nothing
+  const kd = (box, k) => box.dispatchEvent(new pf.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const nameBox = () => l.querySelector('input.forkname');
+  const before = pf.out.length;
+  fork.click();
+  assert.deepStrictEqual([pf.out.length, !!nameBox(), nameBox() && nameBox().value], [before, true, 'Claude 1 (fork)'], 'a box with the name it would get; nothing forked yet');
+  assert.deepStrictEqual([nameBox().selectionStart, nameBox().selectionEnd, pf.d.activeElement === nameBox()], [0, 'Claude 1 (fork)'.length, true], 'chosen, to type over');
+  kd(nameBox(), 'Escape');
+  assert.deepStrictEqual([!!nameBox(), pf.out.length, fork.disabled], [false, before, false], 'Escape: no box, no fork');
+  fork.click(); nameBox().dispatchEvent(new pf.w.FocusEvent('blur'));
+  assert.deepStrictEqual([!!nameBox(), pf.out.length], [false, before], 'a click elsewhere: no box, no fork');
+  fork.click(); nameBox().value = '  try the other way  '; kd(nameBox(), 'Enter');
+  assert.deepStrictEqual([pf.out.pop(), !!nameBox()], [{ type: 'forkAt', sid: 'a', session: 's-1', at: 'a2', title: 'try the other way' }, false], 'Enter: forked, with the name typed');
+  assert.strictEqual(fork.disabled, true, 'it waits while its copy is made');
+  pf.host({ type: 'forkDone', sid: 'a', at: 'a2' });
+  fork.click(); nameBox().value = '   '; kd(nameBox(), 'Enter');
+  assert.deepStrictEqual(pf.out.pop(), { type: 'forkAt', sid: 'a', session: 's-1', at: 'a2', title: '' }, 'nothing typed: the host gives its own name');
+  const n = pf.out.length; fork.click(); assert.deepStrictEqual([fork.disabled, pf.out.length, !!nameBox()], [true, n, false], 'it waits while its copy is made, no box');
   pf.host({ type: 'forkDone', sid: 'a', at: 'a2' }); assert.strictEqual(fork.disabled, false);
   tabsF({ session: 's-2' }); assert(!pf.shown(fork), 'a line of an earlier session: copy alone');
   tabsF({ session: 's-1' }); assert(pf.shown(fork));

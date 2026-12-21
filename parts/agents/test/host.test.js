@@ -4427,6 +4427,23 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.store.forked.pop()[2].upTo, 'a-8', 'the copy was made');
       assert.deepStrictEqual([m.ui.errors.pop(), lost, m.perch.sessions.length], ['Perch: the tab could not be made', [], 3], 'says why; no tab'); }
     assert.deepStrictEqual(v.got.filter((x) => x.type === 'forkDone').map((x) => x.at), ['a-7', 'a-1', 'a-9', 'a-8'], 'its ⑂ told every time, done or not');
+    // the name typed in ⑂'s box (Sean, 2026-12-21): the copy's record and its tab take it, and the tab counts as named, so
+    // its agent's own title never replaces it; nothing typed, or only spaces: "<title> (fork)", not named, as before
+    {
+      const added = () => m.perch.sessions.filter((s) => s !== opened && !before.includes(s));
+      const before = [...m.perch.sessions];
+      v.fire({ type: 'forkAt', sid: opened.id, session: 'c-old', at: 'a-7', title: '  try the other way  ' }); await flush(); await flush(); await flush();
+      assert.deepStrictEqual(m.store.forked.pop()[2].title, 'try the other way', 'the record takes the name typed');
+      assert.deepStrictEqual(added().map((s) => [s.title, s.named]), [['try the other way', true]], 'so does its tab, named');
+      v.fire({ type: 'forkPast', key: 'claude:c-old', title: 'second try' }); await flush(); await flush(); await flush();
+      assert.deepStrictEqual(m.store.forked.pop()[2].title, 'second try', 'a past row\'s copy too');
+      assert.deepStrictEqual(added().map((s) => [s.title, s.named]), [['try the other way', true], ['second try', true]]);
+      v.fire({ type: 'forkAt', sid: opened.id, session: 'c-old', at: 'a-7', title: '   ' }); await flush(); await flush(); await flush();
+      assert.deepStrictEqual(m.store.forked.pop()[2].title, 'gate run (fork)', 'only spaces: the name it always had');
+      assert.deepStrictEqual(added().filter((s) => s.title === 'gate run (fork)').map((s) => s.named), [false], 'and not named');
+      for (const s of added()) { v.fire({ type: 'close', sid: s.id }); await flush(); }
+      assert.deepStrictEqual(m.perch.sessions.length, before.length, 'closed again, for what follows');
+    }
     opened.model = 'opus';
     // a row renamed: asked for the name, written to the agent's record, and the list sent again with it
     m.ui.inputs.push('  greeting  ');
@@ -7125,7 +7142,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const H1 = 'c'.repeat(64);
     const { text: T } = require('../src/toolSecrets');
     const { RULES } = require('../src/secretCheck');
-    const m = install(); await flush();
+    const m = install(undefined, { config: { 'secretCheck.enabled': true } }); await flush();   // on: it is off unless turned on
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; const s = m.perch.get(c);
     v.fire({ type: 'new', kind: 'codex' }); const cx = v.lastTabs().active;
@@ -9225,10 +9242,17 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   // kept as a hash in globalState; the clear command forgets them; an invalid ignore expression is noted once in a tab
   {
     const H1 = 'a'.repeat(64), H2 = '0123456789abcdef'.repeat(4);
-    const m = install(undefined, { config: { newTabs: 'editor', 'secretCheck.ignore': ['TRC[0-9a-f]{20}', '(unclosed', 7] } }); await flush();
+    {
+      // unset: off, and every page is told so (Sean, 2026-12-20: off by default)
+      const d = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+      const dv = fakeView(); d.registered['perch.main'].resolveWebviewView(dv.view); dv.fire({ type: 'ready' }); await flush();
+      assert.deepStrictEqual(dv.got.filter((x) => x.type === 'secretCheck').map((x) => x.enabled), [false], 'unset: off');
+      d.perch.dispose();
+    }
+    const m = install(undefined, { config: { newTabs: 'editor', 'secretCheck.enabled': true, 'secretCheck.ignore': ['TRC[0-9a-f]{20}', '(unclosed', 7] } }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const told = (got) => got.filter((x) => x.type === 'secretCheck');
-    assert.deepStrictEqual(told(v.got), [{ type: 'secretCheck', enabled: true, ignore: ['TRC[0-9a-f]{20}'], allowed: [], perTab: {} }], 'a ready page is told: on by default, the valid expressions only, nothing allowed yet');
+    assert.deepStrictEqual(told(v.got), [{ type: 'secretCheck', enabled: true, ignore: ['TRC[0-9a-f]{20}'], allowed: [], perTab: {} }], 'a ready page is told: on, the valid expressions only, nothing allowed yet');
     await m.commands['perch.newClaude']();
     const p1 = m.ui.panels[0]; p1.fire({ type: 'ready' }); await flush();
     const sid0 = p1.lastTabs().tabs[0].id;
@@ -9383,7 +9407,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       let m = mk({ config: { 'secretCheck.commands': ['^cat '] } }); await flush();
       assert(!fs.existsSync(settings), 'no ~/.claude, no settings.json made');
       let c = readCheck();
-      assert.deepStrictEqual(c, { version: 1, extension: extDir, enabled: true, ignore: [], commands: ['^cat '], allowed: [] }, 'the user level, from the global value, and no folders');
+      assert.deepStrictEqual(c, { version: 1, extension: extDir, enabled: false, ignore: [], commands: ['^cat '], allowed: [] }, 'the user level, from the global value, and no folders: unset is off');
       assert.deepStrictEqual([folderOf('/w/alpha'), folderOf('/w/beta')], [{ path: '/w/alpha' }, { path: '/w/beta' }], 'a file for each workspace folder, with what it sets: nothing yet');
       for (const f of require('../src/secretHookInstall').FILES) assert(fs.existsSync(path.join(path.dirname(checkFile), f)), f + ' installed');
       // a change to the setting rewrites it; an invalid expression never reaches it

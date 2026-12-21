@@ -38,8 +38,8 @@ name ([1. Which chat](#which)), and the commands a cluster needs ([3. The comman
 
 ## The example
 
-- The user works in a Claude tab, in a folder where the secret check is on. It is on unless
-  `agents.secretCheck.enabled` is false for that folder ([note 112](112-secret-check-tool-output.md), Settings).
+- The user works in a Claude tab, in a folder where the secret check is on. It is off unless
+  `agents.secretCheck.enabled` is true for that folder ([note 112](112-secret-check-tool-output.md), Settings).
 - They ask: *"use Mia's keys and configure the cluster"*. Mia is made up.
 - Mia sent an AWS key pair in one Teams message: the access key ID (`AKIA` and 16 more capitals or digits) on one
   line, and `secret key: ` with the 40-character secret on the next. The cluster's name and region are in the chat

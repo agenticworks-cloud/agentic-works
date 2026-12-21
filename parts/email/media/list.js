@@ -194,6 +194,22 @@
     return row;
   }
 
-  window.addEventListener('message', (e) => { if (e.data && e.data.type === 'state') render(e.data); });
+  // A click is a press and a release on the same row; painting a state rebuilds every row, so one painted in between
+  // drops the click (Sean, 2026-12-21, in the Jira sidebar). While the main button is down a state waits; the latest one
+  // is painted just after the click (a timer, so the click comes first).
+  let holding = false, held = null;
+  const release = () => {
+    if (!holding) return;
+    holding = false;
+    setTimeout(() => { if (!holding && held) { const m = held; held = null; render(m); } }, 0);
+  };
+  document.addEventListener('pointerdown', (e) => { if (e.button === 0) holding = true; }, true);
+  document.addEventListener('pointerup', release, true);
+  document.addEventListener('pointercancel', release, true);
+  window.addEventListener('blur', release);
+  window.addEventListener('message', (e) => {
+    if (!e.data || e.data.type !== 'state') return;
+    if (holding) held = e.data; else { held = null; render(e.data); }
+  });
   post({ type: 'ready' });
 })();

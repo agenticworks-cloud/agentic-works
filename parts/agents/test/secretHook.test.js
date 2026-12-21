@@ -23,6 +23,7 @@ const putCheck = (obj) => fs.writeFileSync(path.join(dir, 'check.json'), typeof 
 const tr = path.join(dir, 'new.jsonl'), oldTr = path.join(dir, 'old.jsonl');
 fs.writeFileSync(tr, '{"type":"user","version":"2.1.300"}\n{"type":"assistant","version":"2.1.333"}\n');
 fs.writeFileSync(oldTr, '{"type":"assistant","version":"2.1.300"}\n');
+putCheck({ enabled: true });   // the check is off unless turned on: these calls are made with it on
 
 const pre = (cmd, x) => Object.assign({ hook_event_name: 'PreToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: cmd }, tool_use_id: 'u1', transcript_path: tr }, x);
 const post = (out, x) => Object.assign({ hook_event_name: 'PostToolUse', session_id: 's1', cwd: '/w/a', tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 'u2', transcript_path: tr, tool_response: { stdout: out, stderr: '', interrupted: false, isImage: false } }, x);
@@ -105,6 +106,7 @@ try {
   // an asked/ that can't be written loses nothing: the ask is still answered; a call with no id writes no line
   const blocked = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
   fs.writeFileSync(path.join(blocked, 'asked'), 'a file, not a folder');
+  fs.writeFileSync(path.join(blocked, 'check.json'), JSON.stringify({ enabled: true }));
   r = respond(pre('gcloud secrets versions access latest --secret X'), { dir: blocked, env: {} });
   assert.deepStrictEqual(r.hookSpecificOutput, { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'This reads a secret store (gcloud secrets versions access). If you allow it, the agent will see the secret.' });
   fs.rmSync(blocked, { recursive: true, force: true });
@@ -124,9 +126,10 @@ try {
 
   // settings: check.json's (the user's level), each key overridden by the innermost folder's own file, looked up from the
   // call's cwd up to the root (folders/<SHA-256 of the folder's path>.json, as writeCheck writes them); a file whose path
-  // is not that folder's is ignored; `allowed` is always check.json's; no file or a broken one: the defaults
-  const on = { enabled: true, ignore: [], commands: [], allowed: [] };
-  assert.deepStrictEqual(configFor(null, '/w/a', dir), on);
+  // is not that folder's is ignored; `allowed` is always check.json's; no file or a broken one: the defaults, which are off
+  const off = { enabled: false, ignore: [], commands: [], allowed: [] };
+  assert.deepStrictEqual(configFor(null, '/w/a', dir), off);
+  assert.deepStrictEqual(configFor({ ignore: [] }, '/w/a', dir).enabled, false, 'a check.json that does not say: off');
   const readTop = () => JSON.parse(fs.readFileSync(path.join(dir, 'check.json'), 'utf8'));
   const top = { extension: dir, enabled: true, ignore: ['i0'], commands: ['c0'], allowed: ['h'] };
   writeCheck(dir, top, [{ path: '/w/a', enabled: false, ignore: ['i1'] }, { path: '/w/a/b', commands: ['c2'] }]);
@@ -149,8 +152,10 @@ try {
   putCheck({ enabled: true, extension: dir });
   assert.notStrictEqual(respond(post(`x ${AKIA}`), o), null, 'the extension is there');
   putCheck('{ not json');
-  assert.strictEqual(respond(post(`x ${AKIA}`), o).continue, false, 'a broken file: the defaults');
+  assert.strictEqual(respond(post(`x ${AKIA}`), o), null, 'a broken file: the defaults, off');
   fs.unlinkSync(path.join(dir, 'check.json'));
+  assert.strictEqual(respond(post(`x ${AKIA}`), o), null, 'no file: off');
+  putCheck({ enabled: true });
 
   // an exception is said, not silent
   const bad = post('x'); Object.defineProperty(bad.tool_response, 'stdout', { enumerable: true, get() { throw new Error('boom'); } });
@@ -240,7 +245,7 @@ try {
   respond(mcpPost('mcp__jira__jira_get_issue', 't', { session_id: 'r10' }), H);
   assert.ok(!fs.existsSync(markOf('r10')));
   assert.strictEqual(respond(keySend({ session_id: 'r1' }), H), null);
-  fs.unlinkSync(path.join(dir, 'check.json'));
+  putCheck({ enabled: true });
 
   // through the real program (PERCH_SECRET_CHECK_DIR=dir): the ask's JSON on stdout, exit 0; garbage in: nothing out, exit 0.
   // Its HOME is the test's folder
@@ -293,6 +298,7 @@ console.log('secretHook OK');
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-held-')), socks = require('./shortTmp').shortTmp('secrethook-win-');
   const got = [], tr = path.join(d, 'new.jsonl');   // the ops the window got
   fs.writeFileSync(tr, '{"type":"assistant","version":"2.1.333"}\n');
+  fs.writeFileSync(path.join(d, 'check.json'), JSON.stringify({ enabled: true }));   // on: the check is off unless turned on
   const hit = { index: 0, start: 2, end: 2 + S.length, rule: 'AWS access key', handle: 'k7q2xm' };
   const answerOps = (c) => {
     let buf = '';
@@ -558,7 +564,7 @@ console.log('secretHook OK');
         await ok.close();
         await old.close();
       }
-      fs.rmSync(path.join(d, 'check.json'));
+      fs.writeFileSync(path.join(d, 'check.json'), JSON.stringify({ enabled: true }));   // on, with no exceptions of its own
       fs.mkdirSync(path.join(d, 'folders'));
       fs.writeFileSync(folderFile(d, '/w/a'), JSON.stringify({ path: '/w/a', ignore: [S] }));
       assert.deepStrictEqual(await answer(list(OUT), mo(empty)), BY_ITSELF, 'the folder\'s own ignore');
@@ -593,6 +599,7 @@ console.log('secretHook OK');
       const noMarks = fs.mkdtempSync(path.join(os.tmpdir(), 'secrethook-blocked-'));
       closing.push(async () => fs.rmSync(noMarks, { recursive: true, force: true }));
       fs.writeFileSync(path.join(noMarks, 'read'), 'a file, not a folder');
+      fs.writeFileSync(path.join(noMarks, 'check.json'), JSON.stringify({ enabled: true }));
       r = await answer(mcpPost('mcp__jira__jira_get_issue', `x ${K}`, { session_id: 'b1', transcript_path: tr }), { dir: noMarks, env: { AW_SECRET_SOCKET_DIR: empty } });
       assert.deepStrictEqual([r.continue, r.hookSpecificOutput.updatedToolOutput[0].text], [undefined, ALONE + 'x ' + PH('AWS access key')], 'its session not marked');
       assert.strictEqual(respond(send({ session_id: 'b1' }), { dir: noMarks, env: {} }), null, 'nothing marked');

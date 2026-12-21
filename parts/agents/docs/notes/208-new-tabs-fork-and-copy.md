@@ -168,7 +168,16 @@ and [New tabs](205-profiles.md#new-tabs).
 ### Fork from here
 
 - **The icon:** on a Claude tab, the line under each answer ends with ⑂, its hover text "Fork from here".
-- **A click:**
+- **The copy's name, asked in place** *(Sean, 2026-12-21: "the fork icon at the end of chat, when clicked can we show
+  the option of deciding the session name in place?"; not yet merged)*. A click on ⑂ puts a box just before it, holding
+  `<the tab's name> (fork)`, chosen to type over. Enter forks; the click below happens then.
+  - A name typed is the copy's: its record and its tab take it, and the tab counts as named, so its agent's own title
+    never replaces it, as after a rename. Nothing typed, or only spaces: `<the tab's name> (fork)`, not named, as before.
+  - Escape, or a click elsewhere, forks nothing *(my call: a stray click starts no copy, unlike the topic's box, which
+    saves on one)*.
+  - The sessions list's ⑂ asks the same way, in its row, holding `<the session's name> (fork)` *(Sean: "yes", to my
+    suggestion of both)*. A click in the box doesn't open the row.
+- **On Enter:**
   - The tab's profile, way, model, effort, mode, skill pack and folder are taken as they are at the click. The skill
     pack is the tab's, not the default; a pick that gives way to the company's pack (note 116) waits for the next chat
     made on the default.
@@ -176,8 +185,7 @@ and [New tabs](205-profiles.md#new-tabs).
     (`sessionStore.forkSession`, then the SDK's `forkSession` with `upToMessageId`). The copy is made for the tab's
     folder: its own (`dir`) when it has one, else the window's.
   - A tab opens on the copy, in that folder, with the settings taken at the click. It opens right after the tab,
-    where the tab is (the sidebar or the editor), in front. It is named `<the tab's name> (fork)`, as the sessions
-    list's Fork names one, for the user to rename.
+    where the tab is (the sidebar or the editor), in front, under the name from the box.
 - **An earlier answer:** what came after it is left out of the copy.
 - **While the tab works on a later turn,** the fork still runs *(my call)*. The running turn is not in the copy, and
   the tab goes on untouched.

@@ -101,7 +101,8 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       v.rows = () => v.tools.show(rows);
     },
 
-    // the Agents part's secret check: on unless the state says it is off; done only when a button is pressed
+    // the Agents part's secret check: off unless the state says it is on; done only when a button is pressed. No button
+    // turns it off
     secrets(v) {
       v.status = el('p');
       v.offHere = el('p', 'muted', "This workspace's .vscode/settings.json turns it off; Turn it on takes that out.");
@@ -112,7 +113,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
         el('p', 'muted', 'A message that looks like it holds a password or key waits for you before it goes to Claude or Codex.'),
         row(v.keep, v.turnOn, v.secretsNotNow));
       v.update = (s) => {
-        const on = !(s.secretCheck && s.secretCheck.on === false);
+        const on = !!(s.secretCheck && s.secretCheck.on === true);
         v.status.textContent = on ? 'The secret check is on.' : 'The secret check is off.';
         v.offHere.hidden = on || !(s.secretCheck && s.secretCheck.offHere);
         v.keep.hidden = !on; v.turnOn.hidden = on; v.secretsNotNow.hidden = on;

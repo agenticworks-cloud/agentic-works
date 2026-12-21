@@ -1042,7 +1042,7 @@ clicking again goes to its next place. The strip offers **Send anyway**
 anywhere; Perch keeps only each value's SHA-256 hash, with when it was
 marked, its rule and its length), **Off for this repo** (turns the check
 off for the tab's folder, then sends), **Edit** and **Why?**.
-`agents.secretCheck.enabled` turns it off; `agents.secretCheck.ignore`
+It is off unless `agents.secretCheck.enabled` is true; `agents.secretCheck.ignore`
 lists regular expressions for values never to flag, matched in full.
 Both can be set per repo: in a multi-root workspace a folder's own
 `.vscode/settings.json` decides for the tabs working in it, and `Agents:

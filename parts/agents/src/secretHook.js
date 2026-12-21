@@ -30,7 +30,7 @@ const COULD_NOT_RUN = "Agentic Works' secret check could not run, so this output
 const { text } = T || {};
 const WEEK_MS = 7 * 24 * 3600 * 1000, MONTH_MS = 30 * 24 * 3600 * 1000;
 const TAIL_BYTES = 256 * 1024, HEAD_BYTES = 64 * 1024;
-const DEFAULTS = () => ({ enabled: true, ignore: [], commands: [], allowed: [] });
+const DEFAULTS = () => ({ enabled: false, ignore: [], commands: [], allowed: [] });
 // Permission modes in which Claude Code may settle an ask with nobody's yes: bypassPermissions allows it, auto mode's
 // classifier may, dontAsk refuses it, and plan may be auto mode's still (the input says plan while auto mode's classifier
 // settles asks). An ask made in one of them is not remembered, so the call's output, if it runs, is checked.
@@ -82,7 +82,7 @@ function ownFolder(dir, cwd) {
 
 /**
  * The settings for a call in `cwd`: check.json's, the user's level, with each key the innermost folder's own file has
- * (ownFolder) in its place. `allowed` is always check.json's. No check.json: on, no exceptions.
+ * (ownFolder) in its place. `allowed` is always check.json's. No check.json, or one that doesn't say: off.
  * @param {object|null} check  the parsed check.json
  * @param {string} cwd
  * @param {string} [dir]  where check.json and folders/ are
@@ -91,7 +91,7 @@ function ownFolder(dir, cwd) {
 function configFor(check, cwd, dir) {
   const top = isObject(check) ? check : DEFAULTS(), own = ownFolder(dir, cwd);
   const pick = (key) => (own && Object.prototype.hasOwnProperty.call(own, key) ? own[key] : top[key]);
-  return { enabled: pick('enabled') !== false, ignore: list(pick('ignore')), commands: list(pick('commands')), allowed: list(top.allowed) };
+  return { enabled: pick('enabled') === true, ignore: list(pick('ignore')), commands: list(pick('commands')), allowed: list(top.allowed) };
 }
 
 /**
