@@ -1162,6 +1162,370 @@ const refusals = (async () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+  // ---- fast mode (the footer's toggle, note 110): Claude Code's own switch, in the flag settings of the session
+  // alone. A session of the Agent SDK is refused it unless its host asks for it there (its reason sdk_opt_in_required, the
+  // bundled Claude Code 2.1.321), and each turn's first message and its result say how it stands
+  {
+    const { ClaudeAgent, launchSettings, headlessLaunch } = require('../src/claudeAgent.js');
+    const tick = () => new Promise((r) => setImmediate(r));
+    // a stand-in for the Agent SDK, which starts no claude: its query gives the messages pushed to it, as they are pushed,
+    // and keeps each flag settings call; `flag(settings)` answers one (a throw refuses it, a promise holds it); with
+    // `noFlags` it has no such call, as an SDK too old for it
+    const start = (opts, { flag, Agent = ClaudeAgent, noFlags = false } = {}) => {
+      const seen = { options: null, flags: [], events: [] }, ready = [], waiting = [];
+      let over = false;
+      const query = {
+        [Symbol.asyncIterator]() { return { next: () => (ready.length ? Promise.resolve({ value: ready.shift(), done: false }) : over ? Promise.resolve({ value: undefined, done: true }) : new Promise((r) => waiting.push(r))) }; },
+        applyFlagSettings: async (s) => { seen.flags.push(s); if (flag) await flag(s); },
+      };
+      if (noFlags) delete query.applyFlagSettings;
+      const sdk = { query: (q) => { seen.options = q.options; return query; } };
+      const agent = new Agent(Object.assign({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => seen.events.push(e), askPermission: async () => ({ decision: 'deny' }), sdk }, opts));
+      const push = async (m) => { const r = waiting.shift(); if (r) r({ value: m, done: false }); else ready.push(m); await tick(); };
+      const end = async () => { over = true; for (const r of waiting.splice(0)) r({ value: undefined, done: true }); await agent.done; };
+      return Object.assign(seen, { agent, push, end, fast: () => seen.events.filter((e) => e.kind === 'fast') });
+    };
+    const init = (more) => Object.assign({ type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-resolved', permissionMode: 'default' }, more);
+    const result = (more) => Object.assign({ type: 'result', subtype: 'success', is_error: false, duration_ms: 1, num_turns: 1, session_id: 's' }, more);
+
+    // asked at its start: in the settings the process is given, beside its backend's; unasked, they are as they were
+    let r = start({ fast: true });
+    assert.deepStrictEqual(r.options.settings, { fastMode: true }, 'a process with no settings of its own');
+    await r.end();
+    r = start({});
+    assert.strictEqual('settings' in r.options, false, 'unasked: none, as before');
+    await r.end();
+    r = start({ signIn: true, fast: true });
+    assert.deepStrictEqual(r.options.settings, { ...launchSettings({ signIn: true }), fastMode: true }, 'beside a sign-in\'s');
+    await r.end();
+    r = start({ signIn: true });
+    assert.deepStrictEqual(r.options.settings, launchSettings({ signIn: true }), 'a sign-in\'s alone');
+    await r.end();
+    r = start({ fast: 'yes' });
+    assert.deepStrictEqual(r.options.settings, { fastMode: true }, 'asked is asked: the settings say true');
+    await r.end();
+    // never a headless run beside the tab (its topic), which is given the tab's options: the launch settings leave it out
+    assert.strictEqual(launchSettings({ fast: true }), null);
+    assert.deepStrictEqual(headlessLaunch({ signIn: true, fast: true }).settings, launchSettings({ signIn: true }));
+
+    // turned on in a running session: the flag settings, as /effort's. Asked again while it is on (the tab has moved to
+    // another model), it goes off first: Claude Code turns it on for Fable 5.2 only when it is turned on while the
+    // session runs that model, and a flag already on is no change to it
+    r = start({});
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.flags, [{ fastMode: true }], 'on, from off: one change');
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.flags.slice(1), [{ fastMode: false }, { fastMode: true }], 'on, from on: off, then on');
+    await r.agent.setFast(false);
+    assert.deepStrictEqual(r.flags.slice(3), [{ fastMode: false }], 'off');
+    await r.agent.setFast(false);
+    assert.deepStrictEqual(r.flags.slice(4), [{ fastMode: false }], 'off, from off: said again, never an on');
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.flags.slice(5), [{ fastMode: true }], 'and on from off again: one change');
+    assert.deepStrictEqual(r.events.filter((e) => e.kind === 'error' || e.kind === 'fast'), [], 'a change taken is not said: the tab shows its own choice from the asking, and Claude Code says how it stands with the next turn');
+    await r.end();
+    r = start({ fast: true });
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.flags, [{ fastMode: false }, { fastMode: true }], 'a process started with it has it on: off, then on');
+    await r.end();
+    r = start({ fast: true });
+    await r.agent.setFast(false);
+    assert.deepStrictEqual(r.flags, [{ fastMode: false }], 'and off is one change');
+    await r.end();
+    r = start({});
+    await r.agent.setFast('yes');
+    await r.agent.setFast(0);
+    assert.deepStrictEqual(r.flags, [{ fastMode: true }, { fastMode: false }], 'asked is asked: Claude Code is told true or false');
+    await r.end();
+
+    // how it stands, as Claude Code says it: at a turn's start (init) and at its end (result), with its reason when it
+    // has one. No other message is read for it, nor one that does not say
+    r = start({ fast: true });
+    await r.push(init({ fast_mode_state: 'on' }));
+    await r.push(result({ fast_mode_state: 'cooldown' }));
+    await r.push(init({ fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' }));
+    await r.push(result({ fast_mode_state: 'off', fast_mode_disabled_reason: 'preference' }));
+    assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }, { kind: 'fast', state: 'cooldown', why: '' }, { kind: 'fast', state: 'off', why: 'extra_usage_disabled' }, { kind: 'fast', state: 'off', why: 'preference' }]);
+    const n = r.fast().length;
+    await r.push(init({}));
+    await r.push(result({}));
+    await r.push(init({ fast_mode_state: null, fast_mode_disabled_reason: 'free' }));
+    await r.push({ type: 'system', subtype: 'status', status: 'requesting', fast_mode_state: 'on', session_id: 's' });
+    await r.push({ type: 'assistant', message: { content: [] }, fast_mode_state: 'on', session_id: 's' });
+    assert.strictEqual(r.fast().length, n, 'a message that does not say, or is neither: nothing');
+    await r.push(result({ fast_mode_state: 'off', fast_mode_disabled_reason: 7 }));
+    assert.deepStrictEqual(r.fast().slice(n), [{ kind: 'fast', state: 'off', why: '' }], 'a reason that is no word is none');
+    await r.end();
+
+    // usage credits that run out in a fast turn: Claude Code runs each refused request again at standard speed, keeps
+    // fast mode on and goes on saying so, and gives a notice, once a turn. The notice is passed on as a refusal for want
+    // of credits, at once: also while a change is unanswered, and in the turn it was asked in, being of the account and
+    // not of the turn. No other notice is read for it
+    {
+      const notice = (more) => Object.assign({ type: 'system', subtype: 'notification', key: 'fast-mode-overage-rejected', text: 'Fast mode disabled · Out of usage credits', priority: 'immediate', color: 'error', session_id: 's' }, more);
+      const OUT = { kind: 'fast', state: 'off', why: 'extra_usage_disabled' };
+      r = start({ fast: true });
+      r.agent.send('go');
+      await r.push(init({ fast_mode_state: 'on' }));
+      await r.push(notice({ key: 'fast-mode-cooldown-started' }));
+      await r.push(notice({ key: undefined }));
+      assert.strictEqual(r.fast().length, 1, 'another notice: nothing');
+      await r.push(notice());
+      assert.deepStrictEqual(r.fast().slice(1), [OUT], 'said in the turn, before its result');
+      await r.agent.setFast(false);   // as the tab does, refused
+      await r.push(result({ fast_mode_state: 'on' }));
+      assert.strictEqual(r.fast().length, 2, 'that turn\'s result still says on: not passed on');
+      await r.push(init({ fast_mode_state: 'off' }));
+      assert.deepStrictEqual(r.fast().slice(2), [{ kind: 'fast', state: 'off', why: '' }], 'and the next turn says how it stands');
+      await r.end();
+      let answer;
+      r = start({ fast: true }, { flag: () => new Promise((res) => { answer = res; }) });
+      r.agent.send('go');
+      await r.push(init({ fast_mode_state: 'on' }));
+      const asked = r.agent.setFast(false); await tick();
+      await r.push(notice());
+      assert.deepStrictEqual(r.fast().slice(1), [OUT], 'while a change is unanswered');
+      answer(); await asked;
+      await r.push(notice());
+      assert.deepStrictEqual(r.fast().slice(2), [OUT], 'and in the turn it was asked in');
+      await r.end();
+    }
+
+    // a change on its way: what Claude Code says before it answers is of the state before the change. Nothing is said
+    // of it, nor that it was taken: the next turn says how it stands
+    {
+      let answer; const held = () => new Promise((res) => { answer = res; });
+      r = start({}, { flag: held });
+      const asked = r.agent.setFast(true); await tick();
+      await r.push(result({ fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }));
+      assert.deepStrictEqual(r.fast(), [], 'the turn the change was asked in: its result is of the state before');
+      answer(); await asked;
+      assert.deepStrictEqual(r.fast(), [], 'answered: nothing is said of that');
+      await r.push(init({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'and the next word counts');
+      // two changes on their way: the first answered, the second not yet. A turn that starts then, and its result, are
+      // of the state before the second
+      const first = r.agent.setFast(false); await tick(); const answerFirst = answer;
+      const second = r.agent.setFast(false); await tick();
+      answerFirst(); await first;
+      await r.push(init({ fast_mode_state: 'off' }));
+      await r.push(result({ fast_mode_state: 'off' }));
+      assert.strictEqual(r.fast().length, 1, 'one still on its way: nothing yet');
+      answer(); await second;
+      assert.strictEqual(r.fast().length, 1, 'both answered: nothing said of that');
+      await r.push(init({ fast_mode_state: 'on' }));
+      assert.strictEqual(r.fast().length, 2, 'and the next word counts');
+      await r.end();
+      // asked with no turn known to be under way: a result read after the change's answer, before any turn has started,
+      // is of a turn that began before it, and is not passed on. A turn started since says how it stands, at its start
+      // and at its end
+      r = start({}, { flag: held });
+      const late = r.agent.setFast(true); await tick();
+      answer(); await late;
+      await r.push(result({ fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }));
+      assert.deepStrictEqual(r.fast(), [], 'a result with no turn started since the change: not of it');
+      await r.push(init({}));
+      await r.push(result({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'a turn started since, whatever its first message said: its result counts');
+      await r.end();
+      // a turn whose first message is read while the change is unanswered is of the state before as well: neither that
+      // message nor its result is passed on, whenever the result is read
+      r = start({}, { flag: held });
+      const behind = r.agent.setFast(true); await tick();
+      await r.push(init({ fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }));
+      assert.deepStrictEqual(r.fast(), [], 'a turn started before the answer: its first message is of the state before');
+      answer(); await behind;
+      await r.push(result({ fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }));
+      assert.deepStrictEqual(r.fast(), [], 'and its result, read after the answer, is no word of the change');
+      await r.push(init({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'the turn after says how it stands');
+      await r.end();
+    }
+
+    // a turn says how fast mode stood as it began, in its first message and in its result alike (read in the Claude
+    // Code 2.1.321 program), and Claude Code takes a change at once, while a turn runs too. So a turn that was under
+    // way when the change was asked, or sent and not begun, may have begun before it, though its first message is read
+    // after the answer: nothing it says is passed on. The first turn after it says how it stands
+    {
+      // a message sent, its turn not begun: the change is asked and answered, and then the turn says it began without
+      r = start({});
+      r.agent.send('go');
+      await r.agent.setFast(true);
+      await r.push(init({ fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }));
+      assert.deepStrictEqual(r.fast(), [], 'sent before the change, begun before it for all that is known: its first message is no word of the change');
+      await r.push(result({ fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }));
+      assert.deepStrictEqual(r.fast(), [], 'nor is its result');
+      await r.push(init({ fast_mode_state: 'on' }));
+      await r.push(result({ fast_mode_state: 'cooldown' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }, { kind: 'fast', state: 'cooldown', why: '' }], 'the turn after it says how it stands, at its start and at its end');
+      await r.end();
+      // a turn under way, its first message read: the change is taken at once, and the turn's result is still of the
+      // state it began with. A message queued behind it begins after the change: its turn says how it stands
+      r = start({ fast: true });
+      r.agent.send('one');
+      await r.push(init({ fast_mode_state: 'on' }));
+      r.agent.send('two');
+      await r.agent.setFast(false);
+      await r.push(result({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'the turn it was asked in: its result is of the state before');
+      await r.push(init({ fast_mode_state: 'off' }));
+      assert.deepStrictEqual(r.fast().slice(1), [{ kind: 'fast', state: 'off', why: '' }], 'the queued one began after that turn ended: it says how it stands');
+      await r.push(result({ fast_mode_state: 'off' }));
+      assert.strictEqual(r.fast().length, 3, 'and so does its result');
+      await r.end();
+      // the change asked as a turn ends: that turn's result is read before the answer, and the queued message's turn
+      // may have begun before the change was taken. Neither says how it stands; the turn after does
+      {
+        let answer; const held = () => new Promise((res) => { answer = res; });
+        r = start({}, { flag: held });
+        r.agent.send('one');
+        await r.push(init({ fast_mode_state: 'off' }));
+        r.agent.send('two');
+        const asked = r.agent.setFast(true); await tick();
+        await r.push(result({ fast_mode_state: 'off' }));
+        answer(); await asked;
+        await r.push(init({ fast_mode_state: 'off' }));
+        await r.push(result({ fast_mode_state: 'off' }));
+        assert.strictEqual(r.fast().length, 1, 'the queued turn: for all that is known it began before the change');
+        await r.push(init({ fast_mode_state: 'on' }));
+        assert.deepStrictEqual(r.fast().slice(1), [{ kind: 'fast', state: 'on', why: '' }]);
+        await r.end();
+      }
+      // asked in an idle tab, the message sent after it: Claude Code reads them in that order, so the turn began after
+      // the change, and its first message says how it stands, a refusal too; also when the message went before the
+      // answer was read
+      r = start({});
+      await r.agent.setFast(true);
+      r.agent.send('go');
+      await r.push(init({ fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'off', why: 'extra_usage_disabled' }], 'sent after the change: its turn says how it stands');
+      await r.end();
+      {
+        let answer; const held = () => new Promise((res) => { answer = res; });
+        r = start({}, { flag: held });
+        const asked = r.agent.setFast(true); await tick();
+        r.agent.send('go');
+        answer(); await asked;
+        await r.push(init({ fast_mode_state: 'on' }));
+        assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'asked while idle, the message sent before its answer: still after the change');
+        await r.end();
+      }
+      // one change in an idle tab, the next while a turn runs: the second is what the turn under way is not a word of.
+      // And the other way round: once that turn has ended, a change asked in the idle tab is said by the next turn
+      r = start({});
+      await r.agent.setFast(true);
+      r.agent.send('go');
+      await r.agent.setFast(false);
+      await r.push(init({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [], 'a change asked since the message went: its turn is no word of that one');
+      await r.push(result({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), []);
+      await r.agent.setFast(true);
+      r.agent.send('again');
+      await r.push(init({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'the turn over, a change asked in the idle tab: the next turn says');
+      await r.end();
+      // a change Claude Code does not take, asked while a turn runs: nothing that turn says is passed on either
+      r = start({}, { flag: () => { throw new Error('not now'); } });
+      r.agent.send('go');
+      await r.agent.setFast(true);
+      await r.push(init({ fast_mode_state: 'off' }));
+      await r.push(result({ fast_mode_state: 'off' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: '', why: 'error', text: 'not now' }]);
+      await r.push(init({ fast_mode_state: 'off' }));
+      assert.strictEqual(r.fast().length, 2, 'and the turn after says how it stands');
+      await r.end();
+    }
+
+    // changes one after the other, none answered yet (one that comes with a change of model still on its way waits
+    // behind it): each is sent as it is asked, both steps of an on from on too, so Claude Code has them in the order
+    // they were made and the last one stands. Nothing is passed on while any is unanswered
+    {
+      const answers = [], held = () => new Promise((res) => answers.push(res));
+      r = start({ fast: true }, { flag: held });
+      const moved = r.agent.setFast(true);       // the tab moved to another model, fast mode kept: off, then on
+      const standard = r.agent.setFast(false);   // then it was turned off
+      assert.deepStrictEqual(r.flags, [{ fastMode: false }, { fastMode: true }, { fastMode: false }], 'all sent as they were asked, in that order: the off is last');
+      const again = r.agent.setFast(true);       // and on once more: from off, one change
+      assert.deepStrictEqual(r.flags.slice(3), [{ fastMode: true }], 'it knows what it asked last, answered or not');
+      await tick();
+      assert.deepStrictEqual(r.fast(), [], 'none answered: nothing said');
+      for (const res of answers.splice(0, 3)) res();
+      await moved; await standard; await tick();
+      await r.push(init({ fast_mode_state: 'off' }));
+      assert.deepStrictEqual(r.fast(), [], 'one still on its way: a turn that starts now is of the state before it');
+      answers[0](); await again;
+      assert.deepStrictEqual([r.fast(), r.flags.length], [[], 4], 'all answered: nothing is said of that, and nothing more was asked');
+      await r.push(init({ fast_mode_state: 'on' }));
+      assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: 'on', why: '' }], 'and the next turn says how it stands');
+      await r.end();
+    }
+
+    // a process that has ended is asked nothing, and says nothing: the tab's choice is for the next process
+    r = start({});
+    await r.push(init({ fast_mode_state: 'off' }));
+    await r.end();
+    await r.agent.setFast(true);
+    assert.deepStrictEqual([r.flags, r.fast().slice(1)], [[], []], 'an ended process');
+    await r.agent.setFast(false);
+    assert.deepStrictEqual([r.flags, r.fast().slice(1)], [[], []], 'each change while it is ended');
+
+    // a change Claude Code does not take: said as its own event, with its words, for the tab to say once; it claims no
+    // state, which the next turn says
+    r = start({}, { flag: (s) => { if (s.fastMode === true) throw new Error('apply_flag_settings: no such setting'); } });
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.events.filter((e) => e.kind === 'error' || e.kind === 'fast'), [{ kind: 'fast', state: '', why: 'error', text: 'apply_flag_settings: no such setting' }]);
+    await r.push(init({ fast_mode_state: 'off' }));
+    assert.deepStrictEqual(r.fast().slice(1), [{ kind: 'fast', state: 'off', why: '' }], 'and the next word counts again');
+    // after a change it did not take, how the switch stands is not known: it is taken as on, so on again starts from off.
+    // Of its two steps the second alone is refused here: said once
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.flags, [{ fastMode: true }, { fastMode: false }, { fastMode: true }]);
+    assert.deepStrictEqual(r.fast().slice(2), [{ kind: 'fast', state: '', why: 'error', text: 'apply_flag_settings: no such setting' }], 'the second step refused');
+    await r.end();
+    r = start({ fast: true }, { flag: () => { throw new Error('stream closed'); } });
+    await r.agent.setFast(true);
+    assert.deepStrictEqual([r.flags, r.fast()], [[{ fastMode: false }, { fastMode: true }], [{ kind: 'fast', state: '', why: 'error', text: 'stream closed' }]], 'both steps are asked at once; that they were not taken is said once');
+    await r.end();
+    // nor is it known after an off not taken: on again starts with the off, the first of its two steps, which is
+    // refused again, and said so though the second was taken
+    r = start({ fast: true }, { flag: (s) => { if (s.fastMode === false) throw new Error('not now'); } });
+    await r.agent.setFast(false);
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.flags, [{ fastMode: false }, { fastMode: false }, { fastMode: true }]);
+    assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: '', why: 'error', text: 'not now' }, { kind: 'fast', state: '', why: 'error', text: 'not now' }], 'the first step refused');
+    await r.end();
+    r = start({}, { flag: () => { throw 'a plain word'; } });   // eslint-disable-line no-throw-literal
+    await r.agent.setFast(false);
+    assert.deepStrictEqual(r.fast(), [{ kind: 'fast', state: '', why: 'error', text: 'a plain word' }], 'whatever was thrown');
+    await r.end();
+    // an Agent SDK with no such call: said the same way, not thrown
+    r = start({}, { noFlags: true });
+    await r.agent.setFast(true);
+    assert.deepStrictEqual(r.fast().map((e) => [e.state, e.why, /applyFlagSettings/.test(e.text)]), [['', 'error', true]]);
+    await r.end();
+
+    // asked before the process is there (its start waits on something): it starts so, with no change to ask
+    {
+      let open; const gate = new Promise((res) => { open = res; });
+      class Late extends ClaudeAgent { async _run() { await gate; return super._run(); } }
+      r = start({ fast: true }, { Agent: Late });
+      await r.agent.setFast(false);
+      open(); await tick();
+      assert.deepStrictEqual([r.flags, 'settings' in r.options, r.events.filter((e) => e.kind === 'error' || e.kind === 'fast')], [[], false, []], 'taken back before the start: started without, and nothing said of it');
+      await r.end();
+      let open2; const gate2 = new Promise((res) => { open2 = res; });
+      class Later extends ClaudeAgent { async _run() { await gate2; return super._run(); } }
+      r = start({}, { Agent: Later });
+      await r.agent.setFast(true);
+      open2(); await tick();
+      assert.deepStrictEqual([r.flags, r.options.settings], [[], { fastMode: true }], 'asked before the start: started with');
+      await r.agent.setFast(true);
+      assert.deepStrictEqual(r.flags, [{ fastMode: false }, { fastMode: true }], 'and it knows it is on');
+      await r.end();
+    }
+  }
+
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('CLAUDE AGENT OK');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -8,9 +8,11 @@ const ASSIGN_COMMENT_MS = 5 * 60 * 1000;
 const TEXT_CHARS = 200;
 const DROPPED_MAX = 50;
 const BADGE_NAMES = 3;
-const FACTS = ['mention', 'assigned', 'comment'];
-// becameAt: when the ticket last became his, from a real history read only (never moved forward to a read's since)
-const TIMES = ['mineAt', 'becameAt', 'awayAt', 'myComment', 'myMove', 'clearedAt', 'lostAt'];
+// closed: a ticket he reported, closed or resolved by anyone else, automation too (Sean, 2026-12-22)
+const FACTS = ['mention', 'assigned', 'comment', 'closed'];
+// becameAt: when the ticket last became his, from a real history read only (never moved forward to a read's since);
+// reopenAt: when anyone last took a ticket's resolution away
+const TIMES = ['mineAt', 'becameAt', 'awayAt', 'myComment', 'myMove', 'clearedAt', 'lostAt', 'reopenAt'];
 
 const ms = (iso) => Date.parse(iso);
 // the later of two ISO times; null is the earliest of all
@@ -58,6 +60,8 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
   let myMove = myComment;
   let mineAt = null;
   const isMine = !!(issue.assignee && issue.assignee.accountId === meId);
+  // a read that knows the reporter says whether he is it; a read that doesn't (the tree's) leaves what is stored
+  if (issue.reporter !== undefined) out.reported = !!(issue.reporter && issue.reporter.accountId === meId);
 
   if (changelog) {
     const entries = changelog.filter((e) => e && e.author);
@@ -86,6 +90,24 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
       if (other(issue.creator)) assigned.push(assignedFact('created', issue.created, issue.creator, all, hide));
     }
     if (isMine && !assigneeItems.length) mineAt = later(mineAt, since);
+    // a ticket he reported: a resolution set by anyone but him is a close (automation too: it is rare, and a request
+    // closed unactioned is his to see); a resolution taken away by anyone ends it
+    if (out.reported) {
+      const closes = [];
+      let reopenAt = null;
+      for (const e of entries) {
+        const res = (e.items || []).find((it) => it.field === 'resolution');
+        if (!res) continue;
+        if (!res.to) { reopenAt = later(reopenAt, e.created); continue; }
+        if (e.author.accountId === meId || !recent(e.created)) continue;
+        const st = (e.items || []).find((it) => it.field === 'status');
+        const f = assignedFact(e.id, e.created, e.author, all, hide);   // with the closer's comment made with it
+        f.status = [st && st.toName, res.toName].filter(Boolean).map((x, i) => (i ? `(${x})` : x)).join(' ') || null;
+        closes.push(f);
+      }
+      put('closed', newest(closes));
+      put('reopenAt', reopenAt);
+    }
     put('assigned', newest(assigned.filter((f) => !gone('assigned', f.id))));
     put('awayAt', awayAt);
     put('becameAt', becameAt);
@@ -104,7 +126,7 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
   return out;
 }
 
-// an assignment by `who`, with the text of their comment made within ASSIGN_COMMENT_MS of it
+// an assignment or a close by `who`, with the text of their comment made within ASSIGN_COMMENT_MS of it
 function assignedFact(id, time, who, comments, hide) {
   const c = comments.find((x) => x.author.accountId === who.accountId && Math.abs(ms(x.created) - ms(time)) <= ASSIGN_COMMENT_MS);
   return factOf(id, time, who, c ? textOf(c.body, hide) : '', 'comment');
@@ -179,7 +201,7 @@ function merge(stored, partial) {
   const had = s.dropped || [];
   const dropped = had.concat((p.dropped || []).filter((id) => !had.includes(id))).slice(-DROPPED_MAX);
   const out = Object.assign({}, s);
-  for (const k of ['key', 'kind', 'id', 'title', 'url', 'own']) {
+  for (const k of ['key', 'kind', 'id', 'title', 'url', 'own', 'reported']) {
     const v = p[k] !== undefined && p[k] !== null ? p[k] : s[k];
     out[k] = v === undefined ? null : v;
   }
@@ -225,9 +247,16 @@ function reasonOf(r) {
     && Math.abs(ms(f.time) - ms(r.assigned.time)) <= ASSIGN_COMMENT_MS;
   // a comment made before the ticket last became his isn't one on his ticket (becameAt unknown: since the read's since)
   const sinceHis = (f) => !r.becameAt || ms(f.time) >= ms(r.becameAt);
-  if (ours && after(r.comment, later(base, r.myComment)) && sinceHis(r.comment) && !withAssignment(r.comment)) {
+  // a ticket he reported (Sean, 2026-12-22): someone else's comment on it, and its close by anyone else
+  const reported = r.kind !== 'conf' && r.reported === true;
+  // the closer's comment made with the close is that close's text, not a row of its own
+  const withClose = (f) => reported && !!r.closed && r.closed.byId === f.byId && Math.abs(ms(f.time) - ms(r.closed.time)) <= ASSIGN_COMMENT_MS;
+  if (after(r.comment, later(base, r.myComment)) && ((ours && sinceHis(r.comment)) || reported)
+    && !withAssignment(r.comment) && !withClose(r.comment)) {
     reasons.push({ why: 'comment', fact: r.comment });
   }
+  // a close is answered by any move of his (a reopen, a comment) and ended by a reopen by anyone
+  if (reported && after(r.closed, later(base, later(r.myMove, r.reopenAt)))) reasons.push({ why: 'closed', fact: r.closed });
   return reasons.reduce((a, x) => (!a || ms(x.fact.time) > ms(a.fact.time) ? x : a), null);
 }
 
@@ -242,6 +271,8 @@ function rowsOf(records, { confluenceOn }) {
     const row = { key: r.key, kind: r.kind, id: r.id, title: r.title, url: r.url, why: w.why, by: f.by, avatar: f.avatar, text: f.text, where: f.where, time: f.time };
     // a page's row in a comment opens the page scrolled to that comment
     if (r.kind === 'conf' && f.where === 'comment' && f.id) row.commentId = String(f.id);
+    // a close's new status and resolution, as "Closed (Done)"
+    if (w.why === 'closed' && f.status) row.status = f.status;
     rows.push(row);
   }
   return rows.sort((a, b) => ms(b.time) - ms(a.time));

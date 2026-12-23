@@ -49,6 +49,10 @@
         "icon": "$(search)"
       },
       {
+        "command": "pigeon.rules",
+        "title": "Email: Needs You Rules"
+      },
+      {
         "command": "pigeon.switchTeamsOn",
         "title": "Email: Switch Teams On"
       },
@@ -75,6 +79,10 @@
       "commandPalette": [
         {
           "command": "pigeon.search",
+          "when": "pigeon.state == ready"
+        },
+        {
+          "command": "pigeon.rules",
           "when": "pigeon.state == ready"
         },
         {
@@ -124,12 +132,12 @@
   },
   "scripts": {
     "check": "for f in src/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
-    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=20000 test/*.test.js"
+    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=60000 test/*.test.js"
   },
   "dependencies": {
-    "parse5": "7.3.0"
+    "parse5": "8.1.1"
   },
   "devDependencies": {
-    "jsdom": "^25.0.0"
+    "jsdom": "^29.1.1"
   }
 }

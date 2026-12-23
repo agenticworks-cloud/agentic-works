@@ -19,7 +19,8 @@ const isStop = (e) => e === STOPPED
   || (!!e && (e.status === 429 || e.status === 503 || e.name === 'Offline' || e.name === 'SignInNeeded'));
 const isLost = (e) => !!e && (e.status === 403 || e.status === 404);
 // a record is made only when something counts; one stored is always kept up to date
-const worth = (stored, p) => !!stored || !!p.mention || !!p.assigned || (!!p.comment && (!!p.own || !!p.mineAt));
+const worth = (stored, p) => !!stored || !!p.mention || !!p.assigned || !!p.closed
+  || (!!p.comment && (!!p.own || !!p.mineAt || !!p.reported));
 const safeId = (id) => (/^[A-Za-z0-9]+$/.test(String(id)) ? String(id) : null);
 
 /**
@@ -190,6 +191,8 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
       `assignee = currentUser() AND assignee CHANGED AFTER "-${mins}m"`,
       `assignee = currentUser() AND created >= "-${mins}m"`,
       updated('assignee = currentUser()'),
+      // tickets he reported, in any project: a comment by someone else, a close (Sean, 2026-12-22); his own are above
+      updated('reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY)'),
     ];
     const done = new Set();
     for (const q of searches) {

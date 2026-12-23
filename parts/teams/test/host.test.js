@@ -1310,6 +1310,13 @@ test('a channel mention shows in Teams and Channels and in Needs you; opening th
   assert.strictEqual(badge().value, 1);
 });
 
+test('the output says of a channel mention hit which search found it, post or reply, and whether it names him', async () => {
+  ui.focused = true; ui.panels.length = 0; const mark = ui.out.length;
+  start(mentionWorld(), { now: at18 }); ui.resolveSidebar(); await settle(60);
+  const lines = ui.out.slice(mark).filter((l) => /channel mention/.test(l));
+  assert.ok(lines.some((l) => /channel mention p2 in .+: found by both, a post, mentions him: yes$/.test(l)), lines.join('\n') || 'no channel mention line');
+});
+
 test("a reply in the post's thread, or a post in the channel after it, takes the channel row out", async () => {
   for (const where of ['thread', 'channel']) {
     ui.focused = true;

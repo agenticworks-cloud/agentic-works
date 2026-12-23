@@ -77,6 +77,8 @@ class AsyncQueue {
  *   window's hide of an MCP answer's texts (`{ fields, where: { item }, hits }`), which holds what it hid under this tab and replies
  *   `{ texts, notice, held }`, or a promise of that; null, or none, when it can't (note 126). `exceptions`, the user's Not a secret
  *   and ignore, by which the tab hides an MCP answer itself; with none, the config's own
+ * @param {boolean} [opts.fast]                       fast mode from the start: `fastMode` in this process's own settings (never a
+ *   headless run's), without which Claude Code refuses it to a session of the Agent SDK; setFast changes it since
  * @param {object} [opts.sdk]                         stands in for the Agent SDK (the tests', which start no claude)
  */
 class ClaudeAgent {
@@ -97,6 +99,12 @@ class ClaudeAgent {
     this.pendingAsks = new Set();    // the secret check (secretHooks): the calls it asked about, until the user answers the card
     this.asked = new Set();          // those the user said yes to: their output passes
     this.replaced = new Map();       // the outputs it replaced, by call: the values found, and a test for them, until Claude Code passes the result on
+    this.fastFlag = !!opts.fast;     // fast mode as this process was last asked for it: at its start, or since (setFast)
+    this.fastAsks = 0;               // its changes asked of Claude Code and not answered yet: what it says meanwhile is of the state before them (fastSaid)
+    // what of Claude Code's word is not of the last change asked (fastSaid): 'turn', all that the turn under way when
+    // it was asked says, its result the last of it; 'result', asked with no turn under way, a result that comes before
+    // any turn has started; '' when nothing is
+    this.fastStale = '';
     this.abort = new AbortController();
     this.done = this._run();
   }
@@ -123,7 +131,10 @@ class ClaudeAgent {
       try { this.relay = new Relay({ target, onCall: (c) => this.emit(Object.assign({ kind: 'relay' }, c)), onRefused: (r) => this.emit(Object.assign({ kind: 'gatewayRefused' }, r)) }); await this.relay.start(); env.ANTHROPIC_BASE_URL = this.relay.url(); }
       catch (err) { this.ended = true; this.emit({ kind: 'error', text: 'the gateway relay could not start: ' + String(err && err.message || err) }); this.emit({ kind: 'busy', busy: false }); return; }
     }
-    const settings = launchSettings(this.opts, env.ANTHROPIC_BASE_URL);
+    // fast mode, for this tab's process alone (a headless run beside it is given launchSettings, never this): Claude Code
+    // refuses it to a session of the Agent SDK unless the flag settings ask for it
+    const launch = launchSettings(this.opts, env.ANTHROPIC_BASE_URL);
+    const settings = this.fastFlag ? Object.assign({}, launch, { fastMode: true }) : launch;
     const options = {
       cwd: this.opts.cwd,
       permissionMode: this.opts.permissionMode || 'default',
@@ -317,11 +328,16 @@ class ClaudeAgent {
         if (m.subtype === 'status' && m.compact_result === 'failed' && !/abort|cancel/i.test(String(m.compact_error || ''))) this.emit({ kind: 'status', text: 'context not compacted' + (m.compact_error ? ': ' + m.compact_error : '') });
         // the model actually in use, for the tab's tooltip; Claude Code's version, for whether it can take an output the
         // secret check replaces (secretHooks)
-        if (m.subtype === 'init') { if (m.model) this.emit({ kind: 'model', id: m.model }); if (typeof m.claude_code_version === 'string') this.ccVersion = m.claude_code_version; }
+        if (m.subtype === 'init') { if (m.model) this.emit({ kind: 'model', id: m.model }); if (typeof m.claude_code_version === 'string') this.ccVersion = m.claude_code_version; fastSaid(this, m); }
         else if (m.subtype === 'compact_boundary') { compacting(this, false); this.emit({ kind: 'status', text: 'context compacted' }); }
         else if (m.subtype === 'session_state_changed') this._state(m.state);
         else if (m.subtype === 'background_tasks_changed') this._tasks(m.tasks);
         else if (m.subtype === 'model_refusal_fallback') this._fellBack(m);
+        // usage credits that run out in a fast turn: Claude Code runs each refused request again at standard speed and,
+        // in a session of the Agent SDK, keeps fast mode on and goes on saying so (fastSaid): this notice, once a turn,
+        // is its only word of it (its fast mode page, 2026-12; read in the 2.1.321 program, not tried). It is passed on
+        // as the refusal it is, at once, whatever change is on its way, being of the account and not of the turn
+        else if (m.subtype === 'notification' && m.key === 'fast-mode-overage-rejected') this.emit({ kind: 'fast', state: 'off', why: 'extra_usage_disabled' });
         return;
       case 'stream_event': {
         const ev = m.event || {};
@@ -393,6 +409,7 @@ class ClaudeAgent {
         this.pending = Math.max(0, this.pending - 1);
         this.emit({ kind: 'responded', at: Date.now() });   // the prompt cache is warm from now
         this._context();
+        fastSaid(this, m);
         const cost = typeof m.total_cost_usd === 'number' ? m.total_cost_usd : undefined;
         const costTurn = cost !== undefined && this.lastCost !== null ? Math.max(0, cost - this.lastCost) : undefined;
         if (cost !== undefined) this.lastCost = cost;
@@ -479,6 +496,36 @@ class ClaudeAgent {
   /** Live, session-scoped: the same layer /effort uses. An empty value returns to the model's default. */
   async setEffort(level) { if (this.query) { try { await this.query.applyFlagSettings({ effortLevel: level || null }); } catch (err) { this.emit({ kind: 'error', text: 'could not set effort: ' + String(err.message || err) }); } } }
   /**
+   * Fast mode on or off for this session (the footer's toggle): Claude Code's own switch, in the session's flag
+   * settings, as effort is. Claude Code takes the change at once, while a turn runs too, and a turn runs at the speed
+   * it began with: so it is from the next turn (read in the Claude Code 2.1.321 program, not tried). Asked on while it
+   * is on (the tab has moved to another model), it goes off first: Claude Code turns it on for Fable 5.2 only when it is
+   * turned on while the session runs that model, and a flag already on is no change to it.
+   *
+   * Each change is sent as it is asked, both steps of an on from on too, with no wait for an answer between them: Claude
+   * Code takes changes in the order they come, one that comes while a change of model is still on its way behind that
+   * one. So it has the tab's changes in their order, and the last one stands, however many are unanswered. Before the
+   * process is there, it starts so; one that has ended is asked nothing, and the next starts so.
+   *
+   * A change Claude Code takes is not said: the tab that asked knows what it asked, and how it stands since Claude Code
+   * says itself, with the next turn (fastSaid). One it does not take is said as a `fast` event with `why` 'error' and
+   * its words; how the switch stands is then not known, and is taken as on, so the next on starts from off.
+   */
+  async setFast(on) {
+    on = !!on;
+    if (!this.query || this.ended) { this.fastFlag = on; return; }
+    const steps = on && this.fastFlag ? [false, true] : [on];
+    this.fastFlag = on;
+    this.fastAsks++; this.fastStale = this.running ? 'turn' : 'result';
+    const answers = await Promise.allSettled(steps.map(async (fastMode) => this.query.applyFlagSettings({ fastMode })));
+    this.fastAsks--;
+    const refused = answers.find((a) => a.status === 'rejected');
+    if (refused) {
+      this.fastFlag = true;
+      this.emit({ kind: 'fast', state: '', why: 'error', text: String((refused.reason && refused.reason.message) || refused.reason) });
+    }
+  }
+  /**
    * Live: applies from the next request, and the context figure is asked for again, which names the model now running
    * and its window. An empty value returns the session to Claude Code's own default model: its built-in one, not
    * ANTHROPIC_MODEL or the settings' model, which only decide what a session starts on.
@@ -509,6 +556,26 @@ class ClaudeAgent {
   }
 
   dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } }
+}
+
+/**
+ * Fast mode as Claude Code says it stands, at a turn's start (init) and at its end (result): an event of kind `fast`,
+ * `state` 'on', 'cooldown' (paused after a rate limit, back by itself) or 'off', and `why` its reason for off, when it
+ * gives one ('extra_usage_disabled', 'preference', …). Both are of the turn as it began (read in the Claude Code
+ * 2.1.321 program: a turn takes fast mode as it stands at its start, some way before its first message goes out), so
+ * a turn is a word of a change only if it began after it. Nothing is passed on while a change is on its way
+ * (setFast), nor anything of the turn under way, or sent and not begun, when the change was asked: it may have begun
+ * before the change, whenever its first message and its result are read. Asked with no turn under way, a result
+ * that comes before a turn has started is not passed on either. The first turn after says how it stands.
+ */
+function fastSaid(agent, m) {
+  if (agent.fastAsks) return;
+  const ends = m.type === 'result';
+  if (agent.fastStale === 'turn') { if (ends) agent.fastStale = ''; return; }
+  if (agent.fastStale && ends) return;
+  agent.fastStale = '';
+  if (typeof m.fast_mode_state !== 'string') return;
+  agent.emit({ kind: 'fast', state: m.fast_mode_state, why: typeof m.fast_mode_disabled_reason === 'string' ? m.fast_mode_disabled_reason : '' });
 }
 
 /** Whether Claude Code compacts the conversation now: the tab is told once as it starts and once as it ends. */

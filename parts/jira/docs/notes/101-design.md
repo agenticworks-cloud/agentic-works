@@ -202,10 +202,12 @@ The tree shows one level at a time:
   the view's name, All or Mine *(builder's call: in Mine it reads
   Mine)*, then each key above, the last one with its title (the shared
   label stripped, as in the rows). The other epics, and the group
-  headings, are hidden until Sean goes back up.
+  headings, are hidden until Sean goes back up. Since 2026-12-21 the ›
+  is before the key, in a chip (see "A chip for each step", below).
 - **Going back:** All or Mine goes to the top, a key to that level.
-  The last title opens its ticket, as the row did. Clicking any row
-  still opens its ticket; only the › goes down.
+  The last title opens its ticket, as the row did (not since
+  2026-12-21, below). Clicking any row still opens its ticket; only
+  the › goes down.
 - **The path row** stays at the top of the list as it scrolls, and its
   title is cut short to fit *(builder's call)*. Its path is blue, so it
   reads as the heading of the rows under it, and they start where it
@@ -216,8 +218,9 @@ The tree shows one level at a time:
   has no children left, the view goes to the nearest level still there.
 - **Search** lists every match in the tree, wherever it is, flat and
   in tree order, each after its path in grey (`12 › 14 ›`).
-  Clicking the path, or a match's ›, clears the search and goes there.
-  Clearing the search goes back to the path shown before.
+  Clicking the path, or a match's › (its chip since 2026-12-21),
+  clears the search and goes there. Clearing the search goes back to
+  the path shown before.
 
 Before, every level was indented 8 px, Mine opened every branch that
 held one of Sean's tickets, and several branches could be open at once.
@@ -240,7 +243,8 @@ key and nothing was indented. Now:
   target and lights up on hover *(my call, over a › shown only on
   hover: it says which tickets have children at a glance, and a touch
   screen can't hover)*. The box before the key stayed, empty, until
-  2026-12-18 (below).
+  2026-12-18 (below). Since 2026-12-21 the › is before the key again,
+  in a chip (below).
 - **The rows under the path row** were indented 12 px past it, so they
   read as its children; the top level and search results weren't. They
   aren't since 2026-12-18 (below).
@@ -294,7 +298,8 @@ too. Now:
   buttons' blue and words' colour as before), rounded at its ends. It is
   one element, painted once: pieces painted one by one left thin seams
   where they met *(builder's call)*. Its words still start at the
-  sidebar's 8 px; its blue reaches 4 px past them.
+  sidebar's 8 px; its blue reaches 4 px past them. A chip each since
+  2026-12-21 (below).
 - **The title** follows it, 6 px on, in the theme's text colour on the
   sidebar's own background, and is still cut short to fit.
 - **The row** is the sidebar's colour, still opaque, so the rows
@@ -302,10 +307,56 @@ too. Now:
   colour, no longer faded with the blue under them.
 - **The open ticket's key** in the block opens its ticket, as its title
   does; both show the ticket's tooltip. All, Mine and the other keys go
-  back up, as before.
+  back up, as before. Neither opens it since 2026-12-21 (below).
 
 Built on works6b, from local main at `15247dbd`, merged locally into
 main in `db9fe4eb` and included in 1.1.50.
+
+**A chip for each step, and › before a key that goes in (2026-12-21).**
+*("the jira ticket navigation is still not quite intuitive. first, can
+we have separet background between Mine and 12. then 12 should not be
+clickable as it does not change anything. then, 14 and so forth, can
+we do background if one can drill down? then, get rid of > at the end
+of each line. maybe having > before each ticket number will be more
+intuitive?? what do you think"; shown the › in a chip and the key alone
+as the chip, he chose the › in it: "B, and, let's not do grey subject
+line links, only the ticket number is grey"; the keys are made up)*
+The path was one blue block, whose last key and title opened the
+ticket, and a › at each row's end went down. Now:
+
+- **The path row:** each step is a chip of its own. All or Mine, and
+  each key above the ticket Sean is in, are blue (the buttons' blue and
+  words' colour, as before) and go back there; a › stands between the
+  chips. The key he is in is grey and does nothing: a fifth of the
+  text's colour over the row's, rgb(60, 60, 60) in Dark Modern, its
+  words in the text's colour *(builder's call: the buttons' secondary
+  grey, the obvious choice, is see-through in Dark Modern)*. A screen
+  reader hears it as where he is. The title after it is plain text in
+  the theme's text colour, still cut short to fit; neither is a link.
+  Both still show the ticket's tooltip. To open that ticket, Sean goes
+  up and clicks its row.
+- **A ticket with children** shows `› 14` in a light-blue chip, a tint
+  of the same blue (32%, 62% on hover), its number in the owner's
+  colour. The chip goes in and says which tickets it shows; the rest of
+  the row opens the ticket. The › at the row's end is gone.
+- **A plain key** keeps the chip's ›, unseen, on a list where some row
+  has a chip, so the numbers and the titles line up, as VS Code's file
+  list leaves a file's arrow space empty *(builder's call)*. A list with
+  no chip keeps no room. The top level is one list under its headings:
+  a chip in any group keeps the room in all *(builder's call)*. One rule
+  in the style sheet draws both ›, so the room is a chip's exactly. A
+  key's words still start at the sidebar's 8 px; a chip's colour reaches
+  4 px past them, as the path row's chips' do.
+- **Search** keeps the grey path before a match. A match with children
+  gets its chip, whose › ends the path (`12` before `› 14`) in place of
+  the path's own *(builder's call)*. Search rows keep no room: their
+  paths differ in length anyway.
+- **With the key column off** (`jira.columns`), a cell of its own at
+  the row's start takes the chip, a lone ›, or the room *(builder's
+  call)*.
+
+Built on jira-chips, from local main at release 1.1.52, merged locally
+into main in `55560589` and included in 1.1.54.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
@@ -324,8 +375,9 @@ ignored, and `summary` is always shown.
 - Status shows only when it isn't To Do *(builder's call)*.
 - **Width matters** (Sean, 2026-11-19, during the live check). The tree
   isn't indented: the rows under the path row start where it starts,
-  and nothing stands before a row's key (see "The path row in blue"; it
-  was 8 px a level, then 12 px under the path row). A
+  and nothing stands before a row's key but a chip's › or its unseen
+  room (see "The path row in blue" and "A chip for each step"; it was
+  8 px a level, then 12 px under the path row). A
   ticket in the selected project shows only its number in the key
   column (`14`). Tickets from other projects
   (for example in Jira results) keep their full key.

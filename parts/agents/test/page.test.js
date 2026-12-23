@@ -66,9 +66,15 @@ const CUBE_MARK = { glyph: 'vscode-resource://host/ext/fennets.perch/media/cube-
 /** The marks the host gives for `icons`: Claude's and Codex's with their tints, and the cube. */
 const marksOf = (icons) => ({ ...(icons.claude ? { claude: { ...icons.claude, tint: '#D97757' } } : {}), ...(icons.codex ? { codex: { ...icons.codex, tint: 'currentColor' } } : {}), cube: CUBE_MARK });
 // `width`: the view's width as the page loads (jsdom's 1024 otherwise)
-function page(icons, marks = marksOf(icons), width) {
+// The host says it took each message it is sent ('sent'), as the real one does, a moment later; { gone: true } is a page
+// whose host has gone (the extension host restarted under it), which hears nothing back. In such a page, or with
+// { quick: true }, the 5 s a message's 'sent' is waited for take 50 ms
+function page(icons, marks = marksOf(icons), width, { gone = false, quick = false } = {}) {
   const out = [], states = [];
-  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', icons, marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) { w.acquireVsCodeApi = () => ({ postMessage: (m) => out.push(JSON.parse(JSON.stringify(m))), setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; if (width) w.innerWidth = width; } });
+  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', icons, marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) {
+    if (gone || quick) { const later = w.setTimeout.bind(w); w.setTimeout = (f, ms, ...a) => later(f, ms === 5000 ? 50 : ms, ...a); }
+    const taken = (m) => { if (!gone && m && m.type === 'send') w.setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'sent', sid: m.sid } })), 0); };
+    w.acquireVsCodeApi = () => ({ postMessage: (m) => { out.push(JSON.parse(JSON.stringify(m))); taken(m); }, setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; if (width) w.innerWidth = width; } });
   const w = dom.window, d = w.document;
   return { w, d, out, states, host: (m) => w.dispatchEvent(new w.MessageEvent('message', { data: m })), $: (s) => d.querySelector(s), $$: (s) => [...d.querySelectorAll(s)], shown: (n) => !!n && w.getComputedStyle(n).display !== 'none' && (!n.parentElement || n.parentElement === d.body || w.getComputedStyle(n.parentElement).display !== 'none') };
 }
@@ -77,10 +83,15 @@ const { w: window, d, out, host, $, $$, shown } = P;
 const ev = (sid, e) => host({ type: 'event', sid, ev: e });
 const visiblePane = () => $$('.pane').filter(shown);
 const opt = (v, label, title) => Object.assign({ value: v, label: label || v || 'default' }, title ? { title } : {});
+// a model as the host lists it for the pill (Session.modelOptions): the efforts it takes, its default effort where the
+// agent says one, and in `more`, fast: true where it has fast mode
+const mopt = (v, label, title, efforts, more) => Object.assign(opt(v, label, title), { efforts: efforts || [], defaultEffort: '' }, more);
 const tab = (o) => Object.assign({
   busy: false, attention: false, started: false, icon: o.kind, actualModel: '', backend: '', queued: 0, ide: false, approvals: o.kind === 'codex' ? 'on-failure' : '',
-  model: '', models: o.kind === 'claude' ? [opt('', 'default · Opus 5.5', 'The model the agent picks by default'), opt('fable', 'Fable 5.1', 'For your toughest challenges'), opt('haiku', 'Haiku 4.5', 'Fastest')] : [opt('', 'default · GPT-5.6-Sol'), opt('gpt-5.5', 'GPT-5.5')],
+  model: '', models: o.kind === 'claude' ? [mopt('', 'default · Opus 5.5', 'The model the agent picks by default', ['low', 'high', 'max']), mopt('fable', 'Fable 5.1', 'For your toughest challenges', ['low', 'high', 'max']), mopt('haiku', 'Haiku 4.5', 'Fastest')]
+    : [mopt('', 'default · GPT-5.6-Sol', '', ['high', 'ultra'], { defaultEffort: 'ultra' }), mopt('gpt-5.5', 'GPT-5.5', '', ['high', 'ultra'], { defaultEffort: 'high' })],
   effort: '', efforts: o.kind === 'claude' ? [opt(''), opt('low'), opt('high'), opt('max')] : [opt('', 'default · ultra'), opt('high'), opt('ultra')],
+  fast: false, fastState: '',
   mode: o.kind === 'claude' ? 'default' : 'workspace-write', modes: o.kind === 'claude' ? ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] : ['read-only', 'workspace-write', 'danger-full-access'],
   context: null, cache: o.kind === 'claude' ? { minutes: 60, since: 0 } : null,
 }, o);
@@ -411,36 +422,219 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
 assert.strictEqual($('#input').value, 'draft for a', 'draft restored when returning');
 type('');
 
-// ---- model and effort menu
+// ---- the model pill's list (note 110): the models alone, each with › to its own efforts, drawn as the list of profiles
+// draws a profile's models (Sean, 2026-12-22: "can we have the drill down look like the one from vendor switch pill");
+// every pick is one message, setChoice: the model and one of its efforts ('' for its default). Fast mode is no part of
+// the list: its toggle is beside the pill (below)
+const hoverOn = (n) => n.dispatchEvent(new window.MouseEvent('mouseenter'));
+const sub = (q) => $$(q + ' .it').map((n) => ({ label: n.querySelector('.l').textContent, checked: n.getAttribute('aria-checked'), more: n.getAttribute('aria-haspopup'), hint: n.querySelector('.hint').textContent, desc: (n.querySelector('.d') || {}).textContent || '', n }));
+const heads = (q) => [$$(q + ' .h').map((n) => n.textContent), $$(q + ' .note').map((n) => n.textContent)];
 $('#t-model').click();
 assert($('#menu'), 'the pill opens a menu');
-assert.deepStrictEqual($$('#menu .h').map((n) => n.textContent), ['Model', 'Effort']);
-assert.deepStrictEqual(menuItems().map((x) => [x.label, x.on]), [['default · Opus 5.5', true], ['Fable 5.1', false], ['Haiku 4.5', false], ['default', true], ['Low', false], ['High', false], ['Max', false]]);
-assert.deepStrictEqual(menuItems().slice(0, 3).map((x) => x.desc), ['', 'For your toughest challenges', 'Fastest'], 'models carry their description');
-assert.strictEqual($('#menu .it.on').getAttribute('aria-checked'), 'true');
+assert.deepStrictEqual(heads('#menu'), [['Model'], ['Click a model for its default effort, or › for a specific effort.']], 'no Effort section: a model\'s efforts are under it');
+assert.deepStrictEqual(menuItems().map((x) => [x.label, x.on, x.n.getAttribute('aria-haspopup')]), [['default · Opus 5.5', true, 'menu'], ['Fable 5.1', false, 'menu'], ['Haiku 4.5', false, null]], 'a model with no effort control has no ›');
+assert.deepStrictEqual(menuItems().map((x) => x.desc), ['', 'For your toughest challenges', 'Fastest'], 'models carry their description');
+assert.deepStrictEqual($$('#menu .it').map((n) => n.getAttribute('aria-checked')), ['true', 'false', 'false']);
 pickItem('Fable 5.1');
-assert.deepStrictEqual(out.pop(), { type: 'setModel', sid: 'a', value: 'fable' }); assert.strictEqual($('#menu'), null, 'picking closes the menu');
-$('#t-model').click(); pickItem('High'); assert.deepStrictEqual(out.pop(), { type: 'setEffort', sid: 'a', value: 'high' });
-$('#t-model').click(); pickItem('default'); assert.deepStrictEqual(out.pop(), { type: 'setEffort', sid: 'a', value: '' });
+assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: 'fable', effort: '' }, 'a model: its default effort'); assert.strictEqual($('#menu'), null, 'picking closes the menu');
+$('#t-model').click(); pickItem('Haiku 4.5'); assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: 'haiku', effort: '' });
+$('#t-model').click(); pickItem('default · Opus 5.5'); assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: '', effort: '' }, 'the default is a model as any');
+// a model's efforts: under its ›, none ticked while the tab is on its default; an effort pins it on that model
+$('#t-model').click(); hoverOn(menuItems()[1].n);
+assert.deepStrictEqual(heads('#submenu'), [['Fable 5.1 effort'], ['Click the model itself for the model\'s default.']]);
+assert.deepStrictEqual(sub('#submenu').map((x) => [x.label, x.checked, x.more]), [['Low', 'false', null], ['High', 'false', null], ['Max', 'false', null]], 'its efforts, by name, with nothing under them');
+assert.deepStrictEqual([menuItems()[1].n.getAttribute('aria-expanded'), menuItems()[0].n.getAttribute('aria-expanded')], ['true', 'false']);
+hoverOn(menuItems()[2].n); assert.strictEqual($('#submenu'), null, 'over a model with no effort control: closed');
+hoverOn(menuItems()[0].n);
+assert.deepStrictEqual([heads('#submenu')[0], sub('#submenu').map((x) => [x.label, x.checked])], [['default · Opus 5.5 effort'], [['Low', 'false'], ['High', 'false'], ['Max', 'false']]], 'the default\'s own efforts; on its default effort none is ticked');
+hoverOn(menuItems()[1].n); sub('#submenu')[1].n.click();
+assert.deepStrictEqual([out.pop(), $('#menu'), $('#submenu')], [{ type: 'setChoice', sid: 'a', model: 'fable', effort: 'high' }, null, null], 'an effort: that model at it, and everything closes');
 $('#t-model').click(); assert($('#menu')); $('#t-model').click(); assert.strictEqual($('#menu'), null, 'the pill toggles its menu');
 $('#t-model').click(); d.body.click(); assert.strictEqual($('#menu'), null, 'a click elsewhere closes it');
 $('#t-model').click(); key(d, 'Escape'); assert.strictEqual($('#menu'), null, 'so does escape');
-
-host({ type: 'tabs', tabs: [with_(A, { model: 'haiku', effort: '', efforts: [opt('')] }), B], active: 'a' });
-assert.deepStrictEqual([$('#t-model .m').textContent, $('#t-model .e').textContent], ['Haiku 4.5', '']);
+// the tab's own effort is ticked under its own model, and under no other
+host({ type: 'tabs', tabs: [with_(A, { model: 'fable', effort: 'high' }), B], active: 'a' });
 $('#t-model').click();
-assert.deepStrictEqual([$$('#menu .h').map((n) => n.textContent), $$('#menu .note').map((n) => n.textContent)], [['Model'], ['This model has no effort control.']]);
+assert.deepStrictEqual(menuItems().filter((x) => x.on).map((x) => x.label), ['Fable 5.1']);
+hoverOn(menuItems()[1].n); assert.deepStrictEqual(sub('#submenu').map((x) => [x.label, x.checked]), [['Low', 'false'], ['High', 'true'], ['Max', 'false']], 'the effort the tab is on');
+hoverOn(menuItems()[0].n); assert.deepStrictEqual(sub('#submenu').map((x) => x.checked), ['false', 'false', 'false'], 'the same effort of another model is not the tab\'s');
 d.body.click();
 
-// a started Codex thread changes model, effort, and sandbox as a Claude session does: from the next message
+// a list in which no model has an effort to pick says nothing of ›
+host({ type: 'tabs', tabs: [with_(A, { model: 'haiku', effort: '', efforts: [opt('')], models: [mopt('', 'default · Haiku 4.5'), mopt('haiku', 'Haiku 4.5', 'Fastest')] }), B], active: 'a' });
+assert.deepStrictEqual([$('#t-model .m').textContent, $('#t-model .e').textContent], ['Haiku 4.5', '']);
+$('#t-model').click();
+assert.deepStrictEqual([heads('#menu'), menuItems().map((x) => x.n.getAttribute('aria-haspopup'))], [[['Model'], []], [null, null]]);
+d.body.click();
+// a model the host lists with no efforts at all (a page older than its host could not be, but a list can lack them)
+host({ type: 'tabs', tabs: [with_(A, { models: [opt('', 'default · Opus 5.5'), opt('fable', 'Fable 5.1')] }), B], active: 'a' });
+$('#t-model').click(); assert.deepStrictEqual(menuItems().map((x) => x.n.getAttribute('aria-haspopup')), [null, null]);
+pickItem('Fable 5.1'); assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: 'fable', effort: '' });
+// the hint is the whole list's: said when any model has something to open, the first or not
+host({ type: 'tabs', tabs: [with_(A, { models: [mopt('', 'default · Haiku 4.5'), mopt('fable', 'Fable 5.1', '', ['low', 'high'])] }), B], active: 'a' });
+$('#t-model').click();
+assert.deepStrictEqual([heads('#menu'), menuItems().map((x) => x.n.getAttribute('aria-haspopup'))], [[['Model'], ['Click a model for its default effort, or › for a specific effort.']], [null, 'menu']]);
+d.body.click();
+// a model's default effort is the model itself: never a row of its own, whatever its list carries
+host({ type: 'tabs', tabs: [with_(A, { models: [mopt('', 'default · Opus 5.5', '', ['', 'low', 'high']), mopt('fable', 'Fable 5.1', '', [''])] }), B], active: 'a' });
+$('#t-model').click();
+assert.deepStrictEqual(menuItems().map((x) => x.n.getAttribute('aria-haspopup')), ['menu', null], 'a model with the default alone has nothing to open');
+hoverOn(menuItems()[0].n); assert.deepStrictEqual(sub('#submenu').map((x) => x.label), ['Low', 'High']);
+d.body.click();
+// a gateway's list comes by family: each family's name once, above its first model
+{
+  const fam = (v, label, group, efforts) => mopt(v, label, '', efforts, { group });
+  host({ type: 'tabs', tabs: [with_(A, { model: 'anthropic/fable', models: [mopt('', 'default · router-auto'), fam('anthropic/opus', 'Opus 5.5', 'Anthropic', ['high', 'max']), fam('anthropic/fable', 'Fable 5.1', 'Anthropic'), fam('openai/gpt-6', 'GPT-6', 'OpenAI')] }), B], active: 'a' });
+  $('#t-model').click();
+  assert.deepStrictEqual($$('#menu .g, #menu .it').map((n) => (n.classList.contains('g') ? '# ' + n.textContent : n.querySelector('.l').textContent + (n.classList.contains('on') ? ' ✓' : ''))),
+    ['default · router-auto', '# Anthropic', 'Opus 5.5', 'Fable 5.1 ✓', '# OpenAI', 'GPT-6']);
+  d.body.click();
+}
+// a tab that names no model and no effort is on the default, at its default effort
+host({ type: 'tabs', tabs: [with_(A, { model: undefined, effort: undefined, models: [mopt('', 'default · Opus 5.5', '', ['low', 'high']), mopt('fable', 'Fable 5.1', '', ['low', 'high'])] }), B], active: 'a' });
+$('#t-model').click();
+assert.deepStrictEqual(menuItems().map((x) => x.on), [true, false]);
+hoverOn(menuItems()[0].n); assert.deepStrictEqual(sub('#submenu').map((x) => [x.label, x.checked]), [['Low', 'false'], ['High', 'false']], 'the default\'s efforts, none of them ticked');
+d.body.click();
+host({ type: 'tabs', tabs: [A, B], active: 'a' });
+
+// ---- fast mode (note 110): a toggle beside the model pill, built as the IDE-context one is (Sean, 2026-12-22: "is it
+// better to have the lightening icon togglable just like the IDE context and take out from the model choice menu"). The
+// pill's list has no part in it
+{
+  const COST = 'Up to 2.5× faster output at a higher price, billed to usage credits on a subscription. Turned on mid-conversation, the conversation so far is billed again at that price. Each later switch bills part or all of it again.';
+  const HINT = {
+    off: 'Fast mode is off. Click to turn on. ' + COST,
+    on: 'Fast mode is on. Click to turn off. ' + COST,
+    paused: 'Fast mode is paused after a rate limit: standard speed until it is back. Click to turn off. ' + COST,
+    checking: 'Fast mode is on, and Claude Code is still checking that it can be used: standard speed until it says. Click to turn off. ' + COST,
+  };
+  assert.ok(Object.values(HINT).every((h) => h.endsWith(COST)), 'however it stands, the hint gives what it costs');
+  // opus and the default have fast mode; sonnet has efforts and none; haiku has neither; swift (made up) has it and no effort control
+  const MODELS = [mopt('', 'default · Fable 5.2', 'The model the agent picks by default', ['low', 'high'], { fast: true }), mopt('opus', 'Opus 5.5', 'Most capable', ['low', 'high'], { fast: true }),
+    mopt('sonnet', 'Sonnet 5.6', 'For everyday tasks', ['low', 'high']), mopt('haiku', 'Haiku 5.5', 'Fastest'), mopt('swift', 'Swift', 'Made up', [], { fast: true })];
+  const F = (o) => with_(A, Object.assign({ models: MODELS, model: 'opus', effort: 'high', efforts: [opt(''), opt('low'), opt('high')] }, o));
+  const show = (o) => host({ type: 'tabs', tabs: [F(o), B], active: 'a' });
+  const row = (label) => menuItems().find((x) => x.label === label).n, eff = (label) => sub('#submenu').find((x) => x.label === label).n;
+  const $f = $('#t-fast');
+  /** The toggle as drawn: whether it is there, its classes, whether it reads as pressed, and its hint */
+  const toggle = () => [!$f.hidden, $f.className, $f.getAttribute('aria-pressed'), $f.title];
+
+  // the list says nothing of fast mode: a model that has it is a model as any, its efforts rows with nothing under them
+  show({});
+  $('#t-model').click();
+  assert.deepStrictEqual(heads('#menu'), [['Model'], ['Click a model for its default effort, or › for a specific effort.']]);
+  assert.deepStrictEqual(menuItems().map((x) => [x.label, x.n.getAttribute('aria-haspopup')]), [['default · Fable 5.2', 'menu'], ['Opus 5.5', 'menu'], ['Sonnet 5.6', 'menu'], ['Haiku 5.5', null], ['Swift', null]], 'a model with fast mode and no effort control has nothing to open');
+  hoverOn(row('Opus 5.5'));
+  assert.deepStrictEqual(sub('#submenu').map((x) => [x.label, x.checked, x.more, x.hint, x.desc]), [['Low', 'false', null, '', ''], ['High', 'true', null, '', '']], 'an effort of a model with fast mode: a row as any');
+  hoverOn(eff('High')); assert.strictEqual($('#submenu2'), null, 'with nothing to open');
+  eff('Low').click();
+  assert.deepStrictEqual([out.pop(), $('#menu'), $('#submenu')], [{ type: 'setChoice', sid: 'a', model: 'opus', effort: 'low' }, null, null], 'an effort: the model at it, and no word of fast mode');
+  // nor does a pick say anything of it in a tab that has it on: the host leaves fast mode as it is
+  show({ fast: true, fastState: 'on' });
+  $('#t-model').click(); hoverOn(row('Opus 5.5')); eff('High').click();
+  assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: 'opus', effort: 'high' });
+  $('#t-model').click(); row('Swift').click();
+  assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: 'swift', effort: '' });
+  $('#t-model').click(); hoverOn(row('default · Fable 5.2'));
+  assert.deepStrictEqual(sub('#submenu').map((x) => [x.label, x.checked, x.more]), [['Low', 'false', null], ['High', 'false', null]]);
+  d.body.click();
+  // the keyboard: → into a model's efforts, where → opens nothing more; ← comes back to the model, Enter picks
+  show({});
+  $('#t-model').click(); row('Opus 5.5').focus(); key(d.activeElement, 'ArrowRight');
+  assert.deepStrictEqual([d.activeElement.closest('.pop').id, d.activeElement.querySelector('.l').textContent], ['submenu', 'Low']);
+  key(d.activeElement, 'ArrowDown'); key(d.activeElement, 'ArrowRight');
+  assert.deepStrictEqual([$('#submenu2'), d.activeElement], [null, eff('High')]);
+  key(d.activeElement, 'ArrowLeft'); assert.deepStrictEqual([$('#submenu'), d.activeElement], [null, row('Opus 5.5')], '←: back on the model');
+  key(d.activeElement, 'ArrowRight'); key(d.activeElement, 'ArrowDown'); key(d.activeElement, 'Enter');
+  assert.deepStrictEqual([out.pop(), $('#menu')], [{ type: 'setChoice', sid: 'a', model: 'opus', effort: 'high' }, null]);
+  // the sidebar, too narrow for a list beside its row: a model's efforts in the list's place, the way back first
+  {
+    const wide = window.innerWidth, narrow = (n) => { n.getBoundingClientRect = () => ({ top: 40, bottom: 64, height: 24, left: 8, right: 250, width: 242, x: 8, y: 40 }); };
+    window.innerWidth = 258;
+    $('#t-model').click(); $$('#menu > .it').forEach(narrow);
+    hoverOn(row('Opus 5.5')); assert.strictEqual($('#submenu'), null, 'over a model: nothing on the list');
+    key(row('Opus 5.5'), 'ArrowRight');
+    assert.deepStrictEqual([$('#menu').style.visibility, sub('#submenu').map((x) => x.label), d.activeElement.querySelector('.l').textContent], ['hidden', ['Opus 5.5', 'Low', 'High'], 'Low'], 'its efforts in the list\'s place');
+    $('#submenu .it.back').click(); assert.deepStrictEqual([$('#submenu'), $('#menu').style.visibility, d.activeElement], [null, '', row('Opus 5.5')]);
+    key(d.activeElement, 'Escape'); assert.strictEqual($('#menu'), null);
+    window.innerWidth = wide;
+  }
+
+  // the toggle: Claude Code's own mark alone, right after the pill; grey while fast mode is off, on a model that has it
+  show({});
+  assert.ok($f, 'a fast mode toggle in the footer');
+  assert.deepStrictEqual([$('#t-model').nextElementSibling === $f, $f.tagName, $f.textContent], [true, 'BUTTON', '↯']);
+  assert.deepStrictEqual(toggle(), [true, 'tb', 'false', HINT.off]);
+  $f.click();
+  assert.deepStrictEqual([out.pop(), $('#menu')], [{ type: 'setFast', sid: 'a', value: true }, null], 'a click asks for it, and opens nothing');
+  // on: lit, as the tab chose, before its process has said and once it has
+  show({ fast: true }); assert.deepStrictEqual(toggle(), [true, 'tb on', 'true', HINT.on]);
+  $f.click(); assert.deepStrictEqual(out.pop(), { type: 'setFast', sid: 'a', value: false }, 'a click turns it off');
+  show({ fast: true, fastState: 'on' }); assert.deepStrictEqual(toggle(), [true, 'tb on', 'true', HINT.on]);
+  // on, and at standard speed for now: half-lit. Paused after a rate limit, or Claude Code still checking
+  show({ fast: true, fastState: 'cooldown' }); assert.deepStrictEqual(toggle(), [true, 'tb on cool', 'true', HINT.paused]);
+  show({ fast: true, fastState: 'off' }); assert.deepStrictEqual(toggle(), [true, 'tb on cool', 'true', HINT.checking]);
+  $f.click(); assert.deepStrictEqual(out.pop(), { type: 'setFast', sid: 'a', value: false }, 'and a click turns it off as any');
+  // on as its process says, in a tab that did not choose it: shown as it stands, so that a click turns it off
+  show({ fast: false, fastState: 'on' }); assert.deepStrictEqual(toggle(), [true, 'tb on', 'true', HINT.on]);
+  $f.click(); assert.deepStrictEqual(out.pop(), { type: 'setFast', sid: 'a', value: false });
+  show({ fast: false, fastState: 'cooldown' }); assert.deepStrictEqual(toggle(), [true, 'tb on cool', 'true', HINT.paused]);
+  show({ fast: false, fastState: 'off' }); assert.deepStrictEqual(toggle(), [true, 'tb', 'false', HINT.off], 'off, as said and as chosen');
+  $f.click(); assert.deepStrictEqual(out.pop(), { type: 'setFast', sid: 'a', value: true });
+  show({ fast: false, fastState: 'soon' }); assert.deepStrictEqual(toggle(), [true, 'tb', 'false', HINT.off], 'a state this page has no name for is none');
+  show({ fast: true, fastState: 'soon' }); assert.deepStrictEqual(toggle(), [true, 'tb on', 'true', HINT.on], 'nor a word against the tab\'s choice');
+
+  // where it is: on a model that has fast mode, and wherever fast mode is on, so that it can be turned off
+  show({ model: 'sonnet' }); assert.deepStrictEqual(toggle().slice(0, 3), [false, 'tb', 'false'], 'a model without it: none');
+  show({ model: 'haiku', effort: '', efforts: [opt('')] }); assert.strictEqual($f.hidden, true);
+  show({ model: 'swift', effort: '', efforts: [opt('')] }); assert.deepStrictEqual(toggle(), [true, 'tb', 'false', HINT.off], 'a model with it and no effort control');
+  show({ model: '', effort: '' }); assert.strictEqual($f.hidden, false, 'the default, which has it here');
+  show({ model: undefined, effort: undefined }); assert.strictEqual($f.hidden, false, 'a tab that names no model is on the default');
+  show({ model: 'gone' }); assert.strictEqual($f.hidden, true, 'a model the list lacks');
+  show({ models: [opt('', 'default · Fable 5.2'), opt('opus', 'Opus 5.5')] }); assert.strictEqual($f.hidden, true, 'a list that says nothing of it');
+  show({ models: undefined }); assert.strictEqual($f.hidden, true, 'no list at all');
+  show({ model: 'sonnet', fast: true }); assert.deepStrictEqual(toggle(), [true, 'tb on', 'true', HINT.on], 'on, on a model the list gives none: there, to be turned off');
+  show({ model: 'sonnet', fastState: 'cooldown' }); assert.deepStrictEqual(toggle().slice(0, 3), [true, 'tb on cool', 'true'], 'and where its process says so');
+  show({ model: 'sonnet', fastState: 'off' }); assert.strictEqual($f.hidden, true);
+
+  // the pill is the model and its effort alone, whatever fast mode is
+  const TITLE = 'Model and effort. Changes apply from the next message.';
+  show({ fast: true, fastState: 'on' });
+  assert.deepStrictEqual([$('#t-model .f'), $('#t-model .m').textContent, $('#t-model .e').textContent, $('#t-model').title], [null, 'Opus 5.5', 'High', TITLE]);
+  show({ fast: true, fastState: 'cooldown' }); assert.strictEqual($('#t-model').title, TITLE);
+  // its colours: grey while off, as the IDE-context toggle is; Claude Code's accent while on; half-lit while it waits
+  assert(/#t-fast \{[^}]*color: var\(--vscode-descriptionForeground\);[^}]*opacity: \.75;/.test(css), 'grey while off');
+  assert(/#t-fast\.on \{[^}]*color: var\(--accent\);[^}]*opacity: 1;/.test(css), 'the accent colour while on');
+  assert(/#t-fast\.on \{[^}]*\}\s*#t-fast\.cool \{[^}]*opacity: \.5;/.test(css), 'half-lit while it waits, said after the rule for on');
+  // a Codex tab has no fast mode, whatever a tab's state or its list says
+  host({ type: 'tabs', tabs: [A, with_(B, { fast: true, fastState: 'on', models: [mopt('', 'default · GPT-5.6-Sol', '', ['high'], { fast: true })] })], active: 'b' });
+  assert.deepStrictEqual(toggle().slice(0, 3), [false, 'tb', 'false']);
+  // and the toggle is the tab's own: the active tab's, none on one whose model has none (with no tab at all: below,
+  // where the last tab goes)
+  show({ fast: true }); assert.deepStrictEqual(toggle().slice(0, 3), [true, 'tb on', 'true']);
+  // of two tabs, the one in front: drawn as it stands, and a click is for it
+  host({ type: 'tabs', tabs: [F({ fast: true, fastState: 'on' }), with_(F({}), { id: 'c' })], active: 'c' });
+  assert.deepStrictEqual(toggle(), [true, 'tb', 'false', HINT.off], 'the tab in front has it off, whatever the first has');
+  $f.click(); assert.deepStrictEqual(out.pop(), { type: 'setFast', sid: 'c', value: true }, 'and the click is the tab in front\'s');
+  host({ type: 'tabs', tabs: [A, B], active: 'a' }); assert.deepStrictEqual(toggle().slice(0, 3), [false, 'tb', 'false']);
+  out.length = 0;
+}
+
+// a started Codex thread changes model, effort, and sandbox as a Claude session does: from the next message; its list
+// is drawn the same way, a model's default effort named where Codex says it
 host({ type: 'tabs', tabs: [A, with_(B, { started: true, model: 'gpt-5.5', effort: 'high' })], active: 'b' });
 assert.deepStrictEqual([$('#t-model .m').textContent, $('#t-model .e').textContent], ['GPT-5.5', 'High']);
 assert(/Changes apply from the next message\.$/.test($('#t-model').title));
 $('#t-model').click();
 assert(menuItems().every((x) => !x.dis), 'every choice can be made');
-assert.deepStrictEqual(menuItems().filter((x) => x.on).map((x) => x.label), ['GPT-5.5', 'High']);
-menuItems()[0].n.click(); assert.deepStrictEqual(out.pop(), { type: 'setModel', sid: 'b', value: '' });
-$('#t-model').click(); pickItem('Ultra'); assert.deepStrictEqual(out.pop(), { type: 'setEffort', sid: 'b', value: 'ultra' });
+assert.deepStrictEqual([heads('#menu'), menuItems().map((x) => [x.label, x.on, x.n.getAttribute('aria-haspopup')])], [[['Model'], ['Click a model for its default effort, or › for a specific effort.']], [['default · GPT-5.6-Sol', false, 'menu'], ['GPT-5.5', true, 'menu']]]);
+hoverOn(menuItems()[1].n);
+assert.deepStrictEqual([heads('#submenu'), sub('#submenu').map((x) => [x.label, x.checked, x.more])], [[['GPT-5.5 effort'], ['Click the model itself for its default, High.']], [['High', 'true', null], ['Ultra', 'false', null]]]);
+hoverOn(menuItems()[0].n);
+assert.deepStrictEqual([heads('#submenu')[1], sub('#submenu').map((x) => x.checked)], [['Click the model itself for its default, Ultra.'], ['false', 'false']]);
+menuItems()[0].n.click(); assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'b', model: '', effort: '' });
+$('#t-model').click(); hoverOn(menuItems()[1].n); sub('#submenu')[1].n.click(); assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'b', model: 'gpt-5.5', effort: 'ultra' });
 $('#t-mode').click();
 assert(menuItems().every((x) => !x.dis)); pickItem('Read only'); assert.deepStrictEqual(out.pop(), { type: 'setMode', sid: 'b', value: 'read-only' });
 d.body.click();
@@ -466,7 +660,7 @@ assert.deepStrictEqual(menuItems().pop().desc, 'What this tab may do without ask
 assert.strictEqual($('#menu').lastElementChild.previousElementSibling.className, 'msep', 'a line above the row');
 assert.deepStrictEqual($$('#menu .it').pop().getAttribute('aria-checked'), null, 'not a mode: no tick');
 pickItem('Permissions…'); assert.deepStrictEqual(out.pop(), { type: 'openPermissions', sid: 'a' }); assert.strictEqual($('#menu'), null, 'picking closes the menu');
-$('#t-mode').click(); $('#t-model').click(); assert.deepStrictEqual($$('#menu .h').map((n) => n.textContent), ['Model', 'Effort'], 'opening one menu replaces another');
+$('#t-mode').click(); $('#t-model').click(); assert.deepStrictEqual($$('#menu .h').map((n) => n.textContent), ['Model'], 'opening one menu replaces another');
 d.body.click();
 host({ type: 'tabs', tabs: [with_(A, { mode: 'bypassPermissions' }), B], active: 'a' });
 assert.deepStrictEqual([$('#t-mode').textContent, $('#t-mode').classList.contains('risk')], ['Bypass', true], 'so is never asking');
@@ -621,22 +815,20 @@ assert.strictEqual($('#input').value, 'later', 'a background tab gets it in its 
 type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 
 // ---- a Teams message's Ask (perch.openItemChat's fill): a line naming the message, on a line of its own after a draft,
-// in place of an untouched TL;DR, and not added twice
-ev('a', { kind: 'line', text: 'About x: ', replace: 'TL;DR' });
+// and not added twice
+ev('a', { kind: 'line', text: 'About x: ' });
 assert.strictEqual($('#input').value, 'About x: ', 'an empty box gets the line alone');
 assert.strictEqual($('#input').selectionStart, $('#input').value.length, 'the caret ends after it');
-type('TL;DR'); ev('a', { kind: 'line', text: 'About x: ', replace: 'TL;DR' });
-assert.strictEqual($('#input').value, 'About x: ', 'an untouched TL;DR is replaced');
-type('TL;DR'); ev('a', { kind: 'line', text: 'About x: ', replace: '' });
-assert.strictEqual($('#input').value, 'TL;DR\nAbout x: ', 'TL;DR is kept where it is not the one to replace');
-type('my question  \n'); $('#input').setSelectionRange(0, 2); ev('a', { kind: 'line', text: 'About y: ', replace: 'TL;DR' });
+type('TL;DR'); ev('a', { kind: 'line', text: 'About x: ' });
+assert.strictEqual($('#input').value, 'TL;DR\nAbout x: ', 'a TL;DR he typed is a draft as any other');
+type('my question  \n'); $('#input').setSelectionRange(0, 2); ev('a', { kind: 'line', text: 'About y: ' });
 assert.strictEqual($('#input').value, 'my question\nAbout y: ', 'after a draft, on a line of its own; the selection is not replaced');
 assert.strictEqual($('#input').selectionStart, $('#input').value.length, 'the caret ends after it');
-ev('a', { kind: 'line', text: 'About y: ', replace: 'TL;DR' });
+ev('a', { kind: 'line', text: 'About y: ' });
 assert.strictEqual($('#input').value, 'my question\nAbout y: ', 'the same line again: not added twice');
-type('see About y:'); ev('a', { kind: 'line', text: 'About y: ', replace: '' });
+type('see About y:'); ev('a', { kind: 'line', text: 'About y: ' });
 assert.strictEqual($('#input').value, 'see About y:\nAbout y: ', 'only a line of its own counts as there');
-type(''); ev('b', { kind: 'line', text: 'About z: ', replace: 'TL;DR' }); ev('b', { kind: 'line', text: 'About w: ', replace: 'TL;DR' });
+type(''); ev('b', { kind: 'line', text: 'About z: ' }); ev('b', { kind: 'line', text: 'About w: ' });
 host({ type: 'tabs', tabs: [A, B], active: 'b' });
 assert.strictEqual($('#input').value, 'About z:\nAbout w: ', 'a background tab gets it in its draft');
 type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
@@ -953,6 +1145,7 @@ assert.deepStrictEqual(out.pop(), { type: 'switchVendor', sid: 'a', kind: 'codex
 openCodex(); submenuItems().find((i) => i.label === 'GPT-6.1-Sol').n.dispatchEvent(new window.MouseEvent('mouseenter'));
 { const efforts = $$('#submenu2 .it').map((n) => n.querySelector('.l').textContent);
   assert.deepStrictEqual(efforts, ['High', 'Ultra'], 'hover on a model opens its efforts');
+  assert.deepStrictEqual($$('#submenu2 .it').map((n) => [n.getAttribute('role'), n.getAttribute('aria-checked'), n.getAttribute('aria-haspopup')]), [['menuitem', null, null], ['menuitem', null, null]], 'plain rows: no tab\'s effort to tick here, and nothing under them');
   assert(/its default, Ultra/.test($('#submenu2 .note').textContent));
   submenuItems().find((i) => i.label === 'GPT-6.1 Terra').n.dispatchEvent(new window.MouseEvent('mouseenter')); assert.strictEqual($('#submenu2'), null, 'a model with no effort control closes them');
   submenuItems().find((i) => i.label === 'GPT-6.1-Sol').n.dispatchEvent(new window.MouseEvent('mouseenter'));
@@ -1672,14 +1865,15 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
   $('#add').click(); pickItem('＋ Add your own…'); assert.deepStrictEqual(out.pop(), { type: 'addProfile', open: true });
   // the editor title bar's "+": the host's openNewTab, at the page's top right, the keyboard in it
   host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES }); host({ type: 'openNewTab' });
-  assert.strictEqual(d.activeElement, row('Acme'), 'its first row focused');
+  assert.strictEqual(d.activeElement, $('#menu .newname'), 'the name box focused');
+  key(d.activeElement, 'ArrowDown'); assert.strictEqual(d.activeElement, row('Acme'), '↓: the first profile');
   key(d.activeElement, 'ArrowDown'); key(d.activeElement, 'ArrowRight');
   assert(d.activeElement.closest('#submenu'), '↓ then →: the models of the second');
   key(d.activeElement, 'Enter'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'claude', profile: 'p-1', model: '', effort: '' });
   host({ type: 'openNewTab' }); key(d, 'Escape'); assert.strictEqual($('#menu'), null);
   // its anchor at the top right can't take the focus: Escape gives it back to what had it before the list opened, while
   // that is still in the page, else to the message box
-  $('#input').focus(); host({ type: 'openNewTab' }); assert.strictEqual(d.activeElement, row('Acme'));
+  $('#input').focus(); host({ type: 'openNewTab' }); assert.strictEqual(d.activeElement, $('#menu .newname'));
   key(d.activeElement, 'Escape'); assert.deepStrictEqual([$('#menu'), d.activeElement], [null, $('#input')], 'the message box, which had it');
   $('#t-model').focus(); host({ type: 'openNewTab' }); key(d.activeElement, 'Escape');
   assert.strictEqual(d.activeElement, $('#t-model'), 'what had it before');
@@ -1687,14 +1881,54 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     assert.strictEqual(d.activeElement, $('#input'), 'what had it, gone from the page since: the message box'); }
   d.activeElement.blur(); host({ type: 'openNewTab' }); key(d.activeElement, 'Escape');
   assert.strictEqual(d.activeElement, $('#input'), 'nothing had it: the message box');
-  // the sidebar strip's "+" is a button to the keyboard too: Enter and Space open the list, its first row focused, and
+  // the sidebar strip's "+" is a button to the keyboard too: Enter and Space open the list, its name box focused, and
   // Escape gives the focus back to it
   assert.deepStrictEqual(['role', 'tabindex', 'aria-haspopup', 'aria-expanded'].map((a) => $('#add').getAttribute(a)), ['button', '0', 'menu', 'false']);
   $('#add').focus(); key($('#add'), 'Enter');
-  assert.deepStrictEqual([d.activeElement, $('#add').getAttribute('aria-expanded')], [row('Acme'), 'true'], 'Enter: the list, its first row focused');
+  assert.deepStrictEqual([d.activeElement, $('#add').getAttribute('aria-expanded')], [$('#menu .newname'), 'true'], 'Enter: the list, its name box focused');
   key(d.activeElement, 'Escape'); assert.deepStrictEqual([$('#menu'), d.activeElement], [null, $('#add')], 'Escape: back on the "+"');
-  key($('#add'), ' '); assert.strictEqual(d.activeElement, row('Acme'), 'Space too');
+  key($('#add'), ' '); assert.strictEqual(d.activeElement, $('#menu .newname'), 'Space too');
   key(d.activeElement, 'Escape');
+  // the new tab's name, typed at the top of the list before the pick (Sean, 2026-12-22: "can we allow editing the tab name?")
+  {
+    const nm = () => $('#menu .newname'), open = (text) => { $('#add').click(); nm().value = text; }, sent = () => out.pop();
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES, newTab: NT });
+    $('#add').click();
+    assert.deepStrictEqual([$('#menu').firstElementChild, nm().value, nm().placeholder, nm().getAttribute('aria-label'), nm().maxLength, d.activeElement], [nm(), '', 'Name (optional)', 'Name of the new tab', 80, nm()], 'first in the list, empty, the focus in it');
+    nm().click(); assert($('#menu'), 'a click in it keeps the list open');
+    // ↓ and ↑ go between it and the rows, round the ends
+    key(nm(), 'ArrowUp'); assert.strictEqual(d.activeElement, row('＋ Add your own…'));
+    key(d.activeElement, 'ArrowDown'); assert.strictEqual(d.activeElement, nm());
+    key(nm(), 'ArrowDown'); key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement, nm(), '↑ from the first profile: the box');
+    // Enter: a tab on the first profile; not the Enter that ends a composed character; the other keys are the box's own
+    nm().value = '  Release 12  '; out.length = 0;
+    key(nm(), 'Enter', { isComposing: true }); key(nm(), ' '); key(nm(), 'ArrowRight');
+    assert.deepStrictEqual([out.length, !!$('#menu'), $('#submenu')], [0, true, null]);
+    key(nm(), 'Enter'); assert.deepStrictEqual([sent(), $('#menu')], [{ type: 'new', kind: PROFILES[0].vendor, profile: PROFILES[0].id, name: 'Release 12' }, null], 'trimmed, and the list closed');
+    $('#add').click(); key(nm(), 'Enter'); assert.deepStrictEqual(sent(), { type: 'new', kind: PROFILES[0].vendor, profile: PROFILES[0].id }, 'none typed: none sent');
+    open('   '); pickItem('codex'); assert.deepStrictEqual(sent(), { type: 'new', kind: 'codex', profile: 'p-c' }, 'spaces alone: none');
+    // every way to pick takes it: a profile, a model, an effort, a vendor with no profile, Add
+    open('Plan'); pickItem('codex'); assert.deepStrictEqual(sent(), { type: 'new', kind: 'codex', profile: 'p-c', name: 'Plan' });
+    open('Plan'); hover(row('claude (personal)')); submenuItems()[1].n.click();
+    assert.deepStrictEqual(sent(), { type: 'new', kind: 'claude', profile: 'p-1', model: 'fable', effort: '', name: 'Plan' });
+    open('Plan'); hover(row('claude (personal)')); hover(submenuItems()[1].n); $$('#submenu2 .it').find((x) => x.querySelector('.l').textContent === 'High').click();
+    assert.deepStrictEqual(sent(), { type: 'new', kind: 'claude', profile: 'p-1', model: 'fable', effort: 'high', name: 'Plan' });
+    open('Plan'); pickItem('＋ Add your own…'); assert.deepStrictEqual(sent(), { type: 'addProfile', open: true, name: 'Plan' });
+    $('#add').click(); assert.strictEqual(nm().value, '', 'the next list starts empty');
+    // the mouse over it closes a profile's models, as over a row that has none
+    hover(row('claude (personal)')); assert($('#submenu')); hover(nm()); assert.strictEqual($('#submenu'), null);
+    // the list drawn again keeps what is typed, and the caret; the focus is left alone where it is not in the list
+    nm().value = 'Half typed'; nm().focus(); nm().setSelectionRange(2, 4);
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] });
+    assert.deepStrictEqual([menuItems().length, nm().value, d.activeElement, nm().selectionStart, nm().selectionEnd], [4, 'Half typed', nm(), 2, 4]);
+    pickItem('Codex tab'); assert.deepStrictEqual(sent(), { type: 'new', kind: 'codex', name: 'Half typed' });
+    open('Kept'); row('claude (personal)').focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+    assert.deepStrictEqual([nm().value, d.activeElement], ['Kept', row('claude (personal)')], 'on a row: that row still');
+    $('#input').focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] });
+    assert.deepStrictEqual([nm().value, d.activeElement], ['Kept', $('#input')], 'outside the list: not taken');
+    nm().focus(); key(nm(), 'Escape'); assert.deepStrictEqual([$('#menu'), d.activeElement], [null, $('#add')], 'Escape: closed, nothing opened');
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+  }
   // the sidebar, too narrow for a list beside its row: the mouse passing over a row opens none; its › or → opens it in the
   // list's place, the list hidden, its first row the way back; ← or that row go back, a level at a time (Sean,
   // 2026-12-10: "the drill down menu overlaps and it becomes really not usable")
@@ -1738,12 +1972,17 @@ d.body.click();
 // ---- fill (handoff), clear, and back to nothing
 ev('a', { kind: 'fill', text: 'handed off' }); assert.strictEqual($('#input').value, 'handed off');
 ev('a', { kind: 'clear' }); assert.strictEqual(paneA.querySelectorAll('.msg').length, 0);
+// the last tab, in fast mode, paused: its toggle goes with it
+host({ type: 'tabs', tabs: [with_(A, { fast: true, fastState: 'cooldown' })], active: 'a' });
+assert.deepStrictEqual([$('#t-fast').hidden, $('#t-fast').className, $('#t-fast').getAttribute('aria-pressed'), /^Fast mode is paused /.test($('#t-fast').title)], [false, 'tb on cool', 'true', true]);
 $('#t-mode').click();
 host({ type: 'tabs', tabs: [], active: null });
 assert.strictEqual($('#menu'), null, 'a menu does not outlive its tab');
 assert(shown($('#empty')), 'empty state is visible with no tabs'); assert.strictEqual($('#input').disabled, true);
 assert(!shown($('#meter')), 'with no tab there is no agent to report on');
 assert.deepStrictEqual([$('#composer').className, $('#t-model .m').textContent, $('#t-mode').textContent], ['off', '', '']);
+assert.deepStrictEqual([$('#t-fast').hidden, $('#t-fast').className, $('#t-fast').getAttribute('aria-pressed'), /^Fast mode is off\. /.test($('#t-fast').title)], [true, 'tb', 'false', true], 'no tab: no fast mode to toggle, and nothing left of the tab that went');
+{ const sent = out.length; $('#t-fast').click(); assert.strictEqual(out.length, sent, 'a click on it with no tab asks for nothing'); }
 // no New tab link: the + in the view's title bar opens the list (Sean, 2026-12-12: "why can't we just have a + icon next
 // to the connection icon on the title?"), the host asking the page as the editor tab's + does
 assert.deepStrictEqual([$$('#empty button').length, $('#e-new'), /#e-new|\.empty \.btns/.test(css)], [0, null, false], 'nothing above the sessions');
@@ -2099,6 +2338,14 @@ window.close();
   assert.deepStrictEqual(p2.out, [{ type: 'ready' }], 'page script still ran');
   const evil = '<img src=x onerror="window.pwned=3"><script>window.pwned=4</script>';
   p2.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: evil, model: 'm', models: [opt('m', evil, evil)], efforts: [opt(''), opt('e', evil)], effort: 'e', mode: evil, modes: [evil], actualModel: evil })], active: 'a' });
+  // the model pill's list: a model's name, its efforts and its default effort are text in each of its two lists; and
+  // the fast mode toggle is drawn from what the tab says of it, a state that is none included
+  p2.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: evil, model: evil, effort: evil, models: [mopt(evil, evil, evil, [evil], { defaultEffort: evil, fast: true })], efforts: [opt(''), opt(evil, evil)], fast: true, fastState: evil, mode: evil, modes: [evil], actualModel: evil })], active: 'a' });
+  p2.$('#t-model').click(); p2.$$('#menu .it')[0].dispatchEvent(new p2.w.MouseEvent('mouseenter'));
+  assert.deepStrictEqual([p2.$('#menu .it .l').textContent, p2.$('#submenu .h').textContent, p2.$('#submenu .note').textContent, p2.$('#submenu .it .l').textContent],
+    [evil, evil + ' effort', 'Click the model itself for its default, ' + evil + '.', evil]);
+  assert.deepStrictEqual([p2.$('#t-fast').className, p2.$('#t-fast').children.length, p2.$('#t-fast').textContent], ['tb on', 0, '↯']);
+  p2.d.body.click();
   p2.host({ type: 'commands', kind: 'claude', list: [{ name: evil, description: evil, hint: evil }] });
   p2.host({ type: 'event', sid: 'a', ev: { kind: 'user', text: evil, queued: true } });
   p2.host({ type: 'event', sid: 'a', ev: { kind: 'tool_use', id: 't', name: evil, input: evil } });
@@ -3385,10 +3632,23 @@ window.close();
     const held = log.querySelector('.msg.waiting');
     assert.ok(held && held.textContent.includes('Waiting for your answer'), 'its place in the transcript says it waits');
     assert.strictEqual(pd.d.activeElement, pd.$('#input'), 'it does not take the keyboard from the message box');
+    // its buttons stay in view however long it is (Sean, 2026-12-22: "when the message in question is long, we do not see
+    // the buttons"): the row is held at the dock's bottom edge as the card scrolls behind it. jsdom lays nothing out, so
+    // what holds it is read from the styles: the row, straight in the card, sticky and opaque, and no box between that scrolls
+    {
+      const sheet = [...pd.d.querySelectorAll('style')].map((x) => x.textContent).join('\n'), rule = (sel) => (sheet.split('\n').find((l) => l.trim().startsWith(sel + ' {')) || '');
+      const row = dock.querySelector('.perm > .btns');
+      assert.ok(row && row === row.parentNode.lastElementChild, 'the last thing in the card');
+      assert.match(rule('.dock > .msg > .btns'), /position: sticky; bottom: 0;.*background: var\(--page-bg\)/);
+      assert.match(rule('.dock > .perm > .btns'), /background: linear-gradient\(.*warningBackground.*\), var\(--page-bg\)/, "the card's own colour, over the page's");
+      assert.match(rule('.dock'), /overflow-y: auto;.*scroll-padding-bottom: \d+px/, 'a choice reached by Tab is not left behind the row');
+      assert.ok(!/overflow/.test(rule('.perm') + rule('.ask') + rule('.msg')), 'the card itself does not scroll');
+    }
     // a sub-agent's output keeps coming: it goes into the transcript, and the prompt stays where it is
     for (let i = 0; i < 5; i++) e({ kind: 'text', text: 'sub-agent says ' + i });
     e({ kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] });
     assert.deepStrictEqual(inDock(), ['msg perm', 'msg ask'], 'several wait together, oldest first');
+    assert.ok(dock.querySelector('.ask > .btns:last-child'), "a question's buttons are held the same way");
     assert.strictEqual(log.lastElementChild.className, 'msg status waiting');
     // answered, it goes back to its own place in the transcript, settled
     dock.querySelector('.perm button').click();
@@ -3400,16 +3660,47 @@ window.close();
     assert.deepStrictEqual([dock.hidden, inDock()], [true, []], 'nothing waits: the dock is gone');
     assert.strictEqual(log.querySelectorAll('.waiting').length, 0);
     assert.strictEqual(log.querySelectorAll('.ask.done').length, 1);
-    // a prompt left unanswered when its turn ends (stopped) goes back to the transcript as it was, buttons and all
+    // a prompt left unanswered when its turn ends stays docked: it still waits on the user, as a sub-agent's card does
+    // once the turn that started the sub-agent is over (Sean, 2026-12-22: "maybe it went too far long ago, i cannot
+    // find the question anymore"). It leaves the dock once it is answered, or once Claude Code no longer waits for it
     e({ kind: 'permission', id: 'p2', tool: 'Bash', input: { command: 'rm x' }, hasSuggestions: false });
     T({ busy: false });
-    assert.deepStrictEqual([dock.hidden, log.querySelectorAll('.waiting').length], [true, 0]);
-    assert.strictEqual(log.lastElementChild.className, 'msg perm', 'back in its place, still answerable');
-    // Codex's question asked without waiting is waiting on the user after the turn too: it stays docked
+    assert.deepStrictEqual([dock.hidden, inDock(), log.querySelectorAll('.waiting').length], [false, ['msg perm'], 1], 'the turn over, it waits in the dock');
+    T({ busy: true, busySince: Date.now() }); e({ kind: 'text', text: 'the next turn' }); T({ busy: false });
+    assert.deepStrictEqual(inDock(), ['msg perm'], 'however many turns end meanwhile');
+    [...dock.querySelectorAll('.perm button')].pop().click();   // Deny
+    assert.deepStrictEqual([dock.hidden, log.querySelectorAll('.waiting').length], [true, 0], 'answered, it leaves the dock');
+    const denied = [...log.children].find((n) => n.textContent === 'Bash: deny');
+    assert.strictEqual(denied && denied.nextElementSibling.textContent, 'the next turn', 'back in its place, before what came after it');
+    // one nothing waits for any more (taken back: a Stop, its process gone, the tab restarted) leaves it too, said so
+    T({ busy: true, busySince: Date.now() });
+    e({ kind: 'permission', id: 'p3', tool: 'Bash', input: { command: 'pwd' }, hasSuggestions: false });
+    T({ busy: false });
+    e({ kind: 'taken_back', id: 'p3' });
+    assert.deepStrictEqual([dock.hidden, log.lastElementChild.textContent], [true, 'Bash: taken back']);
+    // the line at the transcript's foot says a turn waits on the user while a card in the dock does: the turn's own, or
+    // one an earlier turn left there
+    const what = pane.querySelector('.work .what');
+    T({ busy: true, busySince: Date.now() });
+    e({ kind: 'permission', id: 'p4', tool: 'Bash', input: { command: 'ls' }, hasSuggestions: false });
+    T({ busy: false }); T({ busy: true, busySince: Date.now() }); e({ kind: 'text', text: 'and on' });
+    assert.strictEqual(what.textContent, 'Waiting for your answer', "an earlier turn's card waits: said in this one");
+    e({ kind: 'question', id: 'q5', questions: [{ question: 'Which?', options: [{ label: 'A' }], multiSelect: false }] });
+    dock.querySelector('.perm button').click();
+    assert.strictEqual(what.textContent, 'Waiting for your answer', "that one answered, this turn's question still waits");
+    dock.querySelector('.ask .opt').click(); dock.querySelector('.ask .btns .primary').click();
+    assert.strictEqual(what.textContent, 'Working…', 'nothing waits');
+    T({ busy: false });
+    // as does a question Codex asked without waiting, which nothing takes back: it waits for an answer, or Dismiss
     T({ busy: true, busySince: Date.now() });
     e({ kind: 'question', id: 'cq', async: true, questions: [{ question: 'Q?', options: [] }] });
     T({ busy: false });
     assert.deepStrictEqual(inDock(), ['msg ask']);
+    // a card behind it in the dock that does hold its agent up: the line waits on that one
+    T({ busy: true, busySince: Date.now() });
+    e({ kind: 'permission', id: 'p6', tool: 'Bash', input: { command: 'ls' }, hasSuggestions: false });
+    assert.deepStrictEqual([inDock(), what.textContent], [['msg ask', 'msg perm'], 'Waiting for your answer']);
+    T({ busy: false });
     // a cleared transcript leaves nothing docked
     e({ kind: 'clear' });
     assert.deepStrictEqual([dock.hidden, inDock()], [true, []]);
@@ -3763,6 +4054,168 @@ window.close();
     const pl = page(ICONS, undefined, 176);
     assert.deepStrictEqual(pl.out.filter((m) => m.type === 'sideBarNarrow').map((m) => m.narrow), [true], 'at the minimum when loaded: said at once');
     pl.w.close();
+  }
+
+  // ---- a message nobody takes (Sean, 2026-12-22: VS Code updated an extension in place and restarted the extension
+  // host under the window; every tab's Enter emptied the box and nothing was sent, until a reload). The host says
+  // 'sent' for each message it takes; a message without one in 5 s comes back to its box, and the page says why
+  {
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    const two = [tab({ id: 'a', kind: 'claude', title: 'Claude 1' }), tab({ id: 'b', kind: 'codex', title: 'Codex 1' })];
+    const sendIn = (p, text) => { p.$('#input').value = text; p.$('#input').dispatchEvent(new p.w.Event('input', { bubbles: true })); p.$('#send').click(); };
+    const lost = (p) => p.$('#lost');
+
+    // taken: the text goes, and stays gone
+    const ok = page(ICONS, undefined, undefined, { quick: true });
+    ok.host({ type: 'tabs', tabs: two, active: 'a' });
+    sendIn(ok, 'taken');
+    assert.strictEqual(ok.$('#input').value, '', 'the box empties at once, as before');
+    await pause(120);
+    assert.strictEqual(ok.$('#input').value, '', 'a message the host took stays sent');
+    assert(!ok.shown(lost(ok)), 'and nothing is said');
+    ok.w.close();
+
+    // not taken: back in the box, sent once only, and the page says the tab lost its connection
+    const g = page(ICONS, undefined, undefined, { gone: true });
+    g.host({ type: 'tabs', tabs: two, active: 'a' });
+    assert(!g.shown(lost(g)), 'nothing said before a message is lost');
+    sendIn(g, 'first'); sendIn(g, 'second');
+    assert.strictEqual(g.$('#input').value, '', 'the box empties at once: the host is not waited for');
+    g.$('#input').value = 'a draft';
+    await pause(120);
+    assert.strictEqual(g.$('#input').value, 'first\n\nsecond\n\na draft', 'each message back, in order, before what was typed since');
+    assert.deepStrictEqual(g.out.filter((m) => m.type === 'send').map((m) => m.text), ['first', 'second'], 'nothing sent again by itself');
+    assert(g.shown(lost(g)), 'the page says so');
+    assert(/lost its connection/.test(lost(g).textContent) && /Reload Window/.test(lost(g).textContent), 'why, and what to do: ' + lost(g).textContent);
+
+    // a 'sent' late after all (a busy host): the messages went, so they leave the box again, and the note goes
+    g.host({ type: 'sent', sid: 'a' });
+    assert.strictEqual(g.$('#input').value, 'first\n\nsecond\n\na draft', 'one of two taken: the box waits for the other');
+    g.host({ type: 'sent', sid: 'a' });
+    assert.strictEqual(g.$('#input').value, 'a draft', 'both taken: only what was typed since stays');
+    assert(!g.shown(lost(g)), 'and the note goes');
+
+    // late, after the box was changed: what the person wrote is theirs, and stays
+    sendIn(g, 'edited later');
+    await pause(120);
+    assert.strictEqual(g.$('#input').value, 'edited later');
+    g.$('#input').value = 'edited later, and more';
+    g.host({ type: 'sent', sid: 'a' });
+    assert.strictEqual(g.$('#input').value, 'edited later, and more', 'a changed box is left alone');
+    assert(!g.shown(lost(g)), 'the note goes all the same: the message went');
+
+    // the tab not in front: the text goes back to its own box, not the one shown
+    g.$('#input').value = '';
+    sendIn(g, 'for a');
+    g.host({ type: 'tabs', tabs: two, active: 'b' });
+    g.$('#input').value = 'typing in b';
+    await pause(120);
+    assert.strictEqual(g.$('#input').value, 'typing in b', 'the tab in front keeps its own box');
+    g.host({ type: 'tabs', tabs: two, active: 'a' });
+    assert.strictEqual(g.$('#input').value, 'for a', 'and a\'s message waits in a\'s box');
+    g.w.close();
+
+    // the host takes messages in order, so each 'sent' is for the oldest message out: of two, the second comes back
+    const o = page(ICONS, undefined, undefined, { gone: true });
+    o.host({ type: 'tabs', tabs: two, active: 'a' });
+    sendIn(o, 'one'); sendIn(o, 'two');
+    o.host({ type: 'sent', sid: 'a' });
+    await pause(120);
+    assert.strictEqual(o.$('#input').value, 'two', 'the first was taken; the second comes back');
+    // and a message put back is older than one sent since: a late 'sent' is its, not the new one's
+    o.$('#input').value = '';
+    sendIn(o, 'newer');
+    o.host({ type: 'sent', sid: 'a' });   // 'two', late
+    assert(!o.shown(lost(o)), 'two went after all: the note goes');
+    await pause(120);
+    assert.strictEqual(o.$('#input').value, 'newer', 'the newer one, not taken, comes back');
+    assert(o.shown(lost(o)), 'and the note with it');
+    o.w.close();
+
+    // two tabs put back: the note stays until both are taken
+    const t2 = page(ICONS, undefined, undefined, { gone: true });
+    t2.host({ type: 'tabs', tabs: two, active: 'a' });
+    sendIn(t2, 'in a');
+    t2.host({ type: 'tabs', tabs: two, active: 'b' });
+    sendIn(t2, 'in b');
+    await pause(120);
+    t2.host({ type: 'sent', sid: 'b' });
+    assert.strictEqual(t2.$('#input').value, '', 'b\'s went after all');
+    assert(t2.shown(lost(t2)), 'a\'s is still out: the note stays');
+    t2.host({ type: 'sent', sid: 'a' });
+    assert(!t2.shown(lost(t2)), 'both taken: the note goes');
+    t2.w.close();
+
+    // put back twice in one tab: the box sent again holds what was typed, so when both come in late, nothing stays
+    const r = page(ICONS, undefined, undefined, { gone: true });
+    r.host({ type: 'tabs', tabs: two, active: 'a' });
+    sendIn(r, 'A');
+    r.$('#input').value = 'draft';
+    await pause(120);
+    assert.strictEqual(r.$('#input').value, 'A\n\ndraft');
+    r.$('#send').click();
+    assert.strictEqual(r.$('#input').value, '');
+    await pause(120);
+    assert.strictEqual(r.$('#input').value, 'A\n\ndraft', 'the box that was sent, back');
+    r.host({ type: 'sent', sid: 'a' }); r.host({ type: 'sent', sid: 'a' });
+    assert.strictEqual(r.$('#input').value, '', 'both went, the draft with the second: nothing stays');
+    assert(!r.shown(lost(r)));
+    r.w.close();
+
+    // a tab closed while its message waits: nothing is put anywhere, and the page carries on
+    const c = page(ICONS, undefined, undefined, { gone: true });
+    c.host({ type: 'tabs', tabs: two, active: 'b' });
+    sendIn(c, 'to a closed tab');
+    c.host({ type: 'tabs', tabs: [two[0]], active: 'a' });
+    c.$('#input').value = 'in a';
+    await pause(120);
+    assert.strictEqual(scriptFailed, false, 'no error in the page');
+    assert.strictEqual(c.$('#input').value, 'in a', 'another tab\'s box is left alone');
+    assert(!c.shown(lost(c)), 'and nothing is said: the tab is gone');
+    // a tab put back, then closed: the note goes with it
+    c.host({ type: 'tabs', tabs: two, active: 'b' });
+    sendIn(c, 'then closed');
+    await pause(120);
+    assert(c.shown(lost(c)));
+    c.host({ type: 'tabs', tabs: [two[0]], active: 'a' });
+    assert(!c.shown(lost(c)), 'the closed tab\'s note goes');
+    c.w.close();
+
+    // images: back with their message, and out again with it on a late 'sent'
+    const im = page(ICONS, undefined, undefined, { gone: true });
+    im.host({ type: 'tabs', tabs: two, active: 'a' });
+    const shot = new im.w.File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' });
+    const e = new im.w.Event('paste', { bubbles: true, cancelable: true });
+    e.clipboardData = { items: [{ kind: 'file', type: 'image/png', getAsFile: () => shot }], getData: () => '' };
+    im.$('#input').dispatchEvent(e);
+    const thumbs = () => im.$$('#shots .shot img').map((n) => n.getAttribute('src'));
+    for (let i = 0; i < 20 && !thumbs().length; i++) await pause(5);
+    assert.deepStrictEqual(thumbs(), ['data:image/png;base64,iVBORw==']);
+    sendIn(im, 'with a picture');
+    assert.deepStrictEqual(im.out.filter((m) => m.type === 'send').map((m) => (m.images || []).length), [1], 'sent with its image');
+    assert.deepStrictEqual(thumbs(), [], 'and the image left the box with it');
+    await pause(120);
+    assert.strictEqual(im.$('#input').value, 'with a picture');
+    assert.deepStrictEqual(thumbs(), ['data:image/png;base64,iVBORw=='], 'the image is back with its message');
+    im.host({ type: 'sent', sid: 'a' });
+    assert.strictEqual(im.$('#input').value, '', 'a late sent: the text goes');
+    assert.deepStrictEqual(thumbs(), [], 'and the image too, so it is not sent twice');
+    assert(!im.shown(im.$('#shots')));
+    im.w.close();
+
+    // a tab update while text is put back (a busy host can send its tabs before its late 'sent'): the tabs are all still
+    // open, so the text put back is kept, and the late 'sent' still takes it out
+    const u = page(ICONS, undefined, undefined, { gone: true });
+    u.host({ type: 'tabs', tabs: two, active: 'a' });
+    sendIn(u, 'before the update');
+    await pause(120);
+    assert.strictEqual(u.$('#input').value, 'before the update');
+    u.host({ type: 'tabs', tabs: two, active: 'a' });
+    assert(u.shown(lost(u)), 'a tab update with the same tabs: the note stays');
+    u.host({ type: 'sent', sid: 'a' });
+    assert.strictEqual(u.$('#input').value, '', 'the late sent still takes the text out, so it is not sent twice');
+    assert(!u.shown(lost(u)), 'and the note goes');
+    u.w.close();
   }
   if (!scriptFailed) process.exitCode = 0;   // it got here: the 1 set at the top is cleared, unless a page script failed
   console.log('PAGE OK');

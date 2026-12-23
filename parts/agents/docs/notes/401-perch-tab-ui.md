@@ -67,7 +67,9 @@ other vendor's record. Perch does not rewrite the prompt or manufacture a shared
 A permission request or a question that waits for the user is drawn in a **dock** under the
 transcript, and goes back to its place in the transcript once answered (2026-11-28: Agentic Works'
 [note 103](../../../../docs/notes/103-perch.md#dock)). It leaves the transcript where it is scrolled
-(2026-12-20).
+(2026-12-20). A long card scrolls in the dock with its buttons held in view at the dock's bottom edge
+(2026-12-22). It stays docked until it is answered or taken back, however many turns end meanwhile
+(2026-12-22).
 
 The bottom of the transcript holds transient work state and panels that need more vertical space:
 
@@ -85,12 +87,32 @@ message and attachments stay in place when the active tab changes.
 | Files | `@` file picker | `@` file picker |
 | Commands | Claude Code slash commands | Codex commands when available |
 | Context | context ring and prompt-cache clock | IDE-context switch |
-| Model | model and effort pill | model and effort menu |
+| Model | model and effort pill, and a `↯` toggle for fast mode on a model that has it | model and effort menu |
 | Authority | Ask, Edits, Plan, Auto, Bypass | Read only, Workspace, Full access |
 | Input | dictation, send/stop | dictation, send/stop |
 
 The composer says how the next message will run. Account limits and navigation to another vendor
 do not belong in it.
+
+The model control opens the tab's models, and a model's › its efforts, drawn as the footer's
+destination list draws a destination's models below (2026-12-22). Fast mode is no part of that
+list: on a Claude model that has it, a `↯` toggle beside the pill turns it on and off, as the IDE
+context toggle does its own ([note 110](110-features.md#n110)).
+
+**A message nobody takes** (Sean, 2026-12-22: "every chat tab, i put in a prompt and enter or click the send button, the
+line just goes away, nothing happens. i had to reload vscode"). VS Code updated the Claude Code extension in place and
+restarted the extension host under the window; the pages stayed, posting to a host that was gone, and emptied the box
+each time. Now the host answers each `send` it takes with `{ type: 'sent', sid }`, to the page it came from (none for a
+tab that is gone). The box still empties at once, but each message waits in the page for its `sent`; one still waiting
+after 5 s comes back to its own tab's box, with that tab's other waiting messages, in order and before what was typed
+since, its images with it, and a strip above the box says the tab lost its connection and to run Developer: Reload
+Window. Nothing is sent again by itself. The host takes messages in order, so each `sent` is for the tab's oldest
+message out: one put back before one sent since. A `sent` that comes late after all (a host busy that long) takes the
+messages out of the box again, their images too, once all of that tab's put back are taken and if the box still holds
+what was put back (a box the person changed is theirs); the strip goes once no tab has any out. A tab put back twice was
+sent again in between, so what it keeps is what was typed after that. A tab that closes takes its messages with it. The
+5 s and the strip's words are the build's calls. Tests: `test/page.test.js` (a page whose host is gone),
+`test/host.test.js`. Built on works7 and merged locally into main in `4aaa2430` (2026-12-22) and included in 1.1.54.
 
 ## The footer today
 

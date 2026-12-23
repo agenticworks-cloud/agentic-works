@@ -2,6 +2,8 @@
 // Which emails count (note 117): the rules for checks 2 and 3, as pure functions over Graph's message shape. The
 // check reads sender and type first and the headers last, since the headers cost a Graph call for each message.
 
+const crypto = require('node:crypto');
+
 const AUTOMATED_PARTS = ['noreply', 'no-reply', 'donotreply', 'do-not-reply'];
 const AUTOMATED_NAMES = new Set(['notification', 'notifications', 'mailer-daemon', 'postmaster', 'bounce']);
 const EVENT_TYPES = new Set(['#microsoft.graph.eventMessage', '#microsoft.graph.eventMessageRequest',
@@ -66,4 +68,33 @@ function ccOnly(messages, mine) {
   return found;
 }
 
-module.exports = { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim, ccOnly };
+// His own rules (note 139): the same sender's address and the same subject, for emails that arrive after its start.
+
+// The subject as a rule keeps it: as shown, with the secret check's hiding, as a record keeps one.
+const ruleSubject = (subject, hide = (t) => t) => hide(cleanSubject(subject));
+
+// The one spelling of an address or a subject to compare: any case, its ends trimmed.
+const same = (text) => text.trim().toLowerCase();
+
+const ruleKey = (address, subject) =>
+  crypto.createHash('sha1').update(`${same(address)}\n${same(subject)}`).digest('hex');
+
+const ruleMatches = (rule, message, hide) => addressOf(message.from) === rule.address.toLowerCase() &&
+  same(ruleSubject(message.subject, hide)) === same(rule.subject) &&
+  Date.parse(message.receivedDateTime) > Date.parse(rule.start);
+
+const domainOf = (address) => address.slice(address.lastIndexOf('@') + 1).toLowerCase();
+
+// Outside is a domain none of his addresses `mine` has; an address with no @ (Exchange's own form) is inside.
+const fromOutside = (address, mine) => address.includes('@') &&
+  ![...mine].some((a) => domainOf(a) === domainOf(address));
+
+// Exchange's word on the sender. Only the first line counts: it adds its own above any the sender wrote.
+function senderConfirmed(headers) {
+  const first = (Array.isArray(headers) ? headers : []).find((h) =>
+    h && typeof h.name === 'string' && h.name.trim().toLowerCase() === 'authentication-results');
+  return !!first && /(?:^|[\s;])compauth\s*=\s*pass\b/i.test(String(first.value));
+}
+
+module.exports = { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim, ccOnly,
+  ruleSubject, ruleKey, ruleMatches, fromOutside, senderConfirmed };

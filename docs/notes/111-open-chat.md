@@ -39,10 +39,16 @@ one case of a general action.
 - **A click sends nothing** *(Sean, 2026-12-05: "if there's already an existing transcript, just open the transcript
   with no prompt. if there's no transcript, create a new session(tab), and enter TL;DR but without summitting it as a
   prompt.")*. A chat that exists is shown as it is; a new one waits with TL;DR in its box, for Sean to send or
-  change. Until then every click sent a prompt asking, in one line, for the latest thing on the item *(Sean,
-  2026-12-01: "it should say TL;DR or what is it about in a single line … and the result should show up in the
-  chat"; "if i look at a team chat after a few months, i don't want claude to go through the whole history. i need
-  only the newest thing. otherwise, i'll drill down with prompts myself"; "the same just latest")*.
+  change. **Since 2026-12-22 a new chat's box is empty** *(Sean: "leave the box empty"; empty-ask-box, merged locally
+  into main in `55488667` and included in 1.1.54)*: Needs you's chats and emails come with their TL;DR made ahead
+  ([note 129](129-needs-you-ready-ahead.md)), and the word in the box of every other item's chat had become something
+  to delete. The box takes the keyboard, and wherever this note says a new chat has TL;DR in its box, it now has
+  nothing. A chat made before that and still waiting loses its TL;DR when its window reloads for the new build, as
+  every tab's box is emptied then (*Known limits*). Until 2026-12-05 every click sent a prompt asking, in one line,
+  for the latest thing on the item *(Sean, 2026-12-01: "it should say TL;DR or what is it about in a single line …
+  and the result should show up in the chat"; "if i look at a team chat after a few months, i don't want claude to go
+  through the whole history. i need only the newest thing. otherwise, i'll drill down with prompts myself"; "the same
+  just latest")*.
 - **The same look in every view:** a tiny footer at the bottom of the view with **Open chat** right-aligned *(Sean:
   "to keep the same look and feel and experience, do we want to use a tiny footer where it has a link to chat,
   right aligned?")*, always worded **Open chat** *(Sean)*. Changed on 2026-12-01, released in 1.1.32: the link reads
@@ -304,9 +310,11 @@ ids are in the chat's first message (*The sentence naming the item*).
   ("this post" or "this reply", and "this channel's", in a channel). It is there only while the footer's **Ask** is
   (the Agents part's command is there), and not on a deleted message or one still being sent, which have no hover
   bar.
-- **The box:** a chat still waiting for its first message, with TL;DR untouched in its box, gets the line in place
-  of TL;DR. A box whose last line is the line already is left as it is, so a second click doesn't add it twice. A
-  chat in the middle of a turn gets the line all the same: its box is free while the turn runs.
+- **The box:** the line goes in alone when the box is empty, else on a line of its own after what is there. Until
+  2026-12-22 it took the place of an untouched TL;DR in a chat still waiting for its first message. Nothing puts one
+  there now, so a TL;DR in the box is one Sean typed, and it stays *(my call, agreed)*. A box whose last line is the
+  line already is left as it is, so a second click doesn't add it twice. A chat in the middle of a turn gets the line
+  all the same: its box is free while the turn runs.
 - **The clipboard** takes the line whenever the chat can't: open or being made in another window, a failure, or an
   Agents part from before `fill`. The word under the message says where the chat is, as the footer would, then
   "The line about this message is on the clipboard." It shows for 8 s, in the description colour, not as an error;
@@ -388,7 +396,7 @@ Parts call each other only through commands, and a call to a part that is off fa
   the command needed, and a chat mid-turn or moved to Codex gave `busy` (shown, not sent); a `prompt` given now is
   ignored, and `about` may be left out *(my calls)*.
 - Since 2026-12-06 the spec may carry `fill`, a line for the box of the chat shown in this window (a Teams message's
-  Ask): a new chat gets it in place of TL;DR, any other on a line of its own (*A message's Ask*). The result then
+  Ask): a new chat gets it alone in its box, any other on a line of its own (*A message's Ask*). The result then
   carries `filled: true` when it went in: with `opened` or `created`, or `pending` for this window's new chat whose
   first turn is running. Without `filled` the line is the caller's to place; the Teams part puts it on the clipboard
   *(my calls)*.

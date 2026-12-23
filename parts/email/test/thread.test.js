@@ -11,7 +11,9 @@ const { createStore, accountIn } = require('../src/store');
 const { createSavedTabs } = require('../src/savedTabs');
 const { createGraph } = require('../src/graph');
 const { createMail } = require('../src/mail');
-const { treeOf } = require('../src/htmlTree');
+const { treeOf, loadParser } = require('../src/htmlTree');
+test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
+const { treeWorker, htmlTreeOf } = require('../src/htmlTreeWorker');
 const ext = require('../src/extension');
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -68,8 +70,8 @@ function fakeMail() {
 
 /** Threads with a fake mail and the real store; `world.signIn` is null while nobody is signed in. An email's tree is
  *  made on the test's thread (htmlTree's treeOf), so what the host does with it is let run in a few ticks; with
- *  o.worker, in the worker, as in Agentic Works. o.htmlTree stands in for either, and o.readClock for the clock a read's
- *  time is told by. */
+ *  o.worker, in a worker: Email's own, as in Agentic Works, for true, else the one given (htmlTreeWorker's treeWorker).
+ *  o.htmlTree stands in for either, and o.readClock for the clock a read's time is told by. */
 function make(o = {}) {
   ui.panels.length = 0; ui.opened = []; ui.out = [];
   const dir = tmp();
@@ -83,7 +85,7 @@ function make(o = {}) {
   const threads = new Threads({
     extensionUri: MEDIA, now: () => T0, signIn: () => world.signIn, store: () => store, saved, account: () => accountIn(path.join(dir, 'email')),
     faces: o.faces, photosDir: o.photosDir, faceRepaintMs: o.faceRepaintMs, onCleared: () => { world.cleared++; }, chatEveryMs: o.chatEveryMs, serial: o.serial, fetchWeb: o.fetchWeb, log: (l) => world.logs.push(String(l)),
-    ...(o.worker ? {} : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
+    ...(o.worker ? (o.worker === true ? {} : { treeWorker: o.worker }) : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
   });
   return Object.assign(world, { threads, store, saved, state, panels: () => ui.panels.filter((p) => p.viewType === 'pigeon.thread') });
 }
@@ -510,13 +512,34 @@ test("an email whose HTML is too big to show as written shows as text, gone thro
   assert.strictEqual(said().length, 1, 'gone through once');
 });
 
-test("an email's tree is made off the host's thread: the host goes on with its other work meanwhile", async () => {
+test("an email's tree is made in Email's own worker in Agentic Works", async () => {
   const w = make({ worker: true });
   w.mail.threads['conv-1'] = [msg('m1')];
-  // one tag with 30,000 attributes (200 KB): parse5 looks for each among those before it, about a second in one step
-  let html = '<p';
-  for (let i = 0; i < 30000; i++) html += ` a${i}`;
-  w.mail.html['conv-1'] = { m1: html + '>Hi</p>' };
+  w.mail.html['conv-1'] = { m1: '<p>Hi</p>' };
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  for (let i = 0; i < 500 && !lastThread(panel); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepStrictEqual(carried(lastThread(panel).messages[0]), written('<p>Hi</p>'));
+  w.threads.dispose();
+});
+
+test("Email stopping stops Email's own worker in Agentic Works: a tree asked of it isn't made", async () => {
+  const w = make({ worker: true });
+  const asked = htmlTreeOf('<p>x</p>');   // asked of Email's own worker, as Threads' trees are
+  w.threads.dispose();
+  assert.strictEqual((await asked).over, 'failed');
+  assert.strictEqual((await htmlTreeOf('<p>x</p>')).over, null, 'one asked for after is made');
+});
+
+// A worker whose thread an email holds as long as it asks, in one step (heldTreeWorker.js), as parse5 7 held it a second
+// or more on one tag with 30,000 attributes
+const heldWorker = treeWorker(path.join(__dirname, 'heldTreeWorker.js'));
+
+test("an email's tree is made off the host's thread: the host goes on with its other work meanwhile", async () => {
+  const w = make({ worker: heldWorker });
+  w.mail.threads['conv-1'] = [msg('m1')];
+  w.mail.html['conv-1'] = { m1: '<!--hold 1000--><p>Hi</p>' };   // a second's work, in one step
   let ticks = 0;
   const timer = setInterval(() => ticks++, 10);
   const t = performance.now();
@@ -533,11 +556,9 @@ test("an email's tree is made off the host's thread: the host goes on with its o
 });
 
 test("Email stopping stops the tree being made in the worker: the email shows as text, and the log says so", async () => {
-  const w = make({ worker: true });
+  const w = make({ worker: heldWorker });
   w.mail.threads['conv-1'] = [msg('m1')];
-  let html = '<p';   // a second's work, as above
-  for (let i = 0; i < 30000; i++) html += ` a${i}`;
-  w.mail.html['conv-1'] = { m1: html + '>Hi</p>' };
+  w.mail.html['conv-1'] = { m1: '<!--hold 5000--><p>Hi</p>' };   // past its deadline, in one step
   w.threads.open('conv-1');
   const panel = w.panels()[0];
   await ready(panel);   // its tree has been asked of the worker

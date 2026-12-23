@@ -8,6 +8,7 @@ const { renderMarkdown } = require('./markdown');
 const { RULES: SECRET_RULES, findSecrets, ignoreTest, entropy, sha256Hex } = require('./secretCheck');
 const { WAY_LABELS } = require('./profiles');
 const { typed: typedTopic, TYPED } = require('./topic');
+const { FAST_COST } = require('./models');
 
 // which links are the Jira part's (note 130): this file's source is written into the page, which gets `self.jiraLinks`
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
@@ -87,7 +88,7 @@ ${glyphCss}
   @keyframes fadein { from { opacity: 0; } }
   /* what the agent is doing, said where the eye is: under the last thing in the transcript, above the message */
   /* prompts waiting on the user, between the transcript and the message box: output that follows cannot carry them off */
-  .dock { flex: none; max-height: 55%; overflow-y: auto; padding: 6px 10px 0; border-top: 1px solid var(--vscode-panel-border); }
+  .dock { flex: none; max-height: 55%; overflow-y: auto; scroll-padding-bottom: 40px; padding: 6px 10px 0; border-top: 1px solid var(--vscode-panel-border); }
   .dock > .msg:last-child { margin-bottom: 4px; }
   .msg.waiting { font-style: italic; }
   .work { flex: none; display: flex; align-items: center; gap: 7px; padding: 2px 12px 6px; font-size: 12px; color: var(--vscode-descriptionForeground); }
@@ -279,6 +280,11 @@ ${glyphCss}
   .ask .btns button, .status .btns button { font-size: 11px; padding: 3px 12px; border-radius: 3px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   .ask .btns button.primary, .status .btns button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   .ask .btns button:disabled { opacity: .45; cursor: default; }
+  /* a waiting card's buttons stay in view however long the card is: the row is held at the dock's bottom edge, over the
+     card's text as it scrolls behind. It reaches the card's edges, in the card's own colour */
+  .dock > .msg > .btns { position: sticky; bottom: 0; z-index: 1; margin: 0 -8px -6px; padding: 6px 8px; border-radius: 0 0 5px 5px; background: var(--page-bg); }
+  .dock > .perm > .btns { background: linear-gradient(var(--vscode-inputValidation-warningBackground, transparent), var(--vscode-inputValidation-warningBackground, transparent)), var(--page-bg); }
+  .dock > .ask > .btns { margin: 0 -10px -10px; padding: 6px 10px 10px; border-radius: 0 0 7px 7px; }
   .ask.done { border-color: var(--vscode-panel-border); padding: 6px 10px; }
   .ask.done .q { margin: 2px 0; } .ask.done .t { display: inline; font-weight: 500; margin: 0 6px 0 0; }
   .ask.done .a { color: var(--accent, var(--vscode-textLink-foreground)); font-weight: 600; }
@@ -323,6 +329,12 @@ ${glyphCss}
   input.forkname { flex: 0 1 18em; width: 18em; min-width: 6em; font: inherit; font-size: 12px; padding: 0 4px; height: 18px; vertical-align: middle;
     color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); border-radius: 2px; outline: none; }
 
+  /* the new tab's name, at the top of the "+" list (newTabMenu) */
+  .pop input.newname { display: block; box-sizing: border-box; width: calc(100% - 8px); margin: 4px 4px 2px; font: inherit; padding: 0 6px; height: 24px;
+    color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; outline: none; }
+  .pop input.newname:focus { border-color: var(--vscode-focusBorder); }
+  .pop input.newname::placeholder { color: var(--vscode-input-placeholderForeground); }
+
   /* composer: the message on top, the tools in a row beneath. Each kind of tab takes its own vendor's look. */
   #composer { --accent: #D97757; margin: 0 8px 4px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 10px; background: var(--vscode-input-background); flex: none; display: flex; flex-direction: column; }
   #composer:focus-within { border-color: var(--accent); }
@@ -332,6 +344,8 @@ ${glyphCss}
   /* pasted images wait above the message */
   /* the secret check: a strip above the composer while a message that looks like it holds a key waits (note 110) */
   #secret { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-charts-yellow)); border-radius: 8px; background: var(--vscode-inputValidation-warningBackground, transparent); flex: none; font-size: 12px; }
+  #lost { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 8px; background: var(--vscode-inputValidation-errorBackground, transparent); flex: none; font-size: 12px; }
+  #lost[hidden] { display: none; }
   #secret .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   #secret .why { margin-top: 6px; color: var(--vscode-descriptionForeground); }
   /* what it found: a row per value, with its line, its rule and the value in its line; the rows line up, and scroll when many */
@@ -412,6 +426,11 @@ ${glyphCss}
   /* the IDE-context toggle says its state by colour alone: green when on, grey when off */
   #t-ide { color: var(--vscode-descriptionForeground); opacity: .75; }
   #t-ide.on { color: var(--vscode-charts-green, var(--vscode-testing-iconPassed)); opacity: 1; }
+  /* the fast-mode toggle (note 110), Claude Code's own mark beside the model pill, says its state the same way: grey
+     when off, the accent colour when on, and half-lit while it is on and the session is at standard speed for now */
+  #t-fast { justify-content: center; min-width: 20px; padding: 0 3px; font-size: 14px; color: var(--vscode-descriptionForeground); opacity: .75; }
+  #t-fast.on { color: var(--accent); opacity: 1; }
+  #t-fast.cool { opacity: .5; }
   /* a neutral disc mixed from the text colour, so it shows on any theme; a theme's secondary button colour can match the box */
   #composer.codex #send { width: 30px; height: 30px; border-radius: 50%; background: rgba(128,128,128,.4); background: color-mix(in srgb, var(--vscode-foreground) 26%, transparent); color: var(--vscode-foreground); }
   #composer.codex #send.stop { background: var(--vscode-foreground); color: var(--vscode-editor-background); }
@@ -560,6 +579,7 @@ ${glyphCss}
   <div id="tabs"><div id="add" title="New tab" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false">+</div></div>
   <div id="panes"><div class="empty" id="empty"><div id="past" hidden></div></div></div>
   <div id="secret" role="alert" hidden><div class="say"></div><div class="found"></div><div class="why" hidden></div><div class="acts"><button type="button" class="primary" data-act="send">Send anyway</button><button type="button" data-act="allow">Not a secret</button><button type="button" data-act="folderOff" title="Turn the secret check off for this tab's folder, in its .vscode/settings.json, and send">Off for this repo</button><button type="button" data-act="edit">Edit</button><button type="button" data-act="why">Why?</button></div></div>
+  <div id="lost" role="alert" hidden>This tab lost its connection to Agentic Works, as when VS Code updates an extension while it runs: your message wasn't sent, and it's back in the box. Run Developer: Reload Window to connect again, then send it.</div>
   <div id="composer" class="off">
     <div id="shots" hidden></div>
     <div id="chips" hidden></div>
@@ -570,6 +590,7 @@ ${glyphCss}
       <span class="tb" id="t-ctx" hidden></span>
       <span class="tb" id="t-cache" hidden></span>
       <button class="tb" id="t-model" disabled><span class="m"></span><span class="e"></span><span class="chev"></span></button>
+      <button class="tb" id="t-fast" hidden aria-pressed="false">↯</button>
       <span class="sep" hidden></span>
       <button class="tb" id="t-ide" hidden aria-pressed="false"></button>
       <span class="sp"></span>
@@ -593,7 +614,7 @@ ${glyphCss}
   const $ = (id) => document.getElementById(id);
   const $tabs = $('tabs'), $add = $('add'), $panes = $('panes'), $empty = $('empty');
   const $composer = $('composer'), $input = $('input'), $send = $('send');
-  const $tAdd = $('t-add'), $tSlash = $('t-slash'), $tCtx = $('t-ctx'), $tCache = $('t-cache'), $tModel = $('t-model'), $tMode = $('t-mode'), $tIde = $('t-ide'), $tMic = $('t-mic'), $sep = document.querySelector('#tools .sep');
+  const $tAdd = $('t-add'), $tSlash = $('t-slash'), $tCtx = $('t-ctx'), $tCache = $('t-cache'), $tModel = $('t-model'), $tFast = $('t-fast'), $tMode = $('t-mode'), $tIde = $('t-ide'), $tMic = $('t-mic'), $sep = document.querySelector('#tools .sep');
   const panes = new Map();   // sid -> pane state
   const commands = { claude: [], codex: [] };
   let tabs = [], active = null, menu = null, menuOwner = null, menuAnchor = null, submenu = null, submenuParent = null, submenu2 = null, submenu2Parent = null;
@@ -977,7 +998,7 @@ ${glyphCss}
     const dock = el('div', 'dock'); dock.hidden = true;  // prompts waiting on the user: see dockIt
     root.append(pinned, log, jump, dock, work, subs, bgs, mx, ix, pu); $panes.append(root);
     const sent = [];                                // what the user has sent in this tab, oldest first, for the arrow keys
-    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, wasBusy: false, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', asking: 0, cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, tail: [], tldr: null, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
+    const p = { sid: tab.id, sent, hist: null, root, log, jump, dock, pinned, pinnedTo: null, pinRaf: 0, work, ring, wi, wiBroken: '', what, topic, took, endTopic, topicLine, holdTopic: false, editing: null, subs, subsOpen: false, bgs, bgsOpen: false, tasks, taskRows: new Map(), mx, mxOpen: false, mxData: null, mxSort: { key: 'cost', dir: -1 }, ix, ixOpen: false, ixData: null, ixTimer: null, pu, puOpen: false, doing: '', cards: new Map(), live: null, liveText: '', tools: {}, queued: {}, tail: [], tldr: null, draft: '', shots: [], sentAnyway: new Set(), kind: tab.kind, answer: '', stick: true };
     // The transcript keeps to its end until the user scrolls away from it, and returns to keeping to it when they scroll
     // back. It is held there when the pane changes size too: a page is given its transcript before it has its final shape.
     log.addEventListener('scroll', () => { if (log.clientHeight) p.stick = atEnd(log); syncJump(p); repin(p); });
@@ -992,9 +1013,7 @@ ${glyphCss}
   const span = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
   function syncWork(sid) {
     const p = panes.get(sid), t = tabs.find((x) => x.id === sid); if (!p) return;
-    const busy = !!(t && t.busy), was = p.work.hidden;
-    if (p.wasBusy && !busy) settleDock(p);
-    p.wasBusy = busy;
+    const busy = !!(t && t.busy), was = p.work.hidden, waits = holdsUp(p);
     const bg = (t && Array.isArray(t.background)) ? t.background : [];
     const compacting = !!(t && t.compacting);   // Claude compacts its context, in a turn or between turns: since when
     p.work.hidden = !busy && !bg.length && !compacting;
@@ -1014,7 +1033,7 @@ ${glyphCss}
     const named = (words) => { if (p.tasks.textContent !== words) p.tasks.textContent = words; return p.tasks; };
     p.tasks.title = bg.length ? p.work.title + '\\nClick for each, with a Stop of its own' : '';
     if (!busy && (bg.length || compacting)) {     // between turns, what runs on in the background (Claude Code's tasks, its compacting): quieter than a turn
-      p.doing = ''; p.asking = 0; p.subs.hidden = true;
+      p.doing = ''; p.subs.hidden = true;
       p.work.className = 'work bg';
       // Claude Code compacting a tab left idle is said first, the tasks counted beside it (Sean, 2026-12-11)
       if (compacting) {
@@ -1027,9 +1046,9 @@ ${glyphCss}
       }
       p.took.title = '';
     } else if (busy) {
-      p.work.className = 'work' + (p.asking ? ' ask' : '');
+      p.work.className = 'work' + (waits ? ' ask' : '');
       // compacting in a turn is said in place of what it does, which goes on once it is done (Sean, 2026-12-11)
-      if (!still) p.what.textContent = p.asking ? 'Waiting for your answer' : compacting ? 'Compacting…' : (p.doing || 'Working') + '…';
+      if (!still) p.what.textContent = waits ? 'Waiting for your answer' : compacting ? 'Compacting…' : (p.doing || 'Working') + '…';
       let words = t.busySince ? span(Date.now() - t.busySince) : '';
       if (t.queued) words += (words ? ' · ' : '') + t.queued + ' queued';
       setParts(p.took, bg.length ? [words + (words ? ' · ' : ''), named(bg.length + ' in the background')] : [words]);
@@ -1046,7 +1065,7 @@ ${glyphCss}
         p.subs.hidden = !p.subsOpen;
         if (p.subsOpen) subsTable(p.subs, sa.list);
       } else { p.took.title = ''; p.subs.hidden = true; }
-    } else { p.doing = ''; p.asking = 0; p.subs.hidden = true; }
+    } else { p.doing = ''; p.subs.hidden = true; }
     // the list of the tasks in the background, as opened from the line: closed once none runs, so the next start closed
     if (!bg.length) p.bgsOpen = false;
     p.bgs.hidden = !p.bgsOpen; p.tasks.setAttribute('aria-expanded', String(p.bgsOpen));
@@ -1055,7 +1074,7 @@ ${glyphCss}
     // while it works, the company's mark being drawn or Claude's splash breathing), in the theme's light or dark; the
     // spinner otherwise, or when the file can't be shown
     const cls = document.body.classList, light = cls.contains('vscode-light') || cls.contains('vscode-high-contrast-light');
-    const icon = busy && !p.asking && t.workIcon ? String((light ? t.workIcon.light : t.workIcon.dark) || '') : '';
+    const icon = busy && !waits && t.workIcon ? String((light ? t.workIcon.light : t.workIcon.dark) || '') : '';
     const moving = !!icon && icon !== p.wiBroken;
     if (moving && p.wi.getAttribute('src') !== icon) p.wi.src = icon;
     p.wi.hidden = !moving; p.ring.hidden = moving;
@@ -1573,7 +1592,9 @@ ${glyphCss}
   function turnOver(p) { if (p.tail.length && p.tail[0].replayed) p.tail.shift(); }
   // A prompt waiting on the user goes to the pane's dock, above the message box, so the output that follows (a sub-agent
   // still running, say) cannot carry it off; its place in the transcript says it waits. It never takes the keyboard.
-  // Answered, or left when its turn ends, it goes back to that place (Sean, 2026-11-28: "the question just flows up away").
+  // Answered, or taken back (Claude Code no longer waits for it), it goes back to that place; till then it stays,
+  // however many turns end meanwhile: a sub-agent's card waits on after the turn that started it (Sean, 2026-11-28:
+  // "the question just flows up away"; 2026-12-22: "i cannot find the question anymore").
   function dockIt(p, d) {
     const held = el('div', 'msg status waiting', 'Waiting for your answer, below');
     d.replaceWith(held); d.held = held; p.dock.append(d); p.dock.hidden = false; pin(p);
@@ -1583,8 +1604,8 @@ ${glyphCss}
     d.held.replaceWith(d); d.held = null;
     p.dock.hidden = !p.dock.children.length; pin(p);
   }
-  // a turn is over: what waits for it can no longer be answered into it, so back to the transcript as it is
-  function settleDock(p) { for (const d of [...p.dock.children]) if (!d.keepDocked) undock(p, d); }
+  // whether a card in the dock holds its agent up: any but a question Codex asked without waiting, which carried on
+  function holdsUp(p) { return [...p.dock.children].some((d) => !d.async); }
   /** A line of plain text whose web addresses are links; the webview opens them in the browser. */
   function linkified(text) {
     const f = document.createDocumentFragment(); const re = /https?:\\/\\/[^\\s<>()]+[^\\s<>().,;:!?'"]/g; let at = 0, m; const t = String(text || '');
@@ -1642,6 +1663,24 @@ ${glyphCss}
   // what a choice resolves to: "default · Opus 5.5" reads as "Opus 5.5", and a bare "default" as nothing
   function resolved(list, value) { const o = (list || []).map((x) => (typeof x === 'string' ? { value: x, label: x } : x)).find((x) => x.value === (value || '')); return o ? o.label.replace(/^default( · )?/, '') : String(value || ''); }
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // Fast mode (note 110), a Claude tab's alone, and its toggle beside the model pill. On (fastOn) is what the tab chose,
+  // and also what its process says is on, or paused, in a tab that did not choose it: shown as it stands, so that a
+  // click turns it off. The host forgets what the process said as it asks for a change, so the toggle follows a click
+  // at once
+  const fastOn = (t) => !!t && t.kind === 'claude' && (!!t.fast || t.fastState === 'on' || t.fastState === 'cooldown');
+  // whether the tab's model has fast mode, as the host's list says (a model's fast)
+  const fastHere = (t) => { const o = (t.models || []).find((x) => x.value === (t.model || '')); return !!(o && o.fast); };
+  // on, and at standard speed for now: paused after a rate limit (cooldown), or chosen and off as its process says,
+  // which is Claude Code still checking that it can be used (a refusal turns the tab's choice off, with a line)
+  const fastWaits = (t) => fastOn(t) && (t.fastState === 'cooldown' || t.fastState === 'off');
+  // its hover text: how it stands, what a click does, and what fast mode costs, however it stands
+  const FAST_COST = ${JSON.stringify(FAST_COST)};
+  const FAST_HINT = {
+    off: 'Fast mode is off. Click to turn on. ' + FAST_COST,
+    on: 'Fast mode is on. Click to turn off. ' + FAST_COST,
+    paused: 'Fast mode is paused after a rate limit: standard speed until it is back. Click to turn off. ' + FAST_COST,
+    checking: 'Fast mode is on, and Claude Code is still checking that it can be used: standard speed until it says. Click to turn off. ' + FAST_COST,
+  };
 
   function syncComposer() {
     const t = cur(), claude = !!t && t.kind === 'claude';
@@ -1656,6 +1695,12 @@ ${glyphCss}
     $tModel.classList.toggle('off', !!(t && t.off));   // the session runs another model than the one chosen: the pill names it, marked
     $tSlash.hidden = !claude || !commands.claude.length;
     $tCtx.hidden = !claude; $tCache.hidden = !claude;
+    // the fast-mode toggle: there on a model that has fast mode, and wherever fast mode is on, so that it can be
+    // turned off; lit while on, half-lit while it waits (fastWaits)
+    const fast = fastOn(t), cool = fastWaits(t);
+    $tFast.hidden = !(claude && (fast || fastHere(t)));
+    $tFast.className = 'tb' + (fast ? ' on' : '') + (cool ? ' cool' : ''); $tFast.setAttribute('aria-pressed', String(fast));
+    $tFast.title = !fast ? FAST_HINT.off : !cool ? FAST_HINT.on : t.fastState === 'cooldown' ? FAST_HINT.paused : FAST_HINT.checking;
     if (!t) { syncVoice(); $tModel.querySelector('.m').textContent = ''; $tModel.querySelector('.e').textContent = ''; $tMode.textContent = ''; $send.disabled = true; $send.className = ''; $send.innerHTML = SVG.up; return; }
 
     const model = t.off ? t.off.label : resolved(t.models, t.model) || (onGatewayTab(t) ? 'default' : claude ? 'Claude' : 'Codex');   // on a gateway whose file names no model, the default has no name to show
@@ -1741,17 +1786,17 @@ ${glyphCss}
     grow(); focusInput();
   }
 
-  // A line naming something (a Teams message's Ask): alone in an empty box or in place of replace (an untouched TL;DR),
-  // else on a line of its own after the draft, its trailing space dropped; a box whose last line it is already is left
-  // as it is. The host does the same with a tab's waiting text (extension.js, onALine).
-  function onALine(box, text, replace) {
+  // A line naming something (a Teams message's Ask): alone in an empty box, else on a line of its own after the draft,
+  // its trailing space dropped; a box whose last line it is already is left as it is. The host does the same with a
+  // tab's waiting text (extension.js, onALine).
+  function onALine(box, text) {
     const b = String(box || '').replace(/\\s+$/, ''), t = text.replace(/\\s+$/, '');
-    if (!b || (replace && b === replace)) return text;
+    if (!b) return text;
     if (b === t || b.endsWith('\\n' + t)) return box;
     return b + '\\n' + text;
   }
-  function line(text, replace) {
-    $input.value = onALine($input.value, text, replace);
+  function line(text) {
+    $input.value = onALine($input.value, text);
     const at = $input.value.length; try { $input.setSelectionRange(at, at); } catch (_) { /* not focusable yet */ }
     grow(); focusInput();
   }
@@ -1776,9 +1821,65 @@ ${glyphCss}
     hideSecret();
     // the chips shown with it, by id: the host takes those, and clears them (note 114)
     const t = tabs.find((x) => x.id === sid), chips = t && t.chips ? t.chips.map((c) => c.id) : [];
+    awaitTaken(sid, text, shots);
     vscode.postMessage(Object.assign({ type: 'send', sid, text }, shots.length ? { images: shots.map((s) => Object.assign({ mime: s.mime, data: s.data }, s.thumb ? { thumb: s.thumb } : {})) } : {}, chips.length ? { chips } : {}));
     $input.value = ''; p.draft = ''; p.shots = []; grow(); renderShots();
     p.stick = true; pin(p);   // what was sent shows at the end, however far up the transcript was
+  }
+
+  // ---- a message nobody takes (Sean, 2026-12-22). The host says 'sent' for each message it takes. A page can outlive
+  // its host: when VS Code updates an extension in place it restarts the extension host under the window, and the page
+  // stays, posting to nobody. So the box empties at once, as always, but each message waits here for its 'sent'; one
+  // still waiting after 5 s comes back to its own tab's box, with every message of that tab still waiting, in order and
+  // before what was typed since, and the page says the tab lost its connection. Nothing is sent again by itself. A
+  // 'sent' that comes late after all (a host busy for that long) takes its messages out of the box again, their images
+  // too, if the box still holds what was put back, and the note goes once every tab's messages put back are taken. The
+  // host takes messages in order, so a 'sent' is for the tab's oldest message out: one put back before one waiting.
+  // A second put-back in a tab comes after the box was sent again, so what was typed since is what is in the box then.
+  // A tab that closes takes its messages with it.
+  const TAKEN_WAIT = 5000;
+  const waiting = new Map();    // sid -> [{ text, shots, timer }], oldest first
+  const putBack = new Map();    // sid -> { text: the box as put back, rest: what was typed since, shots: the images put back, n: messages in it not yet taken }
+  const $lost = $('lost');
+  function awaitTaken(sid, text, shots) {
+    const w = { text, shots: shots.slice() };
+    w.timer = setTimeout(() => notTaken(sid), TAKEN_WAIT);
+    if (!waiting.has(sid)) waiting.set(sid, []);
+    waiting.get(sid).push(w);
+  }
+  function notTaken(sid) {
+    const list = waiting.get(sid), p = panes.get(sid); if (!list || !list.length) return;
+    waiting.delete(sid); for (const w of list) clearTimeout(w.timer);
+    if (!p) return;
+    const shown = sid === active, now = shown ? $input.value : (p.draft || '');
+    const texts = list.map((w) => w.text).filter(Boolean), text = texts.concat(now ? [now] : []).join('\\n\\n');
+    const was = putBack.get(sid), shots = list.flatMap((w) => w.shots);
+    putBack.set(sid, { text, rest: now, shots: [...new Set((was ? was.shots : []).concat(shots))], n: (was ? was.n : 0) + list.length });
+    p.shots = shots.concat(p.shots || []);
+    if (shown) { $input.value = text; grow(); renderShots(); } else p.draft = text;
+    $lost.hidden = false;
+  }
+  function taken(sid) {
+    const back = putBack.get(sid);
+    if (back) {
+      if (--back.n > 0) return;
+      putBack.delete(sid);
+      const p = panes.get(sid), shown = sid === active;
+      if (p && (shown ? $input.value : p.draft) === back.text) {
+        p.shots = (p.shots || []).filter((s) => !back.shots.includes(s));
+        if (shown) { $input.value = back.rest; grow(); renderShots(); } else p.draft = back.rest;
+      }
+      if (!putBack.size) $lost.hidden = true;
+      return;
+    }
+    const list = waiting.get(sid);
+    if (list && list.length) { clearTimeout(list.shift().timer); if (!list.length) waiting.delete(sid); }
+  }
+  /** Tabs that closed: their messages put back go with them, and the note goes once none is left (one still waiting
+   *  ends in notTaken, which finds no tab and puts it nowhere). */
+  function forgetClosed() {
+    for (const sid of [...putBack.keys()]) if (!panes.has(sid)) putBack.delete(sid);
+    if (!putBack.size) $lost.hidden = true;
   }
 
   // ---- the secret check's strip: how many values it found, and a row for each (its line, its rule, the value as typed,
@@ -2084,6 +2185,8 @@ ${glyphCss}
   });
   $tAdd.addEventListener('click', () => { if (cur()) vscode.postMessage({ type: 'attach', sid: active }); });
   $tIde.addEventListener('click', () => { const t = cur(); if (t) vscode.postMessage({ type: 'setIde', sid: t.id, value: !t.ide }); });
+  // the fast-mode toggle (note 110): the other way from how it shows; the host says no to what the tab's model has not
+  $tFast.addEventListener('click', () => { const t = cur(); if (t) vscode.postMessage({ type: 'setFast', sid: t.id, value: !fastOn(t) }); });
 
   // ---- menus: a menu, a submenu beside one of its rows, and a second beside one of the submenu's (the list of profiles:
   // a profile's models, then a model's efforts)
@@ -2177,8 +2280,9 @@ ${glyphCss}
     list.style.visibility = 'hidden';
   }
   function moveMenuItem(n, by) {
-    // the rows that take the focus: those that can be picked, and a profile's a turn disables, which can still be renamed
-    const box = n.closest('.pop'), rows = box ? [...box.querySelectorAll(':scope > .it')].filter((r) => r.tabIndex >= 0) : [];
+    // the rows that take the focus: those that can be picked, and a profile's a turn disables, which can still be renamed;
+    // and the "+" list's name box, above its rows
+    const box = n.closest('.pop'), rows = box ? [...box.querySelectorAll(':scope > .it, :scope > .newname')].filter((r) => r.tabIndex >= 0) : [];
     const at = rows.indexOf(n); if (at < 0 || !rows.length) return;
     rows[(at + by + rows.length) % rows.length].focus();
   }
@@ -2213,21 +2317,40 @@ ${glyphCss}
   }
   const norm = (list) => (list || []).map((x) => (typeof x === 'string' ? { value: x, label: x } : x));
 
+  /**
+   * What a model's › opens, in the list of profiles, the "+" list and the model pill's: its efforts by name, each picked
+   * with go(effort). With own, the list is a tab's own (the pill's): its rows are radios, the one the tab is on ticked
+   * (own.effort; null on another model). Null for a model with no effort to pick.
+   */
+  function effortList(o, go, own) {
+    const efforts = norm(o.efforts).filter((e) => e.value);
+    if (!efforts.length) return null;
+    return (em) => {
+      em.append(el('div', 'h', o.label + ' effort'));
+      em.append(el('div', 'note', 'Click the model itself for ' + (o.defaultEffort ? 'its default, ' + cap(String(o.defaultEffort)) + '.' : 'the model\\'s default.')));
+      for (const e of efforts) em.append(item(cap(String(e.label)), { radio: !!own, checked: !!own && own.effort === e.value, pick: () => go(e.value) }));
+    };
+  }
+  // The model pill's list (note 110): the tab's models, its own ticked, each with › to its own efforts, drawn as the list
+  // of profiles draws a profile's models (effortList). A pick is one message, setChoice: a model at its default effort,
+  // or at the effort picked. Fast mode is no part of the list: its toggle is beside the pill (Sean, 2026-12-22: "take
+  // out from the model choice menu"), and a pick leaves it as it is
   $tModel.addEventListener('click', (e) => {
     e.stopPropagation(); const t = cur(); if (!t) return;
     openMenu('model', $tModel, (m) => {
-      const lock = false;
+      const rows = norm(t.models).map((o) => {
+        const mine = o.value === (t.model || '');
+        const go = (effort) => vscode.postMessage({ type: 'setChoice', sid: t.id, model: o.value, effort });
+        const sub = effortList(o, go, { effort: mine ? t.effort : null });
+        return { o, sub, row: item(o.label, { radio: true, checked: mine, desc: o.title && o.value ? o.title : '', submenu: sub, pick: () => go('') }) };
+      });
       m.append(el('div', 'h', 'Model'));
+      if (rows.some((r) => r.sub)) m.append(el('div', 'note', 'Click a model for its default effort, or › for a specific effort.'));
       let group = '';
-      for (const o of norm(t.models)) {
+      for (const { o, row } of rows) {
         if (o.group && o.group !== group) { group = o.group; m.append(el('div', 'g', group)); }   // the gateway's list, by family
-        m.append(item(o.label, { radio: true, checked: o.value === (t.model || ''), disabled: lock, desc: o.title && o.value ? o.title : '', pick: () => vscode.postMessage({ type: 'setModel', sid: t.id, value: o.value }) }));
+        m.append(row);
       }
-      const effs = norm(t.efforts);
-      if (effs.length > 1) {
-        m.append(el('div', 'h', 'Effort'));
-        for (const o of effs) m.append(item(o.value ? cap(o.label) : o.label, { radio: true, checked: o.value === (t.effort || ''), disabled: lock, pick: () => vscode.postMessage({ type: 'setEffort', sid: t.id, value: o.value }) }));
-      } else m.append(el('div', 'note', 'This model has no effort control.'));
     });
   });
   $tMode.addEventListener('click', (e) => {
@@ -2267,15 +2390,15 @@ ${glyphCss}
 
   // the tab strip's "+" opens the list of profiles (newTabMenu) under itself; with no tab, the + in the view's title bar
   // opens it at the top right, the host asking (openNewTab) as for the editor tab's + (Sean, 2026-12-12)
-  $add.addEventListener('click', (e) => { e.stopPropagation(); newTabMenu($add); });
+  $add.addEventListener('click', (e) => { e.stopPropagation(); openNewTabMenu($add); });
   document.addEventListener('click', closeMenu);
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (submenu2) closeSubmenu2(true); else if (submenu) closeSubmenu(true); else if (menu) closeMenu(true); else if (dictating() && e.target !== $input) vscode.postMessage({ type: 'voiceCancel' }); });
   window.addEventListener('resize', () => closeSubmenu());
-  // from the keyboard, Enter or Space: the list, its first row focused
+  // from the keyboard, Enter or Space: the list, its name box focused
   $add.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault(); e.stopPropagation();
-    const m = newTabMenu($add), first = m && m.querySelector('.it'); if (first) first.focus();
+    openNewTabMenu($add);
   });
 
   // ---- the line under an answer: ⑂ forks the tab up to it, ⧉ copies the answer (note 208)
@@ -2338,7 +2461,7 @@ ${glyphCss}
     const doing = { delta: 'Writing', text: 'Working', thinking: 'Thinking', tool_result: 'Working', user: 'Working' }[m.kind];
     if (doing) p.doing = doing; else if ((m.kind === 'tool_start' || m.kind === 'tool_use') && !m.update) p.doing = m.name === 'web_search' ? 'Searching the web' : 'Running ' + m.name;
     else if (m.kind === 'subagent' && m.state === 'waiting') p.doing = 'Waiting for sub-agents';
-    if (m.kind === 'permission' || (m.kind === 'question' && !m.async)) p.asking++; else if (m.kind === 'clear') { p.asking = 0; p.doing = ''; }
+    if (m.kind === 'clear') p.doing = '';
     if (m.kind === 'voice') { if (m.phase === 'idle') voice.delete(sid); else voice.set(sid, m); if (sid === active) syncComposer(); return; }
     p.holdTopic = m.kind === 'user' || m.kind === 'dequeued';   // the topic stays off the end under a message just shown, or just taken up from the queue (placeTopic)
     switch (m.kind) {
@@ -2403,7 +2526,7 @@ ${glyphCss}
         endLive(p); const d = add(p, 'perm', ''); const pv = permView(m.tool, m.input); const head = el('div'); head.append(el('b', null, 'Allow '), el('span', null, pv.title), '?');
         const why = typeof m.reason === 'string' && m.reason ? el('div', 'reason', m.reason) : null;   // why a hook or a safety check asked, as text
         const btns = el('div', 'btns');
-        const close = (text) => { p.cards.delete(m.id); d.className = 'msg status'; d.textContent = text; undock(p, d); p.asking = Math.max(0, p.asking - 1); syncWork(sid); };
+        const close = (text) => { p.cards.delete(m.id); d.className = 'msg status'; d.textContent = text; undock(p, d); syncWork(sid); };
         for (const [dec, label, cls] of [['allow', 'Allow', 'primary'], ['always', 'Always', ''], ['deny', 'Deny', '']]) {
           if (dec === 'always' && !m.hasSuggestions) continue;
           const b = el('button', cls, label);
@@ -2413,9 +2536,10 @@ ${glyphCss}
         p.cards.set(m.id, () => close(m.tool + ': taken back'));   // see 'taken_back'
         // in the dock, the card shows wherever the transcript is: the transcript stays where the reader is (see dockIt)
         d.append(head, ...(why ? [why] : []), ...pv.body, btns); dockIt(p, d); break; }
-      case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.keepDocked = !!m.async; dockIt(p, d); break; }
+      case 'question': { endLive(p); const d = add(p, 'ask', ''); asking(d, m, sid, p); d.async = !!m.async; dockIt(p, d); break; }
       case 'answered': { endLive(p); answered(add(p, 'ask done', ''), m.questions, m.answers === null ? null : m.answers || {}); break; }   // null: asked in an earlier session, answered or not by what followed
-      // a card Claude Code has taken back, its turn stopped while the card was open: settled where it stands, nothing sent
+      // a card nothing waits for any more (Claude Code took it back, its turn stopped while the card was open; or the
+      // tab restarted, letting go of the process that asked it): settled where it stands, nothing sent
       case 'taken_back': { const settle = p.cards.get(m.id); if (settle) settle(); break; }
       case 'subagent': {
         const say = { started: 'started', tasked: 'given a follow-up task', reported: 'reported', finished: 'finished its task', interrupted: 'interrupted' }[m.state];
@@ -2515,7 +2639,7 @@ ${glyphCss}
       case 'fill': if (sid === active) { $input.value = m.text; grow(); focusInput(); } else p.draft = m.text; break;
       case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
-      case 'line': if (sid === active) line(m.text, m.replace || ''); else p.draft = onALine(p.draft, m.text, m.replace || ''); break;
+      case 'line': if (sid === active) line(m.text); else p.draft = onALine(p.draft, m.text); break;
     }
     syncWork(sid);
     pin(p);
@@ -2595,7 +2719,7 @@ ${glyphCss}
     const ready = () => qs.every((q, i) => picks[i].size || others[i].trim());
     const refresh = () => { for (const f of marks) f(); send.disabled = !ready(); };
     const answers = () => { const out = {}; qs.forEach((q, i) => { out[q.question] = [...(q.options || []).filter((o) => o && picks[i].has(o.label)).map((o) => o.label), others[i].trim()].filter(Boolean).join(', '); }); return out; };
-    const close = () => { p.cards.delete(m.id); undock(p, d); if (!m.async) p.asking = Math.max(0, p.asking - 1); syncWork(sid); };
+    const close = () => { p.cards.delete(m.id); undock(p, d); syncWork(sid); };
     const finish = (decision) => {
       vscode.postMessage(decision === 'answer' ? { type: 'permission', sid, id: m.id, decision, answers: answers() } : { type: 'permission', sid, id: m.id, decision });
       d.textContent = '';
@@ -3059,17 +3183,9 @@ ${glyphCss}
     if (p && l) { l.textContent = String(p.name); row.title = String(p.name); }
     rowLine(row, String(m.error), true);
   }
-  /** A profile's models in its submenu, each with › to its efforts when it has any; go(model, effort) puts a tab on one. */
+  /** A profile's models in its submenu, each with › to its efforts when it has any (effortList); go(model, effort) puts a tab on one. */
   function modelRows(sm, models, go) {
-    for (const o of models) {
-      const efforts = norm(o.efforts).filter((e) => e.value);
-      const pin = efforts.length ? (em) => {
-        em.append(el('div', 'h', o.label + ' effort'));
-        em.append(el('div', 'note', 'Click the model itself for ' + (o.defaultEffort ? 'its default, ' + cap(String(o.defaultEffort)) + '.' : 'the model\\'s default.')));
-        for (const e of efforts) em.append(item(cap(String(e.label)), { pick: () => go(o.value, e.value) }));
-      } : null;
-      sm.append(item(o.label, { hint: o.value, submenu: pin, pick: () => go(o.value, '') }));
-    }
+    for (const o of models) sm.append(item(o.label, { hint: o.value, submenu: effortList(o, (effort) => go(o.value, effort)), pick: () => go(o.value, '') }));
   }
   // The list of profiles (note 205), from the pill: every profile, the tab's ticked, each with its mark and
   // its way in grey; Add your own… last. A profile of the tab's vendor puts the tab on it (setProfile), from the next
@@ -3128,17 +3244,32 @@ ${glyphCss}
     return Object.prototype.hasOwnProperty.call(newTab, id) && Array.isArray(newTab[id]) && newTab[id].length ? newTab[id] : [{ value: '', label: 'default', efforts: [], defaultEffort: '' }];
   }
   // The "+" list (note 208): every profile, each with its models and their efforts, to open a tab on; a vendor with no
-  // profile keeps its row; Add your own… last. Never ticked, renamed or moved: nothing here is a tab's.
-  function newTabMenu(anchor) {
+  // profile keeps its row; Add your own… last. Never ticked, renamed or moved: nothing here is a tab's. Above them a box
+  // for the tab's name (Sean, 2026-12-22: "can we allow editing the tab name?"), which every pick takes with it, Add's
+  // too; Enter in it picks the first row. Left empty, the tab is named from its first message. typed: what a list
+  // drawn again had in it.
+  function newTabMenu(anchor, typed) {
     return openMenu('newtab', anchor, (m) => {
       m.classList.add('profiles', 'vendor');
       newTabDrawn = JSON.stringify(profiles);
-      m.append(el('div', 'h', 'New tab on'));
+      const box = el('input', 'newname');
+      box.type = 'text'; box.value = typed || ''; box.maxLength = TYPED; box.spellcheck = false; box.placeholder = 'Name (optional)';
+      box.setAttribute('aria-label', 'Name of the new tab'); box.title = 'The new tab\\'s name. Left empty, it is named from its first message. Enter opens the tab on the first profile.';
+      const open = (msg) => { const name = box.value.trim(); vscode.postMessage(name ? Object.assign(msg, { name }) : msg); };
+      box.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') return;   // the page's: it closes the list
+        e.stopPropagation();
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey) { e.preventDefault(); moveMenuItem(box, e.key === 'ArrowDown' ? 1 : -1); }
+        else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); m.querySelector('.it').click(); }
+      });
+      box.addEventListener('click', (e) => e.stopPropagation());
+      box.addEventListener('mouseenter', () => closeSubmenu());
+      m.append(box, el('div', 'h', 'New tab on'));
       const has = { claude: false, codex: false };
       for (const p of profiles) {
         if (!p || (p.vendor !== 'claude' && p.vendor !== 'codex')) continue;
         has[p.vendor] = true;
-        const go = (model, effort) => vscode.postMessage({ type: 'new', kind: p.vendor, profile: p.id, ...(model === undefined ? {} : { model, effort }) });
+        const go = (model, effort) => open({ type: 'new', kind: p.vendor, profile: p.id, ...(model === undefined ? {} : { model, effort }) });
         // its models, asked for each time it opens, drawn again as they come (followNewTab), with no second ask
         const sub = (sm, again) => {
           const models = newTabModels(p.id);
@@ -3152,14 +3283,16 @@ ${glyphCss}
         const row = item(String(p.name), { mark: markBadge(p.icon, p.vendor), hint: wayLabel(p.way), title: String(p.name), submenu: sub, pick: () => go() });
         row.dataset.id = String(p.id); m.append(row);
       }
-      for (const kind of ['claude', 'codex']) if (!has[kind]) m.append(item(VNAME[kind] + ' tab', { mark: badge(kind), hint: 'no profile', pick: () => vscode.postMessage({ type: 'new', kind }) }));
-      const add = item('＋ Add your own…', { mark: null, pick: () => vscode.postMessage({ type: 'addProfile', open: true }) });
+      for (const kind of ['claude', 'codex']) if (!has[kind]) m.append(item(VNAME[kind] + ' tab', { mark: badge(kind), hint: 'no profile', pick: () => open({ type: 'new', kind }) }));
+      const add = item('＋ Add your own…', { mark: null, pick: () => open({ type: 'addProfile', open: true }) });
       add.classList.add('add'); m.append(add);
     });
   }
+  /** The "+" list, opened by the user: its name box has the focus. */
+  function openNewTabMenu(anchor) { const m = newTabMenu(anchor); if (m) m.querySelector('.newname').focus(); return m; }
   /**
    * An open "+" list follows the host's tabs message: drawn again when the profiles changed (one removed in another window
-   * is no longer there to pick), the focus kept on the same row; else its open submenu, when the host has sent that
+   * is no longer there to pick), the name typed kept, and the focus on the same row or in the name's box; else its open submenu, when the host has sent that
    * profile's models.
    */
   function followNewTab() {
@@ -3169,10 +3302,12 @@ ${glyphCss}
       const anchor = menuAnchor, inside = focused('#menu, #submenu, #submenu2');
       const rowKey = (n) => (n ? n.dataset.id || (n.classList.contains('add') ? '+add' : n.querySelector('.l').textContent) : '');
       const was = rowKey(document.activeElement && document.activeElement.closest('#menu > .it') || (focused('#submenu, #submenu2') ? submenuParent : null));
+      const box = menu.querySelector('.newname'), typing = document.activeElement === box, caret = [box.selectionStart, box.selectionEnd];
       closeMenu();
-      const m = newTabMenu(anchor), rows = m ? [...m.querySelectorAll(':scope > .it')] : [];
+      const m = newTabMenu(anchor, box.value), rows = m ? [...m.querySelectorAll(':scope > .it')] : [];
       const back = (was && rows.find((n) => rowKey(n) === was)) || (m && m.querySelector('.it'));
-      if (inside && back) back.focus();
+      if (typing && m) { const b = m.querySelector('.newname'); b.focus(); b.setSelectionRange(...caret); }
+      else if (inside && back) back.focus();
       return;
     }
     if (modelsShown && submenuParent && JSON.stringify(newTabModels(modelsShown.id)) !== modelsShown.list) openSubmenu(submenuParent, modelsShown.fill, focused('#submenu, #submenu2'), true);
@@ -3221,12 +3356,13 @@ ${glyphCss}
 
   window.addEventListener('message', (e) => {
     const m = e.data; if (!m) return;
-    if (m.type === 'tabs') { if (Array.isArray(m.profiles)) profiles = m.profiles; if (m.newTab && typeof m.newTab === 'object' && !Array.isArray(m.newTab)) newTab = m.newTab; applyTabs(m.tabs, m.active, m.single); followList(); followNewTab(); }
-    if (m.type === 'openNewTab') { const was = document.activeElement, list = newTabMenu($('nt-anchor')), first = list && list.querySelector('.it'); if (list) ntBefore = was; if (first) first.focus(); }   // the editor title bar's "+": the page has no tab strip
+    if (m.type === 'tabs') { if (Array.isArray(m.profiles)) profiles = m.profiles; if (m.newTab && typeof m.newTab === 'object' && !Array.isArray(m.newTab)) newTab = m.newTab; applyTabs(m.tabs, m.active, m.single); forgetClosed(); followList(); followNewTab(); }
+    if (m.type === 'openNewTab') { const was = document.activeElement; if (openNewTabMenu($('nt-anchor'))) ntBefore = was; }   // the editor title bar's "+": the page has no tab strip
     if (m.type === 'forkDone') { const p = panes.get(m.sid); if (p) for (const b of p.log.querySelectorAll('.acts .fork')) if (b.forkAt === m.at) b.disabled = false; }
     if (m.type === 'past') drawExplorer(m);
     else if (m.type === 'rules') { explorer.rules = m.rules || []; if (!$('past').hidden) drawPast(); }
     else if (m.type === 'event') onEvent(m.sid, m.ev);
+    else if (m.type === 'sent') taken(m.sid);
     else if (m.type === 'profileRenamed') { if (m.error) renameFailed(m); }   // how a rename in the list went (renamable); saved, its tabs message has the name
     else if (m.type === 'profileMoved') profileMoved(m);   // how a move in the list went (moveRow); saved, its tabs message has the order
     else if (m.type === 'connectionsPage') { connectionsPage = m.has === true; followList(); }   // the plug on Add's row, drawn or not

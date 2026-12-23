@@ -373,18 +373,20 @@ The page and the host exchange plain JSON with `postMessage`.
 | `unqueue` | `sid`, `qid` | Take a queued message back (the × on its bubble) |
 | `sideBarNarrow` | `narrow` | The page is at the side bar's minimum width (`true`), or wide again (`false`): read by the shared `sideBarTell` wrapper, not by the host, for Agentic Works to tell a side bar dragged closed from one hidden with Ctrl+B (Agentic Works' [note 101](../../../../docs/notes/101-agentic-works.md), 2026-12-20). An editor tab's page is never that narrow, so it never says so |
 | `permission` | `sid`, `id`, `decision` | `allow`, `always`, or `deny` |
-| `setModel`, `setEffort`, `setMode` | `sid`, `value` | A choice from a menu |
+| `setModel`, `setEffort`, `setMode` | `sid`, `value` | A choice from a menu. The model pill's list sends `setChoice` since 2026-12-22; the host still takes the first two |
+| `setChoice` | `sid`, `model`, `effort` | A pick in the model pill's list: a model (`""` for default), at one of its efforts (`""` for its default). Checked against the list the page was given, and the tab's process told what changed: the model, the effort, then fast mode where the tab has it on, which a pick leaves as it is on a model that has it ([note 110](110-features.md#n110), 2026-12-22) |
+| `setFast` | `sid`, `value` | The fast-mode toggle beside the model pill, in a Claude tab: `true` for on, which the host takes only on a model that has fast mode, `false` for off; any other value is ignored. The tab keeps it, its process is told, and turning it on is said in the tab with what it costs ([note 110](110-features.md#n110), 2026-12-22) |
 | `setIde` | `sid`, `value` | IDE context on or off |
 | `setTopic` | `sid`, `topic` | The tab's topic, typed where it shows (a click on it) and saved, with Enter or a click elsewhere, when it changed: kept as typed, its spaces made single, up to 80 characters (a longer one cut after its last whole word within them); nothing clears it. An answer on its way about an earlier message is dropped (`putTopic`; 2026-12-07, Agentic Works' note 101) |
 | `setProfile` | `sid`, `id` | A profile of the tab's vendor, picked in the footer's list: the tab's own, carried to its next process (after a turn that runs) as settings of its own ([note 205](205-profiles.md)). One listed nowhere now is said, and nothing moves |
 | `switchVendor` | `sid`, `kind`, `model`, `effort`, `profile` | Continue the tab on the other vendor, on `profile`, one of that vendor's picked in the footer's list. `model: null` (a click on the profile's own name) takes the model and effort last used on that profile; `""` is the vendor's default (the submenu's `default` row); an id is that model. `effort: ""` means that model's default (a click on its model row); a contextual effort item sends its explicit value |
 | `profileModels` | `sid` (optional), `id` | A profile's submenu has opened in the footer's list, or in the "+" list (with no `sid`: no tab is asked for): the models it runs, loaded if need be and sent in the next `tabs` (`switchTo.byProfile`, and `newTab`) |
-| `addProfile` | `sid`, `open` | **＋ Add your own…**: the Add a Profile panel, from this tab, which moves to the profile once it is connected; with `open`, from the "+" list: a new tab opens on the profile once it connects ([note 208](208-new-tabs-fork-and-copy.md)) |
+| `addProfile` | `sid`, `open`, `name` | **＋ Add your own…**: the Add a Profile panel, from this tab, which moves to the profile once it is connected; with `open`, from the "+" list: a new tab opens on the profile once it connects, called `name` if one was typed ([note 208](208-new-tabs-fork-and-copy.md)) |
 | `renameProfile` | `id`, `name` | A profile renamed in the footer's list (its ✎, or F2): judged again on the list as it is, written, and answered with `profileRenamed` ([note 205](205-profiles.md)) |
 | `moveProfile` | `id`, `before` | A profile moved in the footer's list (dragged, or Alt+↑/↓), the company's too: before profile `before`, or last for null. Judged on the list as it is, written, and answered with `profileMoved`; saved, every page's `tabs` carry the order, and the Connections page's rows follow ([note 205](205-profiles.md), 2026-12-05) |
 | `openConnections` | `sid` | The plug at the end of **＋ Add your own…**'s row: Agentic Works' Connections page, at that tab's profile row (none for a tab with none, or gone), as the Sessions view's button opens it for the active tab (2026-12-05) |
 | `attach` | `sid` | Open the file picker for mentions |
-| `new`, `close`, `activate` | `kind` (and `gateway` for a Claude tab on the gateway; `profile`, `model`, `effort` for a tab opened from the "+" list) or `sid` | Sidebar tab bar |
+| `new`, `close`, `activate` | `kind` (and `gateway` for a Claude tab on the gateway; `profile`, `model`, `effort` for a tab opened from the "+" list, and `name` if one was typed there) or `sid` | Sidebar tab bar |
 | `forkAt` | `sid`, `session`, `at`, `title` | A line's ⑂: the conversation up to and including the answer `at` of session `session`, copied into a new tab right after the tab `sid`, named `title`, as typed in the line's box, the tab counting as named, else "… (fork)", with the tab's profile, model, effort, mode and skill pack as they were at the click. Answered with `forkDone` ([note 208](208-new-tabs-fork-and-copy.md)) |
 | `meterRefresh` | `vendor` | Re-read usage (the usage panel's **refresh**) |
 | `subagentUsage` | `sid` | Read a session's usage, thread by thread, Codex's or Claude's (the footer's **sub-agents**); asked again at a turn's end while the table is open |
@@ -401,7 +403,7 @@ The page and the host exchange plain JSON with `postMessage`.
 
 | Type | Fields | Meaning |
 | --- | --- | --- |
-| `tabs` | `tabs`, `active`, `single`, `profiles`, `newTab` | The sessions this page shows; a tab's `session` is the session it is on now (a line of another hides its ⑂); `newTab` is `{ [profile id]: models }`, the models the host has for each profile, for the "+" list; a tab's `profile` is the one it is on, with its warning, and its `switchTo` names the other vendor, with `byProfile`, the models of each of that vendor's profiles that are loaded, each with its `efforts` and `defaultEffort`; `profiles` is the footer's list, in the pill's order, the user's |
+| `tabs` | `tabs`, `active`, `single`, `profiles`, `newTab` | The sessions this page shows; a tab's `session` is the session it is on now (a line of another hides its ⑂); its `models` are the model pill's list, each with its `efforts`, its `defaultEffort`, and `fast` when it has fast mode; its `fast` is its own choice of fast mode and `fastState` how its process says it stands (`on`, `cooldown`, `off`, or `""` when it has not said since the tab last asked it for a change), which the toggle beside the pill draws; `newTab` is `{ [profile id]: models }`, the models the host has for each profile, for the "+" list; a tab's `profile` is the one it is on, with its warning, and its `switchTo` names the other vendor, with `byProfile`, the models of each of that vendor's profiles that are loaded, each with its `efforts` and `defaultEffort`; `profiles` is the footer's list, in the pill's order, the user's |
 | `openNewTab` | | Open the "+" list, the list of profiles to start a tab on, at the page's top right: the editor title bar's **+** with a Perch tab in front. Sent again while the list is open, it closes it |
 | `forkDone` | `sid`, `at` | A fork asked for with `forkAt` has ended, done or not, whatever happened (a failed one says why): its line's ⑂ can be pressed again |
 | `openProfiles` | `sid` | Open the tab's list of profiles, its **＋ Add your own…** focused: a new tab with no profile, or a message that waits for one (no profile, its profile gone or being removed) |
@@ -427,7 +429,7 @@ The page and the host exchange plain JSON with `postMessage`.
 | `tool_use`, `tool_result` | yes | A tool call with its result beneath. A `tool_use` with `update: true` is the same call said again in full (a Codex web search, on completing): its card is drawn again in place |
 | `permission` | yes, becomes a `note` once answered or taken back | Allow, Always, Deny. Deny, and Skip on a question, end the turn (`interrupt` in the answer to Claude Code, `permissionResult` in `src/claudeAgent.js`): without it the model went on working after the refusal and the tab spun until Stop (2026-11-12). They also stop the work in the background, as Stop does: Claude Code is asked to stop before it is given the refusal (`_ask`; 2026-11-28: Agentic Works' [note 103](../../../../docs/notes/103-perch.md#no)) |
 | `question` | yes, becomes `answered` (with nothing answered when taken back) | Claude's `AskUserQuestion`: choices as buttons, a line of your own, one answer for all. With `async: true`, a question Codex asked without waiting (`request_user_input_async`): the card says so, the tab does not wait on it, and the answers go as the next message (queued behind the turn); read back from an earlier session, it is an `answered` with `answers: null`, what was asked and no answer either way |
-| `taken_back` | no, the card it names is changed instead | Claude Code no longer waits for the card with this `id`: its turn was stopped while the card was open (`signal` in `_ask`). The tab ends the card's wait with a refusal of its own, which stops nothing, and drops the tab's `●` unless another card waits. The page settles the card where it stands, without buttons: "question taken back", "*Tool*: taken back". Sent only for a card still waiting (2026-12-01: Agentic Works' [note 103](../../../../docs/notes/103-perch.md#taken)) |
+| `taken_back` | no, the card it names is changed instead | Claude Code no longer waits for the card with this `id`: its turn was stopped while the card was open (`signal` in `_ask`). The tab ends the card's wait with a refusal of its own, which stops nothing, and drops the tab's `●` unless another card waits. The page settles the card where it stands, without buttons: "question taken back", "*Tool*: taken back". Sent only for a card still waiting (2026-12-01: Agentic Works' [note 103](../../../../docs/notes/103-perch.md#taken)). A restart sends one for each card it refuses, the process that asked them let go (`restart`; 2026-12-22) |
 | `subagent` | yes, but `waiting` and `usage` are not | Codex: a sub-agent's `started`, `tasked` (a follow-up task), `reported`, `finished`, `interrupted`, a line each (`⤷ name started`); each read from an activity record carries the sub-agent's own `thread`; an end line carries `info`, what its own thread file said of it in the turn it ended in (model, effort, turns, tokens, nickname, every model when more than one), and says it after the words. `waiting`, the root waiting on its sub-agents, is said at the foot; `usage`, read from a sub-agent's own file, goes into the tab's `subagents` and is no line. The tab's `subagents` (working, finished, stopped, and each by name with its reports and its `info` fields once known) is at the foot while the turn runs: a count that opens to a table of them. The turn's `result` carries the same `subagents`, a count under the line that opens to the table |
 | `result` | yes | Duration, tokens in, cached, out; through a gateway, `via`: the models that answered the turn's requests, each with a count, and `gatewayCost`, `gatewayCostSoFar`: the gateway's own figures, for the turn and the session; off the gateway, `answered` and `wanted`: the models that answered the turn, as each response named its own, when one is not the model meant ([note 109](#n109)). The result also carries `at`, the id of the turn's last answer in the agent's record, and `session`, the session it is in: the line's ⑂ and ⧉ ([note 208](208-new-tabs-fork-and-copy.md)) |
 | `turnEnd` | yes | `at?`, `session?`: a turn's end as read back from the agent's record for a tab (restored after a reload, a session reopened, a fork's tab), which has no `result`. The page draws a line with the icons alone |
@@ -440,14 +442,23 @@ The page and the host exchange plain JSON with `postMessage`.
 A `permission` or `question` card that waits is drawn in the pane's dock,
 between the transcript and the message box, and not in the transcript
 (`dockIt` in `src/webview.js`; 2026-11-28: Agentic Works'
-[note 103](../../../../docs/notes/103-perch.md#dock)).
+[note 103](../../../../docs/notes/103-perch.md#dock)). It stays there
+until it is answered or taken back, however many turns end meanwhile
+(2026-12-22).
 
 Agents emit a few more that the host consumes and does not forward:
 `session`, `model`, `context`, `responded`, `commands`, `relay` (one
 response through the gateway: which model it came from, folded into the
-next `result` as `via` and onto the tab as its last model), and
+next `result` as `via` and onto the tab as its last model),
 `fallback` (Claude Code retried a refused response on another model: a
-`note`, and the tab's running model, [note 109](#n109)).
+`note`, and the tab's running model, [note 109](#n109)), and `fast`
+(Claude: how fast mode stands, `state` `on`, `cooldown` or `off` with
+Claude Code's reason as `why`; or, with no `state`, a change of the
+tab's that Claude Code did not take, `why` `error` with its words as
+`text`. Kept on the tab as `fastState` beside its own choice `fast`,
+forgotten when the tab asks its process for a change, and a refusal,
+or a turn-off not taken, said in a `note`,
+[note 110](110-features.md#n110)).
 
 ---
 
@@ -466,6 +477,7 @@ They translate the vendor's events into the kinds above.
 | Why one process | Every turn shares the same prompt cache and context |
 | Permissions | `canUseTool` calls back on each tool use. The page shows the prompt. "Always" returns the SDK's own suggestions as `updatedPermissions` |
 | Mode, model, effort | Live, on the running session: `setPermissionMode`, `setModel`, `applyFlagSettings({ effortLevel })` |
+| Fast mode | `fastMode: true` in the launch settings of a process started with it; live with `applyFlagSettings({ fastMode })` (`setFast`), off first and then on when the process has the flag already, each change sent as it is asked with no wait for the answer before it. How it stands comes back as `fast` events, from `fast_mode_state` on `system`/`init` and each `result`, but for what is said while a change is unanswered, and all that the turn it was asked in says, which is of that turn as it began; a change not taken is one more, with Claude Code's words, and so is its notice that usage credits ran out in a turn, passed on as `off` ([note 110](110-features.md#n110), 2026-12-22) |
 | Queueing | A message sent mid-turn is pushed with `priority: 'next'` and a `uuid` of perch's. Claude Code queues it. Taken back with `cancel_async_message` by that uuid (`query.cancelAsyncMessage`, implemented in the Agent SDK though this version does not declare it; Claude Code answers whether it still had it), or out of perch's own input stream if not yet handed over. Claude Code stamps the uuids a turn takes up (`user_message_uuids`) on the turn's first messages, which is when a bubble stops being queued |
 | Context usage | `getContextUsage()` after each turn |
 | Slash commands | `supportedCommands()` |
@@ -645,11 +657,15 @@ input stream that never yields. It initializes, answers
 `supportedCommands()`, and is stopped. No message is sent, so nothing is
 billed; the summary is worked out from local figures.
 
-**Effort follows the model.** Changing the model rebuilds the effort
-list. An effort the new model does not accept resets to default. A model
-with no effort control, Haiku for one, says so. On Claude's default the
-model is the one the session reports (below), so there the check is made
-when it reports.
+**Effort follows the model.** Each model in the pill's list has its own
+efforts behind its ›, and a model with no effort control, Haiku for one,
+has no › ([note 110](110-features.md#n110), 2026-12-22). A pick there is
+a model at one of its efforts, or at its default, so a change of model
+puts the effort on the one picked or on the model's default. A change of
+model by the older `setModel` message keeps the tab's effort where the
+new model accepts it, and resets it to default where not. On Claude's
+default the model is the one the session reports (below), so there the
+check is made when it reports.
 
 **Defaults are labelled.** `default · Sonnet 4.6`, `default · ultra`.
 

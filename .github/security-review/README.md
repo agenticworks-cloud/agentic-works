@@ -9,7 +9,10 @@ itself only when that review and the secret scan both pass. The design, and why 
 - `.github/workflows/security-review.yml`, "Security review", on `pull_request_target`, so it runs main's copy and
   never the PR's. Three jobs:
   - **Review**: reads the PR as git objects, never checked out, asks the model, and posts one comment and the
-    "Security review" status. The only job with the environment `security-review`, its secrets and OIDC.
+    "Security review" status. The only job with the environment `security-review`, its secrets and OIDC. A PR of
+    Dependabot's is read like any other, but never merges by itself, as nobody has run its tests: its comment says,
+    whatever the review found, to run them on its branch, then merge it by hand
+    ([note 118](../../docs/notes/118-security-review.md#dependabot), "Dependabot's PRs").
   - **Review (fork)**: a PR from a fork; no secrets, no model. It says in the comment that it wasn't reviewed.
   - **Merge**: when the review found nothing, waits for TruffleHog's check on the same commit and merges.
 - The same workflow, run by hand (Actions, Security review, Run workflow, on main), is **Check main**

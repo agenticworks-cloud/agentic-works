@@ -62,7 +62,7 @@ test("a Needs-you record is a row: the sender, the subject and the start, its ti
   const row = recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1), preview: 'First line\nSecond   line' })])[0], at('15:00'));
   assert.deepStrictEqual(row, { id: 'conv-1', name: 'Ben Carter', time: '14:01', subject: 'RE: Nightly job failed',
     preview: 'First line Second line', face: { key: 'ben.carter@example.com', name: 'Ben Carter' }, clearable: true, draft: false, tip: '',
-    fold: false, kind: null, emailId: '1' });
+    fold: false, kind: null, emailId: '1', rule: null, unconfirmed: false });
   const later = new Date(2026, 11, 7, 9, 0).getTime();
   assert.strictEqual(recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1) })])[0], later).time, 'Dec 5, 14:01');
 });
@@ -82,7 +82,8 @@ const msg = (id, over = {}) => Object.assign({
 test("a folder's row: who sent it; his own and a draft name who they go to, with that person's photo", () => {
   const ctx = { mine: new Set(['sean@example.com']), now: at('15:00') };
   assert.deepStrictEqual(messageRow(msg('1'), ctx), { id: 'conv-1', name: 'Ana Silva', time: '14:00', subject: 'Budget',
-    preview: 'Can you send them?', face: { key: 'ana@example.com', name: 'Ana Silva' }, clearable: false, draft: false });
+    preview: 'Can you send them?', face: { key: 'ana@example.com', name: 'Ana Silva' }, clearable: false, draft: false,
+    emailId: '1', needsMe: false });
   const own = messageRow(msg('2', { from: { emailAddress: { address: 'sean@example.com' } },
     toRecipients: [{ emailAddress: { name: 'Kim Lee', address: 'kim@example.com' } }, { emailAddress: { name: 'Max Roe' } }] }), ctx);
   assert.strictEqual(own.name, 'To: Kim Lee, +1');
@@ -199,4 +200,68 @@ test('countsOf: a Codex verdict counts down and up under email.toYou.codex; no b
   const plain = ['email.toYou.in', 'email.toYou.down.newsletter', 'email.toYou.in', 'email.toYou.up'];
   assert.deepStrictEqual(names(undefined), plain);
   assert.deepStrictEqual(names('claude'), plain);
+});
+
+// ---- rules of his own (note 139)
+const RULE = 'a'.repeat(40);
+const RULES = new Map([[RULE, { key: RULE, address: 'notifications@acmecharge.example', subject: 'Rate change at your station',
+  start: local(1, 9, 0), made: local(1, 9, 0) }]]);
+
+test("recordRow of a rule's record says its rule, only while the rule is there, and whether the sender is unconfirmed", () => {
+  const r = rec('1', 'conv-1', { rule: RULE, unconfirmed: true });
+  const row = recordRow(r, at('15:00'), { rules: RULES });
+  assert.deepStrictEqual(row.rule, { key: RULE, address: 'notifications@acmecharge.example', subject: 'Rate change at your station' });
+  assert.strictEqual(row.unconfirmed, true);
+  assert.strictEqual(recordRow(r, at('15:00'), { rules: new Map() }).rule, null);
+  assert.strictEqual(recordRow(r, at('15:00')).rule, null);
+  const plain = recordRow(rec('2', 'conv-2'), at('15:00'), { rules: RULES });
+  assert.deepStrictEqual([plain.rule, plain.unconfirmed], [null, false]);
+});
+
+test("foldOf: a rule's record is never in the fold", () => {
+  assert.strictEqual(foldOf(rec('1', 'c', { rule: RULE, verdict: VER() }), true), false);
+  assert.strictEqual(foldOf(rec('1', 'c', { rule: RULE, verdict: VER(), held: local(5, 8, 0) }), true), false);
+});
+
+test("countsOf: a rule's record counts in, rule.in and rule.unconfirmed, and no verdict", () => {
+  const today = dayOf(Date.parse(VER().at));
+  const names = (over, on = true) => {
+    const r = Object.assign(rec('1', 'c', Object.assign({ rule: RULE, verdict: VER() }, over)), { fold: false });
+    return countsOf(null, [r], new Map([[r.id, r]]), { on, today });
+  };
+  const marked = [['email.toYou.in', '1'], ['email.toYou.rule.in', '1'], ['email.toYou.rule.unconfirmed', '1']];
+  assert.deepStrictEqual(names({ unconfirmed: true }), marked);
+  assert.deepStrictEqual(names({ unconfirmed: true }, false), marked, 'counted with the filter off too');
+  assert.deepStrictEqual(names({ verdict: VER({ asks: true, kind: null }) }), [['email.toYou.in', '1'], ['email.toYou.rule.in', '1']]);
+});
+
+test("messageRow: Needs me, with the address and the subject a rule would keep, only on a row that can have one", () => {
+  const K = 'station-42';
+  const ctx = { mine: new Set(['sean@example.com']), now: at('15:00'), hide: (x) => x.split(K).join('[hidden]'), ruleable: true };
+  const from = { emailAddress: { name: 'AcmeCharge', address: 'Notifications@AcmeCharge.example' } };
+  const row = messageRow(msg('1', { from, subject: 'RE: Rate change at ' + K }), ctx);
+  assert.strictEqual(row.emailId, '1');
+  assert.strictEqual(row.needsMe, true);
+  assert.deepStrictEqual(row.ruleOf, { address: 'Notifications@AcmeCharge.example', subject: 'Rate change at [hidden]' });
+  const none = (over, o = ctx) => {
+    const r = messageRow(msg('2', Object.assign({ from }, over)), o);
+    assert.deepStrictEqual([r.emailId, r.needsMe, 'ruleOf' in r], ['2', false, false], JSON.stringify(over));
+  };
+  none({}, Object.assign({}, ctx, { ruleable: false }));
+  none({ from: { emailAddress: { address: 'sean@example.com' } } });
+  none({ isDraft: true });
+  none({ '@odata.type': '#microsoft.graph.eventMessageRequest' });
+  none({ from: { emailAddress: { name: 'AcmeCharge' } } });
+  none({ from: {} });
+  none({ from: undefined });
+});
+
+test("Needs you's line says when a rule can't be read, after Checking… too", () => {
+  const line = (lastChecked, unreadable) => needsYouLine({ lastChecked, retrying: false, count: 2, unreadable });
+  assert.strictEqual(line(at('14:02'), 1), "2 · Last checked 14:02; a rule can't be read");
+  assert.strictEqual(line(at('14:02'), 2), "2 · Last checked 14:02; 2 rules can't be read");
+  assert.strictEqual(line(null, 1), "2 · Checking…; a rule can't be read");
+  assert.strictEqual(line(at('14:02'), 0), '2 · Last checked 14:02');
+  assert.strictEqual(needsYouLine({ lastChecked: at('14:02'), retrying: true, count: 0, unreadable: 1 }),
+    "Last checked 14:02; retrying; a rule can't be read");
 });

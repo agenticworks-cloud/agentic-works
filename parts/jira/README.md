@@ -51,16 +51,17 @@ jay works with Jira Cloud only. There are three ways to sign in:
 ## The sidebar
 
 - **The tree** shows one level at a time, without indentation. The
-  epics come first; the › at the end of a ticket with children goes
-  down into it, and a blue row above them shows the way back:
-  `All › 12 › 14 Build the widget` (or `Mine › …`). Click
-  All or Mine for the epics again, a key for that level, or the last
-  title to open that ticket. Clicking any row opens its ticket. The
+  epics come first; a ticket with children shows its key in a blue
+  chip, `› 14`, that goes down into it, and a row above them shows the
+  way back, a chip for each step: `All › 12 › 14 Build the widget` (or
+  `Mine › …`). Click All or Mine for the epics again, or a blue key for
+  that level; the grey key, the one you're in, and its title do
+  nothing. Clicking anywhere else on a row opens its ticket. The
   sidebar stays where you left it across refreshes and reloads, or goes
   to the nearest level still there.
 - **Search:** typing lists every ticket in the tree whose key or title
-  matches, wherever it is, each after its path (`12 › 14 ›`);
-  click the path to go there. After 3
+  matches, wherever it is, each after its path (`12 › 14 ›`, or
+  `12 › 14` before a match's chip); click the path to go there. After 3
   characters, jay also searches all of Jira and lists other matches
   under "Jira results". A full key, such as `DEMO-123`, offers "Open
   DEMO-123".
@@ -223,8 +224,15 @@ the pickers don't narrow it. A row is:
 - **A new comment** by someone else on a ticket assigned to you, or on
   a page you created. It leaves when you comment there after it, or the
   ticket is no longer yours.
+- **A ticket you reported**, in any project, that someone else comments
+  on, or that someone else closes or resolves (shown as "Ana Lima
+  closed it as Closed (Done)", with the comment they left with it). A
+  close by automation counts too: a request closed unactioned is yours
+  to see. A comment row leaves when you comment after it; a close row
+  leaves at any move of yours (a reopen, a comment) or when anyone
+  reopens it.
 
-Comments and changes by apps and automation don't count. Opening the
+Other comments and changes by apps and automation don't count. Opening the
 ticket or page doesn't take a row out. Editing a comment doesn't answer
 a mention or a comment (on a ticket it is a move, which answers an
 assignment). **Clear** (the ✓ on a row, on hover; always, on a touch
@@ -248,7 +256,7 @@ day, for 90 days. They hold no text, name or address, as each count is
 a file named by a hash, so Sign Out leaves them. Each row drawn counts
 as `<rule>.in`, then `<rule>.cleared` or `<rule>.answered` if it leaves
 that way, once a day for its fact, across windows. The rules are
-`jira.mention`, `jira.assigned` and `jira.comment`, and
+`jira.mention`, `jira.assigned`, `jira.comment` and `jira.closed`, and
 `confluence.mentionComment`, `confluence.mentionPage` and
 `confluence.comment`. After a sweep, at most once each 15 minutes
 across windows, one search reads the tickets you watch and aren't

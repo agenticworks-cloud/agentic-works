@@ -11,7 +11,7 @@ const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules, openThroughJira
 const { getGatewayFormHtml } = require('./gatewayForm');
 const { getConnectClaudeHtml } = require('./connectClaude');
 const Connections = require('./claudeConnections');
-const { loadClaudeModels, loadCodexModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, sameModel, fallbackNote } = require('./models');
+const { loadClaudeModels, loadCodexModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, sameModel, fallbackNote, FAST_COST } = require('./models');
 const { MeterHost, folderKey } = require('./meterHost');
 const { ERRORS: METER_ERRORS, summarize: summarizeMeter } = require('./meter');
 const { VoiceHost } = require('./voiceHost');
@@ -617,6 +617,46 @@ function switchModels(kind, cat) {
   });
   return [model('', 'default' + (d && d.label ? ' · ' + d.label : ''), d), ...((cat && cat.models) || []).map((m) => model(m.value, m.label, m))];
 }
+/** How Claude Code says fast mode stands in a session (its fast_mode_state): on, paused after a rate limit, off. */
+const FAST_STATES = ['on', 'cooldown', 'off'];
+/** Claude Code's reasons for not giving fast mode (its fast_mode_disabled_reason), each in plain words; `model` is the tab's, by name. */
+const FAST_OFF = new Map([
+  ['free', () => 'it needs a paid plan, or purchased credits on an API key'],
+  ['preference', () => 'your organization has it turned off'],
+  ['extra_usage_disabled', () => 'it needs usage credits, and they are off or used up for this account'],
+  ['network_error', () => 'Claude Code could not check for it (a network error)'],
+  ['unknown', () => 'it is unavailable right now'],
+  ['not_first_party', () => 'it is only on the Anthropic API, not on this backend'],
+  ['disabled_by_env', () => 'it is turned off in this environment'],
+  ['model_not_allowed', (model) => `${model} was refused it for this account`],
+  ['sdk_opt_in_required', () => 'this Claude Code did not take the switch from Agentic Works'],
+]);
+/**
+ * The line a tab says when it asked for fast mode and is on standard speed (Session.fastSaid): Claude Code's reason
+ * `why` in plain words; a change it did not take ('error'), with its own words `text`; with no reason, or one there
+ * are no words for here, what it reports of the model, by name.
+ */
+function fastOffNote(why, text, model) {
+  const words = why === 'error' ? 'Claude Code could not change it' + fastWords(text)
+    : FAST_OFF.has(why) ? FAST_OFF.get(why)(model) : `Claude Code reports it off on ${model}`;
+  return `Fast mode is off: ${words}. This tab runs at standard speed.`;
+}
+/** Claude Code's own words for a change of fast mode it did not take, as a line gives them: in brackets, or nothing with none. */
+function fastWords(text) { const said = String(text || '').trim().replace(/\.$/, ''); return said ? ` (${said})` : ''; }
+/**
+ * The line a tab says when Claude Code did not take a turn-off of fast mode (Session.fastSaid), with its words `text`:
+ * the tab is at standard speed by its own account alone, and its process may be billing at the fast rate still.
+ */
+function fastUnsureNote(text) { return `Fast mode may still be on: Claude Code could not turn it off${fastWords(text)}. The next message shows how it stands.`; }
+/**
+ * What a tab says of its fast-mode toggle (Session.setFast). Turned on, when it starts, with what it costs (FAST_COST),
+ * a stray click on it being one that costs money: from the next message, or, while a turn runs, when that turn ends,
+ * a turn going on at the speed it began with (ClaudeAgent.setFast). Turned off while a turn runs, that it stops then,
+ * which is said too when it goes off there by other than the toggle (Session.fastGone); in an idle tab the toggle
+ * going grey is all there is to say.
+ */
+const FAST_STARTS = { idle: 'Fast mode is on from the next message.', busy: 'Fast mode starts when this turn ends.' };
+const FAST_STOPS = 'Fast mode stops when this turn ends.';
 /** Whether a Claude profile has models of its own, loaded for it (PerchView.profileCatalog): Bedrock, and a sign-in in a folder of its own. */
 function ownModels(p) { return p.way === 'bedrock' || (p.way === 'signIn' && !isDefaultFolder(p.folder || '~/.claude')); }
 
@@ -673,19 +713,19 @@ function tabFill(spec) {
 }
 
 /**
- * A box with a line added (a Teams message's Ask, note 111): the line alone in an empty box or in place of `replace` (an
- * untouched TL;DR), else on a line of its own after the draft, the draft's trailing space dropped. A box whose last line
- * is the line already is left as it is. The page does the same with its box (webview.js, onALine).
+ * A box with a line added (a Teams message's Ask, note 111): the line alone in an empty box, else on a line of its own
+ * after the draft, the draft's trailing space dropped. A box whose last line is the line already is left as it is. The
+ * page does the same with its box (webview.js, onALine).
  */
-function onALine(box, text, replace) {
+function onALine(box, text) {
   const b = String(box || '').replace(/\s+$/, ''), t = text.replace(/\s+$/, '');
-  if (!b || (replace && b === replace)) return text;
+  if (!b) return text;
   if (b === t || b.endsWith('\n' + t)) return box;
   return b + '\n' + text;
 }
 
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, ide, resume, location, paneled, costSoFar, kept, profile, wayWanted, gatewayCost, gatewayEstimate, periods, left, handoff, wholes, records, dir, chosenOn, perBackend, itemKey, tip, itemWaiting, topic, pack, packTold, packMissing, packWhenIdle }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, fast, ide, resume, location, paneled, costSoFar, kept, profile, wayWanted, gatewayCost, gatewayEstimate, periods, left, handoff, wholes, records, dir, chosenOn, perBackend, itemKey, tip, itemWaiting, topic, pack, packTold, packMissing, packWhenIdle }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -714,6 +754,12 @@ class Session {
     this.mode = mode || defaultMode(kind);
     this.model = typeof model === 'string' ? model : defaultModel(kind);     // '' = the agent's default model
     this.effort = typeof effort === 'string' ? effort : defaultEffort(kind);  // '' = the model's default effort
+    // claude only: fast mode, turned on and off with the footer's toggle (setFast): the tab's own, saved with it, never
+    // the profile's choice for new tabs (noteChoice). fastState is how its process says it stands: 'on', 'cooldown'
+    // (paused after a rate limit), 'off'; '' with no process, before it has said (fastSaid), and from when the tab asks
+    // it for a change until it says again (tellFast)
+    this.fast = kind === 'claude' && fast === true;
+    this.fastState = '';
     this.actualModel = '';           // what the agent reported it is really running
     this.swap = null;                // claude only: Claude Code moved this session to another model after a refusal: { from, to, category }
     this.search = '';                // the folders the agent's process searches (codeindex/), as it was given them; '' for none
@@ -771,7 +817,7 @@ class Session {
     this.dir = typeof dir === 'string' && dir ? dir : null;
     // the item (a ticket, a PR, a Teams chat) this tab is the chat of (perch.openItemChat), and that item's tooltip, shown
     // ahead of the tab's own; '' for a plain tab. The claim on making the item's chat is held until its session id comes.
-    // A tab made for its item waits for its first message (itemWaiting), TL;DR in its box: a click on the item shows it,
+    // A tab made for its item waits for its first message (itemWaiting), its box empty: a click on the item shows it,
     // however long it waits, and after a reload it claims the item again (makeItemChat, restore)
     this.itemKey = typeof itemKey === 'string' ? itemKey : '';
     this.tip = typeof tip === 'string' ? tip : '';
@@ -1016,6 +1062,7 @@ class Session {
     this.restart();
     delete this.left[kind];
     this.kind = kind;
+    this.fast = false;                   // fast mode is not kept for a return: it is turned on again
     this.agentSessionId = back && back.resume && !across ? back.resume : null;
     if (model === null) ({ model, effort } = this.lastOn(kind, back, land, mine));
     this.model = typeof model === 'string' ? model : back ? back.model : defaultModel(kind);
@@ -1298,15 +1345,111 @@ class Session {
     this.actualModel = id;
     if (this.runningDefault() && this.reconcile()) { this.view.persist(); this.agent.setEffort(''); }
   }
+  /**
+   * The models the pill's list offers (note 110), default first: each with the efforts it takes, its default effort
+   * where the agent says one (Codex), and `fast` when it has fast mode (a Claude model, where Claude Code says so). The
+   * default's are those of the model a session on default runs: the one it runs now, else the one new sessions start on.
+   */
   modelOptions() {
     const cat = this.catalog(); const d = cat && cat.defaultModel;
     const live = this.runningDefault();
     const name = live ? modelLabel(cat, live) : d && d.label;
     const title = live && live !== (d && d.model) ? 'Claude Code says this session is running ' + live + (d && d.label ? '; new sessions start on ' + d.label : '') + '.'
       : d && d.description ? d.description : 'The model the agent picks by default';
-    const opts = [{ value: '', label: 'default' + (name ? ' · ' + name : ''), title }];
-    for (const v of this.allowedModels().slice(1)) { const m = this.entryOf(v); opts.push({ value: v, label: this.nameOf(v), title: m ? m.description : 'not in the agent\'s model list', ...(m && m.group ? { group: m.group } : {}) }); }
+    const own = (m, v) => ({ efforts: this.effortsOf(v), defaultEffort: String((m && m.defaultEffort) || ''), ...(m && m.fast ? { fast: true } : {}) });
+    const opts = [{ value: '', label: 'default' + (name ? ' · ' + name : ''), title, ...own(this.defaultEntry(), '') }];
+    for (const v of this.allowedModels().slice(1)) { const m = this.entryOf(v); opts.push({ value: v, label: this.nameOf(v), title: m ? m.description : 'not in the agent\'s model list', ...(m && m.group ? { group: m.group } : {}), ...own(m, v) }); }
     return opts;
+  }
+  /** The catalog's entry for the model a session on default runs: the one it runs now, else the one new sessions start on; null with no catalog. */
+  defaultEntry() { const cat = this.catalog(); return cat ? modelEntry(cat, this.runningDefault()) || cat.defaultModel || null : null; }
+  /**
+   * The efforts model `v` takes ('' for default), as the list offers them and a pick is checked: its entry's; of a model
+   * the catalog lacks, any the catalog lists; with no catalog yet, the vendor's own.
+   */
+  effortsOf(v) {
+    const cat = this.catalog();
+    if (!cat) return EFFORTS[this.kind].filter(Boolean);
+    const m = v ? this.entryOf(v) : this.defaultEntry();
+    return m ? m.efforts : [...new Set(cat.models.flatMap((x) => x.efforts))];
+  }
+  /**
+   * Whether the tab's model has fast mode, as its catalog says (the `fast` only Claude's entries have, models.js): a
+   * Claude model on a sign-in or an API key; none on Bedrock, nor on a gateway.
+   */
+  fastOffered() { const m = this.selectedModel(); return !!(m && m.fast); }
+  /** Fast mode stays only on a model that has it, once its catalog says: whether it had to go. */
+  settleFast() {
+    if (!this.fast || !this.catalog() || this.fastOffered()) return false;
+    this.fast = false; return true;
+  }
+  /**
+   * Fast mode after a pick of a model (choose, setModel): it stays only on a model that has it (settleFast). A pick of
+   * default in a running session is not judged before its process has said what it runs: that is Claude Code's
+   * built-in default there, which the model new sessions start on need not be. Fast mode stays as it was, and Claude
+   * Code says how it stands on that model (fastSaid).
+   */
+  settlePickedFast() { return !this.model && this.agent && !this.running() ? false : this.settleFast(); }
+  /**
+   * The tab's fast mode, told to its process (ClaudeAgent.setFast). What the process said before is of before the
+   * change, so it is forgotten here: the tab's choice stands in on the toggle, which so follows a click at once, until
+   * the process says again with the next turn (fastSaid; a turn under way goes on at the speed it began with, and the
+   * agent passes on nothing it says). Only a Claude tab has it to tell.
+   */
+  tellFast() {
+    if (!this.agent) return;
+    this.fastState = '';
+    this.agent.setFast(this.fast);
+  }
+  /**
+   * Fast mode gone from a tab that had it, by other than its toggle (a model with none, another profile, a model list
+   * with none for its model): its process is told, and while a turn runs it is said, as the toggle says it
+   * (FAST_STOPS): that turn goes on as it began, with the toggle gone.
+   */
+  fastGone() {
+    this.tellFast();
+    if (this.busy) this.post({ kind: 'note', text: FAST_STOPS });
+  }
+  /**
+   * The footer's fast-mode toggle (note 110): on or off, a Claude tab's alone, and on only for a model that has it
+   * (fastOffered). Off is also for what its process says is on, or paused, in a tab that did not choose it. Asked for
+   * as it stands already, or with a word that is neither true nor false, it is nothing. The tab keeps it, its process
+   * is told, and what there is to say of it is said (FAST_STARTS, FAST_STOPS).
+   */
+  setFast(on) {
+    if (this.kind !== 'claude' || typeof on !== 'boolean') return;
+    if (on ? this.fast || !this.fastOffered() : !(this.fast || this.fastState === 'on' || this.fastState === 'cooldown')) return;
+    this.fast = on;
+    this.view.persist();
+    this.tellFast();
+    if (on) this.post({ kind: 'note', text: (this.busy ? FAST_STARTS.busy : FAST_STARTS.idle) + ' ' + FAST_COST });
+    else if (this.busy) this.post({ kind: 'note', text: FAST_STOPS });
+  }
+  /**
+   * How fast mode stands, as the tab's process says (ClaudeAgent's `fast` events): kept for the toggle, which draws it.
+   * Off for a tab that asked for it is Claude Code not giving it (no usage credits, the organization has it off, the
+   * model the session runs has none): the tab is on standard speed from here, why is said in a line, and its process
+   * is told, so that nothing turns it on behind the tab. 'pending' is Claude Code still checking: nothing yet. A
+   * change it did not take (`why` 'error') is said the same way, with its words, and its process told off the same:
+   * its answer does not say the change was left undone. A turn-off it did not take, that one or any other, leaves the
+   * tab at standard speed by its own account alone: that is said (fastUnsureNote), and it is not asked again, the
+   * next turn saying how it stands.
+   */
+  fastSaid(ev) {
+    if (this.kind !== 'claude') return;
+    const state = FAST_STATES.includes(ev.state) ? ev.state : '', failed = ev.why === 'error';
+    const refused = this.fast && (failed || (state === 'off' && ev.why !== 'pending'));
+    const was = this.fastState;
+    if (state) this.fastState = state;
+    if (refused) {
+      const cat = this.catalog();
+      const name = this.model ? this.nameOf(this.model) : modelLabel(cat, this.running()) || (cat && cat.defaultModel && cat.defaultModel.label) || 'this model';
+      this.fast = false;
+      this.view.persist();
+      this.post({ kind: 'note', level: 'warn', text: fastOffNote(ev.why, ev.text, name) });
+      this.tellFast();
+    } else if (failed) this.post({ kind: 'note', level: 'warn', text: fastUnsureNote(ev.text) });
+    if (refused || was !== this.fastState) this.view.sendTabs();
   }
   effortOptions() {
     const m = this.selectedModel(); const d = m && m.defaultEffort;
@@ -1404,6 +1547,7 @@ class Session {
         if (this.kind === 'codex' && this.busy) { this.crossedTurn = true; delete this.periods[this.periods.length - 1].profile; this.view.persist(); }
         return;
       case 'model': this.ran(ev.id); this.view.sendTabs(); return;
+      case 'fast': this.fastSaid(ev); return;   // Claude: how fast mode stands, a state of the tab
       case 'background': {           // what runs on between turns: a state of the tab
         this.background = Array.isArray(ev.tasks) ? ev.tasks : [];
         for (const id of this.tasksStopping) if (!this.background.some((x) => x.id === id)) this.tasksStopping.delete(id);   // stopped, or ended anyway
@@ -1671,6 +1815,7 @@ class Session {
         // off a pinned gateway the subscription does not know the gateway's model names: keep the model only if the catalog has it
         model: this.processModel(pinned, launchCat) || undefined,
         effort: (!this.effortInName() && this.effort) || undefined,   // on the gateway's list the effort is in the model's name
+        fast: this.fast || undefined,        // the footer's toggle: Claude Code's fast mode, from the start
         executable: prog.path || undefined,
         costBefore: this.costSoFar === null ? undefined : this.costSoFar,
         ...launch,
@@ -2336,6 +2481,9 @@ class Session {
     if (id === this.profile && !this.wayWanted) return true;
     this.profile = id; this.wayWanted = '';
     this.settleBackend();                // the model and effort it had there, which the pill then shows
+    // fast mode does not go with the tab to another account, nor is it back when the tab is: it is turned on again there.
+    // The process it leaves is told, whatever becomes of it (one that stays, a move called off)
+    if (this.fast) { this.fast = false; this.fastGone(); }
     this.packCheck(true);                // its pack, kept: said where this profile lacks it
     this.view.persist();
     this.view.sendTabs();                // the pick shows at once, whether or not the process has moved yet
@@ -2463,18 +2611,59 @@ class Session {
 
   setModel(value) {
     if (!this.allowedModels().includes(value)) return;
+    const hadFast = this.fast;
     this.model = value;
     if (this.agent) this.actualModel = '';   // until the agent says what it runs now, which Claude is asked at once
     this.swap = null;                        // a model chosen: the one Claude Code moved the session to is no longer the word
     // the new model may not accept the current effort. Default in a running Claude session is whatever Claude says it now
     // runs, so the effort is checked when it says (ran)
     const effortReset = !(value === '' && this.agent && this.kind === 'claude' && !this.onGateway()) && this.reconcile();
+    this.settlePickedFast();                 // nor have fast mode, which then goes
     this.renameDivider();
     this.noteChoice();
     this.view.persist();
     if (!this.agent) return;
     if (this.effortInName()) { this.agent.setModel(this.wireModel()); this.agent.setEffort(''); return; }   // effort is in the name: no effort setting on top
     this.agent.setModel(value); if (effortReset) this.agent.setEffort('');
+    // after the model: kept, it is asked again for that model; gone, it is told off, and that is said while a turn runs
+    if (hadFast && this.fast) this.tellFast(); else if (hadFast) this.fastGone();
+  }
+
+  /**
+   * A pick in the model pill's list (note 110), as one change: the model, at one of its efforts ('' for its default).
+   * Checked against the list as the page was given it (modelOptions): a model not in it is no pick, and an effort the
+   * model lacks is its default. Fast mode is the toggle's (setFast), and a pick leaves it as it is, but that it stays
+   * only on a model that has it (settlePickedFast). Its process is told what changed, in this order: the model, its
+   * effort, then fast mode, which, kept through a change of model, is asked again, as Claude Code turns it on for the
+   * model the session runs then; gone, it is told off, and that is said while a turn runs (fastGone). A pick that
+   * changes nothing tells nothing.
+   */
+  choose(model, effort) {
+    const o = this.modelOptions().find((x) => x.value === model);
+    if (!o) return;
+    // moved: to another model, or back to its own from one the session runs in its place (Claude Code moved it there,
+    // or says it runs another), which is asked for again
+    const moved = model !== this.model || !!this.swap || !!this.offModel(), effortWas = this.effort, fastWas = this.fast;
+    if (moved) {
+      this.model = model;
+      if (this.agent) this.actualModel = '';   // until the agent says what it runs now (setModel)
+      this.swap = null;
+    }
+    this.effort = o.efforts.includes(effort) ? effort : '';
+    this.settlePickedFast();
+    this.renameDivider();                    // after a switch, with nothing said yet: the divider names the model picked
+    this.noteChoice();
+    this.view.persist();
+    if (!this.agent) return;
+    const effortMoved = moved || this.effort !== effortWas;
+    if (this.effortInName()) {               // the gateway pins effort by name: the model's name at the effort, and no effort setting on top
+      if (effortMoved) this.agent.setModel(this.wireModel());
+      if (moved) this.agent.setEffort('');
+    } else {
+      if (moved) this.agent.setModel(model);
+      if (effortMoved) this.agent.setEffort(this.effort);
+    }
+    if (fastWas && !this.fast) this.fastGone(); else if (fastWas && moved) this.tellFast();
   }
 
   /**
@@ -2640,9 +2829,14 @@ class Session {
     if (!this.agent) return;
     this.packSending = null;
     this.agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.tasksStopping.clear(); this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.tldrSent = false; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
-    if (this.reconcile()) this.view.persist();   // on default, the next process starts on the model new sessions start on, which may lack the effort
-    for (const r of this.pending.values()) r({ decision: 'deny', message: 'session restarted' });
-    this.pending.clear();
+    this.fastState = '';             // no process to say how fast mode stands; the tab's choice stays for the next
+    // on default, the next process starts on the model new sessions start on, which may lack the effort, or fast mode
+    const effortWent = this.reconcile(), fastWent = this.settleFast();
+    if (effortWent || fastWent) this.view.persist();
+    // the cards its process asked, which nothing waits for now: each settled as Claude Code's taking one back is, the
+    // page told, so none stays in its dock, where a card waits until it is answered (note 103). The process let go, its
+    // own word of them is not heard (ensureAgent's emit)
+    for (const id of [...this.pending.keys()]) this.post({ kind: 'taken_back', id });
     this.busy = false; this.busySince = 0; this.attention = false;
     this.view.sendTabs();
   }
@@ -2671,6 +2865,8 @@ class Session {
       model: this.model, models: this.modelOptions(), actualModel: this.running(),
       off: this.offModel(),            // the session runs another model than the one meant: the pill names it
       effort: this.effort, efforts: this.effortOptions(),
+      // fast mode: the tab's choice, and how its process says it stands ('on', 'cooldown', 'off'; '' when it has not said)
+      fast: this.fast, fastState: this.fastState,
       approvals: this.kind === 'codex' ? String(cfg('codex.approvalPolicy') || '') : '',
       switchTo: this.switchTo(),       // the other vendor, and each of its profiles' models loaded, for the footer's list (R41, R45)
       path: this.path(),               // the vendors this tab has been on, in order, when more than one
@@ -2751,7 +2947,7 @@ class Session {
   }
   // (where it is, placeState: its profile, and a Claude tab's gateway and own, as a build without profiles reads them; a
   // way waiting on its profile, those alone, which the next start maps again)
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, ...this.placeState(), gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, wholes: this.wholes, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, itemWaiting: this.itemWaiting || undefined, topic: this.topic, pack: this.pack, packTold: this.packTold, packMissing: this.packMissing || undefined, packWhenIdle: this.packWhenIdle || undefined }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, fast: this.fast || undefined, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, ...this.placeState(), gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, wholes: this.wholes, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, itemWaiting: this.itemWaiting || undefined, topic: this.topic, pack: this.pack, packTold: this.packTold, packMissing: this.packMissing || undefined, packWhenIdle: this.packWhenIdle || undefined }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -4138,7 +4334,7 @@ class PerchView {
    * no longer listed is said.
    * @param {{ from?: string, vendor?: 'claude'|'codex', edit?: string }} o
    */
-  addProfile({ from, vendor, edit, open } = {}) {
+  addProfile({ from, vendor, edit, open, name } = {}) {
     if (edit) {
       const p = this.profileOf(edit);
       if (!p) { this.trace(`profiles: Change… on ${edit}, which is not listed`); vscode.window.showWarningMessage('Perch: that profile is no longer listed.'); return null; }
@@ -4149,7 +4345,7 @@ class PerchView {
     }
     const s = from ? this.get(from) : null;
     this.trace(`profiles: Add a Profile${s ? `, from ${vendor === 'codex' ? 'Codex' : 'Claude'} tab ${s.id.slice(0, 8)}` : ''}`);
-    return this.connectClaude({ add: Object.assign({ from: s ? s.id : '' }, open ? { open: true } : {}) });
+    return this.connectClaude({ add: Object.assign({ from: s ? s.id : '' }, open ? { open: true } : {}, open && name ? { tabName: name } : {}) });
   }
 
   /** Claude Code's settings file, made with an empty env block when there is none, so there is something to fill in. */
@@ -4258,13 +4454,13 @@ class PerchView {
 
   /**
    * Puts text in a tab's box: 'insert' at the caret (dictation), 'append' at the end, replacing nothing (another
-   * extension's prompt), or 'line', on a line of its own (onALine; `replace` is a box it may take the place of).
+   * extension's prompt), or 'line', on a line of its own (onALine).
    */
-  deliver(sid, text, kind = 'insert', replace = '') {
+  deliver(sid, text, kind = 'insert') {
     const s = this.get(sid); if (!s || !text) return;
     const f = this.surface(s);
-    if (f && f.ready) this.sendEvent(sid, kind === 'line' ? { kind, text, replace } : { kind, text });
-    else s.prefill = kind === 'line' ? onALine(s.prefill, text, replace) : (s.prefill ? s.prefill.replace(/\s*$/, ' ') : '') + text;
+    if (f && f.ready) this.sendEvent(sid, { kind, text });
+    else s.prefill = kind === 'line' ? onALine(s.prefill, text) : (s.prefill ? s.prefill.replace(/\s*$/, ' ') : '') + text;
   }
 
   /** For other extensions (perch.insertText): put a prompt at the end of the active tab's box and show that tab, without sending it. The page spaces it after a live draft and replaces nothing typed; a missing page gets it as prefill. */
@@ -4424,17 +4620,16 @@ class PerchView {
    * chat), shown with nothing sent. The chat is the item's record's session while its transcript is here (or its tab is
    * open); else, for a PR, the session that made it, which is recorded; else this window's tab made for the item and
    * still waiting for its first message; else a new chat, in `dir` (the window's folder when not given), named `name`,
-   * with TL;DR in its box, not sent, and `about` (a sentence naming the item) kept to go ahead of its first message, as
+   * its box empty, nothing sent, and `about` (a sentence naming the item) kept to go ahead of its first message, as
    * the tab's records do; recorded when that message's turn gives it a session id. A chat open in another window of this
    * machine is only named; one being made, here or elsewhere, is not made twice. `fill` (a Teams message's Ask: a line
-   * naming the message) goes in the box of the chat shown here, on a line of its own, never sent: a new chat's in place of
-   * TL;DR, a waiting chat's in place of an untouched TL;DR; `filled` says it went in, so the part can put it elsewhere
-   * when it did not (a chat in another window). `tldr` (note 129: the conversation's TL;DR made ahead; one that
-   * ItemLines.valid refuses is none) is drawn at the end of the chat shown here, in a Claude tab not in a turn, as his
-   * message "TL;DR" labelled with what was read and the lines as its answer (showTldr); a new chat given one has
-   * nothing in its box but `fill`. Nothing of it is sent: it goes with his next message, after `about`, as a marked
-   * block (send), and newer lines drawn before then take its place. Never throws: bad input or a failure is 'none', the
-   * failure written to the output channel.
+   * naming the message) goes in the box of the chat shown here, on a line of its own after what he has typed there,
+   * never sent; `filled` says it went in, so the part can put it elsewhere when it did not (a chat in another window).
+   * `tldr` (note 129: the conversation's TL;DR made ahead; one that ItemLines.valid refuses is none) is drawn at the
+   * end of the chat shown here, in a Claude tab not in a turn, as his message "TL;DR" labelled with what was read and
+   * the lines as its answer (showTldr); a new chat given one has nothing in its box but `fill`. Nothing of it is sent:
+   * it goes with his next message, after `about`, as a marked block (send), and newer lines drawn before then take its
+   * place. Never throws: bad input or a failure is 'none', the failure written to the output channel.
    * @param {{ key: string, name: string, tooltip?: string, about?: string, fill?: string, tldr?: { lines: string[], count: number, unit: 'message'|'email', to: string, at: string }, dir?: string, pr?: { url: string, session?: string, cwd?: string, transcript?: string } }} spec
    * @returns {Promise<{ result: 'opened'|'created'|'elsewhere'|'pending'|'none', window?: string, filled?: true }>}
    */
@@ -4506,9 +4701,9 @@ class PerchView {
 
   /**
    * openItemChat's new chat: claimed, so a second click, from any window, shows the one being made instead. It waits for
-   * its first message with TL;DR (or `fill`) in its box, or, given a `tldr`, that drawn and only `fill` in its box; a
-   * click on the item meanwhile shows it, however long it waits (its claim is written again every minute, keepClaims,
-   * and taken again after a reload, restore), and draws newer lines, its box left as it is.
+   * its first message with its box empty, or `fill` in it, and a `tldr` it is given drawn. A click on the item meanwhile
+   * shows it, however long it waits (its claim is written again every minute, keepClaims, and taken again after a
+   * reload, restore), and draws newer lines, its box left as it is but for a `fill`.
    */
   async makeItemChat({ key, name, tip, about, fill, dir, recs, tldr }) {
     const waiting = this.sessions.find((x) => x.itemKey === key && x.itemWaiting);
@@ -4518,7 +4713,7 @@ class PerchView {
       this.focusTab(waiting);
       this.showTldr(waiting, tldr);
       if (!fill) return { result: 'opened' };
-      this.deliver(waiting.id, fill, 'line', 'TL;DR');
+      this.deliver(waiting.id, fill, 'line');
       return { result: 'opened', filled: true };
     }
     const c = this.claimItem(key, { pid: process.pid, window: this.windowName() });
@@ -4543,21 +4738,21 @@ class PerchView {
     s.itemKey = key; s.tip = tip; s.claimFile = c.file;
     try { await this.setTitle(s, name); }   // written into Claude Code's record when the first turn ends
     catch (e) { ItemChats.release(c.file); s.claimFile = ''; s.itemKey = ''; s.tip = ''; throw e; }   // no chat made for it: a plain tab, and the next click tries again
-    // TL;DR in its box for the user to send or change, and the sentence naming the item kept to go ahead of the first
-    // message, unseen in the transcript as a record's sentence is (send): the chat knows its item whatever is in front then
+    // its box empty for the user to type in (Sean, 2026-12-22; it held TL;DR before), and the sentence naming the item
+    // kept to go ahead of the first message, unseen in the transcript as a record's sentence is (send): the chat knows
+    // its item whatever is in front then
     s.itemWaiting = true;
     if (about) s.records.push(about);
     this.persist();
     this.focusTab(s);
-    // a TL;DR made ahead (note 129) is drawn in place of TL;DR in its box; a message's line goes in all the same. An
-    // empty box takes the keyboard all the same, as one with TL;DR in it does: a fill of nothing, sent now or, its page
-    // not ready yet, by replay
+    // a TL;DR made ahead (note 129) is drawn; a message's line goes in its box. An empty box takes the keyboard all
+    // the same: a fill of nothing, sent now or, its page not ready yet, by replay
     this.showTldr(s, tldr);
-    const box = fill || (tldr ? '' : 'TL;DR'), f = this.surface(s);
-    if (box) this.deliver(s.id, box, 'fill');
+    const f = this.surface(s);
+    if (fill) this.deliver(s.id, fill, 'fill');
     else if (f && f.ready) this.sendEvent(s.id, { kind: 'fill', text: '' });
     else s.focusBox = true;
-    const said = tldr ? (fill ? 'the line it was given in its box, the TL;DR drawn' : 'the TL;DR drawn') : `${fill ? 'the line it was given' : 'TL;DR'} in its box`;
+    const said = tldr ? (fill ? 'the line it was given in its box, the TL;DR drawn' : 'the TL;DR drawn') : (fill ? 'the line it was given in its box' : 'its box empty');
     this.trace(`openItemChat ${key}: a new chat "${s.title}" in ${s.workdir()}, ${said}`);
     return fill ? { result: 'created', filled: true } : { result: 'created' };
   }
@@ -4996,9 +5191,10 @@ class PerchView {
 
   /**
    * A tab's topic (src/topic.js), from a message the user has just sent: for one of six words or more, and for a shorter
-   * reply once the agent has answered (with that answer, as the transcript shows it: answerShown), a small model is
-   * asked once, headless, whether it starts another subject: without the session (a fresh conversation with only the
-   * message in it), in the tab's folder, and kept as no session, which Sessions would list. A Claude tab asks
+   * reply once the agent has answered, a small model is asked once, headless, whether it is about another piece of
+   * work, with the agent's last answer as the transcript shows it (answerShown): without the session (a fresh
+   * conversation with only the message and that answer in it), in the tab's folder, and kept as no session, which
+   * Sessions would list. A Claude tab asks
    * Haiku (no tools, no MCP servers, no hooks, `--no-session-persistence`) where it runs itself, on its own program,
    * environment and settings (headlessClaude): on the gateway, the gateway's Haiku, and the tab working is the evidence it
    * can sign in. Where Claude Code says that profile won't serve Haiku (Topic.modelMissing), the same question goes to the
@@ -5013,7 +5209,7 @@ class PerchView {
     if (!topicsOn()) return;   // switched off: nothing asked, nothing said
     const answer = s.answerShown();
     if (!Topic.worthAsking(text, answer)) return;
-    const reply = Topic.isReply(text);   // asked with the answer before it
+    const reply = Topic.isReply(text);   // asked about the work of the answer before it
     const ask = ++s.topicAsks;
     const fail = (why, stderr) => {
       const tail = String(stderr || '').trim().split('\n').slice(-5).join('\n');
@@ -5050,7 +5246,7 @@ class PerchView {
     }
     if (!ended.ok) return fail(ended.why, ended.stderr);
     if (s.disposed) return;
-    const said = (what) => this.trace(`topic of tab ${s.id.slice(0, 8)} "${s.title}": ${what}` + (reply ? ' (a reply: asked with the answer before it)' : ''));
+    const said = (what) => this.trace(`topic of tab ${s.id.slice(0, 8)} "${s.title}": ${what}` + (reply ? ' (a reply: asked about the answer\'s work)' : ''));
     const shown = (t) => (t ? `"${t}"` : 'none'), heard = Topic.gist(ended.out);
     // a later message's question is out, or the user set the topic since: that answer, or the user's topic, is the one taken
     if (ask !== s.topicAsks) return said(`not taken, asked again or set since: ${heard ? `"${heard}"` : 'an empty answer'}`);
@@ -5806,12 +6002,12 @@ class PerchView {
    * Agents: Connect Claude…: the panel, in an editor tab, one at a time. A hidden panel's page is gone (VS Code delivers
    * no message to it), so the host keeps the last conflicts or Saved it posted (ctx.last) and posts it again on `ready`:
    * Replace and Keep, and the terminal note, survive the gateway form or any other tab in front of the panel. With `add`
-   * ({ from }: the tab Add was asked from, or ''; `open`: from the "+" list, a tab opens on the profile, note 208), the panel is Add a Profile (addProfile); with `add.edit` (a profile's
+   * ({ from }: the tab Add was asked from, or ''; `open`: from the "+" list, a tab opens on the profile, named `tabName` if a name was typed there, note 208), the panel is Add a Profile (addProfile); with `add.edit` (a profile's
    * id), Change… on that profile; without, Connect Claude's own. An open panel asked for another mode, another tab's
    * Add or another profile's Change…, turns to it.
    */
   connectClaude({ add } = {}) {
-    const mode = add ? Object.assign({ from: add.from || '' }, add.edit ? { edit: add.edit } : {}, add.open ? { open: true } : {}) : null;
+    const mode = add ? Object.assign({ from: add.from || '' }, add.edit ? { edit: add.edit } : {}, add.open ? { open: true } : {}, add.tabName ? { tabName: add.tabName } : {}) : null;
     const title = !mode ? 'Connect Claude' : mode.edit ? EDIT_PANEL_TITLE : ADD_PANEL_TITLE;
     if (this.connectPanel) {
       const ctx = this.connect;
@@ -6104,6 +6300,7 @@ class PerchView {
       this.catalog[kind] = cat;
       if (Array.isArray(cat.commands)) this.setCommands(kind, cat.commands);
       let changed = false; for (const s of this.sessions) if (s.kind === kind && s.reconcile()) changed = true;
+      for (const s of this.sessions) if (s.settleFast()) { changed = true; s.fastGone(); }   // nor fast mode on a model that has none now: let go, its process told, and said where a turn runs
       if (changed) this.persist();
       this.sendTabs();
     };
@@ -6178,10 +6375,11 @@ class PerchView {
    * no longer listed, or of the other vendor: a warning, no tab.
    */
   openNew(msg) {
-    if (typeof msg.profile !== 'string') { this.addSession(msg.kind, msg.gateway === undefined ? {} : { gateway: !!msg.gateway }); return; }   // no flag: the default for new tabs decides
+    const name = typeof msg.name === 'string' ? msg.name : '';   // typed at the top of the list
+    if (typeof msg.profile !== 'string') { this.addSession(msg.kind, msg.gateway === undefined ? { name } : { name, gateway: !!msg.gateway }); return; }   // no flag: the default for new tabs decides
     const p = this.profileOf(msg.profile);
     if (!p || p.vendor !== msg.kind) { vscode.window.showWarningMessage('Perch: that profile is no longer listed.'); return; }
-    const s = this.addSession(msg.kind, { profile: p.id });
+    const s = this.addSession(msg.kind, { profile: p.id, name });
     if (!s) return;
     if (typeof msg.model === 'string') { s.setModel(msg.model); s.setEffort(typeof msg.effort === 'string' ? msg.effort : ''); this.sendTabs(); }
     // its model and effort not yet chosen for a profile: settled on this one as on a move to it
@@ -6206,6 +6404,7 @@ class PerchView {
       if (!cat || this.profileCatalogs.get(p.id) !== entry) return;   // none, or loaded again since
       entry.cat = cat;
       let changed = false; for (const s of this.sessions) if (s.kind === 'claude' && s.profile === p.id && s.reconcile()) changed = true;
+      for (const s of this.sessions) if (s.settleFast()) { changed = true; s.fastGone(); }   // nor fast mode, as when Claude's own list comes
       if (changed) this.persist();
       this.sendTabs();
     }, (e) => this.trace(`profile ${p.id}: its models could not be listed: ${(e && e.message) || e}`));
@@ -7557,7 +7756,15 @@ class PerchView {
         }
         return;
       }
-      case 'send': if (s) { this.secretNote(s); s.send(msg.text, msg.images, msg.chips); } return;
+      case 'send': {
+        if (!s) return;
+        // taken: the page lets the text go only now. A page whose host has gone (the extension host restarted under it,
+        // as when VS Code updates an extension in place) hears nothing and puts the text back in its box
+        const to = from ? this.panels.get(from) : null, page = from ? to && to.panel.webview : this.sidebar.view && this.sidebar.view.webview;
+        if (page) page.postMessage({ type: 'sent', sid: s.id });
+        this.secretNote(s); s.send(msg.text, msg.images, msg.chips);
+        return;
+      }
       // files added to the message (note 114): taken off by id; the @ list asked for and picked from by key; a drop's URIs,
       // file: only, each checked here
       case 'chipRemove': if (s) s.removeChip(String(msg.id || '')); return;
@@ -7574,6 +7781,9 @@ class PerchView {
       case 'openPermissions': if (s && s.kind === 'claude') this.permissionsTab.open(s.id); return;
       case 'setEffort': if (s) { s.setEffort(msg.value); this.sendTabs(); } return;
       case 'setModel': if (s) { s.setModel(msg.value); this.sendTabs(); } return;
+      // a pick in the model pill's list (note 110), a model and one of its efforts; and the fast-mode toggle beside it
+      case 'setChoice': if (s) { s.choose(msg.model, msg.effort); this.sendTabs(); } return;
+      case 'setFast': if (s) { s.setFast(msg.value); this.sendTabs(); } return;
       case 'attach': this.attach(msg.sid).catch((e) => this.trace(`attach: ${(e && e.message) || e}`)); return;
       case 'setIde': if (s) { s.setIde(msg.value); this.sendTabs(); } return;
       // the footer's vendor menu (note 202): a model of the other vendor's, or of one of its profiles; the profile's own name
@@ -7599,7 +7809,7 @@ class PerchView {
       case 'packCard': if (s && !this.listFresh(s.kind, s.profile || '')) Promise.resolve(this.refreshInstalled(s.kind, s.profile || '')).catch(() => null).then(() => this.sendTabs()); return;
       // a profile's submenu opens in the footer's list: the models it would run (R45)
       case 'profileModels': if (typeof msg.id === 'string') this.askModels(msg.id); return;   // with a tab or, from the "+" list, with none
-      case 'addProfile': if (msg.open === true) this.addProfile({ from: '', open: true }); else if (s) this.addProfile({ from: s.id, vendor: s.kind }); return;   // Add your own…, in the footer's list
+      case 'addProfile': if (msg.open === true) this.addProfile(Object.assign({ from: '', open: true }, typeof msg.name === 'string' && msg.name ? { name: msg.name } : {})); else if (s) this.addProfile({ from: s.id, vendor: s.kind }); return;   // Add your own…, in the footer's list
       // a profile renamed in the footer's list (its ✎, note 205): judged and written as Rename's (renameTo); the page that
       // asked is told how it went, and why when its name stays. Saved, the tabs message brings the name to every page
       case 'renameProfile': {
@@ -7772,11 +7982,11 @@ class PerchView {
   /** @param {object} [o]  `resume` opens the tab on a session the agent has already recorded, under the name it has there;
    *  `gateway` puts a Claude tab on the gateway (true) or on none of its own (false); `profile` on that profile ('' for
    *  none), and `wayWanted` on that way waiting for its profile, as a copy of a tab's session is; `dir` runs its agent in
-   *  that folder rather than the window's; `after` is a tab id: the new tab goes right after it (its editor tab in its group); `note` opens its transcript with a line of perch's own;
+   *  that folder rather than the window's; `name` is a new tab's from the user ("+" list, note 208), kept as a rename's is; `after` is a tab id: the new tab goes right after it (its editor tab in its group); `note` opens its transcript with a line of perch's own;
    *  `pack` starts it on that skill pack rather than the default, as a fork of a tab is, and no pick gives way in it (note 208);
    *  `packTold` is what its conversation was last told of, with `pack`. A tab on a session with no `pack` given starts with the
    *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 116) */
-  addSession(kind, { fill, location, resume, title, named, gateway, profile, wayWanted, dir, note, after, pack, packTold } = {}) {
+  addSession(kind, { fill, location, resume, title, named, name, gateway, profile, wayWanted, dir, note, after, pack, packTold } = {}) {
     if (kind !== 'claude' && kind !== 'codex') return null;
     if (kind === 'claude' && typeof profile !== 'string') ({ profile, wayWanted } = this.newTabProfile(gateway, resume));
     else if (kind === 'codex' && typeof profile !== 'string') ({ profile, wayWanted } = this.lastProfile('codex'));   // Codex's last used, else none
@@ -7788,9 +7998,10 @@ class PerchView {
     if (kept) ({ pack, told: packTold } = kept);
     // a pick from before the company file named a pack gives way to it now, once (note 116), in a chat that starts on the default
     const gaveWay = isPack(pack) ? '' : this.takeGiveWay();
+    const own = resume ? '' : cleanTitle(name);   // a new tab's name from the user: as setTitle leaves one, and it takes no number
     const s = new Session(this, resume
       ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, named: !!named && !!cleanTitle(title), resume, mode, location: location || this.where(), profile, wayWanted, dir, pack, packTold }
-      : { kind, title: `${vendor} ${++this.counters[kind]}`, mode, location: location || this.where(), profile, wayWanted, dir, pack });
+      : { kind, ...(own ? { title: own, titled: true, named: true, unsaved: true } : { title: `${vendor} ${++this.counters[kind]}` }), mode, location: location || this.where(), profile, wayWanted, dir, pack });
     const i = after ? this.sessions.findIndex((t) => t.id === after) : -1;
     if (i >= 0) this.sessions.splice(i + 1, 0, s); else this.sessions.push(s);
     this.raw(this.secretMessage());   // the pages hear the new tab's own secret check (its folder's setting)
@@ -7988,6 +8199,43 @@ class PerchView {
     if (!s) return;
     const name = await this.askName(s.title);
     if (name !== undefined) await this.setTitle(s, name);
+  }
+
+  /**
+   * The sessions an editor tab clicked in VS Code may be (Rename… in its right-click menu). VS Code tells the tab's group
+   * by an id no extension can look up, and its place in the group: so, in every group with a tab of Perch's at that
+   * place, the sessions of that tab's name, in front or behind as the tab is. Nearly always one. `waiting`: VS Code has
+   * kept the tab without its page.
+   */
+  clickedTabs(index) {
+    const out = [];
+    for (const g of (vscode.window.tabGroups && vscode.window.tabGroups.all) || []) {
+      const t = (g.tabs || [])[index];
+      if (!isPerchTab(t)) continue;
+      const name = tabName(t.label);
+      for (const s of this.sessions) {
+        if (s.location !== 'editor' || out.some((x) => x.s === s)) continue;
+        const e = this.panels.get(s.id);
+        if (e ? e.panel.viewColumn === g.viewColumn && tabName(e.panel.title) === name && !!e.panel.visible === !!t.isActive : !t.isActive && tabName(s.title) === name) out.push({ s, column: g.viewColumn, waiting: !e });
+      }
+    }
+    return out;
+  }
+  /**
+   * Rename… in an editor tab's right-click menu (Sean, 2026-12-22): the tab clicked, which need not be the one in front.
+   * Where it may be one of several, they are listed to pick from; where none is found, that is said, and nothing renamed.
+   * A tab without its page is given it: VS Code would go on showing the old name on the one it has kept.
+   */
+  async renameClicked(at) {
+    const found = at && Number.isInteger(at.editorIndex) ? this.clickedTabs(at.editorIndex) : [];
+    if (!found.length) { vscode.window.showWarningMessage('Perch: which tab was clicked could not be told. Open the tab, then run Agents: Rename Active Tab….'); return; }
+    const hit = found.length === 1 ? found[0] : await vscode.window.showQuickPick(
+      found.map((x) => ({ label: x.s.title, description: `${x.s.kind === 'claude' ? 'Claude' : 'Codex'} · editor group ${x.column}`, ...x })), { title: 'Rename which tab?' });
+    if (!hit) return;
+    const name = await this.askName(hit.s.title);
+    if (name === undefined || hit.s.disposed) return;
+    if (hit.waiting) this.openPanel(hit.s, { column: hit.column });
+    await this.setTitle(hit.s, name);
   }
 
   /**
@@ -8473,6 +8721,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.continueInClaude', () => perch.continueIn('claude')),
     vscode.commands.registerCommand('perch.sessions', () => perch.pickSession()),
     vscode.commands.registerCommand('perch.renameTab', () => perch.renameTab()),
+    vscode.commands.registerCommand('perch.renameClickedTab', (_uri, at) => perch.renameClicked(at)),
     vscode.commands.registerCommand('perch.setTopic', () => perch.setTopic()),
     vscode.commands.registerCommand('perch.moveToEditor', () => { const s = perch.active(); if (s) perch.move(s.id, 'editor'); }),
     vscode.commands.registerCommand('perch.moveToSidebar', () => { const s = perch.active(); if (s) perch.move(s.id, 'sidebar'); }),

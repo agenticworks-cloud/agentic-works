@@ -23,7 +23,8 @@ It takes its vendor's look through a class on the container and CSS
 | **/** | Slash commands. Typing `/` opens the same list |
 | Ring | Context used. Amber at 80%, red at 95% |
 | Clock | Minutes until the prompt cache goes cold |
-| Pill | Model and effort, opens a menu |
+| Pill | Model and effort; opens the list of models (below) |
+| `↯` | Fast mode on or off, on a model that has it (below) |
 | Bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass |
 | Microphone | Dictation |
 | Square | Send, or Stop |
@@ -36,6 +37,186 @@ button. The Codex extension's "Work locally" chooser is not copied: the
 SDK runs local threads only (no cloud option), and a label styled like
 the vendor's chooser read as a broken switch; it was taken out on
 2026-10-02.
+
+### The model pill's list, and fast mode
+
+Built 2026-12-22 *(Sean: "the model switch pill, can we have the drill down look like the one from
+vendor switch pill, and, if the model support fast mode, have fast as the leaf?", then "effort
+level, then, fast")*, on works6e, from local main at `e7ea348e`, merged locally into main in
+`5fc98c00` (2026-12-22) and included in 1.1.54. Until then the pill opened one flat menu: the
+models, then an Effort section for the tab's model. Fast mode was first a row of the list,
+**Fast**, under each effort. The same day it became a toggle beside the pill *(Sean: "is it better
+to have the lightening icon togglable just like the IDE context and take out from the model choice
+menu")*, and the list has had no part in it since.
+
+**The list.** The pill opens the tab's models, the tab's own ticked. A model with effort control
+has a › to its own efforts, drawn as the footer's list draws a profile's models (`effortList` in
+`src/webview.js`, which that list and the "+" list use too): a header "Opus 5.5 effort", the hint
+"Click the model itself for its default, High." where the agent names a model's default (Codex
+does; for Claude it reads "the model's default"), and the tab's effort ticked under its own model.
+A Codex tab's list is drawn the same way.
+
+| Click | The tab is then on |
+| --- | --- |
+| A model | that model, at its default effort |
+| An effort under a model | that model, at that effort |
+
+A click on a model puts the effort back on the model's default, as a click on a model does in the
+footer's list (my call). There is no "default" row under a model, the model's own row being that.
+
+**One message.** A pick is one message from the page, `setChoice` (`model`, `effort`), taken by
+`Session.choose` in `src/extension.js`. It is checked against the list as the page was given it
+(`modelOptions`): a model not in it is no pick, and an effort the model lacks is its default. The
+tab's process is told what changed, in this order: the model, the effort, then fast mode where
+the tab has it on (below). A pick that changes nothing tells it nothing. A pick of the tab's own
+model is a change when the session runs another in its place (Claude Code moved it there when the
+model's safeguards stopped a response, or says it runs another, `offModel`): the model is asked
+for again. `setModel` and `setEffort` are still taken (the "+" list's pick uses the same
+methods), and a change of model there leaves fast mode as a pick does.
+
+**The toggle.** `↯`, Claude Code's own mark for fast mode, is a button right after the pill, built
+as the IDE context toggle is (`#t-fast` in `src/webview.js`): `[ Fable 5.2 High ] ↯`. A click
+turns fast mode on or off for the tab: one message, `setFast` (`value`), taken by
+`Session.setFast`, which takes true or false and nothing else.
+
+| The mark is | When |
+| --- | --- |
+| grey | fast mode is off |
+| the composer's accent colour, the send button's orange | fast mode is on |
+| the accent colour, half-lit | on, and at standard speed for now: paused after a rate limit (`cooldown`), or Claude Code still checking that it can be used (`pending`) |
+
+Its hover text says how it stands, what a click does and what fast mode costs. It is there where
+the tab's model has fast mode (so not in a Codex tab, on Bedrock or on a gateway), and wherever
+fast mode is on, so that what is on can always be turned off. The mark alone, with no word beside
+it, and in the accent colour, not the IDE toggle's green (my calls).
+
+**What a click says.** Fast mode bills at a higher rate, and a toggle is one click, so turning it
+on says a line in the tab, with the cost: "Fast mode is on from the next message. Up to 2.5×
+faster output at a higher price, billed to usage credits on a subscription. Turned on
+mid-conversation, the conversation so far is billed again at that price. Each later switch bills
+part or all of it again." (`FAST_STARTS` in `src/extension.js`, and `FAST_COST` in
+`src/models.js`, which the hover text gives too, however the mark stands; Claude Code's fast mode
+page, 2026-12; my call). Fast mode and standard speed keep separate caches, so a switch either way
+bills again what the other has not cached; a pause after a rate limit and the return from it are
+switches too (Claude Code's prompt caching page, 2026-12). Until the merge the line said the
+conversation was billed again "once". A turn runs at the speed it began with (below), so a change
+made while a turn runs says that: "Fast mode starts when this turn ends.", with the cost, or "Fast
+mode stops when this turn ends." (`FAST_STOPS`). Turned off in an idle tab, the mark going grey is
+all there is.
+
+**A pick leaves it alone.** A pick of a model or of an effort does not change fast mode, as a
+change of model does not in Claude Code: the tab stays in fast mode on a model that has it, and
+its process is asked for it again after the model (below). A move to a model without fast mode
+turns it off, and it stays off when the tab is back on a model that has it. A pick of `default`
+in a running session is not judged before its process has said what it runs
+(`settlePickedFast`): default is Claude Code's built-in one there, which the model new sessions
+start on need not be. Fast mode stays as it was, and Claude Code says how it stands on that model
+with the next turn; off there is said as any refusal is (below).
+
+**Gone while a turn runs.** Fast mode that goes off during a turn by other than the toggle (a pick
+of a model without it, a move to another profile, a model list that comes without it) is said as
+the toggle says it, "Fast mode stops when this turn ends." (`Session.fastGone`): the turn goes on
+as it began, with the mark gone. For a change of model that is the latest it stops, Claude Code
+taking up a new model within the turn (read in 2.1.321, not tried). In an idle tab nothing is
+said, the mark going being all there is.
+
+**Which models have it.** Those marked in the model list the tab chooses from
+(`supportsFastMode`, kept as `fast` on the catalog's entries by `src/models.js`): on 2026-12-22,
+Fable 5.2, Opus 5.5 and Opus 5. None on Bedrock, and none on a gateway, whose list is not Claude
+Code's. A sign-in has its own list: the window's on `~/.claude`, and one loaded for it in a folder
+of its own. An Anthropic API key's tabs choose from the window's list too (`profileCatalog`),
+which is not asked of the key's organization: the toggle can show where the key is refused fast
+mode, which is then said (below), or be missing where the key would have it.
+
+**The tab's own.** Fast mode belongs to the tab (`Session.fast`). It is saved with the tab, so it
+comes back after a reload with the tab's model and effort. It is no part of the profile's choice
+for new tabs (`noteChoice` keeps the model and effort), so a new tab starts at standard speed, and
+so does a fork of a tab in fast mode. It goes when the tab moves to a model without it, to another
+profile (another account would be billed for it), or to the other vendor, and it is not kept for
+the way back: it is turned on again. A tab on `default` whose process is started again lets it go
+when the model new sessions start on has none (`restart`), as its effort goes there.
+
+**How it is turned on** (`src/claudeAgent.js`). A process started for a tab with fast mode has
+`fastMode: true` in its launch settings (Claude Code's `--settings`, which it reads as flag
+settings). A running process is told with `applyFlagSettings({ fastMode })` (`setFast`). Three
+things read in the Claude Code 2.1.321 program shape this, none tried against the service:
+
+- It has a reason for refusing an Agent SDK session whose host has not set that flag,
+  `sdk_opt_in_required` ("Fast mode is not available in the Agent SDK"). So `/fast on` typed in a
+  tab whose toggle is off is expected to be refused: the toggle is the way.
+- On Fable 5.2 and Mythos 5.2 it wants fast mode chosen in the session, and takes a flag change
+  that turns it on as that choice only when the flag was off before. So `setFast(true)` on a
+  process that has the flag already (after a model change) sends off first, then on.
+- It takes a change of fast mode at once, and answers it, while a turn runs too; one that comes
+  while a change of model is still on its way waits behind that one, so changes are taken in the
+  order they come. A turn takes fast mode as it stood when the turn began, for all its requests,
+  and both its `init` and its `result` say how it stood then. So a change made during a turn is
+  from the next turn; and each change is sent as it is made, both steps of an on from on too,
+  with no wait for an answer in between: the last one stands. Waiting for each answer before
+  sending the next would only hold a later change back behind a change of model. (Until the
+  second review, 2026-12-22, this note had a change held, with its answer, until the turn's end.
+  The program's handler does not read so, and the agent then passed on a stale `off` from a turn
+  begun before a click, which the tab took for a refusal.)
+
+A process that has ended is asked nothing: the next one starts as the tab has it.
+
+**How it stands.** Claude Code says how fast mode stands on `system`/`init`, the first message of
+each turn, and on each `result` (`fast_mode_state`: `on`, `cooldown`, `off`, with
+`fast_mode_disabled_reason`), both of the turn as it began. The agent passes it on as a `fast`
+event, which the host keeps as the tab's `fastState` and does not put in the transcript. What
+Claude Code says while a change the tab asked for is still unanswered is dropped (`fastAsks`).
+So is all that the turn a change was asked in says, to its `result`, that being of before the
+change (`fastStale`). A message sent and not yet begun counts as that turn, whichever side of
+the change it began on, so a refusal of a change made right behind a message can be said a turn
+late. Asked with no turn under way, a `result` read before a turn has begun is dropped the same
+way. A change Claude Code takes is not said by the agent: the tab knows what it asked.
+
+**The mark follows the click.** As the host asks the process for any change of fast mode, it
+forgets what the process said before (`Session.tellFast`, `fastState` empty again), that being of
+before the change. The mark then shows the tab's own choice, at once, also for a click made while
+a turn runs, and the next turn says how it stands. On, or paused, as the process says, shows as
+on in a tab that did not choose it, so that a click turns it off.
+
+**A refusal is said.** Off, for a tab that asked for it, is Claude Code not giving it. The tab
+goes to standard speed, saved so; a warning line says why ("Fast mode is off: it needs usage
+credits, and they are off or used up for this account. This tab runs at standard speed."); and
+the process is told off, so that nothing turns it on behind the tab. Each of Claude Code's
+reasons has its words (`FAST_OFF` in `src/extension.js`); one there are no words for, or none,
+reads "Claude Code reports it off on Fable 5.2". `pending` is Claude Code still checking, and
+says nothing: the mark is half-lit until it has said.
+
+**Credits that run out in a turn.** Claude Code then runs each refused request again at standard
+speed and price. In a session of the Agent SDK it keeps fast mode on and goes on reporting `on`:
+its only word of it is a notice, once a turn (`system`/`notification`, with the key
+`fast-mode-overage-rejected`). The agent passes that on as `off` for want of credits, and the tab
+takes it as any refusal: the line, the mark grey, its process told off. Claude Code does the same
+in its own terminal. Added at the merge (2026-12-22), from its fast mode page and the 2.1.321
+program, not tried; until then the mark stayed on and nothing was said.
+
+**A change it does not take.** An answer that is an error does not say the change was left
+undone. A turn-on not taken is said as a refusal is, with Claude Code's own words ("Fast mode is
+off: Claude Code could not change it (…). This tab runs at standard speed."), and the process is
+told off as after any refusal, which makes the line true. A turn-off not taken, that one or the
+toggle's, leaves the tab at standard speed by its own account alone, and it says so, once: "Fast
+mode may still be on: Claude Code could not turn it off (…). The next message shows how it
+stands." (`fastUnsureNote`). The process is not asked again: the next turn says how it stands,
+and on shows as on, to be turned off. The second review found the bundled program refusing a
+change only as its process ends; there the line errs to caution, the next process starting as
+the tab has it.
+
+**What the cost readings say of it.** A turn's own cost in the tab is Claude Code's figure
+(`total_cost_usd`), and Claude Code prices a response the service marks fast at the fast rate
+(`usage.speed`; read in 2.1.321, not tried against the service). The footer's cost-mode estimate
+([111](#n111)) prices transcripts from its own list, which has no fast rate, so for a tab in fast
+mode on an API key it reads low. On a subscription fast mode is billed to usage credits, and the
+footer shows that spend only for a plan with no window ([note 205](205-profiles.md)): for a plan
+with windows it is not in the footer.
+
+**A model list that changes.** When a tab's list comes, or comes again, without fast mode for the
+tab's model (a profile's own list, after the subscription's stood in for it; `Agents: Refresh
+Model Lists`), the tab lets fast mode go, saved so, its process is told, and where a turn runs it
+is said (above). Until a list has come, a saved tab is as it was saved. A list open in the page is
+not drawn again while it is open.
 
 ### The cache clock
 

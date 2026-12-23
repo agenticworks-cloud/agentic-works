@@ -47,24 +47,34 @@ button.signin { margin: 8px; }
 .row.bold { font-weight: 700; color: var(--vscode-foreground); }
 .row .newmark { flex: none; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
 .row.open-key { color: var(--vscode-textLink-foreground); }
-/* a Jira row's ›, at its end, goes down into the ticket (Sean, 2026-12-16); every row has the slot, so the columns
-   before it line up, and a ticket without children leaves it empty. The whole slot is the target and lights up. */
-.row .drill { flex: none; box-sizing: border-box; width: 18px; margin-right: -4px; text-align: center; border-radius: 3px; color: var(--vscode-foreground); }
-.row .drill:not(:empty):hover { background: var(--vscode-toolbar-hoverBackground); }
+/* a Jira row's key, where the ticket has tickets under it, is a chip, "› 12", that goes down into it (Sean,
+   2026-12-21): a tint of VS Code's buttons' blue, the path row's, stronger on hover (a theme with none, High Contrast,
+   leaves the › alone to say it); its number keeps the owner's colour. On a list with a chip a plain key keeps the same
+   ›, unseen, so the numbers line up. Without a key column a cell of its own at the row's start, the lead, takes them.
+   Every key's words still start at the sidebar's 8 px; the chip's colour reaches 4 px past them. */
+.jira-tree .row .col-key, .jira-tree .row .lead { margin-left: -4px; padding: 0 4px; border-radius: 3px; }
+.jira-tree .row .lead { flex: none; font-size: 11px; }
+.jira-tree .row .drill { cursor: pointer; background: color-mix(in srgb, var(--vscode-button-background, transparent) 32%, transparent); }
+.jira-tree .row .drill:hover { background: color-mix(in srgb, var(--vscode-button-background, transparent) 62%, transparent); }
+.jira-tree .row .drill::before, .jira-tree .row .room::before { content: '›'; margin-right: 4px; }
+.jira-tree .row .room::before { visibility: hidden; }
 /* the Jira tree's path row, "All › 12 › 14 title", over the children it shows; it stays in view as they scroll */
-/* the row is the sidebar's colour, opaque, so the rows scrolling under it stay hidden. Only "Mine › 12 › 14", the
-   trail, is blue: one element, painted once, VS Code's buttons' blue (a theme with none, High Contrast, keeps the
-   sidebar's), its words, its links too, in the buttons' own colour, which reads on that blue. The open ticket's title
-   after it is in the theme's text colour (Sean, 2026-12-19). The trail's words start at 8 px, where the keys below
+/* the row is the sidebar's colour, opaque, so the rows scrolling under it stay hidden. Each step is a chip (Sean,
+   2026-12-21): All or Mine and the keys above in VS Code's buttons' blue, with their words in the buttons' own colour,
+   going back up (a theme with none, High Contrast, keeps the sidebar's); the key you're in grey, a fifth of the text's
+   colour over the row's (rgb(60, 60, 60) in Dark Modern, whose secondary buttons are see-through), doing nothing. The
+   title after it is plain text in the theme's text colour. The first chip's words start at 8 px, where the keys below
    start; its blue reaches 4 px past them. */
 .crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px; font-size: 11px; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
 .crumbs button { flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .crumbs button:hover { text-decoration: underline; }
 .crumbs button:focus-visible { outline: 1px solid currentColor; }
-.crumbs .trail { flex: none; display: flex; align-items: baseline; margin-left: -4px; padding: 1px 4px; border-radius: 3px; background: var(--vscode-button-background, transparent); color: var(--vscode-button-foreground, inherit); }
-.crumbs .sep { flex: none; white-space: pre; color: color-mix(in srgb, currentColor 70%, transparent); }
-.crumbs .here.name { flex: 1 1 0; min-width: 0; display: flex; margin-left: 6px; text-align: left; }
-.crumbs .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
+.crumbs .crumb, .crumbs .here { flex: none; padding: 1px 4px; border-radius: 3px; }
+.crumbs .crumb { background: var(--vscode-button-background, transparent); color: var(--vscode-button-foreground, inherit); }
+.crumbs .here { background: color-mix(in srgb, currentColor 20%, transparent); cursor: default; }
+.crumbs > :first-child { margin-left: -4px; }
+.crumbs .sep { flex: none; margin: 0 4px; color: color-mix(in srgb, currentColor 70%, transparent); }
+.crumbs .title { flex: 1 1 0; min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
 .row .path { flex: none; font-size: 11px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
 .row .path:hover { text-decoration: underline; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .33; } }

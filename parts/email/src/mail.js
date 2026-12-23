@@ -59,6 +59,9 @@ function createMail({ graph, now = Date.now }) {
     return (m && m.internetMessageHeaders) || [];
   }
 
+  /** One email, with what Add rule judges it by (note 139). */
+  const message = (id) => graph.get(`/me/messages/${enc(id)}?$select=${DELTA_FIELDS},parentFolderId,isDraft,internetMessageHeaders`);
+
   const sentSince = (iso) => graph.getAll(`/me/mailFolders/sentitems/messages?$filter=${enc('sentDateTime ge ' + iso)}&$select=${SENT_FIELDS}`);
 
   /** The Inbox's messages received at or after `iso`, every page, 100 to a page: the daily CC count's read (note
@@ -215,7 +218,7 @@ function createMail({ graph, now = Date.now }) {
   /** His addresses (whoAmI's). */
   async function me() { return (await whoAmI()).addresses; }
 
-  return { me, whoAmI, inboxDelta, headers, sentSince, inboxSince, wellKnown, topFolders, childFolders, folderName, folderPage, searchPage, threadOf, thread, htmlOf, inlinePictures, reply };
+  return { me, whoAmI, inboxDelta, headers, message, sentSince, inboxSince, wellKnown, topFolders, childFolders, folderName, folderPage, searchPage, threadOf, thread, htmlOf, inlinePictures, reply };
 }
 
 module.exports = { createMail, DeltaExpired, DELTA_FIELDS, SENT_FIELDS, THREAD_FIELDS, ROW_FIELDS, WELL_KNOWN, HTML_MOST };

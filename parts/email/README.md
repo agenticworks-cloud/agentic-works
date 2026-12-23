@@ -11,14 +11,24 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   from a `noreply` address, through a list, marked as sent automatically, or a meeting invite), and you haven't
   replied or forwarded on its thread since it came, or cleared it. The first start looks back 7 days. Two emails on
   one thread count once.
+- **Needs me** shows when you hover a row in the Inbox whose thread isn't in Needs you or Not for you, unless the email
+  is yours, a draft or a meeting message. A click says what a rule would match, the sender's address and the subject,
+  with **Add rule** and **Cancel**. **Add rule** puts the email in Needs you, and each new one from that address with
+  that subject (RE: and FW: aside) as it comes, though you aren't in To or its sender is automated. The email stays
+  out if you answered or cleared it, it has left the Inbox, or it came before the first start's 7 days; the rule is
+  made all the same. A row a rule let in reads "your rule", and never goes to Not for you. It reads "sender not
+  confirmed" too when the sender is outside your addresses' domains and Microsoft didn't confirm it. A click on
+  "your rule" shows the rule with **Remove rule**, and **Email: Needs You Rules** in the Command Palette lists them
+  all. When a rule's file can't be read, Needs you's line ends "; a rule can't be read" ("; 2 rules can't be read")
+  ([note 139](../../docs/notes/139-needs-you-by-your-rule.md)).
 - **The view** starts with **Needs you**, a section with its emails right under its line, as in Teams: each thread's
   sender, subject and first words, newest first, whatever folder the list below shows. Its line shows the count and
   when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first.
   With none, one line says "Checking…" before the first check, then "Nothing needs you." Below it, the quick links
   Inbox and Sent Items and **All folders** pick what the list shows, the Inbox at first. Until a place's first emails
   come back, the list says so: "Loading emails…", or "Searching…" for a search. Click a row to open its thread;
-  **Clear** (the ✕ when you hover a Needs you row; always there on a touch screen) is for done, or not for you, and
-  the row goes in every window.
+  **Clear** (the ✓ when you hover a Needs you row, as in Teams and Jira; always there on a touch screen) is for done,
+  or not for you, and the row goes in every window.
 - **The folders** are below it: Inbox, Sent Items, Drafts, Archive, Deleted Items and Junk Email, then your own, with
   the folders inside them. A folder starts closed. Opened, it shows its newest 25 threads, one row each, and
   **More…** adds 25 more. The Inbox shows its Focused emails, as Outlook does, with **Other** first inside it. A row
@@ -57,14 +67,14 @@ company's own app or a token file, Email has mail if that login does (the Teams 
 [README](../teams/README.md#permissions-and-what-your-admin-may-need-to-approve)).
 
 What Email keeps is in `~/.config/agentic-works/email/`, shared by every window and editor on the machine: the emails
-that count, your clears, where the checks got to, and the replies being sent. The copies agents read are in
+that count, your clears, your rules, where the checks got to, and the replies being sent. The copies agents read are in
 `~/.cache/agentic-works/copies/email/`: one for each open thread, deleted when the last tab showing it closes in any
 window, and `~/.cache/agentic-works/current.email`, the thread last in front. All of it is readable only by you, and
-Teams' **Sign Out**, or a sign-in as another account, deletes it, but for Needs you's counts (below). What the secret
-check's rules find (a key, a token, a password) is hidden in the copies and in the list's subjects and previews, while
-the thread's tab shows the real text; an agent can use a hidden value only through `aw-secret`, once you allow its
-command ([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these folders are, and what happens to an older
-version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
+Teams' **Sign Out**, or a sign-in as another account, deletes it, but for your rules, which only that account uses, and
+Needs you's counts (below). What the secret check's rules find (a key, a token, a password) is hidden in the copies and
+in the list's subjects and previews, while the thread's tab shows the real text; an agent can use a hidden value only
+through `aw-secret`, once you allow its command ([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these
+folders are, and what happens to an older version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Each Needs you thread can have a TL;DR made ahead: one or two short lines, what waits on you first, which show when you
 hover the row, at the end of the chat **Ask** opens, and in the thread's copy. Email reads the thread and hands the
@@ -79,7 +89,8 @@ is turned off ([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
 With the Agents part's `agents.needsYouFilter.enabled` on too (on by default), the run that makes a thread's TL;DR
 also says whether its newest email that counts asks something of you; it is told your name beside your address, and
 whom each email went to ("to you alone", "to you and 12 others", "you on CC"). A thread it is sure asks nothing goes
-to **Not for you**: a line at the foot of Needs you with its own count, closed at first, and open or closed as you
+to **Not for you** (its line reads "Not for you — model's guess"): a line at the foot of Needs you with its own
+count, closed at first, and open or closed as you
 leave it for the page's life. Needs you's count and the badge leave it out. Open, the line has **Clear all**, and each
 row shows the kind the model gave ("a newsletter", "a sales follow-up") in place of the first words, with **Needs
 me** beside its **Clear**. Needs me brings the thread back up to Needs you, in every window, until a newer email of it
@@ -95,12 +106,14 @@ Needs you's counts are in `~/.config/agentic-works/email/counts/`, by day, for 9
 address, as each count is a file named by a hash, so Sign Out leaves them. Each thread drawn counts as
 `email.toYou.<event>`, across windows; the events are Teams': `in` (once a day for its email), `up` or `down.<kind>`
 (its verdict, once, on the day it was made), `back` (Needs me), `cleared.up|fold`, `answered.up|fold`, and
-`unjudged.cap|failed|notRead|noVerdict`. A reply sent from a thread's tab is recorded as a clear, so it counts as one.
-Once a day, after a check that worked, one window reads the Inbox's mail since the last such read, 24 hours back at
-most, and counts what came from a person with you on CC and not in To, by email and by thread: `email.cc.email` and
-`email.cc.thread`, what a rule that took CC would let in, with no model run. A sender is judged a person by its address
-alone, with no header read, so these may count high. `cc-read.json` beside them keeps where that read began. Nothing
-shows the counts: they are read by hand, or by an agent ([note 132](../../docs/notes/132-needs-you-rules.md)).
+`unjudged.cap|failed|notRead|noVerdict`. A thread a rule of yours let in counts as `rule.in`, and as `rule.unconfirmed`
+when its sender wasn't confirmed, each once a day for its email, and no verdict of it. A reply sent from a thread's tab
+is recorded as a clear, so it counts as one. Once a day, after a check that worked, one window reads the Inbox's mail
+since the last such read, 24 hours back at most, and counts what came from a person with you on CC and not in To, by
+email and by thread: `email.cc.email` and `email.cc.thread`, what a rule that took CC would let in, with no model run.
+A sender is judged a person by its address alone, with no header read, so these may count high. `cc-read.json` beside
+them keeps where that read began. Nothing shows the counts: they are read by hand, or by an agent
+([note 132](../../docs/notes/132-needs-you-rules.md)).
 
 ## Settings
 

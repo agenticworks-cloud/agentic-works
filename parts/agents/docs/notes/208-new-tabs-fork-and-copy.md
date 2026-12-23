@@ -149,6 +149,15 @@ and [New tabs](205-profiles.md#new-tabs).
 - **A vendor with no profile** gets a row of its own, "Claude tab" or "Codex tab", with "no profile" in grey *(my call:
   nothing that opens today stops opening)*. It opens the tab New Claude Tab opens today with no profile: a tab with its
   list open on Add (note 205, [The profiles there are](205-profiles.md#the-profiles-there-are)).
+- **The tab's name**, in a box at the top of the list, `Name (optional)` *(Sean, 2026-12-22: "creating a new session
+  from top right + icon allows you to choose model, but no new tab name. can we allow editing the tab name?"; built on
+  works8, merged locally into main in `19c7fb8d` and included in 1.1.54)*:
+  - Every pick takes it: a profile, a model, an effort, a vendor with no profile, and Add your own…, whose tab has it
+    once the profile connects. The tab counts as named, as after a rename: neither its first message nor its agent's
+    title replaces it, and it takes no number (Claude 3). It is written to the agent's record when the first turn ends.
+  - Empty, or only spaces: the tab is named from its first message, as before.
+  - The box has the focus when the list opens. Enter in it opens the tab on the first profile; ↓ goes to the profiles.
+  - A list drawn again, as the profiles change, keeps what was typed and the caret.
 - **The keyboard:** as in the footer's list. ↑ and ↓ move, → opens a submenu, ← closes it, Enter opens the tab, and
   Escape closes the list.
 - **Where the list has no room beside it** (the sidebar), a submenu opens in its place, the list hidden, with a row
@@ -157,8 +166,8 @@ and [New tabs](205-profiles.md#new-tabs).
   down menu overlaps and it becomes really not usable", merged locally into main in `b86370b` and included in
   1.1.38)*. Until then each
   opened on top of the one before. The footer's list, which covered itself the same way there, does the same.
-- **Not in this list** *(my call: it only opens tabs)*: renaming (✎, F2), moving rows, and the Connections plug at the
-  end of Add's row.
+- **Not in this list** *(my call: it only opens tabs)*: renaming a profile (✎, F2), moving rows, and the Connections
+  plug at the end of Add's row.
 - **Where the tab opens:** where new tabs open (`agents.newTabs`: an editor tab by default), in front, as today.
 - **A profile that isn't signed in** still opens its tab. Its first message waits with that profile's Sign In (note
   205, [Switching](205-profiles.md#switching)).
@@ -169,8 +178,9 @@ and [New tabs](205-profiles.md#new-tabs).
 
 - **The icon:** on a Claude tab, the line under each answer ends with ⑂, its hover text "Fork from here".
 - **The copy's name, asked in place** *(Sean, 2026-12-21: "the fork icon at the end of chat, when clicked can we show
-  the option of deciding the session name in place?"; not yet merged)*. A click on ⑂ puts a box just before it, holding
-  `<the tab's name> (fork)`, chosen to type over. Enter forks; the click below happens then.
+  the option of deciding the session name in place?"; merged into main in `754acb47` and included in 1.1.52)*. A click
+  on ⑂ puts a box just before it, holding `<the tab's name> (fork)`, chosen to type over. Enter forks; the click below
+  happens then.
   - A name typed is the copy's: its record and its tab take it, and the tab counts as named, so its agent's own title
     never replaces it, as after a rename. Nothing typed, or only spaces: `<the tab's name> (fork)`, not named, as before.
   - Escape, or a click elsewhere, forks nothing *(my call: a stray click starts no copy, unlike the topic's box, which
@@ -371,9 +381,9 @@ made.
 - **The "+" pressed again** while its list is open closes it, as the sidebar's "+" does. This holds for the title
   bar's "+" too.
 - **The keyboard's way in and out:** the sidebar strip's "+" is a button, as the empty sidebar's New tab is: Enter or
-  Space opens the list, its first row focused. Escape gives the focus back to what opened the list. The title bar's
-  "+" is outside the page: there, it goes back to what had it before the list opened, while that is still in the page,
-  else to the message box.
+  Space opens the list, its first row focused (its name box, since 2026-12-22). Escape gives the focus back to what
+  opened the list. The title bar's "+" is outside the page: there, it goes back to what had it before the list opened,
+  while that is still in the page, else to the message box.
 - **One piece of the page draws a profile's models and their efforts,** for the "+" list and the footer's list. The
   footer's list is unchanged.
 - **A tab opened on a picked model and effort** is drawn at once with them.

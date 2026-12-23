@@ -46,11 +46,12 @@ const state = (o) => Object.assign({ type: 'state', signedIn: true, account: 'Si
 const rows = (p) => [...p.d.querySelectorAll('.tree .row')];
 const keys = (p) => rows(p).map((r) => r.dataset.key);
 const search = (p, text) => { const i = p.d.querySelector('input.search'); i.value = text; i.dispatchEvent(new p.w.Event('input', { bubbles: true })); };
-// the tree shows one path at a time: the › at a row's end goes down into its ticket, the path row above goes back up
+// the tree shows one path at a time: a ticket's chip, › before its key, goes down into it, the path row above goes back
+// up
 const drill = (p, ...ks) => { for (const k of ks) p.d.querySelector(`.row[data-key="${k}"] .drill`).click(); };
 const crumbs = (p) => p.d.querySelector('.tree .crumbs');
-// "Mine › 1 › 2" (the trail), a space, then the open ticket's title
-const crumbText = (p) => [crumbs(p).querySelector('.trail').textContent, crumbs(p).querySelector('.title').textContent].join(' ');
+// "Mine › 1 › 2" (a chip each, › between them), a space, then the open ticket's title
+const crumbText = (p) => [...crumbs(p).children].map((c) => c.textContent).join(' ');
 
 test('asks for state when ready', () => { assert.deepStrictEqual(page().posted[0], { type: 'ready' }); });
 
@@ -118,7 +119,7 @@ test('account line: signed out or Signing in shows no Mine/All', () => {
   assert.strictEqual(acct(p).textContent, 'Signing in…'); assert.strictEqual(acct(p).querySelector('.mode-other'), null);
 });
 
-test('clicking a row opens its key; clicking the twisty goes down into it instead', () => {
+test('clicking a row opens its key; clicking its chip goes down into it instead', () => {
   const p = page(); p.send(state());
   p.d.querySelector('.row[data-key="DEMO-1"] .col-summary').click();
   assert.deepStrictEqual(p.posted.pop(), { type: 'open', key: 'DEMO-1' });
@@ -145,34 +146,39 @@ test('one path at a time: a row above the children names it, Mine or All first, 
   assert.strictEqual(crumbText(p), 'Mine › 1 › 2 Build the widget', 'it starts with the view it is in');
 });
 
-test('the path row: a key goes back to it, the first word to the top, the last title opens its ticket', () => {
-  const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
+// Sean, 2026-12-21, quoted in jay note 101 ("A chip for each step, and › before a key that goes in"): "can we have
+// separet background between Mine and [the key]. then [it] should not be clickable as it does not change anything",
+// then "let's not do grey subject line links, only the ticket number is grey"
+test('the path row: All and each key above go back up; the key you are in and its title do nothing', () => {
+  const g = [{ id: 'g', title: 'Epics', nodes: [node('DEMO-1', 'Alpha epic', { kind: 'epic', children: [
+    node('DEMO-2', 'Build the widget', { children: [node('DEMO-3', 'Wire the flange', { children: [node('DEMO-30', 'Bend it')] })] })] })] }];
+  const p = page(); p.send(state({ mode: 'all', groups: g })); drill(p, 'DEMO-1', 'DEMO-2', 'DEMO-3');
+  assert.strictEqual(crumbText(p), 'All › 1 › 2 › 3 Wire the flange');
   const n = p.posted.length;
+  for (const sel of ['.crumbs .here', '.crumbs .title']) {
+    p.d.querySelector(sel).click();
+    assert.deepStrictEqual(keys(p), ['DEMO-30'], `${sel}: still under 3`);
+  }
+  assert.deepStrictEqual(p.posted.slice(n), [], 'nothing opens');
+  p.d.querySelector('.crumbs [data-up="2"]').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-3']); assert.strictEqual(crumbText(p), 'All › 1 › 2 Build the widget');
   p.d.querySelector('.crumbs [data-up="1"]').click();
-  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4']); assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
-  p.d.querySelector('.crumbs .here').click();
-  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-1' }]);
+  assert.deepStrictEqual(keys(p), ['DEMO-2']); assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
   p.d.querySelector('.crumbs [data-up="0"]').click();
-  assert.deepStrictEqual(keys(p), ['DEMO-1', 'DEMO-5']); assert.strictEqual(crumbs(p), null);
-  for (const b of [...p.d.querySelectorAll('.crumbs button')]) assert.strictEqual(b.type, 'button');
+  assert.deepStrictEqual(keys(p), ['DEMO-1']); assert.strictEqual(crumbs(p), null);
+  assert.deepStrictEqual(p.posted.slice(n), [], 'going up opens nothing');
 });
 
-// 2026-12-19, Sean: the blue "only for the Mine > … > …, without the title of …"
-test('the path row: "All › 1 › 2" is one block, the title after it; the open ticket\'s key opens it too', () => {
+test('the path row: a chip for each step, All and the keys above it buttons, the key you are in not, then the title as text', () => {
   const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
-  const trail = crumbs(p).querySelector('.trail');
-  assert.ok(trail, 'one element holds the path');
-  assert.strictEqual(trail.textContent, 'All › 1 › 2');
-  assert.strictEqual(trail.parentNode, crumbs(p));
-  assert.ok(!trail.querySelector('.title'), 'the title is not in it');
-  const title = crumbs(p).querySelector('.title');
-  assert.strictEqual(title.textContent, 'Build the widget');
-  assert.strictEqual(trail.nextElementSibling, title.closest('button'), 'the title comes right after it');
-  const n = p.posted.length;
-  trail.lastElementChild.click();
-  title.click();
-  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-2' }, { type: 'open', key: 'DEMO-2' }]);
-  assert.ok(trail.lastElementChild.title && trail.lastElementChild.title === title.closest('button').title, 'both say what the ticket is');
+  const kids = [...crumbs(p).children];
+  assert.deepStrictEqual(kids.map((c) => [c.tagName, c.className, c.textContent]), [
+    ['BUTTON', 'crumb', 'All'], ['SPAN', 'sep', '›'], ['BUTTON', 'crumb', '1'], ['SPAN', 'sep', '›'], ['SPAN', 'here', '2'], ['SPAN', 'title', 'Build the widget']]);
+  assert.deepStrictEqual(kids.filter((c) => c.tagName === 'BUTTON').map((b) => [b.type, b.dataset.up]), [['button', '0'], ['button', '1']]);
+  const [here, title] = kids.slice(-2);
+  assert.strictEqual(here.getAttribute('aria-current'), 'location', 'the key you are in says it is where you are');
+  assert.strictEqual(here.title, 'DEMO-2 · -\nBuild the widget\nAssignee: Unassigned\nStatus: -', 'it says what the ticket is');
+  assert.strictEqual(title.title, here.title, 'so does the title');
 });
 
 test('the path is kept across updates; a ticket gone from it leaves the nearest one still there', () => {
@@ -242,8 +248,18 @@ test('search lists every match flat, each after its path, and the path goes ther
   assert.strictEqual(p.d.querySelector('input.search').value, '');
   assert.deepStrictEqual(keys(p), ['DEMO-3']); assert.strictEqual(crumbText(p), 'All › 1 › 2 Build the widget');
   search(p, 'widget'); drill(p, 'DEMO-2');
-  assert.strictEqual(p.d.querySelector('input.search').value, '', 'a match\'s twisty goes into it too');
+  assert.strictEqual(p.d.querySelector('input.search').value, '', 'a match\'s chip goes into it too');
   assert.deepStrictEqual(keys(p), ['DEMO-3']);
+});
+
+test('search: a plain match\'s path ends with ›; a match with tickets under it ends the path with its chip', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary'] }));
+  const row = (k) => p.d.querySelector(`.row[data-key="${k}"]`);
+  search(p, 'flange');
+  assert.strictEqual(row('DEMO-3').querySelector('.path').textContent, '1 › 2 ›');
+  search(p, 'widget');
+  assert.strictEqual(row('DEMO-2').querySelector('.path').textContent, '1', 'the chip\'s own › ends it');
+  assert.ok(row('DEMO-2').querySelector('.path').nextElementSibling.classList.contains('drill'), 'the chip right after it');
 });
 
 test('unknown key offers Open KEY', () => {
@@ -478,7 +494,8 @@ test('columns: one span per column in the given order, "-" for empties, textCont
 test('columns: a narrower list renders only those cells; search rows use the same columns', () => {
   const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary', 'priority'] }));
   const first = p.d.querySelector('.tree .row');
-  assert.deepStrictEqual([...first.children].filter((c) => /^col-/.test(c.className)).map((c) => c.className), ['col-key owner-none', 'col-summary', 'col-priority']);
+  // the first row is an epic: its key is the chip that goes in
+  assert.deepStrictEqual([...first.children].filter((c) => /^col-/.test(c.className)).map((c) => c.className), ['col-key owner-none drill', 'col-summary', 'col-priority']);
   search(p, 'widget'); p.advance(400);
   results(p, 1, [item('OTH-7', 'Plain', { priority: 'High', type: 'Bug', labels: [], estimate: '1d' })]);
   const [r] = jiraRows(p);
@@ -488,7 +505,7 @@ test('columns: a narrower list renders only those cells; search rows use the sam
 test('columns: a state without columns uses the default three, no assignee', () => {
   const p = page(); p.send(state());
   const first = p.d.querySelector('.tree .row');
-  assert.deepStrictEqual([...first.children].filter((c) => /^col-/.test(c.className)).map((c) => c.className.replace(/ owner-\w+/, '')), ['col-key', 'col-summary', 'col-status']);
+  assert.deepStrictEqual([...first.children].filter((c) => /^col-/.test(c.className)).map((c) => c.className.replace(/ owner-\w+/, '')), ['col-key drill', 'col-summary', 'col-status']);
 });
 
 test('period picker: sprint choices, a picker note, and the aria label follows the mode', () => {
@@ -710,30 +727,77 @@ test('clicking a row with a short key still posts the full key', () => {
   assert.deepStrictEqual(p.posted.filter((m) => m.type === 'open'), [{ type: 'open', key: 'DEMO-2' }]);
 });
 
-// Sean, 2026-12-16, quoted in jay note 101 ("The › at the end, the children indented"): "the > is before the ticket
-// number, not intuitive. original design i think was to have > at the end of the line. then, when you go in, [the
-// ticket] was supposed to be the parent of all following lines, but indentation is wrong. and, may be we need to use
-// different background for [its] line"
-test('the › goes at the end of the row, in one slot every row has; a ticket without children leaves it empty', () => {
+// Sean, 2026-12-21, quoted in jay note 101 ("A chip for each step, and › before a key that goes in"): "[the keys] and
+// so forth, can we do background if one can drill down? then, get rid of > at the end of each line. maybe having >
+// before each ticket number will be more intuitive??" (before, since 2026-12-16, the › was at the row's end)
+test('a key with tickets under it is a chip that goes in; the rest of its row opens the ticket, as a plain key does', () => {
   const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary', 'status'] }));
-  const slot = (k) => p.d.querySelector(`.row[data-key="${k}"] .drill`);
-  for (const k of ['DEMO-1', 'DEMO-5']) {
-    const row = p.d.querySelector(`.row[data-key="${k}"]`);
-    assert.strictEqual(row.lastElementChild, slot(k), `${k}: the › is the row's last thing, after status`);
-    assert.strictEqual(slot(k).textContent, '›');
-    assert.strictEqual(row.firstElementChild, row.querySelector('.col-key'), 'nothing before the key');
-  }
-  drill(p, 'DEMO-1');
-  assert.strictEqual(slot('DEMO-2').textContent, '›');
-  assert.strictEqual(slot('DEMO-4').textContent, '', 'no children: an empty slot, so status lines up');
+  const key = (k) => p.d.querySelector(`.row[data-key="${k}"] .col-key`);
+  for (const k of ['DEMO-1', 'DEMO-5']) assert.ok(key(k).classList.contains('drill'), `${k}: its key is the chip`);
   const n = p.posted.length;
-  slot('DEMO-4').click();
-  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-4' }], 'an empty slot is the row: it opens the ticket');
+  key('DEMO-1').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4'], 'the chip goes in');
+  assert.strictEqual(p.posted.length, n, 'and opens nothing');
+  assert.ok(key('DEMO-2').classList.contains('drill'), 'a task with sub-tasks: a chip');
+  assert.ok(!key('DEMO-4').classList.contains('drill'), 'none under it: a plain key');
+  key('DEMO-4').click();
+  p.d.querySelector('.row[data-key="DEMO-2"] .col-summary').click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-4' }, { type: 'open', key: 'DEMO-2' }]);
+  assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4'], 'neither went anywhere');
+});
+
+test('nothing follows a row\'s columns: no › at its end, at the top, under a path or in search', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary', 'status'] }));
+  const last = () => rows(p).map((r) => r.lastElementChild.className);
+  assert.deepStrictEqual(last(), ['col-status', 'col-status']);
+  drill(p, 'DEMO-1');
+  assert.deepStrictEqual(last(), ['col-status', 'col-status']);
+  search(p, 'i');
+  assert.deepStrictEqual(last(), ['col-status', 'col-status', 'col-status', 'col-status', 'col-status']);
+});
+
+// a list's numbers line up, as VS Code's file list leaves a file's arrow space empty
+test('on a list with a chip, a plain key keeps room for its › so the numbers line up; on a list without, none', () => {
+  const g = [{ id: 'u', title: 'Unclaimed', nodes: [node('DEMO-8', 'Loose end')] },
+    { id: 'c', title: 'Claimed', nodes: [node('DEMO-1', 'Alpha epic', { kind: 'epic', children: [
+      node('DEMO-4', 'Paint it'), node('DEMO-2', 'Build the widget', { children: [node('DEMO-3', 'Wire the flange')] })] })] }];
+  const p = page(); p.send(state({ mode: 'all', groups: g }));
+  const is = (k, c) => p.d.querySelector(`.row[data-key="${k}"] .col-key`).classList.contains(c);
+  assert.ok(is('DEMO-8', 'room'), 'at the top: the chip is in the next group, the room is kept in this one');
+  assert.ok(is('DEMO-1', 'drill') && !is('DEMO-1', 'room'), 'a chip keeps no room of its own');
+  drill(p, 'DEMO-1');
+  assert.ok(is('DEMO-4', 'room'), 'the first row plain, a later one a chip');
+  assert.ok(is('DEMO-2', 'drill') && !is('DEMO-2', 'room'));
+  drill(p, 'DEMO-2');
+  assert.ok(!is('DEMO-3', 'room') && !is('DEMO-3', 'drill'), 'no chip on the list: no room');
+  search(p, 'e');
+  assert.deepStrictEqual(keys(p), ['DEMO-8', 'DEMO-1', 'DEMO-4', 'DEMO-2', 'DEMO-3']);
+  assert.strictEqual(p.d.querySelector('.tree .room'), null, 'search rows follow their paths: no room');
+  assert.ok(is('DEMO-1', 'drill'), 'though a match there has a chip');
+});
+
+test('with the key column off, the chip is a › of its own at the row\'s start, and a plain row keeps its room', () => {
+  const p = page(); p.send(state({ mode: 'all', columns: ['summary', 'status'] }));
+  const first = (k) => p.d.querySelector(`.row[data-key="${k}"]`).firstElementChild;
+  assert.ok(first('DEMO-1').classList.contains('drill'));
+  drill(p, 'DEMO-1');
   assert.deepStrictEqual(keys(p), ['DEMO-2', 'DEMO-4']);
-  assert.strictEqual(p.d.querySelector('.tree .twisty'), null, 'no empty box before the key');
-  search(p, 'flange');
-  assert.strictEqual(slot('DEMO-3').textContent, '', 'a search match has the slot too');
-  assert.strictEqual(p.d.querySelector('.row[data-key="DEMO-3"]').lastElementChild, slot('DEMO-3'));
+  assert.ok(first('DEMO-2').classList.contains('drill'));
+  assert.strictEqual(first('DEMO-2').dataset.toggle, 'DEMO-1,DEMO-2');
+  assert.strictEqual(first('DEMO-2').title, 'Show the tickets under DEMO-2');
+  assert.ok(first('DEMO-4').classList.contains('room') && !first('DEMO-4').classList.contains('drill'), 'a plain row: the room only');
+  assert.strictEqual(first('DEMO-4').textContent, '');
+  assert.strictEqual(first('DEMO-4').nextElementSibling.className, 'col-summary');
+  const n = p.posted.length;
+  first('DEMO-4').click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'DEMO-4' }], 'the room is the row: it opens the ticket');
+  first('DEMO-2').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-3']);
+  assert.strictEqual(first('DEMO-3').className, 'col-summary', 'no chip on the list: nothing before the title');
+  search(p, 'widget');
+  const [path, chip, sum] = p.d.querySelector('.row[data-key="DEMO-2"]').children;
+  assert.strictEqual(path.className, 'path'); assert.ok(chip.classList.contains('drill')); assert.strictEqual(sum.className, 'col-summary');
+  assert.strictEqual(path.textContent, '1', 'its › ends the path');
 });
 
 // Sean, 2026-12-18, quoted in jay note 101 ("The path row in blue, the rows under it not indented"): "a reason that we
@@ -767,42 +831,66 @@ test('with the style sheet, the headings and notes in the ticket list start wher
   assert.strictEqual(left(p.d.querySelector('.tree .empty')), '8px', 'No matches');
 });
 
-test('the › says which tickets it shows; an empty slot says nothing', () => {
-  const p = page(); p.send(state({ mode: 'all' }));
-  const slot = (k) => p.d.querySelector(`.row[data-key="${k}"] .drill`);
-  assert.strictEqual(slot('DEMO-1').title, 'Show the tickets under DEMO-1');
-  drill(p, 'DEMO-1');
-  assert.strictEqual(slot('DEMO-2').title, 'Show the tickets under DEMO-2');
-  assert.strictEqual(slot('DEMO-4').title, '', 'no children: no tooltip');
+// a chip's words, the › drawn before them, and a plain key's, the same › unseen, start where they did, at the sidebar's
+// 8 px, as do the path row's; the chips' colour reaches 4 px past them
+test('with the style sheet, the words in the path row and in the chips start where a plain row\'s do', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(state({ mode: 'all' })); drill(p, 'DEMO-1');
+  const px = (e, prop) => parseFloat(p.w.getComputedStyle(e)[prop]);
+  const start = (e) => px(e.parentNode, 'paddingLeft') + px(e, 'marginLeft') + px(e, 'paddingLeft');
+  const key = (k) => p.d.querySelector(`.row[data-key="${k}"] .col-key`);
+  assert.deepStrictEqual([start(crumbs(p).firstElementChild), start(key('DEMO-2')), start(key('DEMO-4'))], [8, 8, 8]);
+  assert.deepStrictEqual([px(crumbs(p).firstElementChild, 'paddingLeft'), px(key('DEMO-2'), 'paddingLeft')], [4, 4]);
 });
 
-test('the CSS: the › has a fixed slot at the right that lights up; the path is blue, the open ticket\'s title is not', () => {
-  assert.match(CSS, /^\.row \.drill \{[^}]*flex: none;[^}]*width: 18px;[^}]*text-align: center;/m);
-  assert.match(CSS, /^\.row \.drill:not\(:empty\):hover \{[^}]*background: var\(--vscode-toolbar-hoverBackground\)/m);
-  const rule = (sel) => { const r = CSS.match(new RegExp('^' + sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}', 'm')); return r ? r[1] : null; };
+test('the chip says which tickets it shows; a plain key says nothing of its own', () => {
+  const p = page(); p.send(state({ mode: 'all' }));
+  const key = (k) => p.d.querySelector(`.row[data-key="${k}"] .col-key`);
+  assert.strictEqual(key('DEMO-1').title, 'Show the tickets under DEMO-1');
+  drill(p, 'DEMO-1');
+  assert.strictEqual(key('DEMO-2').title, 'Show the tickets under DEMO-2');
+  assert.strictEqual(key('DEMO-4').title, '', 'a plain key: the row\'s own tooltip shows');
+});
+
+const cssRule = (sel) => { const r = CSS.match(new RegExp('^' + sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}', 'm')); return r ? r[1] : null; };
+
+test('the CSS: a chip is a tint of the buttons\' blue, stronger on hover, its › before its words; a plain key\'s room is that › unseen', () => {
+  // VS Code's buttons' blue, the path row's (a theme with none, High Contrast, leaves the › alone to say it)
+  const tint = (pct) => new RegExp(`background: color-mix\\(in srgb, var\\(--vscode-button-background, transparent\\) ${pct}%, transparent\\)`);
+  assert.match(cssRule('.jira-tree .row .drill'), tint(32));
+  assert.match(cssRule('.jira-tree .row .drill'), /cursor: pointer/);
+  assert.match(cssRule('.jira-tree .row .drill:hover'), tint(62));
+  // one rule draws the › for both, so a plain key's room is a chip's exactly
+  const arrow = cssRule('.jira-tree .row .drill::before, .jira-tree .row .room::before');
+  assert.match(arrow, /content: '›'/);
+  assert.doesNotMatch(arrow, /visibility/);
+  assert.match(cssRule('.jira-tree .row .room::before'), /visibility: hidden/);
+});
+
+test('the CSS: in the path row All and the keys above are the buttons\' blue, the key you are in their grey, the title neither', () => {
   // the row itself is the sidebar's colour, opaque, so the rows scrolling under it stay hidden; it isn't blue
-  const row = rule('.crumbs');
+  const row = cssRule('.crumbs');
   assert.match(row, /background: var\(--vscode-sideBar-background\)/);
-  assert.doesNotMatch(row, /button-background/, 'the row is not blue');
+  assert.doesNotMatch(row, /button-/, 'the row is not blue');
   assert.match(row, /(?:^|[;\s])color: var\(--vscode-foreground\)/, 'the title in the theme\'s text colour');
-  // "Mine › 12 › 14": one blue block, painted once (pieces painted one by one leave seams), VS Code's buttons'
-  // blue (a theme with none, High Contrast, leaves the sidebar's), its words in the buttons' own colour, rounded; its
-  // words start where the row's padding ends, its blue 4 px before
-  const blue = rule('.crumbs .trail');
-  assert.match(blue, /background: var\(--vscode-button-background, transparent\)/);
-  assert.match(blue, /(?:^|[;\s])color: var\(--vscode-button-foreground, inherit\)/);
-  assert.match(blue, /margin-left: -4px;[^}]*padding: 1px 4px;[^}]*border-radius: 3px/);
+  // a chip each, rounded, VS Code's buttons' blue and words' colour (a theme with none, High Contrast, leaves the
+  // sidebar's); the key you are in grey, a fifth of the text's colour over the row's (rgb(60, 60, 60) in Dark
+  // Modern, whose secondary buttons are see-through), its words in the text's colour, and no pointer
+  assert.match(cssRule('.crumbs .crumb, .crumbs .here'), /padding: 1px 4px;[^}]*border-radius: 3px/);
+  assert.match(cssRule('.crumbs .crumb'), /background: var\(--vscode-button-background, transparent\)/);
+  assert.match(cssRule('.crumbs .crumb'), /(?:^|[;\s])color: var\(--vscode-button-foreground, inherit\)/);
+  assert.match(cssRule('.crumbs .here'), /background: color-mix\(in srgb, currentColor 20%, transparent\)/);
+  assert.doesNotMatch(cssRule('.crumbs .here'), /(?:^|[;\s])color:/, 'its words in the row\'s text colour');
+  assert.match(cssRule('.crumbs .here'), /cursor: default/);
   const pathRules = [...CSS.matchAll(/^(\.crumbs[^{]*)\{([^}]*)\}/gm)];
-  // nothing else in the row takes the buttons' blue, nor their words' colour: the title's own button (.here.name) keeps
-  // the theme's text colour
-  assert.deepStrictEqual(pathRules.filter((r) => /--vscode-button-/.test(r[2])).map((r) => r[1].trim()), ['.crumbs .trail'], 'nothing else in the row takes the buttons\' colours');
-  // the separators quieter without fading the blue under them
-  assert.doesNotMatch(rule('.crumbs .sep'), /opacity/);
-  assert.match(rule('.crumbs .sep'), /color: color-mix\(in srgb, currentColor 70%, transparent\)/);
-  // the title isn't in the block: no rule gives it the blue or the buttons' colour
-  const title = [...CSS.matchAll(/^([^{]*\.title[^{]*)\{([^}]*)\}/gm)].filter((r) => r[1].includes('.crumbs'));
-  assert.ok(title.length && title.every((r) => !/button-/.test(r[2])), 'the title is not blue');
-  assert.match(rule('.crumbs button'), /color: inherit/);
+  assert.deepStrictEqual(pathRules.filter((r) => /--vscode-button-/.test(r[2])).map((r) => r[1].trim()), ['.crumbs .crumb'], 'nothing else in the row takes the buttons\' colours');
+  // the title: plain text, in the row's colour, with nothing of a link
+  const title = pathRules.filter((r) => /\.title/.test(r[1]));
+  assert.ok(title.length && title.every((r) => !/button-|cursor|text-decoration/.test(r[2])), 'the title is plain text');
+  // the separators quieter
+  assert.doesNotMatch(cssRule('.crumbs .sep'), /opacity/);
+  assert.match(cssRule('.crumbs .sep'), /color: color-mix\(in srgb, currentColor 70%, transparent\)/);
+  assert.match(cssRule('.crumbs button'), /color: inherit/);
   assert.doesNotMatch(CSS, /^\.crumbs[^{]*\{[^}]*(textLink|descriptionForeground|focusBorder)/m);
 });
 
@@ -1406,6 +1494,15 @@ test('rows show the key and title, and the reason line', () => {
   const first = p.d.querySelector('.needs-row .line');
   assert.strictEqual(first.querySelector('.needs-id').textContent, 'ACME-412');
   assert.strictEqual(first.querySelector('.name').textContent, 'Rotate the deploy keys');
+});
+
+test('a close of a ticket he reported says who closed it, to what, and their words', () => {
+  const p = page(); p.send(state({ needs: needs([
+    nrow({ key: 'a', why: 'closed', by: 'Ana Lima', status: 'Closed (Done)', text: 'role created in stage' }),
+    nrow({ key: 'b', why: 'closed', by: 'Automation for Jira', status: 'Closed-Verified (No longer applicable)', text: '' }),
+    nrow({ key: 'c', why: 'closed', by: 'Ana Lima', text: '' })]) }));
+  assert.deepStrictEqual(whys(p), ['Ana Lima closed it as Closed (Done): role created in stage',
+    'Automation for Jira closed it as Closed-Verified (No longer applicable)', 'Ana Lima closed it']);
 });
 
 test('a page row is marked as a page', () => {

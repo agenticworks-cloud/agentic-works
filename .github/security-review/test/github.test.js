@@ -11,20 +11,22 @@ const mk = (routes) => {
 };
 const bot = (id, body) => ({ id, user: { login: 'github-actions[bot]' }, body });
 
-test("getPull maps the fields, the PR's branch and its base among them", async () => {
+test("getPull maps the fields, the PR's branch, its base and its author among them", async () => {
   const pull = { number: 7, state: 'open', draft: false, merged: false, title: 'T', body: null,
+    user: { login: 'dependabot[bot]', type: 'Bot' },
     head: { sha: 'abc', ref: 'notes/walrus-plan', repo: { full_name: 'fork/works' } }, base: { ref: 'main' } };
   const { fetch, gh } = mk({ [`GET /repos/${repo}/pulls/7`]: { json: pull } });
   assert.deepStrictEqual(await gh.getPull(7), { number: 7, state: 'open', draft: false, merged: false, title: 'T',
-    body: null, headSha: 'abc', headRepo: 'fork/works', headRef: 'notes/walrus-plan', baseRef: 'main' });
+    body: null, headSha: 'abc', headRepo: 'fork/works', headRef: 'notes/walrus-plan', baseRef: 'main',
+    author: 'dependabot[bot]' });
   const h = fetch.requests[0].headers;
   assert.strictEqual(h.Authorization, 'Bearer tok-made-up');
   assert.strictEqual(h.Accept, 'application/vnd.github+json');
   assert.strictEqual(h['X-GitHub-Api-Version'], '2022-11-28');
   const { gh: gh2 } = mk({ [`GET /repos/${repo}/pulls/7`]:
-    { json: { ...pull, head: { sha: 'abc', repo: null }, base: undefined } } });
+    { json: { ...pull, user: undefined, head: { sha: 'abc', repo: null }, base: undefined } } });
   const bare = await gh2.getPull(7);
-  assert.deepStrictEqual([bare.headRepo, bare.headRef, bare.baseRef], [null, undefined, undefined]);
+  assert.deepStrictEqual([bare.headRepo, bare.headRef, bare.baseRef, bare.author], [null, undefined, undefined, null]);
 });
 
 test('upsertComment edits our comment, not another\'s', async () => {

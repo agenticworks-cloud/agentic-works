@@ -24,6 +24,8 @@
   const needsList = el('div', 'list needs-list'); needsList.setAttribute('role', 'list'); needsList.setAttribute('aria-label', 'Needs you');
   // Not for you (note 132): the threads a model is sure ask nothing of him, after Needs you's list, while there are
   // any. Its line, with their count, opens and closes them: closed at first, and as he leaves it for the page's life.
+  // Its name says the model put them there, so it reads as the model's call to check.
+  const FOLD_NAME = 'Not for you — model\'s guess';
   // Open, the line has Clear all, which clears the rows shown; each row has Needs me beside its Clear
   const notForSec = el('div', 'fold'); notForSec.hidden = true;
   const notForHead = el('div', 'fold-head'); notForHead.setAttribute('role', 'button'); notForHead.tabIndex = 0;
@@ -32,8 +34,8 @@
     e.stopPropagation();   // the line's own click opens and closes it
     if (notForRows.length) post({ type: 'clearAll', rows: notForRows.map((r) => ({ id: r.id, emailId: r.emailId })) });
   });
-  notForHead.append(notForTw, el('span', 'ql-name', 'Not for you'), notForCount, clearAll);
-  const notForList = el('div', 'list fold-list'); notForList.setAttribute('role', 'list'); notForList.setAttribute('aria-label', 'Not for you');
+  notForHead.append(notForTw, el('span', 'ql-name', FOLD_NAME), notForCount, clearAll);
+  const notForList = el('div', 'list fold-list'); notForList.setAttribute('role', 'list'); notForList.setAttribute('aria-label', FOLD_NAME);
   notForSec.append(notForHead, notForList);
   needsSec.append(needsHead, needsNote, needsList, notForSec);
   let needsOpen = true;
@@ -52,7 +54,7 @@
     notForTw.textContent = notForOpen ? '▾' : '▸'; notForHead.setAttribute('aria-expanded', String(notForOpen));
     notForCount.textContent = String(notForRows.length);
     clearAll.hidden = !notForOpen; notForList.hidden = !notForOpen;
-    notForList.replaceChildren(...(notForOpen ? notForRows.map(renderRow) : []));
+    notForList.replaceChildren(...(notForOpen ? notForRows.map((r) => renderRow(r)) : []));
   };
   const toggleNotFor = () => { notForOpen = !notForOpen; drawNotFor(); };
   notForHead.addEventListener('click', toggleNotFor);
@@ -97,11 +99,90 @@
     cantRead: ["Couldn't read your mail.", null, null],
   };
 
+  // Your own rules (note 139). The line under a row's subject that the page opened: Add rule's ({ add: the email's id })
+  // or a rule's ({ rule: the thread's id }), one at a time, kept through every state while its row can still have it.
+  // The extension's line (state.ruleLine, how Add rule went) is drawn on its Inbox row while none of these is open
+  let openLine = null;
+  let last = null;        // the state drawn, drawn again when a line opens or closes
+  // The line drawn ({ el, key, opener }) and each row's button that opens one, by the key of its line. A line with the
+  // focus keeps it on its button of the same name as it is drawn again; once it's gone (Cancel, Escape, OK), the focus
+  // goes back to the button that opened it, while its row is drawn
+  let drawn = null;
+  const openers = new Map();
+  const named = (line, label) => [...line.querySelectorAll('button')].find((b) => b.textContent === label);
+  // Needs me is hidden but on a row hovered or with the focus in it (list.css), and a hidden button can't take the
+  // focus: its row takes it first
+  const focusOn = (b) => { b.closest('.row').focus(); b.focus(); };
+  const drawRows = () => {
+    const f = d.activeElement;
+    const was = drawn && drawn.el.contains(f) ? { key: drawn.key, opener: drawn.opener, label: f.textContent } : null;
+    drawn = null; openers.clear();
+    const n = last.needs || {};
+    needsList.replaceChildren(...(n.rows || []).map((r) => renderRow(r)));
+    notForRows = Array.isArray(n.folded) ? n.folded : [];
+    drawNotFor();
+    list.replaceChildren(...(last.rows || []).map((r) => renderRow(r, last.ruleLine)));
+    if (!was) return;
+    if (drawn && drawn.key === was.key) { const b = named(drawn.el, was.label); if (b) b.focus(); }
+    else if (openers.has(was.opener)) focusOn(openers.get(was.opener));
+  };
+  const openRuleLine = (which) => {
+    openLine = which;
+    drawRows();
+    // a rule's line opens on its Cancel: a held or a second Enter on "your rule" mustn't remove the rule
+    named(drawn.el, which.rule ? 'Cancel' : 'Add rule').focus();
+  };
+  const closeOpenLine = () => { openLine = null; drawRows(); };
+  // Cancel's work, for Escape and a click outside. "Adding the rule…" has no Cancel and stays: how it went would be lost
+  const closeLines = () => {
+    if (openLine) closeOpenLine();
+    else if (d.querySelector('.rule-line.closable')) post({ type: 'closeRuleLine' });
+  };
+  // in the capture phase: a row's buttons stop their click from going further
+  d.addEventListener('click', (e) => { if (!e.target.closest('.rule-line')) closeLines(); }, true);
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) closeLines(); });
+  const stillOpen = (s) => !!openLine && (openLine.add
+    ? (s.rows || []).some((r) => r.emailId === openLine.add && r.needsMe)
+    : ((s.needs && s.needs.rows) || []).some((r) => r.id === openLine.rule && r.rule));
+
+  const ruleText = (lead, of) => `${lead} from ${of.address}, with the subject "${of.subject}"`;
+  const ruleLineEl = (text, ...buttons) => {
+    const line = el('div', 'rule-line'); line.append(el('span', 'rule-text', text), ...buttons);
+    line.addEventListener('click', (e) => e.stopPropagation());   // not the row's click, which opens the email
+    return line;
+  };
+  const lineButton = (label, cls, fn) => btn(label, cls, (e) => { e.stopPropagation(); fn(); });
+  const shown = (key, line, opener = key) => { drawn = { key, el: line, opener }; return line; };
+  // the line of one row, or null: `ext` is the extension's, for the list's rows only, opened by its row's Needs me. The
+  // page's line is Add rule's on the row with Needs me for its email, a rule's on the row with the rule of its thread
+  function lineOf(r, ext) {
+    if (openLine && r.needsMe && r.emailId === openLine.add) {
+      return shown(`add:${r.emailId}`, ruleLineEl(ruleText('In Needs you from now on:', r.ruleOf),
+        lineButton('Add rule', 'do', () => { post({ type: 'addRule', emailId: r.emailId }); closeOpenLine(); }),
+        lineButton('Cancel', '', closeOpenLine)));
+    }
+    if (openLine && r.rule && r.id === openLine.rule) {
+      return shown(`rule:${r.id}`, ruleLineEl(ruleText('Your rule:', r.rule),
+        lineButton('Remove rule', 'do', () => post({ type: 'removeRule', key: r.rule.key })),
+        lineButton('Cancel', '', closeOpenLine)));
+    }
+    if (openLine || !ext || ext.emailId !== r.emailId) return null;
+    const close = (label) => lineButton(label, '', () => post({ type: 'closeRuleLine' }));
+    // only a line saying no rule was added has retry: one that may work another time
+    const buttons = ext.kind === 'adding' ? []
+      : ext.retry ? [lineButton('Try again', 'do', () => post({ type: 'addRule', emailId: r.emailId })), close('Cancel')]
+        : [close('OK')];
+    const line = ruleLineEl(ext.text, ...buttons);
+    if (buttons.length) line.classList.add('closable');
+    return shown(`ext:${r.emailId}`, line, `add:${r.emailId}`);
+  }
+
   let lastFocus;          // the box's focus count last seen: each 🔍 adds one, and puts the cursor in the box
   function render(s) {
     const scr = SCREENS[s.view];
     screen.replaceChildren(); screen.hidden = !scr; main.hidden = !!scr;
     if (scr) {
+      openLine = null;
       screen.append(el('div', 'screen-line', (s.note && s.note.text) || scr[0]));
       if (scr[1]) screen.append(btn(scr[1], 'primary', () => post({ type: 'cmd', id: scr[2] })));
       else screen.append(btn('Try again', '', () => post({ type: 'cmd', id: 'pigeon.refresh' })));
@@ -113,10 +194,9 @@
     needsLine.textContent = n.line || '';
     needsNote.replaceChildren(); needsNote.hidden = !n.note; needsNote.classList.toggle('loading', !!n.note && !!n.note.loading);
     if (n.note) needsNote.append(el('span', null, n.note.text));
-    needsList.replaceChildren();
-    for (const r of n.rows || []) needsList.append(renderRow(r));
-    notForRows = Array.isArray(n.folded) ? n.folded : [];
-    drawNotFor();
+    last = s;
+    if (!stillOpen(s)) openLine = null;
+    drawRows();
 
     quick.replaceChildren();
     for (const q of s.quickLinks || []) {
@@ -160,19 +240,30 @@
       if (s.note.retry) note.append(btn('Retry', 'link', () => post({ type: 'cmd', id: 'pigeon.refresh' })));
     }
 
-    list.replaceChildren();
-    for (const r of s.rows || []) list.append(renderRow(r));
     foot.replaceChildren();
     if (s.more) foot.append(btn('More…', 'more', () => post({ type: 'more' })));
   }
 
-  function renderRow(r) {
+  function renderRow(r, ext) {
     const row = el('div', 'row' + (r.draft ? ' draft' : '')); row.setAttribute('role', 'listitem'); row.tabIndex = 0;
     if (r.tip) row.title = r.tip;
     const av = el('img', 'avatar'); av.alt = ''; if (r.faceSrc) av.src = r.faceSrc;
     const body = el('div', 'body');
     const top = el('div', 'line top');
-    top.append(el('span', 'name', r.name), el('span', 'time', r.time));
+    top.append(el('span', 'name', r.name));
+    // a row his rule let in (note 139): "· your rule" after the name, and the mark when its sender wasn't confirmed
+    if (r.rule) {
+      const mine = lineButton('your rule', 'your-rule', () => openRuleLine({ rule: r.id }));
+      mine.title = ruleText('Your rule:', r.rule);
+      top.append(el('span', 'sep', '·'), mine);
+      openers.set(`rule:${r.id}`, mine);
+    }
+    if (r.unconfirmed) {
+      const mark = el('span', 'unconfirmed', 'sender not confirmed');
+      mark.title = "Microsoft didn't confirm this sender: it may not be who it says.";
+      top.append(el('span', 'sep', '·'), mark);
+    }
+    top.append(el('span', 'time', r.time));
     const sub = el('div', 'line subject-line');
     sub.append(el('span', 'subject', r.subject));
     // a row of Not for you (note 132): Needs me, beside its Clear, brings it back up for the email it was shown for
@@ -181,12 +272,21 @@
       m.title = 'Needs me: back to Needs you';
       sub.append(m);
     }
+    // an Inbox row that can have a rule (note 139): Needs me opens Add rule's line
+    if (r.needsMe) {
+      const m = btn('Needs me', 'needs-me', (e) => { e.stopPropagation(); openRuleLine({ add: r.emailId }); });
+      m.title = 'Needs me: emails like this one in Needs you';
+      sub.append(m);
+      openers.set(`add:${r.emailId}`, m);
+    }
     if (r.clearable) {
-      const c = btn('✕', 'clear', (e) => { e.stopPropagation(); post({ type: 'clear', id: r.id }); });
-      c.title = 'Clear'; c.setAttribute('aria-label', 'Clear');
+      // a check mark, as on the thread tab and in Teams' and Jira's Needs you
+      const c = btn('✓', 'clear', (e) => { e.stopPropagation(); post({ type: 'clear', id: r.id }); });
+      c.title = 'Clear: done, or not for me'; c.setAttribute('aria-label', 'Clear');
       sub.append(c);
     }
-    body.append(top, sub, el('div', 'preview', r.preview));
+    const line = lineOf(r, ext);
+    body.append(top, sub, ...(line ? [line] : []), el('div', 'preview', r.preview));
     row.append(av, body);
     const open = () => post({ type: 'open', id: r.id });
     row.addEventListener('click', open);

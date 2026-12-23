@@ -233,6 +233,9 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
      problem counts, cursor position and notifications bell, and Agents' own uses of it: a spinner while code search
      or voice input moves to its new folder, two short notes ("Prompt copied…", "Noted the merge of…"), and codebase
      search's indexing progress, which the footer's index panel and its pill show instead (note 206);
+   - `"workbench.layoutControl.enabled": false` — no layout icons at the title bar's right (Customize Layout and the
+     toggles for the side bars and the panel) *(Sean, 2026-12-22)*. Layout Controls in the title bar's right-click
+     menu turns them back on, which sets the key, so a later install leaves them on;
    - (0.3.2–0.3.9 also set `"agents.firstStart.openClaudeTab": true`, one Claude tab on first start. No longer: the
      walkthrough's first step opens a Claude or Codex tab when the user clicks it *(Sean, 2026-11-24)*. A company's
      installer may still set it.)

@@ -1,6 +1,6 @@
 'use strict';
 // Open chat (design note 111): what a Teams chat or channel tab sends to Perch's perch.openItemChat, and the line to
-// show when the chat did not open in this window. Perch finds the chat and shows it, or makes it with TL;DR in its box
+// show when the chat did not open in this window. Perch finds the chat and shows it, or makes it with its box empty
 // and this sentence naming the conversation kept for its first message; this file only words the conversation. A
 // message's Ask sends the same, with a line naming the message for the chat's box (messageLine).
 const { chatName, chatTabName, shortName } = require('./model');

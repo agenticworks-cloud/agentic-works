@@ -44,6 +44,11 @@ class EmailSidebar {
           if (rows.length) call('clearAll', rows);
           break;
         }
+        // Add rule on an Inbox row, with its email's id (note 139): one without it is dropped; OK on the rule's line
+        case 'addRule': if (typeof m.emailId === 'string' && m.emailId) call('addRule', m.emailId); break;
+        case 'closeRuleLine': call('closeRuleLine'); break;
+        // Remove rule on a row's your rule (note 139), with the rule's key: another is dropped
+        case 'removeRule': if (typeof m.key === 'string' && /^[0-9a-f]{40}$/.test(m.key)) call('removeRule', m.key); break;
         case 'more': call('more'); break;
         case 'search': call('search', m.words); break;
         case 'closeSearch': call('closeSearch'); break;

@@ -1005,7 +1005,7 @@ function activate(context, deps = {}) {
     // Needs you writes only while this pass is the window's, and the folder still this account's, as in pollChats
     const alive = () => g0 === gen && needsStore.accountId() === me.id;
     const claimed = needs.claim(me.id);   // a folder that names no account (Sign Out in another window) is this window's again
-    await scanChannelMentions({ api, g, me, state: mentions, since: claimed ? needsStore.since() : null, onMention: (hit) => needs.mention(hit, me.id, alive) });
+    await scanChannelMentions({ api, g, me, state: mentions, since: claimed ? needsStore.since() : null, onMention: (hit) => needs.mention(hit, me.id, alive), log });
     if (mentions.flagged().join() !== before) sidebar.update({ teams: teamRows() });
     // the channel rows, one at a time. As a chat's read in pollChats: throttled, Microsoft out of reach, or the sign-in
     // lost stops the rest, and the pass fails once the check in flight ends; any other failure skips only its channel,

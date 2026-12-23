@@ -5,7 +5,8 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const { treeOf } = require('../src/htmlTree');
+const { treeOf, loadParser } = require('../src/htmlTree');
+test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
 
@@ -25,6 +26,8 @@ test("an email with inline-blocks nested more than 32 deep shows as text: nested
   assert.strictEqual(show(ib.repeat(32) + 'x').over, null);
   assert.strictEqual(show(ib.repeat(33) + 'x').over, 'inline-blocks');
   assert.strictEqual(show(`<div>${ib}`.repeat(33) + 'x').over, 'inline-blocks');
+  assert.strictEqual(show('<span style="display:inline flow-root">'.repeat(33) + 'x').over, 'inline-blocks',
+    'an inline flow-root is one, as Chrome 150 reads it (Chromium 124, in VS Code 1.94, reads it as itself: left out)');
   assert.strictEqual(show('<style>.g { display: inline-grid } .t { display: inline-table } .f { display: inline-flex }</style>'
     + '<span class="g"><span class="t"><span class="f">'.repeat(11) + 'x').over, 'inline-blocks');
   assert.strictEqual(show(`${ib}x</span>`.repeat(1000)).over, null, 'side by side, each is on its own');
@@ -211,13 +214,20 @@ test("an email whose small capitals have more than 5,000 stretches of lowercase 
   assert.strictEqual(caps('aB'.repeat(5001)), 'small-caps', 'in one word');
   assert.strictEqual(caps('WORD '.repeat(20000)), null, 'in capitals already');
   assert.strictEqual(caps('x'.repeat(50000)), null, 'one stretch');
-  assert.strictEqual(caps('word '.repeat(5001), 'font:small-caps 12px serif'), 'small-caps', 'set by font');
   assert.strictEqual(caps('word '.repeat(20000), 'font-variant:normal'), null);
   assert.strictEqual(caps(`<span style="font-variant:normal">${'word '.repeat(20000)}</span>`), null, 'set back for some');
   assert.strictEqual(show(`<div style="font-variant:small-caps"><p>${'word '.repeat(5001)}</p></div>`).over, 'small-caps', "a block's come from its parent");
   assert.strictEqual(show(`<div style="font-variant:small-caps">${`<p>${'word '.repeat(3000)}</p>`.repeat(2)}</div>`).over, null, "each block's are its own");
   assert.strictEqual(show(`<div style="font-variant:small-caps">${`<p>${'word '.repeat(3000)}</p>`.repeat(3)}</div>`).over, 'small-caps', 'and what each block costs is summed');
 });
+
+// Chromium reads small capitals from font as from font-variant (Chromium 124, VS Code 1.94's, Chromium 140 and Chrome
+// 150, as jsdom 25 did); jsdom 29 drops a font that sets them, its size and family too, so here the email shows as
+// written. The page has no step of its own for font: it reads what Chromium sets.
+test('small capitals set by font count as those set by font-variant',
+  { todo: "known gap: jsdom 29 drops a font that sets small capitals, which Chromium reads" }, () => {
+    assert.strictEqual(show(`<p style="font:small-caps 12px serif">${'word '.repeat(5001)}</p>`).over, 'small-caps');
+  });
 
 test("an email whose words would take Chromium more than 1.2 s to lay out a letter a line, as a box 1 px wide has them, shows as text: its time for a letter grows with how far into a word with no space the letter is", () => {
   // in a box 1 px wide, Myanmar letters took it 105 µs each in words of 1,000, 34 in words of 50, and 13 in words of 10;

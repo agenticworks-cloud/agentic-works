@@ -13,7 +13,11 @@
 // limit has none: it shows as text.
 
 const crypto = require('node:crypto');
-const { parse, defaultTreeAdapter } = require('parse5');
+
+// parse5 is an ES module only, which a CommonJS file may import on any Node but require only from Node 20.19 and 22.12:
+// VS Code 1.94, the oldest Agentic Works runs in, has Node 20.16. So what makes trees (the worker) imports it first,
+// once, with loadParser; what only reads this file's names (pictures.js, on the host's thread) never loads it.
+let parser = null;
 
 // kept as they are (media/emailHtml.js keeps these, and a test holds the two lists to each other)
 const KEEP = new Set(['a', 'abbr', 'address', 'article', 'aside', 'b', 'bdi', 'bdo', 'big', 'blockquote', 'br', 'caption',
@@ -45,18 +49,25 @@ const STOP = Symbol('stop');
 /** A name for `html`, for the page to know it again at the next read: the same HTML, the same key. */
 const keyOf = (html) => crypto.createHash('sha1').update(html).digest('base64');
 
+/** Imports parse5 for treeOf, once: a Promise, rejected when it can't be. */
+async function loadParser() {
+  if (!parser) parser = await import('parse5');
+}
+
 /**
  * The tree the page builds an email from, as { tree, over, key, size }. tree is { html, body, styles, kids, quirks }:
  * html and body are those elements' attributes, styles the text of each <style> block in order (but a template's), kids
  * the body's, and quirks whether the parser read the email in quirks mode (no doctype, or an old one). An element is
  * [tag, attributes, kids]: its tag, or LEFT_OUT or GONE and its name (none past NAME_LONGEST); its attributes as
  * [name, value, name, value…]; kids its words (strings, those side by side made one) and elements. With no tree, over
- * says why: the limit passed ('made', 'elements', 'attributes', 'chars'), or 'failed' when it couldn't be made. key,
- * size, arrays and strings are there with a tree: size what it comes to as JSON, which a post to the page is sent as,
- * and arrays and strings how many it holds, which the tab's copy of a post takes longest over (src/thread.js).
+ * says why: the limit passed ('made', 'elements', 'attributes', 'chars'), or 'failed' when it couldn't be made (parse5
+ * not imported among the reasons: loadParser first). key, size, arrays and strings are there with a tree: size what it
+ * comes to as JSON, which a post to the page is sent as, and arrays and strings how many it holds, which the tab's copy
+ * of a post takes longest over (src/thread.js).
  */
 function treeOf(html, limits = LIMITS) {
-  if (typeof html !== 'string') return { tree: null, over: 'failed' };
+  if (typeof html !== 'string' || !parser) return { tree: null, over: 'failed' };
+  const { parse, defaultTreeAdapter } = parser;
   const counts = { made: 0, elements: 0, attributes: 0, chars: 0 };
   let over = null;
   const add = (what, n) => {
@@ -177,4 +188,4 @@ function build(doc, add) {
   return { html: attrsOf(html), body: attrsOf(body), styles, kids, quirks: doc.mode === 'quirks' };
 }
 
-module.exports = { treeOf, keyOf, LIMITS, KEEP, DROP, LEFT_OUT, GONE, MAX_DEPTH };
+module.exports = { treeOf, loadParser, keyOf, LIMITS, KEEP, DROP, LEFT_OUT, GONE, MAX_DEPTH };

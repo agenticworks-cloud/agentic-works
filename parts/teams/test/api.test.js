@@ -83,9 +83,11 @@ test('searchMessages request and hits', async () => {
   assert.deepStrictEqual(await api.searchMessages(empty, 'x'), []);
 });
 
-test('me', async () => {
-  const g = fakeG(() => ({ id: 'u', displayName: 'Sean Ahn', mail: 'x' }));
-  assert.deepStrictEqual(await api.me(g), { id: 'u', displayName: 'Sean Ahn' });
+test('me: the id, the names and the address', async () => {
+  const g = fakeG(() => ({ id: 'u', displayName: 'Sean Ahn', givenName: 'Sean', mail: 'x', userPrincipalName: 'y' }));
+  assert.deepStrictEqual(await api.me(g), { id: 'u', displayName: 'Sean Ahn', givenName: 'Sean', mail: 'x' });
+  const bare = fakeG(() => ({ id: 'u', displayName: 'Sean Ahn', userPrincipalName: 'y' }));
+  assert.deepStrictEqual(await api.me(bare), { id: 'u', displayName: 'Sean Ahn', givenName: null, mail: 'y' }, 'the principal name stands in for a missing mail; no givenName is null');
 });
 
 test('sendChatMessage carries mentions when given', async () => {

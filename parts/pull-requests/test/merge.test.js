@@ -13,12 +13,13 @@ const pr = (o = {}) => ({
   checks: [], reviews: [], unresolvedThreads: 0, mergeMethods: { squash: true, merge: true, rebase: false }, ...o,
 });
 
-function setup({ prOver = {}, mergeImpl, tokenFor, preferred = 'squash', onMerged } = {}) {
+function setup({ prOver = {}, mergeImpl, tokenFor, preferred = 'squash', onMerged, reread } = {}) {
   const { vscode, ui } = install();
   const tracker = createTracker({ now: () => 1000 });
   tracker.apply('octo-work', [pr(prOver)]);
-  const calls = { merge: [], poll: 0, busy: 0 };
-  const client = { merge: async (token, spec) => { calls.merge.push([token, spec]); return mergeImpl ? mergeImpl() : undefined; } };
+  const calls = { merge: [], read: [], poll: 0, busy: 0 };
+  const client = { merge: async (token, spec) => { calls.merge.push([token, spec]); return mergeImpl ? mergeImpl() : undefined; },
+    prByUrl: async (token, url) => { calls.read.push([token, url]); return reread ? reread() : pr(prOver); } };
   const merger = createMerger({
     vscode, client, tracker, pollNow: () => { calls.poll++; }, preferred: () => preferred,
     tokenFor: tokenFor || (async (login) => `tok-${login}`), onBusyChange: () => { calls.busy++; }, onMerged,
@@ -150,4 +151,58 @@ test('a PR that changed while the confirm was open is not merged', async () => {
   ui.answer = (m, o, ...items) => { tracker.remove(URL); return items[0]; };
   assert.strictEqual(await merger.merge(URL), 'changed', 'gone');
   assert.strictEqual(calls.merge.length, 0);
+});
+
+// ---- blocked by a commit message rule a squash merge meets (design 101, "Why a PR is blocked")
+const ruled = { mergeState: 'BLOCKED', reviewDecision: 'APPROVED', whyBlocked: { squash: true, reasons: ['1 of 2 commits', 'A squash meets it'] } };
+
+test('such a PR merges with squash whatever the setting, says why, and is read again first', async () => {
+  const { ui, calls, merger } = setup({ prOver: ruled, preferred: 'merge' });
+  let asked;
+  ui.answer = (msg, opts, ...items) => { asked = [opts, items]; return items[0]; };
+  assert.strictEqual(await merger.merge(URL), 'merged');
+  assert.deepStrictEqual(asked, [{ modal: true, detail: '1 of 2 commits\nA squash meets it' }, ['Squash and merge']]);
+  assert.deepStrictEqual(calls.read, [['tok-octo-work', URL]]);
+  assert.deepStrictEqual(calls.merge.map((c) => c[1].method), ['SQUASH']);
+  const plain = setup();
+  plain.ui.answer = (m, o, ...items) => items[0];
+  await plain.merger.merge(URL);
+  assert.strictEqual(plain.calls.read.length, 0, 'a PR GitHub would merge as it is needs no second look');
+});
+
+test('read again, and no longer so: not merged (an admin\'s merge could go past the branch\'s rules)', async () => {
+  const cases = [
+    ['gone', () => null], ['merged elsewhere', () => pr({ ...ruled, state: 'MERGED' })],
+    ['head moved', () => pr({ ...ruled, headOid: 'def456' })],
+    ['a check is missing now', () => pr({ ...ruled, whyBlocked: { squash: false, reasons: [] } })],
+    ['the reason unread', () => pr({ ...ruled, whyBlocked: null })],
+    ['a review is needed', () => pr({ ...ruled, reviewDecision: 'REVIEW_REQUIRED' })],
+  ];
+  for (const [label, reread] of cases) {
+    const { ui, merger, tracker, calls } = setup({ prOver: ruled, reread });
+    ui.answer = (m, o, ...items) => items[0];
+    assert.strictEqual(await merger.merge(URL), 'changed', label);
+    assert.strictEqual(calls.merge.length, 0, label);
+    assert.strictEqual(errOf(tracker), 'The PR changed; check it again', label);
+    assert.strictEqual(calls.poll, 1, label);
+    assert.strictEqual(merger.busy(URL), false, label);
+  }
+  const down = setup({ prOver: ruled, reread: () => { throw new Error('socket hang up'); } });
+  down.ui.answer = (m, o, ...items) => items[0];
+  assert.strictEqual(await down.merger.merge(URL), 'unconfirmed');
+  assert.strictEqual(down.calls.merge.length, 0);
+});
+
+test('a PR that comes to need a squash while the confirm for another method is open is not merged', async () => {
+  const { ui, merger, tracker, calls } = setup({ preferred: 'merge' });
+  ui.answer = (m, o, ...items) => { tracker.apply('octo-work', [pr(ruled)]); return items[0]; };
+  assert.strictEqual(await merger.merge(URL), 'changed');
+  assert.strictEqual(calls.merge.length, 0);
+});
+
+test('and once GitHub would merge it as it is, the squash confirmed goes ahead', async () => {
+  const { ui, merger, calls } = setup({ prOver: ruled, reread: () => pr({ reviewDecision: 'APPROVED' }) });
+  ui.answer = (m, o, ...items) => items[0];
+  assert.strictEqual(await merger.merge(URL), 'merged');
+  assert.deepStrictEqual(calls.merge.map((c) => c[1].method), ['SQUASH']);
 });

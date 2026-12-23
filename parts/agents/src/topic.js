@@ -1,15 +1,15 @@
 'use strict';
 // A tab's topic: a few words, shown on the line at the foot of the transcript while the tab works, so a long run says
-// what it is about. Haiku names it from the user's messages, a short reply with the agent's answer before it; this is
-// the pure part: which messages are worth a call, what Haiku is asked, and what of its answer is kept. A company file's
-// topic rule and a tab's own (its agent writes it, skills/agentic-works-topic) go with the question, and either can let
-// the topic run longer.
+// what it is about: the piece of work its agent is on. Haiku names it from the user's messages, each read with the
+// agent's last answer before it; this is the pure part: which messages are worth a call, what Haiku is asked, and what
+// of its answer is kept. A company file's topic rule and a tab's own (its agent writes it, skills/agentic-works-topic)
+// go with the question, and either can let the topic run longer.
 
 const path = require('path');
 
-const MIN_WORDS = 6;          // shorter messages are replies and nudges ("yes", "choose B"): asked with the answer they reply to
+const MIN_WORDS = 6;          // shorter messages are replies and nudges ("yes", "choose B"): asked about the answer they reply to
 const MAX_MESSAGE = 1500;     // the start of a message says what it is about; the rest only costs
-const MAX_ANSWER = 1500, ANSWER_HEAD = 1000, ANSWER_TAIL = 500;   // a reply's answer: its start, and its end, where it asks
+const MAX_ANSWER = 1500, ANSWER_HEAD = 1000, ANSWER_TAIL = 500;   // the answer before a message: its start, and its end, where it asks
 const MAX_GIST = 120;         // an answer, as the output channel says it
 const WORDS = 4;              // asked for 2 to 4 by default; a little more is still a topic, a sentence is not
 const OVER = 2;               // the words an answer may run past what was asked for
@@ -38,7 +38,7 @@ function isReply(text) {
   return n > 0 && n < MIN_WORDS && !t.startsWith('/');
 }
 
-/** The agent's answer as a reply's question gives it: whole up to 1,500 characters, else its first 1,000 and last 500. */
+/** The agent's answer as a question gives it: whole up to 1,500 characters, else its first 1,000 and last 500. */
 function clip(answer) {
   const t = String(answer == null ? '' : answer).trim();
   return t.length <= MAX_ANSWER ? t : t.slice(0, ANSWER_HEAD) + '\n…\n' + t.slice(-ANSWER_TAIL);
@@ -56,23 +56,49 @@ function limit(rules) {
   return limitOf(r.tab && r.tab.words) || limitOf(r.company && r.company.words) || WORDS;
 }
 
+// After a question with a topic: what is SAME and what is a new topic, made up, so none is any tab's (Sean, 2026-12-22;
+// asked with them, Haiku told new work from a follow-up more often on the tabs' own messages, note 101)
+const EXAMPLES = 'For example, with the topic "login page bug": "did you run the tests on it?" is SAME; "hello" is SAME; '
+  + '"also, the signup form loses its fields on reload" is "signup form fields"; '
+  + '"we got 2 security alerts on the repo, can we fix them first" is "security alerts fix"; '
+  + '"continue", replying to an answer about upgrading the parser for those alerts, is "parser security upgrade"; '
+  + 'a handoff note for another branch is a topic for that branch\'s work.';
+// a topic that names no work, as one named for a greeting did ("friendly greeting"), is no reason for SAME
+const NO_WORK = 'A current topic that names no particular piece of work (a greeting, say, or next steps in general) counts as none';
+
 /**
- * What Haiku is asked: the current topic, or none, and the message's first 1,500 characters, a reply's with the agent's
- * last answer before it (`answer`, clipped); then the company's rule and the tab's (`rules`: { company, tab }, each
- * { rule, words } or none), the later winning where they disagree. A longer message is asked without the answer.
+ * What Haiku is asked (Sean, 2026-12-22: a topic names the one piece of work the agent is on, and a message about
+ * another, even a related one or one to do first, names a new one): the current topic, or that there is none yet; the
+ * agent's last answer before the message (`answer`, clipped), when there is one; the message's first 1,500 characters;
+ * and the question. With no topic yet, one is asked for. A short reply goes on with the work of the answer before it,
+ * so it is asked whether that work is the topic's. Then the company's rule and the tab's (`rules`: { company, tab },
+ * each { rule, words } or none), the later winning where they disagree.
  */
 function prompt(current, message, rules, answer) {
   const r = rules || {};
   const said = [['The company\'s rule for topics: ', r.company], ['This chat\'s rule for topics: ', r.tab]]
     .filter(([, x]) => x && typeof x.rule === 'string' && x.rule.trim()).map(([head, x]) => head + x.rule.trim());
-  const before = isReply(message) ? clip(answer) : '';
-  return 'You keep a short topic for a chat between a user and a coding agent.\n'
-    + `Current topic: ${current || 'none'}\n`
-    + (before ? 'The agent\'s last answer, which the user\'s new message replies to:\n' + `<answer>\n${before}\n</answer>\n` : '')
+  const before = clip(answer);
+  const read = before ? ', read with the answer before it,' : '';
+  const form = `of 2 to ${limit(r)} words, lower case, no trailing punctuation`;
+  let ask;
+  if (!current) {
+    ask = `Reply with a topic ${form}, naming the piece of work the message${read} is about, or exactly SAME if it is only a greeting. Reply with nothing else.`;
+  } else if (before && isReply(message)) {
+    ask = 'The user\'s new message is a short reply: unless it asks for something else itself, it goes on with the work the answer before it is about. '
+      + `If that is the piece of work the current topic names, or the message is only a greeting, reply exactly SAME. Otherwise reply with a new topic ${form}, naming that work. `
+      + NO_WORK + '. Reply with nothing else.\n' + EXAMPLES;
+  } else {
+    ask = `If the message${read} is about the piece of work the current topic names (a follow-up, a correction, a go-ahead, or a question or remark about it) or is only a greeting, reply exactly SAME. `
+      + `If it is about another piece of work, even one of the same kind (another pull request, another branch's handoff, another bug), a related one or one to do first, reply with a new topic ${form}, naming it. `
+      + NO_WORK + ': reply with a topic naming the work the message is about. Reply with nothing else.\n' + EXAMPLES;
+  }
+  return 'You keep a short topic for a chat between a user and a coding agent: a few words that name the one piece of work the agent is on (a pull request, a branch, a bug, a feature, a ticket, a mail, a question).\n'
+    + (current ? `Current topic: ${current}\n` : 'The chat has no topic yet.\n')
+    + (before ? 'The agent\'s last answer, before the user\'s new message:\n' + `<answer>\n${before}\n</answer>\n` : '')
     + 'The user\'s new message:\n'
     + `<message>\n${String(message || '').slice(0, MAX_MESSAGE)}\n</message>\n`
-    + `If the message${before ? ', read with the answer it replies to,' : ''} continues the current topic, reply exactly SAME. `
-    + `Otherwise reply with a new topic of 2 to ${limit(r)} words, lower case, no trailing punctuation. Reply with nothing else.`
+    + ask
     + (said.length ? '\n' + said.join('\n') + '\nWhere a rule disagrees with what comes before it, the later one wins. Either way, reply with SAME or the topic alone.' : '');
 }
 
@@ -104,15 +130,21 @@ const SETTING_TARGET = 'setting:' + SETTING;
 /** What that document says: the questions as they are asked with no other rule, and how the others are added to them. */
 function defaultRule() {
   const indent = (q) => q.split('\n').map((l) => '    ' + l).join('\n');
-  const question = indent(prompt('<the tab\'s topic>', '<the user\'s message>'));
-  const reply = indent(prompt('<the tab\'s topic>', '<the user\'s reply>', null, '<the agent\'s last answer>'));
+  const answer = '<the agent\'s last answer>';
+  // the message's stand-in is of six words or more, as a message asked about with this question is
+  const question = indent(prompt('<the tab\'s topic>', `<the user's message, of ${MIN_WORDS} words or more>`, null, answer));
+  const reply = indent(prompt('<the tab\'s topic>', '<the user\'s reply>', null, answer));
+  const none = indent(prompt('', '<the user\'s message>', null, answer));
   return '# Agentic Works\' topic rule\n\n'
-    + `A tab's topic, the few words on its working line, is asked of a small model at each message of ${MIN_WORDS} words or more, with this question:\n\n`
+    + `A tab's topic, the few words on its working line, names the piece of work its agent is on. A small model is asked for it at each message of ${MIN_WORDS} words or more, `
+    + `with the agent's last answer before it (its first ${ANSWER_HEAD.toLocaleString('en-US')} and last ${ANSWER_TAIL} characters when it is longer), with this question:\n\n`
     + question + '\n\n'
-    + 'A shorter message, once the agent has answered, is a reply ("ok", "do B"). It is asked about with the agent\'s last answer before it, '
-    + `its first ${ANSWER_HEAD.toLocaleString('en-US')} and last ${ANSWER_TAIL} characters when it is longer; a slash command is not asked about:\n\n`
+    + 'A shorter message, once the agent has answered, is a reply ("ok", "do B"), which goes on with what the answer is about. '
+    + 'It is asked about with this question; a slash command is not asked about:\n\n'
     + reply + '\n\n'
-    + 'The company\'s rule (topic in its company file) and the tab\'s own (tell the tab how to pick its topics) are added after either question, the tab\'s last; where they disagree, the later one wins. '
+    + 'A tab with no topic yet is asked for one, with this question:\n\n'
+    + none + '\n\n'
+    + 'The company\'s rule (topic in its company file) and the tab\'s own (tell the tab how to pick its topics) are added after any of these questions, the tab\'s last; where they disagree, the later one wins. '
     + `Either may let a topic have up to ${MAX_LIMIT} words.\n`;
 }
 

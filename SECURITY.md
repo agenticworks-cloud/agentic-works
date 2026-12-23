@@ -107,8 +107,8 @@ These make their own connections, and their own documentation says what they sen
 - **Claude Code** (`claude`, from Anthropic's Claude Code extension) and **Codex** (`codex`, from OpenAI's ChatGPT
   extension) take your conversations to their backend: Anthropic or OpenAI, your company's gateway, or Amazon Bedrock.
   Claude Code also runs with no click, on the backend of the tab, or of the last Claude profile used:
-  - to name a tab's topic, after a message of six words or more: its first 1,500 characters and a clip of the answer
-    (`agents.topic.enabled`);
+  - to name a tab's topic, after a message of six words or more, or a shorter reply once the agent has answered: the
+    message's first 1,500 characters and a clip of the agent's last answer (`agents.topic.enabled`);
   - to write Needs you's lines and sort its rows: the Teams chats and emails other people sent you, with their secrets
     hidden, a limited number of runs a day (`agents.needsYouTldr.enabled`, `agents.needsYouFilter.enabled`);
   - to read its list of models, when the Agents view first loads.

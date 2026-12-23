@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
-const { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim, ccOnly } =
-  require('../src/rules');
+const { cleanSubject, senderIsAutomated, headersAutomated, isEvent, isAutomated, toHim, fromHim, ccOnly,
+  ruleSubject, ruleKey, ruleMatches, fromOutside, senderConfirmed } = require('../src/rules');
 
 const ME = new Set(['sean@example.com']);
 const person = (address) => ({ emailAddress: { name: 'Someone', address } });
@@ -99,4 +99,79 @@ test("ccOnly keeps a person's mail with him on CC and not in To; not one To him,
   ];
   assert.deepStrictEqual(ccOnly(messages, SEAN), [{ id: 'm1', conversationId: 'c1' }]);
   assert.deepStrictEqual(ccOnly(undefined, SEAN), []);
+});
+
+const START = '2026-12-22T11:00:00Z';
+const RULE = { address: 'notifications@acmecharge.example', subject: 'Rate change at your station', start: START };
+const got = (from, subject, receivedDateTime = '2026-12-22T11:01:00Z') =>
+  ({ ...msg({ from, subject }), receivedDateTime });
+
+test('ruleMatches: the same address in any case, the same subject with RE:, FW: and Fwd: dropped, in any case, its '
+  + 'ends trimmed', () => {
+  const m = got('Notifications@AcmeCharge.example', 'RE: fw:  rate CHANGE at your station  ');
+  assert.strictEqual(ruleMatches(RULE, m), true);
+  assert.strictEqual(ruleMatches(RULE, got(RULE.address, 'Fwd: Rate change at your station')), true);
+  // A rule keeps the address and subject as Microsoft gave them, so its own case and ends don't count either.
+  const asGiven = { ...RULE, address: 'Notifications@AcmeCharge.example', subject: ' RATE change at your station ' };
+  assert.strictEqual(ruleMatches(asGiven, got(RULE.address, RULE.subject)), true);
+});
+
+test('ruleMatches: not another address, not another subject, not an email at or before its start', () => {
+  const s = 'Rate change at your station';
+  assert.strictEqual(ruleMatches(RULE, got('billing@acmecharge.example', s)), false);
+  assert.strictEqual(ruleMatches(RULE, got(RULE.address, 'Your receipt')), false);
+  assert.strictEqual(ruleMatches(RULE, got(RULE.address, s, START)), false);
+  assert.strictEqual(ruleMatches(RULE, got(RULE.address, s, '2026-12-22T10:59:00Z')), false);
+  assert.strictEqual(ruleMatches(RULE, got(undefined, s)), false);
+});
+
+test('ruleKey: one for the same address and subject in any case and spacing, another for another', () => {
+  const key = ruleKey(RULE.address, RULE.subject);
+  assert.match(key, /^[0-9a-f]{40}$/);
+  assert.strictEqual(key, require('node:crypto').createHash('sha1')
+    .update('notifications@acmecharge.example\nrate change at your station').digest('hex'));
+  assert.strictEqual(ruleKey('  Notifications@AcmeCharge.example ', ' RATE Change at your station  '), key);
+  assert.notStrictEqual(ruleKey('billing@acmecharge.example', RULE.subject), key);
+  assert.notStrictEqual(ruleKey(RULE.address, 'Your receipt'), key);
+  assert.notStrictEqual(ruleKey(RULE.address, 'Rate  change at your station'), key);
+});
+
+test('ruleSubject and ruleMatches: a subject the secret check hides matches its rule, hidden the same way', () => {
+  const hide = (t) => t.replace(/tok_\w+/g, '[secret hidden: x]');
+  assert.strictEqual(ruleSubject('RE: Code tok_abc', hide), 'Code [secret hidden: x]');
+  assert.strictEqual(ruleSubject('FW: Code tok_abc'), 'Code tok_abc');
+  const rule = { ...RULE, subject: ruleSubject('Code tok_abc', hide) };
+  assert.strictEqual(ruleMatches(rule, got(RULE.address, 'RE: Code tok_abc'), hide), true);
+});
+
+test('fromOutside: a domain none of his addresses has is outside; his own domains, in any case, are inside; an '
+  + 'address with no @ is inside', () => {
+  const mine = new Set(['sean@example.com']);
+  assert.strictEqual(fromOutside('a@acmecharge.example', mine), true);
+  assert.strictEqual(fromOutside('a@mail.example.com', mine), true);
+  assert.strictEqual(fromOutside('Ana@Example.com', mine), false);
+  assert.strictEqual(fromOutside('/o=ExchangeLabs/ou=x/cn=ana', mine), false);
+  // Any of his addresses' domains is inside, not only the first's.
+  assert.strictEqual(fromOutside('ana@example.org', new Set(['sean@example.com', 'sean@example.org'])), false);
+});
+
+test('senderConfirmed: only the first Authentication-Results counts; compauth=pass confirms', () => {
+  const results = (value, name = 'Authentication-Results') => ({ name, value });
+  const value = (compauth) =>
+    `spf=pass smtp.mailfrom=acmecharge.example; dkim=pass; dmarc=pass action=none;${compauth}`;
+  const pass = results(value('compauth=pass reason=100'));
+  const fail = results(value('compauth=fail reason=001'));
+  assert.strictEqual(senderConfirmed([pass]), true);
+  for (const c of ['compauth=softpass reason=201', 'compauth=fail reason=001', 'compauth=none reason=405', '',
+    'compauth=passed', 'xcompauth=pass'])
+    assert.strictEqual(senderConfirmed([results(value(c))]), false, c);
+  assert.strictEqual(senderConfirmed([]), false);
+  assert.strictEqual(senderConfirmed(undefined), false);
+  assert.strictEqual(senderConfirmed([{ ...fail, name: 'authentication-results' }, pass]), false);
+  assert.strictEqual(senderConfirmed([{ ...fail, name: 'ARC-Authentication-Results' }, pass]), true);
+});
+
+test('senderConfirmed passes over header lines of another shape, as headersAutomated does', () => {
+  const pass = { name: 'Authentication-Results', value: 'spf=pass; dkim=pass; compauth=pass reason=100' };
+  assert.strictEqual(senderConfirmed([null, { name: 7, value: 'compauth=fail reason=001' }, pass]), true);
 });

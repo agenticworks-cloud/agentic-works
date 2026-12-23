@@ -1,6 +1,6 @@
 'use strict';
 // Open chat (design note 111): what a ticket or page sends to Perch's perch.openItemChat, and the line to show when the
-// chat did not open in this window. Perch finds the chat and shows it, or makes it with TL;DR in its box and this
+// chat did not open in this window. Perch finds the chat and shows it, or makes it with its box empty and this
 // sentence naming the item kept for its first message; this file only words the item.
 const COMMAND = 'perch.openItemChat';
 

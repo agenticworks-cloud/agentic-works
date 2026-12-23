@@ -10,6 +10,7 @@ const path = require('node:path');
 const stub = require('./vscodeStub');
 const { fakeSpawn, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
 const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
+const { DRAG_MS } = require('../src/sideBar');
 
 const src = path.join(__dirname, '..', 'src');
 const tests = [];
@@ -707,6 +708,7 @@ test("a start reopens the side bar's last view of Agentic Works', unless it show
     env.base.workspaceState = env.ws;
     env.ui.commands['workbench.view.extension.chirp'] = () => { env.order.push('chirp'); };
     env.ui.commands['workbench.action.focusActiveEditorGroup'] = () => { env.order.push('editor'); };
+    env.ui.commands['workbench.action.closeSidebar'] = () => { env.order.push('close'); };
     env.ui.vscode.window.tabGroups = { activeTabGroup: { activeTab: editor ? { label: 'notes.md' } : undefined } };
     // the Teams part's view: told visible as VS Code resolves it on a reload
     fake.parts.teams = { activate: (context) => {
@@ -737,17 +739,19 @@ test("a start reopens the side bar's last view of Agentic Works', unless it show
     await env.extension.deactivate();
     // the side bar dragged closed (docs/notes/101, 2026-12-20): a view hidden while its page says it is at the side
     // bar's minimum width is opened again, the focus back in the editor, with agenticWorks.sideBar.keep on; off (the
-    // default) it stays hidden
+    // default) it stays hidden. Since 2026-12-22 once the drag is over (DRAG_MS), and closed first
     env = await begin({ last: 'chirp', config: { 'agenticWorks.sideBar.keep': true }, editor: true });
     env.order.length = 0;
     env.views.value.narrowed('chirp.sidebar', true); env.views.value.shown('chirp.sidebar', false);
     await new Promise((r) => setImmediate(r));
-    assert.deepStrictEqual(env.order, ['chirp', 'editor'], 'dragged closed: Teams again, then the focus back in the editor');
+    assert.deepStrictEqual(env.order, [], 'dragged closed: nothing while the drag may still be going on');
+    await new Promise((r) => setTimeout(r, DRAG_MS + 100));
+    assert.deepStrictEqual(env.order, ['close', 'chirp', 'editor'], 'dragged closed: closed, Teams again, then the focus back in the editor');
     await env.extension.deactivate();
     env = await begin({ last: 'chirp' });
     env.order.length = 0;
     env.views.value.narrowed('chirp.sidebar', true); env.views.value.shown('chirp.sidebar', false);
-    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, DRAG_MS + 100));
     assert.deepStrictEqual(env.order, [], 'the setting off: it stays hidden');
     await env.extension.deactivate();
     env = await begin({ last: 'chirp', showsItself: true });

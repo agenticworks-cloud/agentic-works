@@ -135,9 +135,12 @@ class FakeAgent {
   async stopTask(id) { (this.stops = this.stops || []).push(id); return knobs.stopTask ? knobs.stopTask(id) : { ok: true }; }
   setPermissionMode(m) { this.modes.push(m); }
   setSandboxMode(m) { this.modes.push(m); }
-  setEffort(e) { this.efforts.push(e); }
+  // `told`: what the tab told its process of model, effort and fast mode, in the order it did, as [what, value]
+  setEffort(e) { this.efforts.push(e); (this.told = this.told || []).push(['effort', e]); }
+  /** Claude: fast mode on or off (the footer's toggle); how it stands is for a test to say, as Claude Code does (an event of kind `fast`) */
+  setFast(on) { (this.fasts = this.fasts || []).push(on); (this.told = this.told || []).push(['fast', on]); }
   setModel(m) {   // Claude says at once what it runs now, as the real agent asks after a change; knobs.slowModel holds that back, as a slow CLI would
-    this.models.push(m);
+    this.models.push(m); (this.told = this.told || []).push(['model', m]);
     if (!this.claude) return;
     this.now = 'claude-' + (m || 'opus') + '-resolved';
     if (!knobs.slowModel) this.emit({ kind: 'context', percent: 2.4, used: 20361, max: 1000000, model: this.now });

@@ -986,7 +986,7 @@ test('Not for you is closed at first, opens on a click, and stays open across a 
   const p = page();
   p.send(state({ needs: needs([need()], { folded: twoFolded() }) }));
   const head = p.d.querySelector('.fold-head');
-  assert.ok(/Not for you/.test(head.textContent) && /2/.test(head.textContent));
+  assert.ok(/Not for you — model's guess/.test(head.textContent) && /2/.test(head.textContent));
   assert.ok(head.compareDocumentPosition(p.d.querySelector('.list.needs')) & p.w.Node.DOCUMENT_POSITION_PRECEDING);
   assert.strictEqual(head.getAttribute('aria-expanded'), 'false');
   assert.strictEqual(p.d.querySelectorAll('.fold-list .row').length, 0);

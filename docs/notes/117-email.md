@@ -123,6 +123,9 @@ opening Outlook to make sure.
 *The rules as the code has them on 2026-12-18, beside the other parts', and where the code differs from this section:
 [note 132](132-needs-you-rules.md).*
 
+*A rule he makes from an email also lets the ones like it in, skipping 2 and 3:
+[note 139](139-needs-you-by-your-rule.md).*
+
 An email counts when all five hold *(Sean)*:
 
 1. **It's in the Inbox.** Mail his rules file into folders doesn't count, and nor does mail he archives, moves or
@@ -460,8 +463,8 @@ Outlook** *(my call)*.
 As in the Teams tab ([note 111](111-open-chat.md)) *(Sean)*.
 
 - **The footer's Ask** opens the thread's one Claude chat, found by the thread's id. If there's none, it makes one,
-  with TL;DR in its box, not sent. The tab hands the click to the Email part, which calls `perch.openItemChat`, as
-  the Teams part does for its tabs, with *(my calls on the values)*:
+  its box empty and nothing sent (until 2026-12-22 it held TL;DR, unsent). The tab hands the click to the Email part,
+  which calls `perch.openItemChat`, as the Teams part does for its tabs, with *(my calls on the values)*:
   - **key** `email:<conversation id>`, as Microsoft gives it: the id is case-sensitive, so it is not lower-cased;
   - **name** the subject as the tab's title has it, shortened by note 111's rule (24 characters, cut at a word, `…`);
   - **tooltip** the subject and the people on the thread;
@@ -766,8 +769,8 @@ window: "Its chat is open in the acme window. The line about this email is on th
    |-- Ask (the footer) ------>|                               |                               |
    |                           |-- perch.openItemChat -------->|                               |
    |                           |   {email:<id>, name,          |-- found: shown, not sent ---->|
-   |                           |    tooltip, about}            |-- none: a new tab, TL;DR in   |
-   |                           |                               |   its box; sentence kept ---->|
+   |                           |    tooltip, about}            |-- none: a new tab, its box    |
+   |                           |                               |   empty; sentence kept ------>|
    |                           |<-- opened, or created --------|                               |
    |                           | [elsewhere, pending, none]    |                               |
    |<-- the footer's note -----|   (as in note 111)            |                               |
@@ -1679,7 +1682,7 @@ EMAIL                                                        🔍 ⟳
   All folders                                                 ▾
 ──────────────────────────────────────────────────────────────
  (BC)  Ben Carter                                           Mon
-       FW: Nightly job failed                              ✕
+       FW: Nightly job failed                              ✓
        Can you all look at this on Monday? …
 ```
 
@@ -1707,6 +1710,10 @@ EMAIL                                                        🔍 ⟳
   or not for me". No other folder's rows have it. *(2026-12-13: and always on a screen that can't hover, a tablet's,
   where the tap on a row opens its thread and the list no longer has the focus that showed it: note 101, Buttons a
   finger can reach)*
+  - *Its mark is a ✓*, as on the thread tab and in Teams' and Jira's Needs you, on Not for you's rows too. The list
+    page had drawn a ✕ with "Clear" alone for its tooltip *(Sean, 2026-12-21: "at the moment, needs you folders across
+    email, chat and jira, dismissing one line sometimes is x mark, other times check mark. can we unify?", then "yes"
+    to ✓, which had been a builder's call; the ✕ that closes a search stays)*.
 - **Clicking a row** opens the thread's tab, as before (*The thread tab*). A draft's row opens the draft in Outlook
   *(my call, kept)*.
 - **Needs you's count and last check** *(Sean)* ride on its quick link, muted and smaller — "2 · Last checked 05:40" —
@@ -1911,7 +1918,7 @@ picked, in the list under the links. Teams' Needs you (note 121) is a section wh
 ```
 EMAIL                                                        🔍 ⟳
  ▾ Needs you  2 · Last checked 09:57
-   (BC) Ben Carter                                        08:49   ✕   <- Clear, on hover
+   (BC) Ben Carter                                        08:49   ✓   <- Clear, on hover
         Re: Budget numbers by Friday?
         Here are the numbers you asked for…
    (AS) Ana Silva                                         07:53
@@ -1972,7 +1979,7 @@ included in 1.1.44. It met *Needs you as a section, as in Teams* (above) when wo
 - *(my calls, with Needs you as a section)*: the box is the first thing under the title bar, above the section, as
   Sean asked for it "just below" 🔍. The section stays under the box while a search shows, open or folded as he left
   it, as it does "whatever the list below shows"; the results are that list, under the quick links. With the box open,
-  a Needs you row opens its thread and its ✕ (Clear) clears it, as before, and the box and the search stay, as they do
+  a Needs you row opens its thread and its ✓ (Clear) clears it, as before, and the box and the search stay, as they do
   when a result's row opens. A long Needs you pushes the results down, as it does any folder's emails.
 
 How: the extension owns whether the box is open (`box` in `src/extension.js`) and sends it with every state as
@@ -2149,8 +2156,9 @@ address, several lines long.
   too big to show as written (elements): it shows as text"): 200,000 elements made by the parser, those it rebuilds
   in each paragraph among them (made; a megabyte of paragraphs makes 48,000), 60,000 in the tree (elements), 500,000
   attributes, and 4 million characters (chars). The tree is made in a worker thread (`src/htmlTreeWorker.js`), off
-  the host's thread and outside the mailbox's queue, one email after another: parse5 has slow steps of its own that
-  no limit sees, as one tag of 30,000 attributes, which held it 1.3 s. One still being made 2 s after it was asked
+  the host's thread and outside the mailbox's queue, one email after another: parse5 7 had slow steps of its own that
+  no limit sees, as one tag of 30,000 attributes, which held it 1.3 s; 8.1.1 has none that we know of (*parse5 8.1.1*,
+  below), and the worker stays for any it has. One still being made 2 s after it was asked
   for is stopped, and its email shows as text ("An email's HTML took too long to go through (over 2 s): it shows as
   text"), as does one whose worker fails; the worker's heap is 256 MB at most, and Email stopping stops it. A read
   goes through its new emails' HTML, newest first, for 2 s at most, as Sean's rule for an email is 2 s: the first tree
@@ -2193,7 +2201,10 @@ address, several lines long.
   - its display, only when it's one emails lay out with (`none`, `block`, `inline`, `inline-block`, `flex`, `grid`,
     the table's, `list-item`, `flow-root`, `contents`, and their inline forms); any other is left out. Nested,
     `ruby-text`, WebKit's `-webkit-inline-box` and `inline flow-root` crashed Chromium's renderer, and no email lays
-    out with a ruby, a math, a display of two words, or its parent's;
+    out with a ruby, a math, or its parent's. A display of two words is kept or not as Chromium reads it back:
+    Chromium 124, VS Code 1.94's, reads `block flex` as `flex`, but `inline flow-root` as itself, which is left out;
+    Chromium 140 and Chrome 150 read that as `inline-block`, which is kept and counted with the inline-blocks. Either
+    is safe;
   - put in its box while it holds nothing: putting one element in another, Chromium goes through each element it
     holds, so a box built from the bottom up would have each element gone through once for each box it's in;
   - given its attributes once what it holds is in: Chromium looks through the words of an element whose words decide
@@ -2526,8 +2537,9 @@ Opening a thread, an email's pictures, Show pictures, and a link:
   page now read one tree, so the pictures the host reads are those the page shows, character references and SVG
   parts among them. The tree's limits (200,000 elements made, 60,000 kept, 500,000 attributes, 4 million
   characters), the 2 s deadline, the 256 MB heap and a read's 2 s (5 s until Sean's rule of 2 s) are mine.
-- **parse5 7.3.0 is a new runtime dependency** of the email part *(not asked)*: the tree needs a parser that builds
-  the standard's tree outside a browser. It's pinned to that version, as the email the page shows is the tree it
+- **parse5 is a new runtime dependency** of the email part *(not asked)*: the tree needs a parser that builds the
+  standard's tree outside a browser. It's pinned to one version (7.3.0, then 8.1.1 from 2026-12-22: *parse5 8.1.1*,
+  below), as the email the page shows is the tree it
   builds, so a new version changes how emails look and needs the tree's and the page's tests run again. It ships in
   the extension's `node_modules` (`build-manifest` adds it to the root `package.json`), with `entities`, its one
   dependency.
@@ -2630,8 +2642,9 @@ Opening a thread, an email's pictures, Show pictures, and a link:
   60,000 elements in its tree, however quickly laid out (70,000 `<br>`); and what its words cost, counted as if its
   box were a letter wide: a report of 12,000 rows (36,000 cells, 680 KB), which Chromium lays out in 0.3 s, shows as
   text, its elements counted at what a numbered list item took; and so does an email of 10,000 Myanmar letters in
-  long words (30 KB), however wide its box. One tag with tens of thousands of attributes holds parse5 past the 2 s
-  deadline, as may a big email on a very slow machine: it shows as text.
+  long words (30 KB), however wide its box. A big email may hold parse5 past the 2 s deadline on a very slow machine:
+  it shows as text. (One tag with tens of thousands of attributes held parse5 7 past it; 8.1.1 goes through 30,000 in
+  about 20 ms.)
 - **A long thread may show its older emails as text, or leave them out**: a read lays out what one and a quarter
   emails may cost, and a big newsletter or a long text near its own most leaves little for the emails before it, so
   their boxes show as text and their texts are cut, or left out with the line that says the older emails are in
@@ -2646,11 +2659,13 @@ Opening a thread, an email's pictures, Show pictures, and a link:
 - **An end or a `<wbr>` can show a little**: at a seam between two letters, a kerning pair is drawn apart by a
   fraction of a pixel; at a joint (*My calls*), more, but a joint is taken only where 2,000 characters have gone with
   no seam.
-- **`test/emailLayout.test.js` takes about 12 s**: its emails are each at a limit's edge, of up to 270,000 characters,
-  built in jsdom.
-- **The page shows parse5's tree**, the HTML standard's as parse5 7.3.0 has it. Where Chromium's parser has changed
-  since, an email shows as parse5 reads it: the one change found, what a `<select>` holds, is inside a form field,
-  which is left out with all it holds anyway.
+- **`test/emailLayout.test.js` takes about 18 s**: its emails are each at a limit's edge, of up to 270,000 characters,
+  built in jsdom, which since jsdom 29 builds them about 30% slower (jsdom 25: 14 to 15 s; both measured alone,
+  2026-12-22). Under `make test`'s load the file went past the 20 s the Email part's tests allowed one, so they allow
+  60 s now, as Teams' and Jira's do (`--test-timeout`; Sean, 2026-12-22).
+- **The page shows parse5's tree**, the HTML standard's as parse5 8.1.1 has it (7.3.0 before 2026-12-22). Where
+  Chromium's parser has changed since, an email shows as parse5 reads it: the one change found, what a `<select>`
+  holds, which both versions leave out, is inside a form field, which is left out with all it holds anyway.
 - **An email shown as text for its size or cost has no way to show as HTML** in the tab; **Open in Outlook** shows it.
 - **A web picture that couldn't be fetched stays a grey box** until the tab is opened again: the host keeps the
   failure for the tab, and the page asks for each address once. So does one past an email's first 100, or past the
@@ -3068,3 +3083,56 @@ Opening a thread, an email's pictures, Show pictures, and a link:
 
 **Still to check, live:** the Teams email of *Why*, an ordinary email with a signature, a newsletter with Show
 pictures, and a junk email as text, in VS Code against his mailbox.
+
+### parse5 8.1.1 (2026-12-22)
+
+GitHub's dependency alerts flagged parse5 7.3.0, high: a denial of service through how it pairs low surrogates
+(GHSA-wp8c-jm64-5g84, CVE-2026-133245). Only 8.1.1 fixes it, with 18 more found with it (crashes, time or memory out
+of proportion to the input, and what its serializer writes); 7 has no fix. Sean: "Can we check what they are and fix
+them first." Built on the branch `parse5-8`, from main at `c202f680`; merged locally into main in `41569ab6` and
+included in 1.1.54.
+
+- **The versions.** parse5 8.1.1, pinned as before, in the email part and so in the root `package.json`
+  (`build-manifest`). jsdom, which five parts test their pages in (agents, email, jira, pull-requests and teams),
+  goes from ^25, on parse5 7, to ^29.1.1, on parse5 8: the newest whose Node range has 20.19, 22.13 and 24 (30 and
+  later want 22.22 or 24.15). No parse5 7 is left in any lockfile, and `npm audit` finds nothing in all six.
+- **An ES module, imported.** parse5 8 is an ES module only. Node requires one from 20.19 and 22.12, and VS Code
+  1.94, the oldest Agentic Works runs in (`engines.vscode` ^1.94.0), has Node 20.16; so `htmlTree.js` imports it
+  (`import()`, `loadParser`) rather than requiring it. The worker imports it once, before its first tree, and the
+  import's time counts to that tree's 2 s; if it can't, each tree fails, and its email shows as text. `pictures.js`,
+  on the host's thread, reads htmlTree's names and never loads it. A test runs both on a Node that can't require an
+  ES module (`--no-experimental-require-module`): with parse5 8 required, it failed at the start (`ERR_REQUIRE_ESM`).
+- **Its slow steps are gone.** In the worker, once started, parse5 8.1.1 goes through one tag of 30,000 attributes in
+  about 19 ms (7.3.0: 1.3 s), one of 80,000 in 38 ms (9.4 s), and 30,000 `<body>` tags each with an attribute in
+  24 ms (28.5 s); the heaviest email found under the tree's limits, 59,000 spans of eight attributes (4.9 MB), in
+  280 ms; and 22 other shapes made to find a slow step in 5 to 250 ms (two runs of each, within 8 ms of each other).
+  The worker, its 2 s deadline and its 256 MB heap stay, for a slow step it has that we haven't found.
+- **The worker's tests** had held the worker with that tag of 30,000 attributes. Now a test worker holds its thread as
+  long as an email's first comment says (`<!--hold 5000-->`), in one step, then makes the tree as Email's does
+  (`test/heldTreeWorker.js`). For that, `htmlTreeWorker.js` makes its trees in a worker started from a given file
+  (`treeWorker(file)`; Email's own from itself), and Threads takes one, for tests (`treeWorker`). Two tests hold
+  Email's own worker to Email stopping, as the held one is held: a tree asked of it before the stop isn't made.
+- **jsdom 29 reads two styles otherwise than jsdom 25.** The page sets each style an email declares on an element of
+  its own and reads back those it keeps, so what it keeps is what the browser reads, and Chromium's versions differ.
+  A display of two words: Chromium 124, VS Code 1.94's, reads `block flex` as `flex`, but `inline flow-root`,
+  `inline flex`, `inline grid` and `inline table` as themselves, which are left out; Chrome 150 reads those as their
+  one word (`inline flow-root` as `inline-block`), as jsdom 29 does and jsdom 25 didn't. Either is safe: left out, or
+  kept and counted, an `inline flow-root` nested 33 deep with the inline-blocks. The page's test, which held jsdom
+  25's reading, now holds jsdom 29's, with an `inline list-item`, which all three read as itself, left out (*How it
+  works*, corrected). And Chromium reads small capitals from `font` (`font: small-caps 12px serif`), 124 as 150, as
+  jsdom 25 did; jsdom 29, 28 and 27 drop such a `font` whole, its size and family too: that test is marked a known
+  gap.
+
+**Known limits:** jsdom 29 wants Node 20.19, 22.13, or 24 and later, and the tests ran here on Node 23.6.1, outside
+it: npm warns, and they pass (30 and later don't run on it). A test of small capitals set by `font` is a known gap
+under jsdom 29, which drops that `font` whole, though Chromium reads it; the page has no step of its own for `font`.
+entities 9, which parse5 8.1.1 uses, says it wants Node 20.19 or later, which VS Code 1.94 (Node 20.16) hasn't; Node
+doesn't check that when it loads a package, and the review imported parse5 and made trees on Electron 30.5.1, 1.94's,
+in the worker as Email does. If parse5 can't be imported, each email shows as text and the log says only that its
+HTML couldn't be gone through, not why.
+Whether parse5 8.1.1 builds any email's tree differently from 7.3.0 was checked by the tree's and the page's tests,
+as *My calls* says a new version needs, and by the review, which found the same trees for 30,429 HTML inputs; none of
+Sean's emails was compared.
+
+**Still to check, live:** a few emails as written in Email (an ordinary one with a signature, a newsletter with Show
+pictures), on the installed Agentic Works; and, if one can be had, the same in VS Code 1.94, the oldest it runs in.

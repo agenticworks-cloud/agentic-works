@@ -283,17 +283,21 @@
   function twistyEl(has, open) { const tw = el('span', 'twisty', ''); setTwisty(tw, has, open); return tw; }
 
   const shortKey = (k) => (state.project && k.startsWith(state.project + '-') ? k.slice(state.project.length + 1) : k);
-  // A ticket's row in the tree. The › at its end, where it has children, goes down into it (Sean, 2026-12-16:
-  // "original design i think was to have > at the end of the line"); a ticket without children leaves that slot empty,
-  // so the columns before it line up. Ancestors are the tickets above it. Under the path row the row isn't indented:
-  // it starts where the path row starts (Sean, 2026-12-18). In search the row also shows them, quietly, before its
-  // key, and they go there too.
-  function treeRow(n, parentTitle, ancestors, showPath) {
-    const row = rowFor(n, parentTitle), up = ancestors.map((a) => a.key);
-    const go = el('span', 'drill', n.children.length ? '›' : '');
-    if (n.children.length) { go.dataset.toggle = [...up, n.key].join(','); go.title = 'Show the tickets under ' + n.key; }
-    row.append(go);
-    if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + ' ›'); p.dataset.path = up.join(','); row.prepend(p); }
+  // A ticket's row in the tree. Where it has children its key is a chip, › before the number (drawn by the style
+  // sheet), that goes down into it (Sean, 2026-12-21: "can we do background if one can drill down? … maybe having >
+  // before each ticket number will be more intuitive??"); the rest of the row opens the ticket. On a list with a chip
+  // (`room`) a plain key keeps the same ›, unseen, so the numbers line up. Without a key column a cell of its own at
+  // the row's start takes the chip or the room. Ancestors are the tickets above it. Under the path row the row isn't
+  // indented: it starts where the path row starts (Sean, 2026-12-18). In search the row also shows them, quietly,
+  // before its key, and they go there too; a chip's › ends them.
+  function treeRow(n, parentTitle, ancestors, showPath, room) {
+    const row = rowFor(n, parentTitle), up = ancestors.map((a) => a.key), has = n.children.length > 0;
+    if (has || room) {
+      const cell = row.querySelector('.col-key') || row.insertBefore(el('span', 'lead'), row.firstChild);
+      if (has) { cell.classList.add('drill'); cell.dataset.toggle = [...up, n.key].join(','); cell.title = 'Show the tickets under ' + n.key; }
+      else cell.classList.add('room');
+    }
+    if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + (has ? '' : ' ›')); p.dataset.path = up.join(','); row.prepend(p); }
     return row;
   }
   // every match anywhere in the tree, in tree order
@@ -303,21 +307,20 @@
       searchRows(n.children, q, [...ancestors, n], n.summary, out);
     }
   }
-  // The path row above the children shown (Sean, 2026-12-15; jay note 101): "All › 12 › 14 Build the widget".
-  // The first word, the view's own name, goes back to the top, a key back to it, and the last key and title open its
-  // ticket. "All › 12 › 14" is one element, the blue block; the title follows it, outside (Sean, 2026-12-19).
+  // The path row above the children shown (Sean, 2026-12-15; jay note 101): "All › 12 › 14 Build the widget". Each
+  // step is a chip of its own (Sean, 2026-12-21): the view's own name goes back to the top and a key back to it, in
+  // blue; the key you're in is grey and does nothing, nor does its title after it, plain text ("let's not do grey
+  // subject line links, only the ticket number is grey").
   function crumbRow(path) {
     const r = el('div', 'crumbs'); r.setAttribute('role', 'navigation'); r.setAttribute('aria-label', 'Path');
-    const btn = (cls, text, up) => { const b = el('button', cls, text); b.type = 'button'; if (up !== undefined) b.dataset.up = String(up); return b; };
-    const here = (cls, n) => { const b = btn('here ' + cls); b.dataset.key = n.key; b.title = tooltip(n); return b; };
-    const trail = el('span', 'trail');
-    trail.append(btn('crumb', state.mode === 'mine' ? 'Mine' : 'All', 0));
+    const back = (text, up) => { const b = el('button', 'crumb', text); b.type = 'button'; b.dataset.up = String(up); return b; };
+    r.append(back(state.mode === 'mine' ? 'Mine' : 'All', 0));
     path.forEach((n, i) => {
-      trail.append(el('span', 'sep', ' › '));
-      if (i < path.length - 1) { trail.append(btn('crumb', shortKey(n.key), i + 1)); return; }
-      const key = here('key', n); key.textContent = shortKey(n.key); trail.append(key);
-      const name = here('name', n); name.append(el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
-      r.append(trail, name);
+      r.append(el('span', 'sep', '›'));
+      if (i < path.length - 1) { r.append(back(shortKey(n.key), i + 1)); return; }
+      const here = el('span', 'here', shortKey(n.key)); here.setAttribute('aria-current', 'location'); here.title = tooltip(n);
+      const title = el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)); title.title = here.title;
+      r.append(here, title);
     });
     return r;
   }
@@ -354,13 +357,15 @@
       const items = [];
       const path = q ? [] : pathNodes();
       if (path.length) {
-        const last = path[path.length - 1];
-        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false)));
+        const last = path[path.length - 1], room = last.children.some((c) => c.children.length);
+        items.push(crumbRow(path), ...last.children.map((c) => treeRow(c, last.summary, path, false, room)));
       } else {
+        // the top level is one list under its group headings: a chip in any group keeps the room in all
+        const room = (state.groups || []).some((g) => g.nodes.some((n) => n.children.length));
         for (const g of state.groups || []) {
           const sub = [];
           if (q) searchRows(g.nodes, q, [], undefined, sub);
-          else for (const n of g.nodes) sub.push(treeRow(n, undefined, [], false));
+          else for (const n of g.nodes) sub.push(treeRow(n, undefined, [], false, room));
           const titled = g.title && ((state.groups || []).length > 1 || g.id === 'noepic');
           if (sub.length) { if (titled) items.push(el('div', 'section', g.title)); items.push(...sub); }
         }
@@ -389,15 +394,14 @@
   tree.addEventListener('click', (e) => {
     const t = e.target;
     const at = (sel) => (t.closest ? t.closest(sel) : null);
-    // going down a row's › or a search row's path leaves the search, to show where it went
+    // going down a row's chip or a search row's path leaves the search, to show where it went
     const leaveSearch = () => { if (searchBox.value) { searchBox.value = ''; jiraSearch.input(); } };
     if (t.dataset && t.dataset.toggle) { leaveSearch(); goTo(t.dataset.toggle.split(',')); return; }
     const path = at('.row .path');
     if (path) { leaveSearch(); goTo(path.dataset.path.split(',')); return; }
+    // the path row's blue chips go back up; the key you're in and its title do nothing
     const up = at('.crumbs [data-up]');
     if (up) { goTo(pathNodes().slice(0, Number(up.dataset.up)).map((n) => n.key)); return; }
-    const here = at('.crumbs .here');
-    if (here) { post({ type: 'open', key: here.dataset.key }); return; }
     const row = at('.row');
     if (!row) return;
     const key = row.dataset.open || row.dataset.key;
@@ -590,6 +594,7 @@
     const by = r.by || 'Someone', text = firstLines(r.text);
     if (r.why === 'assigned') return 'Assigned to you by ' + by + (text ? ': ' + text : '');
     if (r.why === 'comment') return by + ' commented' + (text ? ': ' + text : '');
+    if (r.why === 'closed') return by + ' closed it' + (r.status ? ' as ' + r.status : '') + (text ? ': ' + text : '');
     if (r.where === 'description') return by + ' mentioned you in the description';
     return by + ' mentioned you' + (text ? ': ' + text : '');
   }

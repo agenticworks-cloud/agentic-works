@@ -513,6 +513,86 @@ test('countsOf counts nothing for a row that left with its record gone, or neith
   assert.deepStrictEqual(ny.countsOf([rowOf('conf:9', 'conf', 'mention', 5, 'body')], [], new Map([['conf:9', { key: 'conf:9', myMove: at(9) }]])), []);
 });
 
+// ---- tickets he reported (Sean, 2026-12-22): a comment by someone else, and a close by anyone else, are rows
+const closeTo = (statusName, resolutionName, resolutionId = '10') => [
+  { field: 'resolution', from: null, to: resolutionId, toName: resolutionName },
+  { field: 'status', from: '1', to: '5', toName: statusName },
+];
+const reopen = [{ field: 'resolution', from: '10', to: null, toName: null }, { field: 'status', from: '5', to: '4', toName: 'Reopened' }];
+const reported = (o = {}) => issue(Object.assign({ reporter: me, assignee: ana }, o));
+
+test('a ticket he reported: a comment by another person is a row, though the ticket is not his', () => {
+  const r = read({ issue: reported(), comments: [comment('c1', ben, 1)] });
+  assert.strictEqual(r.reported, true);
+  assert.strictEqual(why(r), 'comment');
+  // not his and not reported by him: no row, as before
+  assert.strictEqual(why(read({ issue: reported({ reporter: ben }), comments: [comment('c1', ben, 1)] })), null);
+});
+
+test('a ticket he reported, closed by another person with a comment: one row, the close, with the comment as its text', () => {
+  const r = read({
+    issue: reported(),
+    // the comment a little after the close: still the close's text, not a newer comment row
+    comments: [comment('c1', ana, 1.1, doc(para(text('role created in stage'))))],
+    changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))],
+  });
+  const rows = rowsOf([r], { confluenceOn: true });
+  assert.strictEqual(rows.length, 1);
+  assert.deepStrictEqual([rows[0].why, rows[0].by, rows[0].text, rows[0].status, rows[0].time], ['closed', 'Ana Lima', 'role created in stage', 'Closed (Done)', at(1)]);
+  // a comment of hers well after the close is a row of its own
+  const later = merge(r, ticketFacts({ issue: reported(), comments: [comment('c2', ana, 9)], changelog: [], meId: ME, since: SINCE }));
+  assert.strictEqual(why(later), 'comment');
+  // another person's comment just after the close isn't its text: a row of its own, and the newer one
+  const others = read({ issue: reported(), comments: [comment('c1', ben, 1.1)], changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))] });
+  assert.deepStrictEqual(rowsOf([others], { confluenceOn: true }).map((x) => [x.why, x.time]), [['comment', at(1.1)]]);
+});
+
+test('a close by automation counts; its comment alone does not', () => {
+  const r = read({
+    issue: reported({ assignee: null }),
+    comments: [comment('c1', bot, 1)],
+    changelog: [entry('h1', bot, 1, ...closeTo('Closed-Verified', 'No longer applicable', '7'))],
+  });
+  const rows = rowsOf([r], { confluenceOn: true });
+  assert.deepStrictEqual(rows.map((x) => [x.why, x.by, x.status]), [['closed', 'Automation for Jira', 'Closed-Verified (No longer applicable)']]);
+});
+
+test('a close by him, of a ticket he did not report, or from before the look-back is no row', () => {
+  const own = read({ issue: reported(), changelog: [entry('h1', me, 1, ...closeTo('Closed', 'Done'))] });
+  assert.deepStrictEqual([why(own), own.closed], [null, null], 'his own close is no fact at all');
+  const notHis = read({ issue: reported({ reporter: ben, assignee: me }), changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))] });
+  assert.deepStrictEqual([why(notHis), notHis.closed], [null, null], 'a close of a ticket he did not report is no fact');
+  const old = entry('h1', ana, 0, ...closeTo('Closed', 'Done'));
+  old.created = iso(T0 - ny.LOOK_BACK_MS - MIN);
+  assert.strictEqual(why(read({ issue: reported(), changelog: [old] })), null);
+});
+
+test('a close is answered by his move (a reopen, a comment), and taken out by a reopen by anyone', () => {
+  const r = read({ issue: reported(), changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))] });
+  assert.strictEqual(why(r), 'closed');
+  assert.strictEqual(why(merge(r, ticketFacts({ issue: reported(), comments: [], changelog: [entry('h2', me, 2, ...reopen)], meId: ME, since: SINCE }))), null);
+  assert.strictEqual(why(merge(r, ticketFacts({ issue: reported(), comments: [], changelog: [entry('h2', ben, 2, ...reopen)], meId: ME, since: SINCE }))), null);
+  assert.strictEqual(why(merge(r, { key: r.key, myComment: at(3) })), null);
+  // closed again after the reopen: a row again
+  const again = merge(merge(r, ticketFacts({ issue: reported(), comments: [], changelog: [entry('h2', ben, 2, ...reopen)], meId: ME, since: SINCE })),
+    ticketFacts({ issue: reported(), comments: [], changelog: [entry('h3', ana, 4, ...closeTo('Closed', 'Done'))], meId: ME, since: SINCE }));
+  assert.strictEqual(why(again), 'closed');
+  // closed, reopened and closed again in one read: the newest close is the row
+  const twice = read({ issue: reported(), changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done')), entry('h2', ben, 2, ...reopen),
+    entry('h3', ana, 4, ...closeTo('Closed', 'Done'))] });
+  assert.deepStrictEqual([why(twice), twice.closed.time], ['closed', at(4)]);
+});
+
+test('Clear covers a close; a later read that finds him no longer the reporter takes the rows out', () => {
+  const r = read({ issue: reported(), comments: [comment('c1', ben, 2)], changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))] });
+  assert.strictEqual(why(merge(r, clearPartial(r))), null);
+  assert.strictEqual(why(merge(r, ticketFacts({ issue: reported({ reporter: ben }), comments: [], changelog: [], meId: ME, since: SINCE }))), null);
+});
+
+test('ruleOf names a close jira.closed', () => {
+  assert.strictEqual(ny.ruleOf({ kind: 'jira', why: 'closed' }), 'jira.closed');
+});
+
 test('countsOf keys a row by its time: a newer row of the same record is a new row', () => {
   const rows = [rowOf('jira:ACME-1', 'jira', 'comment', 9)];
   const before = [rowOf('jira:ACME-1', 'jira', 'comment', 5)];

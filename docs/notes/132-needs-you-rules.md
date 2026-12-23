@@ -44,6 +44,9 @@ rows and the badge) and `mail.js` (what is fetched).
 
 ### What counts
 
+A rule he made ([note 139](139-needs-you-by-your-rule.md)) is asked first: an email it matches, not from him and not a
+meeting message, skips rules 2 and 3.
+
 An email counts while all of these hold:
 
 1. **It's in the Inbox itself,** not in a folder inside it, and it arrived on or after the start point.
@@ -316,7 +319,11 @@ He said "looks good" to each of my two proposals (2026-12-18).
 **The fold**
 
 - **The model never hides a row.** It moves it to *Not for you*: a folded line at the bottom of Needs you, closed at
-  first, with its own count. The badge counts only Needs you.
+  first, with its own count. The badge counts only Needs you. Its line reads **"Not for you — model's guess"**
+  *(Sean, 2026-12-22: "'Not fo you' is confusing can we say Not for you - testing or something like that?"; the
+  name is the builder's call: it says the fold is the model's call, there to be checked, not mail the rules left
+  out, which is never in Needs you at all; fold-label, merged locally into main in `2dd4bc42` and included
+  in 1.1.54)*.
 - **A row there shows the model's reason in a few words,** such as "a file-share notice", "an announcement" or "a sales
   follow-up", in place of its first lines. Hovering still shows the TL;DR.
 - **Needs me,** on a row there, moves it back up to Needs you and keeps it there. A newer message on it is judged
@@ -503,6 +510,8 @@ runs, so nothing is judged *(my call)*.
   - Email and Teams, for each rule (Teams: one-to-one, group @mention, channel @mention, group new message): rows let
     in; judged and kept up; moved down, by kind; moved back with Needs me; cleared, and answered, from each group;
     and left unjudged, by why (the cap, a failed run, the message not read, an answer with no readable verdict);
+  - Email, for the rules he makes ([note 139](139-needs-you-by-your-rule.md)): rows a rule let in, and matches
+    Microsoft didn't confirm (`email.toYou.rule.in`, `email.toYou.rule.unconfirmed`), with no verdict of theirs;
   - Jira and Confluence, for each rule: rows let in, cleared and answered;
   - the Agents part: runs, by part and by what started them (a message that puts a row there, or talk), and the time
     the cap was reached.
@@ -822,7 +831,7 @@ you, "Nothing needs you." comes before it.
   made (Ruling 14); `back`; `cleared.up` and `cleared.fold`; `answered.up` and `answered.fold`; `unjudged.cap`,
   `unjudged.failed`, `unjudged.notRead` and `unjudged.noVerdict`. The kinds' ids, in order: `fileShare`, `service`,
   `announcement`, `newsletter`, `outOfOffice`, `sales`, `thanks`, `fyi`, `passing`, `nothing`.
-- Jira and Confluence: `<rule>.in`, `<rule>.cleared` and `<rule>.answered`, the rule `jira.mention`, `jira.assigned`,
+- Jira and Confluence: `<rule>.in`, `<rule>.cleared` and `<rule>.answered`, the rule `jira.mention`, `jira.assigned`, `jira.closed`,
   `jira.comment`, `confluence.mentionComment`, `confluence.mentionPage` or `confluence.comment`, keyed by the record's
   key and its fact's time; and `jira.watched.comment` and `jira.watched.ticket`, by the comment's id and the ticket's
   key.
@@ -918,7 +927,7 @@ test-only change outside the plan, for a flake older than this build; else a tes
 
 - **A fold row's kind is on its own line,** where the row's text was, not after " · " as in the mockup. In Teams the
   row is the chat's name (an @ before it for a mention), Needs me and ✓, then the kind; in Email the sender and time,
-  the subject with Needs me and ✕, then the kind.
+  the subject with Needs me and ✓ (a ✕ until 2026-12-21, see note 117), then the kind.
 - **On a screen that can't hover, Teams' Needs me shows on the selected row,** as its Clear does: a tap opens the
   chat and selects the row, a tap on Needs me then brings it back (Ruling 18). Email's always shows.
 - **Email's Clear all clears up to the email shown with a new `through`** in the store's `clear` (that email and older

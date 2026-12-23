@@ -10,6 +10,10 @@
 
 const KEY = 'agenticWorks.sideBar.last';
 const WAIT_MS = 1000;
+// A side bar dragged shut is opened again only once the drag is over: VS Code (1.148, splitview's resize) decides at
+// each mouse move of a drag whether the side bar shows, so a reopen while the button is still down is hidden again by
+// the next move, and VS Code then still counts it as shown (docs/notes/101, 2026-12-22)
+const DRAG_MS = 700;
 // each side bar view, by its container (agentic-works.contributes.json); the PRs view is in the bottom panel, which
 // VS Code restores itself
 const CONTAINERS = { 'perch.main': 'perch', 'pigeon.list': 'pigeon', 'jay.sidebar': 'jay', 'gannet.main': 'gannet', 'chirp.sidebar': 'chirp' };
@@ -24,6 +28,7 @@ class SideBarMemory {
     this.visible = new Set();   // the containers whose view says it is visible
     this.narrow = new Set();    // the containers whose view's page says it is at the side bar's minimum width
     this.noneTimer = null;      // the second's wait before `none` is recorded
+    this.dragTimer = null;      // the wait before a side bar dragged shut is opened again
     this.disposed = false;
   }
 
@@ -34,13 +39,22 @@ class SideBarMemory {
     if (visible) {
       this.visible.add(container);
       this.cancelNone();
+      this.cancelDrag();   // shown again, by the drag or by him: nothing to reopen
       this.write(container);
       return;
     }
     this.visible.delete(container);
     // hidden while at the side bar's minimum width: dragged shut, not hidden with Ctrl+B or the activity bar, which
-    // leave the width alone. With the setting on it is opened again, and shown within the second, no `none` is recorded
-    if (this.narrow.has(container) && this.keep()) this.reopen(container);
+    // leave the width alone. With the setting on it is opened again once the drag is over (DRAG_MS from the last hide),
+    // and no `none` is recorded while that waits
+    if (this.narrow.has(container) && this.keep()) {
+      const hadEditor = !!this.editorActive();
+      this.dragTimer = this.setTimer(() => {   // a show cancels it (above), and so does dispose()
+        this.dragTimer = null;
+        this.reopen(container, hadEditor, true);
+      }, DRAG_MS);
+      return;
+    }
     if (this.visible.size || this.noneTimer) return;
     // one of ours replacing another hides the first before it shows the second: wait a second before `none`
     this.noneTimer = this.setTimer(() => {
@@ -57,9 +71,11 @@ class SideBarMemory {
   }
 
   // the side bar opened on one of our views. Opening a container focuses it: with `hadEditor` (an editor tab was
-  // active) the focus goes back to its group
-  async reopen(container, hadEditor = !!this.editorActive()) {
+  // active) the focus goes back to its group. `closeFirst` (after a drag): the side bar is closed first, so VS Code's
+  // record of it, which a drag can leave saying shown while it is hidden, agrees with the screen before it opens
+  async reopen(container, hadEditor = !!this.editorActive(), closeFirst = false) {
     try {
+      if (closeFirst) await this.run('workbench.action.closeSidebar');
       await this.run(`workbench.view.extension.${container}`);
       if (hadEditor) await this.run('workbench.action.focusActiveEditorGroup');
     } catch (err) {
@@ -68,6 +84,8 @@ class SideBarMemory {
   }
 
   cancelNone() { if (this.noneTimer) { this.clearTimer(this.noneTimer); this.noneTimer = null; } }
+
+  cancelDrag() { if (this.dragTimer) { this.clearTimer(this.dragTimer); this.dragTimer = null; } }
 
   write(value) {
     if (this.state.get(KEY) === value) return;
@@ -87,7 +105,7 @@ class SideBarMemory {
   }
 
   // Agentic Works stopping (a window closing): a `none` still waiting isn't written, and nothing is after
-  dispose() { this.disposed = true; this.cancelNone(); }
+  dispose() { this.disposed = true; this.cancelNone(); this.cancelDrag(); }
 }
 
-module.exports = { SideBarMemory, KEY, CONTAINERS, WAIT_MS };
+module.exports = { SideBarMemory, KEY, CONTAINERS, WAIT_MS, DRAG_MS };

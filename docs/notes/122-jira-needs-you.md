@@ -49,10 +49,10 @@ What the Jira part does today falls short in two ways:
 ## Non-goals
 
 - **Judging what a comment asks.** An agent that keeps only real asks is later, as in notes 117 and 121.
-- **Watched tickets.** A comment on a ticket he only watches, reported or created, doesn't count *(my call)*: the
-  rows are what is put on him, not what he follows.
+- **Watched tickets.** A comment on a ticket he only watches or created doesn't count *(my call)*: the rows are what
+  is put on him, not what he follows. A ticket he reported does count, since 2026-12-22 (rule 4).
 - **Changes other than comments, mentions and assignment** on his tickets: a status, priority or due date changed by
-  someone else doesn't count *(my call)*.
+  someone else doesn't count *(my call)*. The one exception is a close of a ticket he reported (rule 4).
 - **Toasts or sounds** *(my call, as in 117 and 121: the badge is the indicator)*.
 - **Jira Service Management's customer portal**, approvals and other request types beyond ordinary issues.
 
@@ -135,6 +135,26 @@ person to have assigned it *(my call, Settled while building 2)*.
      from when the ticket was Carl's doesn't become a row once Ana assigns it to him. Until the ticket's history has
      been read (a ticket today's polls read, with its comments only), a comment within the look-back counts while the
      ticket is his now *(my call, Settled while building 5)*.
+4. **A ticket he reported, in any project** *(Sean, 2026-12-22: "yes" to counting a comment or a close by someone
+   else on a ticket he reported; built on needs-reported, merged locally into main in `a837c908` and included
+   in 1.1.54)*. Why: a request he filed in another team's project was answered and closed by its assignee, and he
+   learned of it four days later. The ticket was in another project, so the tree never showed it, and Needs you
+   counted neither a comment on a ticket he only reported nor a status change.
+   - **A comment by someone else** is a row, as rule 3, whoever the ticket is assigned to. It leaves when he comments
+     after it.
+   - **A close by anyone else** is a row: a change in its history that sets a resolution *(my call: a status change
+     alone may not mean done; Jira sets a resolution when a ticket is closed or resolved)*. A close by automation
+     counts too *(my call: a request closed unactioned, say for not using the team's form, is his to see, and a
+     close is rare, so it isn't noise)*. The row says who closed it, to what status and resolution, and shows the
+     comment the closer left within 5 minutes of it, which is then no comment row of its own *(my call, as rule 2)*.
+   - A close leaves at any move of his after it (a reopen, a comment, any change), when anyone takes the resolution
+     away (a reopen), or when he clears it. Closed again later, it is a row again.
+   - Found by its own search, `reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY)`,
+     updated in the span; a ticket that is also his is read by rule 2's and 3's searches. Whether he is the reporter
+     comes from each read of the ticket, the tree's too (a comment on a reported ticket the tree shows is a row before
+     the next poll; a close needs the poll's history read); a ticket whose reporter changed away from him shows no row
+     of this rule.
+   - Its count is `jira.closed` (note 132); a reported ticket's comment counts as `jira.comment`.
 
 ### Confluence
 

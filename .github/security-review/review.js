@@ -1,6 +1,7 @@
 'use strict';
 // The Review job: reads a PR as git objects, looks for the private words itself, asks the model about the rest, then
-// posts one comment and the "Security review" status, and says whether the PR may merge by itself. The run's log is
+// posts one comment and the "Security review" status, and says whether the PR may merge by itself; a PR of
+// Dependabot's never may, as nobody has run its tests, and one that changes `.github/` never may. The run's log is
 // public once the repo is: it holds counts, sizes, times, token use, the outcome, the OIDC token's claims and an
 // error's status and type, never the PR's text, the rules or words, a token, the nonce or an error's message. Why:
 // docs/notes/118-security-review.md, "How it decides and reports", "Signing in" and "Decided for the build".
@@ -17,6 +18,7 @@ const { makeGitHub, oidcToken, claimsForLog } = require('./github');
 
 const DEADLINE_MS = 25 * 60 * 1000; // the job's own limit is 30 minutes
 const SIZE_LIMIT = 1500000;
+const DEPENDABOT = 'dependabot[bot]'; // the login of the PRs Dependabot opens
 const AT_ONCE = 2;
 const USAGE = { input: 'input_tokens', output: 'output_tokens', 'cache read': 'cache_read_input_tokens',
   'cache creation': 'cache_creation_input_tokens' };
@@ -121,12 +123,14 @@ async function runReview(env, deps) {
   const start = now();
   const timeLeft = () => deadlineMs - (now() - start);
   const quiet = (why) => { log(`Not reviewed: ${why}.`); return { exitCode: 0, merge: false }; };
+  const pull = await github.getPull(env.pr);
+  const dependabot = pull.author === DEPENDABOT; // its comment says how to test it, whatever the outcome
 
   async function finish(outcome, { code = null, findings = [], failure = null, partial = false, material = null,
     matchers = [], usage = null, privateWordsText = '', privateRulesText = '' } = {}) {
-    const passed = outcome === 'nothing' || outcome === 'held';
+    const passed = ['nothing', 'held', 'dependabot'].includes(outcome);
     await github.upsertComment(env.pr, renderComment({ sha: env.headSha, outcome, findings, failure, partial, material,
-      matchers, privateWordsText, privateRulesText }));
+      matchers, privateWordsText, privateRulesText, dependabot }));
     await github.setStatus(env.headSha, passed ? 'success' : 'failure',
       headline(outcome, { count: findings.length, failure, partial }), env.runUrl);
     const used = usage ? `; tokens: ${Object.entries(usage).map(([name, n]) => `${name} ${n}`).join(', ')}` : '';
@@ -142,7 +146,6 @@ async function runReview(env, deps) {
     return failed(code, '', seen);
   }
 
-  const pull = await github.getPull(env.pr);
   if (pull.state !== 'open') return quiet("the PR isn't open");
   if (pull.draft) return quiet('the PR is a draft');
   if (pull.headSha !== env.headSha) return quiet('the PR has a newer commit, which has its own run');
@@ -192,8 +195,9 @@ async function runReview(env, deps) {
   log(`Parts finished: ${run.finished} of ${parts.length}.`);
   const done = { ...seen, findings: onePerPlace([...own, ...run.found]), usage: run.usage };
   if (run.error) return apiFailed(run.error, { ...done, partial: run.finished > 0 });
+  // a PR of Dependabot's is held even when nothing is found: nobody has run its tests
   const outcome = done.findings.length ? 'findings' : material.notReviewed.length ? 'not-reviewed'
-    : material.touchesGithub ? 'held' : 'nothing';
+    : dependabot ? 'dependabot' : material.touchesGithub ? 'held' : 'nothing';
   return finish(outcome, done);
 }
 

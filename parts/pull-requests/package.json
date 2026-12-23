@@ -93,7 +93,7 @@
     "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=20000 test/*.test.js"
   },
   "devDependencies": {
-    "jsdom": "^25.0.0"
+    "jsdom": "^29.1.1"
   },
   "icon": "media/listing-icon.png",
   "keywords": [

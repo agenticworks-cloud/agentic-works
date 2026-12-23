@@ -1,7 +1,8 @@
 'use strict';
 // One check (note 117, "Which emails count"): the Inbox's changes since the last one, judged, then Sent Items for the
 // answers. No timers here: the poller says when. Made anew for each sign-in, so it asks for his addresses once.
-const { toHim, fromHim, senderIsAutomated, isEvent, headersAutomated } = require('./rules');
+const { toHim, fromHim, senderIsAutomated, isEvent, headersAutomated, ruleMatches, fromOutside,
+  senderConfirmed } = require('./rules');
 
 const SKIP_UNDER_MS = 60000;           // another window checked this recently
 const LOOK_BACK_MS = 7 * 24 * 3600 * 1000;
@@ -13,6 +14,18 @@ const time = (s) => Date.parse(s);
 
 /** The check's sign-in is over (Sign Out, another account, here or in another window): it writes nothing more. */
 class Stale extends Error { constructor() { super('The sign-in of this check is over'); this.name = 'Stale'; } }
+
+const senderOf = (m) => (m.from && m.from.emailAddress && m.from.emailAddress.address) || '';
+
+/** The record kept for a Graph message; the store sets changedAt. */
+function recordOf(m, state, hide = (t) => t) {
+  const f = (m.from && m.from.emailAddress) || {};
+  return {
+    id: m.id, conversationId: m.conversationId, receivedDateTime: m.receivedDateTime,
+    from: { name: f.name || '', address: f.address || '' },
+    subject: typeof m.subject === 'string' ? hide(m.subject) : m.subject, preview: typeof m.bodyPreview === 'string' ? hide(m.bodyPreview) : m.bodyPreview, webLink: m.webLink, state,
+  };
+}
 
 /**
  * @param o.alive()  whether the check's sign-in is still the current one, and the folder's records still its account's:
@@ -29,22 +42,20 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
     return addressesAsked;
   }
 
-  /** The record kept for a Graph message; the store sets changedAt. */
-  function recordOf(m, state) {
-    const f = (m.from && m.from.emailAddress) || {};
-    return {
-      id: m.id, conversationId: m.conversationId, receivedDateTime: m.receivedDateTime,
-      from: { name: f.name || '', address: f.address || '' },
-      subject: typeof m.subject === 'string' ? hide(m.subject) : m.subject, preview: typeof m.bodyPreview === 'string' ? hide(m.bodyPreview) : m.bodyPreview, webLink: m.webLink, state,
-    };
-  }
-
   /** To him, from a person: the cheap checks first, and the headers (a Graph call each) only for what passes. */
   async function counts(m, mine) {
     if (!toHim(m, mine) || fromHim(m, mine)) return false;
-    const sender = (m.from && m.from.emailAddress && m.from.emailAddress.address) || '';
-    if (senderIsAutomated(sender) || isEvent(m)) return false;
+    if (senderIsAutomated(senderOf(m)) || isEvent(m)) return false;
     return !headersAutomated(await headersOf(m));
+  }
+
+  /** How an email counts: null when it doesn't. His own rules are asked first (note 139), and a match counts whatever
+   *  today's rules say of it; from outside, it is marked unless Exchange confirmed the sender. */
+  async function judge(m, mine, rules) {
+    const rule = !fromHim(m, mine) && !isEvent(m) && rules.find((r) => ruleMatches(r, m, hide));
+    if (!rule) return (await counts(m, mine)) ? {} : null;
+    const unconfirmed = fromOutside(senderOf(m), mine) && !senderConfirmed(await headersOf(m));
+    return unconfirmed ? { rule: rule.key, unconfirmed: true } : { rule: rule.key };
   }
 
   /** A message's headers. One Microsoft won't give (403: not allowed; 404: gone since the delta) counts as having none,
@@ -107,23 +118,25 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
       if (r && r.state === 'counting') { toGone(r); stored.set(id, Object.assign({}, r, { state: 'gone' })); }
     }
 
-    // Emails that start counting in this check: judged, but kept only once Sent Items says he hasn't answered.
+    // Emails that start counting in this check: judged, but kept only once Sent Items says he hasn't answered. Each
+    // with its message, and the rule and mark its record is to carry.
+    const rules = store.rules().list;
     const starting = new Map();
     for (const m of delta.changed) {
       if (starting.has(m.id)) continue;
       if (time(m.receivedDateTime) < time(since)) continue;
       const r = stored.get(m.id);
       if (r && r.state !== 'gone') continue;
-      const yes = await counts(m, mine);
+      const as = await judge(m, mine, rules);
       live();
-      if (yes) starting.set(m.id, m);
+      if (as) starting.set(m.id, { m, as });
     }
 
     // Sent Items, read at most once: from the last check, and from the arrival of an email starting to count.
     const counting = [...stored.values()].filter((r) => r.state === 'counting');
     const reads = [];
     if (prev && prev.sentUntil != null) reads.push(prev.sentUntil - SENT_OVERLAP_MS);
-    for (const m of starting.values()) reads.push(time(m.receivedDateTime));
+    for (const { m } of starting.values()) reads.push(time(m.receivedDateTime));
     if (!reads.length) for (const r of counting) reads.push(time(r.receivedDateTime));
     let sent = [];
     if ((counting.length || starting.size) && reads.length) { sent = await mail.sentSince(iso(Math.min(...reads))); live(); }
@@ -131,8 +144,8 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
     const answeredAfter = (conversationId, receivedDateTime) =>
       sent.some((s) => s.conversationId === conversationId && time(s.sentDateTime) > time(receivedDateTime));
     for (const r of counting) if (answeredAfter(r.conversationId, r.receivedDateTime)) put(Object.assign({}, r, { state: 'answered' }));
-    for (const m of starting.values()) {
-      if (!answeredAfter(m.conversationId, m.receivedDateTime)) put(recordOf(m, 'counting'));
+    for (const { m, as } of starting.values()) {
+      if (!answeredAfter(m.conversationId, m.receivedDateTime)) put(Object.assign(recordOf(m, 'counting', hide), as));
     }
 
     live();
@@ -145,4 +158,4 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
   return { check };
 }
 
-module.exports = { createChecker };
+module.exports = { createChecker, recordOf, SENT_OVERLAP_MS, LOOK_BACK_MS };

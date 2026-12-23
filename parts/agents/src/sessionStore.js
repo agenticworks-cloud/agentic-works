@@ -92,13 +92,24 @@ function claudeTitle(s) {
   return { title: cleanTitle(own || withoutIde(s.summary) || withoutIde(s.firstPrompt)), named: !!own };
 }
 
-/** @returns {Promise<object[]>} sessions of this directory, newest first */
+/**
+ * A record with a title and no conversation: no first message and no start, in a file small enough that the SDK, which reads
+ * 64 KB at each end, has seen all of it. `claude -p --no-session-persistence` has left one a run
+ * (Sean, 2026-12-22: 1,655 in a morning filled the sessions list, and the ones he had closed were not in it, nor found
+ * by its search).
+ */
+const titleOnly = (s) => !!s && !s.firstPrompt && !s.createdAt && s.fileSize < 65536;
+
+/** @returns {Promise<object[]>} sessions of this directory, newest first, without the records of a title alone (titleOnly) */
 async function listClaude({ dir, limit = 100, sdk, claudeHome } = {}) {
   const api = sdk || await claudeSdk();
-  const got = await api.listSessions({ dir, limit });
+  let got = (await api.listSessions({ dir, limit })) || [];
+  // some of the newest are none, and there may be sessions after them: all are asked for, once
+  if (got.length >= limit && got.some(titleOnly)) got = (await api.listSessions({ dir })) || [];
+  got = got.filter((s) => !titleOnly(s)).slice(0, limit);
   const out = [];
   const find = claudeFiles(claudeHome);
-  for (const s of got || []) {
+  for (const s of got) {
     const { title, named } = claudeTitle(s);
     if (!s.sessionId || !title) continue;
     out.push({ kind: 'claude', id: s.sessionId, title, named, updatedAt: Number(s.lastModified) || 0, file: find(s.sessionId, s.cwd || dir) });

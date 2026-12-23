@@ -22,37 +22,78 @@ for (const m of ['', '   ', '/compact', '/model opus', ' /clear ']) assert.stric
 assert.strictEqual(Topic.worthAsking('/review the secret check code paths please', ANSWER), true, 'a long one, as before');
 assert.deepStrictEqual(['ok', 'one two three four five', 'one two three four five six', '/compact', '', '  '].map((m) => Topic.isReply(m)), [true, true, false, false, false, false]);
 
-// ---- the prompt: the current topic, or none, and the message cut to its first 1,500 characters
+// ---- the question (Sean, 2026-12-22: works5's topic stayed "pr 622 merge safety" while it fixed two Dependabot alerts
+// he had asked for at 6:21, "why does the topic says pr 622 merge safety?", then "yes" to asking it another way): the
+// topic names the one piece of work the agent is on; another one, even of the same kind, related or to do first, is a
+// new topic, a greeting keeps it, and one that names no particular piece of work counts as none. The agent's last answer
+// goes before every message; a short reply is asked about the work of that answer; a tab with no topic is asked for one
+const HEAD = 'You keep a short topic for a chat between a user and a coding agent: a few words that name the one piece of work '
+  + 'the agent is on (a pull request, a branch, a bug, a feature, a ticket, a mail, a question).\n';
+const SAME_IF = 'is about the piece of work the current topic names (a follow-up, a correction, a go-ahead, or a question or remark '
+  + 'about it) or is only a greeting, reply exactly SAME. If it is about another piece of work, even one of the same kind (another '
+  + "pull request, another branch's handoff, another bug), a related one or one to do first, reply with a new topic of 2 to ";
+const NONE = 'A current topic that names no particular piece of work (a greeting, say, or next steps in general) counts as none';
+const EXAMPLES = 'For example, with the topic "login page bug": "did you run the tests on it?" is SAME; "hello" is SAME; '
+  + '"also, the signup form loses its fields on reload" is "signup form fields"; '
+  + '"we got 2 security alerts on the repo, can we fix them first" is "security alerts fix"; '
+  + '"continue", replying to an answer about upgrading the parser for those alerts, is "parser security upgrade"; '
+  + "a handoff note for another branch is a topic for that branch's work.";
+const FORM = (words) => `${words} words, lower case, no trailing punctuation`;
+/** The question about a message, with the answer before it or none. */
+const asked = (topic, message, answer, words = 4) => HEAD
+  + `Current topic: ${topic}\n`
+  + (answer ? "The agent's last answer, before the user's new message:\n" + `<answer>\n${answer}\n</answer>\n` : '')
+  + "The user's new message:\n"
+  + `<message>\n${message}\n</message>\n`
+  + `If the message${answer ? ', read with the answer before it,' : ''} ` + SAME_IF + FORM(words) + ', naming it. '
+  + NONE + ': reply with a topic naming the work the message is about. Reply with nothing else.\n' + EXAMPLES;
+/** The question about a short reply: the work of the answer before it. */
+const replied = (topic, reply, answer, words = 4) => HEAD
+  + `Current topic: ${topic}\n`
+  + "The agent's last answer, before the user's new message:\n" + `<answer>\n${answer}\n</answer>\n`
+  + "The user's new message:\n"
+  + `<message>\n${reply}\n</message>\n`
+  + "The user's new message is a short reply: unless it asks for something else itself, it goes on with the work the answer before it is about. "
+  + 'If that is the piece of work the current topic names, or the message is only a greeting, reply exactly SAME. '
+  + `Otherwise reply with a new topic of 2 to ${FORM(words)}, naming that work. ` + NONE + '. Reply with nothing else.\n' + EXAMPLES;
+/** The question with no topic yet. */
+const first = (message, answer, words = 4) => HEAD
+  + 'The chat has no topic yet.\n'
+  + (answer ? "The agent's last answer, before the user's new message:\n" + `<answer>\n${answer}\n</answer>\n` : '')
+  + "The user's new message:\n"
+  + `<message>\n${message}\n</message>\n`
+  + `Reply with a topic of 2 to ${FORM(words)}, naming the piece of work the message${answer ? ', read with the answer before it,' : ''} is about, `
+  + 'or exactly SAME if it is only a greeting. Reply with nothing else.';
+
+// ---- a message: the current topic, or none, and the message cut to its first 1,500 characters
 {
-  const p = Topic.prompt('', 'why does the secret check fire on tool output here');
-  assert(p.includes('Current topic: none\n'), p);
-  assert(p.includes('<message>\nwhy does the secret check fire on tool output here\n</message>'), p);
-  assert(/reply exactly SAME/.test(p) && /2 to 4 words, lower case, no trailing punctuation/.test(p), p);
+  const M = 'why does the secret check fire on tool output here';
+  assert.strictEqual(Topic.prompt('', M), first(M), 'no topic yet: asked for one');
+  assert.strictEqual(Topic.prompt('secret check', M), asked('secret check', M), 'a topic: SAME, or another piece of work');
+  assert(!Topic.prompt('', M).includes('For example'), 'no topic: no examples of keeping one');
   const q = Topic.prompt('secret check', 'x'.repeat(1499) + 'yz' + 'w'.repeat(3000));
   assert(q.includes('Current topic: secret check\n'));
   assert(q.includes('x'.repeat(1499) + 'y\n</message>'), 'cut at 1,500 characters');
   assert(!q.includes('yz'));
 }
 
-// ---- a reply's question: the agent's last answer before the message, its first 1,000 and last 500 characters when it
-// is longer than 1,500 (the end is where an answer asks what the reply answers); a longer message is asked as before
+// ---- the agent's last answer goes before every message (a message of six words or more was asked without it until
+// 2026-12-22): its first 1,000 and last 500 characters when it is longer than 1,500 (the end is where an answer asks
+// what a reply answers). A short reply is asked about that answer's work; a short message with no answer before it, as
+// a message
 {
-  const p = Topic.prompt('worker session setup', 'ok', undefined, ANSWER);
-  assert.strictEqual(p, 'You keep a short topic for a chat between a user and a coding agent.\n'
-    + 'Current topic: worker session setup\n'
-    + "The agent's last answer, which the user's new message replies to:\n"
-    + `<answer>\n${ANSWER}\n</answer>\n`
-    + "The user's new message:\n"
-    + '<message>\nok\n</message>\n'
-    + 'If the message, read with the answer it replies to, continues the current topic, reply exactly SAME. Otherwise reply with a new topic of 2 to 4 words, '
-    + 'lower case, no trailing punctuation. Reply with nothing else.');
   const L = 'please find out why the secret check fires on tool output';
-  assert.strictEqual(Topic.prompt('secret check', L, undefined, ANSWER), Topic.prompt('secret check', L), 'a long message: as before, without the answer');
+  assert.strictEqual(Topic.prompt('secret check', L, undefined, ANSWER), asked('secret check', L, ANSWER), 'a long message: with the answer');
+  assert.strictEqual(Topic.prompt('', L, undefined, ANSWER), first(L, ANSWER), 'no topic yet: with the answer too');
+  assert.strictEqual(Topic.prompt('worker session setup', 'ok', undefined, ANSWER), replied('worker session setup', 'ok', ANSWER), 'a reply');
+  assert.strictEqual(Topic.prompt('secret check', 'ok'), asked('secret check', 'ok'), 'a short message with no answer: asked as a message');
+  assert.strictEqual(Topic.prompt('secret check', 'ok', undefined, ' \n'), asked('secret check', 'ok'), 'an answer of spaces is none');
   assert.strictEqual(Topic.prompt('', 'ok', undefined, '  '), Topic.prompt('', 'ok'), 'no answer: none in the question');
   const long = 'a'.repeat(999) + 'bc' + 'd'.repeat(3000) + 'ef' + 'g'.repeat(499);
   const q = Topic.prompt('', 'yes', undefined, long);
   assert(q.includes('<answer>\n' + 'a'.repeat(999) + 'b\n…\n' + 'f' + 'g'.repeat(499) + '\n</answer>\n'), 'its first 1,000 and last 500 characters');
-  assert(!q.includes('bc') && !q.includes('dd') && !q.includes('ef'));
+  const block = q.slice(q.indexOf('<answer>'), q.indexOf('</answer>'));   // the question's own words have "ef" ("before")
+  assert(!block.includes('bc') && !block.includes('dd') && !block.includes('ef'), block.length);
   const fits = 'x'.repeat(1500);
   assert(Topic.prompt('', 'yes', undefined, fits).includes('<answer>\n' + fits + '\n</answer>\n'), '1,500 characters: whole');
   // the rules go after it, as after a long message's
@@ -147,12 +188,7 @@ assert.deepStrictEqual(Topic.parse('SAME', 4, 'yes'), same, 'SAME on a reply tur
 // limit the tab's, else the company's, else 4. Without one, the question is as it was
 {
   const M = 'here is the handoff from works4 about the topic rules list';
-  const ask = (words) => 'You keep a short topic for a chat between a user and a coding agent.\n'
-    + 'Current topic: works4 handoff\n'
-    + "The user's new message:\n"
-    + `<message>\n${M}\n</message>\n`
-    + `If the message continues the current topic, reply exactly SAME. Otherwise reply with a new topic of 2 to ${words} words, `
-    + 'lower case, no trailing punctuation. Reply with nothing else.';
+  const ask = (words) => asked('works4 handoff', M, '', words);
   const LAST = 'Where a rule disagrees with what comes before it, the later one wins. Either way, reply with SAME or the topic alone.';
   for (const rules of [undefined, {}, { company: null, tab: null }, { company: { rule: '', words: 0 }, tab: { rule: '', words: 0 } }])
     assert.strictEqual(Topic.prompt('works4 handoff', M, rules), ask(4), 'no rule: as before ' + JSON.stringify(rules));
@@ -168,6 +204,11 @@ assert.deepStrictEqual(Topic.parse('SAME', 4, 'yes'), same, 'SAME on a reply tur
   assert.strictEqual(Topic.prompt('works4 handoff', M, { tab: { rule: tab.rule, words: 0 } }), ask(4) + '\n'
     + "This chat's rule for topics: If it's a handoff note, name the session it came from, like works4.\n" + LAST);
   assert.deepStrictEqual([Topic.limit({ company, tab }), Topic.limit({ company }), Topic.limit({ tab: { rule: 'x', words: 0 } }), Topic.limit()], [8, 6, 4, 4]);
+  // each question takes the limit, and the rules go after it: a reply's, and one with no topic yet
+  assert.strictEqual(Topic.prompt('works4 handoff', 'ok', { tab }, ANSWER), replied('works4 handoff', 'ok', ANSWER, 8) + '\n'
+    + "This chat's rule for topics: If it's a handoff note, name the session it came from, like works4.\n" + LAST);
+  assert.strictEqual(Topic.prompt('', M, { company }), first(M, '', 6) + '\n'
+    + "The company's rule for topics: Start with the Jira key when the message has one.\n" + LAST);
 }
 // a longer limit lets a longer answer through, two words over it as before; 40 characters, and 10 more a word past 4
 assert.deepStrictEqual(Topic.parse('one two three four five six seven eight nine ten', 8), { topic: 'one two three four five six seven eight nine ten' });
@@ -191,31 +232,23 @@ assert.strictEqual(Topic.readRule('r'.repeat(499) + 'st' + 'u'.repeat(100)).rule
 assert.strictEqual(Topic.ruleFile('tab-t', '/h'), '/h/.config/agentic-works/topic-rules/tab-t.md');
 for (const id of ['', '../x', 'a/b', undefined, null]) assert.strictEqual(Topic.ruleFile(id, '/h'), '', JSON.stringify(id));
 assert.strictEqual(Topic.ruleDir('/h'), '/h/.config/agentic-works/topic-rules', 'the folder they are in');
-// Agentic Works' own rule, as its read-only document says it (the Rules tab), the question as the code asks it
+// Agentic Works' own rule, as its read-only document says it (the Rules tab), the questions as the code asks them
 assert.strictEqual(Topic.DEFAULT_RULE, 'agentic-works:/topic-rule.md');
-assert.strictEqual(Topic.defaultRule(), "# Agentic Works' topic rule\n\n"
-  + "A tab's topic, the few words on its working line, is asked of a small model at each message of 6 words or more, with this question:\n\n"
-  + '    You keep a short topic for a chat between a user and a coding agent.\n'
-  + "    Current topic: <the tab's topic>\n"
-  + "    The user's new message:\n"
-  + '    <message>\n'
-  + "    <the user's message>\n"
-  + '    </message>\n'
-  + '    If the message continues the current topic, reply exactly SAME. Otherwise reply with a new topic of 2 to 4 words, lower case, no trailing punctuation. Reply with nothing else.\n\n'
-  + 'A shorter message, once the agent has answered, is a reply ("ok", "do B"). It is asked about with the agent\'s last answer before it, its first 1,000 and last 500 characters when it is longer; a slash command is not asked about:\n\n'
-  + '    You keep a short topic for a chat between a user and a coding agent.\n'
-  + "    Current topic: <the tab's topic>\n"
-  + "    The agent's last answer, which the user's new message replies to:\n"
-  + '    <answer>\n'
-  + "    <the agent's last answer>\n"
-  + '    </answer>\n'
-  + "    The user's new message:\n"
-  + '    <message>\n'
-  + "    <the user's reply>\n"
-  + '    </message>\n'
-  + '    If the message, read with the answer it replies to, continues the current topic, reply exactly SAME. Otherwise reply with a new topic of 2 to 4 words, lower case, no trailing punctuation. Reply with nothing else.\n\n'
-  + "The company's rule (topic in its company file) and the tab's own (tell the tab how to pick its topics) are added after either question, the tab's last; where they disagree, the later one wins. "
-  + 'Either may let a topic have up to 12 words.\n');
+{
+  const indent = (q) => q.split('\n').map((l) => '    ' + l).join('\n');
+  const A = "<the agent's last answer>";
+  assert.strictEqual(Topic.defaultRule(), "# Agentic Works' topic rule\n\n"
+    + "A tab's topic, the few words on its working line, names the piece of work its agent is on. A small model is asked for it at each message of 6 words or more, "
+    + "with the agent's last answer before it (its first 1,000 and last 500 characters when it is longer), with this question:\n\n"
+    + indent(asked("<the tab's topic>", "<the user's message, of 6 words or more>", A)) + '\n\n'
+    + 'A shorter message, once the agent has answered, is a reply ("ok", "do B"), which goes on with what the answer is about. '
+    + 'It is asked about with this question; a slash command is not asked about:\n\n'
+    + indent(replied("<the tab's topic>", "<the user's reply>", A)) + '\n\n'
+    + 'A tab with no topic yet is asked for one, with this question:\n\n'
+    + indent(first("<the user's message>", A)) + '\n\n'
+    + "The company's rule (topic in its company file) and the tab's own (tell the tab how to pick its topics) are added after any of these questions, the tab's last; where they disagree, the later one wins. "
+    + 'Either may let a topic have up to 12 words.\n');
+}
 // which tab a file there is: its name without .md; any other file is none
 assert.deepStrictEqual(['tab-t.md', 'tab-t.md.tmp', '.tab-t.md', 'a b.md', 'notes.txt'].map(Topic.ruleId), ['tab-t', '', '', '', '']);
 

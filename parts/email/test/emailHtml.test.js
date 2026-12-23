@@ -6,7 +6,8 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const { treeOf, KEEP } = require('../src/htmlTree');
+const { treeOf, loadParser, KEEP } = require('../src/htmlTree');
+test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
 
@@ -672,14 +673,19 @@ test("an element whose words decide its direction (dir=\"auto\", or a <bdi>) is 
 
 test("an element's display is kept when it's one an email lays out with; any other is left out: nested, some crash Chromium", () => {
   // nested 500 deep, a ruby-text, an inline box of WebKit's and an inline flow-root crashed its renderer; and no email
-  // lays out with a ruby, a math, a display of two words, or its parent's (note 117)
+  // lays out with a ruby, a math, or its parent's (note 117). A display of two words is kept or not as the browser reads
+  // it back. jsdom 29 reads one as Chromium 140 and Chrome 150 do: an inline flow-root as an inline-block, kept and
+  // counted as one (emailLayout.test.js); an inline list-item as itself, left out. Chromium 124, VS Code 1.94's, reads an
+  // inline flow-root as itself too, left out, which this test can't see.
   const kept = ['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'table', 'inline-table',
     'table-row-group', 'table-header-group', 'table-footer-group', 'table-row', 'table-cell', 'table-column-group',
     'table-column', 'table-caption', 'list-item', 'flow-root', 'contents'];
-  const left = ['ruby-text', 'ruby', '-webkit-inline-box', '-webkit-box', 'inline flow-root', 'block flex', 'math', 'run-in', 'inherit', 'revert'];
-  const r = show([...kept, ...left].map((v) => `<div style="display:${v}">x</div>`).join('')
+  const left = ['ruby-text', 'ruby', '-webkit-inline-box', '-webkit-box', 'math', 'run-in', 'inherit', 'revert',
+    'inline list-item'];
+  const twoWords = { 'inline flow-root': 'inline-block', 'block flex': 'flex' };
+  const r = show([...kept, ...left, ...Object.keys(twoWords)].map((v) => `<div style="display:${v}">x</div>`).join('')
     + '<style>p { display: RUBY-TEXT } b { display: INLINE-TABLE }</style><p>p</p><b>b</b>');
-  assert.deepStrictEqual(r.all('div').map((e) => e.style.display), [...kept, ...left.map(() => '')]);
+  assert.deepStrictEqual(r.all('div').map((e) => e.style.display), [...kept, ...left.map(() => ''), ...Object.values(twoWords)]);
   assert.deepStrictEqual([r.q('p').style.display, r.q('b').style.display], ['', 'inline-table']);
 });
 

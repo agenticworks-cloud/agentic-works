@@ -269,7 +269,7 @@ Needs you the pick, with an email of each mailbox:
   All folders                                                 ▾
 ──────────────────────────────────────────────────────────────
  (BC)  Ben Carter                                 Outlook   Mon
-       FW: Nightly job failed                              ✕
+       FW: Nightly job failed                              ✓
        Can you all look at this on Monday? …
  (PS)  Priya Shah                                   Gmail  13:04
        Dinner on Saturday?
@@ -536,7 +536,7 @@ Ask on a Gmail thread:
    |-- Ask -------->|                          |                                |                         |
    |                |-- key email:gmail:<id>, name (tab strip only), about (ids, no mail text) -->|        |
    |                |                          |-- a chat with Google's server in its own MCP servers;       |
-   |                |                          |   no topic line, no Codex switch; TL;DR in its box, not sent|
+   |                |                          |   no topic line, no Codex switch; an empty box, nothing sent|
    |                |-- the chat in gmail/'s list of Gmail chats                                 |         |
  Person -- Send ------------------------------>|-- the first message, with about ->|                    |
    |                |                          |                                |-- get_thread <id> ----->|

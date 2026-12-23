@@ -155,6 +155,8 @@ function headline(outcome, { count = 0, failure = null, partial = false } = {}) 
     case 'nothing': return 'found nothing in what it read.';
     case 'held': return 'found nothing, but this PR changes `.github/`, so it won\'t merge by itself; merge it by hand '
       + 'after reading that change.';
+    case 'dependabot': return "found nothing, but this PR is Dependabot's, so it won't merge by itself; merge it by "
+      + 'hand after running the tests on its branch.';
     case 'findings': return `${count} ${count === 1 ? 'finding' : 'findings'}, so it won't merge by itself.`;
     case 'not-reviewed': return "it could not read everything, so it won't merge by itself.";
     case 'failed': return `${partial ? 'stopped partway' : 'could not run'}: `
@@ -164,6 +166,15 @@ function headline(outcome, { count = 0, failure = null, partial = false } = {}) 
     default: return 'no result.';
   }
 }
+
+/** What a PR of Dependabot's needs before a merge by hand, whatever the review found: nobody has run its tests. */
+const TEST_FIRST = ['Nobody has run the tests on it: run them on its branch first.',
+  "Check each new version's date with `npm view <package> time`: in the root's lockfile and",
+  "`.github/security-review`'s, a version should be a week old, else wait, or merge knowing.",
+  "Then run `make deps` and `make test`, and `make test-package` if the root's lockfile changed.",
+  "`make deps` doesn't install `.github/security-review`'s packages: if its lockfile changed, also run",
+  '`npm ci --ignore-scripts` there and load the SDK, as note 118 says.',
+  'Then merge it by hand.'].join(' ');
 
 const ADVICE = {
   held: 'Read the change to `.github/` yourself first.',
@@ -213,13 +224,17 @@ function addSections(out, findings, ctx) {
  * quote.
  */
 function renderComment({ sha, outcome, findings = [], failure = null, partial = false, material = null,
-  matchers = [], privateWordsText = '', privateRulesText = '' }) {
+  matchers = [], privateWordsText = '', privateRulesText = '', dependabot = false }) {
   const ctx = { matchers, material, privateWordsText, privateRulesText };
   const out = [MARKER, `**Security review of \`${shortOf(sha)}\`**: ${headline(outcome, {
     count: findings.length, failure, partial })}`];
   addSections(out, findings, ctx);
-  // a review that stopped with findings listed gives their advice too, then how to run it again
+  // a review that stopped with findings listed gives their advice too, then how to run it again; a PR of Dependabot's
+  // held with a change to `.github/` says to read that change; a PR of Dependabot's then says how to test it, whatever
+  // the outcome
   const advice = outcome === 'failed' && findings.length ? [ADVICE.findings, ADVICE.failed] : [ADVICE[outcome]];
+  if (outcome === 'dependabot' && material && material.touchesGithub) advice.push(ADVICE.held);
+  if (dependabot) advice.push(TEST_FIRST);
   for (const text of advice) if (text) out.push('', text);
   return out.join('\n');
 }

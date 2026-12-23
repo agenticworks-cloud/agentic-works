@@ -8,15 +8,16 @@ const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.js'), '
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'list.css'), 'utf8');
 
 /** The page; `css`: with its stylesheet, for what the page looks like (getComputedStyle, the sheet's rules); `width`:
- *  the view's width as the page loads (jsdom's 1024 otherwise). */
+ *  the view's width as the page loads (jsdom's 1024 otherwise). `errors`: what its handlers threw. */
 function page({ css = false, width } = {}) {
   const dom = new JSDOM(`<!doctype html><head>${css ? `<style>${CSS}</style>` : ''}</head><body></body>`, { runScripts: 'outside-only' });
-  const w = dom.window, posted = []; let saved;
+  const w = dom.window, posted = [], errors = []; let saved;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
+  w.addEventListener('error', (e) => errors.push(String(e.error)));
   if (width) w.innerWidth = width;
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
-  return { w, d: w.document, posted, send };
+  return { w, d: w.document, posted, send, errors };
 }
 const row = (o) => Object.assign({ id: 'r1', name: 'Ben Carter', time: 'Mon', subject: 'FW: Nightly job failed', preview: 'Can you look?', face: { key: 'b@x.com', name: 'Ben Carter' }, faceSrc: 'vscode-resource://faces/b.png?v=1', clearable: false, draft: false }, o);
 const state = (o) => Object.assign({
@@ -42,7 +43,7 @@ test('quick links render, the Inbox and Sent Items; click posts show', () => {
 const needsRows = [row({ id: 'n1', clearable: true }), row({ id: 'n2', name: 'Ana Silva', clearable: true })];
 const shown = (p, e) => { for (let x = e; x; x = x.parentElement) if (p.w.getComputedStyle(x).display === 'none') return false; return true; };
 
-test('Needs you is a section first, its line and its rows above the quick links; a row opens, its ✕ clears', () => {
+test('Needs you is a section first, its line and its rows above the quick links; a row opens, its ✓ clears', () => {
   const p = page({ css: true }); p.send(state({ needs: { count: 2, line: '2 · Last checked 05:40', rows: needsRows, note: null }, rows: [row({ id: 'i1' })] }));
   const sec = p.d.querySelector('.needs'), head = sec.querySelector('.needs-head');
   // first of what shows, above the quick links: only the search box, while 🔍 has it open, comes before it
@@ -282,7 +283,8 @@ test("Not for you: a line after Needs you's rows with its count, closed at first
   const head = foldHead(p);
   assert.ok(p.d.querySelector('.needs-list').compareDocumentPosition(foldOf(p)) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, "after Needs you's list");
   assert.deepStrictEqual([shown(p, head), head.getAttribute('role'), head.querySelector('.tw').textContent, head.querySelector('.ql-name').textContent,
-    head.querySelector('.ql-line').textContent, head.getAttribute('aria-expanded')], [true, 'button', '▸', 'Not for you', '2', 'false']);
+    head.querySelector('.ql-line').textContent, head.getAttribute('aria-expanded')], [true, 'button', '▸', 'Not for you — model\'s guess', '2', 'false']);
+  assert.strictEqual(foldOf(p).querySelector('.fold-list').getAttribute('aria-label'), 'Not for you — model\'s guess', 'its list goes by the same name');
   assert.deepStrictEqual([foldShown(p).length, shown(p, head.querySelector('button.clear-all'))], [0, false], 'closed: no rows, no Clear all');
   const before = p.posted.length;
   click(p.w, head);
@@ -304,6 +306,18 @@ test("Not for you: a line after Needs you's rows with its count, closed at first
   assert.deepStrictEqual([head.getAttribute('aria-expanded'), foldShown(p).length], ['false', 0], 'Enter on its line closes it');
   key(p.w, head, ' ');
   assert.deepStrictEqual([head.getAttribute('aria-expanded'), foldShown(p).length], ['true', 2], 'Space opens it');
+});
+
+// Clear is a check mark with its whole tooltip, as in the thread tab and in Teams' and Jira's Needs you (Sean,
+// 2026-12-21: "dismissing one line sometimes is x mark, other times check mark. can we unify?", then "yes" to ✓)
+test('Clear on a row of Needs you and of Not for you is a ✓: "Clear: done, or not for me"', () => {
+  const p = page({ css: true }); p.send(withFold());
+  click(p.w, foldHead(p));
+  const clears = [...p.d.querySelectorAll('.needs-list .row button.clear'), ...foldShown(p).map((r) => r.querySelector('button.clear'))];
+  assert.ok(p.d.querySelector('.needs-list .row button.clear') && foldShown(p).length, 'rows of both, each with a Clear');
+  for (const c of clears) {
+    assert.deepStrictEqual([c.textContent, c.title, c.getAttribute('aria-label')], ['✓', 'Clear: done, or not for me', 'Clear']);
+  }
 });
 
 test('Not for you: Needs me posts the thread and the email its row was shown for, Clear on its row posts clear, neither opens it; the row opens', () => {
@@ -376,4 +390,326 @@ test('a state arriving between press and release waits, so the click still opens
   press(rows()[0], 'pointerdown', 2);
   p.send(state({ rows: [row({ id: 'r9', name: 'Di Ng' })] }));
   assert.ok(rows().some((x) => x.textContent.includes('Di Ng')));
+});
+
+// ---- your own rules (note 139): Needs me on an Inbox row, Add rule's line, "your rule" and the mark
+const ADDRESS = 'notifications@acmecharge.example', SUBJECT = 'Rate change at your station';
+const ADD_LINE = `In Needs you from now on: from ${ADDRESS}, with the subject "${SUBJECT}"`;
+const RULE_LINE = `Your rule: from ${ADDRESS}, with the subject "${SUBJECT}"`;
+const inboxRow = (o) => row(Object.assign({ id: 't1', emailId: 'e1', name: 'Acme Charge', subject: SUBJECT, needsMe: true, ruleOf: { address: ADDRESS, subject: SUBJECT } }, o));
+const inboxRows = [inboxRow(), inboxRow({ id: 't2', emailId: 'e2', name: 'Ana Silva' }), row({ id: 't3', emailId: 'e3', needsMe: false })];
+const RULE = { key: 'a'.repeat(40), address: ADDRESS, subject: SUBJECT };
+const ruleRow = (o) => row(Object.assign({ id: 'n1', emailId: 'e9', name: 'Acme Charge', clearable: true, rule: RULE, unconfirmed: false }, o));
+const inList = (p) => [...p.d.querySelectorAll('.main > .list .row')];
+const inNeeds = (p) => [...p.d.querySelectorAll('.needs-list .row')];
+const lines = (p) => [...p.d.querySelectorAll('.rule-line')];
+const textOf = (line) => line.querySelector('.rule-text').textContent;
+const buttons = (line) => [...line.querySelectorAll('button')].map((b) => b.textContent);
+const press = (p, root, label) => click(p.w, [...root.querySelectorAll('button')].find((b) => b.textContent === label));
+const since = (p, n) => p.posted.slice(n);
+
+test('an Inbox row with needsMe has Needs me; a click opens the line with its address and subject; Add rule posts addRule with its email id, and neither opens the email', () => {
+  const p = page(); p.send(state({ rows: inboxRows }));
+  const rows = inList(p);
+  assert.deepStrictEqual(rows.map((r) => !!r.querySelector('button.needs-me')), [true, true, false]);
+  const me = rows[0].querySelector('.subject-line button.needs-me');
+  assert.deepStrictEqual([me.textContent, me.title], ['Needs me', 'Needs me: emails like this one in Needs you']);
+  const n = p.posted.length;
+  click(p.w, me);
+  assert.strictEqual(lines(p).length, 1);
+  const line = inList(p)[0].querySelector('.rule-line');
+  assert.strictEqual(line.previousElementSibling.className, 'line subject-line', 'under the subject');
+  assert.deepStrictEqual([textOf(line), buttons(line)], [ADD_LINE, ['Add rule', 'Cancel']]);
+  click(p.w, line.querySelector('.rule-text'));
+  assert.deepStrictEqual(since(p, n), [], 'the line is not the row: nothing opens');
+  press(p, line, 'Add rule');
+  assert.deepStrictEqual(since(p, n), [{ type: 'addRule', emailId: 'e1' }]);
+  assert.strictEqual(lines(p).length, 0, 'its own line is closed');
+});
+
+test('the line closes on Cancel, on Escape and on a click outside it, and stays open through a new state', () => {
+  const p = page(); p.send(state({ rows: inboxRows }));
+  const open = (i = 0) => click(p.w, inList(p)[i].querySelector('button.needs-me'));
+  const n = p.posted.length;
+  open(); press(p, lines(p)[0], 'Cancel');
+  assert.strictEqual(lines(p).length, 0, 'Cancel');
+  open(); key(p.w, p.d.body, 'Escape');
+  assert.strictEqual(lines(p).length, 0, 'Escape');
+  open(); click(p.w, p.d.body);
+  assert.strictEqual(lines(p).length, 0, 'a click outside');
+  assert.deepStrictEqual(since(p, n), [], 'none of them asks the extension anything');
+  open(); p.send(state({ rows: inboxRows }));
+  assert.deepStrictEqual(lines(p).map(textOf), [ADD_LINE], 'open as the next state comes');
+  open(1);
+  assert.deepStrictEqual([lines(p).length, !!inList(p)[1].querySelector('.rule-line')], [1, true], 'one at a time');
+  click(p.w, inList(p)[2]);
+  assert.deepStrictEqual([lines(p).length, since(p, n)], [0, [{ type: 'open', id: 't3' }]], 'a click on another row closes it and opens that email');
+  open(); p.send(state({ rows: [inboxRows[1]] })); p.send(state({ rows: inboxRows }));
+  assert.strictEqual(lines(p).length, 0, 'its row gone, it is closed');
+  open(); p.send(state({ view: 'signedOut' })); p.send(state({ rows: inboxRows }));
+  assert.strictEqual(lines(p).length, 0, 'Sign Out closes it');
+  open(); p.send(state({ rows: [inboxRow({ needsMe: false })] })); p.send(state({ rows: inboxRows }));
+  assert.strictEqual(lines(p).length, 0, 'its row without Needs me, it is closed');
+});
+
+test('Escape in the search box closes the search, not an open line', () => {
+  const p = page();
+  const searching = state({ rows: inboxRows, searchBox: { open: true, words: 'rate' } });
+  p.send(searching);
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  const n = p.posted.length;
+  key(p.w, input(p), 'Escape');
+  assert.deepStrictEqual([since(p, n), lines(p).map(textOf)], [[{ type: 'closeSearch' }], [ADD_LINE]]);
+});
+
+test("the extension's line, hidden behind a line the page opened, comes back with how it went", () => {
+  const p = page();
+  const say = (kind, text) => p.send(state({ rows: inboxRows, ruleLine: { emailId: 'e2', kind, text, retry: false } }));
+  say('adding', 'Adding the rule…');
+  const n = p.posted.length;
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  assert.deepStrictEqual(lines(p).map(textOf), [ADD_LINE]);
+  const out = 'Rule added. This email stays out: you answered it.';
+  say('out', out);
+  assert.deepStrictEqual(lines(p).map(textOf), [ADD_LINE], 'one line at a time');
+  press(p, lines(p)[0], 'Cancel');
+  assert.deepStrictEqual([lines(p).map(textOf), !!inList(p)[1].querySelector('.rule-line')], [[out], true]);
+  assert.deepStrictEqual(since(p, n), [], 'nothing was asked of the extension');
+});
+
+test("the extension's line: adding, then out with OK, or failed with Try again and Cancel, or OK alone", () => {
+  const p = page();
+  const say = (o) => p.send(state({ rows: inboxRows, ruleLine: o && Object.assign({ emailId: 'e2', retry: false }, o) }));
+  const line = () => inList(p)[1].querySelector('.rule-line');
+  say({ kind: 'adding', text: 'Adding the rule…' });
+  assert.deepStrictEqual([lines(p).length, textOf(line()), buttons(line())], [1, 'Adding the rule…', []]);
+  let n = p.posted.length;
+  key(p.w, p.d.body, 'Escape'); click(p.w, p.d.body);
+  assert.deepStrictEqual(since(p, n), [], 'nothing closes it while it is being added: how it went would be lost');
+  const out = 'Rule added. This email stays out: you answered it.';
+  say({ kind: 'out', text: out });
+  assert.deepStrictEqual([textOf(line()), buttons(line())], [out, ['OK']]);
+  press(p, line(), 'OK');
+  assert.deepStrictEqual(since(p, n), [{ type: 'closeRuleLine' }]);
+  const failed = "Couldn't reach Microsoft: no rule was added.";
+  say({ kind: 'failed', text: failed, retry: true });
+  assert.deepStrictEqual([textOf(line()), buttons(line())], [failed, ['Try again', 'Cancel']]);
+  n = p.posted.length;
+  press(p, line(), 'Try again'); press(p, line(), 'Cancel');
+  assert.deepStrictEqual(since(p, n), [{ type: 'addRule', emailId: 'e2' }, { type: 'closeRuleLine' }]);
+  say({ kind: 'failed', text: 'This email is gone: no rule was added.' });
+  assert.deepStrictEqual(buttons(line()), ['OK']);
+  n = p.posted.length;
+  key(p.w, p.d.body, 'Escape'); click(p.w, p.d.body);
+  assert.deepStrictEqual(since(p, n), [{ type: 'closeRuleLine' }, { type: 'closeRuleLine' }], 'Escape and a click outside close it too');
+  n = p.posted.length;
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  assert.deepStrictEqual([since(p, n), lines(p).map(textOf)], [[{ type: 'closeRuleLine' }], [ADD_LINE]], 'one line at a time');
+  say(null);
+  press(p, lines(p)[0], 'Cancel');
+  assert.strictEqual(lines(p).length, 0);
+});
+
+test('a row with a rule shows · your rule after its name; a click shows the rule with Remove rule, which posts its key; a state without the rule closes the line', () => {
+  const p = page();
+  const needs = (rows) => state({ needs: { count: rows.length, line: '1', rows, note: null } });
+  p.send(needs([ruleRow(), row({ id: 'n2', rule: null, unconfirmed: false })]));
+  const [r, plain] = inNeeds(p);
+  assert.deepStrictEqual([...r.querySelector('.top').children].map((e) => e.textContent), ['Acme Charge', '·', 'your rule', 'Mon']);
+  assert.strictEqual(plain.querySelector('.your-rule'), null);
+  const mine = r.querySelector('button.your-rule');
+  assert.strictEqual(mine.title, RULE_LINE);
+  const n = p.posted.length;
+  click(p.w, mine);
+  const line = () => inNeeds(p)[0].querySelector('.rule-line');
+  assert.strictEqual(line().previousElementSibling.className, 'line subject-line', 'under the subject');
+  assert.deepStrictEqual([textOf(line()), buttons(line()), since(p, n)], [RULE_LINE, ['Remove rule', 'Cancel'], []]);
+  press(p, line(), 'Cancel');
+  assert.strictEqual(lines(p).length, 0);
+  click(p.w, inNeeds(p)[0].querySelector('.your-rule'));
+  p.send(needs([ruleRow()]));
+  assert.strictEqual(lines(p).length, 1, 'open as the next state comes');
+  press(p, line(), 'Remove rule');
+  assert.deepStrictEqual(since(p, n), [{ type: 'removeRule', key: RULE.key }]);
+  p.send(needs([ruleRow({ rule: null })]));
+  assert.deepStrictEqual([lines(p).length, p.d.querySelector('.your-rule')], [0, null], 'the rule gone, the line is closed');
+  p.send(needs([ruleRow()]));
+  assert.strictEqual(lines(p).length, 0, 'and stays closed');
+});
+
+test('a row marked unconfirmed shows · sender not confirmed, after your rule', () => {
+  const p = page();
+  p.send(state({ needs: { count: 2, line: '2', rows: [ruleRow({ unconfirmed: true }), ruleRow({ id: 'n2', rule: null, unconfirmed: true })], note: null } }));
+  const tops = inNeeds(p).map((r) => [...r.querySelector('.top').children].map((e) => e.textContent));
+  assert.deepStrictEqual(tops, [['Acme Charge', '·', 'your rule', '·', 'sender not confirmed', 'Mon'], ['Acme Charge', '·', 'sender not confirmed', 'Mon']]);
+  assert.strictEqual(p.d.querySelector('.unconfirmed').title, "Microsoft didn't confirm this sender: it may not be who it says.");
+});
+
+test('XSS: the address and the subject in the lines are text', () => {
+  const p = page(); const evil = '<img src=x onerror=alert(1)>', of = { address: evil, subject: evil };
+  p.send(state({ rows: [inboxRow({ ruleOf: of })], needs: { count: 1, line: '1', rows: [ruleRow({ rule: { key: RULE.key, ...of } })], note: null } }));
+  const images = p.d.querySelectorAll('img').length;   // the rows' avatars
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  assert.strictEqual(textOf(lines(p)[0]), `In Needs you from now on: from ${evil}, with the subject "${evil}"`);
+  click(p.w, p.d.querySelector('.your-rule'));
+  assert.strictEqual(textOf(lines(p)[0]), `Your rule: from ${evil}, with the subject "${evil}"`);
+  assert.strictEqual(p.d.querySelectorAll('img').length, images);
+  p.send(state({ rows: [inboxRow()], ruleLine: { emailId: 'e1', kind: 'out', text: evil, retry: false } }));
+  assert.strictEqual(textOf(lines(p)[0]), evil);
+  assert.strictEqual(p.d.querySelectorAll('img').length, 1, "the row's avatar, no more");
+});
+
+test('Needs me on an Inbox row is hidden until hover, and always there where nothing hovers', () => {
+  const p = page({ css: true }); p.send(state({ rows: [inboxRow()] }));
+  const me = inList(p)[0].querySelector('button');
+  assert.ok(me.classList.contains('needs-me'));
+  assert.strictEqual(p.w.getComputedStyle(me).visibility, 'hidden');
+  // jsdom computes neither :hover nor (hover: none): the sheet's own rules say so
+  const touch = [...p.d.styleSheets[0].cssRules].filter((r) => r.type === 4 && /hover:\s*none/.test(r.media.mediaText)).flatMap((m) => [...m.cssRules]);
+  assert.ok(touch.some((r) => r.selectorText.split(',').map((s) => s.trim()).includes('.row .needs-me') && r.style.visibility === 'visible'));
+});
+
+// ---- focus on the lines (note 139, the final review): where it goes as a line opens, is drawn again and closes
+const buttonIn = (root, label) => [...root.querySelectorAll('button')].find((b) => b.textContent === label);
+const bothKinds = (o) => state(Object.assign({ rows: inboxRows, needs: { count: 1, line: '1', rows: [ruleRow()], note: null } }, o));
+
+test("a rule's line opens with its Cancel focused: a held or second Enter on your rule doesn't remove the rule; Add rule's opens with Add rule", () => {
+  const p = page(); p.send(bothKinds());
+  click(p.w, inNeeds(p)[0].querySelector('button.your-rule'));
+  assert.strictEqual(p.d.activeElement, buttonIn(lines(p)[0], 'Cancel'));
+  press(p, lines(p)[0], 'Cancel');
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  assert.strictEqual(p.d.activeElement, buttonIn(lines(p)[0], 'Add rule'));
+});
+
+/** A keyboard's Enter on a line's button: the focus on it, then its click. */
+const enter = (p, line, label) => { const b = buttonIn(line, label); b.focus(); click(p.w, b); };
+
+test('a new state keeps the focus on the open line\'s Cancel; Cancel or Escape gives it back to the Needs me or your rule that opened the line', () => {
+  const p = page(); p.send(bothKinds());
+  const needsMe = () => inList(p)[1].querySelector('button.needs-me');
+  const yourRule = () => inNeeds(p)[0].querySelector('button.your-rule');
+  click(p.w, yourRule());
+  p.send(bothKinds());
+  assert.strictEqual(p.d.activeElement, buttonIn(lines(p)[0], 'Cancel'), 'a new state: on the Cancel drawn again');
+  enter(p, lines(p)[0], 'Cancel');
+  assert.strictEqual(p.d.activeElement, yourRule(), 'your rule, Cancel');
+  click(p.w, needsMe());
+  enter(p, lines(p)[0], 'Cancel');
+  assert.strictEqual(p.d.activeElement, needsMe(), 'Needs me, Cancel');
+  click(p.w, needsMe());
+  key(p.w, p.d.activeElement, 'Escape');
+  assert.deepStrictEqual([lines(p).length, p.d.activeElement === needsMe()], [0, true], 'Needs me, Escape');
+  assert.deepStrictEqual(p.errors, []);
+});
+
+test("OK, Cancel or Escape on the extension's line gives the focus back to its row's Needs me once the line is gone; with the row gone too, to nothing", () => {
+  const p = page();
+  const say = (ruleLine, rows = inboxRows) => p.send(state({ rows, ruleLine }));
+  const needsMe = () => inList(p)[1].querySelector('button.needs-me');
+  const out = { emailId: 'e2', kind: 'out', text: 'Rule added. This email stays out: you answered it.', retry: false };
+  const failed = { emailId: 'e2', kind: 'failed', text: "Couldn't reach Microsoft: no rule was added.", retry: true };
+  say(out);
+  const n = p.posted.length;
+  enter(p, lines(p)[0], 'OK');
+  say(null);
+  assert.deepStrictEqual([since(p, n), p.d.activeElement === needsMe()], [[{ type: 'closeRuleLine' }], true], 'OK');
+  say(failed);
+  enter(p, lines(p)[0], 'Cancel');
+  say(null);
+  assert.strictEqual(p.d.activeElement, needsMe(), 'Cancel');
+  say(failed);
+  buttonIn(lines(p)[0], 'Try again').focus();
+  key(p.w, p.d.activeElement, 'Escape');
+  say(null);
+  assert.strictEqual(p.d.activeElement, needsMe(), 'Escape');
+  say(out);
+  enter(p, lines(p)[0], 'OK');
+  say(null, [inboxRows[0]]);
+  assert.strictEqual(p.d.activeElement, p.d.body, 'its row gone with it: nothing');
+  assert.deepStrictEqual(p.errors, []);
+});
+
+// ---- the pass over the conditions (note 139, the final review): what each of them is for
+const FAILED = { emailId: 'e2', kind: 'failed', text: "Couldn't reach Microsoft: no rule was added.", retry: true };
+const ADDING = { emailId: 'e2', kind: 'adding', text: 'Adding the rule…', retry: false };
+
+test("a click in the search box, which closes Add rule's line, leaves the focus there", () => {
+  const p = page(); p.send(state({ rows: inboxRows, searchBox: { open: true, words: '', focus: 1 } }));
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  input(p).focus(); click(p.w, input(p));
+  assert.deepStrictEqual([lines(p).length, p.d.activeElement === input(p)], [0, true]);
+});
+
+test("Cancel on Add rule's line gives the focus back to its Needs me, though the extension's line, back on another row, has a Cancel too", () => {
+  const p = page();
+  p.send(state({ rows: inboxRows, ruleLine: ADDING }));
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  p.send(state({ rows: inboxRows, ruleLine: FAILED }));
+  enter(p, lines(p)[0], 'Cancel');
+  assert.deepStrictEqual([buttons(lines(p)[0]), p.d.activeElement === inList(p)[0].querySelector('button.needs-me')],
+    [['Try again', 'Cancel'], true]);
+});
+
+test('Try again with the focus on it: the line says Adding the rule… with no button, and nothing throws', () => {
+  const p = page();
+  p.send(state({ rows: inboxRows, ruleLine: FAILED }));
+  enter(p, lines(p)[0], 'Try again');
+  p.send(state({ rows: inboxRows, ruleLine: ADDING }));
+  assert.deepStrictEqual([lines(p).map(textOf), p.errors], [['Adding the rule…'], []]);
+});
+
+test('a line stays open on keys other than Escape, and on the Escape that ends a word being composed', () => {
+  const p = page(); p.send(state({ rows: inboxRows }));
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  for (const k of ['a', 'Tab', 'Enter']) key(p.w, p.d.body, k);
+  p.d.body.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }));
+  assert.deepStrictEqual(lines(p).map(textOf), [ADD_LINE]);
+});
+
+test("a rule's line closes once its row is gone, though another rule's row stays; its row back, it stays closed", () => {
+  const p = page();
+  const needs = (rows) => state({ needs: { count: rows.length, line: '2', rows, note: null } });
+  const two = [ruleRow(), ruleRow({ id: 'n2', emailId: 'e8' })];
+  p.send(needs(two));
+  click(p.w, inNeeds(p)[0].querySelector('button.your-rule'));
+  p.send(needs([two[1]]));
+  p.send(needs(two));
+  assert.strictEqual(lines(p).length, 0);
+});
+
+test("a rule's line is drawn on its own row only: not on the Inbox's row of its thread, nor on another rule's row", () => {
+  const p = page();
+  p.send(state({ rows: [row({ id: 'n1', emailId: 'e9', name: 'Acme Charge' })],
+    needs: { count: 2, line: '2', rows: [ruleRow(), ruleRow({ id: 'n2', emailId: 'e8' })], note: null } }));
+  click(p.w, inNeeds(p)[0].querySelector('button.your-rule'));
+  assert.deepStrictEqual([lines(p).length, !!inNeeds(p)[0].querySelector('.rule-line'), p.errors], [1, true, []]);
+});
+
+test("a row's body is its top line, its subject line and its preview: no line between them while none is open", () => {
+  const p = page(); p.send(state({ rows: inboxRows }));
+  assert.deepStrictEqual([...inList(p)[0].querySelector('.body').childNodes].map((e) => e.className), ['line top', 'line subject-line', 'preview']);
+});
+
+test('Not for you closed draws none of its rows; open, all of them', () => {
+  const p = page(); p.send(withFold());
+  const drawn = () => p.d.querySelectorAll('.fold .fold-list .row').length;
+  assert.strictEqual(drawn(), 0);
+  click(p.w, foldHead(p));
+  assert.strictEqual(drawn(), 2);
+});
+
+test('a state without Needs you, without its rows, or without rows draws none, and closes a line open; nothing throws', () => {
+  const p = page();
+  p.send(bothKinds());
+  click(p.w, inList(p)[0].querySelector('button.needs-me'));
+  p.send(state({ rows: undefined }));
+  assert.deepStrictEqual([inList(p).length, lines(p).length], [0, 0], 'no rows');
+  for (const needs of [undefined, { count: 0, line: '', note: null }]) {
+    p.send(bothKinds());
+    click(p.w, inNeeds(p)[0].querySelector('button.your-rule'));
+    p.send(state({ needs }));
+    assert.deepStrictEqual([inNeeds(p).length, lines(p).length], [0, 0], JSON.stringify(needs));
+  }
+  assert.deepStrictEqual(p.errors, []);
 });

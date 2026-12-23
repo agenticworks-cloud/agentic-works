@@ -103,3 +103,25 @@ test("Not for you's rows get their faces too (note 132)", () => {
   assert.strictEqual(sb.state.needs.folded[0].faceSrc, undefined, 'the state kept is left as it was');
   sb.dispose();
 });
+
+test('addRule and closeRuleLine reach their handlers; an addRule without a string email id is dropped', () => {
+  const calls = [];
+  const { sb } = make({ handlers: { addRule: (id) => calls.push(['addRule', id]), closeRuleLine: () => calls.push(['closeRuleLine']) } });
+  const v = ui.resolveSidebar(); const r = (m) => v.webview._receive(m);
+  r({ type: 'addRule', emailId: 'n1', extra: 'x' });
+  r({ type: 'addRule' }); r({ type: 'addRule', emailId: '' }); r({ type: 'addRule', emailId: 7 });
+  r({ type: 'closeRuleLine' });
+  assert.deepStrictEqual(calls, [['addRule', 'n1'], ['closeRuleLine']]);
+  sb.dispose();
+});
+
+test('removeRule reaches its handler with a key of 40 hex characters; another is dropped', () => {
+  const calls = [];
+  const { sb } = make({ handlers: { removeRule: (key) => calls.push(key) } });
+  const v = ui.resolveSidebar(); const r = (m) => v.webview._receive(m);
+  const key = '0123456789abcdef0123456789abcdef01234567';
+  r({ type: 'removeRule', key, extra: 'x' });
+  for (const bad of [undefined, '', 7, [key], key.slice(1), key + '0', key.toUpperCase(), '../' + key.slice(3)]) r({ type: 'removeRule', key: bad });
+  assert.deepStrictEqual(calls, [key]);
+  sb.dispose();
+});

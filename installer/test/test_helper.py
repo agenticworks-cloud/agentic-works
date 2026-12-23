@@ -88,6 +88,7 @@ class SettingsTests(_Case):
                 "workbench.editor.enablePreview": False,
                 "workbench.editor.closeEmptyGroups": False,
                 "workbench.statusBar.visible": False,
+                "workbench.layoutControl.enabled": False,
             },
         )
 
@@ -99,6 +100,17 @@ class SettingsTests(_Case):
         (self.user / "settings.json").write_text(json.dumps({"workbench.statusBar.visible": True}))
         self.assertEqual(self.run_cli("vscode-settings")[0], 0)
         self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.statusBar.visible"], True,
+                      "a value the user set is kept")
+
+    def test_layout_icons_hidden_unless_the_user_set_it(self) -> None:
+        # Sean, 2026-12-22: no layout icons at the title bar's right by default. Layout Controls in the title bar's
+        # right-click menu writes the key, and a value the user set is kept, so icons turned back on stay on through
+        # later installs
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.layoutControl.enabled"], False)
+        (self.user / "settings.json").write_text(json.dumps({"workbench.layoutControl.enabled": True}))
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.layoutControl.enabled"], True,
                       "a value the user set is kept")
 
     def test_files_open_in_tabs_of_their_own_and_an_emptied_group_stays(self) -> None:
@@ -228,7 +240,7 @@ class SettingsTests(_Case):
             b'{"chat.disableAIFeatures":true,"workbench.startupEditor":"none",'
             b'"workbench.secondarySideBar.defaultVisibility":"hidden","workbench.activityBar.location":"top",'
             b'"workbench.editor.enablePreview":false,"workbench.editor.closeEmptyGroups":false,'
-            b'"workbench.statusBar.visible":false,'
+            b'"workbench.statusBar.visible":false,"workbench.layoutControl.enabled":false,'
             b'"agents.firstStart.openClaudeTab":false}'  # false: the Agents part already opened its tab
         )
         (self.user / "settings.json").write_bytes(raw)
@@ -940,6 +952,7 @@ class ProfileTests(_Case):
         "workbench.editor.enablePreview": False,
         "workbench.editor.closeEmptyGroups": False,
         "workbench.statusBar.visible": False,
+        "workbench.layoutControl.enabled": False,
     }
 
     def _list(self, location: str = "-3919205c", name: str = "Acme Works") -> None:

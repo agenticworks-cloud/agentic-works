@@ -95,10 +95,11 @@ function createApi(http, auth) {
         end = startAt;
       }
       return out.map((e) => ({ id: e.id, author: who(e.author), created: e.created,
-        items: (e.items || []).map((i) => ({ field: i.field, from: i.from, to: i.to })) }));
+        // toName: the new value's name (a status, a resolution); a missing one is null, never Object's own toString
+        items: (e.items || []).map((i) => ({ field: i.field, from: i.from, to: i.to, toName: typeof i.toString === 'string' ? i.toString : null })) }));
     },
     async issueForNeeds(key) {
-      const raw = await http.get(issuePath(key), { fields: 'summary,created,description,creator,assignee' });
+      const raw = await http.get(issuePath(key), { fields: 'summary,created,description,creator,assignee,reporter' });
       const f = raw.fields || {};
       return { ...issueOf(raw), creator: who(f.creator), assignee: who(f.assignee) };
     },

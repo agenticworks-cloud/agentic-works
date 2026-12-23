@@ -95,6 +95,27 @@ function rollout(home, day, id, lines, mtime) {
     { kind: 'claude', id: 'c-2', title: 'continue', named: false, updatedAt: NOW - 4 * H, file: f2 },
     { kind: 'claude', id: 'c-3', title: 'only a first prompt', named: false, updatedAt: NOW - 9 * D, file: '' },
   ], 'a session with nothing to call it is left out');
+  // a file holding a title and no conversation, which `claude -p` told to keep no session has left,
+  // is no session, and takes no place among the newest asked for (Sean, 2026-12-22: 1,655 of them hid a day's sessions)
+  {
+    const stub = (i) => ({ sessionId: 'stub-' + i, summary: 'Title only', customTitle: 'Title only', lastModified: NOW - i, fileSize: 110 });
+    const real = (id, o) => Object.assign({ sessionId: id, summary: id, lastModified: NOW - M, fileSize: 9000000, createdAt: NOW - H }, o);
+    const rows = [stub(1), stub(2), real('r-1'), stub(3), stub(4), real('r-2', { firstPrompt: 'hi' }), real('r-3')], asked = [];
+    const many = { listSessions: async (o) => { asked.push(o); return rows.slice(0, o.limit); } }, ids = async (limit) => (await S.listClaude({ dir: '/w', limit, sdk: many, claudeHome })).map((x) => x.id);
+    assert.deepStrictEqual([await ids(2), asked.splice(0)], [['r-1', 'r-2'], [{ dir: '/w', limit: 2 }, { dir: '/w' }]], 'the newest two sessions; all are asked for once any was left out');
+    assert.deepStrictEqual([await ids(9), asked.splice(0)], [['r-1', 'r-2', 'r-3'], [{ dir: '/w', limit: 9 }]], 'all of them there already: not asked again');
+    // kept: a small file with a first message or a start, and a large one the SDK, reading its ends, found neither in
+    rows.splice(0, 9, real('small-said', { fileSize: 300, createdAt: undefined, firstPrompt: 'hi' }), real('small-began', { fileSize: 300 }), real('large', { createdAt: undefined }), real('size not told', { createdAt: undefined, fileSize: undefined }));
+    assert.deepStrictEqual([await ids(4), asked.length], [['small-said', 'small-began', 'large', 'size not told'], 1]);
+    // the newest and the oldest asked for are sessions, as a tab in use is the newest, with one of a title alone between
+    // them: all are asked for still
+    asked.splice(0);
+    rows.splice(0, 9, real('in use'), stub(5), real('closed-1'), real('closed-2'));
+    assert.deepStrictEqual([await ids(3), asked.splice(0)], [['in use', 'closed-1', 'closed-2'], [{ dir: '/w', limit: 3 }, { dir: '/w' }]], 'one of a title alone, neither first nor last');
+    // from 64 KB a file is kept though the SDK found neither in it (it reads 64 KB at each end); a byte under, left out
+    rows.splice(0, 9, real('64 KB', { createdAt: undefined, fileSize: 65536 }), real('a byte under', { createdAt: undefined, fileSize: 65535 }));
+    assert.deepStrictEqual([await ids(9), asked.splice(0)], [['64 KB'], [{ dir: '/w', limit: 9 }]], 'kept from 64 KB');
+  }
   assert.strictEqual(S.claudeProjectDir('/git/my.repo_x', claudeHome), path.join(claudeHome, 'projects', '-git-my-repo-x'), 'the folder name: every character but letters and digits a dash');
   assert.deepStrictEqual(calls.pop(), ['list', { dir: '/w', limit: 7 }]);
   assert.strictEqual(await S.renameSession('claude', 'c-2', ' TLT  flush ', { dir: '/w', sdk }), 'TLT flush');

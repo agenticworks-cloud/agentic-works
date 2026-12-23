@@ -445,6 +445,73 @@ test('a change under .github/ is held', async () => {
   assert.strictEqual(r.status.description, headline('held'));
 });
 
+/** The PR as GitHub gives it when Dependabot opened it. */
+const DEPENDABOT = { user: { login: 'dependabot[bot]', type: 'Bot' } };
+const LOCKFILE = { 'package-lock.json': '{ "lockfileVersion": 3 }\n' };
+
+test("a PR of Dependabot's is read like any other, model included, and held: it passes, and never merges by itself",
+  async () => {
+    const client = fakeClient({ counts: [100], replies: [answer([])] });
+    const r = await run(prRepo(LOCKFILE, 'Bump the npm_and_yarn group'), { client, pull: DEPENDABOT });
+    assert.deepStrictEqual(r.result, { exitCode: 0, merge: false });
+    assert.strictEqual(r.made, 1);
+    assert.deepStrictEqual(client.requests.map((q) => q.kind), ['count', 'stream']);
+    assert.deepStrictEqual(r.status, { state: 'success', context: 'Security review',
+      description: headline('dependabot'), target_url: RUN_URL });
+    for (const w of ["this PR is Dependabot's", 'make deps', 'make test', 'merge it by hand']) {
+      assert.ok(r.comment.includes(w), w);
+    }
+    assert.ok(!r.comment.includes('.github/` yourself'), 'it changes nothing under .github/');
+    assertClean(r.logs);
+  });
+
+test("a PR of Dependabot's that changes .github/ is held as Dependabot's, and says to read that change too",
+  async () => {
+    const client = fakeClient({ counts: [100], replies: [answer([])] });
+    const r = await run(prRepo({ '.github/security-review/package-lock.json': LOCKFILE['package-lock.json'] }),
+      { client, pull: DEPENDABOT });
+    assert.deepStrictEqual(r.result, { exitCode: 0, merge: false });
+    assert.strictEqual(r.status.state, 'success');
+    assert.strictEqual(r.status.description, headline('dependabot'));
+    assert.ok(r.comment.includes('Read the change to `.github/` yourself first.'));
+    assert.ok(r.comment.includes('make test'));
+  });
+
+test("a finding, a file it can't read or a failed run fails a PR of Dependabot's as any other, saying how to test it",
+  async () => {
+    const found = await run(prRepo(LOCKFILE), { pull: DEPENDABOT,
+      client: fakeClient({ counts: [100], replies: [answer([credential({ path: 'package-lock.json', line: 1 })])] }) });
+    assert.deepStrictEqual(found.result, { exitCode: 1, merge: false });
+    assert.deepStrictEqual(found.status, { state: 'failure', context: 'Security review',
+      description: headline('findings', { count: 1 }), target_url: RUN_URL });
+    const unread = await run(prRepo({ ...LOCKFILE, 'tools/run.bin': Buffer.from([0, 1, 2, 0, 3]) }),
+      { pull: DEPENDABOT, client: fakeClient({ counts: [100], replies: [answer([])] }) });
+    assert.deepStrictEqual(unread.result, { exitCode: 1, merge: false });
+    assert.deepStrictEqual(unread.status, { state: 'failure', context: 'Security review',
+      description: headline('not-reviewed'), target_url: RUN_URL });
+    const setup = await run(prRepo(LOCKFILE), { pull: DEPENDABOT, env: { privateRules: '' } });
+    assert.deepStrictEqual(setup.result, { exitCode: 1, merge: false });
+    assert.strictEqual(setup.status.state, 'failure');
+    for (const [what, r] of [['a finding', found], ['a file it can\'t read', unread], ['a failed run', setup]]) {
+      assert.ok(r.comment.includes('Nobody has run the tests on it'), what);
+      assert.ok(r.comment.includes('npm ci --ignore-scripts'), what);
+    }
+  });
+
+test("a PR of anyone else's merges by itself when nothing is found, whatever its author's name holds", async () => {
+  for (const login of ['dependabot', 'dependabot-fan', 'Example-Dev']) {
+    const r = await run(prRepo(LOCKFILE), { pull: { user: { login, type: 'User' } },
+      client: fakeClient({ counts: [100], replies: [answer([])] }) });
+    assert.deepStrictEqual(r.result, { exitCode: 0, merge: true }, login);
+    assert.strictEqual(r.status.description, headline('nothing'), login);
+    assert.ok(!r.comment.includes('Nobody has run'), `${login}: no word of Dependabot's tests`);
+  }
+  const failed = await run(prRepo(LOCKFILE), { pull: { user: { login: 'Example-Dev', type: 'User' } },
+    env: { privateRules: '' } });
+  assert.strictEqual(failed.status.state, 'failure');
+  assert.ok(!failed.comment.includes('Nobody has run'), "a failed run of someone else's: no word of it either");
+});
+
 test("a file it can't read, with nothing found, stops the merge and fails", async () => {
   const client = fakeClient({ counts: [100], replies: [answer([])] });
   const r = await run(prRepo({ 'src/a.js': lines(12), 'tools/run.bin': Buffer.from([0, 1, 2, 0, 3]) }), { client });

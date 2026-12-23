@@ -67,6 +67,24 @@ assert.strictEqual(normalizeClaudeModels([{ value: 'default', resolvedModel: 'cl
 assert.deepStrictEqual(normalizeClaudeModels([{ value: 'opus', displayName: 'Opus' }]).defaultModel, { label: '', model: '', description: '', efforts: [], defaultEffort: '' });
 assert.strictEqual(normalizeClaudeModels([]), null); assert.strictEqual(normalizeClaudeModels(undefined), null);
 
+// fast mode (the footer's toggle, note 110): a model Claude Code says has it is marked `fast`, and so is the default
+// when the model a new session starts on has it. No other entry has the key, so a catalog without it reads as before
+const FAST = [
+  { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best', supportsEffort: true, supportedEffortLevels: L, supportsFastMode: true },
+  { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '', supportsEffort: true, supportedEffortLevels: L, supportsFastMode: true },
+  { value: 'sonnet', resolvedModel: 'claude-sonnet-5-6', displayName: 'Sonnet 5.6', description: '', supportsEffort: true, supportedEffortLevels: L, supportsFastMode: false },
+  { value: 'haiku', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku 4.5', description: '' },
+  { value: 'odd', displayName: 'Odd', supportsFastMode: 'yes' },
+];
+const fc = normalizeClaudeModels(FAST);
+assert.deepStrictEqual(fc.models.map((m) => [m.value, m.fast]), [['opus', true], ['sonnet', undefined], ['haiku', undefined], ['odd', undefined]], 'only a model Claude Code says has fast mode is marked; a word in the flag\'s place is no yes');
+assert.deepStrictEqual(fc.models.map((m) => 'fast' in m), [true, false, false, false], 'and no other entry has the key');
+assert.strictEqual(fc.defaultModel.fast, true, 'the default has it when the model it starts on has');
+assert.strictEqual('fast' in normalizeClaudeModels(FAST, 'claude-sonnet-5-6').defaultModel, false, 'and not when that model has none, whatever the SDK\'s own default entry says');
+assert.strictEqual(normalizeClaudeModels(FAST, 'custom-model-7').defaultModel.fast, true, 'a model the list lacks: as the SDK\'s default entry says, like its efforts');
+assert.strictEqual('fast' in normalizeClaudeModels(FAST.slice(1), 'custom-model-7').defaultModel, false, 'with no such entry, none');
+assert.strictEqual('fast' in cl.defaultModel, false, 'a list that says nothing of fast mode marks none');
+
 // the model the CLI says a new session starts on names the default: ANTHROPIC_MODEL or the settings' model, both of which the SDK's own entry ignores
 const S = ['low', 'medium', 'high', 'max'];
 const withSonnet = [...LIST, { value: 'sonnet', resolvedModel: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6', description: 'Everyday', supportsEffort: true, supportedEffortLevels: S }];

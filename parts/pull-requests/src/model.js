@@ -72,7 +72,11 @@ function rowState(pr) {
   }
   if (!['CLEAN', 'UNSTABLE', 'HAS_HOOKS'].includes(pr.mergeState)) {
     if (pr.reviewDecision === 'REVIEW_REQUIRED') return out(8, '8', 'needs human review', 'dim', { kind: 'open' }, true, ['A review is required before merging.']);
-    return out(8, '8', 'blocked', 'dim', { kind: 'open' });
+    // Blocked only by a rule on commit messages, which a squash merge meets: mergeable, that way alone (design 101,
+    // "Why a PR is blocked"). `whyBlocked` is null when it wasn't read.
+    const why = pr.mergeState === 'BLOCKED' ? pr.whyBlocked : null;
+    if (why && why.squash) return out(9, '9', 'merge', 'green', { kind: 'merge', method: 'SQUASH' }, true, why.reasons);
+    return out(8, '8', 'blocked', 'dim', { kind: 'open' }, true, why ? why.reasons : []);
   }
   return out(9, '9', 'merge', 'green', { kind: 'merge' });
 }

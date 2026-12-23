@@ -46,17 +46,28 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .row .avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; margin-top: 2px; }
 .row .body { flex: 1; min-width: 0; }
 .row .line { display: flex; align-items: baseline; gap: 6px; }
-.row .name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }
-.row .time { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
+/* the name gives way first, so what follows it (note 139) sits right after it; the time stays at the right */
+.row .name { flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }
+.row .sep, .row .your-rule, .row .unconfirmed { font-size: 11px; }
+.row .sep { flex: none; color: var(--vscode-descriptionForeground); }
+.row .your-rule { flex: none; padding: 0; color: var(--vscode-textLink-foreground); }
+.row .your-rule:hover { text-decoration: underline; }
+.row .unconfirmed { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-editorWarning-foreground); }
+.row .time { margin-left: auto; flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .row .subject { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-foreground); }
 .row .preview { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
 .row .clear { flex: none; visibility: hidden; padding: 0 4px; color: var(--vscode-descriptionForeground); }
 .row:hover .clear, .row:focus-within .clear { visibility: visible; }
-/* Needs me, on a row of Not for you (note 132): shown as its Clear is */
+/* Needs me, on a row of Not for you (note 132) and of the Inbox (note 139): shown as its Clear is */
 .row .needs-me { flex: none; visibility: hidden; padding: 0 6px; font-size: 11px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .row:hover .needs-me, .row:focus-within .needs-me { visibility: visible; }
 /* a finger can't hover (Sean, 2026-12-13, on a tablet), and the tap that focuses a row opens its thread, which takes the
    focus: on a screen that can't hover, Clear (and Needs me) is always there */
 @media (hover: none) { .row .clear, .row .needs-me { visibility: visible; } }
+/* the line under a row's subject (note 139): what a rule matches, or how adding it went */
+.rule-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 2px 0; font-size: 11px; cursor: default; }
+.rule-text { flex: 1 1 100%; overflow-wrap: anywhere; }
+.rule-line button { padding: 0 6px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+.rule-line button.do { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .foot { padding: 6px 12px; }
 .more { color: var(--vscode-textLink-foreground); }

@@ -3,9 +3,11 @@
 // different emails never touch the same file, plus account.json and check.json. Every write goes to a temp file in
 // the same folder and is renamed over the target, so a reader sees the old file or the new one, never half of one.
 // A reply's record changes only under its own lock file, so two windows can never both take the same step with it.
+// His rules (note 139) are one file each in rules/, named by account: a wipe leaves them.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { ruleKey } = require('./rules');
 
 const KEEP_DAYS = 30;
 const BURST_MS = 100;      // changes closer together than this are heard once
@@ -16,6 +18,7 @@ const sha1 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex');
 function createStore({ dir, now, watch = fs.watch }) {
   const emailsDir = path.join(dir, 'emails');
   const pendingDir = path.join(dir, 'pending');
+  const rulesDir = path.join(dir, 'rules');
   let writes = 0;
 
   // Made 700. One that is there already but open to others (made by hand, or by something else) is closed to them; only
@@ -64,6 +67,12 @@ function createStore({ dir, now, watch = fs.watch }) {
     // a check's record has no TL;DR, verdict or held of its own: the ones stored stay, so the next check doesn't drop them
     const kept = {};
     for (const k of ['tldr', 'verdict', 'held']) if (record[k] === undefined && stored && stored[k] !== undefined) kept[k] = stored[k];
+    // nor a rule, from a check that read the rules before Add rule wrote (note 139): the stored one stays, with its mark
+    // as stored, never the mark alone. A record with a rule of its own has its own mark, or none
+    if (record.rule === undefined && stored && typeof stored.rule === 'string') {
+      kept.rule = stored.rule;
+      kept.unconfirmed = stored.unconfirmed;   // undefined when it had none: written as none
+    }
     writeJson(file, Object.assign({}, record, kept, { changedAt }));
   }
 
@@ -198,6 +207,45 @@ function createStore({ dir, now, watch = fs.watch }) {
     }
   }
 
+  const ruleFile = (account, key) => path.join(rulesDir, `${sha1(account)}-${key}.json`);
+
+  /** The current account's rules, oldest first, and how many of its files can't be read (left as they are). */
+  function rules() {
+    const id = accountId();
+    const list = [];
+    let unreadable = 0;
+    let names = [];
+    // none there yet is no rule at all; a folder that can't be read (EACCES, say) is one rule that can't be read
+    try { if (id !== null) names = fs.readdirSync(rulesDir); } catch (e) { if (e.code !== 'ENOENT') unreadable = 1; }
+    const prefix = `${sha1(id)}-`;
+    for (const n of names) {
+      if (!n.startsWith(prefix) || !n.endsWith('.json')) continue;
+      const file = path.join(rulesDir, n);
+      const r = readJson(file);
+      if (r && typeof r.address === 'string' && typeof r.subject === 'string' && typeof r.start === 'string' && !isNaN(Date.parse(r.start))) {
+        list.push({ key: n.slice(prefix.length, -'.json'.length), address: r.address, subject: r.subject, start: r.start, made: r.made });
+      } else if (fs.existsSync(file)) unreadable++;   // one removed since it was listed is no rule at all
+    }
+    list.sort((a, b) => a.made - b.made);
+    return { list, unreadable };
+  }
+
+  /** The same address and subject again is the same file, written afresh. The rule's key; null with no account. */
+  function addRule({ address, subject, start }) {
+    const id = accountId();
+    if (id === null) return null;
+    const key = ruleKey(address, subject);
+    writeJson(ruleFile(id, key), { address, subject, start, made: now() });
+    return key;
+  }
+
+  /** True when the current account's rule was there and is gone. */
+  function removeRule(key) {
+    if (!/^[0-9a-f]{40}$/.test(key)) return false;
+    // with no account, the file named is one no store writes (addRule writes none then): nothing goes
+    try { fs.unlinkSync(ruleFile(accountId(), key)); return true; } catch (e) { return false; }
+  }
+
   function wipe() {
     fs.rmSync(emailsDir, { recursive: true, force: true });
     fs.rmSync(pendingDir, { recursive: true, force: true });
@@ -222,7 +270,8 @@ function createStore({ dir, now, watch = fs.watch }) {
   // Watching: one watcher on the folder and one on each subfolder (fs.watch isn't recursive everywhere). A store
   // hears its own writes too, since the watcher can't tell whose they are; listeners re-read, which is harmless.
   // A watcher on a folder that is removed and made again (a wipe) goes deaf without an error, so the subfolders'
-  // watchers are opened again when the folder reports `emails` or `pending`, or a subfolder reports its own removal.
+  // watchers are opened again when the folder reports `emails`, `pending` or `rules`, or a subfolder reports its own
+  // removal.
   const listeners = new Set();
   let rootWatcher = null;
   let subWatchers = [];
@@ -242,7 +291,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   }
   function closeAll(list) { for (const w of list) { try { if (w) w.close(); } catch (e) { /* already closed */ } } }
   function openSubs() {
-    subWatchers = [emailsDir, pendingDir].map((d) => open(d, (type, name) => {
+    subWatchers = [emailsDir, pendingDir, rulesDir].map((d) => open(d, (type, name) => {
       if (type === 'rename' && name === path.basename(d)) { reopenSubs(); notify(); return; }
       if (!name || String(name).endsWith('.json')) notify();   // temp files are no change
     }));
@@ -254,7 +303,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   }
   function startWatching() {
     rootWatcher = open(dir, (_type, name) => {
-      if (name === 'emails' || name === 'pending') { reopenSubs(); notify(); return; }
+      if (name === 'emails' || name === 'pending' || name === 'rules') { reopenSubs(); notify(); return; }
       if (!name || String(name).endsWith('.json')) notify();
     });
     openSubs();
@@ -272,7 +321,7 @@ function createStore({ dir, now, watch = fs.watch }) {
   }
   function dispose() { listeners.clear(); stopWatching(); }
 
-  return { account, accountId, emails, put, putTldr, hold, rewriteAll, clear, check, setCheck, pending, update, prune, wipe, onDidChange, dispose };
+  return { account, accountId, emails, put, putTldr, hold, rewriteAll, clear, check, setCheck, pending, update, prune, rules, addRule, removeRule, wipe, onDidChange, dispose };
 }
 
 /** The account a store folder's records are of, read without making anything: null when account.json names none. */

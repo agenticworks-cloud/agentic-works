@@ -4,7 +4,8 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');
 const { dataUri, allowedWebUrl, webPicturesOf: webOfTree, cidsOf: cidsOfTree, fetchWebPicture, createLimit } = require('../src/pictures');
-const { treeOf } = require('../src/htmlTree');
+const { treeOf, loadParser } = require('../src/htmlTree');
+test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
 
 // an email's pictures as the host finds them in the tree it makes of the email's HTML (src/htmlTree.js)
 const webPicturesOf = (html) => webOfTree(treeOf(html).tree);

@@ -98,18 +98,42 @@ test('a mention found by the comment search lands a row and the badge', async ()
   assert.strictEqual(s.last().checked, true);
 });
 
+test('a ticket he reported, closed by someone else, is found by the reporter search and lands a row', async () => {
+  const s = setup();
+  const closed = ticket('OPS-7', {
+    issue: { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me },
+    comments: [comment('c1', ana, -10, doc(para(text('role created'))))],
+    changelog: [{ id: 'h1', author: ana, created: at(-10), items: [
+      { field: 'resolution', from: null, to: '10', toName: 'Done' }, { field: 'status', from: '1', to: '5', toName: 'Closed' }] }],
+  });
+  const his = { created: at(-30000), description: null, creator: me, assignee: ana, reporter: me };
+  // closed with no comment (a form check's automation), and only commented on
+  const quiet = ticket('OPS-8', { issue: { key: 'OPS-8', summary: 'Second request', ...his }, changelog: [{ id: 'h2', author: ben, created: at(-8), items: [
+    { field: 'resolution', from: null, to: '7', toName: 'No longer applicable' }] }] });
+  const talked = ticket('OPS-9', { issue: { key: 'OPS-9', summary: 'Third request', ...his }, comments: [comment('c9', ben, -6, doc(para(text('which account?'))))] });
+  const api = jira({ 'OPS-7': closed, 'OPS-8': quiet, 'OPS-9': talked }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7', 'OPS-8', 'OPS-9'] : []) });
+  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+  const first = Math.ceil(LOOK_BACK_MS / MIN) + 1;
+  assert.ok(api.jql.includes(`reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY) AND updated >= "-${first}m"`), api.jql.join('\n'));
+  assert.deepStrictEqual(s.last().rows.map((r) => [r.id, r.why, r.by, r.text, r.status]), [
+    ['OPS-9', 'comment', 'Ben Carter', 'which account?', undefined],
+    ['OPS-8', 'closed', 'Ben Carter', '', 'No longer applicable'],
+    ['OPS-7', 'closed', 'Ana Lima', 'role created', 'Closed (Done)']]);
+  assert.strictEqual(s.last().badge.tooltip, '3 need you: OPS-9; OPS-8; OPS-7');
+});
+
 test('the description search refused with 400 is skipped and the rest still run', async () => {
   const s = setup();
   const api = jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }, { error: (q) => (q.startsWith('description') ? fail(400) : null) });
   await s.check.poll({ api, conf: confluence(), meId: ME, alive });
   assert.deepStrictEqual(api.jql.map((q) => q.split(' ')[0] + ' ' + q.split(' ')[1]),
-    ['comment ~', 'description ~', 'assignee =', 'assignee =', 'assignee =']);
+    ['comment ~', 'description ~', 'assignee =', 'assignee =', 'assignee =', 'reporter =']);
   assert.strictEqual(s.last().count, 1);
   assert.strictEqual(s.store.polled().at, T0, 'the poll still ran to its end');
   NOW = T0 + 2 * MIN;
   api.jql.length = 0;
   await s.check.poll({ api, conf: confluence(), meId: ME, alive });
-  assert.ok(api.jql.length === 4 && !api.jql.some((q) => q.startsWith('description')));
+  assert.ok(api.jql.length === 5 && !api.jql.some((q) => q.startsWith('description')));
   assert.strictEqual(s.logs.length, 1, 'logged once');
   s.logsExpected = true;
 });
@@ -185,7 +209,7 @@ test('a 500 on one ticket\'s read leaves polled, and the next poll\'s span still
   const broken = jira(tickets, { onComments: () => { throw fail(500); } });
   await s.check.poll({ api: broken, conf: confluence(), meId: ME, alive });
   assert.deepStrictEqual(s.store.polled(), { at: T0, confAt: T0 + 2 * MIN }, "Jira's stays; Confluence was read whole");
-  assert.strictEqual(broken.jql.length, 5, 'the other searches still ran');
+  assert.strictEqual(broken.jql.length, 6, 'the other searches still ran');
   s.logsExpected = true;
   NOW = T0 + 4 * MIN;
   const api = jira(tickets);

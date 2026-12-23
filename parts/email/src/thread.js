@@ -124,6 +124,8 @@ class Threads {
    * @param o.sleep(ms)     the wait between looks for a reply, for tests; optional
    * @param o.serial        the mailbox's queue (serial.js): its reads go one after another; optional
    * @param o.fetchWeb      the fetch of a web picture, for tests; optional, the global fetch
+   * @param o.treeWorker    the worker the emails' trees are made in (htmlTreeWorker's treeWorker), for tests; optional,
+   *                        Email's own
    * @param o.htmlTree(html) an email's tree, for tests; optional, made in the worker (htmlTreeWorker.js)
    * @param o.readClock()   the clock a read's time is told by, in ms, for tests; optional, performance.now
    * @param o.tldrOf(conversationId) the thread's TL;DR made ahead (note 129), or null: Ask sends it; optional
@@ -131,6 +133,7 @@ class Threads {
    */
   constructor(o) {
     Object.assign(this, o);
+    if (!this.treeWorker) this.treeWorker = { htmlTreeOf, stopHtmlTrees };   // Email's own
     this.tabs = new Map();   // conversationId -> tab
     this.frontTab = null;
     this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
@@ -149,7 +152,7 @@ class Threads {
   dispose() {
     if (this._offFaces) { const o = this._offFaces; this._offFaces = null; (o.dispose || o)(); }
     if (this._faceTimer) { clearTimeout(this._faceTimer); this._faceTimer = null; }
-    stopHtmlTrees();
+    this.treeWorker.stopHtmlTrees();
   }
 
   /** Asks the Jira part which links are its (jay.linkRules); when the answer changed, keeps it and tells every open tab.
@@ -985,7 +988,7 @@ class Threads {
       // as it does one the worker says is late (its wait for others' trees took some of its time)
       const deadline = first ? DEADLINE_MS : Math.min(DEADLINE_MS, left);
       first = false;
-      const made = await (this.htmlTree || htmlTreeOf)(h, { deadline, signal });
+      const made = await (this.htmlTree || this.treeWorker.htmlTreeOf)(h, { deadline, signal });
       if (stale()) return { byId, keep: null };
       if (made && made.tree) byId.set(id, { tree: made.tree, key: made.key, size: made.size, arrays: made.arrays, strings: made.strings });
       else if (made && (made.over === 'late' || (made.over === 'time' && deadline < DEADLINE_MS))) { gone.delete(id); late++; }

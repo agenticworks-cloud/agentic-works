@@ -4,6 +4,7 @@ const fs = require('node:fs'); const os = require('node:os'); const path = requi
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { createStore } = require('../src/store');
+const { ruleKey } = require('../src/rules');
 
 const sha1 = (s) => crypto.createHash('sha1').update(s).digest('hex');
 const DAY = 24 * 3600 * 1000;
@@ -64,15 +65,15 @@ test('folders that are already there, but open to others, are made 700 again by 
 
 test('watching folders open to others closes them once, and the watchers, which hear each chmod, settle', async () => {
   const dir = tmp(); const c = clock();
-  const dirs = [dir, path.join(dir, 'emails'), path.join(dir, 'pending')];
+  const dirs = [dir, path.join(dir, 'emails'), path.join(dir, 'pending'), path.join(dir, 'rules')];
   for (const d of dirs) { fs.mkdirSync(d, { recursive: true }); fs.chmodSync(d, 0o755); }
   let opened = 0;   // past 50 the watchers hear nothing more: a store that opens them for ever fails here, and stops
   const s = createStore({ dir, now: c.now, watch: (d, cb) => { opened++; return fs.watch(d, (...a) => { if (opened <= 50) cb(...a); }); } });
   const sub = s.onDidChange(() => {});
   await new Promise((r) => setTimeout(r, 400));
   for (const d of dirs) assert.strictEqual(mode(d), 0o700, d);
-  // 3, and the two subfolders' again for each of the two chmods heard: 7, with room for an event heard twice
-  assert.ok(opened <= 15, `the watchers were opened ${opened} times`);
+  // 4, and the three subfolders' again for each of the three chmods heard: 13, with room for an event heard twice
+  assert.ok(opened <= 20, `the watchers were opened ${opened} times`);
   sub.dispose(); s.dispose();
 });
 
@@ -337,6 +338,22 @@ test('watchers on a folder that was wiped are opened again, and still hear', () 
   } finally { mock.timers.reset(); }
 });
 
+test('pending/ removed and made again, told by the root, has its watcher opened again', () => {
+  const dir = tmp(); const w = fakeWatch();
+  const mock = require('node:test').mock; mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const s = createStore({ dir, now: clock().now, watch: w.watch });
+    let heard = 0; s.onDidChange(() => { heard++; });
+    const pendingDir = path.join(dir, 'pending');
+    const before = w.opened.filter((o) => o.path === pendingDir).length;
+    w.fireOn(dir, 'pending', 'rename');
+    mock.timers.tick(200);
+    const mine = w.opened.filter((o) => o.path === pendingDir);
+    assert.deepStrictEqual([heard, mine.length, mine.filter((o) => !o.closed).length], [1, before + 1, 1]);
+    s.dispose();
+  } finally { mock.timers.reset(); }
+});
+
 test('with the real fs.watch, a wiped and remade folder is still heard', async () => {
   const dir = tmp(); const s = createStore({ dir, now: clock().now });
   let heard = 0; s.onDidChange(() => { heard++; });
@@ -471,6 +488,26 @@ test('a check\'s put keeps the stored verdict and held', () => {
   s.dispose();
 });
 
+test("a check's put keeps a stored rule and its mark (note 139); a record with its own rule replaces both", () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  const KEY = 'a'.repeat(40);
+  s.put(rec('a', { rule: KEY, unconfirmed: true })); s.put(rec('b', { rule: KEY }));
+  s.put(rec('a')); s.put(rec('b'));   // a check that read the rules before Add rule wrote
+  const got = () => Object.fromEntries(s.emails().map((r) => [r.id, [r.rule, 'unconfirmed' in r ? r.unconfirmed : 'none']]));
+  assert.deepStrictEqual(got(), { a: [KEY, true], b: [KEY, 'none'] });
+  s.put(rec('a', { rule: KEY }));   // judged again, its sender confirmed now
+  assert.deepStrictEqual(got().a, [KEY, 'none']);
+  s.dispose();
+});
+
+test("a check's put keeps no rule of another shape (another version's, say), and never a mark alone", () => {
+  const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
+  s.put(rec('a', { rule: 7, unconfirmed: true })); s.put(rec('b', { unconfirmed: true }));
+  s.put(rec('a')); s.put(rec('b'));
+  assert.deepStrictEqual(s.emails().map((r) => [r.id, 'rule' in r, 'unconfirmed' in r]).sort(), [['a', false, false], ['b', false, false]]);
+  s.dispose();
+});
+
 test('putTldr with a verdict stores both; without, no verdict', () => {
   const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
   s.put(rec('a')); s.put(rec('b'));
@@ -518,4 +555,188 @@ test('putTldr keeps the verdict\'s by', () => {
   const byId = new Map(s.emails().map((r) => [r.id, r.verdict]));
   assert.deepStrictEqual([byId.get('a').by, 'by' in byId.get('b')], ['codex', false]);
   s.dispose();
+});
+
+// ---- his rules (note 139): one file each in rules/, for the account
+const RULE = { address: 'notifications@acmecharge.example', subject: 'Rate change at your station', start: '2026-12-01T10:00:00.000Z' };
+const other = (n) => Object.assign({}, RULE, { subject: 'Rate change at station ' + n });
+const rulesDir = (dir) => path.join(dir, 'rules');
+const ruleName = (account, r) => `${sha1(account)}-${ruleKey(r.address, r.subject)}.json`;
+function ruleStore(dir = tmp(), c = clock()) {
+  const s = createStore({ dir, now: c.now, watch: fakeWatch().watch });
+  s.account('acct-1');
+  return s;
+}
+
+test('a rule is one file in rules/, named by its account and its address and subject, mode 600; the same rule twice is one file, written afresh', () => {
+  const dir = tmp(); const c = clock();
+  const s = ruleStore(dir, c);
+  const key = ruleKey(RULE.address, RULE.subject);
+  assert.strictEqual(s.addRule(RULE), key);
+  c.t += 1000;
+  const again = Object.assign({}, RULE, { address: 'Notifications@AcmeCharge.example', start: '2026-12-02T10:00:00.000Z' });
+  assert.strictEqual(s.addRule(again), key);
+  assert.deepStrictEqual(fs.readdirSync(rulesDir(dir)), [ruleName('acct-1', RULE)]);
+  assert.strictEqual(mode(rulesDir(dir)), 0o700);
+  assert.strictEqual(mode(path.join(rulesDir(dir), ruleName('acct-1', RULE))), 0o600);
+  assert.deepStrictEqual(s.rules(), { list: [Object.assign({ key }, again, { made: T0 + 1000 })], unreadable: 0 });
+  s.dispose();
+});
+
+test("rules() lists the current account's rules, oldest first; another account sees none, and they are back with it", () => {
+  const dir = tmp(); const c = clock();
+  const s = ruleStore(dir, c);
+  // made in the reverse of their files' order, so the order can only be by `made`
+  const three = [1, 2, 3].map(other).sort((a, b) => (ruleKey(a.address, a.subject) < ruleKey(b.address, b.subject) ? 1 : -1));
+  for (const r of three) { s.addRule(r); c.t += 1000; }
+  const subjects = () => s.rules().list.map((r) => r.subject);
+  assert.deepStrictEqual(subjects(), three.map((r) => r.subject));
+  s.account('acct-2');
+  assert.deepStrictEqual(s.rules(), { list: [], unreadable: 0 });
+  s.account('acct-1');
+  assert.deepStrictEqual(subjects(), three.map((r) => r.subject));
+  s.dispose();
+});
+
+test('with no account there are no rules, and none is added or removed', () => {
+  const dir = tmp(); const s = ruleStore(dir);
+  const key = s.addRule(RULE);
+  fs.rmSync(path.join(dir, 'account.json'));
+  assert.deepStrictEqual(s.rules(), { list: [], unreadable: 0 });
+  assert.strictEqual(s.addRule(other(1)), null);
+  assert.strictEqual(s.removeRule(key), false);
+  assert.deepStrictEqual(fs.readdirSync(rulesDir(dir)), [ruleName('acct-1', RULE)]);
+  s.dispose();
+});
+
+test("with no account the rules folder isn't read: one that can't be read counts no rule", () => {
+  const dir = tmp(); const s = ruleStore(dir);
+  fs.rmSync(path.join(dir, 'account.json'));
+  fs.rmSync(rulesDir(dir), { recursive: true, force: true });
+  fs.writeFileSync(rulesDir(dir), 'a file where the folder goes');
+  assert.deepStrictEqual(s.rules(), { list: [], unreadable: 0 });
+  s.dispose();
+});
+
+test('wipe (Sign Out) leaves the rules', () => {
+  const s = ruleStore();
+  s.addRule(RULE);
+  s.wipe();
+  s.account('acct-1');
+  assert.deepStrictEqual(s.rules().list.map((r) => r.subject), [RULE.subject]);
+  s.dispose();
+});
+
+test("a rule file that can't be read is counted, not listed, and left as it is; adding the rule again rewrites it", () => {
+  const dir = tmp(); const s = ruleStore(dir);
+  s.addRule(RULE);
+  const file = (account, r) => path.join(rulesDir(dir), ruleName(account, r));
+  const bad = [
+    '{not json', 'null',
+    JSON.stringify({ address: RULE.address, subject: RULE.subject }),
+    JSON.stringify(Object.assign({}, RULE, { start: 'soon' })),
+    JSON.stringify(Object.assign({}, RULE, { address: 7 })),
+    JSON.stringify(Object.assign({}, RULE, { subject: undefined })),
+    JSON.stringify(Object.assign({}, RULE, { start: 2026 })),   // a time, but not as a rule writes one
+  ];
+  bad.forEach((text, i) => fs.writeFileSync(file('acct-1', other(i)), text));
+  fs.writeFileSync(file('acct-2', other(0)), '{not json');
+  const got = s.rules();
+  assert.deepStrictEqual(got.list.map((r) => r.subject), [RULE.subject]);
+  assert.strictEqual(got.unreadable, bad.length);
+  bad.forEach((text, i) => assert.strictEqual(fs.readFileSync(file('acct-1', other(i)), 'utf8'), text));
+  s.addRule(other(0));
+  assert.strictEqual(s.rules().unreadable, bad.length - 1);
+  assert.strictEqual(s.rules().list.length, 2);
+  s.dispose();
+});
+
+test("removeRule removes the current account's rule; a key that isn't 40 hex characters, or another account's, removes nothing", () => {
+  const dir = tmp(); const s = ruleStore(dir);
+  const key = s.addRule(RULE); s.addRule(other(1));
+  s.account('acct-2');
+  assert.strictEqual(s.removeRule(key), false);
+  s.account('acct-1');
+  // a file a bad key would name
+  const odd = path.join(rulesDir(dir), `${sha1('acct-1')}-nope.json`);
+  fs.writeFileSync(odd, '{}');
+  for (const bad of ['nope', '', key + '0', undefined]) assert.strictEqual(s.removeRule(bad), false, String(bad));
+  assert.ok(fs.existsSync(odd));
+  assert.strictEqual(s.removeRule(key), true);
+  assert.strictEqual(s.removeRule(key), false, 'gone already');
+  fs.rmSync(odd);
+  assert.deepStrictEqual(s.rules().list.map((r) => r.subject), [other(1).subject]);
+  s.dispose();
+});
+
+test('a rule file removed while rules() lists the folder is no rule, and not counted as one that can\'t be read', (t) => {
+  const dir = tmp(); const s = ruleStore(dir);
+  s.addRule(RULE);
+  const key = s.addRule(other(1));
+  const original = fs.readdirSync;
+  // another window removes a rule after this one has listed it and before it reads it
+  t.mock.method(fs, 'readdirSync', (p, ...args) => {
+    const names = original(p, ...args);
+    if (p === rulesDir(dir)) s.removeRule(key);
+    return names;
+  });
+  const got = s.rules();
+  t.mock.restoreAll();
+  assert.deepStrictEqual([got.list.map((r) => r.subject), got.unreadable], [[RULE.subject], 0]);
+  s.dispose();
+});
+
+test("a rule's temp file in rules/ (another window's write under way, or one a crash left) is neither listed nor counted as one that can't be read", () => {
+  const dir = tmp(); const s = ruleStore(dir);
+  s.addRule(RULE);
+  const name = ruleName('acct-1', other(1));
+  fs.writeFileSync(path.join(rulesDir(dir), `${name}.4242.1.tmp`), JSON.stringify(Object.assign({ made: T0 }, other(1))));
+  fs.writeFileSync(path.join(rulesDir(dir), `${name}.4242.2.tmp`), '{"address": "notifi');
+  const got = s.rules();
+  assert.deepStrictEqual([got.list.map((r) => r.subject), got.unreadable], [[RULE.subject], 0]);
+  s.dispose();
+});
+
+test("a rules folder that can't be read counts as one rule that can't be read; none there yet is no rule at all", () => {
+  const dir = tmp(); const s = ruleStore(dir);
+  assert.deepStrictEqual(s.rules(), { list: [], unreadable: 0 }, 'none yet');
+  s.addRule(RULE);
+  if (process.getuid && process.getuid() !== 0) {   // root reads it all the same
+    fs.chmodSync(rulesDir(dir), 0o000);
+    try { assert.deepStrictEqual(s.rules(), { list: [], unreadable: 1 }, 'chmod 000'); } finally { fs.chmodSync(rulesDir(dir), 0o700); }
+  }
+  fs.rmSync(rulesDir(dir), { recursive: true });
+  fs.writeFileSync(rulesDir(dir), 'a file where the folder goes');
+  assert.deepStrictEqual(s.rules(), { list: [], unreadable: 1 }, 'not a folder');
+  s.dispose();
+});
+
+test('two stores on one folder adding different rules at once keep both', () => {
+  const dir = tmp(); const a = ruleStore(dir); const b = ruleStore(dir);
+  a.addRule(other(1)); b.addRule(other(2));
+  for (const s of [a, b]) assert.deepStrictEqual(s.rules().list.map((r) => r.subject).sort(), [other(1).subject, other(2).subject]);
+  a.dispose(); b.dispose();
+});
+
+test('a rule added or removed in another window is heard', () => {
+  const dir = tmp(); const w = fakeWatch();
+  const mock = require('node:test').mock; mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const s = createStore({ dir, now: clock().now, watch: w.watch });
+    let heard = 0; s.onDidChange(() => { heard++; });
+    w.fireOn(rulesDir(dir), 'a.json', 'rename'); w.fireOn(rulesDir(dir), 'a.json');
+    mock.timers.tick(200);
+    assert.strictEqual(heard, 1);
+    // rules/ removed and made again: told by the root, or by the folder itself, its watcher is opened again
+    for (const [on, times] of [[dir, 2], [rulesDir(dir), 3]]) {
+      const before = w.opened.filter((o) => o.path === rulesDir(dir)).length;
+      w.fireOn(on, 'rules', 'rename');
+      mock.timers.tick(200);
+      assert.strictEqual(heard, times);
+      const mine = w.opened.filter((o) => o.path === rulesDir(dir));
+      assert.strictEqual(mine.length, before + 1);
+      assert.strictEqual(mine.filter((o) => !o.closed).length, 1);
+    }
+    s.dispose();
+  } finally { mock.timers.reset(); }
 });

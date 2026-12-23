@@ -137,6 +137,15 @@ test('headers reads internetMessageHeaders of one message', async () => {
   assert.deepStrictEqual(await mail.headers('m'), []);
 });
 
+test('message reads one email with its folder, draft flag and headers', async () => {
+  const email = { id: 'AAMk=/1', parentFolderId: 'f', isDraft: false, internetMessageHeaders: [] };
+  const { fetch, mail } = mailOver([json(200, email)]);
+  assert.deepStrictEqual(await mail.message('AAMk=/1'), email);
+  assert.strictEqual(fetch.calls[0].url, `${B}/me/messages/AAMk%3D%2F1`
+    + '?$select=id,conversationId,receivedDateTime,from,toRecipients,subject,bodyPreview,webLink'
+    + ',parentFolderId,isDraft,internetMessageHeaders');
+});
+
 test('sentSince reads Sent Items from a time, every page', async () => {
   const { fetch, mail } = mailOver([json(200, { value: [{ id: 's1' }], '@odata.nextLink': `${B}/next` }), json(200, { value: [{ id: 's2' }] })]);
   assert.deepStrictEqual(await mail.sentSince('2026-12-06T09:00:00Z'), [{ id: 's1' }, { id: 's2' }]);

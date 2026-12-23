@@ -18,6 +18,9 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 
 let current = null;
 
+// A merge moves its base: the repo's other PRs fall behind or into conflict. Poll again this soon after, then every
+// 10 s for five minutes, so their rows change without waiting for the next round (Sean, 2026-12-22).
+const AFTER_MERGE_MS = 1000;
 const FRESH_MS = 8000;   // how long a fresh ask for the Connections page waits for a round: below the root's 10 s (note 110, call 47)
 const STOPPED = 'The Pull Requests list.';
 // the row's words are plain text on the Connections page (the panel's own notes keep theirs: accounts.js, sync.js)
@@ -133,12 +136,15 @@ function activate(context, deps = {}) {
     } catch (e) { log(describe(e)); }
     try { return { rows: [connectionRow()] }; } catch (e) { log(describe(e)); return { rows: [{ id: 'github', state: 'unchecked' }] }; }
   }
+  const afterMerge = deps.timers ? deps.timers.set : (fn, ms) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); return t; };
   const merger = createMerger({
     vscode, client, tokenFor: sync.tokenFor, tracker, pollNow: () => poller.kick(),
     preferred: () => cfg().get('mergeMethod', 'squash'),
     onBusyChange: () => panel.render(),
     onMerged: (url) => {
       sync.unwatch(url);
+      sync.fast();
+      afterMerge(() => poller.kick(), AFTER_MERGE_MS);
       handoff.noteMerged(url).then((r) => { if (r) log(`${new Date(now()).toISOString()} noted merge of ${url} in perch: ${r.result}${r.error ? ' ' + r.error : ''}`); });
     },
     onUpdated: () => sync.fast(),
@@ -181,4 +187,4 @@ function deactivate() {
   if (current) { current.poller.stop(); current.setSignedIn(false); current = null; }
 }
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, AFTER_MERGE_MS };

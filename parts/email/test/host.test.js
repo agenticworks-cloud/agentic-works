@@ -38,7 +38,8 @@ function fakeGraph() {
   const g = { messages: [], sent: [], fail: null, urls: [], thread: [], threadCalls: 0, tag: '', holdSent: null,
     holdThread: null, holdPage: null, folders: [], folderMessages: {}, found: [], otherGone: false, listFail: false,
     sentitems: null, sentAsks: 0, threads: {}, threadFails: {}, inboxSince: [], inboxAsks: [],
-    me: { mail: 'sean@example.com', userPrincipalName: 'sean@example.com' }, meFails: null };
+    me: { mail: 'sean@example.com', userPrincipalName: 'sean@example.com' }, meFails: null,
+    byId: {}, byIdFail: {}, holdById: null };
   const reply = (status, body, headers = {}) => ({
     status, ok: status < 300, text: async () => JSON.stringify(body), headers: { get: (k) => headers[k.toLowerCase()] || null },
   });
@@ -81,6 +82,15 @@ function fakeGraph() {
       const conv = (/conversationId eq '([^']*)'/.exec(decodeURIComponent(p)) || [])[1];
       if (g.threadFails[conv]) return reply(g.threadFails[conv], { error: { code: 'x' } });
       return reply(200, { value: g.threads[conv] || g.thread });
+    }
+    // one message read by its id, Add rule's (note 139): `byId[id]`, else 404; `byIdFail[id]` a status, or 'offline'
+    const byId = /^\/me\/messages\/([^/?]+)\?\$select=[^&]*parentFolderId/.exec(p);
+    if (byId) {
+      const id = decodeURIComponent(byId[1]);
+      if (g.holdById) await g.holdById;
+      if (g.byIdFail[id] === 'offline') throw new Error('network down');
+      if (g.byIdFail[id]) return reply(g.byIdFail[id], { error: { code: 'x' } });
+      return g.byId[id] ? reply(200, g.byId[id]) : reply(404, { error: { code: 'ErrorItemNotFound' } });
     }
     if (p.includes('internetMessageHeaders')) return reply(200, { internetMessageHeaders: [] });
     if (p.includes('/mailFolders/sentitems/messages')) {
@@ -133,6 +143,7 @@ function teamsService(world) {
 function boot(o = {}) {
   ui.commands = {}; ui.executed = []; ui.contexts = {}; ui.trees = []; ui.providers = {}; ui.providerOptions = {}; ui.updates = []; ui.scopes = {};
   ui.progress = []; ui.inputs = []; ui.inputBoxes = [];
+  ui.picks = []; ui.answerPick = undefined; ui.answerWarning = undefined;
   const commands = ui.commands; const contexts = ui.contexts;
   ui.config = { [SWITCH]: true, ...(o.config || {}) };
   const world = { signedIn: true, mail: 'allowed', signIns: 0, allowCalls: 0, allowAnswer: 'allowed', ...(o.world || {}) };
@@ -403,7 +414,7 @@ test('a signed-in window checks at once and shows the thread as a row, with the 
   assert.match(rows[0].faceSrc, /^file:.*photos.*\.svg$/, "the photo's address, for the page");
   assert.deepStrictEqual({ ...rows[0], faceSrc: undefined }, { faceSrc: undefined, id: 'conv-a', name: 'Ana Silva', time: clock(T0 - 10 * MIN), subject: 'RE: Budget',
     preview: 'Can you send them?', face: { key: 'ana.silva@example.com', name: 'Ana Silva' }, clearable: true, draft: false, tip: '',
-    fold: false, kind: null, emailId: 'b' });
+    fold: false, kind: null, emailId: 'b', rule: null, unconfirmed: false });
   assert.strictEqual(w.page().needs.count, 1);
   assert.strictEqual(w.page().needs.note, null, 'its rows, and no line in their place');
   assert.strictEqual(w.page().pick.key, 'inbox', 'Needs you is its own section: the list under the quick links starts on the Inbox');
@@ -3339,5 +3350,565 @@ test("Not for you: the run's by reaches the record, and a Codex-judged thread co
     const c = countsIn(w);
     assert.deepStrictEqual([c['email.toYou.codex.down.newsletter'], c['email.toYou.codex.back'], c['email.toYou.down.newsletter'], c['email.toYou.back']], [1, 1, undefined, undefined]);
     assert.strictEqual(agents.calls.length, 1);
+  } finally { w.stop(); }
+});
+
+// ---- Add rule from an Inbox row (note 139): the page's message, the one read of the email, the line in the sidebar
+
+const STATION = { emailAddress: { name: 'AcmeCharge', address: 'notifications@acmecharge.example' } };
+const SUBJECT = 'Rate change at your station';
+/** The station's email as it lies in his Inbox. */
+const station = (id, over = {}) => inFolder('inbox', id, { from: STATION, subject: SUBJECT, ...over });
+/** A window showing his Inbox: `rows` in it, `up` what the check finds (Needs you's), and each of `rows` readable by
+ *  its id as Microsoft has it. */
+async function ruleWindow(rows, { up = [], graph = fakeGraph() } = {}) {
+  graph.messages = up;
+  graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('archive', 'Archive')];
+  graph.folderMessages = { 'folder-inbox': rows };
+  for (const m of rows) graph.byId[m.id] = m;
+  const w = boot({ offered: true, graph });
+  await settle();
+  await show(w, 'inbox');
+  return w;
+}
+const rulesIn = (w) => w.store().rules().list;
+const idReads = (graph) => graph.urls.filter((u) => /\/me\/messages\/[^/?]+\?\$select=/.test(u) && u.includes('parentFolderId')).length;
+const addRuleTo = (w, emailId) => w.send({ type: 'addRule', emailId });
+const rowNeeds = (w) => w.rows().map((r) => [r.id, r.needsMe]);
+/** Holds the next reads of one message by its id; the function it returns lets them go, then settles. */
+const holdById = (graph) => {
+  let release; graph.holdById = new Promise((r) => { release = r; });
+  return () => { graph.holdById = null; release(); return settle(); };
+};
+const line = (emailId, kind, text, retry = false) => ({ emailId, kind, text, retry });
+const UNREACHABLE = "Couldn't reach Microsoft: no rule was added.";
+
+test('Needs me is on Inbox rows, Focused and Other; not on his own, a draft, a meeting message, a thread in Needs you or the fold, another folder, or a search', async () => {
+  const graph = newsGraph();
+  const news = graph.threads['conv-n'][0];
+  const budget = inbound('up1');
+  const rows = [
+    station('s1'),
+    station('own', { from: { emailAddress: { name: 'Sean', address: 'sean@example.com' } } }),
+    station('draft', { isDraft: true }),
+    station('meet', { '@odata.type': '#microsoft.graph.eventMessageRequest' }),
+    inFolder('inbox', 'up1'),
+    inFolder('inbox', 'n1', { conversationId: news.conversationId }),
+    station('o1', { inferenceClassification: 'other' }),
+  ];
+  graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('archive', 'Archive')];
+  graph.folderMessages = { 'folder-inbox': rows, 'folder-archive': [inFolder('archive', 'x1', { from: STATION })] };
+  graph.found = [station('f1')];
+  graph.messages = [news, budget];
+  const w = boot({ offered: true, graph });
+  try {
+    agentsStandIn({ answer: (spec) => (spec.key === 'email:conv-n' ? newsletter(spec) : linesOf(spec)) });
+    await until(() => foldIds(w).length > 0);
+    await show(w, 'inbox');
+    assert.deepStrictEqual([upIds(w), foldIds(w)], [['conv-up1'], ['conv-n']]);
+    assert.deepStrictEqual(rowNeeds(w), [['conv-s1', true], ['conv-own', false], ['conv-draft', false], ['conv-meet', false], ['conv-up1', false], ['conv-n', false]]);
+    assert.deepStrictEqual(w.rows()[0].ruleOf, { address: 'notifications@acmecharge.example', subject: SUBJECT });
+    assert.strictEqual(w.page().ruleLine, null);
+    await w.send({ type: 'tab', tab: 'other' });
+    assert.deepStrictEqual(rowNeeds(w), [['conv-o1', true]], 'Other');
+    await show(w, 'folder-archive');
+    assert.deepStrictEqual(rowNeeds(w), [['conv-x1', false]], 'another folder');
+    await search(w, 'rate');
+    await settle();
+    assert.deepStrictEqual(rowNeeds(w), [['conv-f1', false]], 'a search');
+  } finally { w.stop(); }
+});
+
+test("Add rule makes the rule from Microsoft's address and subject, not the page's, and the thread is in Needs you", async () => {
+  const w = await ruleWindow([station('s1', { subject: 'What the page had' })]);
+  try {
+    w.graph.byId.s1 = station('s1');
+    const release = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'adding', 'Adding the rule…'));
+    await release();
+    assert.deepStrictEqual(rulesIn(w).map((r) => [r.address, r.subject]), [['notifications@acmecharge.example', SUBJECT]]);
+    assert.deepStrictEqual([upIds(w), w.page().ruleLine], [['conv-s1'], null]);
+    assert.deepStrictEqual(rowNeeds(w), [['conv-s1', false]], 'in Needs you: no Needs me');
+    assert.strictEqual(countsIn(w)['email.toYou.rule.in'], 1);
+  } finally { w.stop(); }
+});
+
+test('Add rule keeps the email out when it has left the Inbox: the line says so, and OK closes it', async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    w.graph.byId.s1 = station('s1', { parentFolderId: 'folder-archive' });
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'out', 'Rule added. This email stays out: it has left the Inbox.'));
+    assert.deepStrictEqual([rulesIn(w).length, upIds(w)], [1, []]);
+    await w.send({ type: 'closeRuleLine' });
+    assert.strictEqual(w.page().ruleLine, null);
+  } finally { w.stop(); }
+});
+
+test('Add rule keeps the email out that came before Needs you started, was answered or was cleared, and says which', async () => {
+  const w = await ruleWindow([station('old', { receivedDateTime: iso(T0 - 90 * 86400000) }), station('done'), station('gone')]);
+  try {
+    const out = (id, why) => line(id, 'out', `Rule added. This email stays out: ${why}.`);
+    await addRuleTo(w, 'old');
+    assert.deepStrictEqual(w.page().ruleLine, out('old', 'it came before Needs you started'));
+    w.graph.sent = [{ conversationId: 'conv-done', sentDateTime: iso(T0 - MIN) }];
+    await addRuleTo(w, 'done');
+    assert.deepStrictEqual(w.page().ruleLine, out('done', 'you answered it'));
+    w.store().put({ id: 'gone', conversationId: 'conv-gone', receivedDateTime: iso(T0 - 30 * MIN), state: 'cleared' });
+    await addRuleTo(w, 'gone');
+    assert.deepStrictEqual(w.page().ruleLine, out('gone', 'you cleared it'));
+  } finally { w.stop(); }
+});
+
+test('Add rule with Microsoft out of reach: nothing made, the line says so with Try again; a 404 says the email is gone', async () => {
+  const w = await ruleWindow([station('s1'), station('d', { isDraft: true })]);
+  try {
+    w.graph.byIdFail.s1 = 'offline';
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'failed', UNREACHABLE, true));
+    w.graph.byIdFail.s1 = 404;
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'failed', 'This email is gone: no rule was added.'));
+    await addRuleTo(w, 'd');
+    assert.deepStrictEqual(w.page().ruleLine, line('d', 'failed', "This email can't have a rule: no rule was added."));
+    assert.deepStrictEqual([rulesIn(w), w.store().emails()], [[], []]);
+  } finally { w.stop(); }
+});
+
+test('Add rule with no Inbox in the folder list reads nothing and says so; a write that fails is logged and says so too', async () => {
+  const graph = fakeGraph(); graph.byId.s1 = station('s1');
+  const w = boot({ offered: true, graph });
+  try {
+    await settle();
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([w.page().ruleLine, idReads(graph)], [line('s1', 'failed', UNREACHABLE, true), 0]);
+  } finally { w.stop(); }
+  const two = await ruleWindow([station('s1')]);
+  try {
+    fs.rmSync(path.join(two.configDir, 'email', 'rules'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(two.configDir, 'email', 'rules'), 'a file where the folder goes');
+    const mark = ui.out.length;
+    await addRuleTo(two, 's1');
+    assert.deepStrictEqual(two.page().ruleLine, line('s1', 'failed', UNREACHABLE, true));
+    assert.ok(ui.out.slice(mark).some((l) => l.startsWith('Add rule failed')), 'logged');
+  } finally { two.stop(); }
+});
+
+test('Add rule twice before the first has finished: one read, one rule, one record, one row', async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const release = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    await addRuleTo(w, 's1');
+    await release();
+    assert.deepStrictEqual([idReads(w.graph), rulesIn(w).length, w.store().emails().length, upIds(w), w.page().ruleLine], [1, 1, 1, ['conv-s1'], null]);
+  } finally { w.stop(); }
+});
+
+test("a result leaves the line of another email alone, and one that was closed or left behind stays gone", async () => {
+  const w = await ruleWindow([station('s1'), station('s2', { subject: 'Another one' })]);
+  try {
+    let release = holdById(w.graph);
+    w.graph.byId.s1 = station('s1', { parentFolderId: 'folder-archive' });
+    await addRuleTo(w, 's1');
+    const first = release;
+    release = holdById(w.graph);
+    await addRuleTo(w, 's2');
+    await first();
+    assert.deepStrictEqual(w.page().ruleLine, line('s2', 'adding', 'Adding the rule…'), "s1's result");
+    await release();
+    assert.strictEqual(w.page().ruleLine, null);
+    for (const [how, leave] of [['OK', () => w.send({ type: 'closeRuleLine' })], ['a new place', () => w.send({ type: 'tab', tab: 'other' })]]) {
+      release = holdById(w.graph);
+      await addRuleTo(w, 's1');
+      await leave();
+      assert.strictEqual(w.page().ruleLine, null, how);
+      await release();
+      assert.strictEqual(w.page().ruleLine, null, `${how}, then the result`);
+    }
+  } finally { w.stop(); }
+});
+
+test('Sign Out while Add rule reads: nothing written, and the line goes; signed out, Add rule does nothing', async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const release = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    signOut(w);
+    await settle();
+    assert.strictEqual(w.page().ruleLine, null);
+    await release();
+    const under = path.join(w.configDir, 'email');
+    assert.deepStrictEqual(['rules', 'emails'].map((d) => (fs.existsSync(path.join(under, d)) ? fs.readdirSync(path.join(under, d)) : [])), [[], []]);
+    assert.strictEqual(w.page().ruleLine, null);
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([w.page().ruleLine, idReads(w.graph)], [null, 1]);
+  } finally { w.stop(); }
+});
+
+test('Add rule does nothing after a lost sign-in, or once the folder is another account\'s', async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    w.world.signedIn = false; w.made.changed('signedOut');
+    await settle();
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([w.page().ruleLine, idReads(w.graph)], [null, 0], 'lost');
+    w.world.signedIn = true; w.made.changed('signedIn');
+    await settle();
+    w.store().account('u2');   // another window's sign-in, not heard here yet
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([w.page().ruleLine, idReads(w.graph), rulesIn(w)], [null, 0, []], 'another account');
+  } finally { w.stop(); }
+});
+
+test("another account while Add rule's read is out, in this window or another: nothing is written, and the line goes", async () => {
+  const comes = [
+    ['in this window', (w) => { w.world.accountId = 'u2'; w.made.changed('signedIn'); }, null],
+    // till this window hears of it, its line says what a result of any sign-in over meanwhile says
+    ['in another window, not heard here yet', (w) => { w.store().account('u2'); }, line('s1', 'failed', UNREACHABLE, true)],
+  ];
+  for (const [how, come, unheard] of comes) {
+    const w = await ruleWindow([station('s1')]);
+    try {
+      const release = holdById(w.graph);
+      await addRuleTo(w, 's1');
+      come(w);
+      await settle();
+      await release();
+      assert.deepStrictEqual([rulesIn(w), w.store().emails(), w.page().ruleLine], [[], [], unheard], how);
+      for (const cb of w.watchers) cb('rename', 'account.json');   // the folder's change heard
+      await new Promise((r) => setTimeout(r, 250)); await settle();
+      assert.strictEqual(w.page().ruleLine, null, how + ', heard');
+    } finally { w.stop(); }
+  }
+});
+
+test("Add rule does nothing while the view isn't ready, the sign-in live all the same (a 403 on the Inbox): no read", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    w.graph.fail = { status: 403 };
+    w.clock.t += 2 * MIN;
+    await w.timers.fire();
+    w.graph.fail = null;
+    assert.strictEqual(w.state(), 'cantRead');
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([idReads(w.graph), rulesIn(w), w.page().ruleLine], [0, [], null]);
+  } finally { w.stop(); }
+});
+
+test("an old sign-in's Add rule ending while a new sign-in's is out leaves the new one's: a third click reads nothing", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const old = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    signOut(w);
+    await settle();
+    w.world.signedIn = true; w.made.changed('signedIn');
+    await settle();
+    const fresh = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    assert.strictEqual(idReads(w.graph), 2, "the new sign-in's read");
+    await old();
+    await addRuleTo(w, 's1');
+    assert.strictEqual(idReads(w.graph), 2, 'no third read while the second is out');
+    await fresh();
+  } finally { w.stop(); }
+});
+
+test("an old sign-in's result leaves a new sign-in's line: Sign Out, in again and Add rule again, the old read answering first", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const old = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    signOut(w);
+    await settle();
+    w.world.signedIn = true; w.made.changed('signedIn');
+    await settle();
+    assert.strictEqual(w.page().ruleLine, null, 'Sign Out closed the line');
+    const fresh = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    w.graph.byId.s1 = station('s1', { parentFolderId: 'folder-archive' });
+    await old();
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'adding', 'Adding the rule…'), "the old sign-in's result");
+    await fresh();
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'out', 'Rule added. This email stays out: it has left the Inbox.'));
+  } finally { w.stop(); }
+});
+
+test("a lost sign-in while Add rule's read is out, then back: the line says Microsoft couldn't be reached, and Try again adds the rule", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const release = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    w.world.signedIn = false; w.made.changed('signedOut');
+    await settle();
+    assert.deepStrictEqual([w.page().view, w.page().ruleLine], ['signedOut', line('s1', 'adding', 'Adding the rule…')], 'lost: the line kept');
+    w.world.signedIn = true; w.made.changed('signedIn');
+    await settle();
+    await release();
+    assert.deepStrictEqual([w.page().view, rowNeeds(w), w.page().ruleLine], ['ready', [['conv-s1', true]], line('s1', 'failed', UNREACHABLE, true)]);
+    assert.deepStrictEqual([rulesIn(w), w.store().emails()], [[], []], 'nothing written');
+    await addRuleTo(w, 's1');   // Try again
+    assert.deepStrictEqual([rulesIn(w).length, upIds(w), w.page().ruleLine], [1, ['conv-s1'], null]);
+  } finally { w.stop(); }
+});
+
+test("a check held at Sent Items as Add rule writes, which judged the email by today's rules, keeps its rule: the row reads your rule", async () => {
+  const p1 = inFolder('inbox', 'p1');   // from Ana, To him: it counts by today's rules
+  const w = await ruleWindow([p1]);
+  try {
+    w.graph.messages = [p1];
+    let release;
+    w.graph.holdSent = new Promise((r) => { release = r; });
+    w.clock.t += 3 * MIN;
+    await w.timers.fire();
+    assert.strictEqual(w.graph.holdSent, null, 'the check waits on Sent Items');
+    await addRuleTo(w, 'p1');
+    const key = rulesIn(w)[0].key;
+    release(); await settle();
+    assert.deepStrictEqual(w.store().emails().map((r) => [r.id, r.state, r.rule]), [['p1', 'counting', key]]);
+    assert.deepStrictEqual(w.needs().map((r) => [r.id, r.rule && r.rule.key]), [['conv-p1', key]]);
+  } finally { w.stop(); }
+});
+
+test("Email stopped while Add rule's read is out: once it answers, nothing is written or posted, and nothing throws", async () => {
+  const w = await ruleWindow([station('s1')]);
+  const release = holdById(w.graph);
+  await addRuleTo(w, 's1');
+  w.stop();
+  const posts = w.posted().length, logged = ui.out.length;
+  await release();
+  const under = path.join(w.configDir, 'email');
+  assert.deepStrictEqual(['rules', 'emails'].map((d) => (fs.existsSync(path.join(under, d)) ? fs.readdirSync(path.join(under, d)) : [])), [[], []]);
+  assert.deepStrictEqual([w.posted().length, ui.out.slice(logged)], [posts, []]);
+});
+
+// ---- the pass over the conditions (note 139, the final review): what each of them is for
+
+test("Add rule does nothing while Teams is signed in as another account this window hasn't begun a sign-in for", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    w.world.signedIn = false; w.made.changed('signedOut');   // a lost sign-in: this window keeps its account
+    await settle();
+    // back as another account, heard here first as mail's change: no sign-in event yet
+    w.world.signedIn = true; w.world.accountId = 'u2'; w.made.changed('mail');
+    await settle();
+    assert.strictEqual(w.state(), 'ready');
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([w.page().ruleLine, idReads(w.graph)], [null, 0]);
+  } finally { w.stop(); }
+});
+
+test("Add rule with other folders but no Inbox in the folder list reads nothing, says so, and logs nothing", async () => {
+  const graph = fakeGraph(); graph.byId.s1 = station('s1');
+  graph.folders = [mailFolder('archive', 'Archive')];
+  const w = boot({ offered: true, graph });
+  try {
+    await settle();
+    const mark = ui.out.length;
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([w.page().ruleLine, idReads(graph), rulesIn(w), ui.out.slice(mark)],
+      [line('s1', 'failed', UNREACHABLE, true), 0, [], []]);
+  } finally { w.stop(); }
+});
+
+test("another window's sign-in as Add rule's line is drawn: nothing is read, and the line says Microsoft couldn't be reached", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const webview = w.view.webview, post = webview.postMessage;
+    webview.postMessage = function (m) {
+      if (m.ruleLine && m.ruleLine.kind === 'adding') w.store().account('u2');   // another window signs in as u2
+      return post.call(this, m);
+    };
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual([idReads(w.graph), w.page().ruleLine], [0, line('s1', 'failed', UNREACHABLE, true)]);
+  } finally { w.stop(); }
+});
+
+test('a result whose line was closed meanwhile (a new place) still shows its email in Needs you at once, and logs nothing', async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    const release = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    await w.send({ type: 'tab', tab: 'other' });
+    const mark = ui.out.length;
+    await release();
+    assert.deepStrictEqual([w.page().ruleLine, upIds(w), ui.out.slice(mark)], [null, ['conv-s1'], []]);
+  } finally { w.stop(); }
+});
+
+test("Add rule tells the email's open tab at once that it is in Needs you, with no word from the folder", async () => {
+  const w = await ruleWindow([station('s1')]);
+  try {
+    w.graph.thread = [station('s1')];
+    await w.commands['pigeon.openThread']('conv-s1');
+    const panel = ui.panels.filter((p) => p.viewType === 'pigeon.thread').pop();
+    panel.webview._receive({ type: 'ready' });
+    await settle();
+    const shown = () => [...panel.webview.posted].reverse().find((m) => m.type === 'thread');
+    assert.strictEqual(shown().counting, false);
+    await addRuleTo(w, 's1');   // the folder's watchers are never fired here
+    assert.strictEqual(shown().counting, true);
+  } finally { w.stop(); }
+});
+
+// ---- A rule's rows, Remove rule and Email: Needs You Rules (note 139)
+
+const CHARGE = 'notifications@acmecharge.example';
+/** A rule in the window's folder, made at `made` on the tests' clock; its key. */
+const makeRule = (w, subject = SUBJECT, made = 0) => {
+  w.clock.t = T0 + made;
+  const key = w.store().addRule({ address: CHARGE, subject, start: iso(T0 - 90 * MIN) });
+  w.clock.t = T0;
+  return key;
+};
+/** A record the rule `key` let in, in Needs you; then the page is drawn from the folder as it is. */
+const ruleRecord = async (w, key, over = {}) => {
+  w.store().put({ id: 's1', conversationId: 'conv-s1', receivedDateTime: iso(T0 - 30 * MIN), state: 'counting',
+    from: { name: 'AcmeCharge', address: CHARGE }, subject: SUBJECT, preview: 'The rate changes.', rule: key, ...over });
+  await rerender(w);
+};
+const yourRule = (w) => w.needs().map((r) => [r.id, r.rule, r.unconfirmed]);
+const ruleIs = (key) => ({ key, address: CHARGE, subject: SUBJECT });
+const rulesCommand = async (w) => { await w.commands['pigeon.rules'](); await settle(); };
+const warnings = (mark) => ui.out.slice(mark).filter((l) => l.startsWith('warning: '));
+
+test("a rule's row has your rule, and the mark when Microsoft didn't confirm its sender", async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const key = makeRule(w);
+    await ruleRecord(w, key, { unconfirmed: true });
+    assert.deepStrictEqual(yourRule(w), [['conv-s1', ruleIs(key), true]]);
+  } finally { w.stop(); }
+});
+
+test("each rule's row says which rule let it in: two rules, a row of each", async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const first = makeRule(w), second = makeRule(w, 'Charging paused at your station', 1);
+    w.store().put({ id: 's2', conversationId: 'conv-s2', receivedDateTime: iso(T0 - 20 * MIN), state: 'counting',
+      from: { name: 'AcmeCharge', address: CHARGE }, subject: 'Charging paused at your station', preview: 'Paused.', rule: second });
+    await ruleRecord(w, first);
+    assert.deepStrictEqual(w.needs().map((r) => [r.id, r.rule && r.rule.key]).sort(), [['conv-s1', first], ['conv-s2', second]]);
+  } finally { w.stop(); }
+});
+
+test("a rule's row never goes to the fold, though its verdict says it asks nothing", async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const key = makeRule(w);
+    await ruleRecord(w, key, { verdict: { asks: false, kind: 'newsletter', for: iso(T0 - 30 * MIN), at: iso(T0) } });
+    assert.deepStrictEqual([yourRule(w), foldIds(w), badge().value], [[['conv-s1', ruleIs(key), false]], [], 1]);
+  } finally { w.stop(); }
+});
+
+test('Remove rule: the rule goes; its rows stay up without your rule', async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const key = makeRule(w), other = makeRule(w, 'Another one', 1);
+    await ruleRecord(w, key, { unconfirmed: true });
+    await w.send({ type: 'removeRule', key });
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [other]);
+    assert.deepStrictEqual(yourRule(w), [['conv-s1', null, true]]);
+  } finally { w.stop(); }
+});
+
+test("Needs you's line says a rule can't be read", async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const key = makeRule(w);
+    const dir = path.join(w.configDir, 'email', 'rules');
+    fs.writeFileSync(path.join(dir, fs.readdirSync(dir)[0].replace(key, '0'.repeat(40))), 'not a rule');
+    await rerender(w);
+    assert.strictEqual(w.line(), `Last checked ${clock(T0)}; a rule can't be read`);
+  } finally { w.stop(); }
+});
+
+test('Email: Needs You Rules lists the rules, and removes the one picked after a yes; No, or Escape, removes nothing', async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const infos = ui.infos.length;
+    await rulesCommand(w);
+    assert.deepStrictEqual([ui.picks, ui.infos.slice(infos)], [[], ['No Needs you rules yet. Add one with Needs me on an email in the Inbox.']]);
+    const newer = makeRule(w, 'Another one', 2), older = makeRule(w, SUBJECT, 1);
+    await ruleRecord(w, older);
+    const mark = ui.out.length;
+    await rulesCommand(w);   // Escape in the list
+    assert.deepStrictEqual(ui.picks[0].items.map((i) => [i.label, i.description]), [[SUBJECT, CHARGE], ['Another one', CHARGE]]);
+    assert.deepStrictEqual(warnings(mark), [], 'nothing picked, nothing asked');
+    ui.answerPick = (items) => items[0];
+    let asked = [];
+    ui.answerWarning = (m, rest) => { asked.push([m, rest]); return undefined; };   // No
+    await rulesCommand(w);
+    assert.deepStrictEqual(asked, [[`Remove the rule for emails from ${CHARGE} with the subject "${SUBJECT}"?`, [{ modal: true }, 'Remove rule']]]);
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [older, newer]);
+    ui.answerWarning = () => 'Remove rule';
+    await rulesCommand(w);
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [newer]);
+    assert.deepStrictEqual(yourRule(w), [['conv-s1', null, false]], 'drawn again at once');
+  } finally { w.stop(); }
+});
+
+test("Email: Needs You Rules with no rule it can read says how many can't be read; with one it can, it lists that one", async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const dir = path.join(w.configDir, 'email', 'rules');
+    const key = makeRule(w);
+    const file = fs.readdirSync(dir)[0];
+    const unreadable = (n) => fs.writeFileSync(path.join(dir, file.replace(key, String(n).repeat(40))), 'not a rule');
+    unreadable(0);
+    const infos = ui.infos.length;
+    await rulesCommand(w);
+    assert.deepStrictEqual([ui.picks.map((p) => p.items.length), ui.infos.slice(infos)], [[1], []], 'the one it can read');
+    fs.rmSync(path.join(dir, file));
+    await rulesCommand(w);
+    unreadable(1);
+    await rulesCommand(w);
+    assert.deepStrictEqual(ui.infos.slice(infos),
+      ["No Needs you rules can be shown: a rule can't be read.", "No Needs you rules can be shown: 2 rules can't be read."]);
+    assert.strictEqual(ui.picks.length, 1, 'no list');
+  } finally { w.stop(); }
+});
+
+test("Email: Needs You Rules does nothing once the folder is another account's, before the list or while it asks", async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const key = makeRule(w);
+    ui.answerPick = (items) => items[0];
+    // the other account has a rule with the same key: the yes must not remove it either
+    ui.answerWarning = () => { w.store().account('u2'); makeRule(w); return 'Remove rule'; };
+    await rulesCommand(w);
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [key], "u2's");
+    w.store().account('u1');
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [key], "u1's");
+    w.store().account('u2');
+    await rulesCommand(w);
+    assert.strictEqual(ui.picks.length, 1);
+  } finally { w.stop(); }
+});
+
+test('Email: Needs You Rules asked of one account, another signed in here before the yes: its rule stays', async () => {
+  const w = boot({ offered: true });
+  try {
+    await settle();
+    const key = makeRule(w);
+    ui.answerPick = (items) => items[0];
+    ui.answerWarning = async () => {
+      w.world.accountId = 'u2'; w.made.changed('signedIn');
+      await settle();
+      makeRule(w);   // the same address and subject, so the same key
+      return 'Remove rule';
+    };
+    await rulesCommand(w);
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [key]);
   } finally { w.stop(); }
 });

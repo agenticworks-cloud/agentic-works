@@ -17,7 +17,9 @@ chirp is not made by or affiliated with Microsoft.
   Teams and Channels. Needs you lists the chats and channels waiting
   on you, and the badge counts them: a one-to-one chat the other person
   spoke last in; a group chat's mention; with the switch off, a group
-  chat's new messages; and a channel post's mention. A row leaves when you
+  chat's new messages; and a mention in a channel post or a reply to one
+  (found by searching for your first name, and for messages that mention
+  you). A row leaves when you
   answer there, or clear it with the button on the row; with the switch
   off, a group chat's new messages also leave once you read the chat. The
   switch is in the Teams view's `…` menu: **Count Every New Message** and
@@ -38,7 +40,7 @@ chirp is not made by or affiliated with Microsoft.
   channel needs a login that is allowed to: chirp's own app isn't (see
   [the design](docs/notes/101-design.md)).
 - **Ask:** in Agentic Works, **Ask** at the foot of a tab opens the
-  conversation's Claude chat, or makes it with TL;DR in its box; nothing
+  conversation's Claude chat, or makes it with its box empty; nothing
   is sent. **Ask** on a message's hover bar opens the same chat with a
   line naming that message in its box, for your question. When the chat
   is open in another window, the line goes on the clipboard instead
@@ -251,7 +253,7 @@ at Sign Out, and when `teams.agentFiles` or that setting is turned off
 With the Agents part's `agents.needsYouFilter.enabled` on too (on by
 default), the run that makes a row's TL;DR also says whether the
 message that put the row there asks something of you. A row it is sure
-asks nothing goes to **Not for you**: a line at the foot of Needs you,
+asks nothing goes to **Not for you** ("Not for you — model's guess"): a line at the foot of Needs you,
 with its own count, closed at first, and open or closed across a reload
 as you left it. Needs you's count and the badge leave it out. Open, the
 line has **Clear all**, and its rows, which the filter box filters too,

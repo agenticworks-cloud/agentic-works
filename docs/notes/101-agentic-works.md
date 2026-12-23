@@ -401,6 +401,30 @@ click too. With the setting off, nothing changes. The side bar at its minimum wi
 known edge). That the 180 px line is right on this VS Code: if a drag shut keeps the side bar shut, the view's page
 never reached ≤ 180 px, and the line needs raising.
 
+**Reopened once the drag is over (2026-12-22)** *(Sean, with the setting on in a company's build: a side bar dragged shut
+stayed shut, slowly too; "yes" to the fix)*. The live check above failed, and not at the 180 px line: the
+window's record of its last view still said Email (`pigeon`), not `none`, so the reopen had run and Agentic Works
+counted the view as shown while the screen had it hidden.
+
+- **Why:** VS Code 1.148's splitview, during a sash drag, decides at each mouse move whether a snapping view shows
+  (`resize` with the drag's `snapBefore`: `setVisible(delta >= limitDelta)`). The reopen ran as the side bar snapped
+  shut, with the button still down, and the next move hid it again inside the drag, which leaves VS Code's layout
+  saying shown.
+- **Now** *(my calls)*: a hide while narrow, with the setting on, waits `DRAG_MS` (700 ms: a drag ends about as it
+  snaps, and less than a second still reads as at once), then runs `workbench.action.closeSidebar`, which puts VS
+  Code's record back in step with the screen (nothing when it already is), then opens the view, and gives the focus
+  back to an editor that had it when it hid. A show during the wait (dragged back out, or he opened it) cancels it, and
+  so does the window closing; no `none` is recorded while it waits. A drag held more than 700 ms after the snap may
+  still leave it shut (if VS Code tells the view of the drag's second hide, it waits again; if not, it can't be told):
+  Ctrl+B brings it back.
+- **Tests** (`test/sideBar.test.js`): nothing at the hide, one wait of `DRAG_MS`, no `none` wait behind it, then the
+  close, the view and the focus; a show during the wait drops it, one reopen in all; a show or dispose during the wait,
+  no reopen. Its break check: dropping the close, the wait, the cancel on a show or at dispose, or the early return
+  each fails a test; three guards that only repeated another line's work were taken out.
+- **For Sean to check, live:** the same drags as above, slow and fast, then releasing at once and holding a moment:
+  it comes back about 0.7 s after the button goes up at the latest, on the same view, with no second Ctrl+B needed
+  after.
+
 ### Links between parts, for now
 
 The existing links keep working unchanged, because the commands and files keep their names. Where a part calls
@@ -1875,7 +1899,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   suggestion for the busy icon. Once a tab has an answer, such a message is a reply and is asked about too, with the
   agent's last answer before it, which is where its subject is. A message of six words or more is asked as before,
   without the answer. Built on works9, from local main at `65ed65f`; merged locally into main in `e48b63d`
-  (2026-12-06) and included in 1.1.38.
+  (2026-12-06) and included in 1.1.38. *Since 2026-12-22 every message is asked with the answer before it, in a new
+  question: The topic names one piece of work, below.*
   - *The answer:* the last text the tab's transcript shows, so a tab restarted, or brought back after a reload, still
     has it. Whole up to 1,500 characters, else its first 1,000 and last 500 with an ellipsis between *(my call: an
     answer's end is where it asks what the reply answers; what was agreed was its start)*. The question names it as
@@ -1900,6 +1925,55 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Luna model, which LiteLLM's table prices as Haiku 5.5 (gpt-6-luna) or at twice that (gpt-5.6-luna).
   - *Checked:* the topic and host tests, the part's offline suite and `make test`. No question was put to Haiku
     itself; not yet seen in VS Code.
+- **The topic names one piece of work, and every message is asked with the answer before it — Built on
+  topic-new-work** *(Sean, 2026-12-22, at works5's working line: "works5 is sitll working on vulnerabilities task? why
+  does the topic says pr 622 merge safety?", then "yes" to changing how the topic is asked, tried on Haiku with that
+  morning's messages first)*. works5's topic was *pr 622 merge safety* when he asked it, in a message of 45 words, to
+  deal with the repositories' security alerts first. Haiku answered SAME, and SAME again at his "continue" to its
+  answer about them, so the tab worked on the alerts under the pull request's topic. The question gave it the topic's
+  few words and the message alone: it matched them, it seems, by kind of work, both about the repository's safety,
+  and kept the topic when in doubt. Built on topic-new-work, from local main at `19c7fb8d`; merged locally into main
+  in `c14a58a1` (2026-12-22) and included in 1.1.54.
+  - *The question:* a topic names the one piece of work the agent is on (a pull request, a branch, a bug, a feature, a
+    ticket, a mail, a question). A follow-up, a correction, a go-ahead, a question or remark about it, or a greeting is
+    SAME; another piece of work, even one of the same kind (another pull request, another branch's handoff, another
+    bug), a related one or one to do first, gets a new topic. A current topic that names no particular work (a
+    greeting, next steps in general) counts as none, for the message to name. Made-up examples follow the question:
+    a login page bug kept through a question about its tests and a hello, and new topics for a signup form, security
+    alerts to fix first, a "continue" to an answer about a parser upgrade, and another branch's handoff note.
+  - *The answer with every message:* a message of six words or more is asked with the agent's last answer before it
+    too, cut as a reply's is (whole up to 1,500 characters, else its first 1,000 and last 500). A reply has its own
+    question: unless it asks for something else itself, it goes on with the work the answer is about, and the topic
+    stays only if that is the work the topic names. A tab with no topic yet is asked for one, with the answer when it
+    has one. Agentic Works' rule in the Rules tab shows the three questions, and a reply's line in the output channel
+    now says it was asked about the answer's work.
+  - *Tried first (my calls):* twelve versions of the question, each put to Haiku as a tab puts it, on 69 messages from
+    this machine's tabs that I labelled, then the best few on that morning's 60, labelled first by a subagent that
+    saw no answers. Right on the 69: today's question 47 and 54 in two runs (and 52 of an earlier set of 70), this
+    one 64, 63 and 64 in three. On the 60: 45 and 45, this one 49 and 49; topics kept that should have changed went
+    from 11 to 10, and topics changed that should have stayed from 4 to 1. works5's 45-word message got a new topic in
+    3 runs of 3, against 2 of 3 for today's question (and SAME from production that morning). Dropped: the model
+    giving its reason before the topic (harder to read, no better) and the question naming the message the topic was
+    named for (no better, and new state for each tab).
+  - *What it costs:* the question is about 1,900 characters on average instead of 970, and a long message's about
+    1,930 instead of 620: some 330 tokens more, about $0.00003 a question at Haiku 5.5's API price, on top of Claude
+    Code's own instructions, a few thousand tokens. A tab on a Claude sign-in asks on its own login: plan usage, not
+    money. The tries were about 1,880 questions to Haiku, on this machine's sign-in.
+  - *Known limits:* Haiku is noisy: about 5 of the 60 messages got a different answer from one run to the next. A
+    short reply to an answer about related work ("continue", "safe to merge??") still often keeps a stale topic, as
+    every run did for works5's "continue" (it would have been named at the message before), and a new bug told as a
+    remark can be kept as the same work. A Codex tab's small GPT model and a gateway's models weren't tried with it.
+    The tries ran the `claude` on the machine's path, 2.1.119, not the extension's own; the question and model are the
+    same. In ~/works, that `claude` left a title-only session file for each question despite
+    `--no-session-persistence`, 1,655 of them in its Sessions list (removed the same day); the extension's own leaves
+    none, so tries are now run in a folder of their own.
+  - *Code:* `parts/agents/src/topic.js` (`prompt`, `EXAMPLES`, `NO_WORK`, `defaultRule`) and the reply's line in
+    `nameTopic` in `parts/agents/src/extension.js`. `SECURITY.md`'s line on what a topic question sends now names a
+    reply too, left out since 1.1.38.
+  - *Checked:* the topic and host tests (each of 20 simple breaks, made in turn, made one fail), the part's offline
+    suite and `npm run check`, and the root's name checks, its SECURITY.md checks and its company and skills tests.
+    The questions the tries asked are the built `prompt`'s, character for character, on all 129 messages. Not yet seen
+    in VS Code.
 - **The topic changed where it is — Built (1.1.38)** *(Sean, 2026-12-07, at VS Code's input box at the top of
   the window: "atm, when clicking the current topic, it uses the vscodes' top entry box, to edit, can we do in-place
   or above the topic?", then "but won't it flicker as the line itself constantly changes?", and "yes" to the answer
@@ -2326,10 +2400,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
   part's `perch.openItemChat`. Since 2026-12-05 (works7, merged locally into main in 0d2f2ea and included in 1.1.38)
   a click sends nothing:
-  the chat is shown, or made with TL;DR in its box, unsent ([note 111](111-open-chat.md)). Since 2026-12-06 (works7,
-  merged locally into main in db09725 and included in 1.1.38) each Teams message has its own **Ask**:
-  the conversation's chat, with a line
-  naming the message in its box, or on the clipboard when the chat is open in another window *(Sean)*.
+  the chat is shown, or made with TL;DR in its box, unsent ([note 111](111-open-chat.md)). Since 2026-12-22
+  (empty-ask-box, merged locally into main in 55488667 and included in 1.1.54) a new chat's box is empty. Since
+  2026-12-06 (works7, merged locally into main in db09725 and included in 1.1.38) each Teams message has its own
+  **Ask**: the conversation's chat, with a line naming the message in its box, or on the clipboard when the chat is
+  open in another window *(Sean)*.
 - **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
   lists what Claude and Codex read on Sean's desktop, who put each one there, and whether Agentic Works, the company
@@ -2796,6 +2871,23 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   on the repo's other pages. On Get started and Connections that shows too on Check all while it checks, and on Get
   started's sign-in buttons while a sign-in waits. A disabled main button still takes the hover color; Get a key, a
   secondary one, has none *(my call: left)*.
+- **Clear is a ✓ in every Needs you — Built on clear-is-a-check** *(Sean, 2026-12-21: "at the moment, needs you
+  folders across email, chat and jira, dismissing one line sometimes is x mark, other times check mark. can we
+  unify?", then "yes" to ✓; [note 117](117-email.md), *Clear* under the list page; works4, from local main at
+  release 1.1.52, merged locally into main in `c8b5a016` and included in 1.1.54)*. Email's list page drew a ✕ on a Needs
+  you or Not for you row, with "Clear" alone for its tooltip, where Teams' and Jira's rows and Email's own thread tab
+  show a ✓ with "Clear: done, or not for me", as note 117 had it. It shows that ✓ and that tooltip now, as do the list's
+  mockups in notes 117 and 125. The ✕ that closes Email's search, and Jira's × that closes a Recent item, aren't a Clear
+  and stay.
+- **Needs you by your rule: emails like this one, from the sidebar — Built on needs-you-by-rule** *(Sean, 2026-12-22,
+  of an email in front of him: "this mail matters to me. first, how can we get this in needs you folder, second, can
+  we allow setting a rule, like put mails like this one to needs you folder in the future from the sidebar";
+  [note 139](139-needs-you-by-your-rule.md); works4, from local main at `87e98ffe`, merged locally into main in
+  `78fb98df` and included in 1.1.54)*. An email Email's rules leave out, such as a service's notice To you, gets
+  **Needs me** on its row in the Inbox. A click shows what a rule would match, the sender's address and the subject,
+  and **Add rule** puts the email in Needs you, with each new one like it, marked "your rule", until you take the rule
+  off. A match skips the To and automated-sender checks; from outside your company, one whose sender Microsoft doesn't
+  confirm comes in all the same, marked "sender not confirmed".
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the
@@ -3238,6 +3330,32 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Known limits:* `test/switch.test.js` looks for other rules that name the switch as `button.sw` or `sw[role`, so a
     page rule that names it another way, such as `#past .row .sw`, could restyle it on that page alone with every test
     passing. Found by the break check of the merge in `61f7b697`.
+- **Naming a tab as it is opened, and Rename… on the tab itself** *(Sean, 2026-12-22: "creating a new session from top
+  right + icon allows you to choose model, but no new tab name. can we allow editing the tab name? does vscode allow you
+  to change tab name in place?"; to a name box in the list, Enter opening the first profile, and Rename… in the tab's
+  right-click menu, "yes"; built on works8, merged locally into main in `19c7fb8d` and included in 1.1.54)*:
+  - *The name box* is at the top of the "+" list: note 208 of the Agents part, "The list".
+  - *VS Code has no in-place rename for editor tabs* (1.148 has one for terminals only), so Rename… opens the input box
+    Agents: Rename Active Tab… does.
+  - *Which tab was clicked:* it need not be the one in front. VS Code gives the command the tab's address, which holds
+    `webview-perch.session-` (the menu's condition) and an id no extension is told, with its group's id, which none
+    can look up, and its place in the group. So the tab is found by that place, its name, and whether it is in front
+    (`clickedTabs`). Where two groups each have a session at that place, or two sessions behind others in one group
+    have one name, the sessions are listed to pick from *(my call)*; none found is said, and nothing is renamed.
+  - *Checked* under Xvfb with VS Code 1.148 and a throwaway home, with a small extension having the same condition:
+    background tabs and the one in front each gave their own place, and another extension's tab had no such item.
+  - *A tab VS Code has kept without its page* (not shown since a reload) is given its page, in front, as it is renamed:
+    VS Code would go on showing the old name on it otherwise *(my call)*.
+- **The sessions list leaves out records with no conversation** *(Sean, 2026-12-22: "works7 transcript is gone, how?"
+  and "even with search, it does not show up"; to skipping title-only files, "yes"; built on works9, merged locally into
+  main in `e2cee6d3` and included in 1.1.54)*:
+  - *What happened:* a test ran `claude -p --no-session-persistence` in his folder about 1,650 times. Each run left a
+    file holding only a title, and the list, the newest 200, was all of those and the sessions in use. Its search looks
+    through the list, so a session closed that morning couldn't be found.
+  - *Now:* a record with no first message, no start and under 64 KB, all of which the Agent SDK reads, is skipped and
+    takes no place (`titleOnly`, `listClaude`). When one is among the newest 200, all are asked for, once: 0.1 to 0.25 s
+    with 1,655 of them.
+  - *Known limit:* the list and its search still reach the newest 200 of each agent's sessions, no further.
 
 ## Left to the builder
 

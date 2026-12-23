@@ -88,6 +88,11 @@ test('each place reads as pinned', () => {
 test("each outcome's headline", () => {
   assert.ok(headline('nothing', {}).includes('found nothing'));
   const held = headline('held', {}); assert.ok(held.includes('.github/') && held.includes('merge it by hand'));
+  const dependabot = headline('dependabot', {});
+  for (const w of ["Dependabot's", "won't merge by itself", 'merge it by hand', 'tests']) {
+    assert.ok(dependabot.includes(w), w);
+  }
+  assert.ok(Array.from(dependabot).length <= 140, "the status's description holds it whole");
   assert.ok(headline('findings', { count: 2 }).includes("won't merge by itself"));
   assert.ok(headline('failed', { failure: "out of API credit until next month's arrives", partial: true })
     .includes('stopped partway'));
@@ -97,10 +102,51 @@ test("each outcome's headline", () => {
   assert.ok(body.startsWith(MARKER + '\n**Security review of `4d1e0f2`**: '));
   const m = { ...material, notReviewed: ['binary', 'image too large', 'unreadable name']
     .map((why, i) => ({ path: `f${i}`, commit: null, why })) };
-  for (const outcome of ['nothing', 'held', 'findings', 'not-reviewed', 'failed', 'fork']) {
-    const b = renderComment({ sha: '4d1e0f2aaaa', outcome, findings: [fnd({})], failure: 'out of credit', material: m,
-      matchers });
-    assert.ok(!/approved|safe|passed|lgtm/i.test(b), outcome);
+  for (const outcome of ['nothing', 'held', 'dependabot', 'findings', 'not-reviewed', 'failed', 'fork']) {
+    for (const dependabot of [false, true]) {
+      const b = renderComment({ sha: '4d1e0f2aaaa', outcome, findings: [fnd({})], failure: 'out of credit',
+        material: m, matchers, dependabot });
+      assert.ok(!/approved|safe|passed|lgtm/i.test(b), outcome);
+    }
+  }
+});
+test("a PR of Dependabot's: the comment says to test it, then merge it by hand, and to read a .github/ change", () => {
+  const body = renderComment({ sha: '4d1e0f2aaaa', outcome: 'dependabot', material, matchers, dependabot: true });
+  assert.ok(body.startsWith(`${MARKER}\n**Security review of \`4d1e0f2\`**: ${headline('dependabot')}`));
+  for (const w of ['Nobody has run the tests on it', 'npm view <package> time', 'a week old', 'wait, or merge knowing',
+    '`make deps` and `make test`', '`make test-package` if the root\'s lockfile changed',
+    "`make deps` doesn't install `.github/security-review`'s packages", '`npm ci --ignore-scripts` there',
+    'note 118']) assert.ok(body.includes(w), w);
+  assert.ok(body.endsWith('Then merge it by hand.'), 'the merge by hand comes last');
+  assert.ok(!body.includes('.github/` yourself'), 'no word of .github/ when it changes nothing there');
+  const both = renderComment({ sha: '4d1e0f2aaaa', outcome: 'dependabot',
+    material: { ...material, touchesGithub: true }, matchers, dependabot: true });
+  assert.ok(both.includes('Read the change to `.github/` yourself first.'));
+  assert.ok(both.indexOf('.github/` yourself') < both.indexOf('make deps'), 'that first, then the tests');
+  assert.ok(both.includes('make test-package'));
+  const times = (text) => text.split('.github/` yourself').length - 1;
+  const held = renderComment({ sha: '4d1e0f2aaaa', outcome: 'held', material: { ...material, touchesGithub: true },
+    matchers });
+  assert.equal(times(held), 1, "a held PR's comment says it once");
+  const found = renderComment({ sha: '4d1e0f2aaaa', outcome: 'findings', findings: [fnd({})],
+    material: { ...material, touchesGithub: true }, matchers, dependabot: true });
+  assert.equal(times(found), 0, "with findings, the findings' advice and the tests, as for any PR with findings");
+  const bare = renderComment({ sha: '4d1e0f2aaaa', outcome: 'dependabot', matchers, dependabot: true });
+  assert.ok(bare.endsWith('Then merge it by hand.') && times(bare) === 0, 'without the material, no word of .github/');
+});
+test("a PR of Dependabot's gets that advice whatever the outcome, after the outcome's own; no other PR does", () => {
+  const m = { ...material, notReviewed: [{ path: 'f0', commit: null, why: 'binary' }] };
+  const cases = [['findings', [fnd({})], 'build the branch again'], ['not-reviewed', [], 'Read those files yourself'],
+    ['failed', [], 'to run it again'], ['failed', [fnd({})], 'build the branch again'], ['dependabot', [], null]];
+  for (const [outcome, findings, own] of cases) {
+    const o = { sha: '4d1e0f2aaaa', outcome, findings, failure: 'out of credit', material: m, matchers };
+    const theirs = renderComment({ ...o, dependabot: true });
+    assert.ok(theirs.includes('Nobody has run the tests on it') && theirs.includes('npm ci --ignore-scripts'), outcome);
+    if (own) {
+      assert.ok(theirs.includes(own), `${outcome}: its own advice`);
+      assert.ok(theirs.indexOf(own) < theirs.indexOf('Nobody has run'), `${outcome}: its own advice first`);
+    }
+    assert.ok(!renderComment(o).includes('Nobody has run'), `${outcome}: none for a PR that isn't Dependabot's`);
   }
 });
 test('withMergeNote adds the note once and replaces it after', () => {

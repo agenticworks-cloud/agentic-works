@@ -243,7 +243,7 @@
   },
   "devDependencies": {
     "esbuild": "0.28.2",
-    "jsdom": "^25.0.0",
+    "jsdom": "^29.1.1",
     "prosemirror-commands": "1.7.2",
     "prosemirror-dropcursor": "1.8.4",
     "prosemirror-gapcursor": "1.4.1",

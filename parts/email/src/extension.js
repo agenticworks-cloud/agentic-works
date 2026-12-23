@@ -21,6 +21,7 @@ const { tldrMessages } = require('./ask');
 const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
 const { createCounts, dayOf } = require('./counts');
 const { ccOnly } = require('./rules');
+const { addRule } = require('./addRule');
 const { EmailSidebar } = require('./sidebar');
 const { Threads, VIEW_TYPE, isHttps } = require('./thread');
 const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
@@ -38,6 +39,18 @@ const AGENT_FILES = 'agentFiles';   // email.agentFiles: whether the copies are 
 const TEAMS_SWITCH = 'teams.enabled';   // agenticWorks.teams.enabled, the setting that switches the Teams part
 // the first line of needs-you.email, the list of what needs him, at the top of ~/.cache/agentic-works (note 129)
 const LIST_TITLE = "Needs you in Email: the email threads waiting on you now, newest first. Written by Agentic Works' Email part.";
+// Add rule's line in the sidebar (note 139): why an email stays out of Needs you, and why no rule was made
+const RULE_STAYS_OUT = { left: 'it has left the Inbox', before: 'it came before Needs you started', answered: 'you answered it', cleared: 'you cleared it' };
+const RULE_FAILED = {
+  gone: { text: 'This email is gone: no rule was added.', retry: false },
+  cannot: { text: "This email can't have a rule: no rule was added.", retry: false },
+  unreachable: { text: "Couldn't reach Microsoft: no rule was added.", retry: true },
+  // the sign-in over meanwhile (a lost one, say): Add rule stops before it writes anything
+  stale: { text: "Couldn't reach Microsoft: no rule was added.", retry: true },
+};
+// Email: Needs You Rules (note 139), with no rule to list: how to add one, or how many rules' files can't be read
+const NO_RULES = 'No Needs you rules yet. Add one with Needs me on an email in the Inbox.';
+const NO_RULES_READ = (n) => `No Needs you rules can be shown: ${n === 1 ? 'a rule' : `${n} rules`} can't be read.`;
 
 let current = null;
 
@@ -145,6 +158,8 @@ function activate(context, deps = {}) {
   // the page's search box (Sean, 2026-12-15): 🔍 opens it, and adds one to `focus`, which puts the cursor in it; it
   // stays open while a search shows, and closes with the search, at his next pick, and at Sign Out
   const box = { open: false, focus: 0 };
+  let ruleLine = null;        // Add rule's line (note 139): { emailId, kind: 'adding' | 'out' | 'failed', text, retry }
+  let ruleLineBy = null;      // the sign-in whose Add rule set the line; not in the state posted, as it holds functions
   let sentId = null;          // the id of Sent Items, once asked: the quick link names it by its Outlook name
 
   const isNode = (e) => !!e && (e.kind === 'folder' || e.kind === 'other' || e.kind === 'search');
@@ -187,6 +202,11 @@ function activate(context, deps = {}) {
     // each only while its row is still the email the page showed it for
     needsMe: ({ id, emailId }) => needsMe(id, emailId),
     clearAll: (rows) => clearAll(rows),
+    // Add rule on an Inbox row, and OK on its line (note 139)
+    addRule: (emailId) => { addRuleFor(emailId).catch(log); },
+    closeRuleLine: () => { ruleLine = null; refresh(); },
+    // Remove rule on a row's your rule, and from Email: Needs You Rules
+    removeRule: (key) => removeRule(key),
   };
   // hidden and always empty: its badge is the activity-bar badge, set on each check so it shows before the webview is ever opened
   const badgeView = vscode.window.createTreeView('pigeon.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
@@ -205,6 +225,7 @@ function activate(context, deps = {}) {
     const wasSearch = sel.key === 'search';
     if (next.key === 'search' && !wasSearch) beforeSearch = sel;
     sel = next;
+    ruleLine = null;
     const keep = openFor(sel);
     if (wasSearch && next.key !== 'search') folders.closeSearch();
     for (const node of had) if (!keep.includes(node) && node.kind !== 'search') folders.closed(node);
@@ -291,6 +312,70 @@ function activate(context, deps = {}) {
     threads.recount();   // their tabs, if open, at once, as Clear's
   }
 
+  const adding = new Map();   // email id → the sign-in whose Add rule of it is out: a second click reads nothing more
+
+  /**
+   * Add rule (note 139) from an Inbox row's email, only while signed in with the folder this window's account's. The
+   * line says it is being added, then how it went: none when the email is in Needs you, and Microsoft out of reach
+   * when the sign-in of the click is over, as nothing was written. Only the result of the email and the sign-in that
+   * set the line changes it: one of another email, or of an earlier sign-in, leaves it alone.
+   */
+  async function addRuleFor(emailId) {
+    const s = signIn;
+    if (shown !== 'ready' || !s || !ownFolder()) return;
+    // no check of knownAccount: each change of it also drops or replaces signIn, so s === signIn covers it
+    const alive = () => s === signIn && ownFolder();
+    ruleLine = { emailId, kind: 'adding', text: 'Adding the rule…', retry: false };
+    ruleLineBy = s;
+    refresh();
+    if (adding.get(emailId) === s) return;
+    adding.set(emailId, s);
+    let outcome = 'unreachable';
+    try {
+      // his addresses come with the Inbox's node, from the same read of the folder list
+      const inbox = placed().find((n) => n.other);
+      if (inbox) {
+        // asked again: another window may have signed in as another account as the line was drawn
+        outcome = alive() ? (await addRule({ mail: s.mail, store, emailId, inboxId: inbox.id, mine: folders.mine, hide: hideShort, now, alive })).outcome : 'stale';
+      }
+    } catch (e) {
+      log(`Add rule failed: ${e}`);   // an Error's name and message
+    } finally {
+      if (adding.get(emailId) === s) adding.delete(emailId);
+    }
+    if (disposed) return;
+    if (ruleLine && ruleLine.emailId === emailId && ruleLineBy === s) {
+      const why = RULE_STAYS_OUT[outcome];
+      const failed = RULE_FAILED[outcome];
+      ruleLine = why ? { emailId, kind: 'out', text: `Rule added. This email stays out: ${why}.`, retry: false }
+        : failed ? { emailId, kind: 'failed', ...failed } : null;
+    }
+    refresh();
+    // its tab, if open, at once, as Clear's: only 'in' writes a record, and after any other result it finds nothing new
+    threads.recount();
+  }
+
+  /** A rule goes (note 139), only while the folder is this window's account's: its rows stay up, without your rule. */
+  function removeRule(key) {
+    if (ownFolder()) store.removeRule(key);
+    refresh();
+  }
+
+  /** Email: Needs You Rules: the rules, oldest first; the one picked goes after a yes. */
+  async function listRules() {
+    if (!ownFolder()) return;
+    const account = knownAccount;
+    const { list, unreadable } = store.rules();
+    const items = list.map((r) => ({ label: r.subject, description: r.address, key: r.key }));
+    if (!items.length) { vscode.window.showInformationMessage(unreadable ? NO_RULES_READ(unreadable) : NO_RULES); return; }
+    const picked = await vscode.window.showQuickPick(items, { matchOnDescription: true });
+    if (!picked) return;
+    const yes = await vscode.window.showWarningMessage(`Remove the rule for emails from ${picked.description} with the subject "${picked.label}"?`,
+      { modal: true }, 'Remove rule');
+    // another account meanwhile: the rule asked about isn't this one's
+    if (yes === 'Remove rule' && knownAccount === account) removeRule(picked.key);
+  }
+
   // the page's state-screen buttons: Email's own commands, and no other
   const PAGE_COMMANDS = ['pigeon.signIn', 'pigeon.allowMail', 'pigeon.switchTeamsOn', 'pigeon.refresh'];
   function runCommand(id) {
@@ -309,7 +394,7 @@ function activate(context, deps = {}) {
   /** The page's rows, note and More… for the place `sel` shows. A place with nothing yet because its first read
    *  hasn't come back says so where its emails will be: a note marked `loading`, which the page pulses (Sean,
    *  2026-12-14). The reads after, once its emails show, say nothing. */
-  function placeOf(ready) {
+  function placeOf(ready, inNeeds) {
     const none = { rows: [], more: false, note: null };
     const loading = (text) => ({ ...none, note: { text, retry: false, loading: true } });
     if (!ready) return none;
@@ -324,7 +409,9 @@ function activate(context, deps = {}) {
     if (node.error === 'read') return { ...none, note: { text: kind === 'search' ? "Couldn't search." : NOTE_READ, retry: true } };
     if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
     if (node.rows == null) return loading(kind === 'search' ? 'Searching…' : 'Loading emails…');
-    const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort }));
+    // Needs me (note 139): on the Inbox's rows, Focused or Other, whose thread isn't in Needs you or the fold
+    const ruleable = (m) => sel.key === 'inbox' && !inNeeds.has(m.conversationId);
+    const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort, ruleable: ruleable(m) }));
     if (!rows.length && node.done) return { ...none, note: { text: kind === 'search' ? 'No emails found.' : 'Nothing here.', retry: false } };
     return { rows, more: !node.done, note: node.error === 'more' ? { text: "Couldn't read more.", retry: true } : null };
   }
@@ -344,7 +431,7 @@ function activate(context, deps = {}) {
     // the place he picked opens, and is read, now: a folder not found yet opens when the list is read
     if (node) for (const n of openFor(sel)) if (!n.open) folders.opened(n).catch(log);
     if (node && node.name) sel.name = node.name;
-    const place = placeOf(ready);
+    const place = placeOf(ready, new Set(records.map((r) => r.conversationId)));
     const inbox = node && (node.other || node.kind === 'other');
     const pickInfo = sel.key === 'search' ? { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords }
       : { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
@@ -353,10 +440,13 @@ function activate(context, deps = {}) {
     // Needs you's section: its emails, or one line, "Checking…" (pulsing) until a check has worked, then "Nothing needs you."
     const needsNote = !ready || up.length ? null
       : lastChecked != null ? { text: 'Nothing needs you.', retry: false } : { text: 'Checking…', retry: false, loading: true };
-    const rowOf = (r) => recordRow(r, now(), { tldr: tldrOn(), fold: r.fold });
+    // his rules (note 139): a row a rule let in says which, and the line says when a rule's file can't be read
+    const { list, unreadable } = ownFolder() ? store.rules() : { list: [], unreadable: 0 };
+    const rules = new Map(list.map((r) => [r.key, r]));
+    const rowOf = (r) => recordRow(r, now(), { tldr: tldrOn(), fold: r.fold, rules });
     sidebar.update({
       view: shown,
-      needs: { count: up.length, line: needsYouLine({ lastChecked, retrying, count: up.length }),
+      needs: { count: up.length, line: needsYouLine({ lastChecked, retrying, count: up.length, unreadable }),
         rows: up.map(rowOf), folded: records.filter((r) => r.fold).map(rowOf), note: needsNote },
       quickLinks: QUICK_LINKS,
       folders: ready ? inOrder(folders.list.top).map(({ node: n, depth }) => ({ key: n.id, name: n.name, indent: depth })) : [],
@@ -364,6 +454,7 @@ function activate(context, deps = {}) {
       tab: inbox ? sel.tab : null,
       searchBox: { open: box.open, words: folders.lastWords, focus: box.focus },
       ...place,
+      ruleLine,
     });
     // Needs you's counts (note 132), while the folder is this window's account's: each thread drawn, judged up or moved
     // down (on the day the verdict was made, on the counts' clock: Ruling 14), and each that left, cleared or answered,
@@ -380,6 +471,7 @@ function activate(context, deps = {}) {
     beforeSearch = sel;
     box.open = false;
     sentId = null;
+    ruleLine = null;
     folders.forget();
   }
 
@@ -889,6 +981,7 @@ function activate(context, deps = {}) {
     else if (shown === 'cantRead') { forceNext = true; flags.cantRead = false; recompute(); }
   });
   command('pigeon.clear', (row) => { if (row) clear(row.conversationId); });
+  command('pigeon.rules', listRules);
 
   // the copy of the thread in front, for the Agents part: null while its tab is hidden or copies are off
   command('pigeon.activeThreadFile', () => threads.activeFile());

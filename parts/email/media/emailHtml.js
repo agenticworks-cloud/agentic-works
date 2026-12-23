@@ -53,8 +53,10 @@
     'max-height', 'box-sizing', 'display', 'visibility', 'opacity', 'overflow', 'overflow-x', 'overflow-y', 'float', 'clear',
     'list-style-type', 'list-style-position', 'table-layout', 'caption-side', 'empty-cells'];
   // the displays an email may keep, those it lays out with; any other is left out. Nested, a ruby-text, an inline box of
-  // WebKit's and an inline flow-root crashed Chromium's renderer, and no email lays out with a ruby, a math, a display
-  // of two words, or its parent's (note 117).
+  // WebKit's and an inline flow-root crashed Chromium's renderer, and no email lays out with a ruby, a math, or its
+  // parent's (note 117). A display of two words is kept or not as Chromium reads it back: VS Code 1.94's (Chromium 124)
+  // reads a block flex as a flex, but an inline flow-root as itself, which is left out; Chrome 150 reads that as an
+  // inline-block, which is kept and counted as one. Either is safe.
   const DISPLAYS = new Set(['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'table',
     'inline-table', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-row', 'table-cell',
     'table-column-group', 'table-column', 'table-caption', 'list-item', 'flow-root', 'contents']);

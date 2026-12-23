@@ -211,17 +211,24 @@ test('changelog reads backwards from the last page', async () => {
   assert.strictEqual(calls[1].p, '/rest/api/3/issue/ACME-1/changelog'); assert.strictEqual(calls[1].q.maxResults, 100);
   assert.strictEqual(got[0].created >= iso(150), true);
   assert.ok(got.every((x, i) => i === 0 || got[i - 1].created <= x.created));
-  assert.deepStrictEqual(got[0].items, [{ field: 'assignee', from: 'x', to: 'y' }, { field: 'status', from: '1', to: '2' }]);
+  assert.deepStrictEqual(got[0].items, [{ field: 'assignee', from: 'x', to: 'y', toName: 'Y' }, { field: 'status', from: '1', to: '2', toName: 'Done' }]);
   assert.strictEqual(got[0].author.displayName, 'Ana Lima');
   const small = mk([{ values: [], total: 1 }, { values: [e(1, 1)], total: 1 }]); assert.strictEqual(small.api && (await small.api.changelog('ACME-1', iso(0))).length, 1);
   assert.strictEqual(small.calls[1].q.startAt, 0);
 });
+test("changelog: an item with no toString has toName null, not Object's own toString", async () => {
+  const e = { id: '1', author: { accountId: 'a1' }, created: iso(1), items: [{ field: 'resolution', from: '10', to: null }] };
+  const { api } = mk([{ values: [], total: 1 }, { values: [e], total: 1 }]);
+  assert.deepStrictEqual((await api.changelog('ACME-1', iso(0)))[0].items, [{ field: 'resolution', from: '10', to: null, toName: null }]);
+});
 test('issueForNeeds asks for the needed fields and returns who for people', async () => {
   const raw = { key: 'ACME-1', id: '1', fields: { summary: 'S', created: iso(1), description: { type: 'doc' },
-    creator: { accountId: 'c1', displayName: 'Ben Carter', accountType: 'atlassian', avatarUrls: { '48x48': 'u' } }, assignee: null } };
+    creator: { accountId: 'c1', displayName: 'Ben Carter', accountType: 'atlassian', avatarUrls: { '48x48': 'u' } }, assignee: null,
+    reporter: { accountId: 'r1', displayName: 'Ana Lima', accountType: 'atlassian' } } };
   const { api, calls } = mk([raw]);
   const i = await api.issueForNeeds('ACME-1');
-  assert.deepStrictEqual(calls[0].q, { fields: 'summary,created,description,creator,assignee' });
+  assert.deepStrictEqual(calls[0].q, { fields: 'summary,created,description,creator,assignee,reporter' });
+  assert.strictEqual(i.reporter.accountId, 'r1');
   assert.strictEqual(i.key, 'ACME-1'); assert.strictEqual(i.assignee, null); assert.strictEqual(i.creator.avatar, 'u'); assert.deepStrictEqual(i.description, { type: 'doc' });
   const err = Object.assign(new Error('no'), { status: 403 });
   await assert.rejects(mk([() => { throw err; }]).api.issueForNeeds('ACME-1'), (x) => x === err);

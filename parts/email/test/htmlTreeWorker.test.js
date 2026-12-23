@@ -4,19 +4,23 @@
 
 const test = require('node:test'); const assert = require('node:assert');
 const path = require('node:path'); const { spawnSync } = require('node:child_process');
-const { htmlTreeOf, stopHtmlTrees, DEADLINE_MS } = require('../src/htmlTreeWorker');
-const { treeOf } = require('../src/htmlTree');
+const own = require('../src/htmlTreeWorker');   // Email's own worker
+const { treeWorker, DEADLINE_MS } = own;
+const { treeOf, loadParser } = require('../src/htmlTree');
+test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
 
-const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
-// One tag with 30,000 attributes (200 KB): parse5 looks for each among those before it, about a second in one step.
-// Chromium reads it in 9 ms.
-const stuck = `<p ${many(30000, (i) => `a${i} `)}>x</p>`;
+// The trees below are made in a worker whose thread an email holds as long as it asks, in one step (heldTreeWorker.js),
+// as parse5 7 held it a second or more on one tag with 30,000 attributes: what stops a tree is seen stopping one there.
+const { htmlTreeOf, stopHtmlTrees } = treeWorker(path.join(__dirname, 'heldTreeWorker.js'));
+const held = (ms) => `<!--hold ${ms}--><p>x</p>`;
+const stuck = held(5000);   // longer than any deadline here
 const elapsed = async (f) => { const t = performance.now(); const r = await f(); return [r, performance.now() - t]; };
 
 test("an email's tree from the worker is its tree", async () => {
   const html = '<p>Hello <b>there</b></p><style>p{color:red}</style><div dir=auto>' + '<br>'.repeat(20000) + '</div>';
-  for (const h of ['<p>Hello</p>', html]) assert.deepStrictEqual(await htmlTreeOf(h), treeOf(h));
-  assert.strictEqual((await htmlTreeOf('<br>'.repeat(70000))).over, 'elements');
+  for (const h of ['<p>Hello</p>', html]) assert.deepStrictEqual(await own.htmlTreeOf(h), treeOf(h));
+  assert.strictEqual((await own.htmlTreeOf('<br>'.repeat(70000))).over, 'elements');
+  assert.deepStrictEqual(await htmlTreeOf(held(10)), treeOf(held(10)), 'the held worker makes the same tree');
 });
 
 test('a tree still being made at its deadline is stopped, and the email shows as text; the next is made by a new worker', async () => {
@@ -30,8 +34,9 @@ test('a tree still being made at its deadline is stopped, and the email shows as
 test("the host's thread goes on with its other work while the worker makes a tree", async () => {
   let ticks = 0;
   const timer = setInterval(() => ticks++, 10);
-  const [, ms] = await elapsed(() => htmlTreeOf(stuck));
+  const [t, ms] = await elapsed(() => htmlTreeOf(held(1000), { deadline: 5000 }));   // a second's work, in one step
   clearInterval(timer);
+  assert.strictEqual(t.over, null, 'made');
   assert.ok(ms > 300, `made in ${ms} ms`);
   assert.ok(ticks >= ms / 10 / 3, `the host's timers ran ${ticks} times in ${ms} ms`);
 });
@@ -102,9 +107,28 @@ test('Email stopping ends the tree being made and those asked for before it, sta
   assert.strictEqual((await htmlTreeOf('<p>x</p>')).over, null);
 });
 
+test("Email's own worker stops as the held one does: a tree asked of it before the stop isn't made; one after is", async () => {
+  const asked = own.htmlTreeOf('<p>x</p>');
+  own.stopHtmlTrees();
+  assert.strictEqual((await asked).over, 'failed');
+  assert.strictEqual((await own.htmlTreeOf('<p>x</p>')).over, null);
+});
+
 test("the worker doesn't keep the host running once its trees are made", () => {
   const worker = JSON.stringify(path.join(__dirname, '..', 'src', 'htmlTreeWorker'));
   const r = spawnSync(process.execPath, ['-e', `require(${worker}).htmlTreeOf('<p>x</p>').then((t) => console.log(t.over, t.tree.kids[0][0]))`],
     { encoding: 'utf8', timeout: 10000 });
   assert.deepStrictEqual([r.status, r.stdout.trim()], [0, 'null p']);
+});
+
+test("on a Node that can't require an ES module, the host still reads htmlTree's names and the worker still makes a tree", () => {
+  // parse5 8 is an ES module only, and Node first requires one at 20.19 and 22.12: VS Code 1.94, the oldest Agentic
+  // Works runs in, has Node 20.16. The host's thread reads htmlTree for its names (pictures.js), and the worker started
+  // from it runs the same Node. A tree asked of htmlTree before parse5 is imported has failed: none is made without it.
+  const src = (f) => JSON.stringify(path.join(__dirname, '..', 'src', f));
+  const script = `const { GONE, treeOf } = require(${src('htmlTree')});
+    const before = treeOf('<p>x</p>').over;
+    require(${src('htmlTreeWorker')}).htmlTreeOf('<p>x</p>').then((t) => console.log(GONE, before, t.over, t.tree && t.tree.kids[0][0]))`;
+  const r = spawnSync(process.execPath, ['--no-experimental-require-module', '-e', script], { encoding: 'utf8', timeout: 10000 });
+  assert.deepStrictEqual([r.status, r.stdout.trim()], [0, '- failed null p'], r.stderr);
 });

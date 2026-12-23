@@ -213,7 +213,8 @@ The chat Ask opens:
 - **The conversation has lines:** Teams and Email hand them to Ask with the rest of its spec, and the chat shows at once
   with the TL;DR at its end (*The chat*).
 - **It has none yet,** or the switch is off: exactly as today. A new chat waits with TL;DR in its box, and an existing
-  one is shown as it is.
+  one is shown as it is. Since 2026-12-22 that box is empty *(Sean, [note 111](111-open-chat.md), "A click sends
+  nothing")*.
 
 ### Other tabs *(Sean, to my proposal)*
 

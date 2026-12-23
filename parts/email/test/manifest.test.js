@@ -1,5 +1,5 @@
 'use strict';
-// Email's package.json: its container, its webview, the buttons on the view's title, and the two commands the Command
+// Email's package.json: its container, its webview, the buttons on the view's title, and the three commands the Command
 // Palette shows. The five states and the row buttons are drawn by the page, not contributed.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
@@ -8,7 +8,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 const part = JSON.parse(fs.readFileSync(path.join(root, 'part.json'), 'utf8'));
 const c = pkg.contributes;
 
-test('the part contributes the pigeon container, its webview and two palette commands', () => {
+test('the part contributes the pigeon container, its webview and three palette commands', () => {
   assert.deepStrictEqual(part, { id: 'email', title: 'Email', entry: 'src/extension.js', needs: ['teams'] });
   assert.deepStrictEqual(c.viewsContainers.activitybar, [{ id: 'pigeon', title: 'Email', icon: 'media/email.svg' }]);
   assert.deepStrictEqual(c.views, { pigeon: [{ id: 'pigeon.list', name: 'Email', type: 'webview' }, { id: 'pigeon.badge', name: 'Badge', when: 'false' }] });
@@ -20,14 +20,15 @@ test('the part contributes the pigeon container, its webview and two palette com
 
   assert.strictEqual(c.viewsWelcome, undefined, 'the states are the page\'s now');
 
-  // only Check Now shows in the palette, and Search while the checks run
+  // only Check Now shows in the palette, and Search and the rules while the checks run
+  assert.deepStrictEqual(c.commands.find((x) => x.command === 'pigeon.rules'), { command: 'pigeon.rules', title: 'Email: Needs You Rules' });
   const titles = Object.fromEntries(c.commands.map((x) => [x.command, x.title]));
   assert.strictEqual(titles['pigeon.refresh'], 'Email: Check Now');
   const hidden = c.menus.commandPalette.filter((e) => e.when === 'false').map((e) => e.command).sort();
-  const shown = ['pigeon.refresh', 'pigeon.search'];
+  const shown = ['pigeon.refresh', 'pigeon.search', 'pigeon.rules'];
   assert.deepStrictEqual(hidden, Object.keys(titles).filter((k) => !shown.includes(k)).sort());
   assert.deepStrictEqual(c.menus.commandPalette.filter((e) => e.when !== 'false'),
-    [{ command: 'pigeon.search', when: 'pigeon.state == ready' }]);
+    [{ command: 'pigeon.search', when: 'pigeon.state == ready' }, { command: 'pigeon.rules', when: 'pigeon.state == ready' }]);
 });
 
 test('Clear is a command the page runs; it has no row button of its own and is hidden from the palette', () => {

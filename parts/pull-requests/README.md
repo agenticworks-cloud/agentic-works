@@ -46,8 +46,8 @@ The first line that matches decides the row.
 | checks done/total | Checks are still running, or GitHub is still working out mergeability | nothing |
 | update branch | The branch is behind its base, and that blocks the merge (or may). Shown even while checks run, since updating restarts them | updates the branch in place: merges the base in, like GitHub's **Update branch** button |
 | needs human review | The review bot reviewed it but may not approve it (its reasons are in the tooltip), or a person's review is required | opens the PR on GitHub |
-| blocked | Blocked for another reason | opens the PR |
-| **merge** | GitHub would accept the merge | merges, after a confirm |
+| blocked | Blocked for another reason; the tooltip says what is known of it | opens the PR |
+| **merge** | GitHub would accept the merge. Also when GitHub says "blocked" only because some commits' messages break a rule that a squash merge's message meets: it then merges with squash, and the tooltip says so | merges, after a confirm |
 
 A failed check is shown even while other checks are still running, so you
 can start on it at once. Next to **merge** (and next to most other states),

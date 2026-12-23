@@ -3,6 +3,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
 const { createChecker } = require('../src/checker');
 const { createStore } = require('../src/store');
+const { ruleSubject } = require('../src/rules');
 
 const MIN = 60000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
 const T0 = Date.UTC(2026, 11, 6, 12, 0, 0);
@@ -52,6 +53,7 @@ const expired = () => Object.assign(new Error('The delta link has expired'), { n
 function setup() {
   const clock = { t: T0, now: () => clock.t };
   const store = createStore({ dir: tmp(), now: clock.now, watch: () => ({ close() {} }) });
+  store.account('u1');
   const mail = fakeMail();
   const checker = createChecker({ mail, store, now: clock.now, log: () => {} });
   const byId = () => Object.fromEntries(store.emails().map((r) => [r.id, r]));
@@ -212,6 +214,13 @@ test('Sent Items is read from the last check, and from its arrival only for an e
     assert.strictEqual(mail.calls.sentSince[1], fresh.receivedDateTime, 'the older of the two');
   });
 
+test('Sent Items is read from the earliest arrival of the emails that start counting, whatever their order', async () => {
+  const { mail, checker } = setup();
+  mail.deltas.push({ changed: [msg('late', { receivedDateTime: iso(T0 - 10 * MIN) }), msg('early', { receivedDateTime: iso(T0 - 50 * MIN) })] });
+  await checker.check();
+  assert.deepStrictEqual(mail.calls.sentSince, [iso(T0 - 50 * MIN)]);
+});
+
 test('an expired delta link starts again from the oldest email that counts; one no longer there is gone; '
   + 'answered and cleared stay', async () => {
   const { store, mail, checker, states } = setup();
@@ -330,6 +339,17 @@ test('a message with no sender name keeps an empty name', async () => {
   assert.deepStrictEqual(byId().a.from, { name: '', address: 'ana.silva@example.com' });
 });
 
+test('an email with no sender, or a sender with no address, is judged as from no one: it counts, its from empty', async () => {
+  const cases = [[undefined, { name: '', address: '' }], [{}, { name: '', address: '' }],
+    [{ emailAddress: { name: 'Ana Silva' } }, { name: 'Ana Silva', address: '' }]];
+  for (const [from, kept] of cases) {
+    const { mail, checker, byId } = setup();
+    mail.deltas.push({ changed: [msg('a', { from })] });
+    assert.strictEqual(await checker.check(), 'checked', JSON.stringify(from));
+    assert.deepStrictEqual(byId().a.from, kept, JSON.stringify(from));
+  }
+});
+
 test('a check whose sign-in is over by the end of any of its asks writes nothing from then on, and ends quietly', async () => {
   // what was written before: the email that left the Inbox is gone once the delta is read, while the sign-in is current
   const before = { me: 'counting', inboxDelta: 'counting', headers: 'gone', sentSince: 'gone' };
@@ -359,4 +379,146 @@ test('a record keeps the hidden subject and preview', async () => {
   const r = store.emails().find((x) => x.id === 'k');
   assert.strictEqual(r.subject, 'Key [secret ' + 'hidden: AWS access key]');
   assert.strictEqual(r.preview, 'use [secret ' + 'hidden: AWS access key]');
+});
+
+test('a record of a message with no subject or preview has none: only text is given to the hiding', async () => {
+  const { store, mail } = setup();
+  const checker = createChecker({ mail, store, now: () => T0, hide: (x) => x.replace('4321', '****') });
+  mail.deltas.push({ changed: [msg('a', { subject: undefined, bodyPreview: undefined })], deltaLink: 'd' });
+  assert.strictEqual(await checker.check(), 'checked');
+  const r = store.emails().find((x) => x.id === 'a');
+  assert.deepStrictEqual(['subject' in r, 'preview' in r], [false, false]);
+});
+
+// His own rules (note 139): asked before today's rules.
+
+const SENDER = 'notifications@acmecharge.example';
+const SUBJECT = 'Rate change at your station';
+const START = iso(T0 - 2 * HOUR);
+
+/** An automated sender's email, not To him, received after the rule's start. */
+function notice(id, over = {}) {
+  return msg(id, Object.assign({
+    from: { emailAddress: { name: 'AcmeCharge', address: SENDER } },
+    toRecipients: [{ emailAddress: { address: 'someone@acmecharge.example' } }],
+    subject: SUBJECT,
+  }, over));
+}
+const addRule = (store, over = {}) => store.addRule(Object.assign({ address: SENDER, subject: SUBJECT, start: START }, over));
+const auth = (value) => [{ name: 'Authentication-Results', value }];
+const PASS = auth('spf=pass; dkim=pass; dmarc=pass action=none; compauth=pass reason=100');
+const graphError = (status) => Object.assign(new Error('no headers'), { name: 'GraphError', status });
+
+test("a rule's match counts though its sender is automated and he isn't in To; its record names the rule", async () => {
+  const { store, mail, checker, byId } = setup();
+  const key = addRule(store);
+  const m = notice('a');
+  mail.headerMap.a = PASS;
+  mail.deltas.push({ changed: [m] });
+  await checker.check();
+  assert.deepStrictEqual(byId().a, Object.assign(recordOf(m), { rule: key, changedAt: T0 }));
+});
+
+test('the second of two rules can match', async () => {
+  const { clock, store, mail, checker, byId } = setup();
+  clock.t = T0 - MIN;
+  addRule(store, { subject: 'Another subject' });
+  clock.t = T0;
+  const key = addRule(store);
+  mail.headerMap.a = PASS;
+  mail.deltas.push({ changed: [notice('a')] });
+  await checker.check();
+  assert.strictEqual(byId().a.rule, key);
+});
+
+test("a rule's match from him, or a meeting message, is judged by today's rules", async () => {
+  const { store, mail, checker, states } = setup();
+  addRule(store);
+  addRule(store, { address: ME });
+  const fromMe = notice('mine', { from: { emailAddress: { name: 'Sean', address: ME } } });
+  const event = notice('event', { '@odata.type': '#microsoft.graph.eventMessageRequest' });
+  mail.deltas.push({ changed: [fromMe, event] });
+  await checker.check();
+  assert.deepStrictEqual(states(), {});
+  assert.deepStrictEqual(mail.calls.headers, []);
+});
+
+test('from outside, a confirmed sender counts unmarked; a fail, a soft pass, no verdict, a 403 and a 404 count marked',
+  async () => {
+    const { store, mail, checker, byId } = setup();
+    const key = addRule(store);
+    mail.headerMap.pass = PASS;
+    mail.headerMap.fail = auth('dmarc=fail; compauth=fail reason=000');
+    mail.headerMap.soft = auth('dmarc=none; compauth=softpass reason=201');
+    mail.headerMap.none = [];
+    const failing = { forbidden: graphError(403), missing: graphError(404) };
+    mail.hooks.headers = async (id) => { if (failing[id]) throw failing[id]; };
+    const ids = ['pass', 'fail', 'soft', 'none', 'forbidden', 'missing'];
+    mail.deltas.push({ changed: ids.map((id) => notice(id)) });
+    await checker.check();
+    const kept = byId();
+    assert.deepStrictEqual(mail.calls.headers, ids, 'one header read for each');
+    assert.deepStrictEqual(ids.map((id) => kept[id].rule), ids.map(() => key));
+    assert.strictEqual('unconfirmed' in kept.pass, false);
+    assert.deepStrictEqual(ids.slice(1).map((id) => kept[id].unconfirmed), [true, true, true, true, true]);
+  });
+
+test("from outside, headers unreadable for another reason (a 500) fail the check, which writes no record for it",
+  async () => {
+    const { store, mail, checker, states } = setup();
+    addRule(store);
+    mail.hooks.headers = async () => { throw graphError(500); };
+    mail.deltas.push({ changed: [notice('a')] });
+    await assert.rejects(checker.check(), { name: 'GraphError', status: 500 });
+    assert.deepStrictEqual(states(), {});
+    assert.strictEqual(store.check(), null);
+  });
+
+test("a sender from inside isn't checked: no header read, no mark", async () => {
+  const { store, mail, checker, byId } = setup();
+  const address = 'notifications@example.com';
+  const key = addRule(store, { address });
+  mail.deltas.push({ changed: [notice('a', { from: { emailAddress: { name: 'Tickets', address } } })] });
+  await checker.check();
+  assert.strictEqual(byId().a.rule, key);
+  assert.strictEqual('unconfirmed' in byId().a, false);
+  assert.deepStrictEqual(mail.calls.headers, []);
+});
+
+test('a rule with no address (a file written by hand, say) and an email from no address: nothing to check, no mark', async () => {
+  const { store, mail, checker, byId } = setup();
+  addRule(store, { address: '' });
+  mail.deltas.push({ changed: [notice('a', { from: undefined })] });
+  assert.strictEqual(await checker.check(), 'checked');
+  assert.deepStrictEqual([byId().a.state, 'unconfirmed' in byId().a, mail.calls.headers], ['counting', false, []]);
+});
+
+test("with no rule matching, today's rules judge it", async () => {
+  const { mail, checker, states } = setup();
+  mail.deltas.push({ changed: [notice('a')] });
+  await checker.check();
+  assert.deepStrictEqual(states(), {});
+  assert.deepStrictEqual(mail.calls.headers, []);
+});
+
+test("an older notice reported again, arrived before the rule's start, doesn't match; one after it does", async () => {
+  const { store, mail, checker, states } = setup();
+  addRule(store);
+  mail.headerMap.after = PASS;
+  mail.deltas.push({ changed: [notice('before', { receivedDateTime: iso(T0 - 3 * HOUR) }), notice('after')] });
+  await checker.check();
+  assert.deepStrictEqual(states(), { after: 'counting' });
+  assert.deepStrictEqual(mail.calls.headers, ['after']);
+});
+
+test('a notice whose subject the secret check hides matches its rule', async () => {
+  const hide = (t) => t.replace(/tok_\w+/g, '[secret hidden: x]');
+  const { store, mail, byId } = setup();
+  const checker = createChecker({ mail, store, now: () => T0, hide });
+  const key = addRule(store, { subject: ruleSubject('Code tok_abc', hide) });
+  mail.headerMap.a = PASS;
+  mail.deltas.push({ changed: [notice('a', { subject: 'Code tok_abc' })] });
+  await checker.check();
+  assert.strictEqual(byId().a.rule, key);
+  assert.strictEqual(byId().a.subject, 'Code [secret hidden: x]');
 });

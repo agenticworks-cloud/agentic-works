@@ -78,6 +78,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert.strictEqual(memento._dump()['perch.sessions.v1'], undefined, 'nothing persisted until the user opens a tab');
   commands['perch.stop'](); commands['perch.closeTab'](); await commands['perch.handoff']();   // all safe with no tabs
   v1.fire({ type: 'send', sid: 'nope', text: 'x' });                                          // unknown tab is ignored
+  assert(!v1.got.some((m) => m.type === 'sent'), 'nor is a send to a tab that is gone taken: its page keeps the text');
 
   // the user opens one of each
   v1.fire({ type: 'new', kind: 'claude' });
@@ -102,6 +103,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
 
   // a message goes to its own tab only, and titles the tab
   v1.fire({ type: 'send', sid: c1, text: 'explain the  flush   bug in detail please' });
+  // the page hears that the message was taken, once, so it can let the text go (a page whose host is gone keeps it)
+  assert.deepStrictEqual(v1.got.filter((m) => m.type === 'sent'), [{ type: 'sent', sid: c1 }], 'the side bar\'s page is told the message was taken');
   assert.strictEqual(created.length, 1, 'one agent for one used tab');
   assert.deepStrictEqual(ui.contexts.filter((c) => c[0] === 'perch.messageSent'), [['perch.messageSent', true]], 'Agentic Works\' walkthrough is told a message was sent');
   assert(v1.events(c1).some((e) => e.kind === 'text'), 'answer on the claude tab');
@@ -366,6 +369,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       p.fire({ type: 'ready' }); await flush();
       const turn = async (text) => { p.fire({ type: 'send', sid, text }); await flush(); return [p.iconPath.light.fsPath, p.iconPath.dark.fsPath]; };
       const first = await turn('hold while it is drawn');   // "hold": the fake agent works until finish()
+      assert.deepStrictEqual(p.got.filter((m) => m.type === 'sent'), [{ type: 'sent', sid }], 'an editor tab\'s page is told the message was taken');
       assert.deepStrictEqual(first.map((f) => fs.readFileSync(f, 'utf8')), ['<svg>drawn, black</svg>', '<svg>drawn, white</svg>'], 'the company\'s working icon, light and dark');
       assert.deepStrictEqual(first.map((f) => path.dirname(f)), [copies, copies], 'a copy, in the part\'s own storage');
       // the tab's page draws the same copy at the head of its working line, in place of the spinner (Sean, 2026-12-02:
@@ -735,7 +739,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   const v7 = fakeView(); cfgd.registered['perch.main'].resolveWebviewView(v7.view); v7.fire({ type: 'ready' }); await flush();
   v7.fire({ type: 'new', kind: 'claude' }); v7.fire({ type: 'new', kind: 'codex' });
   assert.deepStrictEqual(v7.lastTabs().tabs.map((x) => [x.model, x.effort]), [['fable', 'high'], ['gpt-internal-9', '']], 'defaults from settings');
-  assert.deepStrictEqual(v7.lastTabs().tabs[1].models.slice(-1)[0], { value: 'gpt-internal-9', label: 'gpt-internal-9', title: 'not in the agent\'s model list' });
+  assert.deepStrictEqual(v7.lastTabs().tabs[1].models.slice(-1)[0], { value: 'gpt-internal-9', label: 'gpt-internal-9', title: 'not in the agent\'s model list', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: '' },
+    'with any effort the agent lists for a model, as the pill\'s list offers under it (note 110)');
   v7.fire({ type: 'send', sid: v7.lastTabs().tabs[0].id, text: 'go' });
   assert.deepStrictEqual([created[created.length - 1].o.model, created[created.length - 1].o.effort], ['fable', 'high'], 'claude starts with the configured model and effort');
 
@@ -743,8 +748,17 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   const bare = install(undefined, { catalogs: { claude: new Error('no cli'), codex: null } });
   const v8 = fakeView(); bare.registered['perch.main'].resolveWebviewView(v8.view); v8.fire({ type: 'ready' }); await flush();
   v8.fire({ type: 'new', kind: 'claude' }); v8.fire({ type: 'new', kind: 'codex' });
-  assert.deepStrictEqual(v8.lastTabs().tabs.map((x) => x.models), [[{ value: '', label: 'default', title: 'The model the agent picks by default' }], [{ value: '', label: 'default', title: 'The model the agent picks by default' }]]);
+  assert.deepStrictEqual(v8.lastTabs().tabs.map((x) => x.models), [
+    [{ value: '', label: 'default', title: 'The model the agent picks by default', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: '' }],
+    [{ value: '', label: 'default', title: 'The model the agent picks by default', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultEffort: '' }],
+  ], 'each with the vendor\'s own efforts, for the pill\'s list to offer under it (note 110)');
   assert.deepStrictEqual(vals(v8.lastTabs().tabs[0].efforts), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  // a pick in the pill's list works without a catalog too: the default at one of those efforts; and the fast-mode toggle
+  // has none to turn on, with no list to say the model has it
+  v8.fire({ type: 'setChoice', sid: v8.lastTabs().tabs[0].id, model: '', effort: 'xhigh' }); v8.fire({ type: 'setFast', sid: v8.lastTabs().tabs[0].id, value: true });
+  assert.deepStrictEqual([v8.lastTabs().tabs[0].effort, v8.lastTabs().tabs[0].fast], ['xhigh', false]);
+  v8.fire({ type: 'setChoice', sid: v8.lastTabs().tabs[0].id, model: '', effort: 'minimal' });
+  assert.strictEqual(v8.lastTabs().tabs[0].effort, '', 'a Codex level is none of Claude\'s');
   v8.fire({ type: 'setEffort', sid: v8.lastTabs().tabs[0].id, value: 'high' }); v8.fire({ type: 'send', sid: v8.lastTabs().tabs[0].id, text: 'go' });
   assert.strictEqual(created[created.length - 1].o.effort, 'high', 'effort still works without a catalog');
 
@@ -1855,8 +1869,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     global.Date = RealDate;
   }
   {
-    // A tab's topic (src/topic.js): a message of six words or more asks Haiku, headless and in the background, whether it
-    // starts another subject; the answer is shown with the tab and kept with it. Shorter messages ask nothing.
+    // A tab's topic (src/topic.js): a message of six words or more asks Haiku, headless and in the background, with the
+    // agent's last answer before it, whether it is about another piece of work; the answer is shown with the tab and kept
+    // with it. Shorter messages ask nothing.
     const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
     const Topic = require('../src/topic');
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-'));
@@ -1878,8 +1893,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     await flush();
     assert.strictEqual(spawns.length, 0, 'nothing asked for a short message before any answer');
 
-    // a long one: one run, on Haiku, without the session and not saved as one of its own, in the tab's folder; the turn
-    // goes ahead without waiting for it
+    // a long one: one run, on Haiku, without the session and not saved as one of its own, in the tab's folder, with the
+    // answer before it (Sean, 2026-12-22: works5's topic stayed "pr 622 merge safety" through his request to fix the
+    // security alerts, asked without it); the turn goes ahead without waiting for it
     const LONG = 'please find out why the secret check fires on tool output';
     const delays = [], realSetTimeout = global.setTimeout;
     global.setTimeout = (f, ms, ...r) => { delays.push(ms); return realSetTimeout(f, ms, ...r); };
@@ -1888,7 +1904,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     await until(() => spawns.length);
     assert.strictEqual(spawns.length, 1);
     assert.strictEqual(spawns[0].exe, '/opt/claude');
-    assert.deepStrictEqual(spawns[0].args, ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, require('../src/gateway').signInSettings())), Topic.prompt('', LONG)]);
+    assert.deepStrictEqual(spawns[0].args, ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, require('../src/gateway').signInSettings())), Topic.prompt('', LONG, undefined, 'answer to yes')]);
     assert(!spawns[0].args.includes('--resume'), 'the session is not loaded');
     assert(spawns[0].args.includes('--no-session-persistence'), "nor kept as a session: Claude Code would save one with the folder's, and Sessions would list it");
     assert.strictEqual(spawns[0].o.cwd, work, "the tab's folder");
@@ -1900,10 +1916,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(topic('tab-t'), 'secret check in tool output', 'the answer reaches the page with the tab');
     assert.strictEqual(kept('tab-t'), 'secret check in tool output', 'and is kept with it');
 
-    // SAME: the topic stays; the current topic is what Haiku is given
+    // SAME: the topic stays; the current topic is what Haiku is given, with the answer before the message
     const LONG2 = 'and now check whether the same rule fires on the diff too';
     v.fire({ type: 'send', sid: 'tab-t', text: LONG2 }); await until(() => spawns.length > 1);
-    assert.strictEqual(spawns[1].args[spawns[1].args.length - 1], Topic.prompt('secret check in tool output', LONG2));
+    assert.strictEqual(spawns[1].args[spawns[1].args.length - 1], Topic.prompt('secret check in tool output', LONG2, undefined, 'answer to ' + LONG));
     answer(1, 'SAME.\n'); await flush(); await wait(10);
     assert.strictEqual(topic('tab-t'), 'secret check in tool output');
 
@@ -1974,7 +1990,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // Haiku goes on: given the user's topic, its SAME keeps it, and a new topic of its own replaces it
     const LONG3 = 'now look at why the release notes skip the panel changes';
     v.fire({ type: 'send', sid: 'tab-t', text: LONG3 }); await until(() => spawns.length > 11);
-    assert.strictEqual(spawns[11].args[spawns[11].args.length - 1], Topic.prompt('my own topic', LONG3));
+    assert.strictEqual(spawns[11].args[spawns[11].args.length - 1], Topic.prompt('my own topic', LONG3, undefined, 'answer to and after that the budget reader needs a closer look'));
     answer(11, 'SAME'); await flush(); await wait(10);
     assert.strictEqual(topic('tab-t'), 'my own topic');
     v.fire({ type: 'send', sid: 'tab-t', text: LONG3 }); await until(() => spawns.length > 12);
@@ -2021,7 +2037,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const said = (id = 'tab-r') => m.ui.traces.filter((l) => l.includes(` topic of tab ${id} `)).map((l) => l.slice(l.indexOf(' ') + 1));
     const send = async (text, sid = 'tab-r') => { const n = spawns.length; v.fire({ type: 'send', sid, text }); await until(() => spawns.length > n); return spawns.length > n; };
     const quiet = async (text, sid = 'tab-r') => { const n = spawns.length; v.fire({ type: 'send', sid, text }); await flush(); await wait(20); return spawns.length === n; };
-    const REPLY = ' (a reply: asked with the answer before it)';
+    const REPLY = ' (a reply: asked about the answer\'s work)';
 
     // its first message, short: no answer before it, nothing asked
     assert(await quiet('hi'), 'nothing asked');
@@ -2050,12 +2066,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     await until(() => said().length === 4);
     assert.strictEqual(said()[3], 'topic of tab tab-r "R": not taken, no topic: "' + Topic.gist('The user is asking\nabout the knot icon of the Codex tabs, which goes on with the busy icon of the sub-agents, so the topic stays as it is') + '"' + REPLY);
     assert.strictEqual(topic(), 'busy icon for sub-agents');
-    // an answer overtaken by a later message's question: not taken, and said; a long message is asked as before, and its
-    // answer said without the reply's words
+    // an answer overtaken by a later message's question: not taken, and said; a long message is asked with the answer too,
+    // in the message's own question, and its answer said without the reply's words
     assert.strictEqual(await send('fine'), true);
     const LONG = 'now look at why the release notes skip the panel changes';
     assert.strictEqual(await send(LONG), true);
-    assert.strictEqual(asked(5), Topic.prompt('busy icon for sub-agents', LONG), 'a long message: without the answer');
+    assert.strictEqual(asked(5), Topic.prompt('busy icon for sub-agents', LONG, undefined, 'answer to fine'), 'a long message: with the answer');
+    assert.notStrictEqual(asked(5), Topic.prompt('busy icon for sub-agents', LONG), 'which is in its question');
     answer(4, 'release notes'); await until(() => said().length === 5);
     assert.strictEqual(said()[4], 'topic of tab tab-r "R": not taken, asked again or set since: "release notes"' + REPLY);
     answer(5, 'release notes panel'); await until(() => topic() === 'release notes panel');
@@ -2109,7 +2126,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // the company's rule alone, and its limit
     const LONG = 'here is the handoff from works4 about the topic rules list';
     v.fire({ type: 'send', sid: 'tab-r', text: LONG }); await until(() => spawns.length);
-    assert.strictEqual(spawns[0].args[spawns[0].args.length - 1], Topic.prompt('', LONG, { company: COMPANY }));
+    assert.strictEqual(spawns[0].args[spawns[0].args.length - 1], Topic.prompt('', LONG, { company: COMPANY }, 'answer to hi'));
     answer(0, 'abc-123 handoff of the topic rules list'); await until(() => v.tab('tab-r').topic);
     assert.strictEqual(v.tab('tab-r').topic, 'abc-123 handoff of the topic rules list', 'seven words: too many by Agentic Works\' 4 and two over, not by the company\'s 6');
 
@@ -2118,7 +2135,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.writeFileSync(ruleR, `---\nwords: 8\n---\n${TAB.rule}\n`);
     const LONG2 = 'and here is the second handoff from works4 about the rules list';
     v.fire({ type: 'send', sid: 'tab-r', text: LONG2 }); await until(() => spawns.length > 1);
-    assert.strictEqual(spawns[1].args[spawns[1].args.length - 1], Topic.prompt('abc-123 handoff of the topic rules list', LONG2, { company: COMPANY, tab: TAB }));
+    assert.strictEqual(spawns[1].args[spawns[1].args.length - 1], Topic.prompt('abc-123 handoff of the topic rules list', LONG2, { company: COMPANY, tab: TAB }, 'answer to ' + LONG));
     answer(1, 'works4 handoff of the topic rules list for each tab'); await until(() => v.tab('tab-r').topic !== 'abc-123 handoff of the topic rules list');
     assert.strictEqual(v.tab('tab-r').topic, 'works4 handoff of the topic rules list for each tab', 'ten words: too many by the company\'s 6 and two over, not by the tab\'s 8');
 
@@ -2306,7 +2323,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.catalog.codex = { defaultModel: { label: 'GPT-6-Sol', slug: 'gpt-6-sol', efforts: ['low', 'high'] }, models: [{ value: 'gpt-6-sol', label: 'GPT-6-Sol', efforts: ['low', 'high'] }, { value: 'gpt-5.5', label: 'GPT-5.5', efforts: ['high'] }] };
     const sendX = async (text) => { const n = spawns.length; v.fire({ type: 'send', sid: 'tab-x', text }); await until(() => spawns.length > n); return spawns[spawns.length - 1].args; };
     tx.model = 'gpt-6-sol';
-    assert.deepStrictEqual(await sendX('and then a second plan for the older file format'), [...head, '-m', 'gpt-6-sol', '-c', 'model_reasoning_effort="low"', Topic.prompt('acme gateway topic', 'and then a second plan for the older file format')]);
+    assert.deepStrictEqual(await sendX('and then a second plan for the older file format'), [...head, '-m', 'gpt-6-sol', '-c', 'model_reasoning_effort="low"', Topic.prompt('acme gateway topic', 'and then a second plan for the older file format', undefined, 'answer to ' + X1)]);
     tx.model = 'gpt-5.5';
     assert.deepStrictEqual((await sendX('and a third plan for the format before that one')).slice(head.length, -1), ['-m', 'gpt-5.5'], 'no low effort on a model without it');
     tx.model = '';
@@ -2414,7 +2431,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(spawns.length, n2 + 2, "the earlier question's answer would not be taken: not asked again");
     answer(n2 + 1, BEDROCK + '\n', 1, 'stderr'); await until(() => spawns.length > n2 + 2);
     assert.strictEqual(spawns.length, n2 + 3, 'the later one asked again');
-    assert.deepStrictEqual([model(n2 + 2), spawns[n2 + 2].args[spawns[n2 + 2].args.length - 1]], ['fable', Topic.prompt('', B2)]);
+    assert.deepStrictEqual([model(n2 + 2), spawns[n2 + 2].args[spawns[n2 + 2].args.length - 1]], ['fable', Topic.prompt('', B2, undefined, 'answer to ' + B1)]);
     answer(n2 + 2, 'settings migration plan'); await until(() => v.tab('tab-b').topic === 'settings migration plan');
     assert.strictEqual(said(t2).filter((l) => /no Haiku on its profile/.test(l)).length, 1, 'said once for the profile');
     m.perch.dispose();
@@ -3382,7 +3399,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     e.perch.dispose();
 
     // ---- perch.openItemChat (note 111): the one Claude chat for an item, found and shown with nothing sent, or made with
-    // TL;DR in its box, unsent, and a sentence naming the item kept for its first message. The records are in the part's
+    // its box empty, and a sentence naming the item kept for its first message. The records are in the part's
     // global state; claims and the open-tabs list beside the projects folder.
     {
       const ItemChats = require('../src/itemChats');
@@ -3400,13 +3417,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const here = path.basename(process.cwd());
       knobs.noSession = true; knobs.hold = true;   // the first turn's session id comes when the test gives it
       try {
-        // new item: a Claude tab in the window's folder, named, with the item's tooltip and TL;DR in its box; nothing sent,
+        // new item: a Claude tab in the window's folder, named, with the item's tooltip and its box empty; nothing sent,
         // no agent started; the sentence naming the item kept for its first message
         const s0 = created.length;
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', tooltip: 'PROJ-1 Fix it', about: 'About PROJ-1.' }), { result: 'created' });
         const t1 = last();
         assert.deepStrictEqual([t1.kind, t1.title, t1.itemKey, t1.tip, t1.workdir(), t1.records, boxed(t1), created.length],
-          ['claude', 'PROJ-1', 'jira:PROJ-1', 'PROJ-1 Fix it', process.cwd(), ['About PROJ-1.'], ['TL;DR'], s0]);
+          ['claude', 'PROJ-1', 'jira:PROJ-1', 'PROJ-1 Fix it', process.cwd(), ['About PROJ-1.'], [''], s0]);
+        assert.ok(c.ui.traces.some((l) => l.endsWith(` openItemChat jira:PROJ-1: a new chat "PROJ-1" in ${process.cwd()}, its box empty`)), 'its line says so');
         assert.strictEqual(cv.lastTabs().tabs.find((x) => x.id === t1.id).tip, 'PROJ-1 Fix it', 'the page has the tooltip');
         assert.strictEqual(cv.lastTabs().active, t1.id);
         assert.deepStrictEqual(claimOf('jira:PROJ-1').map((x) => x.pid), [process.pid], 'claimed until its session id comes');
@@ -3415,7 +3433,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const n1 = count();
         cv.fire({ type: 'new', kind: 'claude' }); assert.notStrictEqual(cv.lastTabs().active, t1.id);
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', about: 'About PROJ-1.' }), { result: 'opened' });
-        assert.deepStrictEqual([cv.lastTabs().active, count(), created.length, boxed(t1), t1.records], [t1.id, n1 + 1, s0, ['TL;DR'], ['About PROJ-1.']]);
+        assert.deepStrictEqual([cv.lastTabs().active, count(), created.length, boxed(t1), t1.records], [t1.id, n1 + 1, s0, [''], ['About PROJ-1.']]);
         // its claim is written again with the minute's rewrite while it waits, so another window never takes it for one left
         // behind, however long it waits
         const f1 = fs.readdirSync(claims).find((f) => JSON.parse(fs.readFileSync(path.join(claims, f), 'utf8')).key === 'jira:PROJ-1');
@@ -3445,7 +3463,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // clicked again, its tab open and idle: shown, nothing sent or typed, no new tab
         cv.fire({ type: 'new', kind: 'claude' }); assert.notStrictEqual(cv.lastTabs().active, t1.id);   // another tab in front
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', about: 'About PROJ-1.' }), { result: 'opened' });
-        assert.deepStrictEqual([cv.lastTabs().active, a1.sent.length, count(), boxed(t1)], [t1.id, 1, n1 + 2, ['TL;DR']]);
+        assert.deepStrictEqual([cv.lastTabs().active, a1.sent.length, count(), boxed(t1)], [t1.id, 1, n1 + 2, ['']]);
         // in the middle of a turn: shown all the same
         a1.emit({ kind: 'busy', busy: true });
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', about: 'About PROJ-1.' }), { result: 'opened' });
@@ -3472,7 +3490,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         await put('jira:PROJ-4', { session: 'sess-nowhere', dir: work });
         const n4 = count();
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-4', name: 'PROJ-4', about: 'About PROJ-4.' }), { result: 'created' });
-        assert.deepStrictEqual([count(), last().title, last().agentSessionId, recs()['jira:PROJ-4'], boxed(last())], [n4 + 1, 'PROJ-4', null, undefined, ['TL;DR']]);
+        assert.deepStrictEqual([count(), last().title, last().agentSessionId, recs()['jira:PROJ-4'], boxed(last())], [n4 + 1, 'PROJ-4', null, undefined, ['']]);
         // its first message's turn ends with no session id (not signed in): the claim goes, the tab stays a plain chat, and
         // the next click makes another
         cv.fire({ type: 'send', sid: last().id, text: 'TL;DR' }); await flush();
@@ -3503,9 +3521,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const s7 = created.length;
         assert.deepStrictEqual(await open({ key: 'pr:seanahn/kestrel#33', name: 'PR-33', about: 'About PR 33.', pr: { url: PR(33) } }), { result: 'opened' });
         assert.deepStrictEqual([last().agentSessionId, recs()['pr:seanahn/kestrel#33'].session, created.length, last().records, boxed(last())], ['sess-searched', 'sess-searched', s7, [], []]);
-        // none made it: a new chat, named for the PR, TL;DR in its box
+        // none made it: a new chat, named for the PR, its box empty
         assert.deepStrictEqual(await open({ key: 'pr:seanahn/kestrel#97', name: 'PR-97', about: 'About PR 97.', pr: { url: PR(97) } }), { result: 'created' });
-        assert.deepStrictEqual([last().title, last().agentSessionId, last().records, boxed(last())], ['PR-97', null, ['About PR 97.'], ['TL;DR']]);
+        assert.deepStrictEqual([last().title, last().agentSessionId, last().records, boxed(last())], ['PR-97', null, ['About PR 97.'], ['']]);
 
         // its transcript not written yet, its tab open in another window: named there, and the record kept
         await put('jira:PROJ-9', { session: 'sess-x', dir: work });
@@ -3560,7 +3578,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // before, is neither sent nor kept
         const s17 = created.length;
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-17', name: 'PROJ-17', prompt: 'Read only its newest comment.' }), { result: 'created' });
-        assert.deepStrictEqual([last().records, boxed(last()), created.length], [[], ['TL;DR'], s17]);
+        assert.deepStrictEqual([last().records, boxed(last()), created.length], [[], [''], s17]);
 
         // switched to Codex before its first message, and sent there: Open chat makes Claude chats, so the tab lets the
         // item go and its claim goes; the next click makes a Claude chat, whose claim closing the Codex tab leaves alone
@@ -3601,25 +3619,26 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         fs.unlinkSync(f19);
 
         // a Teams message's Ask: `fill`, a line naming the message, goes in the box of the item's one chat, on a line of its
-        // own, never sent; `filled` says it went in. A new chat gets it in place of TL;DR; a chat still waiting replaces an
-        // untouched TL;DR with it; a chat in another window can't be reached, so no `filled` (the part copies the line)
+        // own, never sent; `filled` says it went in. A new chat gets it alone; a chat still waiting gets it after what he
+        // has typed, a TL;DR too: the page is told of nothing to replace. A chat in another window can't be reached, so
+        // no `filled` (the part copies the line)
         const L1 = "About Alex's message at 10:41 (id 1741): ", L2 = "About my message at 10:42 (id 1742): ";
-        const lines = (t) => cv.events(t.id).filter((e) => e.kind === 'line').map((e) => [e.text, e.replace]);
+        const lines = (t) => cv.events(t.id).filter((e) => e.kind === 'line'), lineOf = (text) => ({ kind: 'line', text });
         const s30 = created.length;
         assert.deepStrictEqual(await open({ key: 'teams:chat:30', name: 'Chat 30', about: 'About chat 30.', fill: L1 }), { result: 'created', filled: true });
         const t30 = last();
         assert.deepStrictEqual([boxed(t30), t30.records, t30.itemWaiting, created.length], [[L1], ['About chat 30.'], true, s30]);
         assert.deepStrictEqual(await open({ key: 'teams:chat:30', name: 'Chat 30', about: 'About chat 30.', fill: L2 }), { result: 'opened', filled: true });
-        assert.deepStrictEqual(lines(t30), [[L2, 'TL;DR']]);
+        assert.deepStrictEqual(lines(t30), [lineOf(L2)]);
         assert.deepStrictEqual(await open({ key: 'teams:chat:30', name: 'Chat 30', about: 'About chat 30.' }), { result: 'opened' });
         assert.strictEqual(lines(t30).length, 1, 'the footer\'s Ask types nothing');
         // its chat open here, idle: shown, the line in its box, nothing sent
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', fill: L1 }), { result: 'opened', filled: true });
-        assert.deepStrictEqual([cv.lastTabs().active, lines(t1), a1.sent.length], [t1.id, [[L1, '']], 1]);
+        assert.deepStrictEqual([cv.lastTabs().active, lines(t1), a1.sent.length], [t1.id, [lineOf(L1)], 1]);
         // its chat closed: resumed in a new tab, the line in its box
         made('sess-31', 0); await put('teams:chat:31', { session: 'sess-31', dir: work });
         assert.deepStrictEqual(await open({ key: 'teams:chat:31', name: 'Chat 31', fill: L1 }), { result: 'opened', filled: true });
-        assert.deepStrictEqual([last().agentSessionId, lines(last()), created.length], ['sess-31', [[L1, '']], s30]);
+        assert.deepStrictEqual([last().agentSessionId, lines(last()), created.length], ['sess-31', [lineOf(L1)], s30]);
         // open in another window, or being made there: not reached
         await put('teams:chat:32', { session: 'sess-x32', dir: work });
         ItemChats.publishOpen(openTabs, { pid: process.ppid, window: 'other', sessions: ['sess-x32'] });
@@ -3633,7 +3652,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const t34 = last(); cv.fire({ type: 'send', sid: t34.id, text: 'TL;DR' }); await flush();
         cv.fire({ type: 'activate', sid: t1.id });
         assert.deepStrictEqual(await open({ key: 'teams:chat:34', name: 'Chat 34', fill: L2 }), { result: 'pending', window: here, filled: true });
-        assert.deepStrictEqual([cv.lastTabs().active, lines(t34)], [t34.id, [[L2, '']]]);
+        assert.deepStrictEqual([cv.lastTabs().active, lines(t34)], [t34.id, [lineOf(L2)]]);
         created[created.length - 1].finish();
         // not a line: ignored
         assert.deepStrictEqual(await open({ key: 'jira:PROJ-1', name: 'PROJ-1', fill: 7 }), { result: 'opened' });
@@ -3642,12 +3661,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         {
           const x = install(undefined, { meter: { claudeDir } }); await flush();
           const s = x.perch.addSession('claude', {});
-          x.perch.deliver(s.id, 'TL;DR', 'fill'); x.perch.deliver(s.id, L1, 'line', 'TL;DR');
-          assert.strictEqual(s.prefill, L1, 'an untouched TL;DR is replaced');
-          x.perch.deliver(s.id, L1, 'line', 'TL;DR');
-          assert.strictEqual(s.prefill, L1, 'the same line is not added twice');
-          x.perch.deliver(s.id, L2, 'line', 'TL;DR');
-          assert.strictEqual(s.prefill, L1.trimEnd() + '\n' + L2, 'another goes on a line of its own');
+          x.perch.deliver(s.id, 'TL;DR', 'fill'); x.perch.deliver(s.id, L1, 'line');
+          assert.strictEqual(s.prefill, 'TL;DR\n' + L1, 'after what waits there, a TL;DR too');
+          x.perch.deliver(s.id, L1, 'line');
+          assert.strictEqual(s.prefill, 'TL;DR\n' + L1, 'the same line is not added twice');
+          x.perch.deliver(s.id, L2, 'line');
+          assert.strictEqual(s.prefill, 'TL;DR\n' + L1.trimEnd() + '\n' + L2, 'another goes on a line of its own');
           x.perch.dispose();
         }
         // its chat closed, resumed in a new editor tab whose transcript is read before its page is ready: the line waits
@@ -3743,8 +3762,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
           const said = (t) => (t && typeof t === 'object' ? [...(Array.isArray(t.lines) ? t.lines : []), t.to, t.at].filter((x) => typeof x === 'string' && x) : []);
           const leaked = (from, t) => traced(from).filter((l) => said(t).some((x) => l.includes(x)));
 
-          // a new chat: the TL;DR drawn, nothing in its box, which takes the keyboard all the same, as one with TL;DR
-          // in it does (a fill of nothing); the sentence naming the item kept; nothing sent
+          // a new chat: the TL;DR drawn, nothing in its box, which takes the keyboard (a fill of nothing); the sentence
+          // naming the item kept; nothing sent
           const s40 = created.length;
           assert.deepStrictEqual(await open({ key: 'teams:chat:40', name: 'Chat 40', about: 'About chat 40.', tldr: T1 }), { result: 'created' });
           const t40 = last();
@@ -3832,21 +3851,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
           a45.emit({ kind: 'result', ok: true }); a45.finish();
           a45.emit({ kind: 'result', ok: true }); a45.finish(); await flush();
 
-          // lines that aren't valid: as with none, TL;DR in the box and nothing drawn; the output channel says so,
+          // lines that aren't valid: as with none, the box empty and nothing drawn; the output channel says so,
           // naming none of what it was given
           const refused = [Object.assign({}, T1, { lines: ['a <b>bold</b> line'] }), Object.assign({}, T1, { lines: [] }), 'TL;DR', Object.assign({}, T1, { to: 'Dec 16 2026 (</tldr_ahead> x)' })];
           for (const [i, bad] of refused.entries()) {
             const k = c.ui.traces.length;
             assert.deepStrictEqual(await open({ key: 'teams:chat:5' + i, name: 'Chat 5' + i, tldr: bad }), { result: 'created' });
-            assert.deepStrictEqual([boxed(last()), told(last()), last().tldr], [['TL;DR'], 0, null], JSON.stringify(bad));
+            assert.deepStrictEqual([boxed(last()), told(last()), last().tldr], [[''], 0, null], JSON.stringify(bad));
             assert.deepStrictEqual([traced(k).filter((l) => l.startsWith(`openItemChat teams:chat:5${i}: the TL;DR`)), leaked(k, bad)],
               [[`openItemChat teams:chat:5${i}: the TL;DR given is not a valid one; none is drawn`], []], JSON.stringify(bad));
           }
           assert.ok(said(refused[0]).length && said(refused[3]).includes(T1.lines[0]), 'the check looks for the lines');
 
           // a new chat whose page is not ready at the Ask (an editor tab's starts after it): its box takes the keyboard
-          // once the page is, as one with TL;DR in it would, and stays empty; a replay after that (the page reloaded)
-          // leaves it be
+          // once the page is, and stays empty; a replay after that (the page reloaded) leaves it be
           {
             const x = install(undefined, { meter: { claudeDir }, config: { newTabs: 'editor' } }); await flush();
             assert.deepStrictEqual(await x.commands['perch.openItemChat']({ key: 'teams:chat:44', name: 'Chat 44', tldr: T1 }), { result: 'created' });
@@ -3857,6 +3875,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
             assert.deepStrictEqual([p.events(s.id).filter((e) => e.kind === 'tldr'), p.events(s.id).pop(), fills()], [[drawnAs(T1)], { kind: 'fill', text: '' }, [{ kind: 'fill', text: '' }]]);
             p.fire({ type: 'ready' }); await flush();
             assert.deepStrictEqual(fills(), [{ kind: 'fill', text: '' }], 'once');
+            // a ticket's, with no TL;DR to draw: the same, and nothing waits to be typed in its box
+            assert.deepStrictEqual(await x.commands['perch.openItemChat']({ key: 'jira:PROJ-44', name: 'PROJ-44' }), { result: 'created' });
+            const s2 = x.perch.sessions.find((t) => t.itemKey === 'jira:PROJ-44'), p2 = x.ui.panels.filter((q) => !q.disposed).pop();
+            assert.deepStrictEqual([p2.events(s2.id), s2.prefill], [[], ''], 'nothing reaches a page not ready yet');
+            p2.fire({ type: 'ready' }); await flush();
+            assert.deepStrictEqual(p2.events(s2.id).filter((e) => e.kind === 'fill'), [{ kind: 'fill', text: '' }], 'the keyboard in its empty box');
             x.perch.dispose();
           }
         }
@@ -4390,10 +4414,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a Claude row forked: a copy of the session, under its name and (fork), opened in a tab of its own with the settings of
     // the tab open on the original; the original keeps its tab. A Codex row cannot be, and says why
     opened.model = 'opus'; opened.effort = 'high'; opened.mode = 'acceptEdits';
+    opened.fast = true;   // fast mode (note 110) is the tab's own: no copy takes it
     v.fire({ type: 'forkPast', key: 'claude:c-old' }); await flush(); await flush(); await flush();
     assert.deepStrictEqual(m.store.forked.pop(), ['claude', 'c-old', { dir: process.cwd(), title: 'gate run (fork)' }]);
     const fork = m.perch.sessions.find((s) => s !== opened && s.kind === 'claude');
     assert.deepStrictEqual(fork && [fork.title, fork.agentSessionId, fork.model, fork.effort, fork.mode, m.perch.sessions.length], ['gate run (fork)', 'c-old-fork', 'opus', 'high', 'acceptEdits', 2], 'a tab on the copy, set as the original\'s');
+    assert.deepStrictEqual([fork.fast, v.tab(fork.id).fast, opened.fast], [false, false, true], 'but at standard speed: fast mode is picked in a tab, never copied to one');
     assert.strictEqual(v.past().sessions[0].key, 'claude:c-old-fork', 'the list, sent again, has the copy');
     v.fire({ type: 'forkPast', key: 'codex:x-old' }); await flush(); await flush();
     assert(/Codex sessions cannot be forked here/.test(m.ui.errors.pop()), 'a Codex row says why');
@@ -4409,8 +4435,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     { const f = m.perch.sessions[m.perch.sessions.indexOf(opened) + 1];
       assert.deepStrictEqual([f.title, f.agentSessionId, f.model, f.effort, f.mode, f.location, m.perch.sessions.length], ['gate run (fork)', 'c-old-fork', 'opus', 'high', 'acceptEdits', 'sidebar', 3], 'right after its tab, as it was at the click');
       assert.deepStrictEqual([f.pack, f.packTold, m.perch.defaultPack()], ['pstack', 'superpowers', 'trivialpowers'], "its tab's skill pack at the click, not the default; its conversation told of it at its first message");
+      assert.deepStrictEqual([f.fast, opened.fast], [false, true], 'nor is fast mode copied here: the copy is at standard speed');
       assert.strictEqual(opened.model, 'haiku', 'the tab it came from: untouched'); }
-    [opened.pack, opened.packTold] = packWas;
+    [opened.pack, opened.packTold] = packWas; opened.fast = false;
     assert.strictEqual(v.tab(opened.id).session, 'c-old', 'a tab names the session its lines are checked against');
     v.fire({ type: 'forkAt', sid: opened.id, session: 'c-older', at: 'a-1' }); await flush();
     assert.deepStrictEqual([m.ui.warnings.pop(), m.perch.sessions.length], ['Perch: that answer is from an earlier conversation of this tab.', 3]);
@@ -4610,6 +4637,29 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(v.events(c).filter((e) => e.kind === 'background').length, 0, 'a state of the tab, not a line of the transcript');
     s.restart();
     assert.deepStrictEqual(v.tab(c).background, [], 'the process that ran it is gone');
+    m.perch.dispose();
+  }
+
+  // ---- a restart lets the process go, and with it the cards it asked, which nothing waits for any more: each is
+  // settled as a card Claude Code takes back is (takeBack), the page told, so none stays in its dock, where a card
+  // waits until it is answered (Sean, 2026-12-22)
+  {
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active; const s = m.perch.get(c);
+    v.fire({ type: 'send', sid: c, text: 'run the checks' }); await flush();
+    // a wait that never settles would end this file quietly, as if it had passed: this one fails instead
+    const card = (ev) => {
+      let t; const got = new Promise((res) => s.pending.set(ev.id, res)).finally(() => clearTimeout(t)); s.post(ev);
+      return Promise.race([got, new Promise((_, no) => { t = setTimeout(() => no(new Error(`card ${ev.id}: its wait never settled`)), 2000); })]);
+    };
+    const qs = [{ question: 'Which branch?', options: [{ label: 'main' }] }];
+    const waits = [card({ kind: 'permission', id: 'p1', tool: 'Bash', input: { command: 'make check' } }), card({ kind: 'question', id: 'q1', questions: qs })];
+    s.restart();
+    assert.deepStrictEqual((await Promise.all(waits)).map((a) => a.decision), ['deny', 'deny'], 'refused');
+    assert.deepStrictEqual(v.events(c).filter((e) => e.kind === 'taken_back'), [{ kind: 'taken_back', id: 'p1' }, { kind: 'taken_back', id: 'q1' }], 'the page is told of each');
+    assert.deepStrictEqual(s.history.slice(-2), [{ kind: 'note', text: 'Bash: taken back' }, { kind: 'answered', questions: qs, answers: {} }], 'kept as not answered: a page drawn again shows no card');
+    assert.strictEqual(s.pending.size, 0);
     m.perch.dispose();
   }
 
@@ -5472,8 +5522,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.perch.meter.waitForLogin = () => new Promise((r) => { landed = r; });
       p.fire({ type: 'subscription' }); await until(() => logins.length);
       assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'bedrock', 'not until the login lands');
-      // the login, then its account in ~/.claude.json, checked as claude (personal)'s (note 205)
-      const before = p.got.length; m.box.login = true;
+      // the login, then its account in ~/.claude.json, checked as claude (personal)'s (note 205). The login is dated from
+      // when Sign In opened (loginSince), and Claude Code writes the account well after: written within a ms of it, the
+      // file can be dated before it by Linux's file clock (by up to 1.5 ms, measured 2026-12-21)
+      const before = p.got.length; m.box.login = true; await wait(20);
       fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } }));
       landed(true);
       await until(() => p.got.slice(before).some((x) => x.type === 'saved'));
@@ -6656,6 +6708,77 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const state = () => m.memento._dump()['perch.sessions.v1'];
     const made = created.length;
+
+    // Rename… in a tab's right-click menu renames the tab clicked, in front or not (Sean, 2026-12-22). VS Code hands the
+    // command the tab's address, which the extension can't tell a tab by, with its group's id and its place in the group
+    {
+      const pkg = require('../package.json').contributes;
+      assert.deepStrictEqual(pkg.menus['editor/title/context'], [{ command: 'perch.renameClickedTab', when: "resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.session-/", group: '1_agents@1' }]);
+      assert.strictEqual(pkg.commands.find((c) => c.command === 'perch.renameClickedTab').title, 'Rename…');
+      assert.strictEqual(pkg.menus.commandPalette.find((c) => c.command === 'perch.renameClickedTab').when, 'false', 'nothing is clicked from the palette');
+      const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+      const w = fakeView(); m.registered['perch.main'].resolveWebviewView(w.view); w.fire({ type: 'ready' }); await flush();
+      for (const name of ['One', 'Two', 'Three']) w.fire({ type: 'new', kind: 'claude', name }); await flush();
+      const [one, two, three] = m.perch.sessions, panel = (s) => m.perch.panels.get(s.id).panel, titles = () => m.perch.sessions.map((s) => s.title);
+      const tab = (s, front) => ({ label: panel(s).title, isActive: !!front, input: { viewType: 'mainThreadWebview-perch.session' } }), file = { label: 'One', isActive: false, input: { uri: {} } };
+      const groups = (...gs) => { m.ui.groups = gs.map((tabs, i) => ({ viewColumn: i + 1, tabs })); m.perch.sessions.forEach((s) => { const g = m.ui.groups.find((x) => x.tabs.some((t) => t.s === s)); if (g && m.perch.panels.has(s.id)) panel(s).viewColumn = g.viewColumn; }); };
+      const at = (s, front) => Object.assign(tab(s, front), { s });
+      const click = (editorIndex, groupId = 7) => m.commands['perch.renameClickedTab']({ scheme: 'webview-panel', path: 'webview-panel/webview-perch.session-1' }, { groupId, editorIndex });
+      groups([file, file], [at(one), at(two), at(three, true)]);
+      for (const s of [one, two, three]) { panel(s).visible = s === three; panel(s).active = s === three; }
+      m.ui.inputs.push('First'); await click(0);
+      assert.deepStrictEqual([m.ui.asked.pop().value, titles(), one.named], ['One', ['First', 'Two', 'Three'], true], 'the tab clicked, not the one in front');
+      m.ui.inputs.push(undefined); await click(1); assert.deepStrictEqual([m.ui.asked.pop().value, titles()], ['Two', ['First', 'Two', 'Three']], 'dismissed: as it was');
+      // ● before the name of one that waits for an answer is no part of it
+      two.attention = true; panel(two).title = '● Two'; groups([file, file], [at(one), at(two), at(three, true)]);
+      m.ui.inputs.push('Second'); await click(1); assert.deepStrictEqual([m.ui.asked.pop().value, titles()], ['Two', ['First', 'Second', 'Three']]);
+      two.attention = false;
+      // a tab of ours at that place in two groups: which was clicked can't be told, so it is asked
+      panel(one).visible = true; groups([at(one, true)], [at(two), at(three, true)]);
+      m.picks.push((i) => i.label === 'Second'); m.ui.inputs.push('Middle'); await click(0);
+      const asked = m.ui.quickPicks.pop();
+      assert.deepStrictEqual([asked.items.map((i) => [i.label, i.description]), titles()], [[['First', 'Claude · editor group 1'], ['Second', 'Claude · editor group 2']], ['First', 'Middle', 'Three']]);
+      groups([at(one, true)], [at(two), at(three, true)]);
+      const boxes = m.ui.asked.length; await click(0); assert.deepStrictEqual([m.ui.asked.length, titles()], [boxes, ['First', 'Middle', 'Three']], 'not said which: none');
+      // two of one name in the group: the one in front is told from the one behind it
+      await m.perch.setTitle(two, 'First'); groups([at(one), at(two, true)], [file, file]);
+      panel(one).visible = false; panel(two).visible = true;
+      m.ui.inputs.push('Behind'); await click(0); assert.deepStrictEqual(titles(), ['Behind', 'First', 'Three']);
+      await m.perch.setTitle(one, 'First'); groups([at(one), at(two, true)], [file, file]);
+      m.ui.inputs.push('Front'); await click(1); assert.deepStrictEqual(titles(), ['First', 'Front', 'Three']);
+      // a tab VS Code has kept without its page: known by its name, and its page is made as it is renamed
+      const kept = at(three); m.perch.panels.delete(three.id); groups([file, kept], [at(two, true)]);
+      const made = m.ui.panels.length; m.ui.inputs.push('Third'); await click(1);
+      assert.deepStrictEqual([titles(), m.ui.panels.length, m.perch.panels.has(three.id) && panel(three).title], [['First', 'Front', 'Third'], made + 1, 'Third']);
+      // its page made in the group it was clicked in, which need not be the one Perch opens new tabs in (column)
+      const there = at(three); m.perch.panels.delete(three.id); groups([at(two, true)], [file, there]);
+      m.ui.inputs.push('Third'); await click(1);
+      assert.deepStrictEqual([titles(), m.ui.panels.length, panel(three).viewColumn], [['First', 'Front', 'Third'], made + 2, 2], 'in group 2, where it was clicked');
+      // told apart by more than the name: a session's tab in another group, a sidebar session, a file, another kept tab
+      {
+        const found = (i) => m.perch.clickedTabs(i).map((x) => [m.perch.sessions.indexOf(x.s), x.column, x.waiting]), title = (s, t) => { s.title = t; const e = m.perch.panels.get(s.id); if (e) e.panel.title = t; };
+        for (const s of [one, two, three]) { title(s, 'Same'); panel(s).visible = false; }
+        groups([at(one), at(two)], [at(three)]); title(two, 'Else'); m.ui.groups[0].tabs[1].label = 'Else';
+        m.ui.groups[1].tabs[0] = file; assert.deepStrictEqual(found(0), [[0, 1, false]], 'not the one of that name in group 2');
+        title(one, 'One'); groups([file], [at(two)]); assert.deepStrictEqual(found(0), [[1, 2, false]], 'a file of a session\'s name is no tab of ours');
+        w.fire({ type: 'new', kind: 'claude', name: 'Kept' }); w.fire({ type: 'new', kind: 'claude', name: 'Kept too' }); await flush();
+        const [k1, k2] = m.perch.sessions.slice(3), t1 = at(k1), t2 = at(k2); m.perch.panels.delete(k1.id); m.perch.panels.delete(k2.id);
+        groups([t1], [file, t2]);
+        assert.deepStrictEqual([found(0), found(1)], [[[3, 1, true]], [[4, 2, true]]], 'each kept tab by its name');
+        k2.title = 'Kept'; k2.location = 'sidebar'; assert.deepStrictEqual(found(0), [[3, 1, true]], 'a sidebar session has no editor tab');
+        groups([t1], [t1]); assert.deepStrictEqual(found(0), [[3, 1, true]], 'one session once');
+        // two of a name, one kept: the tab in front is the one with its page, as VS Code shows a tab in front with its page
+        title(one, 'Kept'); panel(one).visible = true; groups([at(one, true), t1]);
+        assert.deepStrictEqual([found(0), found(1)], [[[0, 1, false]], [[3, 1, true]]], 'the one in front has its page; the kept one is behind');
+        panel(one).visible = false;
+        title(one, 'First'); title(two, 'Front'); title(three, 'Third'); m.perch.sessions.splice(3); panel(two).visible = true;
+      }
+      // nothing told, or none of ours there: said, and none renamed
+      groups([file, file], [at(two, true)]); m.ui.warnings.length = 0;
+      await click(1); await m.commands['perch.renameClickedTab']();
+      assert.deepStrictEqual([m.ui.warnings, titles()], [Array(2).fill('Perch: which tab was clicked could not be told. Open the tab, then run Agents: Rename Active Tab….'), ['First', 'Front', 'Third']]);
+      m.perch.dispose();
+    }
 
     // nothing open: renaming the active tab has nothing to act on
     await m.commands['perch.renameTab'](); v.fire({ type: 'rename', sid: 'nope' }); await flush();
@@ -8752,7 +8875,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t = v.lastTabs();
       assert.deepStrictEqual([t.tabs[0].backend, t.tabs[0].profile.warn, t.tabs[0].started, gwNow(m)[2], t.tabs[0].cache.minutes], ['gateway', false, true, true, 5], 'the send read the file afresh, and so does the pill: its warning is gone with the message sent');
       // what answered: the relay's word on each response, counted for the turn and put on the result; the last one on the tab
-      assert.deepStrictEqual(t.tabs[0].models[0], { value: '', label: 'default · router-auto[1m]', title: 'ANTHROPIC_MODEL in the gateway file' }, 'the default is the file\'s model, not the window\'s');
+      assert.deepStrictEqual(t.tabs[0].models[0], { value: '', label: 'default · router-auto[1m]', title: 'ANTHROPIC_MODEL in the gateway file', efforts: ['low', 'medium', 'high'], defaultEffort: '' }, 'the default is the file\'s model, not the window\'s');
       assert.strictEqual(t.tabs[0].via, 'global.openai.gpt-6-luna', 'the model that answered last');
       const res = v.events(g).filter((e) => e.kind === 'result').pop();
       assert.deepStrictEqual(res.via, [{ model: 'global.openai.gpt-6-luna', short: 'gpt-6-luna', n: 2 }, { model: 'xai/grok-4.6', short: 'grok-4.6', n: 1 }], 'three requests, two models, on the result line');
@@ -8868,7 +8991,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const t = v.lastTabs().tabs[0];
     assert.strictEqual(t.model, 'claude-fable-resolved[1m]', 'the choice is kept as it was made');
-    assert.deepStrictEqual(t.models.find((o) => o.value === t.model), { value: 'claude-fable-resolved[1m]', label: 'Fable 5.1 (1M)', title: 'For your toughest challenges' });
+    assert.deepStrictEqual(t.models.find((o) => o.value === t.model), { value: 'claude-fable-resolved[1m]', label: 'Fable 5.1 (1M)', title: 'For your toughest challenges', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: '' });
     assert.strictEqual(t.effort, 'max', 'its effort is one Fable takes');
     assert(t.efforts.some((o) => o.value === 'max'));
     m.perch.dispose();
@@ -10944,8 +11067,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const v = view(m); await flush();
       const asked = []; m.perch.addProfile = (o) => asked.push(o);
       v.fire({ type: 'addProfile', sid: 'h' }); v.fire({ type: 'addProfile', sid: 'x' }); v.fire({ type: 'addProfile', sid: 'gone' }); v.fire({ type: 'addProfile' });
-      v.fire({ type: 'addProfile', sid: 'h', open: true });
-      assert.deepStrictEqual(asked, [{ from: 'h', vendor: 'claude' }, { from: 'x', vendor: 'codex' }, { from: '', open: true }], 'the tab, and its vendor first; none for no tab; from the "+" list, for none');
+      v.fire({ type: 'addProfile', sid: 'h', open: true }); v.fire({ type: 'addProfile', open: true, name: 'Plan' });
+      assert.deepStrictEqual(asked, [{ from: 'h', vendor: 'claude' }, { from: 'x', vendor: 'codex' }, { from: '', open: true }, { from: '', open: true, name: 'Plan' }], 'the tab, and its vendor first; none for no tab; from the "+" list, for none');
     });
 
     await it('a pick in the "+" list opens a tab on that profile, model and effort (note 208)', async (open) => {
@@ -10964,6 +11087,30 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.perch.sessions.length, m.ui.warnings.slice(-2)], [n + 2, ['Perch: that profile is no longer listed.', 'Perch: that profile is no longer listed.']], 'a profile gone, or of the other vendor: no tab');
       v.fire({ type: 'new', kind: 'codex' }); await flush();
       assert.strictEqual(last().profile, 'p-c', 'none named: as before');
+    });
+
+    await it('a name typed in the "+" list is the new tab\'s own, as a rename\'s is (note 208)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, CHATGPT] }); await flush();
+      const v = view(m); await flush();
+      const last = () => m.perch.sessions[m.perch.sessions.length - 1], flags = (s) => [s.title, s.titled, s.named, s.unsaved], before = { ...m.perch.counters };
+      v.fire({ type: 'new', kind: 'claude', profile: 'p-0', model: 'fable', effort: 'high', name: '  Release \n 12 ' }); await flush();
+      const s = last();
+      assert.deepStrictEqual([flags(s), s.profile, s.model, s.effort], [['Release 12', true, true, true], 'p-0', 'fable', 'high']);
+      assert.deepStrictEqual([v.tab(s.id).title, m.perch.counters], ['Release 12', before], 'drawn so; it takes no number');
+      v.fire({ type: 'new', kind: 'codex', profile: 'p-c', name: 'Plan' }); await flush();
+      assert.deepStrictEqual([last().kind, flags(last())], ['codex', ['Plan', true, true, true]]);
+      v.fire({ type: 'new', kind: 'codex', name: 'No profile named' }); await flush();
+      assert.deepStrictEqual(flags(last()), ['No profile named', true, true, true]);
+      // neither its first message nor the title its agent gives it replaces the name
+      v.fire({ type: 'send', sid: s.id, text: 'hello there' }); await flush();
+      assert.strictEqual(m.perch.adoptTitle(s, { title: 'Greeting', named: false }), false);
+      assert.strictEqual(v.tab(s.id).title, 'Release 12');
+      // no name, spaces alone, or not text: named from its number, then its first message, as before
+      for (const name of [undefined, ' \n ', 7]) {
+        v.fire({ type: 'new', kind: 'codex', profile: 'p-c', name }); await flush();
+        assert.deepStrictEqual(flags(last()), [`Codex ${m.perch.counters.codex}`, false, false, false]);
+      }
+      assert.strictEqual(m.perch.counters.codex, before.codex + 3);
     });
 
     await it('a Claude profile\'s name in the "+" list opens on the model and effort last used on it (note 208)', async (open) => {
@@ -11259,6 +11406,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const o = m.profiles().profiles.find((x) => x.name === 'OpenAI key'), s = m.perch.sessions[m.perch.sessions.length - 1];
         assert.deepStrictEqual([m.perch.sessions.length, s.kind, s.profile, m.perch.get('x').profile], [n + 1, 'codex', o.id, ''], 'a tab on it; the tab in front stays where it was');
         assert.deepStrictEqual(panelSaid(p).pop(), { type: 'added', way: 'openaiKey', text: 'Added OpenAI key.' });
+        assert.strictEqual(s.named, false, 'no name typed: named as any new tab');
+        // with a name typed in the list, that tab has it; the panel's profile is named in the panel
+        v.fire({ type: 'addProfile', open: true, name: 'Budget plan' });
+        p.fire({ type: 'addProfile', name: 'Second key', vendor: 'codex', way: 'openaiKey', key: 'sk-oa-2' });
+        await until(() => m.perch.sessions.length > n + 1);
+        const named = m.perch.sessions[m.perch.sessions.length - 1];
+        assert.deepStrictEqual([named.title, named.named, m.profiles().profiles.find((x) => x.id === named.profile).name], ['Budget plan', true, 'Second key']);
         const k = m.perch.sessions.length; require('../src/profilePanel').openAdded(m.perch, { id: 'gone', vendor: 'codex' });
         assert.strictEqual(m.perch.sessions.length, k, 'a profile no longer listed: no tab');
       } finally { globalThis.fetch = realFetch; }
@@ -11490,6 +11644,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.perch.meter.waitForLogin = () => new Promise((r) => { landed = r; });
       const w = m.perch.profileSignIn('p-1'); await flush(); await flush();
       await until(() => landed);
+      await wait(20);   // after Sign In opened, as Claude Code writes it: within a ms, Linux's file clock can date it before
       fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
       fs.writeFileSync(path.join(folder, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));   // the account first
       await wait(50);   // noticed later than a poll after it

@@ -4,7 +4,8 @@
 // are, any other as a stand-in, its words, and its style blocks' text. An email whose tree would be past a limit has
 // none, and shows as text.
 const test = require('node:test'); const assert = require('node:assert');
-const { treeOf, LIMITS, KEEP, LEFT_OUT, GONE, MAX_DEPTH } = require('../src/htmlTree');
+const { treeOf, loadParser, LIMITS, KEEP, LEFT_OUT, GONE, MAX_DEPTH } = require('../src/htmlTree');
+test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
 
 /** The deepest an element of `kids` is, counting from 1. */
 function depthOf(kids) {

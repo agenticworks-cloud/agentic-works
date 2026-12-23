@@ -58,7 +58,7 @@ function makeGitHub({ token, repo, apiUrl = 'https://api.github.com', fetch = gl
     return {
       number: p.number, state: p.state, draft: p.draft, merged: p.merged, title: p.title, body: p.body,
       headSha: head.sha, headRepo: head.repo ? head.repo.full_name : null, headRef: head.ref,
-      baseRef: (p.base || {}).ref,
+      baseRef: (p.base || {}).ref, author: (p.user || {}).login ?? null,
     };
   }
 

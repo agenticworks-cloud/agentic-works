@@ -3,6 +3,7 @@
 // A catalog is { defaultModel: { label, efforts, defaultEffort }, models: [{ value, label, description, efforts, defaultEffort }] }.
 // Claude's defaultModel also has the model id and a description, and its entries the id each resolves to (resolved).
 // efforts is the list of effort levels that model accepts; empty means the model has no effort control.
+// A Claude entry Claude Code says has fast mode has fast: true (the default too, by the model it starts on); no other has the key.
 
 const fs = require('fs');
 const path = require('path');
@@ -50,6 +51,8 @@ function normalizeClaudeModels(list, current) {
   const infos = (Array.isArray(list) ? list : []).filter((m) => m && typeof m.value === 'string');
   if (!infos.length) return null;
   const efforts = (m) => (m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.slice() : []);
+  // fast mode, where Claude Code says the model has it for this backend (none on Bedrock): the key is there only then
+  const fast = (m) => (m && m.supportsFastMode === true ? { fast: true } : {});
   const def = infos.find((m) => m.value === 'default');
   const rest = infos.filter((m) => m.value !== 'default');
   const entry = (id) => (id ? rest.find((m) => m.value === id || m.resolvedModel === id) : null);
@@ -60,8 +63,8 @@ function normalizeClaudeModels(list, current) {
   const description = model === builtIn ? (def && def.description) || ''
     : 'New sessions start on ' + label + ', which ANTHROPIC_MODEL or Claude Code\'s settings name. In a running session, choosing default gives Claude Code\'s own default' + (builtIn ? ', ' + ((own && own.displayName) || builtIn) : '') + '.';
   return {
-    defaultModel: { label, model, description, efforts: m ? efforts(m) : def ? efforts(def) : [], defaultEffort: '' },
-    models: rest.map((x) => ({ value: x.value, label: x.displayName || x.value, resolved: x.resolvedModel || '', description: x.description || '', efforts: efforts(x), defaultEffort: '' })),
+    defaultModel: { label, model, description, efforts: m ? efforts(m) : def ? efforts(def) : [], defaultEffort: '', ...fast(m || def) },
+    models: rest.map((x) => ({ value: x.value, label: x.displayName || x.value, resolved: x.resolvedModel || '', description: x.description || '', efforts: efforts(x), defaultEffort: '', ...fast(x) })),
   };
 }
 
@@ -88,6 +91,13 @@ function modelEntry(cat, id) {
 }
 /** What a catalog calls a model the CLI reported: its entry's name, else the id. */
 function modelLabel(cat, id) { const m = modelEntry(cat, id); return m ? m.label : id || ''; }
+
+/**
+ * What fast mode costs, in the words the footer's toggle gives as its hint and a tab says as it is turned on (Claude
+ * Code's fast mode page, 2026-12: fast mode and standard speed keep separate caches, so a switch either way bills again
+ * what the other has not cached).
+ */
+const FAST_COST = 'Up to 2.5× faster output at a higher price, billed to usage credits on a subscription. Turned on mid-conversation, the conversation so far is billed again at that price. Each later switch bills part or all of it again.';
 
 /**
  * What the transcript says when a model's safeguards refused a response and Claude Code retried it on another model:
@@ -182,4 +192,4 @@ async function loadClaudeModels({ cwd, executable, settings, env, unset, timeout
   }
 }
 
-module.exports = { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml };
+module.exports = { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml, FAST_COST };

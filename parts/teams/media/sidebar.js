@@ -32,10 +32,12 @@
   const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line');
   needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine);
   const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
-  // Not for you (note 132): the rows a model is sure ask nothing of him, folded after the Needs you list
+  // Not for you (note 132): the rows a model is sure ask nothing of him, folded after the Needs you list. Its name says
+  // the model put them there, so it reads as the model's call to check.
+  const FOLD_NAME = 'Not for you — model\'s guess';
   const foldHead = el('div', 'section fold-head'); foldHead.setAttribute('role', 'button'); foldHead.tabIndex = 0; foldHead.hidden = true;
   const foldTwisty = el('span', 'twisty'), foldLine = el('span', 'needs-line'), foldClearAll = el('button', 'link clear-all', 'Clear all');
-  foldHead.append(foldTwisty, d.createTextNode('Not for you'), foldLine);
+  foldHead.append(foldTwisty, d.createTextNode(FOLD_NAME), foldLine);
   const foldList = el('div', 'list fold-list'); foldList.setAttribute('role', 'listbox'); foldList.hidden = true;
   const chatsHead = el('div', 'section', 'Chats');
   const chats = el('div', 'list chats'); chats.setAttribute('role', 'listbox');

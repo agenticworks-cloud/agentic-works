@@ -117,8 +117,8 @@ the PR's latest commit.
 | 6 | Checks still pending or queued on head, or GitHub hasn't computed mergeability yet (`UNKNOWN`). Once the review bot's summary on head lists approval blockers (rule 4), a pending commit status no longer counts: the bot may hold one open until a person approves *(Sean, 2026-12-20: "the PR in the PRs window is forever spinning")* | "checks {done}/{total}" spinner while checks run; else "waiting for GitHub" spinner *(Sean, 2026-11-29: #451 read "checks 5/5" with none running, just after its base moved)* | nothing |
 | 7 | Behind base and that blocks it: `mergeStateStatus: BEHIND`, or `BLOCKED` while GitHub says the branch can be updated (`viewerCanUpdateBranch`) | "update branch" | updates the branch in place (see "Updating a branch"); after GitHub refuses, "update branch: ask agent", prompt: "update PR {ref} with its base branch ({url})" |
 | 4 | The review bot's summary on head lists approval blockers: reasons it may not approve, such as a control path, not code to fix | "needs human review" (dim; not in the badge) | opens the PR on GitHub; the tooltip lists the bot's reasons |
-| 8 | Blocked for another reason (`BLOCKED`) | "needs human review" when a review is required (`REVIEW_REQUIRED`), else "blocked" | opens the PR on GitHub |
-| 9 | Mergeable (`CLEAN`, or `UNSTABLE`/`HAS_HOOKS` with no failures by rule 3) | **merge**, plus "{n} findings" when the review bot found non-blocking findings | merge (see "Merging"); the findings text is a second link with prompt "check the findings on PR {ref} ({url})" |
+| 8 | Blocked for another reason (`BLOCKED`) | "needs human review" when a review is required (`REVIEW_REQUIRED`), else "blocked", the tooltip saying what is known of why (see "Why a PR is blocked") | opens the PR on GitHub |
+| 9 | Mergeable (`CLEAN`, or `UNSTABLE`/`HAS_HOOKS` with no failures by rule 3), or `BLOCKED` only by a commit message rule that a squash merge meets (see "Why a PR is blocked") | **merge**, plus "{n} findings" when the review bot found non-blocking findings | merge (see "Merging"); the findings text is a second link with prompt "check the findings on PR {ref} ({url})" |
 
 Rules are checked in this order: 1, 2, 3, 5, 7, 6, 4, 8, 9. Rule 7 comes before rule 4, so a PR that is both
 behind and waiting for a review shows "update branch" first, and before rule 6, so it shows even while checks
@@ -143,6 +143,39 @@ blockers on head, a pending commit status still counts: it may be a CI that repo
 still running beside the bot's blockers reads "needs human review" early; the PR waits on a person either way, and
 a failure still shows by rule 3. The bot's own check run, and checks past the first page ("more checks"), still
 count as running *(builder's call)*.
+
+### Why a PR is blocked (added 2026-12-22, Sean's request)
+
+Sean, 2026-12-22, of an approved PR with its checks passed: "says "blocked", but it's mergeable. where does this
+blocked come from?", then "yes" to showing **merge**, with squash, when only a commit message rule is in the way, and
+to a tooltip that says what is known of any other block. Built on works7, merged locally into main in `5c8ca9a1` and
+included in 1.1.54.
+
+GitHub says `mergeStateStatus: BLOCKED` and not why. That PR's base branch had a ruleset asking for a ticket key in
+every commit message, and two of its three commits were the "Merge branch …" ones that **update branch** makes. A
+squash merge makes one commit, whose message had the key, so GitHub takes it.
+
+For a PR whose row would say "blocked", and no other, a second query (`src/whyBlocked.js`, cost 1) reads the base
+branch's rules and protection, the messages of the first 100 commits, and the message GitHub would give a squash merge
+(`viewerMergeHeadlineText`, `viewerMergeBodyText`). The row says **merge**, by squash whatever `mergeMethod` is, when:
+
+- an active `COMMIT_MESSAGE_PATTERN` rule is broken by some commit, and the squash message meets every such rule;
+- the repo, and the branch's rules, allow squash merges;
+- each other thing the branch asks for is known to be met: required checks have passed (one that never reported has
+  not), an approval is there, conversations are resolved.
+
+**Anything not known keeps it "blocked"**: a rule type not listed in the code, signed commits, deployments, an approval
+of the last push, limits on who may push, a merge queue, a pattern JavaScript can't run as GitHub does or that runs over
+100 ms, more rules than were read. This is strict because GitHub lets an admin's merge past a branch's protection
+unless the protection includes admins: a wrong **merge** there would skip the check, not be refused. For the same
+reason a merge of such a PR reads all of it again after the confirm, and merges only if it still holds. The confirm
+gives the reasons too.
+
+`refUpdateRule` alone isn't enough: to an admin it lists no required checks. `branchProtectionRule` does, and is null
+for everyone else, for whom `refUpdateRule` is right; both are read. A failure to read one PR's rules leaves its row at
+"blocked" with no reason; a rate limit or no network is the poller's, as ever. Like the rest of a row, the reasons are
+read again when the PR changes, not when the branch's rules do; the read before a merge covers that. A person allowed
+past a protection by name, without being an admin, is told less by GitHub, and so is the row: a known limit.
 
 ### Events
 
@@ -285,6 +318,7 @@ only one authored). Rows are keyed by PR URL, so duplicates collapse.
 | Window focused, nothing running | 60 s |
 | Window not focused | 4× the above |
 | A new PR was announced with `kestrel.watch` (see below), or Refresh was pressed | 10 s for the next 5 minutes |
+| A PR was merged from the panel | one poll 1 s later, then 10 s for the next 5 minutes *(Sean, 2026-12-22: the repo's other PRs fall behind or into conflict, and their rows should change without waiting for a round or a Refresh; built on poll-after-merge, merged locally into main in `80106376` and included in 1.1.54)* |
 
 - Never two polls at once. Backoff on 403/429 secondary-rate-limit and
   network errors works like chirp's poller (Retry-After when given, else

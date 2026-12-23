@@ -5,7 +5,8 @@ const { install, memento } = require('./vscodeStub');
 const { ui } = install();
 const ext = require('../src/extension');
 const { GitHubError } = require('../src/github');
-const { THROTTLE_NOTE } = require('../src/poller');
+const { THROTTLE_NOTE, FAST_MS } = require('../src/poller');
+const { AFTER_MERGE_MS } = ext;
 
 const RATE = { remaining: 4000, resetAt: '2099-01-01T00:00:00Z', cost: 1 };
 const pr = (n, repo) => ({
@@ -238,6 +239,36 @@ test('merging a watched PR unwatches it', async () => {
   await next.fn(); await settle(); await settle();
   assert.strictEqual(w.byUrl.length, n, 'no more fetches by url');
   assert.ok(!api.tracker.rows().some((r) => r.pr.url === url));
+  ext.deactivate();
+});
+
+test('a merge here polls again a second later, then every 10 s: the other PRs in its repo fall behind', async () => {
+  const { w, api } = await boot();
+  const url = lists['tok-octo-dev'][0].url;
+  const n = w.scheduled.length;
+  ui.answer = (m, o, ...items) => items[0];
+  try {
+    assert.strictEqual(await api.merger.merge(url), 'merged');
+  } finally { ui.answer = () => undefined; }
+  const soon = w.scheduled.slice(n).filter((t) => t.ms === AFTER_MERGE_MS);
+  assert.strictEqual(soon.length, 1, `one poll ${AFTER_MERGE_MS} ms after the merge: ${JSON.stringify(w.scheduled.slice(n).map((t) => t.ms))}`);
+  const listed = w.listed.length;
+  await soon[0].fn(); await settle(); await settle();
+  assert.ok(w.listed.length > listed, 'that timer runs a round');
+  assert.strictEqual(w.scheduled[w.scheduled.length - 1].ms, FAST_MS, 'and the rounds after it come every 10 s');
+  ext.deactivate();
+});
+
+test('a merge that GitHub refused polls at once as before, and no second later', async () => {
+  const { w, api } = await boot();
+  const url = lists['tok-octo-dev'][0].url;
+  w.client.merge = async () => { throw Object.assign(new Error('Base branch was modified'), { kind: 'refused' }); };
+  const n = w.scheduled.length;
+  ui.answer = (m, o, ...items) => items[0];
+  try {
+    assert.strictEqual(await api.merger.merge(url), 'refused');
+  } finally { ui.answer = () => undefined; }
+  assert.deepStrictEqual(w.scheduled.slice(n).filter((t) => t.ms === AFTER_MERGE_MS), []);
   ext.deactivate();
 });
 

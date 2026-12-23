@@ -2,7 +2,7 @@
 // What the Email view shows, with no reading or writing of its own: Needs you from the records, the folders and the
 // search from the folders model, the badge, and the rows the page draws. The extension says when to show what.
 const { clock, dayClock } = require('./time');
-const { fromHim } = require('./rules');
+const { fromHim, ruleSubject, isEvent } = require('./rules');
 const { tipOf, tldrShape, VERDICT_KINDS, verdictShape, placeOf } = require('./ahead');
 const { dayOf } = require('./counts');
 
@@ -31,11 +31,12 @@ function badgeOf(rows) {
   return { value: rows.length, tooltip: `${head}: ${names}${more}` };
 }
 
-/** Needs you's description: how many need him, then when the last check worked. */
-function needsYouLine({ lastChecked, retrying, count }) {
+/** Needs you's description: how many need him, when the last check worked, and how many rules' files can't be read. */
+function needsYouLine({ lastChecked, retrying, count, unreadable = 0 }) {
   const lead = count > 0 ? `${count} · ` : '';
-  if (lastChecked == null) return `${lead}Checking…`;
-  return `${lead}Last checked ${clock(lastChecked)}${retrying ? '; retrying' : ''}`;
+  const broken = !unreadable ? '' : `; ${unreadable === 1 ? "a rule" : `${unreadable} rules`} can't be read`;
+  if (lastChecked == null) return `${lead}Checking…${broken}`;
+  return `${lead}Last checked ${clock(lastChecked)}${retrying ? '; retrying' : ''}${broken}`;
 }
 
 /** The first place of the sidebar: stable, as the page names it. */
@@ -45,21 +46,29 @@ const person = (r) => (r && r.emailAddress && (r.emailAddress.name || r.emailAdd
 const oneLine = (s) => String(s || '').replace(/\s+/g, ' ');
 
 /** A Needs-you record as the page's row: its id is the thread's, and Clear is there. `tldr`: the tooltip is its TL;DR,
- *  unless it is of another shape (ahead.js's tldrShape: a window of another version may write another). */
-function recordRow(r, now, { tldr = false, fold = false } = {}) {
+ *  unless it is of another shape (ahead.js's tldrShape: a window of another version may write another). `rules` (key →
+ *  rule): a record a rule let in says which, while that rule is still there. */
+function recordRow(r, now, { tldr = false, fold = false, rules = new Map() } = {}) {
   const from = r.from || {};
   const kind = fold && verdictShape(r.verdict) && r.verdict.asks === false ? r.verdict.kind : null;
+  const rule = rules.get(r.rule);
   return {
     tip: tldr && tldrShape(r.tldr) ? tipOf(r.tldr, senderOf(r), r.receivedDateTime) : '',
     id: r.conversationId, name: senderOf(r), time: dayClock(r.receivedDateTime, now), subject: subjectOf(r),
     preview: kind ? VERDICT_KINDS[kind] : oneLine(r.preview),
     face: { key: from.address || '', name: from.name || '' }, clearable: true, draft: false,
     fold: !!fold, kind, emailId: r.id,
+    rule: rule ? { key: rule.key, address: rule.address, subject: rule.subject } : null, unconfirmed: !!r.unconfirmed,
   };
 }
 
-/** Whether a record's row is in the fold: the filter is `on`, its verdict says no to its own email, Needs me not given. */
+// His own rule let it in (note 139): no verdict has a say on it.
+const byRule = (r) => typeof r.rule === 'string';
+
+/** Whether a record's row is in the fold: the filter is `on`, its verdict says no to its own email, Needs me not given,
+ *  and no rule of his let it in. */
 function foldOf(r, on) {
+  if (byRule(r)) return false;
   return placeOf({ on, verdict: r.verdict, held: r.held, at: r.receivedDateTime }) === 'fold';
 }
 
@@ -68,9 +77,10 @@ function foldOf(r, on) {
  * `records` (counts.js keeps a key once a day, so a thread counts `in` on each day it is drawn); with `on` (the filter),
  * the verdict on the record's own email as `email.toYou.down.<kind>` (it asks nothing) or `email.toYou.up` (else), only
  * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, or one of
- * another email or shape, nothing. Then, for each record of `before` (the records drawn last time, each with its `fold`;
- * null: none) not drawn now, `email.toYou.cleared.<fold|up>` or `email.toYou.answered.<fold|up>` by its current state
- * in `byId`, where it was drawn before; else nothing.
+ * another email or shape, nothing. A record a rule let in counts `email.toYou.rule.in`, `email.toYou.rule.unconfirmed`
+ * when its sender wasn't confirmed, and no verdict. Then, for each record of `before` (the records drawn last time,
+ * each with its `fold`; null: none) not drawn now, `email.toYou.cleared.<fold|up>` or
+ * `email.toYou.answered.<fold|up>` by its current state in `byId`, where it was drawn before; else nothing.
  * @param {Array|null} before
  * @param {Array} records the records drawn now, each with `fold`
  * @param {Map<string, object>} byId email id → its current record, in any state
@@ -80,6 +90,11 @@ function countsOf(before, records, byId, { on = false, today = null } = {}) {
   const out = [];
   for (const r of records) {
     out.push(['email.toYou.in', r.id]);
+    if (byRule(r)) {
+      out.push(['email.toYou.rule.in', r.id]);
+      if (r.unconfirmed) out.push(['email.toYou.rule.unconfirmed', r.id]);
+      continue;
+    }
     const v = r.verdict;
     if (!on || !verdictShape(v) || Date.parse(v.for) !== time(r) || dayOf(Date.parse(v.at)) !== today) continue;
     const by = v.by === 'codex' ? '.codex' : '';   // the model that judged, when it was Codex
@@ -95,8 +110,9 @@ function countsOf(before, records, byId, { on = false, today = null } = {}) {
   return out;
 }
 
-/** A folder's or the search's message as the page's row. His own and a draft name who they go to. */
-function messageRow(m, { mine, now, hide = (t) => t }) {
+/** A folder's or the search's message as the page's row. His own and a draft name who they go to. `ruleable` (an Inbox
+ *  row): the row has Needs me, with what a rule would keep, unless it is his, a draft, a meeting's or from no address. */
+function messageRow(m, { mine, now, hide = (t) => t, ruleable = false }) {
   const yours = !!m.isDraft || fromHim(m, mine);
   let name = person(m.from);
   if (yours) {
@@ -105,9 +121,12 @@ function messageRow(m, { mine, now, hide = (t) => t }) {
   }
   const who = (yours ? (m.toRecipients || [])[0] : m.from) || {};
   const ea = who.emailAddress || {};
+  const address = m.from && m.from.emailAddress && m.from.emailAddress.address;
+  const needsMe = !!(ruleable && !yours && !isEvent(m) && address);
   return {
     id: m.conversationId || m.id, name, time: dayClock(m.receivedDateTime, now), subject: hide(String(m.subject || '')) || '(no subject)',
     preview: oneLine(hide(String(m.bodyPreview || ''))), face: { key: ea.address || '', name: ea.name || '' }, clearable: false, draft: !!m.isDraft,
+    emailId: m.id, needsMe, ...(needsMe ? { ruleOf: { address, subject: ruleSubject(m.subject, hide) } } : {}),
   };
 }
 

@@ -45,7 +45,7 @@ process.env.HOME = guardHome;
 process.on('exit', () => { try { require('fs').rmSync(guardHome, { recursive: true, force: true }); } catch (_) { /* gone */ } });
 
 function install() {
-  const ui = { providers: {}, providerOptions: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], updates: [], extraCommands: [], contexts: {}, trees: [], scopes: {}, progress: [] };
+  const ui = { providers: {}, providerOptions: {}, panels: [], commands: {}, executed: [], opened: [], focused: true, config: {}, out: [], watchers: [], infos: [], copied: [], sessions: [], inputs: [], inputBoxes: [], picks: [], updates: [], extraCommands: [], contexts: {}, trees: [], scopes: {}, progress: [] };
   const configChange = new Emitter();
   // the editor's Microsoft provider: ui.session(scopes, options) answers getSession; calls are recorded
   ui.session = () => undefined;
@@ -119,7 +119,10 @@ function install() {
       tabGroups,
       createOutputChannel: () => ({ appendLine: (l) => ui.out.push(l), dispose() {} }),
       showErrorMessage: (m) => { ui.out.push('error: ' + m); },
-      showWarningMessage: (m) => { ui.out.push('warning: ' + m); },
+      // ui.answerWarning(message, rest): the button picked (undefined: Cancel or Escape)
+      showWarningMessage: (m, ...rest) => { ui.out.push('warning: ' + m); return ui.answerWarning ? ui.answerWarning(m, rest) : undefined; },
+      // each quick pick's items and options are kept in ui.picks; ui.answerPick(items): the one picked (undefined: Escape)
+      showQuickPick: async (items, o) => { ui.picks.push({ items, o }); return ui.answerPick ? ui.answerPick(items) : undefined; },
       // ui.answerInfo(message, buttons): the button picked (undefined: dismissed)
       showInformationMessage: async (m, ...items) => { ui.infos.push(m); return ui.answerInfo ? ui.answerInfo(m, items) : undefined; },
       // ui.inputs: the answers, in order (undefined: Escape); each box's options are kept, and its check must pass

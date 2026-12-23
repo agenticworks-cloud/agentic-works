@@ -4,6 +4,8 @@
 // (note 106): its open PRs and one PR's page. Every HTTP call goes through one injectable request(token, body).
 const https = require('node:https');
 const { parseOrigin } = require('./origin');
+const { rowState } = require('./model');
+const { whyBlocked, WHY_FIELDS } = require('./whyBlocked');
 
 const ENDPOINT = 'https://api.github.com/graphql';
 const SEARCH = 'is:pr is:open author:@me archived:false';
@@ -42,6 +44,12 @@ const DETAIL_FIELDS = `
 
 const DETAIL_QUERY = `query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on PullRequest {${DETAIL_FIELDS} } }
+  ${RATE}
+}`;
+
+// Why GitHub blocks a PR (design 101, "Why a PR is blocked"), asked only for those whose row would say "blocked".
+const WHY_QUERY = `query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on PullRequest {${WHY_FIELDS} } }
   ${RATE}
 }`;
 
@@ -255,8 +263,9 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
    * Sends one body and returns its `data`, or throws a GitHubError. errorKind is the kind for a 200 with errors. The
    * repo tab's readings pass `sso` (errors with an x-github-sso address are kind 'sso', with ssoUrl) and `notFound`
    * (a path whose NOT_FOUND errors are only GitHub's way of saying null). The PRs panel's own readings pass neither.
+   * With `perNode`, an error inside one of data.nodes makes that node null, and the others stand.
    */
-  async function send(token, body, errorKind, { sso = false, notFound = null } = {}) {
+  async function send(token, body, errorKind, { sso = false, notFound = null, perNode = false } = {}) {
     let res;
     try {
       res = await request(token, body);
@@ -281,7 +290,10 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       if (ssoUrl) throw new GitHubError('sso', message, { status, ssoUrl });
       const onlyNull = notFound && json.data && typeof json.data === 'object'
         && json.errors.every((e) => e && e.type === 'NOT_FOUND' && Array.isArray(e.path) && e.path.join('.') === notFound);
-      if (!onlyNull) throw new GitHubError(errorKind, message, { status });
+      const inNodes = perNode && json.data && Array.isArray(json.data.nodes)
+        && json.errors.every((e) => e && Array.isArray(e.path) && e.path[0] === 'nodes' && Number.isInteger(e.path[1]));
+      if (inNodes) for (const e of json.errors) json.data.nodes[e.path[1]] = null;
+      else if (!onlyNull) throw new GitHubError(errorKind, message, { status });
     }
     if (!json || typeof json.data !== 'object' || json.data === null) {
       throw new GitHubError('http', 'GitHub returned an unreadable response', { status });
@@ -292,6 +304,29 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
   /** Folds per-request rateLimit blocks: last remaining/resetAt, summed cost. */
   const addRate = (acc, rl) => (rl ? { remaining: rl.remaining, resetAt: rl.resetAt, cost: acc.cost + (rl.cost || 0) } : acc);
   const noRate = () => ({ remaining: 0, resetAt: '', cost: 0 });
+
+  /**
+   * Sets `whyBlocked` on each of `prs` whose row would say "blocked", and returns `rate` with the cost added. One that
+   * GitHub won't show the rules of keeps null, and its row says "blocked" as before; a limit or no network is thrown.
+   */
+  async function explain(token, prs, rate = noRate()) {
+    const asked = prs.filter((p) => p.mergeState === 'BLOCKED' && p.reviewDecision !== 'REVIEW_REQUIRED' && rowState(p).rule === 8);
+    let total = rate;
+    for (let i = 0; i < asked.length; i += BATCH) {
+      const some = asked.slice(i, i + BATCH);
+      let data;
+      try {
+        data = await send(token, { query: WHY_QUERY, variables: { ids: some.map((p) => p.id) } }, 'partial', { perNode: true });
+      } catch (e) {
+        if (e.kind === 'partial') continue;
+        throw e;
+      }
+      const byId = new Map(nodesOf(data).filter((n) => n && n.id).map((n) => [n.id, n]));
+      for (const p of some) p.whyBlocked = whyBlocked(p, byId.get(p.id));
+      total = addRate(total, data.rateLimit);
+    }
+    return total;
+  }
 
   return {
     async listPrs(token) {
@@ -319,13 +354,16 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
         for (const n of data.nodes || []) if (n && n.id) prs.push(toPr(n));
         rateLimit = addRate(rateLimit, data.rateLimit);
       }
-      return { prs, rateLimit };
+      return { prs, rateLimit: await explain(token, prs, rateLimit) };
     },
 
     async prByUrl(token, url) {
       const data = await send(token, { query: URL_QUERY, variables: { url } }, 'partial');
       const n = data.resource;
-      return n && n.id && n.number !== undefined ? toPr(n) : null;
+      if (!(n && n.id && n.number !== undefined)) return null;
+      const pr = toPr(n);
+      await explain(token, [pr]);
+      return pr;
     },
 
     /** A repo's open PRs for its tab: the one updated last first, 30 at most, and how many are open; into `base` alone when given. */
@@ -333,7 +371,9 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       const variables = typeof base === 'string' ? { owner, name, base } : { owner, name };
       const data = await send(token, { query: REPO_PULLS_QUERY, variables }, 'partial', { sso: true });
       const open = (data.repository && data.repository.pullRequests) || {};
-      return { prs: nodesOf(open).filter((n) => n && n.id).map((n) => toPr(n)), total: open.totalCount || 0 };
+      const prs = nodesOf(open).filter((n) => n && n.id).map((n) => toPr(n));
+      await explain(token, prs);
+      return { prs, total: open.totalCount || 0 };
     },
 
     /** Where a repo's open PRs go: the branches the 100 most recently updated go into, the most first (ties by name), and how many are open. */
@@ -352,7 +392,10 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
       const data = await send(token, { query: PULL_PAGE_QUERY, variables: { owner, name, number } }, 'partial',
         { sso: true, notFound: 'repository.pullRequest' });
       const n = data.repository && data.repository.pullRequest;
-      return n && n.id ? toPage(n) : null;
+      if (!(n && n.id)) return null;
+      const page = toPage(n);
+      await explain(token, [page]);
+      return page;
     },
 
     async merge(token, { id, method, expectedHeadOid }) {

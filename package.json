@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.53",
+  "version": "1.1.54",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -264,6 +264,10 @@
         "icon": "$(edit)"
       },
       {
+        "command": "perch.renameClickedTab",
+        "title": "Rename…"
+      },
+      {
         "command": "perch.setTopic",
         "title": "Agents: Topic…"
       },
@@ -362,6 +366,10 @@
         "command": "pigeon.search",
         "title": "Email: Search",
         "icon": "$(search)"
+      },
+      {
+        "command": "pigeon.rules",
+        "title": "Email: Needs You Rules"
       },
       {
         "command": "pigeon.switchTeamsOn",
@@ -743,6 +751,10 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "perch.renameClickedTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+        },
+        {
           "command": "perch.insertText",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
         },
@@ -940,6 +952,10 @@
         },
         {
           "command": "pigeon.search",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (pigeon.state == ready)"
+        },
+        {
+          "command": "pigeon.rules",
           "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (pigeon.state == ready)"
         },
         {
@@ -1402,6 +1418,13 @@
           "command": "agenticWorks.openSettings",
           "when": "view == perch.main",
           "group": "navigation@99"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "perch.renameClickedTab",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.session-/)",
+          "group": "1_agents@1"
         }
       ],
       "editor/title": [
@@ -2351,7 +2374,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
     "@openai/codex-sdk": "^0.159.0",
-    "parse5": "7.3.0"
+    "parse5": "8.1.1"
   },
   "extensionPack": [
     "agenticworks.agentic-works-audio",

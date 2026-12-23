@@ -487,7 +487,7 @@ the reason shown.
 | --- | --- | --- |
 | Chat list | 30 s | `/me/chats?$expand=lastMessagePreview,members&$orderby=lastMessagePreview/createdDateTime desc`; each chat's `viewpoint.lastMessageReadDateTime` decides unread |
 | Chat mentions | with the chat list | for each chat whose last message changed since the last poll, fetch its new messages and check `mentions` for Sean's user id |
-| Channel mentions | 60 s | one search: `POST /search/query` with entity type `chatMessage`, recent messages matching Sean's name; each hit in a channel is fetched and kept only if its `mentions` include Sean's user id |
+| Channel mentions | 60 s | two searches, `POST /search/query` with entity type `chatMessage`: recent messages with Sean's first name (`"Sean"`), and `IsMentioned:true` (an experiment, see *Channel mentions: the first name, replies and the IsMentioned search*); each channel hit is fetched once (not his own) and kept only if its `mentions` include Sean's user id; a hit Graph has no post for is a reply, fetched through its thread's root from the hit's link, else found among the replies of the channel's 20 newest posts |
 | Needs you ([note 121](../../../../docs/notes/121-teams-needs-you.md)) | with the chat list, and with channel mentions | the chat poll also reads the 20 newest messages (`/chats/{id}/messages?$top=20`), within the look-back, of each group chat whose last message changed since it was last judged (and of a one-to-one whose last message isn't a person's), and of each chat whose last message was deleted while its record still held that message; the channel pass reads, for each channel row, the mention's message, its thread's replies and the channel's posts (`/teams/{t}/channels/{c}/messages/{id}`, `…/messages/{post}/replies`, `…/messages?$expand=replies`) |
 | Teams and channels list | on start and every 30 min | `/me/joinedTeams`, `/teams/{id}/channels` |
 | Open chat tab | 5 s | `/chats/{id}/messages`, newest first, until already-loaded messages |
@@ -519,18 +519,28 @@ this were built on `works6` and merged locally into main in `df59e9a2` (2026-12-
 - Search results can trail live messages by a minute or more, so a channel
   mention may take a few minutes to start pulsing; Sean accepted this.
   Mentions of the whole team or channel are likely missed, since they do
-  not name him.
+  not name him (the `IsMentioned` search may find them; unknown yet).
 - What the build found about search (2026-11-18):
   - Results come newest first, so a new mention lands near the top of the
     25.
   - Sorting is refused (400), and KQL filters such as `mentions:` match
-    nothing.
+    nothing. *(2026-12-22: Microsoft's page on searching Teams messages
+    lists `mentions:<user id without hyphens>`, `IsMentioned:true`,
+    `from:`, `sent>` and `hasAttachment:`; the November try may have used
+    another form. Hence the `IsMentioned:true` search beside the name.)*
   - Channel hits carry `channelIdentity` with a team and channel id; chat
     hits carry an empty one.
-  - A hit has no `replyToId`, so a hit that is a reply and can't be
-    fetched as a post (404) is set aside.
+  - A hit has no `replyToId`, so a hit that is a reply can't be fetched as
+    a post (404). *(Until 2026-12-22 it was then set aside; now it is
+    fetched through its thread's root, see below.)*
   - In two days there were no channel hits for Sean's name, so the
-    channel-mention path hasn't been seen working on real data yet.
+    channel-mention path hadn't been seen working on real data.
+- What the live data showed on 2026-12-21 (see *Channel mentions: the
+  first name, replies and the IsMentioned search*): the phrase `"Sean
+  Ahn"` matches the body and the sender's name, not a mention's full name,
+  so a mention Teams shortened to `@Sean` was never a hit, while his own
+  replies in the same thread were (by sender), fetched as posts, 404, and
+  set aside.
 - Graph refuses `$expand=replies` on a single channel message. A post's
   replies come from `/messages/{id}/replies`.
 - The last chat list, teams list and Sean's profile are kept in the
@@ -1422,3 +1432,76 @@ building it, are in
 the code is `src/calendar.js` (the reads and the meetings' shape),
 `src/calendarTab.js` and `media/calendar.js` (the tab), the Today code in
 `media/sidebar.js`, and the wiring in `src/extension.js`.
+
+## Channel mentions: the first name, replies and the IsMentioned search (2026-12-22)
+
+Sean, 2026-12-22: "the mention here in this ms teams chat never arrived
+into needs you folder or no blinking/alert in the teams side bar" — a
+colleague's reply in a channel thread the day before, naming him as
+`@Sean`. Of the first-name search alone or with the `IsMentioned`
+experiment beside it, he asked for a suggestion; I recommended the
+experiment; "yes".
+
+**What happened.** The channel check searched for his display name as a
+phrase. Teams shortens a mention to the first name when the writer
+backspaces, and the message then carries only that text
+(`<at>Sean</at>`); search indexes the body and the sender's name, not a
+mention's full name, so the phrase never matched. chirp's own record of
+hits (the mention state) showed it: that reply was never a hit, while his
+two replies in the same thread were (by sender), fetched as posts, 404,
+and set aside — the gap the November build had noted.
+
+**What changed** (`src/mentions.js`, `src/api.js`):
+
+- The name search is the first name in quotes: `givenName` from `/me`,
+  else the first word of the display name (a comma after it dropped).
+  `api.me` also returns `givenName` and `mail` (the principal name when
+  there is no mail).
+- A second search each pass, `IsMentioned:true`, Microsoft's KQL term for
+  messages that mention the signed-in user: name-independent and free of
+  noise if it works, which only real data can tell (the November try of
+  `mentions:` matched nothing). The hits of both are merged by id and
+  fetched once; the log (the chirp output channel) says per hit which
+  search found it (`found by name`, `mentioned` or `both`), whether it was
+  a post or a reply, and whether it really mentions him. An `IsMentioned`
+  search refused (400) isn't asked again that session, said once; another
+  failure skips it for the pass, said once a session; the name search's
+  failure still ends the pass as before. After a week of log lines, one
+  follow-up keeps the winner: if `IsMentioned` found every real mention,
+  the name search goes, and its noise with it.
+- Hits he wrote himself (the hit's sender id, or its address against his)
+  are marked looked at and not fetched. A sender's name alone doesn't
+  count.
+- A hit Graph has no post for (404) is a reply: its thread's root is read
+  from the hit's Teams link
+  (`…/l/message/<channel>/<id>?…&parentMessageId=<root>`, when the link
+  is one and the root is another message) and the reply fetched as
+  `…/messages/<root>/replies/<id>`; without a usable link, or with that
+  root gone, the channel's 20 newest posts are read with their replies
+  (one call) and the reply taken from there. Found, it flags the channel
+  and reaches Needs you with its root as `replyToId`, so the channel pass
+  can watch the thread for his answer. Nowhere: set aside as before. A
+  read that fails leaves the hit for the next pass.
+
+**Not changed:** the cadence (60 s focused), the 25 newest hits per
+search, the mention test (`mentions` with his user id), chats.
+
+**Costs:** one more small search a minute while focused; one fetch per new
+hit as before, plus one read of 20 posts for a reply without a link. Hits
+are rare (six in a month on Sean's account).
+
+**Known limits:** a reply in a thread older than the channel's 20 newest
+posts, with no usable link, is still set aside. Whether live hits carry a
+Teams link (`webUrl`) or a mail link (`webLink`, as Microsoft's example
+shows) is unknown; the posts fallback covers both. A common first name, or
+a tenant whose display names are "Last, First" without `givenName`, makes
+more noise, each hit one fetch. What `IsMentioned` finds is unknown until
+the log says.
+
+**Tests:** `test/mentions.test.js` (the query; the two searches and their
+merge; the second search refused or failed; his own hits; the root from
+the link, with `webUrl` and `webLink`; the posts fallback, and the link's
+root gone; a reply found that doesn't name him; nowhere, and unreadable;
+a placed reply that is gone), `test/api.test.js` (me). Built on works6d
+from main `c202f680` and merged locally into main in `87e98ffe`
+(2026-12-22) and included in 1.1.54.

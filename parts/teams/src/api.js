@@ -4,7 +4,11 @@ const e = encodeURIComponent;
 const html = (content) => ({ body: { contentType: 'html', content } });
 const chan = (teamId, channelId) => `/teams/${e(teamId)}/channels/${e(channelId)}`;
 
-async function me(g) { const m = await g.get('/me'); return { id: m.id, displayName: m.displayName }; }
+/** Who is signed in: the id, the display name, the first name (null when Graph has none) and the address (the principal name when there is no mail). */
+async function me(g) {
+  const m = await g.get('/me');
+  return { id: m.id, displayName: m.displayName, givenName: m.givenName || null, mail: m.mail || m.userPrincipalName || null };
+}
 
 /** The chats, newest first, `pages` pages of 50 through Graph's next links; `more`: Graph has more after them. */
 async function listChats(g, pages = 1) {

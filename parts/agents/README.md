@@ -255,7 +255,8 @@ and each resumes its session.
 Press **+** to open the list of profiles, headed *New tab on*: in the editor
 title bar, in the Sessions view's title bar (beside Connections), or in the
 sidebar view's tab bar. Every profile of both vendors is a row, with its mark
-and its way in grey. Click one to open a tab on it, or **›** to pick one of
+and its way in grey. To name the tab, type a name in the box at the top
+first; Enter there opens it on the first profile. Click a row to open a tab on it, or **›** to pick one of
 its models, and that model's **›** to pick an effort. In the sidebar, with no
 room beside the list, **›** opens the next list in its place, with **‹** at
 its top to go back; the footer's list does the same. **＋ Add your own…**
@@ -278,10 +279,11 @@ attach it: up to eight to a message, each scaled down to at most 1568 px
 on its long side, the most the API keeps as is. A tab is titled from its first message,
 or by you (see below).
 While a session works, the foot of its transcript says what it is doing
-and for how long, with the tab's topic between, in muted yellow: a few words a small
-model picks, in the background, from each message of six words or more you
-send, and from a shorter reply (*ok*, *do B*) with the agent's last answer
-before it (*Running Agent… · secret check in tool output · 3m 59s*). Between
+and for how long, with the tab's topic between, in muted yellow: a few words
+naming the piece of work the agent is on, which a small model picks, in the
+background, from each message of six words or more you send and each shorter
+reply (*ok*, *do B*), read with the agent's last answer before it (*Running
+Agent… · secret check in tool output · 3m 59s*). Between
 turns the topic is at the end of the transcript: first in the turn's summary
 line when that is the last thing in it (*secret check in tool output · done ·
 72.1s · …*), else on a line of its own under the last thing, right-aligned,
@@ -292,8 +294,10 @@ it not turned on), the tab asks its own model instead, and so does every
 tab on that profile until the window reloads; the output channel says so
 once. A Codex tab asks a small GPT model, on its own profile too (on
 Bedrock, the tab's own model). Neither question is kept as a session, so
-Sessions doesn't list it. The topic is kept with the tab, and a message
-that goes on with it leaves it as it is. A label the model puts before the
+Sessions doesn't list it. The topic is kept with the tab. A message about
+the same work, or a greeting, leaves it as it is; one about another piece of
+work, even one of the same kind or one to do first, gets a new topic, as does
+a reply to an answer about other work. A label the model puts before the
 topic (*New topic:*, or *NEW:* alone) is left out, and an answer that
 explains itself first is read from its last line. Each answer, taken or
 not, is a line in the Agents output channel.
@@ -348,7 +352,9 @@ something new has come in below; click it to go back to the end.
 Sending a message goes back to the end too. A permission card or a
 question that waits for you shows just above the message box, wherever
 the transcript is, and leaves the transcript where you were reading.
-Once answered, it goes back to its place in the transcript. A long
+It stays there until you answer it, however many turns end meanwhile,
+as a sub-agent's card does after the turn that started the sub-agent;
+once answered, it goes back to its place in the transcript. A long
 tool result is clipped and lets the wheel pass, so scrolling the
 transcript never catches on one; click it to open it and scroll inside,
 click again to close it.
@@ -364,12 +370,16 @@ reasoning left out.
 ## Names and past sessions
 
 A tab is named from its first message until you name it yourself: run
-`Agents: Rename Active Tab…`, or double-click a tab's name in the sidebar.
+`Agents: Rename Active Tab…`, choose **Rename…** in an editor tab's
+right-click menu, or double-click a tab's name in the sidebar. A name typed in
+the **+** list as the tab is opened is your own too. (VS Code has no renaming in
+place for editor tabs, so the name is asked for in a box at the top.)
 
 `Agents: Sessions…` (the clock icon in the title bar) lists the past
 sessions of the workspace folder, Claude's and Codex's together, newest
 first. Type to search. Choose one to open a tab on it, or go to the tab
-already open on it. The pencil on a row renames that session, open or not.
+already open on it. It lists the newest 200 of each agent's; a record with a
+title and no conversation is left out and not counted. The pencil on a row renames that session, open or not.
 The bin deletes it, after asking: the agent's own record of the session is
 removed from this machine (Claude Code's by the Agent SDK, Codex's by
 `codex delete`), and a tab open on it is closed first. A tab you have not
@@ -849,7 +859,8 @@ Claude Code and a Codex tab like Codex.
 | **/** | Slash commands, read from Claude Code. Typing `/` opens the same list, filtered as you type; Enter completes. |
 | ring | How full the context window is. Amber at 80%, red at 95%. |
 | clock | Minutes until the prompt cache goes cold. A message sent before then is billed at the cached rate. One hour on a subscription, five minutes on API or Bedrock, unless you set `promptCacheTtl`. |
-| pill | Model and effort. Opens a menu for both. |
+| pill | Model and effort. Opens the tab's models; a model's **›** opens its efforts ([model and effort](#model-and-effort)). |
+| `↯` | Fast mode on or off, on a model that has it ([fast mode](#fast-mode)). |
 | bolt | Permission mode: Ask, Edits, Plan, Auto, Bypass. |
 | square | Send. While Claude is working it becomes Stop. |
 
@@ -950,10 +961,10 @@ named the same way, by a file with what the page shows, labelled `(PR)` or `(com
 
 **Open chat.** The other parts' **Ask** links (on a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
 call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, sending nothing, or makes it with
-TL;DR in its box, not sent. A sentence naming the item goes ahead of the new chat's first message, unseen in its
-bubble. A chat open in another window is only named ([note 111](../../docs/notes/111-open-chat.md)). A Teams
-message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own after
-a draft, in place of TL;DR in a chat not yet sent, and `filled` in the result says it went in. A new Claude tab whose
+its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first message,
+unseen in its bubble. A chat open in another window is only named ([note 111](../../docs/notes/111-open-chat.md)). A
+Teams message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own
+after a draft, and `filled` in the result says it went in. A new Claude tab whose
 first turn read an item's copy (a Teams chat's, a ticket's, a page's, a PR's or a commit's) takes the item's name when
 that turn ends, and becomes its chat if the item has none (`itemFromReads`; the parts' `itemChatOfFile` commands say
 what a file is; note 111, *A tab that read an item*).
@@ -1157,8 +1168,9 @@ choice for you to make.
 
 ## Model and effort
 
-The model and effort menu opens from the pill (Claude) or the model name
-(Codex).
+The pill (Claude) or the model name (Codex) opens the tab's models. Click
+a model for its default effort, or its **›** for one of the efforts that
+model takes. A model with no effort control has no **›**.
 
 The lists come from the agents themselves, so they match your account:
 
@@ -1167,12 +1179,53 @@ The lists come from the agents themselves, so they match your account:
 | Claude | the Claude Code CLI, asked at startup without sending a message | each model's supported levels | `default · Sonnet 4.6` names the model Claude Code starts on, then the one the session reports |
 | Codex | `~/.codex/models_cache.json` | each model's supported levels | `default · GPT-5.6-Sol` and `default · ultra` come from `~/.codex/config.toml` |
 
-The effort list follows the selected model. A model with no effort
-control says so in the menu, and an effort the new model does not accept
-resets to default. `Agents: Refresh Model Lists` re-reads both.
+Each model lists its own efforts, and a click on the model itself is its
+default effort. `Agents: Refresh Model Lists` re-reads both.
 
 Claude: model, effort, and mode all change live, from the next message.
 Hover the model selector to see the model actually running.
+
+### Fast mode
+
+Claude Code's fast mode runs the same model with faster output, at a
+higher price. On a Claude model that has it (today Fable 5.2, Opus 5.5
+and Opus 5, on a sign-in or an Anthropic API key; none on Bedrock or a
+gateway), a `↯` sits right after the pill: `[ Fable 5.2 High ] ↯`. Click
+it to turn fast mode on, and again to turn it off, as with IDE context.
+
+| The `↯` is | Fast mode is |
+| --- | --- |
+| grey | off |
+| orange, as the send button | on |
+| orange, dimmed | on, and at standard speed for now: Claude Code has paused it after a rate limit, or is still checking that it can be used |
+
+Hover it for how it stands and what it costs. Turning it on says a line
+in the tab with the cost: up to 2.5× faster output at a higher price,
+billed to usage credits on a subscription; turned on in the middle of a
+conversation, the conversation so far is billed again at that price, and
+each later switch bills part or all of it again. Clicked while a turn
+runs, the `↯` changes at once, and the line says that fast mode starts,
+or stops, when that turn ends.
+
+Picking another model or effort leaves fast mode as it is. Moving to a
+model without it turns it off, and it stays off when you come back.
+
+Fast mode belongs to the tab. It comes back with the tab after a reload,
+a new tab or a fork starts without it, and it goes when the tab moves to
+another profile or to the other vendor. Where it goes while a turn runs
+(a model without it, another profile), the tab says that it stops when
+that turn ends: a turn runs at the speed it began with.
+
+If Claude Code does not give it (no usage credits, or none left; your
+organization has it off), the tab says why in a line, the `↯` goes grey
+and the tab runs at standard speed. If Claude Code could not turn it off
+when asked, the tab says that fast mode may still be on, and the next
+message shows how it stands. An API key's tabs show the `↯` as the
+window's own model list has it, so a key whose organization has no fast
+mode gets the first of those lines.
+
+Use the `↯` rather than `/fast`: Claude Code is expected to refuse
+`/fast on` typed in a tab where it is off.
 
 On default, Claude Code starts on `ANTHROPIC_MODEL` if it is set, else
 the `model` in its settings, else its own default (Opus 5.5 today), and

@@ -13,7 +13,7 @@ note [104](104-gannet.md).
 | Change | Asked *(Sean, 2026-11-28)* | Where, under `parts/agents` |
 | --- | --- | --- |
 | [A "no" to a card stops the session's work](#no) | "answering questions, it still spins forever when i cancel it" | `_ask`, `_stop` in `src/claudeAgent.js` |
-| [A prompt that waits is docked above the message box](#dock) | "the question just flows up away" | `dockIt`, `undock`, `settleDock` in `src/webview.js` |
+| [A prompt that waits is docked above the message box](#dock) | "the question just flows up away" | `dockIt`, `undock`, `holdsUp` in `src/webview.js`, `restart` in `src/extension.js` |
 | [A link to an image or a PDF opens](#links) | "clicking preview link does not work" | `openTarget` in `src/extension.js` |
 | [A file shown rendered is the active file](#rendered) | Not for itself: it follows from "i want it to show up as mark up by default" | `watchEditors`, `ideContext` in `src/extension.js` |
 | [A card Claude Code takes back is settled](#taken) | 2026-12-01: "why do i have dot in the tab title? the session has no question to answer" | `_ask` in `src/claudeAgent.js`, `takeBack` in `src/extension.js`, `taken_back` in `src/webview.js` |
@@ -108,22 +108,50 @@ the agent is doing and the message box (`dockIt` in `src/webview.js`).
   from local main at `ca7f938f`, replayed onto local main as `cdfaf687` and included in 1.1.51)*
 - Several cards wait together, oldest first. The dock takes at most 55% of the pane's height and scrolls beyond
   that.
+- A card's buttons stay in view however long the card is: its row of buttons is held at the dock's bottom edge while
+  the card's text scrolls behind it, on a permission and a question alike. Of several long cards, it is the row of the
+  one being read. *(Sean, 2026-12-22: "when the message in question is long, we do not see the buttons". Until then
+  the row came after the text, below the dock's edge, and nothing said to scroll to it; works10, merged locally into
+  main in `31c0231b` and included in 1.1.54)*
 - It never takes the keyboard: what is being typed in the message box stays there.
 - Answered, the card goes back to its place in the transcript, as the line or the answers it became, and not to the
-  end (`undock`).
-- When the tab stops working with a card still unanswered, the card goes back to its place as it is, buttons and
-  all (`settleDock`): the turn it was asked in is over.
-- A question Codex asked without waiting stays docked after the turn, since its answer is the next message.
+  end (`undock`). So does a card Claude Code no longer waits for, taken back ([below](#taken)).
+- Until then it stays docked, however many turns end meanwhile: a background sub-agent's card waits on after the
+  turn that started the sub-agent, and so does the tab's `●`. *(Sean, 2026-12-22, of a tab marked `●` whose card he
+  could not see: "maybe it went too far long ago, i cannot find the question anymore", then "yes" to a card docked
+  until it is answered. Until then a card still unanswered when the tab stopped working went back to its place as it
+  was, buttons and all (`settleDock`): its turn was over, but a sub-agent's card still waited, and scrolled away with
+  its place; `dock-until-answered`, from local main at `9634f179`, merged locally into main in `c8842a3d` and
+  included in 1.1.54)*
+- While a turn runs, the line under the transcript says *Waiting for your answer* for as long as a card in the dock
+  waits, whichever turn asked it (`holdsUp`). It counted the cards asked since the tab last stopped working before,
+  so an earlier turn's card went uncounted, and answering it could leave the line saying *Working…* while this turn's
+  card waited. Between turns the line still names what runs in the background, the card docked over it.
+  *(builder's call, 2026-12-22)*
+- A restart of the tab's process (another profile or skill pack for the tab, say) refuses the cards it asked, which
+  nothing waits for any more, and settles each as a card taken back is, on the page too (`restart` in
+  `src/extension.js`). Until 2026-12-22 it told the page nothing, so their cards kept their buttons there. A process
+  that ends on its own takes its cards back itself: the Agent SDK aborts the `signal` of every request still open as
+  its query ends (read in Agent SDK 0.3.321's code, not run). *(builder's call, 2026-12-22: the words of a card taken
+  back)*
+- A question Codex asked without waiting stays docked until it is answered or dismissed, since its answer is the next
+  message; it holds nothing up, and the line says what Codex does.
 - Clearing the transcript empties the dock.
 
 **Why.** The card used to be the last thing in the transcript, and the transcript follows its end: with a sub-agent
 still writing, the card went up and off the screen while the tab waited on it. The dock takes Claude Code's place for
 the prompt, by the message box where nothing scrolls, and Cursor's marker in the conversation, without the weak spot
 of either: it does not take the keyboard, and it keeps its buttons. *(Sean: "yes" to docking it; builder's calls:
-the 55%, the line's words, no keyboard, back to the transcript when the turn ends)*
+the 55%, the line's words, no keyboard, and back to the transcript when the turn ends, which gave way to his "yes" of
+2026-12-22 above)*
 
 **Tests.** `test/page.test.js`, against jsdom: the block that begins "a prompt waiting on the user is docked", and
-the check of the pane's layout, which now expects the dock.
+the check of the pane's layout, which now expects the dock. Since 2026-12-22 that block has a card left unanswered
+as its turn ends, and as the next turn ends, still docked; then answered, back in its place before what came after
+it; one taken back after its turn; and the line saying a turn waits while an earlier turn's card does, and while this
+turn's own does once the earlier one is answered. `test/host.test.js`: the block that begins "a restart lets the
+process go", where a permission and a question are refused, the page is told of each, and each is kept as not
+answered. Its waits fail instead of ending the file quietly.
 
 <a id="links"></a>
 
@@ -213,7 +241,8 @@ The tab (`takeBack` in `src/extension.js`) then:
   "*Tool*: taken back". Nothing is sent.
 
 A card answered first stays answered: a later stop takes nothing back. The words "taken back" are this note's own
-for it *(builder's call)*.
+for it *(builder's call)*. Since 2026-12-22 a restart settles each card it refuses the same way, the page told, so
+that no card stays docked with nothing waiting for it ([above](#dock)).
 
 **Measured.** Through `ClaudeAgent` with no window, on Claude Code 2.1.321 (the one Agent SDK 0.3.321 brings), on
 Haiku, 2026-12-01, with a question open:
@@ -352,6 +381,7 @@ Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table
 | **Stop could spare the tasks in the background** | With a stop for each task ([above](#one-task)), declaring `perTaskStopAffordance` would make Stop end the turn alone, as the Agent SDK offers. Stop was kept as it is (2026-12-18); the declaration is Sean's call |
 | **Stopping one task has not run against the real Claude Code, or in a VS Code window** | The call is the Agent SDK's own (`stopTask`, its `stop_task` request). The agent, the host and the page are tested against stand-ins (2026-12-18) |
 | **The "no", the dock, the link and a card taken back have not run in a VS Code window** | The "no" ran through `ClaudeAgent` with the real Claude Code, and so did a card taken back, as far as the event the tab is sent. The dock, the link, and what the tab and the page do with a card taken back are tested against jsdom and a stand-in for VS Code. Sean was shown the dock as a picture drawn outside VS Code |
+| **A card docked until it is answered has not run in a VS Code window, nor with a real sub-agent's card** | The page and the host are tested against jsdom and a stand-in for VS Code (2026-12-22). That a process ending on its own takes its cards back is read in the Agent SDK's code (0.3.321), not run |
 | **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
 | **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
@@ -376,6 +406,13 @@ Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table
   its rows, made again each second. A mutation check at the merge found six of its rules untested, and their tests were
   added on main the same day: a restart drops the marks, Enter and Space open the list, a screen reader is told whether
   it is open, its rows follow Claude Code's order, and while Claude Code compacts the count opens it too.
+- 2026-12-22, for [a card docked until it is answered](#dock): `npm run -s check` and `npm run -s test:offline` in
+  `parts/agents` pass, and so do the root's test files and the `.github` ones (74), each run with node as `make test`
+  lists them. The new tests failed first, and fifteen simple breaks were each caught: the turn's end settling the dock
+  again; the dock's count always none, counting Codex's questions, with their mark dropped, or with every question
+  marked; the line's words, its colour and the working icon blind to the dock; the line not drawn again as a
+  permission, or a question, closes; a card taken back left as it is; and a restart telling the page nothing, settling
+  only its first card or none, or telling the page only.
 
 ## Where the rest is
 
