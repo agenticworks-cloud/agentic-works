@@ -1,5 +1,5 @@
 'use strict';
-// gh accounts and tokens (design 101, "Accounts").
+// gh accounts and tokens (design 530, "Accounts").
 const test = require('node:test'); const assert = require('node:assert');
 const { parseAuthStatus, createAccounts, NoGhError } = require('../src/accounts');
 

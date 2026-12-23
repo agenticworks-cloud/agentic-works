@@ -1,4 +1,4 @@
-// An email as the thread tab shows it (note 117, *As it's written*). The host parses the email's HTML and gives the page
+// An email as the thread tab shows it (note 320, *As it's written*). The host parses the email's HTML and gives the page
 // its tree (src/htmlTree.js): the page never parses an email. It builds the email's box from the tree with
 // createElement, with only what can't run, load or reach outside the box: formatting tags, and the attributes and
 // styles that lay it out and colour it. Styles come from its style attributes and from its <style> blocks, applied here
@@ -54,7 +54,7 @@
     'list-style-type', 'list-style-position', 'table-layout', 'caption-side', 'empty-cells'];
   // the displays an email may keep, those it lays out with; any other is left out. Nested, a ruby-text, an inline box of
   // WebKit's and an inline flow-root crashed Chromium's renderer, and no email lays out with a ruby, a math, or its
-  // parent's (note 117). A display of two words is kept or not as Chromium reads it back: VS Code 1.94's (Chromium 124)
+  // parent's (note 320). A display of two words is kept or not as Chromium reads it back: VS Code 1.94's (Chromium 124)
   // reads a block flex as a flex, but an inline flow-root as itself, which is left out; Chrome 150 reads that as an
   // inline-block, which is kept and counted as one. Either is safe.
   const DISPLAYS = new Set(['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'table',
@@ -72,7 +72,7 @@
   // it has taken MATCH_MS by the page's clock, read before each selector, and one selector runs to its end. MATCH_RATE
   // is more than the most a unit of that count took Chromium, in ms (2.36 millionths, for a short :is() list of
   // names): a selector is begun only when its count, at that rate, would end within its build's time (render's until),
-  // so it can't take the build past it (note 117).
+  // so it can't take the build past it (note 320).
   const RULES_MOST = 500;
   const SELECTORS_MOST = 1000;
   const WORK_MOST = 200000;
@@ -97,7 +97,7 @@
   }
 
   // a property's name, as every engine's are: letters and -. Not a custom property's (--x), which no email keeps, and
-  // whose names are the email's own: each one set grows the list Chromium looks the next one up in (note 117).
+  // whose names are the email's own: each one set grows the list Chromium looks the next one up in (note 320).
   const PROPERTY = /^-?[a-z][a-z-]*$/;
 
   /** The declarations of a style's text (a style attribute, a rule's body), as (name, value, priority): split at its
@@ -325,7 +325,7 @@
 
   // Chromium finds an element's place for an :nth-child() by walking its siblings before it, and for an
   // :nth-last-child() those after it, each time it looks at it, till a walk passes WALKED of them: then it keeps that
-  // parent's places, found in one walk of its children (note 117)
+  // parent's places, found in one walk of its children (note 320)
   const WALKED = 32;
 
   /** What matching looks through in the document of the email's elements, counted in one walk: for a selector that
@@ -500,7 +500,7 @@
 
   // What laying an email out may cost Chromium on each slow path below (at its limit, up to about 1.2 s): an email may
   // come near several at once, and their times add, so each path's share of its limit is summed (render's load), and
-  // past 1 the email shows as text (render's over, note 117); past either of the two hard limits (INLINE_BLOCKS_MOST,
+  // past 1 the email shows as text (render's over, note 320); past either of the two hard limits (INLINE_BLOCKS_MOST,
   // INLINE_MOST) too.
   // Chromium lays each line out once more for each inline element it's in (INLINE_MOST of them nested in one block),
   // and more again for each that is a box on its lines, or draws a line under or through its words (BOXES_MOST: the
@@ -566,7 +566,7 @@
   // text's runs of one script or font again for each of its lines, so its time for one text grows with the two together
   // (10,000 "a中 " 1 px wide: 1.2 s as one text, 0.05 s as 100), and it lays out adjacent text nodes as one text, in the
   // same box. A piece ends after a space in its second half, else where a character as the reader sees one (a grapheme)
-  // ends; never inside one, and one longer than a piece is a piece of its own (note 117). media/thread.js cuts an
+  // ends; never inside one, and one longer than a piece is a piece of its own (note 320). media/thread.js cuts an
   // email's text the same way, and a test holds the two to each other.
   const PIECE = 200;
   const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -614,7 +614,7 @@
   // that long would break anyway). Else a joint: between two characters as the reader sees them (an emoji, a flag or a
   // Korean syllable in its parts whole), but next to a joiner or another format character; there, one may show (a
   // stop's space, which Chromium trims by what's beside it, or two letters drawn as one, apart), which is why it goes
-  // there only where a word goes on long with no seam (note 117). media/thread.js does the same, held to it by a test.
+  // there only where a word goes on long with no seam (note 320). media/thread.js does the same, held to it by a test.
   const STUCK = /\p{Cf}/u;
   const JOINING = new RegExp(`[${['Arabic', 'Syriac', 'Nko', 'Mongolian', 'Mandaic', 'Manichaean', 'Psalter_Pahlavi', 'Phags_Pa',
     'Adlam', 'Hanifi_Rohingya', 'Sogdian'].map((s) => `\\p{Script=${s}}`).join('')}]`, 'u');
@@ -633,7 +633,7 @@
   /** Whether what's gone on for `since` characters may end at a meeting of that kind, once it's gone `most`. */
   const due = (since, most, kind) => (kind === SEAM && since >= most) || (kind === JOINT && since >= 2 * most);
 
-  // What an email's words cost Chromium to lay out (render's over 'words', note 117). An email may make a box as narrow
+  // What an email's words cost Chromium to lay out (render's over 'words', note 320). An email may make a box as narrow
   // as it likes, or its letters as wide, and then each letter is a line: Chromium's time for a line grows with how far
   // into a word with no space it is, up to a point, as much as its script and its font say, and an email may name the
   // font. So each character costs (in µs, as this machine took them a letter a line in the slowest font it has for
@@ -671,7 +671,7 @@
   // A word that goes on past where the page would have put a <wbr> in it (at a joint, a piece late) is one it may put
   // none in: a format character (a word joiner, say) is next to each place a piece starts. Chromium looks for where a
   // line may break up to the word's end on each of its lines, so its time for one grows with the square of its length:
-  // 40,000 characters of "1" and a word joiner by turns, 1 px wide, took it 1.5 s, and 20,000 0.53 s (note 117). Each
+  // 40,000 characters of "1" and a word joiner by turns, 1 px wide, took it 1.5 s, and 20,000 0.53 s (note 320). Each
   // character past there costs STUCK_MORE more for each before it past there.
   const STUCK_FROM = 2 * UNBROKEN_MOST + PIECE, STUCK_MORE = 0.002;
   /** What a text costs to lay out, by the cost table given, its word going on from what `word` says (unbroken: its
@@ -746,7 +746,7 @@
    * nothing. Given a time on the page's clock (until, from performance.now()), the build stops once the clock has passed
    * it, where it is, and gives { stopped: true } and no box: the clock is read every TICKS steps of the build (an element
    * or a text put in the box, or in the document its style rules are matched in, or a piece of a text), and before each
-   * selector matched, which isn't begun if the time its count may take (MATCH_RATE) would pass it (note 117).
+   * selector matched, which isn't begun if the time its count may take (MATCH_RATE) would pass it (note 320).
    */
   function render(tree, { onLink, until } = {}) {
     let steps = 0;
@@ -878,7 +878,7 @@
     // from the bottom up would have each element gone through once for each box it's in. It's given its attributes once
     // what it holds is in: Chromium looks through the words of one whose words decide its direction (dir="auto", or a
     // <bdi> with no ltr or rtl of its own, which is ltr till then) again with each child put in it. Each name it may keep
-    // is looked for in the tree's: the page goes through no element's attributes (note 117).
+    // is looked for in the tree's: the page goes through no element's attributes (note 320).
     function attrs(k, out, tag) {
       // no prototype: an attribute named constructor or __proto__ finds no rule
       const allowed = Object.assign(Object.create(null), ATTRS['*'], ATTRS[tag]);

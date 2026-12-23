@@ -1,5 +1,5 @@
 'use strict';
-// The asker (note 101, "What git is asked"): the one queue that runs git status for checkouts. Four runs at once; a
+// The asker (note 510, "What git is asked"): the one queue that runs git status for checkouts. Four runs at once; a
 // listing or the focus asks nothing within 30 s of the last answer; a checkout's runs paced at ten times the last one's
 // length, from its start; a run unanswered at 60 s stopped, and its checkout let be for 10 minutes; nothing asked while
 // hidden; ⟳ ends every wait. On a fake clock; then real git on a worktree whose git folder is gone, and runProcess
@@ -324,7 +324,7 @@ const dirOf = (r) => r.args[r.args.indexOf('-C') + 1];
   }
 
   // a throw while making the colour map, or in a listener, is logged with the checkout's name, the answer null and the
-  // other listeners told; git failing, not starting or stopped logs nothing (note 101: no message). The roots are
+  // other listeners told; git failing, not starting or stopped logs nothing (note 510: no message). The roots are
   // named so that no path in a stack could pass for them.
   {
     const logged = [], told = [];

@@ -1,5 +1,5 @@
 'use strict';
-// Installs the tool-output secret check's program and its Claude Code entries, and removes them (note 112).
+// Installs the tool-output secret check's program and its Claude Code entries, and removes them (note 720).
 // The program is eight files copied to ~/.local/share/agentic-works/secret-check/ (an older version's was in
 // ~/.local/share/perch/secret-check/, and its entries are taken out: note 131); the entries are command hooks in Claude
 // Code's settings.json; check.json and folders/ hold the settings the program reads on every tool call.

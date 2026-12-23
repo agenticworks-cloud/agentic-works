@@ -1,5 +1,5 @@
 'use strict';
-// Which links are the Jira part's (note 130): the rules, shared by every part's host (Node) and its pages (`self.jiraLinks`,
+// Which links are the Jira part's (note 411): the rules, shared by every part's host (Node) and its pages (`self.jiraLinks`,
 // this file's source written into the page). The same file, byte for byte, is in src/ of the root and of each part.
 (function (root, factory) {
   const api = factory();

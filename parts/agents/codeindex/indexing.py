@@ -1,4 +1,4 @@
-"""What the codebase search service's indexer asks of the machine (design: docs/notes/206-codebase-search-across-repos.md,
+"""What the codebase search service's indexer asks of the machine (design: docs/notes/241-search.across-repos.md,
 Building it): what says a copy changed, how much a copy is used (the queue's order), whether the machine is on battery
 or its disk low (indexing waits), and lowering the indexer thread's priority so the work stays out of the way. Then the
 service's log (log_to, log), and the indexer itself (Indexer): the one thread that writes every index, a copy at a time.
@@ -261,7 +261,7 @@ def _rank(job):
 
 
 class Indexer:
-    """The thread that builds and updates every index, a copy at a time, at the lowest CPU and I/O priority (note 206,
+    """The thread that builds and updates every index, a copy at a time, at the lowest CPU and I/O priority (note 241,
     Building it). Its queue: keywords for every copy, the most used first, then meaning (vectors) for each copy its
     keywords left with sections that have none. A search's check of its copy goes ahead of the queue, and the running
     job yields to it at its next file or batch. On battery, or paused by the user, only those

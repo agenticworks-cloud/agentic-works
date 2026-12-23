@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// A Claude Code PostToolUse hook (design 101, "Where a PR was made"). After a Bash call that ran `gh pr create`,
+// A Claude Code PostToolUse hook (design 530, "Where a PR was made"). After a Bash call that ran `gh pr create`,
 // it adds a hidden record to the new PR's description: the machine, the Claude Code session, its folder and its
 // transcript. kestrel reads it back from GitHub, so every window on every machine can say where the PR was made.
 //

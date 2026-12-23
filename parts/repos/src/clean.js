@@ -1,5 +1,5 @@
 'use strict';
-// GitHub's rendered HTML, cleaned before a repo's tab draws it (note 106, "The PR page": PR text is not trusted).
+// GitHub's rendered HTML, cleaned before a repo's tab draws it (note 520, "The PR page": PR text is not trusted).
 // Anyone can write a PR or a comment, so nothing from GitHub reaches the page as it came: the HTML is read here, in
 // one pass, and built again from only the allowed tags, only the allowed attributes with their values checked, and
 // all text escaped.

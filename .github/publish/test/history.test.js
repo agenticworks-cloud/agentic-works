@@ -23,7 +23,7 @@ function threeMerges() {
 }
 
 test('titleOf: the title as the merge recorded it, without its number', () => {
-  assert.deepStrictEqual(titleOf('Email: the inbox (note 117) (#12)'), { pr: 12, title: 'Email: the inbox (note 117)' });
+  assert.deepStrictEqual(titleOf('Email: the inbox (note 320) (#12)'), { pr: 12, title: 'Email: the inbox (note 320)' });
   assert.deepStrictEqual(titleOf('Fix (#3) parsing (#14)\n\nbody'), { pr: 14, title: 'Fix (#3) parsing' });
   assert.deepStrictEqual(titleOf('Merge pull request #7 from acme/land\n\nLand the email part'),
     { pr: 7, title: 'Land the email part' });

@@ -89,6 +89,7 @@ class SettingsTests(_Case):
                 "workbench.editor.closeEmptyGroups": False,
                 "workbench.statusBar.visible": False,
                 "workbench.layoutControl.enabled": False,
+                "workbench.editor.doubleClickTabToToggleEditorGroupSizes": "maximize",
             },
         )
 
@@ -113,6 +114,18 @@ class SettingsTests(_Case):
         self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.layoutControl.enabled"], True,
                       "a value the user set is kept")
 
+    def test_a_tab_double_clicked_hides_the_other_groups_unless_the_user_set_it(self) -> None:
+        # Sean, 2026-12-22: a double-click on a chat's tab left a narrow strip of the group beside it, as VS Code's own
+        # "expand" does; "maximize" hides the group. A value the user set is kept, VS Code's own too
+        key = "workbench.editor.doubleClickTabToToggleEditorGroupSizes"
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        self.assertEqual(json.loads((self.user / "settings.json").read_text())[key], "maximize")
+        for theirs in ("expand", "off"):
+            (self.user / "settings.json").write_text(json.dumps({key: theirs}))
+            self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+            self.assertEqual(json.loads((self.user / "settings.json").read_text())[key], theirs,
+                             "a value the user set is kept")
+
     def test_files_open_in_tabs_of_their_own_and_an_emptied_group_stays(self) -> None:
         # Sean, in the profile (2026-11-28): a file opened from the Explorer replaced the one before it (VS Code's preview
         # tab), and closing the last file closed its group, so the Claude tab's group spread over the editor area
@@ -126,7 +139,7 @@ class SettingsTests(_Case):
                       "a value the user set is kept")
 
     def test_terminal_bin_puts_own_code_first_in_its_terminals(self) -> None:
-        """Agentic Works' own VS Code (note 107): `code` in its terminal is its own, through PATH; and CHROME_DESKTOP,
+        """Agentic Works' own VS Code (note 811): `code` in its terminal is its own, through PATH; and CHROME_DESKTOP,
         which names its windows (the dock), is not in its terminals, so an Electron program started from one isn't
         shown under its icon."""
         key = "terminal.integrated.env.linux"
@@ -241,6 +254,7 @@ class SettingsTests(_Case):
             b'"workbench.secondarySideBar.defaultVisibility":"hidden","workbench.activityBar.location":"top",'
             b'"workbench.editor.enablePreview":false,"workbench.editor.closeEmptyGroups":false,'
             b'"workbench.statusBar.visible":false,"workbench.layoutControl.enabled":false,'
+            b'"workbench.editor.doubleClickTabToToggleEditorGroupSizes":"maximize",'
             b'"agents.firstStart.openClaudeTab":false}'  # false: the Agents part already opened its tab
         )
         (self.user / "settings.json").write_bytes(raw)
@@ -529,7 +543,7 @@ class LayoutTests(_Case):
             db.unlink()
 
     def test_the_company_files_activity_bar(self) -> None:
-        """A company file's activityBar (note 102): those icons, in its order, each once; the rest of those the installer
+        """A company file's activityBar (note 810): those icons, in its order, each once; the rest of those the installer
         knows, Claude Code's and Codex's among them, hidden."""
         pkg = self.exts / "openai.chatgpt-1.2.3" / "package.json"
         pkg.parent.mkdir(parents=True)
@@ -953,6 +967,7 @@ class ProfileTests(_Case):
         "workbench.editor.closeEmptyGroups": False,
         "workbench.statusBar.visible": False,
         "workbench.layoutControl.enabled": False,
+        "workbench.editor.doubleClickTabToToggleEditorGroupSizes": "maximize",
     }
 
     def _list(self, location: str = "-3919205c", name: str = "Acme Works") -> None:

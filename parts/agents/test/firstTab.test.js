@@ -1,5 +1,5 @@
 'use strict';
-// The tab an installer's first start opens (design 205): on the profile last used of a vendor that can answer.
+// The tab an installer's first start opens (design 230): on the profile last used of a vendor that can answer.
 const assert = require('assert');
 const { chooseFirstTab } = require('../src/firstTab');
 

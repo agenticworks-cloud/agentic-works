@@ -1,5 +1,6 @@
 'use strict';
 // The skills Claude Code loads, as the Perch view lists them: where each comes from, what it is for, and its file.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -57,7 +58,7 @@ try {
   ], 'this folder\'s, yours for this folder, yours everywhere, each plugin\'s, then Codex\'s; with the line its entry starts on where the file can say');
   assert(!JSON.stringify(mcp).includes('s3cret') && !JSON.stringify(mcp).includes('t0ken'), 'no env value or header is carried');
   assert.strictEqual(mcp[0].file, mcpJson); assert.strictEqual(mcp[5].file, toml);
-  // aw-mcp-filter in front of a server (note 124): the server's own command, then the mark; never its env
+  // aw-mcp-filter in front of a server (note 722): the server's own command, then the mark; never its env
   const filteredJson = write(path.join(tmp, 'filtered.json'), JSON.stringify({ mcpServers: { ms365: { type: 'stdio', command: '/gs/aw-mcp-filter',
     args: ['--name', 'ms365', '--', 'node', '/s.js', '--x'], env: { TOKEN: 's3cret' } } } }));
   const marked = listMcp({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home'), userFile: filteredJson, codexHome: path.join(tmp, 'no-codex') });

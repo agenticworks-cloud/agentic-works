@@ -1,5 +1,5 @@
 'use strict';
-// pstack's model sheet (note 116, pstack's model sheet): written for a Claude chat handed pstack, where its Claude folder
+// pstack's model sheet (note 251, pstack's model sheet): written for a Claude chat handed pstack, where its Claude folder
 // has none. Every folder here is a temporary one, passed as `home` or `configDir`: the developer's ~/.claude is never read
 // or written.
 process.exitCode = 1;

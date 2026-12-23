@@ -8,7 +8,7 @@ const virtualConsole = new VirtualConsole(); virtualConsole.on('jsdomError', (e)
 const raw = getConnectClaudeHtml({ nonce: 'n', cspSource: 'x' });
 assert(/Content-Security-Policy[^>]*script-src 'nonce-n'/.test(raw), 'its script runs by nonce only');
 const html = raw.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
-// with agenticWorks.agents.claudeTabButton off (note 137), no New Claude Tab button, and the page's script still runs
+// with agenticWorks.agents.claudeTabButton off (note 822), no New Claude Tab button, and the page's script still runs
 {
   const off = getConnectClaudeHtml({ nonce: 'n', cspSource: 'x', newTab: false }).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
   assert(!/id="newTab"/.test(off), 'no New Claude Tab button');
@@ -115,7 +115,7 @@ assert.strictEqual($('subscriptionBtn').textContent, 'Use the Subscription');
 host({ type: 'state', state: state({ loggedIn: false }) });
 assert.strictEqual($('subscriptionBtn').textContent, 'Log In');
 assert.strictEqual(shown($('apiKeySet')), false);
-// a refused Log In, where a private window can be opened (note 205, "Where a sign-in opens"): Log In in a Private
+// a refused Log In, where a private window can be opened (note 230, "Where a sign-in opens"): Log In in a Private
 // Window beside the refusal, which logs in again with its page in one
 const LANDED = 'The sign-in landed on dev@acme.example, which Work already uses, so claude (personal) stays signed out.';
 assert.strictEqual(shown($('subscriptionPrivate')), false, 'not until the host offers it');
@@ -130,7 +130,7 @@ host({ type: 'verdict', way: 'subscription', text: LANDED, ok: false, canForce: 
 $('subscriptionBtn').click();
 assert.deepStrictEqual([out.pop(), shown($('subscriptionPrivate'))], [{ type: 'subscription' }, false], 'Log In again: as before, and the button goes');
 
-// ---- Add a Profile (note 205): the same panel, in add mode (state.add). The host checks and saves, as it does for
+// ---- Add a Profile (note 230): the same panel, in add mode (state.add). The host checks and saves, as it does for
 // Connect Claude's own ways; the page checks the name first, against the names the host lists
 const ADD = (add, more) => state(Object.assign({ add: Object.assign({ names: ['claude (personal)'], chatgpt: true, codexLogin: false, claudeLogin: '', claudeDirFree: false, ownFolders: true }, add) }, more));
 const field = (id, v) => { $(id).value = v; };
@@ -147,14 +147,14 @@ assert.deepStrictEqual([...d.querySelectorAll('.vendor')].filter(shown).map((h) 
 assert.deepStrictEqual([shown($('terminalRow')), shown($('codexNote')), shown($('connected')), shown($('saved'))], [false, false, false, false], 'nothing of Connect Claude\'s own');
 assert.strictEqual(awsShown(), false, 'Bedrock not picked: no AWS text');
 // each way posts the name with it, trimmed, and its own fields
-// a Claude sign-in asks for its account's email beside the name, and Sign In… sends it (note 205)
+// a Claude sign-in asks for its account's email beside the name, and Sign In… sends it (note 230)
 assert.deepStrictEqual([shown($('addAccount')), d.querySelector('label[for="addAccount"]').textContent, $('addAccount').placeholder], [true, 'Account email', 'you@example.com']);
 field('addName', '  Work ');
 field('addAccount', 'dev@acme.example');
 $('addSignIn').click();
 assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
 assert.strictEqual(shown($('addUseLogin')), false, 'no login in ~/.claude to offer');
-// its sign-in refused, where a private window can be opened (note 205): Sign In in a Private Window, for the profile
+// its sign-in refused, where a private window can be opened (note 230): Sign In in a Private Window, for the profile
 // the host names, which signs it in again with its page in one
 const REFUSED = 'The sign-in landed on ops@acme.example, not dev@acme.example, so Work stays signed out.';
 assert.strictEqual(shown($('addPrivateSignIn')), false, 'not until the host offers it');
@@ -262,7 +262,7 @@ assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Codex AWS', vendo
 // removed meanwhile, in another window: said, and no form
 host({ type: 'state', state: ADD({ edit: { id: 'p-cb', gone: true } }) });
 assert.deepStrictEqual([ways(), shown($('addName')), $('addAbout').textContent], [[], false, 'This profile is no longer listed: it was removed, in another window say.']);
-// Change…'s Icon row (note 205): a tile for each icon offered, named, the way's own reading default; a radio group whose
+// Change…'s Icon row (note 230): a tile for each icon offered, named, the way's own reading default; a radio group whose
 // arrows move the pick; the pick posted only once picked here
 assert(/Content-Security-Policy[^>]*img-src x/.test(raw), 'the tiles\' pictures may load');
 const TILES = [

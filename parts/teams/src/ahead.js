@@ -1,5 +1,5 @@
 'use strict';
-// Needs you, ahead (note 129): which window makes a conversation's TL;DR, one run at a time, and how a TL;DR is
+// Needs you, ahead (note 630): which window makes a conversation's TL;DR, one run at a time, and how a TL;DR is
 // written out. One file, copied byte for byte into the Teams and Email parts (edit parts/teams/src, then copy);
 // test/ahead.test.js checks the copies are the same.
 const fs = require('fs');
@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const GAP_MS = 120000;       // at most one run every 2 minutes for a conversation, from the last run's start
-const TALK_GAP_MS = 900000;  // a run for talk (note 132) waits 15 minutes: talk is many short messages
+const TALK_GAP_MS = 900000;  // a run for talk (note 610) waits 15 minutes: talk is many short messages
 const RETRY_MS = 600000;     // a failed run waits 10 minutes before trying the same newest message again
 const STALE_MS = 300000;     // a run is left behind after 5 minutes
 const LOCK_LEFT_MS = 10000;  // a claim's lock is left behind after 10 seconds

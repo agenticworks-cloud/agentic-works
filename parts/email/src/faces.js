@@ -1,5 +1,5 @@
 'use strict';
-// People's round profile photos (design 120): for an identity key (an email address) and a display name, uriFor gives a
+// People's round profile photos (design 330): for an identity key (an email address) and a display name, uriFor gives a
 // path to an .svg at once, never waiting on the network: the person's cached photo, if there is a fresh one, else a
 // generated disc with their initials. Meanwhile the photo is fetched from Microsoft Graph, cached, and onChanged(key)
 // fires so the caller can show it. Every picture is an .svg, so a TreeView icon and a webview <img> take it alike.

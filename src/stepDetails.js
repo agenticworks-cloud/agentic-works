@@ -11,7 +11,7 @@
 // other is left as its text); VS Code opens a click on one itself (2026-12-05: the host opened it too, so twice).
 //
 // The company file's words go in through {{gateway}} (the gateway's name), {{title}} (its title), {{skillPack}} (the
-// pack new chats get) and {{signIn}} (its sign-in profile's name, note 133). They come from a user-owned file, so each
+// pack new chats get) and {{signIn}} (its sign-in profile's name, note 821). They come from a user-owned file, so each
 // is held out of the markdown as a marker while the markup is made, then put back HTML-escaped: it is never read as
 // markdown or as HTML, and a link whose address holds one is left as its text.
 const fs = require('node:fs');

@@ -1,5 +1,6 @@
 'use strict';
 // The ms365 MCP server's token file, in a throwaway directory, with a fake token endpoint. No real ~/.ms365-zig-mcp-token.json.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createTokenStore, SignInNeeded, Offline } = require('../src/tokenStore');

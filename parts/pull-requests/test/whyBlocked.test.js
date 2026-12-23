@@ -1,5 +1,5 @@
 'use strict';
-// Why GitHub blocks a PR (design 101, "Why a PR is blocked"): a commit message rule a squash merge meets, and nothing else.
+// Why GitHub blocks a PR (design 530, "Why a PR is blocked"): a commit message rule a squash merge meets, and nothing else.
 const test = require('node:test'); const assert = require('node:assert');
 const { whyBlocked } = require('../src/whyBlocked');
 const { rowState } = require('../src/model');

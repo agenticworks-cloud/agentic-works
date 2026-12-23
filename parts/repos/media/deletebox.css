@@ -1,4 +1,4 @@
-/* The Delete… box (note 101), drawn by deletebox.js: under the row it is about in the Repos view, which sets its left
+/* The Delete… box (note 510), drawn by deletebox.js: under the row it is about in the Repos view, which sets its left
    edge under that row's icon, and under Delete Recursively… in a workspace's tab (Sean, 2026-12-02; 2026-12-13) */
 .delbox { margin: 2px 4px 6px 0; padding: 6px 8px 8px; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
   border-radius: 4px; background: var(--vscode-editorWidget-background, transparent); color: var(--vscode-editorWidget-foreground, inherit);

@@ -1,6 +1,6 @@
 // handoff.js: turns one agent's conversation into text the other vendor's agent can pick up from.
 'use strict';
-// The discussion of a tab, as text another vendor's agent can read: note 202. No VS Code dependency.
+// The discussion of a tab, as text another vendor's agent can read: note 222. No VS Code dependency.
 //
 // A vendor's conversation cannot be resumed by the other vendor (its records, and its reasoning, are the vendor's own),
 // so a switch hands the new agent what was said: every message of the user's and every reply of the agent's, in full;
@@ -36,7 +36,7 @@ function ownWords(text) {
  * keeps the user's own words, or goes if there are none.
  * @param {object} [o]
  * @param {string} [o.own]  the record's own agent ('Codex'): a handoff from it (a thread that could not go on where the
- *   tab moved, note 205) cuts nothing and is kept whole, so the thread it came from is handed on with this one
+ *   tab moved, note 230) cuts nothing and is kept whole, so the thread it came from is handed on with this one
  * @returns {object[][]}  the stretches, oldest first; one for a record never switched to
  */
 function stretches(events, { own } = {}) {
@@ -170,7 +170,7 @@ const preamble = ({ agent, model, cwd }) => `${PREFIX}${agent}${model ? ` (${mod
  * @param {number} [o.budget]  tokens inline
  * @param {string} [o.file]  where the whole discussion is written when it does not fit; named in the text
  * @param {boolean} [o.whole]  the handoffs the transcript received kept as they arrived, not cut down to the user's own
- *   words: for a thread that can't go on where the tab moved, whose new thread has only this text (note 205)
+ *   words: for a thread that can't go on where the tab moved, whose new thread has only this text (note 230)
  * @returns {{ text: string, full: string, turns: number, inlineTurns: number, messages: number, inlineMessages: number, tokens: number, fullTokens: number, fits: boolean }}
  */
 function handoffText(events, { agent = 'Claude', model = '', cwd = '', budget = BUDGET, file = '', whole = false } = {}) {
@@ -178,7 +178,7 @@ function handoffText(events, { agent = 'Claude', model = '', cwd = '', budget = 
 }
 
 /**
- * A thread's whole conversation as a handoff, for a new thread where it can't go on (note 205, R33): every message, the
+ * A thread's whole conversation as a handoff, for a new thread where it can't go on (note 230, R33): every message, the
  * handoffs it received kept as they arrived, and after them `pending`, a handoff not sent yet (the stretch since a return
  * from the other vendor), as it is. As handoffText's, with `own`: the thread's own messages, 0 for a record with none
  * (gone: deleted from the sessions list, say).

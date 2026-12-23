@@ -1,5 +1,5 @@
 'use strict';
-// What ships: package.json for the Marketplace (design: notes/101), and nothing private in the package.
+// What ships: package.json for the Marketplace (design: note 530), and nothing private in the package.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path'); const { execFileSync } = require('child_process');
 

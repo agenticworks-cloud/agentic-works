@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""activity-bar.py: the activity bar's icons in VS Code's own state, by a company file's names (note 137).
+"""activity-bar.py: the activity bar's icons in VS Code's own state, by a company file's names (note 822).
 
-Usage: python3 -I activity-bar.py read <state.vscdb>
-  Prints a JSON list of the icons the activity bar shows, in their order, by the names a company file's activityBar
-  uses (explorer, search, ai, ...); or null when the database, or its activity-bar entry, is missing or unreadable.
-  Opens the database read-only, and never makes one.
+Usage: python3 -I activity-bar.py read <User folder> <install id> [<seconds>]
+  Prints {"db": <state.vscdb>, "bar": [...]} for one VS Code profile: its state database, and the icons on its
+  activity bar, in their order, by the names a company file's activityBar uses (explorer, search, ai, ...). Each profile
+  of a VS Code has a database of its own, and an extension is told of the default profile's folder whichever it runs
+  in: the one meant is the one whose Agentic Works state holds this install id (src/companyChoices.js puts it there).
+  VS Code writes its state a moment behind, so an id made at this start is not there yet: it is looked for during the
+  seconds given (none: once), unless there is no database at all (a remote window, a browser). Prints null when none
+  holds it, or when that one has no activity-bar entry, or an unreadable one. Opens the databases read-only, and never
+  makes one.
 
 Usage: python3 -I activity-bar.py apply <state.vscdb> <wanted-json> --after-pid <pid> [--lock <file>]
                                          [--expect <shown-json>]
-  Waits for process <pid> (VS Code's main process) to exit, polling each second and giving up after 24 hours, then
+  Waits for process <pid> (VS Code's main process) to exit, polling ten times a second, for 24 hours at most, then
   rewrites the activity bar so the wanted icons (a JSON list of names) show in that order and the rest of ACTIVITY_BAR
   is hidden; other extensions' icons are left as they are. VS Code keeps this database in memory and writes it back
   when it exits, so a write while it runs would be lost. One transaction; a database busy a few times over, missing,
@@ -19,13 +24,17 @@ Usage: python3 -I activity-bar.py apply <state.vscdb> <wanted-json> --after-pid 
   the next start: src/companyChoices.js).
 
 VS Code keeps the activity bar under PINNED_KEY in state.vscdb's ItemTable, as installer/agentic-works-install-helper's
-layout_entry writes it: a JSON list of {id, pinned, visible, order}. An icon shows when it is pinned and VS Code has it
-(visible not false). Icons of other extensions have no name here and are left out.
+layout_entry writes it: a JSON list of {id, pinned, visible, order}, in the bar's order. Hiding an icon unpins it, and
+dragging one moves it in the list. The other two are VS Code's own notes, and not what the bar shows (read in its code,
+and seen in a window, 1.148): `visible` is false of most icons that show, and `order` is where an icon new to the list
+goes in. A pinned icon with nothing to show (a part that is off) is hidden by VS Code, and still counts: hiding it is
+not the person's doing. Icons of other extensions have no name here and are left out.
 
 Runs on Python 3.6, stdlib only, as the installer does; ACTIVITY_BAR is a copy of the installer's table (it is a
 standalone file this can't import), and test/activityBar.test.js checks the two copies match.
 """
 
+import glob
 import json
 import os
 import re
@@ -35,6 +44,8 @@ import time
 from urllib.parse import quote
 
 PINNED_KEY = "workbench.activity.pinnedViewlets2"
+STATE_KEY = "agenticworks.agentic-works"  # Agentic Works' own state (its globalState), as VS Code keeps an extension's
+INSTALL_ID_KEY = "agenticWorks.installId"  # in it, this install's id
 # A company file's activityBar names its icons by these names. A list of pairs, as 3.6's dicts keep no order.
 ACTIVITY_BAR = [
     ("explorer", "workbench.view.explorer"),
@@ -52,54 +63,51 @@ ACTIVITY_BAR = [
 
 
 def shown(entries):
-    """The names of the shown icons, in order: by `order`, then (no order) by their place in the list."""
+    """The names of the icons on the bar, in its order: the pinned ones, in the list's own order."""
     names = dict((vid, name) for name, vid in ACTIVITY_BAR)
-    rows = []
-    for i, e in enumerate(entries):
-        if not isinstance(e, dict):
-            continue
-        name = names.get(e.get("id"))
-        if name is None or e.get("pinned") is not True or e.get("visible") is False:
-            continue
-        order = e.get("order")
-        has_order = isinstance(order, int) and not isinstance(order, bool)
-        rows.append((0 if has_order else 1, order if has_order else 0, i, name))
-    rows.sort()
     out = []
-    for row in rows:
-        if row[3] not in out:
-            out.append(row[3])
+    for e in entries:
+        name = names.get(e.get("id")) if isinstance(e, dict) else None
+        if name is not None and e.get("pinned") is True and name not in out:
+            out.append(name)
     return out
 
 
-def read(db):
-    """The shown icons' names, or None."""
-    if not os.path.isfile(db):
-        return None
+def saved(db, key):
+    """The JSON value VS Code saved under key in a state database, or None."""
     uri = "file:" + quote(db, safe="/") + "?mode=ro"  # quoted: a ? or # in the path would end it
     try:
         con = sqlite3.connect(uri, uri=True, timeout=2)
         try:
-            row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (PINNED_KEY,)).fetchone()
+            row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (key,)).fetchone()
         finally:
             con.close()
-    except sqlite3.Error:
+        value = row[0] if row is not None else None
+        return json.loads(value.decode("utf-8") if isinstance(value, bytes) else value)
+    except (sqlite3.Error, TypeError, ValueError):  # no such row, or not JSON
         return None
-    if row is None:
-        return None
-    value = row[0]
-    if isinstance(value, bytes):
-        try:
-            value = value.decode("utf-8")
-        except UnicodeDecodeError:
+
+
+def databases(user):
+    """The state databases of a VS Code's User folder: its default profile's, then each other profile's."""
+    others = os.path.join(glob.escape(user), "profiles", "*", "globalStorage", "state.vscdb")
+    return [os.path.join(user, "globalStorage", "state.vscdb")] + sorted(glob.glob(others))
+
+
+def read(user, install_id, seconds=0):
+    """{"db", "bar"}: the state database of the profile this install is in, and its icons' names; or None. An id no
+    database holds yet is looked for during `seconds`: with it on disk, the icons VS Code has by then are too."""
+    end = time.monotonic() + seconds
+    while True:
+        there = [db for db in databases(user) if os.path.isfile(db)]
+        for db in there:
+            state = saved(db, STATE_KEY)
+            if isinstance(state, dict) and state.get(INSTALL_ID_KEY) == install_id:
+                entries = saved(db, PINNED_KEY)
+                return {"db": db, "bar": shown(entries)} if isinstance(entries, list) else None
+        if not there or time.monotonic() >= end:
             return None
-    try:
-        entries = json.loads(value)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(entries, list):
-        return None
-    return shown(entries)
+        time.sleep(0.1)
 
 
 def layout(existing, wanted):
@@ -223,7 +231,10 @@ def mark_skipped(lock, found):
             pass
 
 
-def apply(db, wanted, after_pid, lock=None, expect=None, poll=1.0, limit=24 * 3600):
+def apply(db, wanted, after_pid, lock=None, expect=None, poll=0.1, limit=24 * 3600):
+    """The write, once the process has exited. Asked after every tenth of a second: VS Code started again at once, as a
+    restart to update it does, reads its icons some 0.3 s after the old one's end, and a write after that shows only
+    from the start after it."""
     if os.name == "nt":
         return 0  # os.kill(pid, 0) would stop the process there, not ask after it
     start = time.time()
@@ -273,15 +284,17 @@ def parse_apply(args):
     return db, wanted, int(pid_text), flags.get("--lock"), expect
 
 
-USAGE = ("usage: activity-bar.py read <state.vscdb>\n"
+USAGE = ("usage: activity-bar.py read <User folder> <install id> [<seconds>]\n"
          "       activity-bar.py apply <state.vscdb> <wanted-json> --after-pid <pid> [--lock <file>]"
          " [--expect <shown-json>]\n")
 
 
 def main(argv):
-    if len(argv) == 3 and argv[1] == "read":
-        sys.stdout.write(json.dumps(read(argv[2])) + "\n")
-        return 0
+    if len(argv) in (4, 5) and argv[1] == "read":
+        seconds = argv[4] if len(argv) == 5 else "0"
+        if re.fullmatch(r"[0-9]+", seconds):
+            sys.stdout.write(json.dumps(read(argv[2], argv[3], int(seconds))) + "\n")
+            return 0
     if len(argv) >= 2 and argv[1] == "apply":
         parsed = parse_apply(argv[2:])
         if parsed is not None:

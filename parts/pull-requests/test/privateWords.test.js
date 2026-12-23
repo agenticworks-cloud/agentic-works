@@ -1,6 +1,6 @@
 'use strict';
 // The repo is public: no tracked file path, file or commit message may contain a word from the gitignored
-// .private-words (design: notes/101). One case-insensitive word per line; blank lines ignored.
+// .private-words (design: note 530). One case-insensitive word per line; blank lines ignored.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path'); const { execFileSync } = require('child_process');
 

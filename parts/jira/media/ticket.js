@@ -1,5 +1,5 @@
 'use strict';
-// A ticket tab's page: header, fields, description and comments, each editable in place (design 101, "The ticket tab").
+// A ticket tab's page: header, fields, description and comments, each editable in place (design 410, "The ticket tab").
 // Every write goes to the host as a message; the host answers `pending` then `result` for that op. A draft is never
 // cleared on a failure. No Jira text is parsed as HTML: textContent here, ProseMirror's serializer in ticketEditor.js.
 (function () {
@@ -20,7 +20,7 @@
     return requestId;
   }
   const openJira = () => post({ type: 'openExternal' });
-  // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 130): the host's rules ride on the render
+  // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 411): the host's rules ride on the render
   const rules = () => (data && data.linkRules) || self.jiraLinks.NO_RULES;
   const openKey = (key) => post({ type: 'open', key });
   /** Read-only text: cards are links, and the keys of known projects in it are links. An editor's DOM is never given this. */
@@ -117,7 +117,7 @@
   const pagesSec = el('section', 'pages-section'); pagesSec.hidden = true;
   // the ticket's sub-tasks (an epic's child issues), after the description (Sean, 2026-12-15)
   const childrenSec = el('section', 'children-section'); childrenSec.hidden = true;
-  // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
+  // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 224) ----
   const chatLink = el('a', 'link pill', 'Ask');   // Sean, 2026-12-01: "Ask", pinned to the bottom
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
   // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")

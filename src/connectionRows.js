@@ -2,7 +2,7 @@
 // The rows of Agentic Works: Connections (note 110): what a part's answer may carry onto the page (cleanAnswer), and the
 // page's rows made from the parts' answers, the Tools rows and the company file (pageRows). Pure: no vscode, and no clock
 // but `now`. A part answers { rows: [Row] }; the page's host collects the answers, and anything a part sends that is not
-// a field of Row (a token, a key, a code, file contents) stops here. Agents answers a row per profile (note 205),
+// a field of Row (a token, a key, a code, file contents) stops here. Agents answers a row per profile (note 230),
 // `profile:<id>`, which the page puts in Claude's place (an older Agents part's `claude` and `codex` rows show as before).
 const path = require('node:path');
 const { meetsRequired, plainUrls } = require('./companySource');
@@ -24,8 +24,8 @@ const AHEAD_MS = 60000;   // a time no later than a minute from now
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const NAMES = { github: 'Sign in to GitHub', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence', codex: 'Codex', claude: 'Connect Claude', tools: 'Connect your tools', companyFile: 'Company file' };
 const PART_NAMES = { agents: 'Agents', jira: 'Jira', teams: 'Teams', pullRequests: 'Pull Requests', repos: 'Repos' };
-// Get started's order (note 110, call 25): with a company file GitHub comes after Claude (note 133); the company
-// file's own row, when a location is set, first (note 137)
+// Get started's order (note 110, call 25): with a company file GitHub comes after Claude (note 821); the company
+// file's own row, when a location is set, first (note 822)
 const ORDER_COMPANY = ['companyFile', 'claude', 'github', 'tools', 'teams', 'jira', 'codex'];
 const ORDER_AGENTIC_WORKS = ['companyFile', 'claude', 'teams', 'jira', 'github', 'codex'];
 const PART_OF = { claude: 'agents', codex: 'agents', teams: 'teams', jira: 'jira' };
@@ -50,7 +50,7 @@ const DOES = {
 // a GitHub account's own Sign In, by the way in
 const ACCOUNT_DOES = { gh: DOES.github, vscode: "Opens VS Code's GitHub sign-in." };
 const TOOL_STATES = { connected: 'connected', notConnected: 'signedOut', connecting: 'waiting', checking: 'checking', unknown: 'unchecked' };
-const PROFILE = 'profile:';   // a profile's row (note 205): `profile:<id>`
+const PROFILE = 'profile:';   // a profile's row (note 230): `profile:<id>`
 // what a profile row's button does, by its way: a sign-in's Sign In, ChatGPT's Log In (DOES.codex), and the others'
 // Change… (under its own label, R65); the row with Connect Claude's control says what that does (DOES.claude)
 const SIGN_IN_DOES = "Runs Claude Code's sign-in for this profile, in a terminal.";
@@ -83,7 +83,7 @@ function cleanRow(r, now) {
   if (!isObject(r) || typeof r.id !== 'string' || !r.id) return null;
   const out = { id: cut(r.id), state: known(r.state) };
   for (const k of ['who', 'reason', 'stopped', 'name', 'vendor', 'way']) if (text(r[k])) out[k] = text(r[k]);
-  for (const k of ['company', 'walkthrough', 'removable']) if (typeof r[k] === 'boolean') out[k] = r[k];   // a profile's (note 205)
+  for (const k of ['company', 'walkthrough', 'removable']) if (typeof r[k] === 'boolean') out[k] = r[k];   // a profile's (note 230)
   for (const k of ['since', 'asOf']) if (cleanTime(r[k], now) !== undefined) out[k] = r[k];
   if (Array.isArray(r.notes)) out.notes = r.notes.map(text).filter(Boolean).slice(0, MAX_NOTES);
   if (Array.isArray(r.accounts)) out.accounts = r.accounts.map(cleanAccount).filter(Boolean).slice(0, MAX_ACCOUNTS);
@@ -192,7 +192,7 @@ function lineOf(id, v) {
   return connectedWith ? `Connected with ${v.who}` : `Signed in as ${v.who}`;
 }
 
-// the company's file (note 137): `sync` is Agentic Works' companySync ({ state, version, reason, required }), `source` the
+// the company's file (note 822): `sync` is Agentic Works' companySync ({ state, version, reason, required }), `source` the
 // agenticWorks.companySource location. A web address shows without its query and fragment (they may carry a key:
 // plainUrls, src/companySource.js, which the output channel's lines go through too).
 function placeOf(source) {
@@ -230,7 +230,7 @@ function profileRows(answer) {
  * The page's rows, in Get started's order, for the rows `shown`. `answers` maps a part id to its answer as the host got
  * it: { rows }, { error: 'notRunning' } or { error: 'timeout' }, or { rows: [], pending: true } while it hasn't answered
  * yet (rows are cleaned here). `tools` are the Tools rows, `tokenFiles` the parts' signIn.tokenFile. Claude's place holds
- * Agents' profile rows when it answers them, and Codex's place then goes (note 205). The one row with Connect Claude's
+ * Agents' profile rows when it answers them, and Codex's place then goes (note 230). The one row with Connect Claude's
  * control is marked here (connectClaude), for the page and the host's gate alike.
  */
 function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, companyFile = null, now }) {
@@ -296,9 +296,9 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
     return pageRow(id, names[id], v, { does }, tool);
   };
 
-  // a profile's row (note 205): its own name, its way's state as Agents says it, and what it stopped, else its vendor's
+  // a profile's row (note 230): its own name, its way's state as Agents says it, and what it stopped, else its vendor's
   // tabs; and the profile's vendor and way, and whether it is the company's, the walkthrough's and removable. The
-  // company's sign-in profile is locked (note 133): its Sign In, and no Change…
+  // company's sign-in profile is locked (note 821): its Sign In, and no Change…
   const profileRow = (r) => {
     const vendor = r.vendor === 'claude' || r.vendor === 'codex' ? r.vendor : '';
     const v = { ...r, stopped: r.stopped || (vendor && STOPPED[vendor]) || '' };

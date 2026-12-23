@@ -13,7 +13,7 @@ const EXAMPLE = require('./fixtures/exampleCompany');
 const within = (p, ms = 1000) => Promise.race([p, new Promise((r) => setTimeout(() => r('timed out'), ms))]);
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'fakeMcpServer.js');
-// secretFilter (note 124): docs as a tokenPage server started as a command, its token in its env, so the company file
+// secretFilter (note 722): docs as a tokenPage server started as a command, its token in its env, so the company file
 // can flag it; this window's aw-mcp-filter shim, a file here, and another VS Code kind's (each has its own global
 // storage), never looked at
 const DOCS_STDIO = { type: 'stdio', command: '/opt/docs/docs-mcp', args: ['--stdio'], env: { DOCS_TOKEN: '${token}' } };
@@ -567,7 +567,7 @@ test('a server that exits at once: the row says why, nothing left running', asyn
   await allGone(s.spawned);
 });
 
-// ---- secretFilter (note 124): a flagged server is given to Claude Code as aw-mcp-filter's entry when this window has
+// ---- secretFilter (note 722): a flagged server is given to Claude Code as aw-mcp-filter's entry when this window has
 // the shim. A filter entry counts as the entry it wraps, whatever its shim (claudeMcp.js).
 
 // docs' token, as saveToken leaves it

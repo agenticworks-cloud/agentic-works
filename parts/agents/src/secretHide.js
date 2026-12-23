@@ -1,14 +1,14 @@
 'use strict';
-// Hiding secrets in the copies a part writes for agents to read (note 123). The same bytes in the Teams, Email, Jira,
+// Hiding secrets in the copies a part writes for agents to read (note 721). The same bytes in the Teams, Email, Jira,
 // Repos, Pull requests and Agents parts (parts never require each other); edit it only in parts/teams/src and copy it.
 // It uses secretCheck.js, copied beside it from parts/agents/src. The Agents part also uses it to hide the texts of an
-// MCP answer, for aw-mcp-filter (note 124).
+// MCP answer, for aw-mcp-filter (note 722).
 const { findSecrets, ignoreTest, sha256Hex, RULES } = require('./secretCheck');
 
 const RANDOM = 'random';
 const SECRET_WORDS = new Set(['secret', 'password', 'passwd', 'pwd', 'token', 'key', 'credential', 'credentials', 'apikey']);
 // the longest value a holder keeps (the window, a part), in characters as JavaScript counts them: a longer find is
-// hidden all the same, with the short placeholder, since no handle could fetch it (note 123)
+// hidden all the same, with the short placeholder, since no handle could fetch it (note 721)
 const MAX_HELD_VALUE = 4096;
 
 const placeholder = (rule, handle) => '[secret hidden: ' + rule + (handle ? ', handle ' + handle : '') + ']';

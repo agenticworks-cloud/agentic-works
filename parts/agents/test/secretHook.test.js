@@ -1,5 +1,5 @@
 'use strict';
-// The program Claude Code runs on each tool call outside the tabs (note 112): what it asks, withholds, hides and says,
+// The program Claude Code runs on each tool call outside the tabs (note 720): what it asks, withholds, hides and says,
 // when it steps aside, and which settings it reads. The samples and placeholders are joined from pieces, so the source
 // holds no whole key and no whole placeholder.
 const assert = require('assert');
@@ -167,7 +167,7 @@ try {
   fs.writeFileSync(big, '{"version":"2.1.5"}\n' + 'x'.repeat(300 * 1024) + '\n');
   assert.strictEqual(versionOf(big), '2.1.5', 'the first 64 KB when the last 256 KB hold none');
 
-  // Sends (note 112): an MCP tool's answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the session
+  // Sends (note 720): an MCP tool's answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the session
   // (read/<session>.txt, mode 600, where the text first came from); an MCP change after it asks, and so does one that
   // carries a named rule's value. Neither ask is remembered: the call's output is checked whatever the user said (an MCP
   // answer's, through answer, below)
@@ -266,7 +266,7 @@ try {
   p = run(JSON.stringify(send({ session_id: 'p1' })));
   assert.strictEqual(p.status, 0);
   assert.strictEqual(JSON.parse(p.stdout).hookSpecificOutput.permissionDecisionReason, AFTER('jira: jira_get_issue'));
-  // an MCP answer holding a key (note 126): hidden by the program itself, as its parent, this process, is no Claude Code
+  // an MCP answer holding a key (note 723): hidden by the program itself, as its parent, this process, is no Claude Code
   // to hold the values: no handles, and the turn goes on
   p = run(JSON.stringify(mcpPost('mcp__jira__jira_get_issue', `x ${AKIA}`, { session_id: 'p2' })));
   assert.deepStrictEqual([p.status, p.stderr, JSON.parse(p.stdout)], [0, '', { systemMessage: 'Hidden from the agent: an AWS access key, in the output of mcp__jira__jira_get_issue.',
@@ -289,8 +289,8 @@ try {
 }
 console.log('secretHook OK');
 
-// a value a window holds (note 123): respond takes the hits given; heldFor asks the windows, and only when the output is
-// looked at. Then an MCP server's answer (note 126), through answer
+// a value a window holds (note 721): respond takes the hits given; heldFor asks the windows, and only when the output is
+// looked at. Then an MCP server's answer (note 723), through answer
 (async () => {
   const net = require('net');
   const S = j('Zq8vN2kLp4', 'Rt');
@@ -365,7 +365,7 @@ console.log('secretHook OK');
     assert.deepStrictEqual([out.code, out.e], [0, '']);
     assert.strictEqual(JSON.parse(out.o).hookSpecificOutput.updatedToolOutput.stdout, withheld);
 
-    // an MCP server's answer (note 126), through answer: hidden as aw-mcp-filter hides one, as one unit, ids kept, the
+    // an MCP server's answer (note 723), through answer: hidden as aw-mcp-filter hides one, as one unit, ids kept, the
     // notice first, and the turn goes on. A window hides it (the one AW_SECRET_WINDOW names first; here in a socket
     // folder of the answers' own) and holds its values for the hook's parent, the Claude Code that runs the hook, each
     // under its handle. With no window, none that answers in time, a reply that isn't one, or a parent that isn't

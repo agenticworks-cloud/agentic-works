@@ -1,5 +1,5 @@
 'use strict';
-// What the Repos part and a tab's footer are told of codebase search (note 206): the checkout a folder counts as, a
+// What the Repos part and a tab's footer are told of codebase search (note 241): the checkout a folder counts as, a
 // workspace's and a copy's switch, and the index's line. Pure but for reading .git: no VS Code dependency.
 const fs = require('fs');
 const path = require('path');
@@ -61,7 +61,7 @@ const ordinal = (n) => {
   const t = n % 100, s = ['th', 'st', 'nd', 'rd'];
   return n + (t >= 11 && t <= 13 ? 'th' : s[n % 10] || 'th');
 };
-// user: the pause from the footer's index panel, or the status bar's item (note 206)
+// user: the pause from the footer's index panel, or the status bar's item (note 241)
 const PAUSE = { battery: 'paused: on battery', disk: 'paused: under 2 GiB free', user: 'paused by you' };
 
 /**

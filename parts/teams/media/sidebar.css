@@ -15,7 +15,7 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 /* a chat's row has one line, the name, since its message went (Sean, 2026-12-11): the name centered on the face */
 .row.chat.face { align-items: center; }
 .row.chat .avatar { margin-top: 0; }
-/* a group chat's two photos in one photo's space, as Teams draws them (note 120): the first at the top left, the second
+/* a group chat's two photos in one photo's space, as Teams draws them (note 330): the first at the top left, the second
    over it at the bottom right, ringed in the sidebar's color */
 .row .avatar.pair { position: relative; border-radius: 0; }
 .row .avatar.pair img { position: absolute; width: 20px; height: 20px; border-radius: 50%; }
@@ -40,7 +40,7 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row:hover .needs-me, .row.selected .needs-me, .row .needs-me:focus-visible { visibility: visible; }
 .section .twisty { display: inline-block; width: 12px; }
 .section .needs-line { margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
-/* Today (note 128): the heading's next and Week ↗, then one line a meeting */
+/* Today (note 313): the heading's next and Week ↗, then one line a meeting */
 .section.today-head { cursor: pointer; display: flex; align-items: baseline; }
 .section .today-next { flex: 1; min-width: 0; margin-left: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
 .section .today-week { flex: none; margin-left: auto; font-size: 11px; font-weight: 400; letter-spacing: normal; text-transform: none; }

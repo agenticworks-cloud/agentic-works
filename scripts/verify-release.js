@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // Checks a release of Agentic Works against its public source, so that reading or scanning the source tells you about
-// what you install (SECURITY.md, "Checking a release"; note 136). From a clone of the public repo:
+// what you install (SECURITY.md, "Checking a release"; note 920). From a clone of the public repo:
 //   node scripts/verify-release.js [<version>] [--keep]
 // With no version, the latest release. It downloads the release's .vsix and installer from GitHub and checks that:
 //   1. the release is immutable, and each file is the one it recorded (its SHA-256);

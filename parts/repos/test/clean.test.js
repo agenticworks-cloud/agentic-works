@@ -1,5 +1,5 @@
 'use strict';
-// GitHub's HTML, cleaned before a repo's tab draws it (note 106, "The PR page": PR text is not trusted). Anyone can
+// GitHub's HTML, cleaned before a repo's tab draws it (note 520, "The PR page": PR text is not trusted). Anyone can
 // write a PR or a comment, so what comes back is made only of allowed tags and attributes, and all text is escaped.
 const assert = require('assert');
 const { cleanHtml: c } = require('../src/clean.js');

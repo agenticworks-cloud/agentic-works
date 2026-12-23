@@ -9,8 +9,9 @@ const { RULES: SECRET_RULES, findSecrets, ignoreTest, entropy, sha256Hex } = req
 const { WAY_LABELS } = require('./profiles');
 const { typed: typedTopic, TYPED } = require('./topic');
 const { FAST_COST } = require('./models');
+const { MENU, listLeft, besideRow } = require('./menuPlace');
 
-// which links are the Jira part's (note 130): this file's source is written into the page, which gets `self.jiraLinks`
+// which links are the Jira part's (note 411): this file's source is written into the page, which gets `self.jiraLinks`
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 const LETTER = { claude: 'C', codex: 'X' };
@@ -24,7 +25,7 @@ function cssUrl(v) { return String(v).replace(/[^A-Za-z0-9:/._~?#@!$&*+,;=%-]/g,
 function getHtml({ nonce, cspSource, icons = {}, marks = {} }) {
   const kinds = Object.keys(LETTER);
   const maskCss = (sel, glyph, tint) => `  ${sel} { -webkit-mask: url("${cssUrl(glyph)}") center / contain no-repeat; mask: url("${cssUrl(glyph)}") center / contain no-repeat; background-color: ${tint}; }`;
-  // a kind's glyph, for the vendors' places; and each profile icon's, by its id (note 205)
+  // a kind's glyph, for the vendors' places; and each profile icon's, by its id (note 230)
   const markIds = Object.keys(marks).filter((id) => /^[\w-]+$/.test(id));
   const glyphCss = [...kinds.filter((k) => icons[k] && icons[k].glyph).map((k) => maskCss(`.k.glyph.${k}`, icons[k].glyph, icons[k].tint || TINT[k])),
     ...markIds.filter((id) => marks[id].glyph).map((id) => maskCss(`.k.glyph.m-${id}`, marks[id].glyph, marks[id].tint || 'currentColor'))].join('\n');
@@ -67,7 +68,7 @@ ${glyphCss}
   .tab .x:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
   #add { flex: none; padding: 5px 10px; cursor: pointer; font-size: 14px; color: var(--vscode-descriptionForeground); }
   #add:hover { color: var(--vscode-foreground); }
-  /* where the list of profiles opens for the editor title bar's "+", which has no tab strip: the page's top right (note 208) */
+  /* where the list of profiles opens for the editor title bar's "+", which has no tab strip: the page's top right (note 221) */
   #nt-anchor { position: fixed; top: 0; right: 0; width: 0; height: 0; pointer-events: none; }
   @keyframes pulse { 50% { opacity: .3; } }
 
@@ -146,7 +147,7 @@ ${glyphCss}
   .ix .dim { opacity: .65; margin-left: 4px; } .ix button.back { padding: 0 6px; font-size: 11px; border-radius: 8px; border: 1px solid var(--vscode-panel-border); background: none; color: inherit; cursor: pointer; }
   .ix button.back:hover { color: var(--vscode-foreground); } .ix button.back:disabled { opacity: .5; cursor: default; }
   .ix tr.off td { color: var(--vscode-disabledForeground, inherit); }
-  /* the totals over the folders' rows (note 206): a count not made says why across the row */
+  /* the totals over the folders' rows (note 241): a count not made says why across the row */
   .ix table.ixf { margin-top: 6px; }
   .ix td.why { white-space: normal; opacity: .75; }
   .ix .ixnote { margin-top: 2px; opacity: .75; }
@@ -230,7 +231,7 @@ ${glyphCss}
   .toolres.err { border-left-color: var(--vscode-charts-red); color: var(--vscode-errorForeground); }
   .status { color: var(--vscode-descriptionForeground); font-size: 11px; text-align: center; }
   .status .done { margin-top: 4px; color: var(--vscode-testing-iconPassed, var(--vscode-foreground)); }
-  /* under a note, above its buttons: Why?'s answer, the host's word, and the secret check's Show (note 112) */
+  /* under a note, above its buttons: Why?'s answer, the host's word, and the secret check's Show (note 720) */
   .status .why, .status .said { margin-top: 4px; }
   .status .vals { margin: 6px auto 0; width: fit-content; max-width: 100%; max-height: 12em; overflow: auto; box-sizing: border-box; padding: 4px 8px; border-radius: 4px; text-align: left; white-space: pre-wrap; word-break: break-all; font-family: var(--vscode-editor-font-family); font-size: 12px; color: var(--vscode-foreground); background: var(--vscode-textCodeBlock-background, transparent); }
   .status .vals .n, .status .vals .more { color: var(--vscode-descriptionForeground); }
@@ -247,7 +248,7 @@ ${glyphCss}
   .error { color: var(--vscode-errorForeground); border-left: 3px solid var(--vscode-charts-red); }
   /* a turn's summary line; and, between turns, the tab's topic on a line of its own when something else is last (placeTopic) */
   .result, .topicline { font-size: 11px; color: var(--vscode-descriptionForeground); text-align: right; }
-  /* ⑂ and ⧉ at the right end of that line (note 208) */
+  /* ⑂ and ⧉ at the right end of that line (note 221) */
   .acts { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
   .acts .ln { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 2px; font: inherit; font-size: 10px; border: none; background: none; border-radius: 3px; color: var(--vscode-descriptionForeground); cursor: pointer; }
   .acts .ln:hover, .acts .ln:focus-visible { color: var(--vscode-foreground); }
@@ -342,7 +343,7 @@ ${glyphCss}
   #input { resize: none; min-height: 22px; max-height: 180px; font-family: inherit; font-size: inherit; line-height: 1.45; background: transparent; color: var(--vscode-input-foreground); border: none; outline: none; padding: 9px 12px 7px; }
   #input::placeholder { color: var(--vscode-input-placeholderForeground); }
   /* pasted images wait above the message */
-  /* the secret check: a strip above the composer while a message that looks like it holds a key waits (note 110) */
+  /* the secret check: a strip above the composer while a message that looks like it holds a key waits (note 212) */
   #secret { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-warningBorder, var(--vscode-charts-yellow)); border-radius: 8px; background: var(--vscode-inputValidation-warningBackground, transparent); flex: none; font-size: 12px; }
   #lost { margin: 0 8px 4px; padding: 6px 10px; border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); border-radius: 8px; background: var(--vscode-inputValidation-errorBackground, transparent); flex: none; font-size: 12px; }
   #lost[hidden] { display: none; }
@@ -367,7 +368,7 @@ ${glyphCss}
   .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .shot .x { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; padding: 0; border: none; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; font-size: 11px; line-height: 16px; text-align: center; }
   .shot .x:hover { background: #000; }
-  /* files and folders added to the next message (note 114): a chip each, above the message, as the pasted images wait */
+  /* files and folders added to the next message (note 223): a chip each, above the message, as the pasted images wait */
   #chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px 0; }
   .chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 240px; height: 22px; padding: 0 2px 0 6px; border: 1px solid var(--vscode-panel-border); border-radius: 6px; background: var(--vscode-editor-background); font-size: 12px; }
   .chip svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; color: var(--vscode-descriptionForeground); }
@@ -426,7 +427,7 @@ ${glyphCss}
   /* the IDE-context toggle says its state by colour alone: green when on, grey when off */
   #t-ide { color: var(--vscode-descriptionForeground); opacity: .75; }
   #t-ide.on { color: var(--vscode-charts-green, var(--vscode-testing-iconPassed)); opacity: 1; }
-  /* the fast-mode toggle (note 110), Claude Code's own mark beside the model pill, says its state the same way: grey
+  /* the fast-mode toggle (note 212), Claude Code's own mark beside the model pill, says its state the same way: grey
      when off, the accent colour when on, and half-lit while it is on and the session is at standard speed for now */
   #t-fast { justify-content: center; min-width: 20px; padding: 0 3px; font-size: 14px; color: var(--vscode-descriptionForeground); opacity: .75; }
   #t-fast.on { color: var(--accent); opacity: 1; }
@@ -435,9 +436,11 @@ ${glyphCss}
   #composer.codex #send { width: 30px; height: 30px; border-radius: 50%; background: rgba(128,128,128,.4); background: color-mix(in srgb, var(--vscode-foreground) 26%, transparent); color: var(--vscode-foreground); }
   #composer.codex #send.stop { background: var(--vscode-foreground); color: var(--vscode-editor-background); }
 
-  /* menus open upward from the tool that owns them */
-  .pop { position: fixed; z-index: 10; min-width: 190px; max-width: min(340px, calc(100vw - 16px)); overflow-y: auto; background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); color: var(--vscode-menu-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border)); border-radius: 8px; padding: 4px; box-shadow: 0 4px 16px rgba(0,0,0,.35); font-size: 12px; }
+  /* menus open upward from the tool that owns them; none is narrower than a list beside a row is made (menuPlace.js) */
+  .pop { position: fixed; z-index: 10; min-width: ${MENU.least}px; max-width: min(340px, calc(100vw - 16px)); overflow-y: auto; background: var(--vscode-menu-background, var(--vscode-editorWidget-background)); color: var(--vscode-menu-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border)); border-radius: 8px; padding: 4px; box-shadow: 0 4px 16px rgba(0,0,0,.35); font-size: 12px; }
   #submenu { z-index: 11; } #submenu2 { z-index: 12; }
+  /* one higher than the window scrolls, 8 or more kept at both ends (26: with the padding and border of one at its own width) */
+  .pop.sub { max-height: calc(100vh - 26px); }
   .pop .h { padding: 5px 8px 3px; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
   .kw { position: relative; display: inline-flex; flex: none; }
   .kw .vdot { position: absolute; right: -3px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 1px var(--vscode-sideBar-background, var(--vscode-editor-background)); }
@@ -459,12 +462,16 @@ ${glyphCss}
   .pop .it .ck { color: var(--accent, currentColor); }
   .pop .it .hint { color: var(--vscode-descriptionForeground); font-size: 11px; }
   .pop .it .chev { font-size: 15px; line-height: 10px; }
+  /* a submenu given its width (placeSub): its lines wrap, a word too long for one breaks, and a row's grey text, a model's
+     id, goes under its name, where it can't run into it */
+  .pop.tight { box-sizing: border-box; max-width: none; overflow-wrap: anywhere; }
+  .pop.tight .it .hint { grid-area: 2 / 2 / auto / -1; }
   /* a submenu drawn in its list's place (drillIn): its row back first, a line under it */
   .pop.drill { box-sizing: border-box; }
   .pop .it.back { margin-bottom: 3px; border-bottom: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); border-radius: 5px 5px 0 0; }
   .pop .it.back .ck { color: inherit; font-size: 15px; line-height: 10px; }
   .pop .it .d { grid-column: 2 / -1; color: var(--vscode-descriptionForeground); font-size: 11px; white-space: normal; }
-  /* a profile renamed in its row (note 205): its ✎ right after the name, shown on hover or with the row focused, a long name cut
+  /* a profile renamed in its row (note 230): its ✎ right after the name, shown on hover or with the row focused, a long name cut
      and the ✎ kept; then a field in the name's box, and the line under it says how to save, or why the name can't be used */
   .pop.profiles .it .nm { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
   .pop.profiles .it .nm .l { flex: 0 1 auto; min-width: 0; }
@@ -496,7 +503,7 @@ ${glyphCss}
   .pop .row { display: flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 5px; cursor: pointer; }
   .pop .row:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
 
-  /* the tab's profile and its usage (note 205): the tab's own mark, the profile pill, and the reading the profile gives */
+  /* the tab's profile and its usage (note 230): the tab's own mark, the profile pill, and the reading the profile gives */
   #meter { display: flex; align-items: center; gap: 6px; padding: 2px 10px 6px; font-size: 11px; color: var(--vscode-descriptionForeground); flex: none; }
   #meter .k { width: 12px; height: 12px; }
   #m-mark { flex: none; display: inline-flex; }
@@ -507,9 +514,9 @@ ${glyphCss}
   #meter .mb:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #meter .mb[aria-pressed="true"] { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #meter .mb.warn { background: var(--vscode-inputValidation-warningBackground); border-color: var(--vscode-inputValidation-warningBorder); color: var(--vscode-foreground); }
-  /* the index pill while the indexer indexes (note 206): a spinner before its count */
+  /* the index pill while the indexer indexes (note 241): a spinner before its count */
   #meter .mb.spin::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
-  /* the skill pack and its workflow phase (notes 203, 116): a pill like the backend's, on the right just before the session
+  /* the skill pack and its workflow phase (notes 252, 251): a pill like the backend's, on the right just before the session
      stats, and on hover or focus a card: the phases, the four packs and None to pick from, and Install on a missing one. The pill,
      when shown, takes the space between the groups. */
   #meter .phase { flex: none; margin-left: auto; padding: 0 6px; font-size: 11px; border-radius: 8px; border: 1px solid var(--vscode-panel-border); cursor: default; }
@@ -605,7 +612,7 @@ ${glyphCss}
 <script nonce="${nonce}">
 (function () {
   const vscode = acquireVsCodeApi();
-  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // the side bar dragged closed (note 101, 2026-12-20): the host hears when this view is at the side
   // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width.
   // An editor tab's page is never that narrow (a group is 220 px at least), so it never says so
   let atMinWidth = false;
@@ -618,12 +625,12 @@ ${glyphCss}
   const panes = new Map();   // sid -> pane state
   const commands = { claude: [], codex: [] };
   let tabs = [], active = null, menu = null, menuOwner = null, menuAnchor = null, submenu = null, submenuParent = null, submenu2 = null, submenu2Parent = null;
-  let profiles = [];   // every profile, as the host lists them (the footer's list, note 205): { id, name, vendor, way, company }
+  let profiles = [];   // every profile, as the host lists them (the footer's list, note 230): { id, name, vendor, way, company }
   // the open list of profiles: what it was drawn from (listKey), and the submenu open in it, a profile's models: the
   // profile, the models drawn, and how to draw them again (followList); and a name being typed in one of its rows, the
   // row and how to end it (renamable), which the list is not drawn over
   let listDrawn = '', modelsShown = null, renaming = null;
-  // the models the host has loaded for each profile, of either vendor, for the "+" list (note 208), and the profiles it was drawn from;
+  // the models the host has loaded for each profile, of either vendor, for the "+" list (note 221), and the profiles it was drawn from;
   // and what had the focus before the editor title bar's "+" opened the list at #nt-anchor (openNewTab), for Escape to give it back
   let newTab = {}, newTabDrawn = '', ntBefore = null;
   // a row of it pressed, and dragged once the pointer has moved (pressRow); the moves sent that the host hasn't answered
@@ -685,7 +692,7 @@ ${glyphCss}
   ${LINKS_SOURCE}
   // the Jira part's link rules, from the host: its projects' ticket keys in what is said open the ticket there, and a plain
   // click on a link to its site's tickets (and pages, while it shows them) opens it there too, going no further than the
-  // document (note 130)
+  // document (note 411)
   let linkRules = { site: null, pages: false, projects: [] };
   const openTicket = (key) => vscode.postMessage({ type: 'openTicket', key });
   jiraLinks.takeJiraClicks(document, () => linkRules, (m) => vscode.postMessage(m));
@@ -953,7 +960,7 @@ ${glyphCss}
     img.addEventListener('error', () => img.replaceWith(letter(kind)), { once: true });
     return img;
   }
-  // a profile icon's mark, by its id (note 205): its glyph, else its image, else the vendor's letter
+  // a profile icon's mark, by its id (note 230): its glyph, else its image, else the vendor's letter
   function markBadge(icon, kind) {
     const i = icon && Object.prototype.hasOwnProperty.call(MARKS, icon) ? MARKS[icon] : null;
     if (i && i.glyph) { const s = document.createElement('span'); s.className = 'k glyph m-' + icon; return s; }
@@ -1265,7 +1272,7 @@ ${glyphCss}
   // ---- the codebase search index, folder by folder, opened from the footer's "index": read again every few seconds
   // while open, so a build in progress shows its counts growing, and at the end of each turn
   // The repositories' totals are counted by the search service as the panel opens and at its refresh, not at the polls
-  // (note 206). What the indexer is doing is the machine's, told by the host as it changes: the panel's line, the pill.
+  // (note 241). What the indexer is doing is the machine's, told by the host as it changes: the panel's line, the pill.
   const INDEX_POLL_MS = 5000;
   let indexingNow = null;
   function askIndex(sid, totals) { vscode.postMessage(totals ? { type: 'indexStatus', sid, totals: true } : { type: 'indexStatus', sid }); }
@@ -1348,7 +1355,7 @@ ${glyphCss}
     } else if (gw) note('Usage through ' + (prof && prof.company ? 'the' : 'this') + ' gateway is not reported here. The line under each answer shows its tokens and which models answered.');
     else if (!m) for (const l of String(r.none || 'No reading yet for ' + vendor + '.').split('\\n')) note(l);
     else if (m.limits && m.limits.length) {
-      // the plan's windows; or the spend this period (note 205), with its money and no reset date, which the answer doesn't give
+      // the plan's windows; or the spend this period (note 230), with its money and no reset date, which the answer doesn't give
       const lt = el('table', 'lim'), hr = el('tr'); for (const h of [m.limits.some((l) => l.spend) ? 'limit' : 'window', 'remaining', 'resets']) hr.append(el('th', null, h)); lt.append(hr);
       for (const l of m.limits) {   // a level in words beside its colour
         const tr = el('tr', l.level === 'ok' ? '' : l.level);
@@ -1379,7 +1386,7 @@ ${glyphCss}
   // 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st, ...
   const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
   // what is happening to a folder, the first that holds: a copy set aside, the indexer at it (its locks), the service's
-  // queue paused and why while the folder has work outstanding, and the folder's place in that queue (note 206)
+  // queue paused and why while the folder has work outstanding, and the folder's place in that queue (note 241)
   function indexState(u, f) {
     if (!f.on) return 'off';
     if (f.built === undefined) return '';
@@ -1412,7 +1419,7 @@ ${glyphCss}
   // sections with a vector), else in how many; and what share of their sections has a vector
   const searchOf = (meaning, n, m) => (!m ? '—' : !meaning || !n ? 'by keywords' : n === m ? 'by meaning' : 'by meaning in ' + n + ' of ' + m);
   const vectorShare = (meaning, vectors, sections) => (meaning && sections ? Math.round((100 * vectors) / sections) + '%' : '—');
-  // what the indexer is doing (note 206), as the status bar says it, under the head: its button pauses or resumes, as a
+  // what the indexer is doing (note 241), as the status bar says it, under the head: its button pauses or resumes, as a
   // click on the status bar does, and the answer redraws the panel
   function indexLine(p, s) {
     const line = el('div', 'mxh ixline'), of = s.ready + ' of ' + s.copies + ' indexed';
@@ -1424,7 +1431,7 @@ ${glyphCss}
     line.append(el('span', 'what', text), b);
     return line;
   }
-  // the totals (note 206): every repository the search service keeps up to date, as it counted them when the panel opened
+  // the totals (note 241): every repository the search service keeps up to date, as it counted them when the panel opened
   // or at its refresh, and this window's folders that are searched (on, and not left out whole by .codebaseignore),
   // summed from the rows below; indexed, those that wait for nothing
   function indexTotals(p, u, fs, box) {
@@ -1621,7 +1628,7 @@ ${glyphCss}
     $tabs.querySelectorAll('.tab').forEach((n) => n.remove());
     for (const t of tabs) {
       const d = el('div', 'tab' + (t.id === active ? ' active' : '') + (t.busy ? ' busy' : '') + (!t.busy && t.background && t.background.length ? ' bg' : '') + (t.attention ? ' attn' : ''));
-      // a tab that has been on both vendors says so: the way it went in the tooltip, the other's colour beside its mark (note 202)
+      // a tab that has been on both vendors says so: the way it went in the tooltip, the other's colour beside its mark (note 222)
       const went = Array.isArray(t.path) && t.path.length > 1 ? t.path.map((v) => VNAME[v] || v).join(' → ') : t.kind;
       d.title = (t.tip ? t.tip + ' · ' : '') + t.title + ' · ' + went + (t.profile ? ' · ' + t.profile.name : '') + ' · double-click to rename';
       const k = el('span', 'kw'); k.append(markBadge(t.icon, t.kind));
@@ -1663,7 +1670,7 @@ ${glyphCss}
   // what a choice resolves to: "default · Opus 5.5" reads as "Opus 5.5", and a bare "default" as nothing
   function resolved(list, value) { const o = (list || []).map((x) => (typeof x === 'string' ? { value: x, label: x } : x)).find((x) => x.value === (value || '')); return o ? o.label.replace(/^default( · )?/, '') : String(value || ''); }
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-  // Fast mode (note 110), a Claude tab's alone, and its toggle beside the model pill. On (fastOn) is what the tab chose,
+  // Fast mode (note 212), a Claude tab's alone, and its toggle beside the model pill. On (fastOn) is what the tab chose,
   // and also what its process says is on, or paused, in a tab that did not choose it: shown as it stands, so that a
   // click turns it off. The host forgets what the process said as it asks for a change, so the toggle follows a click
   // at once
@@ -1802,7 +1809,7 @@ ${glyphCss}
   }
 
   // Enter always sends: while the agent is working, the message is queued behind the current turn. The button stops.
-  // The secret check (note 110) comes first: a message that looks like it holds a password or key waits in the box.
+  // The secret check (note 212) comes first: a message that looks like it holds a password or key waits in the box.
   function send() {
     const t = cur(); if (!t) return;
     const p = panes.get(active), shots = p ? p.shots : [];
@@ -1819,7 +1826,7 @@ ${glyphCss}
   function dispatch(sid, text) {
     const p = panes.get(sid), shots = p ? p.shots : [];
     hideSecret();
-    // the chips shown with it, by id: the host takes those, and clears them (note 114)
+    // the chips shown with it, by id: the host takes those, and clears them (note 223)
     const t = tabs.find((x) => x.id === sid), chips = t && t.chips ? t.chips.map((c) => c.id) : [];
     awaitTaken(sid, text, shots);
     vscode.postMessage(Object.assign({ type: 'send', sid, text }, shots.length ? { images: shots.map((s) => Object.assign({ mime: s.mime, data: s.data }, s.thumb ? { thumb: s.thumb } : {})) } : {}, chips.length ? { chips } : {}));
@@ -2050,7 +2057,7 @@ ${glyphCss}
     e.preventDefault();
     addShots(t.id, files);
   });
-  // ---- files and folders added to the next message (note 114). The host makes each chip, from its picker, the @ list it
+  // ---- files and folders added to the next message (note 223). The host makes each chip, from its picker, the @ list it
   // answered, a drop's URIs it checked, or another part; the page shows the tab's chips and names them by id, never by path.
   const $chips = $('chips');
   function renderChips() {
@@ -2185,11 +2192,15 @@ ${glyphCss}
   });
   $tAdd.addEventListener('click', () => { if (cur()) vscode.postMessage({ type: 'attach', sid: active }); });
   $tIde.addEventListener('click', () => { const t = cur(); if (t) vscode.postMessage({ type: 'setIde', sid: t.id, value: !t.ide }); });
-  // the fast-mode toggle (note 110): the other way from how it shows; the host says no to what the tab's model has not
+  // the fast-mode toggle (note 212): the other way from how it shows; the host says no to what the tab's model has not
   $tFast.addEventListener('click', () => { const t = cur(); if (t) vscode.postMessage({ type: 'setFast', sid: t.id, value: !fastOn(t) }); });
 
   // ---- menus: a menu, a submenu beside one of its rows, and a second beside one of the submenu's (the list of profiles:
-  // a profile's models, then a model's efforts)
+  // a profile's models, then a model's efforts). Where a menu opens and where a submenu goes beside its row are
+  // src/menuPlace.js's, whose source this is
+  const MENU = ${JSON.stringify(MENU)};
+  const listLeft = ${listLeft.toString()};
+  const besideRow = ${besideRow.toString()};
   function closeSubmenu2(focus) {
     if (submenu2) submenu2.remove();
     submenu2 = null;
@@ -2228,12 +2239,14 @@ ${glyphCss}
     const r = anchor.getBoundingClientRect(), up = r.top > window.innerHeight / 2;
     menu.style.maxHeight = Math.max(120, (up ? r.top : window.innerHeight - r.bottom) - 12) + 'px';
     if (up) menu.style.bottom = (window.innerHeight - r.top + 4) + 'px'; else menu.style.top = (r.bottom + 4) + 'px';
-    menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+    // a menu some of whose rows open a submenu (›) opens where one has room beside it, in a view wide enough for the two
+    menu.style.left = listLeft({ anchor: r.left, width: menu.offsetWidth, view: window.innerWidth, sub: !!menu.querySelector('.has-sub') }) + 'px';
     return menu;
   }
   /**
-   * The submenu of a row (anchor): beside the menu, or, for a row of the submenu, the second one beside that. Where neither
-   * side has room for it (the sidebar), in its list's place (drillIn); a mouse passing over the row (hover) opens none
+   * The submenu of a row (anchor): beside the menu, or, for a row of the submenu, the second one beside that, on past it,
+   * so that the menu stays in sight. Where, besideRow says: at its own width, or as wide as the room there (tight). Where
+   * there is none for it (the sidebar), in its list's place (drillIn); a mouse passing over the row (hover) opens none
    * there, as it would cover the list under the mouse (Sean, 2026-12-10: "the drill down menu overlaps and it becomes
    * really not usable"). With again, the same submenu drawn anew, with what the host has sent since (followList), which
    * fill is told.
@@ -2246,21 +2259,29 @@ ${glyphCss}
     anchor.setAttribute('aria-expanded', 'true');
     if (menu) box.style.setProperty('--accent', menu.style.getPropertyValue('--accent'));
     fill(box, !!again); document.body.append(box);
-    const r = anchor.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
-    const right = r.right + 4, left = r.left - w - 4;
-    if (right + w <= window.innerWidth - 8 || left >= 8) {
-      box.style.left = (right + w <= window.innerWidth - 8 ? right : left) + 'px';
-      box.style.top = Math.max(8, Math.min(r.top, window.innerHeight - h - 8)) + 'px';
-    } else if (hover) { if (second) closeSubmenu2(); else closeSubmenu(); return null; }
+    const r = anchor.getBoundingClientRect(), leftEdge = (n) => n.getBoundingClientRect().left;
+    const away = !second ? undefined : leftEdge(submenu) < leftEdge(menu) ? 'left' : 'right';   // the side of the menu the submenu is on
+    const at = besideRow({ left: r.left, right: r.right, width: box.offsetWidth, view: window.innerWidth, away });
+    if (at) placeSub(box, at.left, at.width, r.top);
+    else if (hover) { if (second) closeSubmenu2(); else closeSubmenu(); return null; }
     else drillIn(box, anchor, second);
     const first = box.querySelector('.it:not(.dis):not(.back)');
     if (takeFocus && first) first.focus();
     return box;
   }
   /**
-   * A submenu with no room beside its list, drawn in the list's place: at least as wide, growing away from where the list
-   * opened, the list hidden until it closes (closeSubmenu, closeSubmenu2), and its first row the way back, named for the
-   * row it opened from.
+   * A submenu, at left and as wide as width (null: its own), its top at top, or up from there where it would go past the
+   * window's end.
+   */
+  function placeSub(box, left, width, top) {
+    if (width !== null) { box.classList.add('tight'); box.style.width = width + 'px'; }   // its height is read after: narrower, it is higher
+    box.style.left = left + 'px';
+    box.style.top = Math.max(8, Math.min(top, window.innerHeight - box.offsetHeight - 8)) + 'px';
+  }
+  /**
+   * A submenu with no room beside its list, drawn in the list's place, the list hidden until it closes (closeSubmenu,
+   * closeSubmenu2), and its first row the way back, named for the row it opened from. At least as wide as the list, growing
+   * away from where that opened; or just as wide, for a list that is itself beside another, which stays in sight.
    */
   function drillIn(box, anchor, second) {
     const list = anchor.closest('.pop'), lr = list.getBoundingClientRect(), close = second ? closeSubmenu2 : closeSubmenu;
@@ -2273,10 +2294,13 @@ ${glyphCss}
       else if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowLeft' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
     });
     box.classList.add('drill'); box.prepend(back);
-    box.style.minWidth = lr.width + 'px';
-    box.style.left = Math.max(8, Math.min(lr.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
-    if (list.style.bottom) { box.style.bottom = (window.innerHeight - lr.bottom) + 'px'; box.style.maxHeight = Math.max(120, lr.bottom - 8) + 'px'; }
-    else { box.style.top = lr.top + 'px'; box.style.maxHeight = Math.max(120, window.innerHeight - lr.top - 8) + 'px'; }
+    if (second && !list.classList.contains('drill')) placeSub(box, lr.left, lr.width, lr.top);
+    else {
+      box.style.minWidth = lr.width + 'px';
+      box.style.left = Math.max(8, Math.min(lr.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
+      if (list.style.bottom) { box.style.bottom = (window.innerHeight - lr.bottom) + 'px'; box.style.maxHeight = Math.max(120, lr.bottom - 8) + 'px'; }
+      else { box.style.top = lr.top + 'px'; box.style.maxHeight = Math.max(120, window.innerHeight - lr.top - 8) + 'px'; }
+    }
     list.style.visibility = 'hidden';
   }
   function moveMenuItem(n, by) {
@@ -2331,7 +2355,7 @@ ${glyphCss}
       for (const e of efforts) em.append(item(cap(String(e.label)), { radio: !!own, checked: !!own && own.effort === e.value, pick: () => go(e.value) }));
     };
   }
-  // The model pill's list (note 110): the tab's models, its own ticked, each with › to its own efforts, drawn as the list
+  // The model pill's list (note 212): the tab's models, its own ticked, each with › to its own efforts, drawn as the list
   // of profiles draws a profile's models (effortList). A pick is one message, setChoice: a model at its default effort,
   // or at the effort picked. Fast mode is no part of the list: its toggle is beside the pill (Sean, 2026-12-22: "take
   // out from the model choice menu"), and a pick leaves it as it is
@@ -2359,7 +2383,7 @@ ${glyphCss}
       const lock = false;
       m.append(el('div', 'h', t.kind === 'claude' ? 'Permission mode' : 'Sandbox'));
       for (const v of (t.modes || [])) { const d = MODES[v] || [v, '']; m.append(item(d[0], { radio: true, checked: v === t.mode, disabled: lock, desc: d[1], pick: () => vscode.postMessage({ type: 'setMode', sid: t.id, value: v }) })); }
-      if (t.kind === 'claude') { m.append(el('div', 'msep')); m.append(item('Permissions…', { desc: 'What this tab may do without asking, and why', pick: () => vscode.postMessage({ type: 'openPermissions', sid: t.id }) })); }   // a way in, not a mode (note 108)
+      if (t.kind === 'claude') { m.append(el('div', 'msep')); m.append(item('Permissions…', { desc: 'What this tab may do without asking, and why', pick: () => vscode.postMessage({ type: 'openPermissions', sid: t.id }) })); }   // a way in, not a mode (note 710)
       if (t.kind === 'codex') m.append(el('div', 'note', 'Approvals: ' + (t.approvals || 'default') + '. Set with agents.codex.approvalPolicy.'));
     });
   });
@@ -2401,7 +2425,7 @@ ${glyphCss}
     openNewTabMenu($add);
   });
 
-  // ---- the line under an answer: ⑂ forks the tab up to it, ⧉ copies the answer (note 208)
+  // ---- the line under an answer: ⑂ forks the tab up to it, ⧉ copies the answer (note 221)
   /** Whether a line's ⑂ is offered: only on a Claude tab still in the session the line is from. */
   const forkable = (sid, session) => { const t = tabs.find((x) => x.id === sid); return !!t && t.kind === 'claude' && !!session && t.session === session; };
   /**
@@ -2468,7 +2492,7 @@ ${glyphCss}
       case 'user': {
         // a new turn's message: its answer is still to come. Not a queued one, nor one taken up from the queue since (a
         // replay has it, marked, where it was queued: before the line of the turn it waited on)
-        endLive(p); p.tldr = null;   // a TL;DR drawn before a message of his stays (note 129)
+        endLive(p); p.tldr = null;   // a TL;DR drawn before a message of his stays (note 630)
         if (!m.queued && !m.dequeued) p.answer = ''; if (m.text) p.sent.push(m.text);
         // one waiting its turn keeps the transcript's end (see add): a queued one the host can tell us about when it
         // starts (by its qid), or, in a replay, one taken up since, till the line of the turn it waited on. A queued one
@@ -2493,13 +2517,13 @@ ${glyphCss}
         }
         if (tags.length) {
           const t = el('span', 'tag', tags.join(' · '));
-          // the file list sent with it (note 206, step 4): the tag says how many, its tooltip names them
+          // the file list sent with it (note 241, step 4): the tag says how many, its tooltip names them
           if (Array.isArray(m.files) && m.files.length) t.title = 'Files found by searching this message by meaning, sent with it:\\n' + m.files.join('\\n');
           d.append(t);
         }
         if (thumbs.length) { const row = el('div', 'pics'); for (const t of thumbs) { const i = document.createElement('img'); i.src = t; i.alt = 'pasted image'; i.title = 'Click to see it larger'; i.addEventListener('click', () => { i.classList.toggle('big'); i.title = i.classList.contains('big') ? 'Click to shrink it' : 'Click to see it larger'; }); row.append(i); } d.append(row); }
         d.promptText = m.text || ''; d.append(linkified(m.text)); ticketed(d); break; }
-      // a TL;DR made ahead, which Ask drew (note 129): his message "TL;DR", with what was read as its tag (as
+      // a TL;DR made ahead, which Ask drew (note 630): his message "TL;DR", with what was read as its tag (as
       // attached files are named), and the lines as its answer, as plain text. One drawn and not sent yet (p.tldr)
       // gives way to it. It is no message of his: nothing for the box's history, no turn's work, no answer to copy
       case 'tldr': {
@@ -2584,7 +2608,7 @@ ${glyphCss}
       // a turn read back from the record: its line is the icons alone, and none when it has nothing to offer
       case 'turnEnd': { endLive(p); const acts = lineActs(sid, p, m); if (acts) add(p, 'result past', '').append(acts); turnOver(p); break; }
       case 'note': { endLive(p); const d = addLinked(p, 'status' + (m.level === 'warn' ? ' warn' : ''), m.text);   // warn: Claude Code moved the session to another model, say
-        if (m.vendor) { const t = el('span', 'sw'); t.append(...d.childNodes); d.classList.add('switch'); d.append(badge(m.vendor), t); }   // the tab went on with another vendor here (note 202)
+        if (m.vendor) { const t = el('span', 'sw'); t.append(...d.childNodes); d.classList.add('switch'); d.append(badge(m.vendor), t); }   // the tab went on with another vendor here (note 222)
         if (m.nid) d.dataset.nid = m.nid;                 // a note the host can mark done later (a login made)
         if (m.done) d.append(el('div', 'done', m.done));   // replayed after it was
         // what can be done about it stays with the note: a notification is gone in seconds
@@ -2606,7 +2630,7 @@ ${glyphCss}
           d.append(btns); p.stick = true;
         }
         break; }
-      case 'atList': drawAt(sid, m); break;                 // the @ list's answer (note 114)
+      case 'atList': drawAt(sid, m); break;                 // the @ list's answer (note 223)
       case 'dequeued': settleQueued(p, m.qid); break;      // its turn has started: an ordinary bubble now
       case 'unqueued': {
         const d = p.queued[m.qid];
@@ -2661,7 +2685,7 @@ ${glyphCss}
     underNote(d, 'why', w);
   }
   /**
-   * The secret check's Show (note 112): the values under the note, each with its rule, until Hide or 30 seconds. They are
+   * The secret check's Show (note 720): the values under the note, each with its rule, until Hide or 30 seconds. They are
    * in the page only while shown: not in its saved state, and removed with the block. A value longer than the host keeps
    * for Show comes cut, with how many more characters it had (more).
    */
@@ -2748,14 +2772,14 @@ ${glyphCss}
     const btns = el('div', 'btns'); btns.append(send, skip); d.append(btns); refresh();
   }
 
-  // ---- the footer. It follows the active tab: its mark and its profile (note 205), and the reading the profile gives:
+  // ---- the footer. It follows the active tab: its mark and its profile (note 230), and the reading the profile gives:
   // a sign-in's limits, the company's budget, an API key's or Bedrock's cost, the ChatGPT plan's.
   const $meter = $('meter'), $mk = $('m-mark'), $mp = $('m-profile'), $mu = $('m-usage'), $msubs = $('m-subs'), $mindex = $('m-index');
   $mindex.title = 'Codebase search for this workspace: on or off, for the workspace and for each folder, and each folder\\'s index: files, sections, how many have vectors, whether search is by keywords or by meaning, and whether it is being built';
   $mindex.addEventListener('click', (e) => { e.stopPropagation(); const t = cur(); if (t) toggleIndex(t.id); });
   $msubs.title = 'This session\\'s usage, thread by thread: the main thread and each sub-agent it started, each with its model, turns, tokens, and cost at list prices';
   $msubs.addEventListener('click', (e) => { e.stopPropagation(); const t = cur(); if (t) toggleUsage(t.id); });
-  // the skill pack and its workflow phase, just before the session stats (notes 203, 116). The pill reads what the chat's
+  // the skill pack and its workflow phase, just before the session stats (notes 252, 251). The pill reads what the chat's
   // process loaded (a Codex tab: what it was handed), in a phase the phase; its card shows the phases (pstack: its last
   // skill; None: nothing), the four packs and None with the chat's own marked, Install on a missing one, and what a change does.
   // The card is used: it opens on hover, focus or a click, stays while the pointer is on the pill or on it (a short delay
@@ -2775,7 +2799,7 @@ ${glyphCss}
     return t.pack && t.pack !== 'none' ? [t.pack] : [];
   }
   const shortSkill = (s) => String(s || '').slice(String(s || '').lastIndexOf(':') + 1);
-  /** What the pill reads, as note 116's table has it: { text, dim }. */
+  /** What the pill reads, as note 251's table has it: { text, dim }. */
   function pillOf(t) {
     const packs = packsOf(t), ph = packs.some((id) => packRow(id).phases) ? t.phase : null;
     if (ph) { const pr = ph.phase === 'Build' && ph.progress; return { text: ph.phase + (pr ? ' ' + pr.done + '/' + pr.total : ''), dim: false }; }   // Build 5/9: the plan's tasks done, of all
@@ -2836,7 +2860,7 @@ ${glyphCss}
     const r = $mphase.getBoundingClientRect();
     $phaseCard.style.bottom = (window.innerHeight - r.top + 4) + 'px';
     $phaseCard.style.left = Math.max(8, Math.min(r.left, window.innerWidth - $phaseCard.offsetWidth - 8)) + 'px';
-    vscode.postMessage({ type: 'packCard', sid: packTab.id });   // what is installed, read again (note 116, Installing)
+    vscode.postMessage({ type: 'packCard', sid: packTab.id });   // what is installed, read again (note 251, Installing)
   }
   function hidePhaseCard() { clearTimeout(cardClose); cardClose = 0; $phaseCard.hidden = true; cardAt = -1; $mphase.setAttribute('aria-expanded', 'false'); $mphase.removeAttribute('aria-activedescendant'); }
   function hidePhaseCardSoon() { clearTimeout(cardClose); cardClose = setTimeout(hidePhaseCard, CARD_CLOSE_MS); }
@@ -2915,12 +2939,12 @@ ${glyphCss}
   let byProfile = {}, cost = null;
   let meter = null, meterKind = null;
   let budget = null;   // the gateway budget as the host last said (a BudgetView), or null when none applies
-  // the budget a tab shows: only a Claude tab on the company's gateway profile, not on its sign-in profile (note 133)
+  // the budget a tab shows: only a Claude tab on the company's gateway profile, not on its sign-in profile (note 821)
   const gwBudget = (t) => (t && t.kind === 'claude' && t.profile && t.profile.company && t.profile.way === 'gateway' ? budget : null);
   const EACH_ANSWER = 'The line under each answer shows this tab\\'s tokens.';
   const reading = (x) => !!(x && typeof x === 'object' && Array.isArray(x.segments) && Array.isArray(x.lines));
   /**
-   * What a tab's footer reads, as its profile gives it (note 205), as { m }: a reading drawn as the meter draws one (the
+   * What a tab's footer reads, as its profile gives it (note 230), as { m }: a reading drawn as the meter draws one (the
    * machine's with no profile; a sign-in's own limits; the cost of the machine's conversations for an API key or Bedrock;
    * the ChatGPT plan's on the ChatGPT sign-in, or with no profile), and own when it is the profile's rather than the
    * window's. Else none, with why (none) and, for the usage panel, its plan (plan). The company's budget is gwBudget's.
@@ -2977,7 +3001,7 @@ ${glyphCss}
     if (!m.segments.some((x) => x.title)) $mu.title = m.lines.join('\\n') + '\\n' + tokens + when + hint;
     else { $mu.title = ''; for (const n of $mu.children) n.title += stale + '\\n' + when + hint; }
   }
-  // The tab's own mark in the footer (note 205): the vendor's still badge, whatever the icon. It stays still even while
+  // The tab's own mark in the footer (note 230): the vendor's still badge, whatever the icon. It stays still even while
   // the tab works — the working icon animates on the editor tab and on the working line, not here (Sean, 2026-12-09: do
   // not animate the footer's mark). A picture only: no tooltip, and a click opens nothing (Sean, 2026-12-05: "make the
   // icon not clickable").
@@ -3187,7 +3211,7 @@ ${glyphCss}
   function modelRows(sm, models, go) {
     for (const o of models) sm.append(item(o.label, { hint: o.value, submenu: effortList(o, (effort) => go(o.value, effort)), pick: () => go(o.value, '') }));
   }
-  // The list of profiles (note 205), from the pill: every profile, the tab's ticked, each with its mark and
+  // The list of profiles (note 230), from the pill: every profile, the tab's ticked, each with its mark and
   // its way in grey; Add your own… last. A profile of the tab's vendor puts the tab on it (setProfile), from the next
   // message, after a turn that runs. The other vendor's opens the models that profile would run (R41): the profile
   // itself goes on there with the model last used on it (model null, R37), a model with its default effort, › a model's
@@ -3243,7 +3267,7 @@ ${glyphCss}
   function newTabModels(id) {
     return Object.prototype.hasOwnProperty.call(newTab, id) && Array.isArray(newTab[id]) && newTab[id].length ? newTab[id] : [{ value: '', label: 'default', efforts: [], defaultEffort: '' }];
   }
-  // The "+" list (note 208): every profile, each with its models and their efforts, to open a tab on; a vendor with no
+  // The "+" list (note 221): every profile, each with its models and their efforts, to open a tab on; a vendor with no
   // profile keeps its row; Add your own… last. Never ticked, renamed or moved: nothing here is a tab's. Above them a box
   // for the tab's name (Sean, 2026-12-22: "can we allow editing the tab name?"), which every pick takes with it, Add's
   // too; Enter in it picks the first row. Left empty, the tab is named from its first message. typed: what a list
@@ -3343,7 +3367,7 @@ ${glyphCss}
     if (modelsShown && submenuParent && JSON.stringify(modelsOf(t, modelsShown.id)) !== modelsShown.list) openSubmenu(submenuParent, modelsShown.fill, focused('#submenu, #submenu2'), true);
   }
   // the footer's reading opens the usage panel, where refresh and login are buttons; on the company's profile its budget's
-  // two sign-in states keep their own click (note 204), and the usage page is the panel's Budget row's link
+  // two sign-in states keep their own click (note 231), and the usage page is the panel's Budget row's link
   function muActivate() {
     const t = cur(), b = gwBudget(t);
     if (!t) return;
@@ -3373,7 +3397,7 @@ ${glyphCss}
       if ('cost' in m) cost = m.cost || null;
       applyMeter();
     }
-    // a message waits for this tab's profile to be picked, or a tab opens with none (R15, design 205: open on Add): the
+    // a message waits for this tab's profile to be picked, or a tab opens with none (R15, design 230: open on Add): the
     // list, on the pill, unless it is open already, its ＋ Add your own… focused (R53)
     else if (m.type === 'openProfiles') {
       const t = cur();
@@ -3388,7 +3412,7 @@ ${glyphCss}
         if ('indexing' in m) setIndexing(m.indexing); else if (p.ixOpen) drawIndex(p);   // setIndexing redraws the open panels
       }
     }
-    else if (m.type === 'indexing') setIndexing(m.indexing);   // what the indexer does, as it changes (note 206)
+    else if (m.type === 'indexing') setIndexing(m.indexing);   // what the indexer does, as it changes (note 241)
     else if (m.type === 'commands') { commands[m.kind] = m.list || []; syncComposer(); }
     else if (m.type === 'secretCheck') {
       const strs = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []), perTab = {};

@@ -1,6 +1,7 @@
 'use strict';
 // Pushing as a VS Code account: each VS Code window serves its tokens on a socket only this user can open, and the
 // credential helper git runs asks those sockets.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

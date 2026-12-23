@@ -149,7 +149,7 @@ function removeProfile(list, id) {
 }
 
 /**
- * The list with one profile moved, the company's too (note 205): before profile `before`, or last for none. The order is
+ * The list with one profile moved, the company's too (note 230): before profile `before`, or last for none. The order is
  * the user's, the file's own: the footer's list and the Connections page show it (ordered). Throws for a profile not
  * listed, the one moved or the one to go before.
  */
@@ -218,7 +218,7 @@ function ensureCompany(list, company) {
 }
 
 /**
- * The list with the company's sign-in profile (note 133) added or renamed, or, for null, without it. Added, it goes
+ * The list with the company's sign-in profile (note 821) added or renamed, or, for null, without it. Added, it goes
  * just before the gateway's profile, else first; its folder, `made` and walkthrough flag stay when it is listed
  * already. With holdLast, a list whose last used Claude profile is none, or an id no listed Claude profile has (as
  * setUpWalkthrough tells a real one), keeps new tabs on the one that was first before the insert.

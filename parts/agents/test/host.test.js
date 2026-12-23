@@ -2,6 +2,7 @@
 // a run that stops before it prints 'HOST OK' fails: on a wait that never ends, with nothing left to keep it running,
 // node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 // R3: every activation writes the secret check's files under HOME, so the whole run has a HOME of its own, before
 // anything is required, and no CLAUDE_CONFIG_DIR: the developer's ~/.claude and ~/.local/share/agentic-works are never touched
 process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-host-'));
@@ -38,7 +39,7 @@ const until = async (pred) => { for (let i = 0; i < 400 && !pred(); i++) await w
 const within = (p, ms = 2000) => Promise.race([p, wait(ms).then(() => 'timed out')]);
 /**
  * Claude Code writes a login's account in .claude.json a moment after the login (here ~/.claude.json, after a fake login
- * in ~/.claude), and a sign-in profile's is checked once it is there (note 205); taken away again once it has been read.
+ * in ~/.claude), and a sign-in profile's is checked once it is there (note 230); taken away again once it has been read.
  */
 const homeAccountLands = async () => {
   const file = require('path').join(require('os').homedir(), '.claude.json');
@@ -66,7 +67,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert(html.includes('.k.glyph.claude { -webkit-mask: url("vscode-resource://host/ext/anthropic.claude-code/resources/claude-logo.svg")'), 'claude glyph as a mask');
   assert(/\.k\.glyph\.claude \{[^}]*background-color: #D97757;/.test(html), 'claude glyph in its orange, not inverted on a tile');
   assert(/\.k\.glyph\.codex \{[^}]*blossom-white\.svg[^}]*background-color: currentColor;/.test(html), 'chatgpt glyph follows the theme text colour');
-  assert(!/<img/.test(html), 'glyphs replace the marketplace images (the page draws them; its one button has none, note 208)');
+  assert(!/<img/.test(html), 'glyphs replace the marketplace images (the page draws them; its one button has none, note 221)');
   assert(/img-src x data:;/.test(html), 'CSP allows images from the webview origin, and those the user pastes, which the page holds as data');
   // and the head of a working tab's line, in the part's own storage (the copies of the company's working icon, and Claude's
   // splash breathing)
@@ -301,7 +302,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   // a company file's icons.claude: the company's mark in place of Claude's, in the theme's text colour on the pages,
   // light and dark on the editor tabs; Codex keeps its own. On a tab, only while the tab is on the company's profile
   // (Sean, 2026-12-01: "can we show claude icon if the mode is on sub or api? show the [company's] icon only on gw mode";
-  // note 205): on another profile a tab shows its profile's icon (Claude's own on a sign-in, the cube on Bedrock), as
+  // note 230): on another profile a tab shows its profile's icon (Claude's own on a sign-in, the cube on Bedrock), as
   // its editor tab's icon, and its pages are given Claude's glyph beside the mark; a tab put on or off the profile
   // changes at once. Without Claude Code there is no glyph of Claude's: such a tab shows its letter on the pages, and no
   // icon on its editor tab, never the mark
@@ -337,7 +338,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const bare = install(undefined, { config: { newTabs: 'editor' }, company, extensions: {} }); await flush();
     const v8 = fakeView(); bare.registered['perch.main'].resolveWebviewView(v8.view);
     assert(v8.view.webview.html.includes('"claude":{"glyph":true,"image":""}'), String(v8.view.webview.html.match(/const ICONS = [^\n]*/)));
-    bare.perch.addSession('claude', { gateway: false });   // asked for plainly: a new tab here starts on the company's profile (note 205)
+    bare.perch.addSession('claude', { gateway: false });   // asked for plainly: a new tab here starts on the company's profile (note 230)
     assert.strictEqual(bare.perch.sessions[0].onGateway(), false, 'a new tab, off the gateway');
     assert.strictEqual(bare.ui.panels[0].iconPath, undefined, 'its editor tab shows no icon, not the mark');
     bare.perch.dispose();
@@ -472,7 +473,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const extensions = { 'anthropic.claude-code': { __root: claude, contributes: { viewsContainers: { activitybar: [{ id: 'c', icon: 'resources/claude-logo.svg' }] } } } };
       const w = install(undefined, { config: { newTabs: 'editor' }, extensions, company }); await flush();
       const storage = path.join(w.context.globalStorageUri.fsPath, 'working-icons');
-      const open = async (win) => {   // a new Claude tab, on the machine's sign-in (asked for plainly: else the company's profile, note 205), its page ready
+      const open = async (win) => {   // a new Claude tab, on the machine's sign-in (asked for plainly: else the company's profile, note 230), its page ready
         win.perch.addSession('claude', { profile: 'p-home' });
         const t = win.ui.panels[win.ui.panels.length - 1], sid = win.perch.sessions[win.perch.sessions.length - 1].id;
         t.fire({ type: 'ready' }); await flush();
@@ -740,7 +741,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   v7.fire({ type: 'new', kind: 'claude' }); v7.fire({ type: 'new', kind: 'codex' });
   assert.deepStrictEqual(v7.lastTabs().tabs.map((x) => [x.model, x.effort]), [['fable', 'high'], ['gpt-internal-9', '']], 'defaults from settings');
   assert.deepStrictEqual(v7.lastTabs().tabs[1].models.slice(-1)[0], { value: 'gpt-internal-9', label: 'gpt-internal-9', title: 'not in the agent\'s model list', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: '' },
-    'with any effort the agent lists for a model, as the pill\'s list offers under it (note 110)');
+    'with any effort the agent lists for a model, as the pill\'s list offers under it (note 212)');
   v7.fire({ type: 'send', sid: v7.lastTabs().tabs[0].id, text: 'go' });
   assert.deepStrictEqual([created[created.length - 1].o.model, created[created.length - 1].o.effort], ['fable', 'high'], 'claude starts with the configured model and effort');
 
@@ -751,7 +752,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert.deepStrictEqual(v8.lastTabs().tabs.map((x) => x.models), [
     [{ value: '', label: 'default', title: 'The model the agent picks by default', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: '' }],
     [{ value: '', label: 'default', title: 'The model the agent picks by default', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultEffort: '' }],
-  ], 'each with the vendor\'s own efforts, for the pill\'s list to offer under it (note 110)');
+  ], 'each with the vendor\'s own efforts, for the pill\'s list to offer under it (note 212)');
   assert.deepStrictEqual(vals(v8.lastTabs().tabs[0].efforts), ['', 'low', 'medium', 'high', 'xhigh', 'max']);
   // a pick in the pill's list works without a catalog too: the default at one of those efforts; and the fast-mode toggle
   // has none to turn on, with no list to say the model has it
@@ -793,7 +794,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.box.usage = { limits: null, error: 'network' }; v.fire({ type: 'meterRefresh' }); await flush();
     assert.deepStrictEqual([v.lastMeter().text, v.lastMeter().error], ['1.0h 7%', 'network'], 'a failed poll keeps the last good reading');
 
-    // the machine's settings put on API / Bedrock (by hand: Agents: Toggle Claude Backend is gone, note 205): two claude
+    // the machine's settings put on API / Bedrock (by hand: Agents: Toggle Claude Backend is gone, note 230): two claude
     // tabs, one running and one not, and a codex tab. The gauge follows; no tab is moved, nothing is written, and the model
     // lists stay, being the subscription's and the profiles' own
     v.fire({ type: 'new', kind: 'claude' }); const run = v.lastTabs().active; v.fire({ type: 'send', sid: run, text: 'hi' });
@@ -1474,7 +1475,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([m.ui.panels.length, m.ui.panels[2].title], [3, 'Codex 2']);
     behind(); await m.commands['perch.new'](); assert.strictEqual(m.ui.panels.length, 3, 'dismissing the question opens nothing');
     const p3 = m.ui.panels[2], x2 = m.perch.sessions[2].id; p3.fire({ type: 'ready' });
-    // with one in front, the list of profiles opens in it (note 208)
+    // with one in front, the list of profiles opens in it (note 221)
     await flush(); m.ui.panels.forEach((x) => { x.active = x === p3; });
     await m.commands['perch.new']();
     assert.deepStrictEqual([p3.got.pop(), m.ui.panels.length], [{ type: 'openNewTab' }, 3], 'a Perch tab in front: the list opens in it, and nothing opens by itself');
@@ -1798,7 +1799,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(await m.commands['perch.notePrMerged'](PR(14)), { result: 'tab', sessionId: 'sess-old-period' });
     assert.strictEqual(v.events('tab-switched').filter((e) => e.kind === 'note').pop().text, `seanahn/kestrel#14 was merged (${hhmm()})`);
 
-    // not open: Claude Code runs once, headless, in the session's folder, on the Claude profile last used (note 205), as a
+    // not open: Claude Code runs once, headless, in the session's folder, on the Claude profile last used (note 230), as a
     // new tab starts on it: here the upgrade's, claude (personal), a sign-in on ~/.claude
     assert.deepStrictEqual(m.profiles().profiles.filter((p) => p.id === m.profiles().last.claude).map((p) => [p.name, p.way, p.folder]), [['claude (personal)', 'signIn', '~/.claude']]);
     const delays = [], realSetTimeout = global.setTimeout;
@@ -2461,7 +2462,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     g.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); globalThis.fetch = realFetch;
   }
   {
-    // ---- perch.makeItemLines (note 129): a Needs you conversation's TL;DR, made ahead. Teams and Email hand over its
+    // ---- perch.makeItemLines (note 630): a Needs you conversation's TL;DR, made ahead. Teams and Email hand over its
     // newest messages, oldest first, their secrets hidden; one run as a tab's topic's (Haiku, one turn, no tools, no
     // MCP servers, no hooks, no session kept), in a folder of its own that only the user can write, on the Claude
     // profile last used, answers with one or two lines, cut and hidden again. perch.itemLinesReady says whether a run
@@ -2552,7 +2553,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(prompt, ItemLines.prompt({ name: 'Release crew', me: 'Kim Lee', unit: 'message', kind: 'chat', messages: [MID, NEW] }, nonce));
     assert(prompt.includes(MID.text) && prompt.includes(NEW.text) && !prompt.includes(OLD.text), 'the newest two whole, not the oldest');
     // what is kept: the first two lines, cut and hidden; how many were read, to when, and when they were made
-    // and which ran it (note 135)
+    // and which ran it (note 631)
     assert.deepStrictEqual(r0, { lines: LINES, count: 2, unit: 'message', to: at(50), at: r0.at, by: 'claude' });
     assert(Date.parse(r0.at) >= t0 && Date.parse(r0.at) <= Date.now(), r0.at);
     assert.deepStrictEqual(ItemLines.valid(r0), { lines: LINES, count: 2, unit: 'message', to: at(50), at: r0.at }, 'as the records keep a tldr');
@@ -2709,7 +2710,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
 
     // no profile: the machine's own settings, no hooks, where this window can sign in; where it can't, nothing runs. Here
-    // Claude Code is on Bedrock (the machine has Claude: note 135), with no AWS credentials
+    // Claude Code is on Bedrock (the machine has Claude: note 631), with no AWS credentials
     const hadKey = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
     const g = install(undefined, { profiles: null, meter: { login: false, bedrock: true, awsCreds: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
     const got = [];
@@ -2727,11 +2728,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     if (hadKey !== undefined) process.env.ANTHROPIC_API_KEY = hadKey;
   }
   {
-    // ---- Not for you's verdict and the day's runs (note 132). Asked with `judge`, agents.needsYouFilter.enabled on
+    // ---- Not for you's verdict and the day's runs (note 610). Asked with `judge`, agents.needsYouFilter.enabled on
     // and the message that put the row there (its `reason`) read whole, a TL;DR's run also says whether that message,
     // marked →, asks something of him: the answer's verdict line, which never reaches its lines, gives `verdict`;
     // else `unjudged` says why: 'not read', that message not read whole (and nothing is asked), or 'no verdict'. Off,
-    // or not asked, the run is note 129's, byte for byte. Each run, Haiku's fallback too, is counted as it starts, by
+    // or not asked, the run is note 630's, byte for byte. Each run, Haiku's fallback too, is counted as it starts, by
     // part and by what started it, in a folder every window shares: past 100 a day nothing runs, the switch on or off,
     // and the output says so once a day. The stand-in claude is the TL;DR block's, its prompt on stdin.
     const path = require('path'), { EventEmitter } = require('events'), { Writable } = require('stream');
@@ -2796,7 +2797,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a verdict line alone is no TL;DR: an empty answer, as one with no lines at all
     replies.push({ out: 'VERDICT: no, an FYI\n' });
     assert.deepStrictEqual(await make(SPEC), { none: 'an empty answer' });
-    // the switch off, or `judge` not true (false, left out, another value): note 129's prompt, byte for byte, and
+    // the switch off, or `judge` not true (false, left out, another value): note 630's prompt, byte for byte, and
     // neither field in the answer
     const asToday = async (spec, what) => {
       const s = spawns.length, r = await make(spec), sent = spawns[s].input;
@@ -2818,7 +2819,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const day = () => counts.read()[dayOf(clock)] || {};
     const EMAIL = { key: 'email:t-1', name: 'Budget', unit: 'email', kind: 'email', me: 'kim@example.com', messages: [{ from: 'Ben Carter', time: at(55), text: 'the budget is due on Friday' }] };
     await make(Object.assign({}, EMAIL, { part: 'email', trigger: 'talk' }));
-    await make(EMAIL);   // a part from before note 132: neither
+    await make(EMAIL);   // a part from before note 610: neither
     await make(Object.assign({}, EMAIL, { part: 'jira', trigger: 'poll' }));
     assert.deepStrictEqual(day(), { 'runs.email.talk': 1, 'runs.other.reason': 2 });
     // the day's runs: 99 so far, every window's together. The 100th goes; then nothing runs, nor could, the switch on
@@ -2870,7 +2871,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose(); w.perch.dispose();
   }
   {
-    // ---- Needs you on Codex (note 135). A machine with no Claude (no Claude profile; Claude Code not signed in: no login
+    // ---- Needs you on Codex (note 631). A machine with no Claude (no Claude profile; Claude Code not signed in: no login
     // in ~/.claude, no Anthropic key file, no ANTHROPIC_API_KEY, CLAUDE_CODE_USE_BEDROCK or gateway; AWS credentials alone
     // don't count) runs its TL;DRs and verdicts on Codex: the Codex profile last used, else the machine's Codex login;
     // `codex exec` with no tool at all (quietCodexArgs), the catalog's small model at low effort, the prompt on stdin.
@@ -3103,7 +3104,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     delete b.box.codexHome; fs.rmSync(bhome, { recursive: true, force: true });
     b.perch.dispose();
 
-    // ---- each codex program is checked before its first TL;DR (note 135): its own process against a stand-in server
+    // ---- each codex program is checked before its first TL;DR (note 631): its own process against a stand-in server
     // (src/codexCheck.js; a stand-in check here), once per program, size, time, version and model; not one of the day's
     // runs; a fail is a none naming it, nothing run
     {
@@ -3398,7 +3399,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(e.perch.sessions.length, 1);
     e.perch.dispose();
 
-    // ---- perch.openItemChat (note 111): the one Claude chat for an item, found and shown with nothing sent, or made with
+    // ---- perch.openItemChat (note 224): the one Claude chat for an item, found and shown with nothing sent, or made with
     // its box empty, and a sentence naming the item kept for its first message. The records are in the part's
     // global state; claims and the open-tabs list beside the projects folder.
     {
@@ -3743,7 +3744,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual(olderBefore(), ob3, 'and they hold what the older windows put there');
         fs.rmSync(olderClaims, { recursive: true, force: true }); fs.rmSync(olderTabs, { recursive: true, force: true });
 
-        // lines made ahead (note 129): Ask given the conversation's TL;DR (`tldr`) draws it at the end of the chat it
+        // lines made ahead (note 630): Ask given the conversation's TL;DR (`tldr`) draws it at the end of the chat it
         // shows, his message "TL;DR" labelled with what was read and the lines as its answer, in a Claude tab not in a
         // turn; nothing is sent. It goes into the chat with his next message, as a marked block after the sentence
         // naming the item, once: let go as that turn ends. Until he writes, newer lines take the place of those drawn
@@ -3895,7 +3896,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const xs = created.length;
         assert.deepStrictEqual(await x.commands['perch.openItemChat']({ key: 'jira:PROJ-10', name: 'PROJ-10', about: 'About PROJ-10.' }), { result: 'opened' });
         assert.deepStrictEqual([x.perch.sessions.length, created.length, xv.lastTabs().active], [1, xs, 'tab-cx'], 'shown, nothing made or sent');
-        // given a TL;DR made ahead (note 129): not drawn in a Codex tab, and the output channel says why, naming none
+        // given a TL;DR made ahead (note 630): not drawn in a Codex tab, and the output channel says why, naming none
         // of it
         const tl = { lines: ['Kim asks for the build logs.'], count: 3, unit: 'message', to: '2026-12-16T09:30:00.000Z', at: '2026-12-16T09:30:30.000Z' }, kx = x.ui.traces.length;
         assert.deepStrictEqual(await x.commands['perch.openItemChat']({ key: 'jira:PROJ-10', name: 'PROJ-10', tldr: tl }), { result: 'opened' });
@@ -3937,7 +3938,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(fs.existsSync(path.join(openTabs, process.pid + '.json')), false);
     }
 
-    // ---- a plain tab that read an item (note 111, *A tab that read an item*): its first turn read a copy of a Teams chat,
+    // ---- a plain tab that read an item (note 224, *A tab that read an item*): its first turn read a copy of a Teams chat,
     // a ticket, a page, a PR or a commit, which the parts name (their itemChatOfFile commands); when that turn ends the tab
     // takes the item's name, and becomes the item's chat if the item has none
     {
@@ -4101,7 +4102,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
   {
-    // Agentic Works Audio, else Perch Audio, on a computer not moved over to the new one yet (note 115)
+    // Agentic Works Audio, else Perch Audio, on a computer not moved over to the new one yet (note 260)
     const open = async (o) => { const v = fakeView(); o.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); v.fire({ type: 'new', kind: 'claude' }); return { v, c: v.lastTabs().active }; };
     const dictate = async ({ v, c }) => { v.fire({ type: 'voiceStart', sid: c }); await flush(); await flush(); v.fire({ type: 'voiceStop', sid: c }); await flush(); await flush(); };
     const words = ({ v, c }) => v.events(c).filter((e) => e.kind === 'insert').map((e) => e.text);
@@ -4313,7 +4314,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // ---- Claude with no profile: the message is held, the text put back, and the pill's list opens, to pick a profile or
-  // add one (note 205; R14 offered the window's Log In, or Use API / Bedrock). No process, and no login asked for: a
+  // add one (note 230; R14 offered the window's Log In, or Use API / Bedrock). No process, and no login asked for: a
   // profile's way in is its own held note's (R16). A machine with no profile yet
   {
     const m = install(undefined, { profiles: [], meter: { login: false }, remote: 'ssh-remote', config: { 'claude.executable': '/opt/claude' } }); await flush();
@@ -4414,7 +4415,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a Claude row forked: a copy of the session, under its name and (fork), opened in a tab of its own with the settings of
     // the tab open on the original; the original keeps its tab. A Codex row cannot be, and says why
     opened.model = 'opus'; opened.effort = 'high'; opened.mode = 'acceptEdits';
-    opened.fast = true;   // fast mode (note 110) is the tab's own: no copy takes it
+    opened.fast = true;   // fast mode (note 212) is the tab's own: no copy takes it
     v.fire({ type: 'forkPast', key: 'claude:c-old' }); await flush(); await flush(); await flush();
     assert.deepStrictEqual(m.store.forked.pop(), ['claude', 'c-old', { dir: process.cwd(), title: 'gate run (fork)' }]);
     const fork = m.perch.sessions.find((s) => s !== opened && s.kind === 'claude');
@@ -4424,7 +4425,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     v.fire({ type: 'forkPast', key: 'codex:x-old' }); await flush(); await flush();
     assert(/Codex sessions cannot be forked here/.test(m.ui.errors.pop()), 'a Codex row says why');
     assert.strictEqual(m.perch.sessions.length, 2);
-    // note 208: ⑂ on an answer's line: a copy up to that answer, right after its tab, set as the tab was at the click, its
+    // note 221: ⑂ on an answer's line: a copy up to that answer, right after its tab, set as the tab was at the click, its
     // skill pack too (not the default), with what its conversation was last told of packs
     const packWas = [opened.pack, opened.packTold];
     opened.pack = 'pstack'; opened.packTold = 'superpowers';   // a pick its conversation has yet to be told of
@@ -4493,7 +4494,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- note 208: ⑂ on an editor tab's answer: the copy opens in the group of the tab it came from, wherever that is, not
+  // ---- note 221: ⑂ on an editor tab's answer: the copy opens in the group of the tab it came from, wherever that is, not
   // where a new Perch tab would
   {
     const NOW = Date.now(), MIN = 60000;
@@ -4684,6 +4685,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     ag.finish(); await flush();
     v.fire({ type: 'send', sid: c, text: 'do the thing' }); await flush();
     assert.strictEqual(created.length, agents + 1, 'the next message starts a fresh process, with the new login');
+    // refused in the turn of a message that had been queued: its words go back, not those of the one answered before it
+    knobs.results = true;
+    try {
+      for (const text of ['hold one', 'hold two']) { v.fire({ type: 'send', sid: c, text }); await flush(); }
+      created[created.length - 1].finish(); await flush();
+      s.post({ kind: 'loginFailed', text: 'Failed to authenticate.' });
+      assert.strictEqual(v.events(c).filter((e) => e.kind === 'insert').pop().text, 'hold two');
+    } finally { knobs.results = false; }
     // a process on the gateway or API / Bedrock holds no login of Claude's: Claude Code's words stand, with no note
     s.ranOn = s.profile = m.perch.profileIdForWay('gateway'); const n = v.events(c).filter((e) => e.kind === 'note').length;
     s.post({ kind: 'loginFailed', text: 'Failed to authenticate.' });
@@ -4826,7 +4835,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- a profile picked in a tab's footer is that tab's alone (note 205): nothing is remembered for new tabs, which
+  // ---- a profile picked in a tab's footer is that tab's alone (note 230): nothing is remembered for new tabs, which
   // start on the last used; an earlier build's footer, which remembered the gateway, still puts them there (D1) until a
   // message has gone on a Claude profile (R43)
   {
@@ -4889,7 +4898,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // ---- perch.sessionCount and perch.openFirstTab (Agentic Works' Get started's first run, with the company file's
-  // gateway.openTabOnTalk, note 133): each answers once the wait for restored tabs is over; perch.sessionOpen says
+  // gateway.openTabOnTalk, note 821): each answers once the wait for restored tabs is over; perch.sessionOpen says
   // whether any tab is open
   {
     const fs = require('fs'), os = require('os'), path = require('path');
@@ -5060,7 +5069,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       w.perch.dispose();
     }
 
-    // the tab is on the profile last used of a vendor that can answer (design 205): Claude's, when it is ready; else
+    // the tab is on the profile last used of a vendor that can answer (design 230): Claude's, when it is ready; else
     // Codex's, when that is; else a Claude tab with no profile, whose list opens on Add. The machines have the stubs'
     // profiles unless said: a sign-in on ~/.claude, p-home, and Codex's ChatGPT login, p-chatgpt, neither used yet
     {
@@ -5155,7 +5164,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // the Saved box's button: a Claude tab on the gateway
       p.fire({ type: 'newTab' }); await flush();
       assert(m.ui.executed.includes('perch.newClaudeGateway'), 'New Claude Tab on the Gateway');
-      // hidden by agenticWorks.agents.claudeTabButton (note 137): the button opens nothing
+      // hidden by agenticWorks.agents.claudeTabButton (note 822): the button opens nothing
       m.changeConfig({ 'agents.claudeTabButton': false }); await flush();
       const ran = m.ui.executed.filter((c) => c === 'perch.newClaudeGateway').length;
       p.fire({ type: 'newTab' }); await flush();
@@ -5455,7 +5464,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(created.length, n0 + 1, 'the key counts as something to run with');
       assert.deepStrictEqual([created[n0].o.env.ANTHROPIC_API_KEY, created[n0].o.backend], ['sk-ant-1', { bedrock: false }]);
       assert.strictEqual(v.lastTabs().tabs.find((x) => x.id === s.id).profile.way, 'apiKey');
-      // a profile picked in a tab's footer is that tab's alone: Connect Claude's record stays (note 205)
+      // a profile picked in a tab's footer is that tab's alone: Connect Claude's record stays (note 230)
       v.fire({ type: 'setProfile', sid: s.id, id: m.perch.profileIdForWay('subscription') });
       assert.deepStrictEqual([s.way(), m.globalState._dump()['perch.claude.connection']], ['signIn', 'apiKey']);
       // and once a message has gone on it (signed in there for it), it is the last used, where new tabs start: the record
@@ -5483,7 +5492,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(last(), { type: 'saved', way: 'bedrock', terminalNote: '' });
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(settingsPath, 'utf8')), { env: { AWS_REGION: 'eu-west-1', CLAUDE_CODE_USE_BEDROCK: '1' } }, 'the user\'s region kept, Bedrock on');
       assert.deepStrictEqual(m.globalState._dump()['perch.terminal.written'], { 'env.CLAUDE_CODE_USE_BEDROCK': '1' }, 'Agentic Works\' record: its own value only');
-      // a new Claude tab starts on the Bedrock profile Connect Claude set up, which it made the last used (note 205), and
+      // a new Claude tab starts on the Bedrock profile Connect Claude set up, which it made the last used (note 230), and
       // runs with the region and profile chosen
       m.box.awsCreds = true;
       const b = m.commands['perch.newClaude']();
@@ -5522,7 +5531,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.perch.meter.waitForLogin = () => new Promise((r) => { landed = r; });
       p.fire({ type: 'subscription' }); await until(() => logins.length);
       assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'bedrock', 'not until the login lands');
-      // the login, then its account in ~/.claude.json, checked as claude (personal)'s (note 205). The login is dated from
+      // the login, then its account in ~/.claude.json, checked as claude (personal)'s (note 230). The login is dated from
       // when Sign In opened (loginSince), and Claude Code writes the account well after: written within a ms of it, the
       // file can be dated before it by Linux's file clock (by up to 1.5 ms, measured 2026-12-21)
       const before = p.got.length; m.box.login = true; await wait(20);
@@ -5534,12 +5543,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.globalState.update('perch.claude.connection', 'apiKey');
       p.fire({ type: 'subscription' }); await until(() => m.globalState._dump()['perch.claude.connection'] === 'subscription');
       assert.strictEqual(logins.length, 1, 'no second sign-in');
-      assert.strictEqual(m.commands['perch.newClaude']().way(), 'signIn', 'a new tab: on claude (personal), which Connect Claude set up last, so the last used (note 205)');
+      assert.strictEqual(m.commands['perch.newClaude']().way(), 'signIn', 'a new tab: on claude (personal), which Connect Claude set up last, so the last used (note 230)');
 
       // New Claude Tab: Agentic Works', beside the walkthrough
       m.changeConfig({ 'agents.claudeTabButton': false }); await flush();
       p.fire({ type: 'newTab' }); await flush();
-      assert(!m.ui.executed.includes('agenticWorks.newClaudeTab'), 'the setting off (note 137): no tab');
+      assert(!m.ui.executed.includes('agenticWorks.newClaudeTab'), 'the setting off (note 822): no tab');
       m.changeConfig({ 'agents.claudeTabButton': true }); await flush();
       p.fire({ type: 'newTab' }); await flush();
       assert(m.ui.executed.includes('agenticWorks.newClaudeTab'));
@@ -5654,7 +5663,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'gateway');
 
       // a company gateway's record stays through a tab's footer: another profile is that tab's alone (Sean, 2026-12-01;
-      // note 205), and a footer pick records nothing
+      // note 230), and a footer pick records nothing
       {
         const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
         const s = m.commands['perch.newClaude']();
@@ -5868,7 +5877,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
-  // ---- the gateway budget (note 204): the host runs the company's budget command for the window's tabs on the company's
+  // ---- the gateway budget (note 231): the host runs the company's budget command for the window's tabs on the company's
   // gateway, and tells every page; the reading links to the company's usage page. Run for real against
   // test/fixtures/fakeBudgetCommand.js.
   {
@@ -6241,7 +6250,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const m = install(undefined, { config: { 'claude.gatewayEnv': file } }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     v.fire({ type: 'new', kind: 'claude' }); const x = v.lastTabs().active;
-    v.fire({ type: 'setProfile', sid: x, id: m.perch.profileIdForWay('subscription') }); await flush();   // on the subscription's profile, whose choice is kept (note 205)
+    v.fire({ type: 'setProfile', sid: x, id: m.perch.profileIdForWay('subscription') }); await flush();   // on the subscription's profile, whose choice is kept (note 230)
     v.fire({ type: 'setModel', sid: x, value: 'fable' }); await flush();
     assert.strictEqual(v.tab(x).model, 'fable');
     v.fire({ type: 'setProfile', sid: x, id: m.perch.profileIdForWay('gateway') }); await flush();
@@ -6282,7 +6291,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true }); globalThis.fetch = realFetch;
   }
 
-  // ---- a Codex tab's profile, picked in its footer (note 205): the tab goes onto it, and no other tab moves. The OpenAI
+  // ---- a Codex tab's profile, picked in its footer (note 230): the tab goes onto it, and no other tab moves. The OpenAI
   // key is in a file of its own
   {
     const fs = require('fs'), path = require('path'), hadKey = process.env.OPENAI_API_KEY;
@@ -6412,7 +6421,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const replayed = async (sid) => { const n = v.got.length; v.fire({ type: 'ready' }); await flush(); return v.got.slice(n).filter((g) => g.type === 'event' && g.sid === sid && g.ev.kind === 'user').map((g) => g.ev.text + (g.ev.queued ? ' (queued)' : '')); };
     // the messages a replay gives marked as taken up from the queue (`dequeued`): the line of the turn each was queued in,
-    // which comes after it, keeps that turn's answer (note 208)
+    // which comes after it, keeps that turn's answer (note 221)
     const taken = async (sid) => { const n = v.got.length; v.fire({ type: 'ready' }); await flush(); return v.got.slice(n).filter((g) => g.type === 'event' && g.sid === sid && g.ev.kind === 'user' && g.ev.dequeued === true).map((g) => g.ev.text); };
     // Codex: the queue is perch's own
     v.fire({ type: 'new', kind: 'codex' }); const x = v.lastTabs().active;
@@ -6641,6 +6650,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // other errors are no login matter; nor is a bare 401, which may be any server's
     const w = m.ui.warnings.length; ag.emit({ kind: 'error', text: 'something else' }); ag.emit({ kind: 'error', text: 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header' }); await flush();
     assert.deepStrictEqual([m.ui.warnings.length, m.globalState._dump()['perch.codex.refusedLogin']], [w, undefined], 'other errors are not a login matter');
+    // a login refused with no retry is said only as the program ends, after the failed turn's result: its message comes back too
+    v.fire({ type: 'send', sid: y, text: 'hold that' }); await flush();
+    ag.emit({ kind: 'result', ok: false, error: 'unexpected status 401 Unauthorized' });
+    ag.emit({ kind: 'error', text: 'Codex Exec exited with code 1: Your session has ended. Please log in again.' }); await flush();
+    assert.strictEqual(v.events(y).filter((e) => e.kind === 'insert').pop().text, 'hold that');
     m.perch.dispose();
   }
 
@@ -6956,7 +6970,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     (await m.commands['perch.sessions']()).choose((i) => i.past && i.past.id === 'c-old'); const c = v.lastTabs().active;
     assert.deepStrictEqual(shown(c), [{ kind: 'note', text: 'resumed claude session c-old · earlier transcript is not shown, the agent still has it' }], 'until it has been read');
     await flush();
-    assert.deepStrictEqual(m.store.loads, [['claude', 'c-old', { dir: process.cwd(), turns: true }]], 'with its lines (note 208)');
+    assert.deepStrictEqual(m.store.loads, [['claude', 'c-old', { dir: process.cwd(), turns: true }]], 'with its lines (note 221)');
     assert.deepStrictEqual(shown(c), said, 'the transcript, and nothing about it');
 
     // what is said now follows it, and a page made again is given all of it
@@ -6986,7 +7000,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     r.perch.dispose();
   }
 
-  // ---- note 208: a tab restored after a reload that has been on both vendors reads each record with its lines. The
+  // ---- note 221: a tab restored after a reload that has been on both vendors reads each record with its lines. The
   // Claude session it is on now keeps ⑂ (its lines' session is the tab's); the other vendor's lines have copy alone
   {
     const saved = { 'perch.sessions.v1': { active: 'both', counters: { claude: 1, codex: 1 }, sessions: [
@@ -7258,7 +7272,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- the secret check on tool output (note 112): a Claude tab's agent is given the check; what it found is a note
+  // ---- the secret check on tool output (note 720): a Claude tab's agent is given the check; what it found is a note
   {
     const j = (...p) => p.join('');
     const KEY = j('AKIA', 'IOSFODNN7', 'EXAMPLE');   // AWS's published example key, joined at run time
@@ -7277,7 +7291,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const a = created[created.length - 1];
     assert.deepStrictEqual(Object.keys(a.o.toolCheck), ['config', 'dir', 'hide', 'exceptions'], 'a Claude tab\'s agent is made with the check');
     assert.deepStrictEqual(a.o.toolCheck.config(), m.perch.toolCheckConfig(s), 'its settings are the tab\'s folder\'s');
-    // an MCP answer is hidden by the window's service (note 126): this window, standalone, runs none, and the tab hides one itself
+    // an MCP answer is hidden by the window's service (note 723): this window, standalone, runs none, and the tab hides one itself
     assert.strictEqual(a.o.toolCheck.hide(['key'], { fields: [null], where: { item: "jira's get_issue" } }), null, 'no window service: no hide');
     assert.strictEqual(a.o.toolCheck.dir, require('../src/secretHookInstall').paths().dir, 'its session\'s mark beside the program\'s (Sends)');
     const found = (outcome, extra) => Object.assign({ kind: 'secretFound', outcome, tool: 'Bash', rules: ['aws-key'], names: ['AWS access key'], where: ['line 3: an AWS access key, 20 characters'], allow: [{ hash: H1, rule: 'aws-key', length: 20 }] }, extra);
@@ -7747,7 +7761,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   for (const r of [repoA, repoB]) { fs.mkdirSync(r, { recursive: true }); cp.execFileSync('git', ['init', '-q'], { cwd: r }); }
   process.env.CODEINDEX_SWITCHES = freshFile();
   try {
-  // ---- codebase search (codeindex/, docs/notes/201): off by default; turned on, wherever this machine's Python can run it, a
+  // ---- codebase search (codeindex/, docs/notes/240): off by default; turned on, wherever this machine's Python can run it, a
   // tab's process is given the server; a change in the setting reaches each tab from its next message (a Claude tab restarts,
   // after its turn if one is running; a Codex tab's next turn is a process anyway); search by meaning is offered once
   {
@@ -8030,7 +8044,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- the file list with each message (note 206, step 4): the search service's best files for the message, after it
+  // ---- the file list with each message (note 241, step 4): the search service's best files for the message, after it
   {
     const here = process.cwd(), inside = (f) => require('path').join(here, f);
     const LIST = { files: [{ path: inside('src/a.js'), start: 10, end: 40, score: 0.62 }, { path: '/elsewhere/b.py', start: 1, end: 9, score: 0.5 }], why: null };
@@ -8186,7 +8200,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
   // the panel's rows are the tab's copy, then the window's folders, each once, with the switches the Repos part has
-  // (note 206): a copy's own switch and the way back to what it borrows, a plain folder's workspace switch
+  // (note 241): a copy's own switch and the way back to what it borrows, a plain folder's workspace switch
   {
     process.env.CODEINDEX_SWITCHES = freshFile();
     const S = path.join(searchTmp, 'plain'); fs.mkdirSync(S, { recursive: true });
@@ -8209,7 +8223,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([m.ibox.userPaused, a.indexing.state], [true, 'paused']);
     a = await next(() => v.fire({ type: 'searchPause', sid: c }));
     assert.deepStrictEqual([m.ibox.userPaused, a.indexing.state], [false, 'waits'], 'and resumed');
-    // the totals (note 206): asked of the service when the panel opens and at its refresh, never at its polls: its count
+    // the totals (note 241): asked of the service when the panel opens and at its refresh, never at its polls: its count
     // over every repository it keeps up to date, with the time; or why there is none
     const REPOS = { copies: 161, indexed: 158, failed: 1, files: 48210, sections: 402113, vectors: 390050, by_meaning: 150, with_sections: 159, off: 3 };
     m.ibox.totals = { meaning: true, totals: { repositories: REPOS } };
@@ -8258,7 +8272,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(seen(await ask()), [['app', null, null, true, false], ['lib', null, null, false, true]], 'it does not: neither; set aside, and the indexer at a copy, all the same');
     m.perch.dispose();
   }
-  // Microsoft Windows gets no codebase search (note 206): the panel says so where it would name the Python
+  // Microsoft Windows gets no codebase search (note 241): the panel says so where it would name the Python
   {
     const m = install(undefined, { config: { 'codebaseIndex.enabled': true }, codeIndex: { usable: false }, workspaceFolders: ['/w/app'] }); await flush(); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
@@ -8289,7 +8303,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- the machine's search service (note 206): each window with search on names the folders it covers, and its
+  // ---- the machine's search service (note 241): each window with search on names the folders it covers, and its
   // threads, in a file of its own, rewritten every minute, and keeps the service running: a start when none answers,
   // or an older one, then none until a wait that grows from 30 seconds to 30 minutes, and is back to none once ours
   // answers. Ours is Agentic Works' version (ownVersion), as the service and the tabs' servers have it
@@ -8793,7 +8807,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // ======================================================================== a Claude tab on the gateway
-  // The company's short list (note 137): agenticWorks.agents.claudeTabButton and codexTabButton, true unless set false,
+  // The company's short list (note 822): agenticWorks.agents.claudeTabButton and codexTabButton, true unless set false,
   // hide the New Claude (and Claude on the gateway) and New Codex Tab entries, and leave the kind out of the tab lists
   {
     const kinds = (m) => m.perch.freshKinds().map((k) => k.kind);
@@ -8827,7 +8841,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // no file yet: nothing offers a tab on the gateway, but the command and the footer's menu still lead to one
       const gwNow = (mm) => { const g = mm.perch.gateway(); return [g.file, g.exists, g.ok]; };   // the window's gateway file: where, there, in order
       assert.deepStrictEqual([gwNow(m), 'gateway' in v.lastTabs()], [[file, false, false], false], 'no file; the tabs say nothing of it, each pill its own profile\'s');
-      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection' && !c[0].endsWith('TabButton')),[['perch.claudeConnected', false], ['perch.companySignedIn', false], ['perch.newTabReady', false], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (and, with no Claude profile, that Claude is not connected: R68, nor a profile new tabs start on ready: note 133)');
+      assert.deepStrictEqual(m.ui.contexts.filter((c) => c[0] !== 'perch.sessionOpen' && c[0] !== 'perch.connection' && !c[0].endsWith('TabButton')),[['perch.claudeConnected', false], ['perch.companySignedIn', false], ['perch.newTabReady', false], ['perch.gateway', false], ['perch.gatewayReady', false]], 'the title menus are told to hide their gateway entry, and the walkthrough that no gateway is ready (and, with no Claude profile, that Claude is not connected: R68, nor a profile new tabs start on ready: note 821)');
       m.picks.push((i) => i.gateway); assert.strictEqual(await m.commands['perch.new'](), null, 'the quick pick has no gateway entry');
       await m.commands['perch.newClaudeGateway']();
       let t = v.lastTabs(); const g = t.tabs[0].id;
@@ -8847,7 +8861,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       v.fire({ type: 'activate', sid: g }); t = v.lastTabs();
       assert.deepStrictEqual([gwNow(m), t.tabs[0].profile.warn], [[file, true, false], true]);
       assert.deepStrictEqual(m.ui.contexts.pop(), ['perch.gateway', true], 'and the title menus show their entry');
-      m.picks.push((i) => i.kind === 'claude'); const s1 = await m.commands['perch.new'](); assert.deepStrictEqual([s1.kind, s1.onGateway(), s1.title], ['claude', true, 'Claude 2'], 'the quick pick offers Claude, whose new tab starts on the profile last used, else the first: here the gateway\'s, the only one (note 205)');
+      m.picks.push((i) => i.kind === 'claude'); const s1 = await m.commands['perch.new'](); assert.deepStrictEqual([s1.kind, s1.onGateway(), s1.title], ['claude', true, 'Claude 2'], 'the quick pick offers Claude, whose new tab starts on the profile last used, else the first: here the gateway\'s, the only one (note 230)');
       m.perch.closeSession(s1.id); const s2 = m.perch.addSession('claude', { gateway: true }); assert.deepStrictEqual([s2.kind, s2.onGateway(), s2.title], ['claude', true, 'Claude 3']);
       m.perch.closeSession(s2.id);
       // the note's own buttons: the file again (it exists now, and is opened as it is), and this tab off the gateway and back
@@ -8899,7 +8913,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         const res3 = v.events(g).filter((e) => e.kind === 'result').pop();
         assert.deepStrictEqual([res3.gatewayCost, near(res3.gatewayEstimate, 2 * lunaReq + grokReq)], [undefined, true], 'no figure from the gateway; the estimate stands alone');
       } finally { knobs.relayCost = 0.0001; }
-      // the machine's settings moving moves no tab: not the one on the gateway, nor one on a sign-in (note 205)
+      // the machine's settings moving moves no tab: not the one on the gateway, nor one on a sign-in (note 230)
       v.fire({ type: 'new', kind: 'claude', gateway: false }); const plain = v.lastTabs().tabs[1].id;   // asked for plainly: the gateway, once chosen, is where new tabs start
       const signIn = m.perch.profileIdForWay('subscription');
       v.fire({ type: 'setProfile', sid: plain, id: signIn }); await flush();
@@ -8926,7 +8940,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([agent.disposed, way(v.lastTabs().tabs[0]), v.lastTabs().tabs[0].started], [true, 'signIn', false], 'the process ends');
       assert(v.events(g).some((e) => e.kind === 'note' && e.text === 'This tab is on claude (personal) from the next message; the conversation continues, the prompt cache starts over.'), 'named by the profile it is now on');
       v.fire({ type: 'send', sid: g, text: 'resume' });
-      // the subscription is a sign-in's profile now (note 205): nothing in its process outranks the login
+      // the subscription is a sign-in's profile now (note 230): nothing in its process outranks the login
       const resumed = created[created.length - 1].o;
       assert.deepStrictEqual([resumed.resume, resumed.env, resumed.signIn, resumed.backend, resumed.offGateway, v.lastTabs().tabs[0].backend, way(v.lastTabs().tabs[0])], ['sess-' + n0, { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', CLAUDE_CODE_USE_VERTEX: '0' }, true, undefined, undefined, 'subscription', 'signIn'], 'the same session, resumed on the subscription\'s profile as this tab\'s own choice');
       // a Bedrock profile is this tab's own: the machine's settings are not touched, and the next process gets the backend as its settings
@@ -9025,7 +9039,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     n.perch.dispose();
   }
 
-  // ---- a tab goes on with the other vendor, and back (note 202)
+  // ---- a tab goes on with the other vendor, and back (note 222)
   {
     const was = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-noclaude-'));   // no real session files
@@ -9182,7 +9196,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = was; }
   }
 
-  // the Jira part's link rules (note 130): asked for at activation and as a page comes into view, told to every page only
+  // the Jira part's link rules (note 411): asked for at activation and as a page comes into view, told to every page only
   // when they change, and what a page sends is opened through the Jira part, or the browser, after asking again
   {
     const SITE = 'https://example.atlassian.net';
@@ -9267,9 +9281,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(n.ui.executedWith.map(([id]) => id).filter((id) => id.startsWith('jay.') && id !== 'jay.linkRules'), [], 'and nothing else');
     n.perch.dispose();
   }
-  // ruling 7 (note 130): when the Jira part can't open a link, the browser is given the address itself, a string, which
+  // ruling 7 (note 411): when the Jira part can't open a link, the browser is given the address itself, a string, which
   // VS Code opens as it is. Given a Uri, VS Code decodes its query and encodes it again, and the "?" of the address inside
-  // a Safe Links wrapper comes out "%253F" (note 117)
+  // a Safe Links wrapper comes out "%253F" (note 320)
   {
     const SITE = 'https://example.atlassian.net', INNER = SITE + '/wiki/pages/viewpage.action?pageId=123';
     const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
@@ -9283,7 +9297,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([given, m.ui.external], [[SAFE], [SAFE]], 'it answers false: the browser is given the Safe Links address, the same string');
     m.perch.dispose();
   }
-  // ruling 8 (note 130): the parts start together, and the Jira part has a site only once it has signed in, pages only
+  // ruling 8 (note 411): the parts start together, and the Jira part has a site only once it has signed in, pages only
   // once Confluence's check has passed; so the host asks again 2, 5, 15 and 45 seconds after its start, each change is
   // told to every page, and the window going clears the asks still to come
   {
@@ -9361,7 +9375,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(entries.length >= 3 && entries.every(([, when]) => /\bconfig\.agents\.topic\.enabled\b/.test(when)), JSON.stringify(entries));
   }
 
-  // the composer's secret check (note 110): the settings and the remembered hashes go to every page; "Not a secret" is
+  // the composer's secret check (note 212): the settings and the remembered hashes go to every page; "Not a secret" is
   // kept as a hash in globalState; the clear command forgets them; an invalid ignore expression is noted once in a tab
   {
     const H1 = 'a'.repeat(64), H2 = '0123456789abcdef'.repeat(4);
@@ -9422,7 +9436,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // "Not a secret" taken back (note 110): only hashes are kept, so the list names each by when it was marked, with its
+  // "Not a secret" taken back (note 212): only hashes are kept, so the list names each by when it was marked, with its
   // rule and length, newest first; one marked before times were kept comes last. Those picked are flagged again.
   {
     const HOLD = 'c'.repeat(64), HA = 'a'.repeat(64), HB = 'b'.repeat(64), HC = 'd'.repeat(64);
@@ -9461,7 +9475,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // per repo (note 110, Sean 2026-11-24): a folder's own setting decides for the tabs working in it, and only those
+  // per repo (note 212, Sean 2026-11-24): a folder's own setting decides for the tabs working in it, and only those
   {
     const m = install(undefined, { workspaceFolders: ['/w/fennets', '/w/lattice'] }); await flush();
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
@@ -9509,7 +9523,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- the secret check for tool output (note 112): the host keeps check.json and the entries in Claude Code's settings
+  // ---- the secret check for tool output (note 720): the host keeps check.json and the entries in Claude Code's settings
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     // a HOME of its own, which each window below keeps (test/stubs.js): they share ~/.claude and the check's folder
@@ -9685,7 +9699,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- each Claude tab's workflow phase (note 203): from main-thread Skill calls whose result is ok, from the user's slash
+  // ---- each Claude tab's workflow phase (note 252): from main-thread Skill calls whose result is ok, from the user's slash
   // commands, and from the session's whole record when the tab reopens or comes back to it; never saved with the tab
   {
     const m = install(undefined, { past: { transcripts: {} } }); await flush();
@@ -9976,7 +9990,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   {
     const m = install(undefined, { commandAnswers: { 'gannet.workspaces': () => ['/tmp/ws'] } });
     const got = await m.commands['perch.permissions.get']('/tmp/ws');
-    assert.deepStrictEqual([got.rows.map((r) => r.id), got.title], [['read', 'edit', 'delete', 'commit', 'push'], 'Claude'], 'a workspace lists its five folder rows; the central five are set elsewhere (note 108)');
+    assert.deepStrictEqual([got.rows.map((r) => r.id), got.title], [['read', 'edit', 'delete', 'commit', 'push'], 'Claude'], 'a workspace lists its five folder rows; the central five are set elsewhere (note 710)');
     assert.strictEqual(await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'web', value: false }).then((v) => v.rows.length), 5, 'a central row is refused for a workspace: nothing changes');
     assert.strictEqual(await m.commands['perch.permissions.get'](5), null);
     assert.strictEqual(await m.commands['perch.permissions.set']({ path: '/tmp/ws', row: 'nope', value: false }), null);
@@ -9986,7 +10000,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // a copy's, the central and a tab's switches: read and set by command (note 108)
+  // a copy's, the central and a tab's switches: read and set by command (note 710)
   {
     const m = install(undefined, { commandAnswers: { 'gannet.workspaces': () => ['/tmp/ws'] } });
     const c = m.commands;
@@ -10007,7 +10021,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // Send, post or change in Jira, Confluence, Teams, … is central now, on whether this part ran before or not: no
-  // install keeps it off for an update (note 108, "Per copy, central, and this tab"); the old defaults key is not read
+  // install keeps it off for an update (note 710, "Per copy, central, and this tab"); the old defaults key is not read
   for (const globals of [undefined, { 'perch.explorer.tab': 'sessions' }, { 'agents.settingsCarriedOver': true }]) {
     const m = install(undefined, { globals, commandAnswers: { 'gannet.workspaces': () => ['/tmp/ws'] } });
     assert.ok(!(await m.commands['perch.permissions.get']('/tmp/ws')).rows.some((r) => r.id === 'mcpChange'), 'not a workspace row');
@@ -10066,7 +10080,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
 
   // ---- a model and effort for each backend (Sean, 2026-11-29: "when switching between sub/api/gw, atm the model and effort
   // stays with the old mode"): a Claude tab moved to another profile takes what it last had there; on one it was never
-  // on, what was last chosen there in any tab; else that profile's default. Kept with the tab, across a reload (note 205)
+  // on, what was last chosen there in any tab; else that profile's default. Kept with the tab, across a reload (note 230)
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-perbackend-')), gwFile = path.join(dir, 'env');
@@ -10137,7 +10151,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await to(w, e, 'bedrock');
       assert.deepStrictEqual(pair(w, e), ['claude-opus-4-6', 'low'], 'a model chosen alone is the last choice too, with the effort it kept');
       // a tab that began on Codex: the Claude model it switched with is its own for the backend it landed on, the Claude
-      // profile last used (note 205): the gateway's, where the last message went
+      // profile last used (note 230): the gateway's, where the last message went
       w.fire({ type: 'new', kind: 'codex' }); const x = w.lastTabs().active;
       assert.deepStrictEqual(r.perch.get(x).destinationCatalog('claude'), r.perch.gatewayCatalog(), 'the models offered for the switch: those of where it lands');
       assert.strictEqual(r.perch.get(x).switchVendor('claude', { model: 'haiku', effort: '' }), true);
@@ -10148,7 +10162,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
-  // ---- the profiles' rows of Agentic Works' Connections page (notes 110, 205): perch.connectionState answers a row per
+  // ---- the profiles' rows of Agentic Works' Connections page (notes 110, 230): perch.connectionState answers a row per
   // profile, `profile:<id>`, in the pill's order, and never throws; perch.connection is a number raised when the answer
   // changes. Each row says its way's state as the rows `claude` and `codex` said it before profiles, for that profile's
   // own file, folder or login. The part keeps the as-of times, and only checks set them: a gateway file's key check, a
@@ -10211,7 +10225,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual(pick(c, 'name', 'vendor', 'way', 'company', 'walkthrough', 'removable', 'state', 'who', 'stopped'), ['claude (personal)', 'claude', 'signIn', false, false, true, 'connected', 'me@acme.example', undefined]);
         assert.deepStrictEqual(pick(x, 'name', 'vendor', 'way', 'company', 'walkthrough', 'removable', 'state', 'who', 'stopped'), ['codex', 'codex', 'chatgpt', false, false, true, 'connected', 'ChatGPT', undefined]);
         assert.strictEqual(typeof x.asOf, 'number', 'read from files at start-up');
-        // a profile from before 2026-12-05 may have taken the account its login is for (note 205): gone with that file here
+        // a profile from before 2026-12-05 may have taken the account its login is for (note 230): gone with that file here
         fs.rmSync(m.perch.accountsFile(), { force: true });
         m.perch.dispose();
         fs.rmSync(path.join(dir, '.claude.json'));
@@ -10617,7 +10631,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { globalThis.fetch = realFetch; process.env.HOME = realHome; fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
-  // ---- files added to a message (note 114): chips the host makes, from the picker, the @ list, a drop or another part,
+  // ---- files added to a message (note 223): chips the host makes, from the picker, the @ list, a drop or another part,
   // which go with the next message only, as @-mentions for Claude (Claude Code expands them) and as paths to read for Codex
   {
     const fs = require('fs'), os = require('os'), path = require('path');
@@ -10741,7 +10755,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.rmSync(d, { recursive: true, force: true });
   }
 
-  // perch.connections, the Sessions view's Connections button (Agentic Works' note 110): Agentic Works' page, at the
+  // perch.connections, the Sessions view's Connections button (note 110): Agentic Works' page, at the
   // active tab's profile row (R61; the profiles' tests). The button shows (perch.connectionsPage) only while Agentic
   // Works' command is there, looked for again when the extensions change; on its own, this part shows no button and its
   // command does nothing
@@ -10766,7 +10780,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- profiles (note 205): a Claude tab runs on its profile, the named way it connects; the list is the machine's
+  // ---- profiles (note 230): a Claude tab runs on its profile, the named way it connects; the list is the machine's
   // (each install here has its own, test/stubs.js). Each case is run, and the failures said together at the end, each
   // with its stack. A case opens its windows with `open` (install's arguments): those it leaves open are closed when it
   // ends, failed or not, so that none runs on into the next. A case's machine has the profiles it names, and none it
@@ -10787,7 +10801,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     };
     const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-acme-')), acme = path.join(cdir, 'company.json');
     fs.writeFileSync(acme, JSON.stringify({ name: 'Acme', gateway: { name: 'Acme Gateway', baseUrls: ['https://gw.acme.example/llm-api'], keyPage: 'https://keys.acme.example/' } }));
-    // the company with its email step too (CO_NO_SI), and with its sign-in profile on that email (CO_SI, note 133)
+    // the company with its email step too (CO_NO_SI), and with its sign-in profile on that email (CO_SI, note 821)
     const CO_NO_SI = path.join(cdir, 'company-email.json'), CO_SI = path.join(cdir, 'company-sign-in.json');
     {
       const withEmail = Object.assign(JSON.parse(fs.readFileSync(acme, 'utf8')), { email: { domain: 'acme.example', env: 'ACME_EMAIL' } });
@@ -10802,7 +10816,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     /** A sign-in profile's folder in the install's HOME; and a fake login there, as Claude Code keeps one in a folder of its own. */
     const folderIn = (m, p) => path.join(m.home, p.folder.slice(2));
     const logIn = (dir, token = 'fake-login', expiresAt, more) => { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: Object.assign({ accessToken: token, expiresAt }, more) }), { mode: 0o600 }); };
-    /** A login in `dir`, then, a moment later, as Claude Code writes it, its account in `dir`'s .claude.json (note 205). */
+    /** A login in `dir`, then, a moment later, as Claude Code writes it, its account in `dir`'s .claude.json (note 230). */
     const logInAs = async (dir, email = 'dev@acme.example') => { logIn(dir); await wait(20); fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: email } })); };
     const notes = (v, sid) => v.events(sid).filter((e) => e.kind === 'note');
     const attach = (m, v, sid, name) => {
@@ -10824,7 +10838,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([t.profile, t.icon, 'gateway' in t], [{ id: 'company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true, warn: true, why: '/nonexistent/perch-test/gateway-env does not exist.' }, 'claude', false]);
     });
 
-    await it('a sign-in is given the profile\'s email, as an argument of its own: Work\'s, and ~/.claude\'s (note 205)', async (open) => {
+    await it('a sign-in is given the profile\'s email, as an argument of its own: Work\'s, and ~/.claude\'s (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [WORK, HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       fs.mkdirSync(path.dirname(m.perch.accountsFile()), { recursive: true });
       assert.strictEqual(m.perch.accountsFile(), path.join(m.home, '.config', 'agentic-works', 'profile-accounts.json'));
@@ -10935,7 +10949,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // (on macOS a read of ~/.claude's login may run `security`; these are the profiles', which the view reads for them)
       const m = open(tabs({ id: 'h', profile: 'p-0' }, { id: 'i', profile: 'p-0' }), { profiles: [HOME_P] }); await flush();
       // the tabs' own reads: Get started's tick reads its profile afresh each time (R68), as it read whether Claude could
-      // run before, and so do its sign-in step and its first run's tab (note 133); on macOS meter.js keeps the
+      // run before, and so do its sign-in step and its first run's tab (note 821); on macOS meter.js keeps the
       // Keychain's answer a few seconds for them (the Keychain tests below)
       const read = m.perch.readCredentials.bind(m.perch); let reads = 0, ticking = 0;
       m.perch.readCredentials = (...a) => { if (!ticking) reads++; return read(...a); };
@@ -11035,7 +11049,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         release(); await flush(); await flush();
         assert.deepStrictEqual([vals(by('x')['p-2']), by('x')['p-2'][0].label], [['', 'us.anthropic.claude-opus-v1:0'], 'default · Bedrock Opus'], 'its own, once they have come');
         // Work's: its folder made ready, as for its process, and its own list
-        v.fire({ type: 'profileModels', id: 'p-1' }); await flush(); await flush();   // asked with no tab, as the "+" list asks (note 208)
+        v.fire({ type: 'profileModels', id: 'p-1' }); await flush(); await flush();   // asked with no tab, as the "+" list asks (note 221)
         assert.deepStrictEqual([fs.existsSync(folderIn(m, WORK)), vals(by('x')['p-1'])], [true, ['', 'opus']]);
         assert.deepStrictEqual(vals(v.lastTabs().newTab['p-1']), ['', 'opus'], 'and in every tabs message, for the "+" list');
         // the gateway's: its file's names at once, and the gateway's own list once it answers
@@ -11071,7 +11085,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(asked, [{ from: 'h', vendor: 'claude' }, { from: 'x', vendor: 'codex' }, { from: '', open: true }, { from: '', open: true, name: 'Plan' }], 'the tab, and its vendor first; none for no tab; from the "+" list, for none');
     });
 
-    await it('a pick in the "+" list opens a tab on that profile, model and effort (note 208)', async (open) => {
+    await it('a pick in the "+" list opens a tab on that profile, model and effort (note 221)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, CHATGPT] }); await flush();
       const v = view(m); await flush();
       const t = v.lastTabs();
@@ -11089,7 +11103,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(last().profile, 'p-c', 'none named: as before');
     });
 
-    await it('a name typed in the "+" list is the new tab\'s own, as a rename\'s is (note 208)', async (open) => {
+    await it('a name typed in the "+" list is the new tab\'s own, as a rename\'s is (note 221)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, CHATGPT] }); await flush();
       const v = view(m); await flush();
       const last = () => m.perch.sessions[m.perch.sessions.length - 1], flags = (s) => [s.title, s.titled, s.named, s.unsaved], before = { ...m.perch.counters };
@@ -11113,7 +11127,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.perch.counters.codex, before.codex + 3);
     });
 
-    await it('a Claude profile\'s name in the "+" list opens on the model and effort last used on it (note 208)', async (open) => {
+    await it('a Claude profile\'s name in the "+" list opens on the model and effort last used on it (note 221)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK, CHATGPT], config: { 'claude.model': 'haiku' }, globals: { 'perch.claude.choiceByProfile': { 'p-0': { model: 'fable', effort: 'high' } } } }); await flush();
       const v = view(m); await flush();
       const last = () => m.perch.sessions[m.perch.sessions.length - 1], drawn = () => v.lastTabs().tabs.filter((x) => x.id === last().id).map((x) => [x.model, x.effort]);
@@ -11128,7 +11142,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([last().kind, last().model], ['codex', ''], 'a Codex profile: the Codex model setting, as before');
     });
 
-    // ---- Add a Profile (note 205): Connect Claude's panel in add mode, its page driven as the page drives it
+    // ---- Add a Profile (note 230): Connect Claude's panel in add mode, its page driven as the page drives it
     /** The panel Add opened, its page ready: for tab `from`, or with none, the Connections page's Add. */
     const addPanel = async (m, o) => {
       if (o) m.perch.addProfile(o);
@@ -11154,7 +11168,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.ui.terminals.length, t.o.env.CLAUDE_CONFIG_DIR, t.sent], [1, null, [claudeLogin() + ' --email dev@acme.example']], 'Claude Code\'s sign-in, in ~/.claude, given its account: CLAUDE_CONFIG_DIR taken out, as its process has none');
       assert.strictEqual(fs.existsSync(path.join(m.home, '.config', 'agentic-works', 'profiles')), false, 'no folder of its own');
       assert.deepStrictEqual(addState(p).names, ['Mine'], 'the panel is told the new list');
-      m.box.login = true; await wait(20);   // Claude Code's order: the login, then its account (note 205)
+      m.box.login = true; await wait(20);   // Claude Code's order: the login, then its account (note 230)
       fs.writeFileSync(path.join(m.home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'dev@acme.example' } }));
       await until(() => panelSaid(p).some((x) => x.type === 'added'));
       assert.deepStrictEqual(panelSaid(p).pop(), { type: 'added', way: 'signIn', text: 'Mine is signed in as dev@acme.example.' });
@@ -11231,7 +11245,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual(m.perch.profileCatalog(gw).models.map((x) => x.label), ['acme-large'], 'with the models the check found, kept for its file');
         // a sign-in: the tab moves once the login lands, not before
         p.fire({ type: 'addProfile', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' }); await flush(); await flush();
-        // what it runs of Claude Code's plugin commands: a profile made here shares ~/.claude's plugins (note 116, Ruling 16)
+        // what it runs of Claude Code's plugin commands: a profile made here shares ~/.claude's plugins (note 251, Ruling 16)
         const plugins = [], spawn = m.perch.spawnClaude; m.perch.spawnClaude = (exe, args, o) => { if (args[0] === 'plugin' && args[1] !== 'list') plugins.push(args.join(' ')); return spawn(exe, args, o); };
         const ent = m.profiles().profiles.find((x) => x.name === 'Claude Enterprise');
         assert.strictEqual(m.perch.get('x').profile, gw.id, 'not before it is signed in');
@@ -11393,7 +11407,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { globalThis.fetch = realFetch; }
     });
 
-    await it('Add your own… in the "+" list opens a tab on the profile once it connects, and moves none (note 208)', async (open) => {
+    await it('Add your own… in the "+" list opens a tab on the profile once it connects, and moves none (note 221)', async (open) => {
       const realFetch = globalThis.fetch;
       try {
         const m = open(tabs({ id: 'x', kind: 'codex', profile: '' }), { profiles: [HOME_P] }); await flush();
@@ -11418,7 +11432,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { globalThis.fetch = realFetch; }
     });
 
-    await it('an Add does what it was started for when the panel turns to another Add while its login waits (note 208)', async (open) => {
+    await it('an Add does what it was started for when the panel turns to another Add while its login waits (note 221)', async (open) => {
       // ChatGPT's Log In, held; the panel turned to the other kind of Add meanwhile; then the login lands. Says how many
       // tabs opened, whether the last is on the profile, and whether tab x moved to it
       const turnedWhileWaiting = async (first, then) => {
@@ -11480,11 +11494,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { Date.now = realNow; }
     });
 
-    // ---- the account a sign-in lands on (note 205): checked once .claude.json names it, after the login; a wrong one refused
+    // ---- the account a sign-in lands on (note 230): checked once .claude.json names it, after the login; a wrong one refused
     const oauth = (email, accountUuid, organizationUuid) => JSON.stringify({ oauthAccount: { emailAddress: email, accountUuid, organizationUuid } });
     const keepAccounts = (m, entries) => { fs.mkdirSync(path.dirname(m.perch.accountsFile()), { recursive: true }); fs.writeFileSync(m.perch.accountsFile(), JSON.stringify(entries)); };
     const keptAccounts = (m) => JSON.parse(fs.readFileSync(m.perch.accountsFile(), 'utf8'));
-    /** What a sign-in for `email` says as it opens as before, with no browser steered (note 205, "Where a sign-in opens"). */
+    /** What a sign-in for `email` says as it opens as before, with no browser steered (note 230, "Where a sign-in opens"). */
     const AS_BEFORE = (email) => `Perch: sign in as ${email}. If claude.ai in your browser is signed in as another account, log out there first, or open the link the terminal shows in a private window.`;
     /** Claude Code's order: the login, then a moment later the account in .claude.json. */
     const lands = async (dir, account, gap = 50) => { logIn(dir, 'new-login'); await wait(gap); fs.writeFileSync(path.join(dir, '.claude.json'), account); };
@@ -11513,7 +11527,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     };
     const RULE2_WORK = 'The sign-in landed on ops@acme.example, which claude (personal) already uses, so Work stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as dev@acme.example, then press Sign In again.';
 
-    await it('a sign-in that lands on its own account passes: said, the tab moves, and the account\'s ids are kept (note 205)', async (open) => {
+    await it('a sign-in that lands on its own account passes: said, the tab moves, and the account\'s ids are kept (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       const runs = logoutRuns(m);
@@ -11531,7 +11545,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([runs, m.perch.signInVerdict(work.id)], [[], ''], 'not signed out; nothing to say');
     });
 
-    await it('a sign-in that lands on another profile\'s account is refused, not signed out, said once, and moves no tab (rule 2, note 205)', async (open) => {
+    await it('a sign-in that lands on another profile\'s account is refused, not signed out, said once, and moves no tab (rule 2, note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('ops@acme.example', 'a-ops', 'o-acme'));   // claude (personal)'s, kept for no account yet
@@ -11554,7 +11568,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(await stateOf(m, work.id), { state: 'signedOut', reason: 'Signed in as ops@acme.example, not dev@acme.example.' }, 'on the wrong account');
     });
 
-    await it('a sign-in that lands on an account not its own is refused, and profileSignIn says false (rule 1, note 205)', async (open) => {
+    await it('a sign-in that lands on an account not its own is refused, and profileSignIn says false (rule 1, note 230)', async (open) => {
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
@@ -11597,7 +11611,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([await within(w), runs, fs.readFileSync(file, 'utf8')], [true, [], before]);
     });
 
-    await it('a sign-in whose account isn\'t written in 30 s is not counted, and not signed out (note 205)', async (open) => {
+    await it('a sign-in whose account isn\'t written in 30 s is not counted, and not signed out (note 230)', async (open) => {
       const realNow = Date.now;
       try {
         const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
@@ -11632,7 +11646,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { Date.now = realNow; }
     });
 
-    await it('on a Mac (the login in the Keychain), an account written before the login was noticed counts (note 205)', async (open) => {
+    await it('on a Mac (the login in the Keychain), an account written before the login was noticed counts (note 230)', async (open) => {
       // No .credentials.json to date the login: it was dated when noticed, less a poll, so an account Claude Code wrote
       // before then never counted, and a Mac's Claude Enterprise sign-in was "couldn't be confirmed" (2026-12-21). Now
       // it is dated from the sign-in's start: whatever the folder's .claude.json says after that is this sign-in's
@@ -11662,12 +11676,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const w = m.perch.profileSignIn('p-1'); await flush(); await flush();
       await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
       assert.deepStrictEqual([await within(w), runs.length, m.perch.signInVerdict('p-1')], [false, 0, RULE2_WORK], 'rule 2: not signed out (final review 3)');
-      // the login stays, on the wrong account: Work doesn't run on it, and its row says whose it is (note 205)
+      // the login stays, on the wrong account: Work doesn't run on it, and its row says whose it is (note 230)
       assert.deepStrictEqual(await stateOf(m, 'p-1'), { state: 'signedOut', reason: 'Signed in as ops@acme.example, not dev@acme.example.' });
       wrongHolds(m, view(m), 'w', 'Work', 'Signed in as ops@acme.example, not dev@acme.example.');
     });
 
-    await it('~/.claude landing on another profile\'s account is refused, never signed out (note 205)', async (open) => {
+    await it('~/.claude landing on another profile\'s account is refused, never signed out (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       keepAccounts(m, { 'p-0': { email: 'me@example.com' }, 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
@@ -11679,12 +11693,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(await within(h), false);
       assert.deepStrictEqual([m.perch.signInVerdict('p-0'), runs, m.ui.infos.filter((x) => /logged in/.test(x))],
         ['The sign-in landed on dev@acme.example, which Work already uses, so claude (personal) stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as me@example.com, then press Sign In again.', [], []]);
-      // left in place, on the wrong account: claude (personal) doesn't run on it, and its row says whose it is (note 205)
+      // left in place, on the wrong account: claude (personal) doesn't run on it, and its row says whose it is (note 230)
       assert.deepStrictEqual(await stateOf(m, 'p-0'), { state: 'signedOut', reason: 'Signed in as dev@acme.example, not me@example.com.' });
       wrongHolds(m, view(m), 'h', 'claude (personal)', 'Signed in as dev@acme.example, not me@example.com.');
     });
 
-    await it('a profile whose folder is signed in to another account doesn\'t run: held with Sign In, its row and its footer say so (note 205)', async (open) => {
+    await it('a profile whose folder is signed in to another account doesn\'t run: held with Sign In, its row and its footer say so (note 230)', async (open) => {
       const reading = { five_hour: { utilization: 30, resets_at: new Date(Date.now() + 3660000).toISOString() } };
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], meter: { usageByToken: { 'fake-login': reading } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
@@ -11704,7 +11718,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(await stateOf(m, 'p-1', { fresh: true }), { state: 'connected', reason: undefined });
     });
 
-    await it('a login refused by rule 2 alone whose sign-out fails doesn\'t run, until a sign-in passes (fix round 1, note 205)', async (open) => {
+    await it('a login refused by rule 2 alone whose sign-out fails doesn\'t run, until a sign-in passes (fix round 1, note 230)', async (open) => {
       const reading = { five_hour: { utilization: 30, resets_at: new Date(Date.now() + 3660000).toISOString() } };
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], meter: { usageByToken: { 'new-login': reading, 'own-login': reading } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
@@ -11714,7 +11728,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));
       assert.deepStrictEqual([await within(w), runs.length], [false, 0], 'rule 2: not signed out (final review 3)');
       assert.deepStrictEqual(keptAccounts(m)['p-1'], { refused: { accountUuid: 'a-ops', organizationUuid: 'o-acme' } }, 'the account it was refused on, kept');
-      // claude (personal) keeps no account: ~/.claude.json was written before its login was seen, so it isn't taken (note 205)
+      // claude (personal) keeps no account: ~/.claude.json was written before its login was seen, so it isn't taken (note 230)
       assert.deepStrictEqual(await stateOf(m, 'p-1', { fresh: true }), { state: 'signedOut', reason: 'Signed in as ops@acme.example, another profile\'s account.' });
       const v = view(m); await flush(); await flush();
       wrongHolds(m, v, 'w', 'Work', 'Signed in as ops@acme.example, another profile\'s account.');
@@ -11730,7 +11744,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(created.length, n + 1, 'the message goes');
     });
 
-    await it('~/.claude refused by rule 2 alone, its profile keeping no account, doesn\'t run (fix round 1, note 205)', async (open) => {
+    await it('~/.claude refused by rule 2 alone, its profile keeping no account, doesn\'t run (fix round 1, note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       keepAccounts(m, { 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });   // none for claude (personal)
@@ -11744,7 +11758,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       wrongHolds(m, view(m), 'h', 'claude (personal)', 'Signed in as dev@acme.example, which Work already uses.');
     });
 
-    await it('a Sign In that opens no sign-in leaves what the last one found (fix round 1, note 205)', async (open) => {
+    await it('a Sign In that opens no sign-in leaves what the last one found (fix round 1, note 230)', async (open) => {
       const OTHER = { id: 'p-3', name: 'Other', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-3/claude' };
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK, OTHER], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
@@ -11761,7 +11775,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[m.ui.terminals.length - 1].dispose(); await flush();
     });
 
-    await it('a refused sign-in\'s sentence is its row\'s reason while it is signed out, until it signs in again (note 205)', async (open) => {
+    await it('a refused sign-in\'s sentence is its row\'s reason while it is signed out, until it signs in again (note 230)', async (open) => {
       const reading = { five_hour: { utilization: 30, resets_at: new Date(Date.now() + 3660000).toISOString() } };
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], meter: { usageByToken: { 'new-login': reading } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
@@ -11868,7 +11882,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.match(text, /^The sign-in landed on ops@acme\.example, not dev@acme\.example/);
     });
 
-    // ---- where a sign-in opens (note 205, "Where a sign-in opens"): the machine's browser faked (m.box.browser, its plan;
+    // ---- where a sign-in opens (note 230, "Where a sign-in opens"): the machine's browser faked (m.box.browser, its plan;
     // m.box.launches, its starts), the script and its folder the real ones, run as Claude Code runs the program BROWSER names
     const PAGE = 'https://claude.com/cai/oauth/authorize?code=true&client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A4545%2Fcallback&login_hint=dev%40acme.example';
     const ACME_PROFILE = { argv: ['/opt/chrome', '--profile-directory=Profile 3'], where: 'Chrome\'s Acme profile', private: false };
@@ -11888,7 +11902,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       return { m, w, t: m.ui.terminals[0], folder: folderIn(m, WORK) };
     };
 
-    await it('a sign-in for an account opens its page in the browser profile signed in to it, and says where (note 205)', async (open) => {
+    await it('a sign-in for an account opens its page in the browser profile signed in to it, and says where (note 230)', async (open) => {
       const { m, w, t, folder } = await workSignIn(open, ACME_PROFILE);
       const helper = browserOf(t), dir = path.dirname(helper);
       // BROWSER names a script in a folder of the sign-in's own, the user's alone, in the extension's storage; on the
@@ -11906,7 +11920,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(fs.existsSync(dir), false, 'its folder, gone with the sign-in');
     });
 
-    await it('with no browser profile on the account, a private window, said so; a sign-in closed unfinished drops its folder too (note 205)', async (open) => {
+    await it('with no browser profile on the account, a private window, said so; a sign-in closed unfinished drops its folder too (note 230)', async (open) => {
       const { m, w, t } = await workSignIn(open, INCOGNITO);
       const dir = path.dirname(browserOf(t));
       handOver(t);
@@ -11917,10 +11931,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(fs.existsSync(dir), false);
     });
 
-    await it('a browser that doesn\'t start leaves the page to the system\'s browser, with the notice of a sign-in opened as before (note 205)', async (open) => {
+    await it('a browser that doesn\'t start leaves the page to the system\'s browser, with the notice of a sign-in opened as before (note 230)', async (open) => {
       const { m, t } = await workSignIn(open, ACME_PROFILE, { meter: { launchFails: true } });
       // the address given to VS Code as a string, which it opens as it is: a Uri's query it decodes and encodes again
-      // (ruling 7, note 130)
+      // (ruling 7, note 411)
       const given = [], openExternal = m.vscode.env.openExternal;
       m.vscode.env.openExternal = (u) => { given.push(u); return openExternal(u); };
       handOver(t);
@@ -11929,7 +11943,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t.dispose();
     });
 
-    await it('a page that isn\'t Anthropic\'s is not opened: the terminal shows its link, and the account is named as for a sign-in opened as before (note 205)', async (open) => {
+    await it('a page that isn\'t Anthropic\'s is not opened: the terminal shows its link, and the account is named as for a sign-in opened as before (note 230)', async (open) => {
       const { m, t } = await workSignIn(open, ACME_PROFILE);
       handOver(t, 'https://claude.ai.example.com/oauth/authorize?x=1');
       await until(() => m.ui.traces.some((x) => /isn't Anthropic's/.test(x)));
@@ -11938,7 +11952,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t.dispose();
     });
 
-    await it('a steered sign-in whose page doesn\'t come in time names the account as one opened as before, once; a page that comes later still opens (note 205)', async (open) => {
+    await it('a steered sign-in whose page doesn\'t come in time names the account as one opened as before, once; a page that comes later still opens (note 230)', async (open) => {
       const { m, t } = await workSignIn(open, ACME_PROFILE);
       m.perch.meter.pageWaitMs = 30;   // Claude Code not using BROWSER, say, or its script unable to run
       await until(() => m.ui.infos.length); await wait(40);
@@ -11949,7 +11963,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t.dispose();
     });
 
-    await it('a steered sign-in waits 15 s for its page; closed before then, it looks for it no more and says nothing after (note 205)', async (open) => {
+    await it('a steered sign-in waits 15 s for its page; closed before then, it looks for it no more and says nothing after (note 230)', async (open) => {
       const { m, w, t } = await workSignIn(open, ACME_PROFILE);
       assert.strictEqual(m.perch.meter.pageWaitMs, 15000, 'no page in 15 s: the notice of a sign-in opened as before');
       t.dispose();
@@ -11959,7 +11973,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.ui.infos, m.box.launches], [[], []], 'nothing said or opened after');
     });
 
-    await it('a browser it can\'t steer: the sign-in opens as before, and a notice names the account (note 205)', async (open) => {
+    await it('a browser it can\'t steer: the sign-in opens as before, and a notice names the account (note 230)', async (open) => {
       const { m, w, t, folder } = await workSignIn(open, null);
       assert.deepStrictEqual([t.sent, t.o.env, m.box.browserAsks, m.ui.infos], [[claudeLogin(folder) + ' --email dev@acme.example'], signInEnv(folder), [{ email: 'dev@acme.example', privateWindow: false }], [AS_BEFORE('dev@acme.example')]]);
       // refused: no private window to offer, so the warning offers nothing
@@ -11969,7 +11983,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.ui.warnings.length, m.ui.buttons], [1, []]);
     });
 
-    await it('a remote window, VS Code on the web, or Windows: the sign-in opens as before, the browser not asked (note 205)', async (open) => {
+    await it('a remote window, VS Code on the web, or Windows: the sign-in opens as before, the browser not asked (note 230)', async (open) => {
       // a remote window: the browser is on the machine VS Code's window is on
       const r = await workSignIn(open, ACME_PROFILE, { remote: 'ssh-remote' });
       assert.deepStrictEqual([r.t.sent, r.m.box.browserAsks, r.m.ui.infos], [[claudeLogin(r.folder) + ' --email dev@acme.example'], [], [AS_BEFORE('dev@acme.example')]], 'remote');
@@ -11993,7 +12007,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       tw.dispose();
     });
 
-    await it('a sign-in that names no account opens as before, saying nothing more (note 205)', async (open) => {
+    await it('a sign-in that names no account opens as before, saying nothing more (note 230)', async (open) => {
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.box.browser = ACME_PROFILE;
       m.perch.profileSignIn('p-1'); await until(() => m.ui.terminals.length);
@@ -12001,7 +12015,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[0].dispose();
     });
 
-    await it('a refusal where a private window can be opened offers Sign In in a Private Window, which signs in again in one (note 205)', async (open) => {
+    await it('a refusal where a private window can be opened offers Sign In in a Private Window, which signs in again in one (note 230)', async (open) => {
       const { m, w, t, folder } = await workSignIn(open, (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE));
       handOver(t); await until(() => m.ui.infos.length);
       m.ui.answers.push(PRIVATE);   // the warning's button, pressed
@@ -12020,7 +12034,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t2.dispose();
     });
 
-    await it('a refused Log In for the profile Connect Claude would make, not made yet, offers a private window that signs in again (note 205)', async (open) => {
+    await it('a refused Log In for the profile Connect Claude would make, not made yet, offers a private window that signs in again (note 230)', async (open) => {
       const m = open(tabs({ id: 'b', profile: 'p-2' }), { profiles: [WORK, BEDROCK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12034,7 +12048,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[1].dispose(); await flush();
     });
 
-    await it('Sign In in a Private Window pressed once its profile is removed says so, and opens none (note 205)', async (open) => {
+    await it('Sign In in a Private Window pressed once its profile is removed says so, and opens none (note 230)', async (open) => {
       const { m, folder } = await workSignIn(open, (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE));
       let press = null;
       m.ui.answers.push(new Promise((r) => { press = r; }));   // the warning's button, pressed later
@@ -12045,7 +12059,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.ui.terminals.length, m.ui.warnings.pop()], [1, 'Perch: Work is no longer listed.']);
     });
 
-    await it('Sign In in a Private Window that fails is said, and nothing rejects unhandled (note 205)', async (open) => {
+    await it('Sign In in a Private Window that fails is said, and nothing rejects unhandled (note 230)', async (open) => {
       const lost = [], keep = (e) => lost.push(String((e && e.message) || e));
       process.on('unhandledRejection', keep);
       try {
@@ -12059,7 +12073,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { process.off('unhandledRejection', keep); }
     });
 
-    await it('a refusal from a sign-in that named no account offers a private window too, and that one isn\'t steered otherwise (note 205)', async (open) => {
+    await it('a refusal from a sign-in that named no account offers a private window too, and that one isn\'t steered otherwise (note 230)', async (open) => {
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12079,7 +12093,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[1].dispose();
     });
 
-    await it('the Add panel\'s refused sign-in offers Sign In in a Private Window there, which signs the profile in again in one (note 205)', async (open) => {
+    await it('the Add panel\'s refused sign-in offers Sign In in a Private Window there, which signs the profile in again in one (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12136,7 +12150,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.ui.terminals.length, n, 'offered once: pressed, it is used up');
     });
 
-    await it('the Add panel\'s sign-in in ~/.claude, refused, signs in again there in a private window (note 205)', async (open) => {
+    await it('the Add panel\'s sign-in in ~/.claude, refused, signs in again there in a private window (note 230)', async (open) => {
       const m = open(undefined, { profiles: [], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12154,7 +12168,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[1].dispose();
     });
 
-    await it('the Add panel\'s private window is offered in the form it was offered in, for a profile still listed (note 205)', async (open) => {
+    await it('the Add panel\'s private window is offered in the form it was offered in, for a profile still listed (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12219,7 +12233,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(panelSaid(d.p).pop(), { type: 'verdict', way: 'signIn', text: 'Something went wrong there. Try again.', ok: false, canForce: false });
     });
 
-    await it('claude (personal)\'s Sign In, refused, offers the private window too, which signs ~/.claude in again in one (note 205)', async (open) => {
+    await it('claude (personal)\'s Sign In, refused, offers the private window too, which signs ~/.claude in again in one (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12236,7 +12250,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t2.dispose();
     });
 
-    await it('a sign-in pressed again while the first asks where its page opens is told one waits; a window closing meanwhile opens none (note 205)', async (open) => {
+    await it('a sign-in pressed again while the first asks where its page opens is told one waits; a window closing meanwhile opens none (note 230)', async (open) => {
       let release = null;
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.box.browser = () => new Promise((r) => { release = r; });   // the browser, slow to be told
@@ -12254,7 +12268,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.ui.terminals.length, 1, 'none opened after');
     });
 
-    await it('while a sign-in asks where its page opens, the panels\' sign-ins are told one waits, and a Remove of its profile opens none after (note 205)', async (open) => {
+    await it('while a sign-in asks where its page opens, the panels\' sign-ins are told one waits, and a Remove of its profile opens none after (note 230)', async (open) => {
       let release = null;
       const MADE = Object.assign({}, WORK, { made: { folder: true } });
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, MADE], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
@@ -12280,7 +12294,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.ui.terminals.length, 0, 'none opened after');
     });
 
-    await it('a Remove of another profile while a sign-in asks where its page opens leaves that sign-in be (note 205)', async (open) => {
+    await it('a Remove of another profile while a sign-in asks where its page opens leaves that sign-in be (note 230)', async (open) => {
       let release = null;
       const MADE = Object.assign({}, WORK, { made: { folder: true } });
       const SPARE = { id: 'p-3', name: 'Spare', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-3/claude', made: { folder: true } };
@@ -12297,7 +12311,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[0].dispose(); await flush();
     });
 
-    await it('a browser that can\'t be told, or no folder for its page: the sign-in opens as before, and the output says why (note 205)', async (open) => {
+    await it('a browser that can\'t be told, or no folder for its page: the sign-in opens as before, and the output says why (note 230)', async (open) => {
       const m = open(tabs({ id: 'w', profile: 'p-1' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.box.browser = () => { throw new Error('Local State unreadable'); };
       keepAccounts(m, { 'p-1': { email: 'dev@acme.example' } });
@@ -12315,7 +12329,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[1].dispose();
     });
 
-    await it('Connect Claude\'s refused Log In offers Log In in a Private Window, which logs in again in one (note 205)', async (open) => {
+    await it('Connect Claude\'s refused Log In offers Log In in a Private Window, which logs in again in one (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12340,7 +12354,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.globalState._dump()['perch.claude.connection'], 'subscription', 'connected');
     });
 
-    await it('Connect Claude\'s Log In after a refusal by its own account signs in again rather than connect the refused login, in a private window or not (note 205)', async (open) => {
+    await it('Connect Claude\'s Log In after a refusal by its own account signs in again rather than connect the refused login, in a private window or not (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -12371,7 +12385,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[2].dispose(); await flush();
     });
 
-    await it('a refusal\'s private window isn\'t offered where none can be opened, nor for a login that couldn\'t be confirmed (note 205)', async (open) => {
+    await it('a refusal\'s private window isn\'t offered where none can be opened, nor for a login that couldn\'t be confirmed (note 230)', async (open) => {
       // the Add panel, its browser one that can't be steered: no button
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
@@ -12490,7 +12504,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.profiles().profiles.map((x) => x.id), m.globalState._dump()['perch.claude.connection']], [['p-1'], undefined]);
     });
 
-    await it('Connect Claude\'s Log In again, ~/.claude left on another profile\'s account: a sign-in opens, and no profile is made on that account (note 205)', async (open) => {
+    await it('Connect Claude\'s Log In again, ~/.claude left on another profile\'s account: a sign-in opens, and no profile is made on that account (note 230)', async (open) => {
       const m = open(undefined, { profiles: [WORK], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       keepAccounts(m, { 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
@@ -12512,7 +12526,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.profiles().profiles.filter((x) => x.id !== 'p-1').map((x) => [x.name, x.folder]), m.globalState._dump()['perch.claude.connection']], [[['claude (personal)', '~/.claude']], 'subscription']);
     });
 
-    await it('Connect Claude\'s Log In with ~/.claude on Work\'s account opens claude (personal)\'s sign-in, given its account, and connects nothing meanwhile (note 205)', async (open) => {
+    await it('Connect Claude\'s Log In with ~/.claude on Work\'s account opens claude (personal)\'s sign-in, given its account, and connects nothing meanwhile (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       keepAccounts(m, { 'p-0': { email: 'me@example.com' }, 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
       fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));   // signed in, on Work's account
@@ -12556,7 +12570,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(keptAccounts(m)['p-0'], { email: 'me@example.com', refused: { accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
     });
 
-    await it('Use This Login on an account another profile has is refused, and nothing is saved (note 205)', async (open) => {
+    await it('Use This Login on an account another profile has is refused, and nothing is saved (note 230)', async (open) => {
       const m = open(tabs({ id: 'h', profile: '' }), { profiles: [WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       keepAccounts(m, { 'p-1': { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } });
       fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));
@@ -12569,7 +12583,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(Object.keys(keptAccounts(m)), ['p-1'], 'no account kept for it');
     });
 
-    await it('Use This Login that passes keeps ~/.claude\'s account, its email and ids, for the new profile (note 205)', async (open) => {
+    await it('Use This Login that passes keeps ~/.claude\'s account, its email and ids, for the new profile (note 230)', async (open) => {
       const m = open(undefined, { profiles: [], config: { 'claude.executable': '/opt/claude' } }); await flush();
       fs.writeFileSync(path.join(m.home, '.claude.json'), oauth('dev@acme.example', 'a-dev', 'o-acme'));
       const p = await addPanel(m, { vendor: 'claude' });
@@ -12579,7 +12593,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(keptAccounts(m), { [mine.id]: { email: 'dev@acme.example', accountUuid: 'a-dev', organizationUuid: 'o-acme' } }, '~/.claude\'s account, not one sent with it');
     });
 
-    await it('Sign In… needs an account email that looks like one, and keeps it, trimmed, before its terminal opens (note 205, Review Focus 5)', async (open) => {
+    await it('Sign In… needs an account email that looks like one, and keeps it, trimmed, before its terminal opens (note 230, Review Focus 5)', async (open) => {
       const m = open(undefined, { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       const p = await addPanel(m, { vendor: 'claude' });
       const said = (text) => ({ type: 'verdict', way: 'signIn', text, ok: false, canForce: false });
@@ -12601,7 +12615,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[0].dispose();
     });
 
-    await it('Sign In… whose account email can\'t be kept is not saved either, and says so (note 205)', async (open) => {
+    await it('Sign In… whose account email can\'t be kept is not saved either, and says so (note 230)', async (open) => {
       const m = open(undefined, { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
       fs.mkdirSync(path.join(m.perch.accountsFile(), 'in-the-way'), { recursive: true });   // a folder where the file goes: it can't be written
       const p = await addPanel(m, { vendor: 'claude' });
@@ -12611,7 +12625,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.profiles().profiles.map((x) => x.id), m.ui.terminals.length, addState(p).names], [['p-0'], 0, ['claude (personal)']], 'the save undone, the panel told; no sign-in opens');
     });
 
-    await it('a profile from before 2026-12-05 takes its folder\'s account at its first reading, once; two on one account both do (note 205, My call 14)', async (open) => {
+    await it('a profile from before 2026-12-05 takes its folder\'s account at its first reading, once; two on one account both do (note 230, My call 14)', async (open) => {
       const W2 = { id: 'p-3', name: 'Work 2', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-3/claude' };
       const m = open(undefined, { profiles: [WORK, W2], config: { 'claude.executable': '/opt/claude' } }); await flush();
       for (const p of [WORK, W2]) { logIn(folderIn(m, p)); fs.writeFileSync(path.join(folderIn(m, p), '.claude.json'), oauth('dev@acme.example', 'a1', 'o1')); }
@@ -12625,7 +12639,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([keptAccounts(m)['p-1'], m.perch.wrongAccountOf(WORK)], [dev, 'Signed in as ops@acme.example, not dev@acme.example.']);
     });
 
-    await it('a profile from before 2026-12-05 takes no account it was refused on, and none its folder holds no login for (note 205)', async (open) => {
+    await it('a profile from before 2026-12-05 takes no account it was refused on, and none its folder holds no login for (note 230)', async (open) => {
       const W2 = { id: 'p-3', name: 'Work 2', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-3/claude' };
       const W3 = { id: 'p-4', name: 'Work 3', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-4/claude' };
       const m = open(undefined, { profiles: [WORK, W2, W3], config: { 'claude.executable': '/opt/claude' } }); await flush();
@@ -12648,7 +12662,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(keptAccounts(m)['p-4'], { email: 'new@acme.example', accountUuid: 'a2', organizationUuid: 'o1' }, 'the account written after the login, taken');
     });
 
-    await it('a login made outside Agentic Works is taken only once its account is written after it; a write that fails is said once (note 205)', async (open) => {
+    await it('a login made outside Agentic Works is taken only once its account is written after it; a write that fails is said once (note 230)', async (open) => {
       const m = open(undefined, { profiles: [WORK], config: { 'claude.executable': '/opt/claude' } }); await flush();
       const folder = folderIn(m, WORK);
       fs.mkdirSync(folder, { recursive: true });
@@ -12919,6 +12933,251 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { globalThis.fetch = realFetch; }
     });
 
+    // ---- a gateway's file changed while a tab's process runs (note 110, gap 3). A process keeps the key, address and
+    // model names it started with, so a tab refused for a blocked key was refused again on its next message, though a new
+    // key was saved (Sean, 2026-12-22). A tab whose file has changed now restarts as its next message is sent, and says so
+    {
+      const Gateway = require('../src/gateway');
+      const GWP = { id: 'p-g', name: 'Acme LLM', vendor: 'claude', way: 'gateway', gatewayFile: '~/.config/agentic-works/profiles/p-g/gateway.env', made: { gatewayFile: true } };
+      const COMPANYS = 'https://gw.acme.example/llm-api', OWN = 'https://llm.acme.example/api';
+      const CO = { id: 'company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true };
+      /** A window with the company file, its gateway file in the install's HOME. */
+      const withCompany = (...profiles) => ({ company: acme, config: { 'claude.gatewayEnv': '~/.config/gateway-claude/env' }, profiles: [CO, ...profiles] });
+      /** Profile p's gateway file in the install's HOME; with none, the window's, the company's profile's. */
+      const fileOf = (m, p) => (p ? Gateway.expandHome(p.gatewayFile, m.home) : path.join(m.home, '.config', 'gateway-claude', 'env'));
+      /** `text` sent in tab `sid`; the process it went to. */
+      const say = async (m, v, sid, text) => { v.fire({ type: 'send', sid, text }); await flush(); return m.perch.get(sid).agent; };
+      const given = (a) => [a.o.gateway.target, a.o.gateway.key, a.o.env.ANTHROPIC_AUTH_TOKEN];
+      const texts = (v, sid) => notes(v, sid).map((n) => n.text);
+      const KEY = 'The gateway\'s key changed, so this tab restarts on the new one; the conversation continues, the prompt cache starts over.';
+      const SETTINGS = 'The gateway\'s settings changed, so this tab restarts on them; the conversation continues, the prompt cache starts over.';
+      /** The company's gateway form saved with `key`, as Connect Claude's page sends it. */
+      const saveKey = async (m, key) => assert.strictEqual((await m.commands['perch.connectClaude.request']({ type: 'gatewaySave', baseUrl: '', token: key, models: {}, force: false }))[0].type, 'gatewaySaved');
+      const online = async (f) => { const real = globalThis.fetch; globalThis.fetch = async () => answer(200, { data: [{ id: 'acme-large' }] }); try { await f(); } finally { globalThis.fetch = real; } };
+      /** Tab a's turn with its key refused, as the gateway refuses each request of it: each note with its buttons, what comes back to the box, and whether the tab still works. */
+      const refuse = async (m, v) => {
+        const back = () => v.events('a').filter((e) => e.kind === 'insert').map((e) => e.text), n0 = notes(v, 'a').length, b0 = back().length;
+        for (let i = 0; i < 2; i++) m.perch.get('a').post({ kind: 'gatewayRefused', status: 401, message: 'Key is blocked' });
+        await flush();
+        return [notes(v, 'a').slice(n0).map((n) => [n.text, (n.actions || []).map((x) => x.id)]), back().slice(b0), v.tab('a').busy];
+      };
+      const GET = (back = ' The message is back in the box.') => [`The gateway refused this tab's key (401: Key is blocked). Get a new key, then send the message again.${back}`, ['gatewayKey', 'gatewayLeave']];
+      const NEWER = (back = ' The message is back in the box.') => [`The gateway refused the key this tab started with (401: Key is blocked). A newer one is saved: send the message again, and this tab restarts on it.${back}`, []];
+      const MANY = ' The messages are back in the box.';
+      /** The words of tab a's own lines in the transcript, as kept: those still queued too. */
+      const lines = (m) => m.perch.get('a').history.filter((h) => h.kind === 'user').map((h) => h.text);
+
+      await it('a key saved in the gateway\'s form: each tab on the gateway takes it as its next message is sent, one in a turn once that is over', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }, { id: 'b', profile: 'company' }, { id: 'h', profile: 'p-0' }), withCompany(HOME_P)); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-old' });
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hello'), b = await say(m, v, 'b', 'hold on'), h = await say(m, v, 'h', 'hello');
+        assert.deepStrictEqual([given(a), given(b), v.tab('b').busy, h.o.gateway], [[COMPANYS, 'sk-old', 'sk-old'], [COMPANYS, 'sk-old', 'sk-old'], true, undefined]);
+        await saveKey(m, 'sk-new');
+        assert.deepStrictEqual([a.disposed, b.disposed, texts(v, 'a'), texts(v, 'b')], [false, false, [], []], 'as it is saved nothing stops: what a tab left running in the background goes on until the tab is used');
+        // between turns: its next message goes to a new process, on the same session; the one after it to that same one
+        const a2 = await say(m, v, 'a', 'again');
+        assert.deepStrictEqual([a.disposed, given(a2), a2.o.resume, a.sent.length, a2.sent.length, texts(v, 'a')], [true, [COMPANYS, 'sk-new', 'sk-new'], 'sess-' + created.indexOf(a), 1, 1, [KEY]]);
+        assert.deepStrictEqual([await say(m, v, 'a', 'and again') === a2, a2.disposed, texts(v, 'a')], [true, false, [KEY]], 'once');
+        // in a turn: a message sent during it is queued with it, on the process that runs; the first one after it is not
+        assert.deepStrictEqual([await say(m, v, 'b', 'this too') === b, b.disposed, texts(v, 'b')], [true, false, []]);
+        b.finish(); await flush();
+        assert.deepStrictEqual([v.tab('b').busy, b.sent.length, b.disposed], [false, 2, false]);
+        const b2 = await say(m, v, 'b', 'again');
+        assert.deepStrictEqual([b.disposed, given(b2), b2.o.resume, texts(v, 'b')], [true, [COMPANYS, 'sk-new', 'sk-new'], 'sess-' + created.indexOf(b), [KEY]]);
+        // off the gateway: its process runs on
+        assert.deepStrictEqual([await say(m, v, 'h', 'again') === h, h.disposed, texts(v, 'h')], [true, false, []]);
+      }));
+
+      await it('a key refused, then a new one saved: the message sent again goes on the new one; with a newer one saved already, the refusal says so and asks for none', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }), withCompany()); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-old' });
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hold it');
+        assert.deepStrictEqual(await refuse(m, v), [[GET()], ['hold it'], false]);
+        assert.strictEqual(await say(m, v, 'a', 'hold it'), a, 'sent again with no new key: nothing to restart for');
+        assert.deepStrictEqual(await refuse(m, v), [[GET()], ['hold it'], false]);
+        await saveKey(m, 'sk-new');
+        const a2 = await say(m, v, 'a', 'hold it');
+        assert.deepStrictEqual([a.disposed, given(a2), a2.sent.length, texts(v, 'a').pop()], [true, [COMPANYS, 'sk-new', 'sk-new'], 1, KEY]);
+        // a newer one saved while the turn runs: the key refused is not the file's
+        await saveKey(m, 'sk-newer');
+        assert.deepStrictEqual(await refuse(m, v), [[NEWER()], ['hold it'], false]);
+        const a3 = await say(m, v, 'a', 'hold it');
+        assert.deepStrictEqual([a2.disposed, given(a3)], [true, [COMPANYS, 'sk-newer', 'sk-newer']]);
+        // and that one refused: the file's own key, though its model names have changed since
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, env: { ANTHROPIC_MODEL: 'acme-large' } });
+        assert.deepStrictEqual(await refuse(m, v), [[GET()], ['hold it'], false]);
+      }));
+
+      await it('messages queued behind a turn whose key is refused, which Claude Code would run next on that key: back in the box with the turn\'s own, so the tab is free for a new one', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }), withCompany()); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-old' });
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hold it');
+        await say(m, v, 'a', 'and the tests');
+        const chip = attach(m, v, 'a', 'notes.txt');
+        v.fire({ type: 'send', sid: 'a', text: 'with these', chips: [chip.id] }); await flush();
+        assert.deepStrictEqual([lines(m), v.tab('a').chips], [['hold it', 'and the tests', 'with these'], []]);
+        const did = [], { unqueue, interrupt } = a;
+        a.unqueue = (qid) => { did.push(qid); return unqueue.call(a, qid); };
+        a.interrupt = () => { did.push('stop'); interrupt.call(a); };
+        const qids = v.events('a').filter((e) => e.kind === 'user' && e.queued).map((e) => e.qid);
+        assert.deepStrictEqual(await refuse(m, v), [[GET(MANY)], ['hold it\n\nand the tests\n\nwith these'], false]);
+        assert.deepStrictEqual(did, [...qids, 'stop'], 'asked for before the stop, at which Claude Code runs them');
+        assert.deepStrictEqual([lines(m), v.tab('a').chips.map((c) => c.path)], [['hold it'], [chip.path]], 'their lines gone, the file with the words');
+        assert.deepStrictEqual(v.events('a').filter((e) => e.kind === 'unqueued'), qids.map((qid) => ({ kind: 'unqueued', qid, ok: true, quiet: true })));
+        // the new key taken, as with one message; and with a newer one saved already, the same
+        await saveKey(m, 'sk-new');
+        const a2 = await say(m, v, 'a', 'hold it all');
+        assert.deepStrictEqual([a.disposed, given(a2), a2.sent.length], [true, [COMPANYS, 'sk-new', 'sk-new'], 1]);
+        await say(m, v, 'a', 'and this');
+        await saveKey(m, 'sk-newer');
+        assert.deepStrictEqual(await refuse(m, v), [[NEWER(MANY)], ['hold it all\n\nand this'], false]);
+        // files sent with no words are a message too
+        await say(m, v, 'a', 'hold this');
+        const more = attach(m, v, 'a', 'more.txt');
+        v.fire({ type: 'send', sid: 'a', text: '', chips: [more.id] }); await flush();
+        assert.ok(!v.tab('a').chips.some((c) => c.path === more.path), 'sent');
+        assert.deepStrictEqual(await refuse(m, v), [[GET(MANY)], ['hold this'], false]);
+        assert.ok(v.tab('a').chips.some((c) => c.path === more.path), 'and back');
+      }));
+
+      await it('queued messages that can\'t be had back run next on the refused key: said for their own turn, with the words of all it took up', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }), withCompany()); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-old' });
+        const v = view(m); await flush();
+        knobs.hold = true; knobs.unqueue = 'unsupported';
+        try {
+          for (const text of ['one', 'two', 'three']) await say(m, v, 'a', text);
+          assert.deepStrictEqual(await refuse(m, v), [[GET()], ['one'], true]);
+          assert.deepStrictEqual(lines(m), ['one', 'two', 'three'], 'Claude Code has them still: they stay in the transcript, and out of the box');
+          assert.deepStrictEqual(await refuse(m, v), [[GET()], ['two\n\nthree'], false]);
+        } finally { knobs.hold = false; knobs.unqueue = undefined; }
+      }));
+
+      await it('a key refused after a message was answered: the box gets the words of the turn that runs, a queued message\'s, and none in a turn nobody sent', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }), withCompany()); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-old' });
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hold one'); await say(m, v, 'a', 'hold two');
+        a.finish(); await flush();
+        assert.deepStrictEqual(await refuse(m, v), [[GET()], ['hold two'], false]);
+        // a turn Claude Code starts by itself (work in the background has ended), its key still refused: said for that one too
+        a.begin('hold: a background command ended'); await flush();
+        assert.deepStrictEqual(await refuse(m, v), [[GET('')], [], false]);
+      }));
+
+      await it('a key refused in a turn during which another profile was picked: the turn stops all the same, so the tab moves at once; no key is asked for, as the tab is leaving that one', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }), withCompany(HOME_P, GWP)); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-old' });
+        Gateway.saveGateway(fileOf(m, GWP), { baseUrl: OWN, token: 'sk-1' });
+        const v = view(m); await flush();
+        // off the gateway; and to another gateway, whose key is another's, not a newer one of this
+        for (const [to, key] of [[HOME_P, undefined], [GWP, 'sk-1']]) {
+          v.fire({ type: 'setProfile', sid: 'a', id: 'company' }); await flush();
+          const a = await say(m, v, 'a', 'hold it'); await say(m, v, 'a', 'and this');
+          v.fire({ type: 'setProfile', sid: 'a', id: to.id }); await flush();
+          assert.deepStrictEqual([a.disposed, given(a)], [false, [COMPANYS, 'sk-old', 'sk-old']], 'after the turn');
+          const { interrupt } = a; a.interrupt = () => { queueMicrotask(() => interrupt.call(a)); };   // Claude Code stops once it has answered: the tab has not moved yet as it says why
+          assert.deepStrictEqual(await refuse(m, v), [[
+            [`The gateway refused this tab's key (401: Key is blocked).${MANY}`, []],
+            [`This tab is on ${to.name} from the next message; the conversation continues, the prompt cache starts over.`, []]], ['hold it\n\nand this'], false]);
+          const a2 = await say(m, v, 'a', 'hello');
+          assert.deepStrictEqual([a.disposed, (a2.o.gateway || {}).key], [true, key]);
+        }
+      }));
+
+      await it('a gateway\'s file changed by hand, or in another window: the tabs on that file take its key, address and model names the same way; nothing else in it, nor a file no process could start on, restarts one', (open) => online(async () => {
+        const SAME = Object.assign({}, GWP, { id: 'p-s', name: 'Acme LLM too' }), OTHER = Object.assign({}, GWP, { id: 'p-o', name: 'Other LLM', gatewayFile: '~/.config/agentic-works/profiles/p-o/gateway.env' });
+        const m = open(tabs({ id: 'a', profile: 'p-g' }, { id: 's', profile: 'p-s' }, { id: 'o', profile: 'p-o' }), { profiles: [HOME_P, GWP, SAME, OTHER] }); await flush();
+        const file = fileOf(m, GWP), other = fileOf(m, OTHER), text = () => fs.readFileSync(file, 'utf8');
+        Gateway.saveGateway(file, { baseUrl: OWN, token: 'sk-1' });
+        fs.mkdirSync(path.dirname(other), { recursive: true });
+        fs.writeFileSync(other, 'export ANTHROPIC_BASE_URL=https://other.example/api\nexport ANTHROPIC_API_KEY=sk-other\n');
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hello'), s = await say(m, v, 's', 'hello'), o = await say(m, v, 'o', 'hello');
+        // what a process is not given: a comment, and the order of the lines
+        fs.appendFileSync(file, '# renewed each spring\n');
+        assert.deepStrictEqual([await say(m, v, 'a', 'on') === a, texts(v, 'a')], [true, []]);
+        fs.writeFileSync(file, text().trimEnd().split('\n').reverse().join('\n') + '\n');
+        assert.deepStrictEqual([await say(m, v, 'a', 'on') === a, texts(v, 'a')], [true, []], 'the same lines in another order');
+        // the key: both tabs on the file, whichever profile names it; the one on another file runs on
+        fs.writeFileSync(file, text().replace('sk-1', 'sk-2'));
+        const a2 = await say(m, v, 'a', 'on'), s2 = await say(m, v, 's', 'on');
+        assert.deepStrictEqual([a.disposed, given(a2), texts(v, 'a')], [true, [OWN, 'sk-2', 'sk-2'], [KEY]]);
+        assert.deepStrictEqual([s.disposed, given(s2), texts(v, 's')], [true, [OWN, 'sk-2', 'sk-2'], [KEY]]);
+        assert.deepStrictEqual([await say(m, v, 'o', 'on') === o, texts(v, 'o')], [true, []]);
+        // the address, then a model name
+        fs.writeFileSync(file, text().replace(OWN, 'https://llm2.acme.example/api'));
+        const a3 = await say(m, v, 'a', 'on');
+        assert.deepStrictEqual([a2.disposed, a3.o.gateway.target, texts(v, 'a').slice(1)], [true, 'https://llm2.acme.example/api', [SETTINGS]]);
+        fs.appendFileSync(file, 'export ANTHROPIC_DEFAULT_HAIKU_MODEL=acme-small\n');
+        const a4 = await say(m, v, 'a', 'on');
+        assert.deepStrictEqual([a3.disposed, a4.o.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, texts(v, 'a').slice(2)], [true, 'acme-small', [SETTINGS]]);
+        // half edited, its key gone, or the file gone: the process goes on with what it has; put back as it was, nothing changed
+        const whole = text();
+        fs.writeFileSync(file, whole.replace('sk-2', ''));
+        assert.strictEqual(await say(m, v, 'a', 'on'), a4, 'no key');
+        fs.rmSync(file);
+        assert.strictEqual(await say(m, v, 'a', 'on'), a4, 'no file');
+        fs.writeFileSync(file, whole);
+        assert.deepStrictEqual([await say(m, v, 'a', 'on') === a4, a4.disposed, texts(v, 'a').length], [true, false, 3]);
+        // the model name taken out again
+        fs.writeFileSync(file, whole.replace('export ANTHROPIC_DEFAULT_HAIKU_MODEL=acme-small\n', ''));
+        const a5 = await say(m, v, 'a', 'on');
+        assert.deepStrictEqual([a4.disposed, a5.o.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, texts(v, 'a').slice(3)], [true, undefined, [SETTINGS]]);
+        // a key kept under Claude Code's other name for it is a key too
+        fs.writeFileSync(other, fs.readFileSync(other, 'utf8').replace('sk-other', 'sk-other-2'));
+        const o2 = await say(m, v, 'o', 'on');
+        assert.deepStrictEqual([o.disposed, o2.o.gateway.key, o2.o.env.ANTHROPIC_API_KEY, texts(v, 'o')], [true, 'sk-other-2', 'sk-other-2', [KEY]]);
+      }));
+
+      await it('Change… on a gateway profile restarts its own tabs, which say so once; a tab on another profile with the same file takes it from its next message', (open) => online(async () => {
+        const SAME = Object.assign({}, GWP, { id: 'p-s', name: 'Acme LLM too' });
+        const m = open(tabs({ id: 'a', profile: 'p-g' }, { id: 'b', profile: 'p-g' }, { id: 's', profile: 'p-s' }), { profiles: [HOME_P, GWP, SAME] }); await flush();
+        Gateway.saveGateway(fileOf(m, GWP), { baseUrl: OWN, token: 'sk-1' });
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hello'), b = await say(m, v, 'b', 'hold on'), s = await say(m, v, 's', 'hello');
+        const p = await addPanel(m, { edit: 'p-g' });
+        p.fire({ type: 'addProfile', edit: 'p-g', name: 'Acme LLM', vendor: 'claude', way: 'gateway', baseUrl: OWN, key: 'sk-2', models: {}, force: false });
+        await until(() => panelSaid(p).some((x) => x.type === 'added'));
+        b.finish(); await flush(); await flush();
+        assert.deepStrictEqual([a.disposed, b.disposed, s.disposed, texts(v, 's')], [true, true, false, []]);
+        const said = [texts(v, 'a').length, texts(v, 'b').length];
+        const [a2, b2, s2] = [await say(m, v, 'a', 'on'), await say(m, v, 'b', 'on'), await say(m, v, 's', 'on')];
+        assert.deepStrictEqual([given(a2)[1], given(b2)[1], [texts(v, 'a').length, texts(v, 'b').length]], ['sk-2', 'sk-2', said], 'said by Change…, and not again');
+        assert.deepStrictEqual([s.disposed, given(s2)[1], texts(v, 's')], [true, 'sk-2', [KEY]]);
+      }));
+
+      await it('a restart for a changed gateway ends what the tab left running in the background, and says so', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'p-g' }), { profiles: [HOME_P, GWP] }); await flush();
+        Gateway.saveGateway(fileOf(m, GWP), { baseUrl: OWN, token: 'sk-1' });
+        const v = view(m); await flush();
+        const a = await say(m, v, 'a', 'hello');
+        m.perch.get('a').post({ kind: 'background', tasks: [{ id: 't1', type: 'local_bash', description: 'a long check', since: Date.now() }] });
+        assert.strictEqual(await say(m, v, 'a', 'on'), a, 'nothing changed: it runs on');
+        Gateway.saveGateway(fileOf(m, GWP), { baseUrl: OWN, token: 'sk-2' });
+        await say(m, v, 'a', 'on');
+        assert.deepStrictEqual([a.disposed, texts(v, 'a')], [true, [KEY, 'The work this chat left running in the background was ended by the restart.']]);
+      }));
+
+      // the address a company's gateway answered on is its process's: kept past it, a headless run beside the tab (its
+      // topic) sent the next gateway's key there
+      await it('a tab moved to another gateway: its headless runs go to that one\'s address, never the last one\'s', (open) => online(async () => {
+        const m = open(tabs({ id: 'a', profile: 'company' }), withCompany(GWP)); await flush();
+        Gateway.saveGateway(fileOf(m), { baseUrl: COMPANYS, token: 'sk-company' });
+        Gateway.saveGateway(fileOf(m, GWP), { baseUrl: OWN, token: 'sk-own' });
+        const v = view(m); await flush();
+        await say(m, v, 'a', 'hello');
+        const t = m.perch.get('a'), run = () => { const e = t.headlessClaude().env; return [e.ANTHROPIC_BASE_URL, e.ANTHROPIC_AUTH_TOKEN]; };
+        t.post({ kind: 'gatewayResolved', baseUrl: 'https://gw-2.acme.example/llm-api' });
+        assert.deepStrictEqual(run(), ['https://gw-2.acme.example/llm-api', 'sk-company'], 'the address its process found answering');
+        assert.strictEqual(t.setProfile('p-g'), true);
+        assert.deepStrictEqual(run(), [OWN, 'sk-own']);
+      }));
+    }
+
     await it('Change… on a key: renamed, kept unchecked; nothing changed, the key saved is checked again and kept; a new one, renamed too, is checked, then written over its file, and the tabs on it take it', async (open) => {
       const realFetch = globalThis.fetch;
       try {
@@ -13062,7 +13321,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([addState(p).edit, m.profiles().profiles.map((x) => x.id)], [{ id: 'p-cb', gone: true }, ['p-0']], 'nothing made again');
     });
 
-    // ---- a profile's icon (note 205): its way's until one is picked; shown at once, in every window, mid-turn too
+    // ---- a profile's icon (note 230): its way's until one is picked; shown at once, in every window, mid-turn too
     const PI = require('../src/profileIcons');   // the extension's own: test/stubs.js reloads only the files it names
     const iconsAt = (m) => path.join(m.home, '.config', 'agentic-works', 'profile-icons.json');
     const pickIcons = (m, picks) => { fs.mkdirSync(path.dirname(iconsAt(m)), { recursive: true }); fs.writeFileSync(iconsAt(m), typeof picks === 'string' ? picks : JSON.stringify(picks)); };
@@ -13529,7 +13788,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(none.profiles().profiles, []);
     });
 
-    // ---- the company's sign-in profile (note 133): a company file's signIn adds it just before the gateway's, in a
+    // ---- the company's sign-in profile (note 821): a company file's signIn adds it just before the gateway's, in a
     // folder chosen as Add chooses one, and its account is the company email Get started's email step saved
     const SI = 'company-sign-in', BEN = 'ben.carter@acme.example', ANA = 'ana.silva@acme.example', KIM = 'kim.lee@acme.example';
     const SAVED = { 'agenticWorks.email': BEN };   // the address the email step saved, which every part reads
@@ -13539,7 +13798,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const accountsOf = (m) => require('../src/profileAccounts').readAccounts(m.perch.accountsFile());
     const ownFolder = (m) => tilde(m, folderFor(SI, m.home));
 
-    await it('the company\'s sign-in profile: before the gateway\'s, on ~/.claude when free and logged out, its account the saved email (note 133)', async (open) => {
+    await it('the company\'s sign-in profile: before the gateway\'s, on ~/.claude when free and logged out, its account the saved email (note 821)', async (open) => {
       const m = open(undefined, { company: CO_SI, globals: SAVED, meter: { login: false } }); await flush();
       assert.deepStrictEqual(ids(m), [SI, 'company'], 'just before the gateway\'s');
       assert.deepStrictEqual(signInProfile(m), { id: SI, name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, folder: '~/.claude' }, 'on ~/.claude, no folder made');
@@ -13695,7 +13954,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(accountsOf(o)[SI], { email: ANA }, 'Ana\'s, no ids');
     });
 
-    // ---- the pair (note 133): the company's sign-in profile and one profile of the user's own may share an account
+    // ---- the pair (note 821): the company's sign-in profile and one profile of the user's own may share an account
     const MINE_P = Object.assign({}, WORK, { name: 'Mine', made: { folder: true } });   // p-1, in a folder of its own
     const BENS_IDS = { email: BEN, accountUuid: 'a1', organizationUuid: 'o1' };
     const withPair = async (open, extra = [], kept = {}) => {
@@ -13705,7 +13964,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       return m;
     };
 
-    await it('the pair: the company\'s sign-in profile signs in on the account a profile of the user\'s own has, and that one signs in on it too (note 133)', async (open) => {
+    await it('the pair: the company\'s sign-in profile signs in on the account a profile of the user\'s own has, and that one signs in on it too (note 821)', async (open) => {
       const m = await withPair(open);
       const runs = logoutRuns(m);
       const w = m.perch.profileSignIn(SI); await flush(); await flush();
@@ -13742,8 +14001,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(m.perch.wrongAccountOf(OWN2), `Signed in as ${BEN}, which Mine already uses.`);
     });
 
-    // ---- where the company's sign-in opens (note 133): its page goes to the company's own program, faked
-    // (m.box.program, its end; m.box.programs, its starts; m.box.delivered, the callbacks requested), else as note 205
+    // ---- where the company's sign-in opens (note 821): its page goes to the company's own program, faked
+    // (m.box.program, its end; m.box.programs, its starts; m.box.delivered, the callbacks requested), else as note 230
     // steers it (m.box.browser, the machine's plan; m.box.launches, a browser's starts)
     const CALLBACK = 'http://localhost:4545/callback', CODE = `${CALLBACK}?code=c0de&state=s`;
     const IN_PROGRAM = `Perch: the sign-in opened in your company's sign-in window. Sign in there as ${BEN}.`;
@@ -13760,7 +14019,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       return { m, w, t: m.ui.terminals[0], folder };
     };
 
-    await it('the company\'s sign-in profile: its page goes to the company\'s program, the page and the callback prefix last, the email\'s env; exit 0\'s callback is requested, never logged (note 133)', async (open) => {
+    await it('the company\'s sign-in profile: its page goes to the company\'s program, the page and the callback prefix last, the email\'s env; exit 0\'s callback is requested, never logged (note 821)', async (open) => {
       const { m, w, t, folder } = await companySignIn(open, ACME_PROFILE, { meter: { program: (argv) => ({ code: 0, out: `opening the page\n${argv[argv.length - 1]}?code=c0de&state=s\n` }) } });
       // its page handed over, as a steered sign-in's is; the browser's plan asked, for when the program can't open it
       assert.deepStrictEqual([!!browserOf(t), m.box.browserAsks, m.box.programs, m.ui.infos], [true, [{ email: BEN, privateWindow: false }], [], []]);
@@ -13778,7 +14037,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(seen.filter((x) => x.includes('c0de')), []);
     });
 
-    await it('exit 2: the sign-in ends as its terminal closing would; "the window was closed" (note 133)', async (open) => {
+    await it('exit 2: the sign-in ends as its terminal closing would; "the window was closed" (note 821)', async (open) => {
       // its output holds a callback, printed before its window closed: never read for an exit 2, nor logged
       const { m, w, t, folder } = await companySignIn(open, ACME_PROFILE, { meter: { program: { code: 2, out: `${CODE}\n` } } });
       handOver(t);
@@ -13798,7 +14057,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(seen.filter((x) => x.includes('c0de')), []);
     });
 
-    await it('the program\'s other answers: the page opens as note 205 steers it, the notice saying why (note 133)', async (open) => {
+    await it('the program\'s other answers: the page opens as note 230 steers it, the notice saying why (note 821)', async (open) => {
       // a page whose callback isn't on this machine
       const ODD = PAGE.replace('http%3A%2F%2Flocalhost%3A4545%2Fcallback', 'https%3A%2F%2Fexample.com%2Fcb');
       // (one that can't be started: the next test)
@@ -13830,8 +14089,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       t.dispose();
     });
 
-    await it('a program that can\'t be started (not installed yet, its company file already there): only the fallback says where the page opened (note 133)', async (open) => {
-      // as note 205 steers it: no "opened in your company's sign-in window" first, and where it opened is the
+    await it('a program that can\'t be started (not installed yet, its company file already there): only the fallback says where the page opened (note 821)', async (open) => {
+      // as note 230 steers it: no "opened in your company's sign-in window" first, and where it opened is the
       // fallback's alone, never the company window's
       const { m, t } = await companySignIn(open, ACME_PROFILE, { meter: { program: { error: 'ENOENT' } } });
       handOver(t); await until(() => m.box.launches.length); await flush();
@@ -13848,7 +14107,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       b.t.dispose();
     });
 
-    await it('no browser known here: the page handed over for the program all the same; its fallback, the system\'s browser (note 133)', async (open) => {
+    await it('no browser known here: the page handed over for the program all the same; its fallback, the system\'s browser (note 821)', async (open) => {
       const SYSTEM = (why) => `Perch: ${why}, so the sign-in opened in your browser: ${AS_BEFORE(BEN).slice('Perch: '.length)}`;
       const { m, t } = await companySignIn(open, null, { meter: { program: { code: 3 } } });
       assert.deepStrictEqual([!!browserOf(t), m.box.browserAsks, m.ui.infos], [true, [{ email: BEN, privateWindow: false }], []], 'nothing said yet');
@@ -13862,7 +14121,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       b.t.dispose();
     });
 
-    await it('on ~/.claude, its page goes to the program too, and its window closed is said (note 133)', async (open) => {
+    await it('on ~/.claude, its page goes to the program too, and its window closed is said (note 821)', async (open) => {
       const m = open(undefined, { company: CO_SI, globals: SAVED, meter: { login: false, program: { code: 2 } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = ACME_PROFILE;
@@ -13874,7 +14133,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.ui.infos, openedIn(m)], [[IN_PROGRAM, 'Perch: the sign-in window was closed, so Claude Enterprise stays signed out.'], ['your company\'s sign-in window', '']]);
     });
 
-    await it('Connect Claude\'s subscription Log In, reusing the company\'s sign-in profile on ~/.claude: its page goes to the program too (note 133)', async (open) => {
+    await it('Connect Claude\'s subscription Log In, reusing the company\'s sign-in profile on ~/.claude: its page goes to the program too (note 821)', async (open) => {
       // a company file with its sign-in profile and email step, and no gateway: the panel's subscription way is open
       const NO_GATEWAY = path.join(cdir, 'company-sign-in-no-gateway.json');
       const co = JSON.parse(fs.readFileSync(CO_SI, 'utf8')); delete co.gateway;
@@ -13893,7 +14152,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.ui.terminals[0].dispose();
     });
 
-    await it('the program is stopped once the sign-in is over (note 133)', async (open) => {
+    await it('the program is stopped once the sign-in is over (note 821)', async (open) => {
       // one that never ends: a login lands, and it is stopped. At most the sign-in's own wait, 15 minutes
       const a = await companySignIn(open);
       handOver(a.t); await until(() => a.m.box.programs.length);
@@ -13920,8 +14179,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([c.m.box.programStops, c.m.ui.infos, openedIn(c.m)], [1, [], []], 'not said, and where it opened never set');
     });
 
-    await it('a private window, or a profile of the user\'s own: no program (note 133)', async (open) => {
-      // Sign In in a Private Window's sign-in again: the page in one, as note 205 steers it
+    await it('a private window, or a profile of the user\'s own: no program (note 821)', async (open) => {
+      // Sign In in a Private Window's sign-in again: the page in one, as note 230 steers it
       const m = open(undefined, { company: CO_SI, globals: SAVED, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
       m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
@@ -13930,7 +14189,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.box.programs, m.box.launches, m.ui.infos], [[], [[...INCOGNITO.argv, PAGE]], [`Perch: the sign-in opened in a Chrome incognito window, where no account is signed in. Sign in there as ${BEN}.`]]);
       assert.deepStrictEqual(openedIn(m), ['a Chrome incognito window'], 'the company\'s sign-in profile\'s, all the same');
       m.ui.terminals[0].dispose();
-      // a profile of the user's own beside it: as note 205 steers it, and not said for Get started
+      // a profile of the user's own beside it: as note 230 steers it, and not said for Get started
       const w = await workSignIn(open, ACME_PROFILE, { company: CO_SI, globals: SAVED });
       handOver(w.t); await until(() => w.m.ui.infos.length);
       assert.deepStrictEqual([w.m.box.programs, w.m.box.launches, w.m.ui.infos], [[], [[...ACME_PROFILE.argv, PAGE]], ['Perch: the sign-in opened in Chrome\'s Acme profile. Sign in there as dev@acme.example.']]);
@@ -13938,7 +14197,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual(openedIn(w.m), [], 'perch.companySignInOpened: the company\'s sign-in profile\'s sign-in alone');
     });
 
-    // ---- the company's sign-in from Get started (note 133): perch.companySignIn signs the company's sign-in profile
+    // ---- the company's sign-in from Get started (note 821): perch.companySignIn signs the company's sign-in profile
     // in, quietly for Get started's step, which says its own line, and makes it the last used once it passes; the
     // contexts Get started follows, perch.companySignedIn and perch.newTabReady
     const NO_EMAIL = 'Perch: Claude Enterprise signs in with your company email, and none is saved. Save it in Get started\'s email step, then sign in again.';
@@ -14063,7 +14322,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.ui.terminals.length, term.shows, m.ui.infos.slice(infos)], [n + 1, shows + 2, ['Perch: a Claude login is already waiting for you, in the Claude login terminal.']]);
       term.dispose();
       assert.strictEqual(await within(t), false);
-      // its account not confirmed in time: that sentence, and no private window, as for any sign-in (note 205)
+      // its account not confirmed in time: that sentence, and no private window, as for any sign-in (note 230)
       const realNow = Date.now;
       try {
         const u = m.commands['perch.companySignIn']({ quiet: true }); await until(() => m.ui.terminals.length === n + 2);
@@ -14156,7 +14415,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([both(k.m), fs.existsSync(path.join(k.folder, '.credentials.json'))], [[[false], [false]], false], 'never true; its folder signed out');
     });
 
-    await it('no company email kept: a login landing for the company\'s sign-in profile passes, and no account is kept for it (note 133)', async (open) => {
+    await it('no company email kept: a login landing for the company\'s sign-in profile passes, and no account is kept for it (note 821)', async (open) => {
       const m = open(undefined, { company: CO_SI, meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       assert.deepStrictEqual([signInProfile(m).folder, accountsOf(m)[SI]], ['~/.claude', undefined], 'on ~/.claude, no email kept');
@@ -14194,7 +14453,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { globalThis.fetch = realFetch; fs.rmSync(dir, { recursive: true, force: true }); }
     });
 
-    await it('perch.openFirstTab: on the company\'s sign-in profile once signed in; on the gateway\'s when it is the last used and ready (note 133)', async (open) => {
+    await it('perch.openFirstTab: on the company\'s sign-in profile once signed in; on the gateway\'s when it is the last used and ready (note 821)', async (open) => {
       const realFetch = globalThis.fetch, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-first-tab-'));
       const first = (m, spec) => within(m.commands['perch.openFirstTab'](spec));
       try {
@@ -14414,7 +14673,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const t2 = m.ui.terminals[1];
       assert.deepStrictEqual([m.ui.terminals.length, t2.o.env.CLAUDE_CONFIG_DIR, t2.sent], [2, null, [claudeLogin()]], 'Log In\'s sign-in, in ~/.claude');
       m.box.login = true; await wait(20);
-      fs.writeFileSync(path.join(m.home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'me@example.com' } }));   // its account, a moment after (note 205)
+      fs.writeFileSync(path.join(m.home, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'me@example.com' } }));   // its account, a moment after (note 230)
       await until(() => m.ui.infos.length > 1);
       assert.strictEqual(m.ui.infos.pop(), 'Perch: Claude is logged in. Send your message again.');
     });
@@ -14992,7 +15251,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { knobs.hold = false; }
     });
 
-    // (a tab with no profile runs no turn now: its message waits for one, note 205; one whose profile has gone says Claude)
+    // (a tab with no profile runs no turn now: its message waits for one, note 230; one whose profile has gone says Claude)
     await it('a tab whose profile is gone by the refusal says Claude, and its copy waits for a profile', async (open) => {
       const m = open(tabs({ id: 'n', profile: 'p-0', resume: 'sess-mine' }), { profiles: [HOME_P, WORK] }); await flush();
       const v = view(m); await flush();
@@ -15963,7 +16222,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       }
     });
 
-    // ---- the profiles on Agentic Works' Connections page (note 205): a row each (perch.connectionState), and what the
+    // ---- the profiles on Agentic Works' Connections page (note 230): a row each (perch.connectionState), and what the
     // row's buttons do (perch.profileAction): Sign In, Log In, Device Code, Change…, Rename, Remove, and Add a profile…
     /** Every path under `dir`, with what is there: a folder, a link's target, a file's text. */
     const tree = (dir) => {
@@ -16191,7 +16450,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.strictEqual(notes(v, 'w').pop().text, 'This tab\'s profile is gone. Pick another in the footer, then send the message again.');
     });
 
-    await it('Remove of a profile on an account another profile holds: no claude auth logout; its folder goes; the modal says why (note 133)', async (open) => {
+    await it('Remove of a profile on an account another profile holds: no claude auth logout; its folder goes; the modal says why (note 821)', async (open) => {
       const m = open(undefined, { company: CO_SI, globals: SAVED, profiles: [HOME_P, MINE], config: { 'claude.executable': '/opt/claude' } }); await flush();
       const theirs = folderIn(m, signInProfile(m)), mine = folderIn(m, MINE);
       logIn(theirs, 'company-login'); fs.writeFileSync(path.join(theirs, '.claude.json'), oauth(BEN, 'a1', 'o1'));
@@ -16541,7 +16800,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(failed, [], 'profiles');
   }
 
-  // ---- a chat's skill pack, the default, handed to its process (note 116)
+  // ---- a chat's skill pack, the default, handed to its process (note 251)
   {
     const SP = require('../src/skillPacks');
     const open = async (m, kind) => { const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
@@ -16581,7 +16840,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(packOf(again, st.sessions[0].id), ['none', 'none']);
   }
 
-  // ---- a chat's pack kept with its session, past its tab (note 116, A chat's pack; Sean: "per session(or per
+  // ---- a chat's pack kept with its session, past its tab (note 251, A chat's pack; Sean: "per session(or per
   // transcript) you remember what the user was using"): its tab closed and the window reloaded, the chat reopened from
   // Sessions, opened by its id, or forked from the list starts with the pack it was last on, its conversation told
   // nothing new; a session with no record starts with the default (call 9)
@@ -16653,7 +16912,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
 
   // ---- the default with a company file: the company's pack until a pick, and a pick from before it giving way to it once
-  // (note 116, A company's default; call 46). Each test has a company file of its own, under a temp folder
+  // (note 251, A company's default; call 46). Each test has a company file of its own, under a temp folder
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const SP = require('../src/skillPacks');
@@ -16684,7 +16943,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const m = install(undefined, { company: file, globals: BEFORE }); await flush();
       const v = await go(m);
       assert.deepStrictEqual([m.perch.defaultPack(), stored(m)], ['tstack', ['trivialpowers', undefined]], 'new chats get the company\'s; the pick goes as a chat is made');
-      // a chat made on a pack of its own (a fork, on its tab's: note 208) does not start on the default: nothing gives way in it
+      // a chat made on a pack of its own (a fork, on its tab's: note 221) does not start on the default: nothing gives way in it
       const own = m.perch.addSession('claude', { pack: 'pstack' });
       assert.deepStrictEqual([own.pack, notes(v, own.id), stored(m)], ['pstack', [], ['trivialpowers', undefined]], 'the pick waits for a chat made on the default');
       const sid = fresh(v);
@@ -16736,7 +16995,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     }
   }
 
-  // ---- pstack's model sheet: a Claude chat handed pstack writes one where its Claude folder has none, once (note 116).
+  // ---- pstack's model sheet: a Claude chat handed pstack writes one where its Claude folder has none, once (note 251).
   // Each install has a HOME of its own (stubs.js); its ~/.claude, where a new tab's profile is, is made here.
   {
     const fs = require('fs'), path = require('path');
@@ -16785,7 +17044,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     }
   }
 
-  // ---- tstack: its settings, and pstack's model sheet, handed to a chat's process (note 116)
+  // ---- tstack: its settings, and pstack's model sheet, handed to a chat's process (note 251)
   {
     const fs = require('fs'), path = require('path');
     const SP = require('../src/skillPacks');
@@ -16826,7 +17085,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     }
   }
 
-  // ---- the company's own hooks (company.json hooks, note 131), handed to a Claude tab's process, run with this Node
+  // ---- the company's own hooks (company.json hooks, note 820), handed to a Claude tab's process, run with this Node
   {
     const fs = require('fs'), os = require('os'), path = require('path');
     const { companyHookSettings } = require('../src/companyHooks');
@@ -16856,7 +17115,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  // ---- which skill packs are installed, and Install (note 116)
+  // ---- which skill packs are installed, and Install (note 251)
   {
     const { EventEmitter } = require('events'), fs = require('fs'), os = require('os'), path = require('path');
     const SP = require('../src/skillPacks');
@@ -17075,7 +17334,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.get(fb).agent.finish(); await flush();
     m.perch.dispose();
 
-    // a Claude Install changes every profile that shares ~/.claude's plugins, as every profile made here does (note 116,
+    // a Claude Install changes every profile that shares ~/.claude's plugins, as every profile made here does (note 251,
     // Ruling 16): every Claude list kept is read again, a chat on any Claude profile that lacked the pack takes it up, and
     // Claude installs go one at a time, whatever the profile. A profile signed in here gets no installs of its own
     const OWN = { id: 'p-own', name: 'Own', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-own/claude', made: { folder: true } };
@@ -17118,7 +17377,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(await m.perch.installPackFor('claude', 'p-cx', 'pstack'), { ok: false, line: 'Codex is not a Claude profile' });
     m.perch.dispose();
 
-    // tstack and pstack are one plugin, pstack's (note 116, One plugin, two packs)
+    // tstack and pstack are one plugin, pstack's (note 251, One plugin, two packs)
     const TRIV = JSON.stringify([{ id: 'trivialpowers@trivialpowers-dev', enabled: true }]);   // a list without pstack's plugin
     // 'tstack and pstack are installed or not together'
     {
@@ -17194,7 +17453,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m.perch.dispose();
     }
     // 'Install picks nothing': a chat that takes up the company's pack after an Install leaves no pick stored, so the
-    // company's default is never kept as the engineer's (note 116, A company's default)
+    // company's default is never kept as the engineer's (note 251, A company's default)
     {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-install-pick-')), company = path.join(dir, 'company.json');
       fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', skillPack: { default: 'tstack' } }));
@@ -17212,7 +17471,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     }
   }
 
-  // ---- a chat's pack switched from its next message, the lines, and the agent told (note 116, A switch in a chat)
+  // ---- a chat's pack switched from its next message, the lines, and the agent told (note 251, A switch in a chat)
   {
     const { EventEmitter } = require('events');
     const SP = require('../src/skillPacks');
@@ -17424,7 +17683,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([ws.agent.o.pluginSettings, ws.agent.sent], [SP.claudeSettings('pstack', listed()), ['now' + told(ON('pstack', entry('pstack')))]]);
       m.perch.dispose();
 
-      // tstack and pstack: one plugin, so a switch between them leaves pstack on, and tstack's rules come or go (note 116)
+      // tstack and pstack: one plugin, so a switch between them leaves pstack on, and tstack's rules come or go (note 251)
       // 'the telling between pstack and tstack, on Claude'
       {
         const m = install(undefined, { globals: { 'perch.skillPack.default': 'pstack' } }); await flush(); const v = await go(m);
@@ -17472,7 +17731,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { knobs.results = undefined; knobs.failStart = null; }
   }
 
-  // ---- the pill and its card (note 116): what a tab's view says of its pack, for Claude and Codex tabs; the page's Install,
+  // ---- the pill and its card (note 251): what a tab's view says of its pack, for Claude and Codex tabs; the page's Install,
   // and the list read again as a card opens
   {
     const go = async (m) => { const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); return v; };
@@ -17560,7 +17819,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- perch.chooseSkillPack: the walkthrough's Agentic Development Skill Pack step (note 116), in a company's build that
+  // ---- perch.chooseSkillPack: the walkthrough's Agentic Development Skill Pack step (note 251), in a company's build that
   // names tstack: a list that opens on the pack new chats get now, so that Enter keeps it
   {
     const fs = require('fs'), os = require('os'), path = require('path');
@@ -17631,7 +17890,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  // ---- perch.skillPacks.request: the same packs for the Get started page's step, shown in place (note 116): list, and
+  // ---- perch.skillPacks.request: the same packs for the Get started page's step, shown in place (note 251): list, and
   // pick (an install where missing, then the default set)
   {
     const fs = require('fs'), os = require('os'), path = require('path');
@@ -17685,7 +17944,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
-  // ---- note 123: the window's secret values. Under Agentic Works (services on the context) the part offers
+  // ---- note 721: the window's secret values. Under Agentic Works (services on the context) the part offers
   // secretValues: the aw-secret shim in global storage, the handle function, the user's exceptions and the values held,
   // which this window serves on its socket; the ask is a modal, Allow its only yes. The part stopping takes the offer
   // back and closes the socket. Standalone (no services) runs none of it; a server that cannot start is traced
@@ -17701,7 +17960,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const sockDir = path.join(shortTmp('perch-sock-'), 'w');
     process.env.AW_SECRET_SOCKET_DIR = sockDir;
     const H = 'c'.repeat(64);
-    // the window's environment variable collection (note 124): a stand-in that records what is set
+    // the window's environment variable collection (note 722): a stand-in that records what is set
     const collectionStandIn = () => { const c = { persistent: true, calls: [], replace: (...a) => { c.calls.push(a); } }; return c; };
     const collection = collectionStandIn();
     let m = install(undefined, { config: { 'secretCheck.ignore': ['^ok-'] }, globals: { 'perch.secretCheck.allowed': [H] }, context: { services, extensionPath: partDir, environmentVariableCollection: collection } });
@@ -17709,7 +17968,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     await until(() => fs.existsSync(sock));
     assert.ok(fs.existsSync(path.join(m.home, '.local', 'share', 'agentic-works', 'secret-windows', 'handles.key')), "the handles' key under the home, wherever the sockets are");
     assert.deepStrictEqual(offers.map((o) => o.name), ['secretValues'], 'offered once');
-    // note 124: terminals get AW_SECRET_WINDOW, the window's pid, not kept across restarts (none on win32)
+    // note 722: terminals get AW_SECRET_WINDOW, the window's pid, not kept across restarts (none on win32)
     assert.deepStrictEqual([collection.persistent, collection.calls], process.platform === 'win32' ? [true, []] : [false, [['AW_SECRET_WINDOW', String(process.pid)]]]);
     const sv = offers[0].value;
     assert.strictEqual(sv.shim, path.join(m.context.globalStorageUri.fsPath, 'aw-secret'));
@@ -17718,7 +17977,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.match(sv.handleOf('v'), /^[a-z2-7]{6}$/);
     sv.hold('teams:chat', [{ handle: 'k7q2xm', value: 'v'.repeat(12), rule: 'Secret assignment', where: { item: 'Chat' } }]);
     assert.deepStrictEqual(await request(sock, { op: 'holds', handle: 'k7q2xm' }), { holds: true }, 'served on the socket');
-    // a Claude tab's check (note 126): an MCP answer hidden by this window's service, what it hid held under the tab until
+    // a Claude tab's check (note 723): an MCP answer hidden by this window's service, what it hid held under the tab until
     // the tab closes; the tab's exceptions are the user's, as the window has them
     {
       const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();

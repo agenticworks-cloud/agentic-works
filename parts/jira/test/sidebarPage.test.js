@@ -129,7 +129,7 @@ test('clicking a row opens its key; clicking its chip goes down into it instead'
   assert.deepStrictEqual(keys(p), ['DEMO-6']);
 });
 
-// Sean, 2026-12-15, quoted in full in jay note 101 ("One path at a time"): "the jira tree for jira sidebar looks very
+// Sean, 2026-12-15, quoted in full in note 410 ("One path at a time"): "the jira tree for jira sidebar looks very
 // ugly. … so no indentation, and always show one path to the child leaves", and then "why do we need < there?"
 test('one path at a time: a row above the children names it, Mine or All first, then the keys, the last with its title', () => {
   const p = page(); p.send(state({ mode: 'all', columns: ['key', 'summary'] }));
@@ -146,39 +146,49 @@ test('one path at a time: a row above the children names it, Mine or All first, 
   assert.strictEqual(crumbText(p), 'Mine › 1 › 2 Build the widget', 'it starts with the view it is in');
 });
 
-// Sean, 2026-12-21, quoted in jay note 101 ("A chip for each step, and › before a key that goes in"): "can we have
+// Sean, 2026-12-21, quoted in note 410 ("A chip for each step, and › before a key that goes in"): "can we have
 // separet background between Mine and [the key]. then [it] should not be clickable as it does not change anything",
-// then "let's not do grey subject line links, only the ticket number is grey"
-test('the path row: All and each key above go back up; the key you are in and its title do nothing', () => {
+// then "let's not do grey subject line links, only the ticket number is grey". And 2026-12-22 ("The title opens its
+// ticket again"): "[the key]'s subject line is not clickable on the jira sidebar"
+test('the path row: All and each key above go back up; the key you are in does nothing; its title opens that ticket', () => {
   const g = [{ id: 'g', title: 'Epics', nodes: [node('DEMO-1', 'Alpha epic', { kind: 'epic', children: [
     node('DEMO-2', 'Build the widget', { children: [node('DEMO-3', 'Wire the flange', { children: [node('DEMO-30', 'Bend it')] })] })] })] }];
   const p = page(); p.send(state({ mode: 'all', groups: g })); drill(p, 'DEMO-1', 'DEMO-2', 'DEMO-3');
   assert.strictEqual(crumbText(p), 'All › 1 › 2 › 3 Wire the flange');
-  const n = p.posted.length;
-  for (const sel of ['.crumbs .here', '.crumbs .title']) {
-    p.d.querySelector(sel).click();
-    assert.deepStrictEqual(keys(p), ['DEMO-30'], `${sel}: still under 3`);
-  }
-  assert.deepStrictEqual(p.posted.slice(n), [], 'nothing opens');
+  const n = p.posted.length, opened = () => p.posted.slice(n);
+  p.d.querySelector('.crumbs .here').click();
+  assert.deepStrictEqual(keys(p), ['DEMO-30'], 'the key you are in: still under 3');
+  assert.deepStrictEqual(opened(), [], 'and nothing opens');
+  // the title's words are what a click lands on; the button around them is what a key press reaches
+  p.d.querySelector('.crumbs .title').click();
+  assert.deepStrictEqual(opened(), [{ type: 'open', key: 'DEMO-3' }], 'the title opens the ticket you are in, not one above it');
+  assert.deepStrictEqual(keys(p), ['DEMO-30'], 'and the list stays under 3');
+  p.d.querySelector('.crumbs .name').click();
+  assert.deepStrictEqual(opened().slice(1), [{ type: 'open', key: 'DEMO-3' }], 'so does its button');
   p.d.querySelector('.crumbs [data-up="2"]').click();
   assert.deepStrictEqual(keys(p), ['DEMO-3']); assert.strictEqual(crumbText(p), 'All › 1 › 2 Build the widget');
+  p.d.querySelector('.crumbs .title').click();
+  assert.deepStrictEqual(opened().slice(2), [{ type: 'open', key: 'DEMO-2' }], 'a level up, the title opens that level\'s ticket');
   p.d.querySelector('.crumbs [data-up="1"]').click();
   assert.deepStrictEqual(keys(p), ['DEMO-2']); assert.strictEqual(crumbText(p), 'All › 1 Alpha epic');
   p.d.querySelector('.crumbs [data-up="0"]').click();
   assert.deepStrictEqual(keys(p), ['DEMO-1']); assert.strictEqual(crumbs(p), null);
-  assert.deepStrictEqual(p.posted.slice(n), [], 'going up opens nothing');
+  assert.strictEqual(opened().length, 3, 'going up opens nothing');
 });
 
-test('the path row: a chip for each step, All and the keys above it buttons, the key you are in not, then the title as text', () => {
+test('the path row: a chip for each step, All and the keys above it buttons, the key you are in not, then the title, a button that opens its ticket', () => {
   const p = page(); p.send(state({ mode: 'all' })); drill(p, 'DEMO-1', 'DEMO-2');
   const kids = [...crumbs(p).children];
   assert.deepStrictEqual(kids.map((c) => [c.tagName, c.className, c.textContent]), [
-    ['BUTTON', 'crumb', 'All'], ['SPAN', 'sep', '›'], ['BUTTON', 'crumb', '1'], ['SPAN', 'sep', '›'], ['SPAN', 'here', '2'], ['SPAN', 'title', 'Build the widget']]);
-  assert.deepStrictEqual(kids.filter((c) => c.tagName === 'BUTTON').map((b) => [b.type, b.dataset.up]), [['button', '0'], ['button', '1']]);
-  const [here, title] = kids.slice(-2);
+    ['BUTTON', 'crumb', 'All'], ['SPAN', 'sep', '›'], ['BUTTON', 'crumb', '1'], ['SPAN', 'sep', '›'], ['SPAN', 'here', '2'], ['BUTTON', 'name', 'Build the widget']]);
+  assert.deepStrictEqual(kids.filter((c) => c.tagName === 'BUTTON').map((b) => [b.type, b.dataset.up, b.dataset.open]),
+    [['button', '0', undefined], ['button', '1', undefined], ['button', undefined, 'DEMO-2']], 'the chips go up and open nothing; the title opens and goes nowhere');
+  const [here, name] = kids.slice(-2);
   assert.strictEqual(here.getAttribute('aria-current'), 'location', 'the key you are in says it is where you are');
+  assert.strictEqual(here.dataset.open, undefined, 'and opens nothing');
   assert.strictEqual(here.title, 'DEMO-2 · -\nBuild the widget\nAssignee: Unassigned\nStatus: -', 'it says what the ticket is');
-  assert.strictEqual(title.title, here.title, 'so does the title');
+  assert.strictEqual(name.title, here.title, 'so does the title');
+  assert.deepStrictEqual([...name.children].map((c) => [c.tagName, c.className, c.textContent]), [['SPAN', 'title', 'Build the widget']], 'the title\'s words are cut short inside its button');
 });
 
 test('the path is kept across updates; a ticket gone from it leaves the nearest one still there', () => {
@@ -523,6 +533,36 @@ test('period picker: sprint choices, a picker note, and the aria label follows t
   assert.strictEqual(sel.getAttribute('aria-label'), 'Fix version');
 });
 
+test('period picker: the current sprints come after the quarters under a heading of their own, and one can be picked', () => {
+  const p = page(), sel = p.d.querySelector('select.quarter');
+  const quarters = state().quarters, s = (id) => ({ id, label: 'Sprint ' + id, sprint: true });
+  // the picker as it reads: each option, a heading's own under it
+  const shape = () => [...sel.children].map((c) => (c.tagName === 'OPTGROUP' ? { [c.label]: [...c.children].map((o) => o.textContent) } : c.textContent));
+  p.send(state({ periodKind: 'quarter', quarters: [...quarters, s('42')] }));
+  assert.deepStrictEqual(shape(), ['Q1 FY27', 'Any quarter', { 'Current sprint': ['Sprint 42'] }]);
+  assert.strictEqual(sel.value, 'FY2027Q1'); assert.strictEqual(sel.getAttribute('aria-label'), 'Quarter or sprint');
+  sel.value = '42'; sel.dispatchEvent(new p.w.Event('change'));
+  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'setPeriod', id: '42' }]);
+  p.send(state({ periodKind: 'quarter', quarters: [...quarters, s('42'), s('43')], quarter: '43' }));
+  assert.deepStrictEqual(shape(), ['Q1 FY27', 'Any quarter', { 'Current sprints': ['Sprint 42', 'Sprint 43'] }]);
+  assert.strictEqual(sel.value, '43');
+  p.send(state({ periodKind: 'quarter' }));
+  assert.deepStrictEqual(shape(), ['Q1 FY27', 'Any quarter'], 'no sprint, no heading'); assert.strictEqual(sel.getAttribute('aria-label'), 'Quarter');
+});
+
+test('nothing of mine where others have tickets: the list says so, and Show all goes to All', () => {
+  const p = page(), empty = () => p.d.querySelector('.tree .empty');
+  p.send(state({ groups: [], others: true }));
+  assert.strictEqual(empty().textContent, 'Nothing of yours here. Show all');
+  const b = empty().querySelector('button'); assert.strictEqual(b.textContent, 'Show all'); assert.strictEqual(b.type, 'button');
+  b.click();
+  assert.deepStrictEqual(p.posted.slice(1), [{ type: 'setMode', mode: 'all' }]);
+  empty().click(); assert.strictEqual(p.posted.length, 2, 'the words do nothing');
+  search(p, 'zz'); assert.strictEqual(empty().textContent, 'No matches', 'a search says what it found');
+  search(p, ''); p.send(state({ groups: [], others: false }));
+  assert.strictEqual(empty().textContent, 'Nothing here'); assert.strictEqual(empty().querySelector('button'), null);
+});
+
 test('a lone "No epic" group still shows its heading', () => {
   const p = page();
   p.send(state({ groups: [{ id: 'noepic', title: 'No epic', nodes: [node('DEMO-9', 'Loose task', { mine: true })] }] }));
@@ -727,7 +767,7 @@ test('clicking a row with a short key still posts the full key', () => {
   assert.deepStrictEqual(p.posted.filter((m) => m.type === 'open'), [{ type: 'open', key: 'DEMO-2' }]);
 });
 
-// Sean, 2026-12-21, quoted in jay note 101 ("A chip for each step, and › before a key that goes in"): "[the keys] and
+// Sean, 2026-12-21, quoted in note 410 ("A chip for each step, and › before a key that goes in"): "[the keys] and
 // so forth, can we do background if one can drill down? then, get rid of > at the end of each line. maybe having >
 // before each ticket number will be more intuitive??" (before, since 2026-12-16, the › was at the row's end)
 test('a key with tickets under it is a chip that goes in; the rest of its row opens the ticket, as a plain key does', () => {
@@ -800,7 +840,7 @@ test('with the key column off, the chip is a › of its own at the row\'s start,
   assert.strictEqual(path.textContent, '1', 'its › ends the path');
 });
 
-// Sean, 2026-12-18, quoted in jay note 101 ("The path row in blue, the rows under it not indented"): "a reason that we
+// Sean, 2026-12-18, quoted in note 410 ("The path row in blue, the rows under it not indented"): "a reason that we
 // want to refactor how tickets are navigated and listed was to use the space the best. but now i see that children
 // tickets are still indentated and even the navigate header has space to the left. … maybe we want to use different
 // background like blue? then have the children on the same indentation level?"
@@ -884,9 +924,14 @@ test('the CSS: in the path row All and the keys above are the buttons\' blue, th
   assert.match(cssRule('.crumbs .here'), /cursor: default/);
   const pathRules = [...CSS.matchAll(/^(\.crumbs[^{]*)\{([^}]*)\}/gm)];
   assert.deepStrictEqual(pathRules.filter((r) => /--vscode-button-/.test(r[2])).map((r) => r[1].trim()), ['.crumbs .crumb'], 'nothing else in the row takes the buttons\' colours');
-  // the title: plain text, in the row's colour, with nothing of a link
-  const title = pathRules.filter((r) => /\.title/.test(r[1]));
-  assert.ok(title.length && title.every((r) => !/button-|cursor|text-decoration/.test(r[2])), 'the title is plain text');
+  // the title: a button, as the chips are, so it takes their pointer, their underline on hover and their focus ring;
+  // but it has no colour of its own, so its words stay in the row's text colour, and nothing of it is grey
+  assert.match(cssRule('.crumbs .name'), /flex: 1 1 0;[^}]*min-width: 0;[^}]*display: flex;[^}]*text-align: left/, 'the button takes the room that is left, its words from its start');
+  assert.match(cssRule('.crumbs button'), /cursor: pointer/);
+  assert.match(cssRule('.crumbs button:hover'), /text-decoration: underline/);
+  const title = pathRules.filter((r) => /\.title|\.name/.test(r[1]));
+  assert.deepStrictEqual(title.map((r) => r[1].trim()), ['.crumbs .name', '.crumbs .title']);
+  assert.ok(title.every((r) => !/button-|color|background|cursor|text-decoration/.test(r[2])), 'neither rule colours the title, or undoes the buttons\' pointer and underline');
   // the separators quieter
   assert.doesNotMatch(cssRule('.crumbs .sep'), /opacity/);
   assert.match(cssRule('.crumbs .sep'), /color: color-mix\(in srgb, currentColor 70%, transparent\)/);
@@ -948,7 +993,7 @@ test('search results are not stripped', () => {
   assert.strictEqual(jiraRows(p)[0].querySelector('.col-summary').textContent, 'Acme Portal: threat model');
 });
 
-// ---- the Confluence side (notes/102 "The sidebar")
+// ---- the Confluence side (note 420, "The sidebar")
 const citem = (id, kind, title, o) => Object.assign({ id, kind, title, parentId: null, children: [], childrenLoaded: true, hasMore: false }, o);
 const confData = (o) => Object.assign({
   account: 'Signed in as Ann', note: null,
@@ -1205,7 +1250,7 @@ test('the CSS styles the switch, the space list and the Confluence rows like the
   assert.ok(/\.row \.col-title/.test(CSS) && /\.section\.toggle/.test(CSS));
 });
 
-// the ticket list's 8 px (Jira note 101, "The path row in blue, the rows under it not indented") is its own: the
+// the ticket list's 8 px (note 410, "The path row in blue, the rows under it not indented") is its own: the
 // Confluence side is as it was
 test('with the style sheet, the Confluence side\'s headings and notes keep their 12 px', () => {
   const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
@@ -1460,7 +1505,7 @@ test('recent pages: the Confluence box shows pages only; picking opens the page 
   assert.ok(!r.list() || r.list().hidden);
 });
 
-// ---- Needs you (note 122)
+// ---- Needs you (note 621)
 const nrow = (o) => Object.assign({ key: 'jira:ACME-412', kind: 'jira', id: 'ACME-412', title: 'Rotate the deploy keys', url: 'https://example.invalid/browse/ACME-412',
   why: 'mention', by: 'Ben Carter', avatar: '', text: 'can you check the staging', where: 'comment', time: Date.UTC(2026, 11, 12, 9, 30) }, o);
 const needs = (rs, o) => ({ rows: rs, count: rs.length, checked: true, signedIn: true, ...o });
@@ -1587,7 +1632,7 @@ test("hovering a row shows the person, the words' first lines, and the date and 
   assert.ok(t.includes('Ben Carter') && t.includes('line one line two') && !t.includes('line three') && t.includes('2026'));
 });
 
-// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when the view is at the side bar's
+// the side bar dragged closed (note 101, 2026-12-20): the host hears when the view is at the side bar's
 // minimum width, so it can tell a drag that shut the side bar from Ctrl+B
 test("the host hears when the view is at the side bar's minimum width, and when it is wide again", () => {
   const p = page();

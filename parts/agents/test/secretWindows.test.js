@@ -1,5 +1,5 @@
 'use strict';
-// Asking each VS Code window about the values it holds (note 123), and asking one to hide an MCP answer (note 126), over
+// Asking each VS Code window about the values it holds (note 721), and asking one to hide an MCP answer (note 723), over
 // fake windows on sockets in temp folders.
 const assert = require('assert');
 const fs = require('fs');
@@ -179,7 +179,7 @@ process.env.AW_SECRET_SOCKET_DIR = nowhere;
   // no folder, no windows: nothing
   assert.deepStrictEqual(await lookForHeld(['o'], { dir: path.join(d6, 'none') }), []);
 
-  // hideInWindows (note 126): an MCP answer's texts sent to the windows' hide request, with their holder and where they
+  // hideInWindows (note 723): an MCP answer's texts sent to the windows' hide request, with their holder and where they
   // came from. The window AW_SECRET_WINDOW names is asked first, when it is listed, then the others listed, one at a
   // time, until a reply is one: an object with as many strings as were sent, and a notice that is null or a string
   const d9 = tmp();

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// What a .vsix may hold (note 119). vsce builds it from the working tree, filtered only by .vscodeignore, so a file git
+// What a .vsix may hold (note 910). vsce builds it from the working tree, filtered only by .vscodeignore, so a file git
 // ignores, or a tracked one edited since, could go public in a release. This checks an unpacked .vsix: each file is
 // vsce's own, an npm package's, or the bytes of a file in HEAD's tree. Run by make release, by Agentic Works Audio's
 // build (scripts/audio-release.js) and by make test-package.

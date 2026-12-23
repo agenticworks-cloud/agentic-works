@@ -222,7 +222,7 @@ test('answered and gone records over 30 days old are dropped; cleared ones are k
   s.dispose();
 });
 
-// ---- a reply's record: one per thread, changed only under its lock (note 117)
+// ---- a reply's record: one per thread, changed only under its lock (note 320)
 
 const lockOf = (dir, id) => path.join(dir, 'pending', sha1(id) + '.lock');
 const pendingFiles = (dir) => fs.readdirSync(path.join(dir, 'pending')).sort();
@@ -436,7 +436,7 @@ test('rewriteAll rewrites cleared and answered records too', () => {
   store.dispose();
 });
 
-// ---- the TL;DR in a record (note 129)
+// ---- the TL;DR in a record (note 630)
 const TLDR = { lines: ['Ana asks for the Acme order.'], count: 2, unit: 'email', to: '2026-12-01T10:00:00.000Z', at: '2026-12-01T10:01:00.000Z' };
 
 test('putTldr writes into a counting record, keeping its changedAt; a put without one keeps it', () => {
@@ -470,7 +470,7 @@ test('wipe removes claims/', () => {
   s.dispose();
 });
 
-// ---- the verdict and Needs me (note 132)
+// ---- the verdict and Needs me (note 610)
 const V = { asks: false, kind: 'newsletter', for: '2026-12-01T10:00:00Z', at: '2026-12-01T10:01:00Z' };
 
 test('a check\'s put keeps the stored verdict and held', () => {
@@ -488,7 +488,7 @@ test('a check\'s put keeps the stored verdict and held', () => {
   s.dispose();
 });
 
-test("a check's put keeps a stored rule and its mark (note 139); a record with its own rule replaces both", () => {
+test("a check's put keeps a stored rule and its mark (note 611); a record with its own rule replaces both", () => {
   const s = createStore({ dir: tmp(), now: clock().now, watch: fakeWatch().watch });
   const KEY = 'a'.repeat(40);
   s.put(rec('a', { rule: KEY, unconfirmed: true })); s.put(rec('b', { rule: KEY }));
@@ -557,7 +557,7 @@ test('putTldr keeps the verdict\'s by', () => {
   s.dispose();
 });
 
-// ---- his rules (note 139): one file each in rules/, for the account
+// ---- his rules (note 611): one file each in rules/, for the account
 const RULE = { address: 'notifications@acmecharge.example', subject: 'Rate change at your station', start: '2026-12-01T10:00:00.000Z' };
 const other = (n) => Object.assign({}, RULE, { subject: 'Rate change at station ' + n });
 const rulesDir = (dir) => path.join(dir, 'rules');

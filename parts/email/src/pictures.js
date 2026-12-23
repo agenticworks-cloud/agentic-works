@@ -1,5 +1,5 @@
 'use strict';
-// The pictures of an email's box (note 117, *As it's written*). The page shows a picture only as a data URI the host
+// The pictures of an email's box (note 320, *As it's written*). The page shows a picture only as a data URI the host
 // gives it (its security policy allows no other), so the host reads each one: those sent with the email from the
 // mailbox, and those on the web, after Show pictures, from public https addresses only. A picture is known by its first
 // bytes, never by its name or by what a server says it is, and is shown only when it is a PNG, JPEG, GIF or WebP.
@@ -73,7 +73,7 @@ const LOCAL_NAMES = /(^|\.)(localhost|localdomain|local|internal|home\.arpa)$/;
  *  local network, is refused, with or without the one dot DNS allows at its end. A name with an empty label (two dots
  *  together, or more than one at its end) is no host's, and is refused: the URL parser reads 127.0.0.1. as an address
  *  but 127.0.0.1.. as a name, which a resolver may still read as the address. Where a public name's DNS points is not
- *  looked at (note 117's limits). */
+ *  looked at (note 320's limits). */
 function allowedWebUrl(u) {
   let url;
   try { url = new URL(u); } catch (_) { return false; }

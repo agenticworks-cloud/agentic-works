@@ -24,7 +24,7 @@ chirp is not made by or affiliated with Microsoft.
   off, a group chat's new messages also leave once you read the chat. The
   switch is in the Teams view's `…` menu: **Count Every New Message** and
   **Count Mentions Only** (the setting `teams.needsYou.mentionsOnly`, on
-  by default). The design: [note 121](../../docs/notes/121-teams-needs-you.md).
+  by default). The design: [note 620](../../docs/notes/620-needs-you.teams.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
   Shift+Enter adds a new line, and typing `@` offers the chat's members.
   Opening a chat marks it read in Teams, but only while its tab is
@@ -38,13 +38,13 @@ chirp is not made by or affiliated with Microsoft.
 - **More options:** ⋯ on a message offers Reply with quote, Copy link
   and, on your own messages, Delete, at once with Undo. Deleting in a
   channel needs a login that is allowed to: chirp's own app isn't (see
-  [the design](docs/notes/101-design.md)).
+  [the design](../../docs/notes/310-teams.design.md)).
 - **Ask:** in Agentic Works, **Ask** at the foot of a tab opens the
   conversation's Claude chat, or makes it with its box empty; nothing
   is sent. **Ask** on a message's hover bar opens the same chat with a
   line naming that message in its box, for your question. When the chat
   is open in another window, the line goes on the clipboard instead
-  ([Agentic Works' note 111](../../docs/notes/111-open-chat.md)).
+  ([note 224](../../docs/notes/224-tab.open-chat.md)).
 - **Images and files:** pasted and attached images show in the message
   (click for full size), and documents as a card with a thumbnail of the
   first page, the name and size. Each has **Download** (to `~/Downloads`),
@@ -58,7 +58,7 @@ chirp is not made by or affiliated with Microsoft.
   opens it in the Jira part, or in the browser when the Jira part can't
   (Ctrl/Cmd-click still opens the browser). A ticket key of a project
   the Jira part knows, in a message, is a link to the ticket
-  ([Agentic Works' note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)).
+  ([note 411](../../docs/notes/411-jira.links.md)).
 
 ## The calendar
 
@@ -89,9 +89,9 @@ badge on the Teams icon, and a dialog at the start, each with Join, Snooze
 setting `teams.calendar.remind` (on by default) turns them off. On a remote
 window the desktop notification comes through Agentic Works Audio on the
 laptop. What it does, and its limits:
-[note 128, Reminders](../../docs/notes/128-teams-calendar.md#reminders-designed-2026-12-18).
+[note 313, Reminders](../../docs/notes/313-teams.calendar.md#reminders-designed-2026-12-18).
 
-The design: [note 128](../../docs/notes/128-teams-calendar.md).
+The design: [note 313](../../docs/notes/313-teams.calendar.md).
 
 ## Signing in
 
@@ -195,7 +195,7 @@ Email part:
   allowed, chirp shows nothing of its own and keeps its chats and
   channels; the Email view says so. With a company's own app or a token
   file there is no mail step: Email has mail if that login does. The
-  design: [note 117](../../docs/notes/117-email.md).
+  design: [note 320](../../docs/notes/320-email.design.md).
 - chirp's app is from an unverified publisher. Many companies block
   users from approving such apps, and there even the first step needs an
   admin.
@@ -219,7 +219,7 @@ is hidden in these files, in Needs you's records and in the chat list's
 previews, while the tab shows the real text; an agent can use a hidden
 value only through `aw-secret`, once you allow its command. A
 conversation's file is deleted when the last tab showing it closes, in
-any window ([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these folders are, and what becomes of an
+any window ([note 721](../../docs/notes/721-secrets.copies.md)). Where these folders are, and what becomes of an
 older version's: [note 131](../../docs/notes/131-folders-under-one-name.md). Set
 `teams.agentFiles` to `false` to turn it off; the files are deleted
 when you do.
@@ -244,11 +244,11 @@ with the records. A run for a newer message that doesn't put the row
 there, such as a group chat's talk after the @mention that keeps it,
 goes at most every 15 minutes, so the TL;DR may be that far behind; and
 the Agents part makes at most 100 runs a day, Teams' and Email's
-together ([note 132](../../docs/notes/132-needs-you-rules.md)).
+together ([note 610](../../docs/notes/610-needs-you.rules.md)).
 `~/.cache/agentic-works/needs-you.teams` lists the rows in Needs you
 now, each with its TL;DR, for an agent asked "what needs me?"; it goes
 at Sign Out, and when `teams.agentFiles` or that setting is turned off
-([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
+([note 630](../../docs/notes/630-needs-you.ready-ahead.md)).
 
 With the Agents part's `agents.needsYouFilter.enabled` on too (on by
 default), the run that makes a row's TL;DR also says whether the
@@ -269,10 +269,10 @@ messages since your last; for an @mention, in that message.
 ids and kind. With this setting, the TL;DR's or the Agents part off,
 nothing is judged and every row is in Needs you; the verdicts kept fold
 their rows again when it is back on
-([note 132](../../docs/notes/132-needs-you-rules.md)). Where the Agents part ran the TL;DR on Codex, because the
+([note 610](../../docs/notes/610-needs-you.rules.md)). Where the Agents part ran the TL;DR on Codex, because the
 machine has no Claude, the counts of a row moved down, up or back carry `.codex` after the rule:
 `teams.<rule>.codex.down.<kind>`, `teams.<rule>.codex.up`, `teams.<rule>.codex.back`
-([note 135](../../docs/notes/135-needs-you-on-codex.md)).
+([note 631](../../docs/notes/631-needs-you.on-codex.md)).
 
 Needs you's counts are in `~/.config/agentic-works/teams/counts/`, by
 day, for 90 days. They hold no text, name or address, as each count is
@@ -287,7 +287,7 @@ messages by others in group and meeting chats, among those a poll reads
 already, that come after your last post and have your first name as a
 word but no mention of you: what a looser rule would let in, with no
 model run. Nothing shows the counts: they are read by hand, or by an
-agent ([note 132](../../docs/notes/132-needs-you-rules.md)).
+agent ([note 610](../../docs/notes/610-needs-you.rules.md)).
 
 **Download** on an image or file saves it to `~/Downloads`; **Open** saves
 it to a new folder of its own under the system's temp folder
@@ -295,7 +295,7 @@ it to a new folder of its own under the system's temp folder
 text in VS Code's own image preview and text editor, and PDF, Word,
 Excel, PowerPoint and OpenDocument files (not the older `.doc`, `.xls`
 and `.ppt`) with the system's app. Any other file is Download only,
-since its app could run it; [the design](docs/notes/101-design.md) has
+since its app could run it; [the design](../../docs/notes/310-teams.design.md) has
 the list. Both write the file as it arrives, so its size doesn't
 matter, and keep it under a `.part` name until it is whole.
 
@@ -307,15 +307,15 @@ make test        # offline tests: no network
 make package     # a .vsix
 ```
 
-Setup notes: [docs/notes/901-setup.md](docs/notes/901-setup.md).
+Setup notes: [docs/notes/312-teams.setup.md](../../docs/notes/312-teams.setup.md).
 
 ## Design
 
 What chirp is for and the decisions behind it:
-[docs/notes/101-design.md](docs/notes/101-design.md), and sign-in in
-[docs/notes/201-sign-in.md](docs/notes/201-sign-in.md). Needs you and the
-badge: [note 121](../../docs/notes/121-teams-needs-you.md). The calendar:
-[note 128](../../docs/notes/128-teams-calendar.md).
+[docs/notes/310-teams.design.md](../../docs/notes/310-teams.design.md), and sign-in in
+[docs/notes/311-teams.sign-in.md](../../docs/notes/311-teams.sign-in.md). Needs you and the
+badge: [note 620](../../docs/notes/620-needs-you.teams.md). The calendar:
+[note 313](../../docs/notes/313-teams.calendar.md).
 
 ## License
 

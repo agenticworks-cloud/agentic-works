@@ -23,7 +23,7 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
 }
 
 // a finger can't hover (Sean, 2026-12-13, on a tablet): on a screen that can't, what only a hover shows is always there: a
-// past chat's ✎ and ⑂, a code block's or a command's Copy, a profile's ✎ (note 401)
+// past chat's ✎ and ⑂, a code block's or a command's Copy, a profile's ✎ (note 220)
 {
   const css = getHtml({ nonce: 'n', cspSource: 'x', icons: ICONS }).match(/<style[^>]*>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
   // the rules in order, an @media's with its rules in it
@@ -189,7 +189,7 @@ assert.strictEqual(q.querySelector('.unq'), null, 'one the host gave no id to ca
   const link = [...paneA.querySelectorAll('.status .btns button')].pop();
   out.length = 0; link.click();
   assert.deepStrictEqual([link.textContent, out.pop()], ['Connect on ChatGPT', { type: 'openExternal', url: 'https://chatgpt.com/plugins/plugin_connector_x' }]);
-  // the secret check's note on a tool's output (note 112; Sean, 2026-12-03: both buttons seemed to do nothing). Why? opens
+  // the secret check's note on a tool's output (note 720; Sean, 2026-12-03: both buttons seemed to do nothing). Why? opens
   // and closes under its note, the page's own; Show asks the host, and the values stay under the note until Hide or 30
   // seconds, kept nowhere else; the host's word lands under its note, one at a time; Not a secret's line replaces the buttons
   {
@@ -380,7 +380,7 @@ assert(/^As of the last Codex turn on this machine, /.test(puOf().querySelector(
 puOf().querySelector('.mxh .again').click(); assert.deepStrictEqual(out.pop(), { type: 'meterRefresh', vendor: 'codex' }, 'refresh lives in the panel');
 puOf().querySelector('.mxh .x').click(); assert.deepStrictEqual([shown(puOf()), $('#m-usage').getAttribute('aria-pressed')], [false, 'false']);
 host({ type: 'meter', meter: { vendor: 'Claude', backendLabel: 'sub', level: 'ok', action: 'refresh', lines: ['c'], segments: [{ text: '26m 85%', level: 'ok', title: 'claude 5h' }] }, codex: CODEX });
-// the reading follows the Codex tab's profile (note 205): a ChatGPT sign-in's is the plan's, as above; an OpenAI key and
+// the reading follows the Codex tab's profile (note 230): a ChatGPT sign-in's is the plan's, as above; an OpenAI key and
 // Bedrock have no plan, and say what they bill instead: never the ChatGPT plan's levels, bars or limit note
 const KEY_P = { id: 'p-k', name: 'OpenAI key', vendor: 'codex', way: 'openaiKey', company: false, warn: false, why: '' };
 host({ type: 'tabs', tabs: [A, with_(B, { profile: KEY_P })], active: 'b' });
@@ -411,7 +411,7 @@ assert.deepStrictEqual([...$('#m-usage').children].map((n) => n.textContent), ['
 ev('b', { kind: 'user', text: 'fix this', tag: 'IDE context · src/a.js:3-9' });
 ev('b', { kind: 'user', text: 'and this', queued: true, tag: 'IDE context · src/a.js' });
 assert.deepStrictEqual([...paneB.querySelectorAll('.user .tag')].map((n) => n.textContent), ['IDE context · src/a.js:3-9', 'queued · IDE context · src/a.js'], 'a message says what was attached to it');
-// the file list (note 206, step 4): the tag says how many, its tooltip names them
+// the file list (note 241, step 4): the tag says how many, its tooltip names them
 ev('b', { kind: 'user', text: 'where do retries back off?', tag: 'a.js · 2 files', files: ['src/a.js:10-40', '/elsewhere/b.py:1-9'] });
 { const t = [...paneB.querySelectorAll('.user .tag')].pop();
   assert.deepStrictEqual([t.textContent, t.title], ['a.js · 2 files', 'Files found by searching this message by meaning, sent with it:\nsrc/a.js:10-40\n/elsewhere/b.py:1-9']); }
@@ -422,13 +422,39 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
 assert.strictEqual($('#input').value, 'draft for a', 'draft restored when returning');
 type('');
 
-// ---- the model pill's list (note 110): the models alone, each with › to its own efforts, drawn as the list of profiles
+// ---- the model pill's list (note 212): the models alone, each with › to its own efforts, drawn as the list of profiles
 // draws a profile's models (Sean, 2026-12-22: "can we have the drill down look like the one from vendor switch pill");
 // every pick is one message, setChoice: the model and one of its efforts ('' for its default). Fast mode is no part of
 // the list: its toggle is beside the pill (below)
 const hoverOn = (n) => n.dispatchEvent(new window.MouseEvent('mouseenter'));
 const sub = (q) => $$(q + ' .it').map((n) => ({ label: n.querySelector('.l').textContent, checked: n.getAttribute('aria-checked'), more: n.getAttribute('aria-haspopup'), hint: n.querySelector('.hint').textContent, desc: (n.querySelector('.d') || {}).textContent || '', n }));
 const heads = (q) => [$$(q + ' .h').map((n) => n.textContent), $$(q + ' .note').map((n) => n.textContent)];
+/**
+ * jsdom lays nothing out: for where the lists go, this does as a browser does, in a window 540 high and as wide as the
+ * test sets it. A list is as wide as the page makes it, else as `widths` has it by id, and 200 high, or 300 once the page
+ * has given it a width; its top is where the page puts it, or 100 down for one that opens upward; its rows are 5 inside
+ * it, 264 down; an anchor is where `anchors` has it by id ([left, top]). What it returns puts the window back.
+ */
+function layOut(widths, anchors) {
+  const proto = window.HTMLElement.prototype, inner = [window.innerWidth, window.innerHeight];
+  const wide = (n) => parseFloat(n.style.width) || widths[n.id] || 0;
+  const rect = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top });
+  const own = {
+    offsetWidth: { get() { return wide(this); } },
+    offsetHeight: { get() { return !widths[this.id] ? 0 : this.style.width ? 300 : 200; } },
+    getBoundingClientRect: { value() {
+      const list = this.closest('.pop'), left = list ? parseFloat(list.style.left) || 0 : 0;
+      return !list ? rect(...(anchors[this.id] || [0, 0]), 73, 24) : list === this ? rect(left, parseFloat(list.style.top) || 100, wide(list), 200) : rect(left + 5, 264, wide(list) - 10, 24);
+    } },
+  };
+  const was = Object.keys(own).map((k) => [k, Object.getOwnPropertyDescriptor(proto, k)]);
+  for (const [k, v] of Object.entries(own)) Object.defineProperty(proto, k, { configurable: true, ...v });
+  window.innerHeight = 540;
+  return () => {
+    for (const [k, v] of was) { if (v) Object.defineProperty(proto, k, v); else delete proto[k]; }
+    [window.innerWidth, window.innerHeight] = inner;
+  };
+}
 $('#t-model').click();
 assert($('#menu'), 'the pill opens a menu');
 assert.deepStrictEqual(heads('#menu'), [['Model'], ['Click a model for its default effort, or › for a specific effort.']], 'no Effort section: a model\'s efforts are under it');
@@ -498,7 +524,7 @@ hoverOn(menuItems()[0].n); assert.deepStrictEqual(sub('#submenu').map((x) => [x.
 d.body.click();
 host({ type: 'tabs', tabs: [A, B], active: 'a' });
 
-// ---- fast mode (note 110): a toggle beside the model pill, built as the IDE-context one is (Sean, 2026-12-22: "is it
+// ---- fast mode (note 212): a toggle beside the model pill, built as the IDE-context one is (Sean, 2026-12-22: "is it
 // better to have the lightening icon togglable just like the IDE context and take out from the model choice menu"). The
 // pill's list has no part in it
 {
@@ -559,6 +585,43 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
     $('#submenu .it.back').click(); assert.deepStrictEqual([$('#submenu'), $('#menu').style.visibility, d.activeElement], [null, '', row('Opus 5.5')]);
     key(d.activeElement, 'Escape'); assert.strictEqual($('#menu'), null);
     window.innerWidth = wide;
+  }
+  // a tab of middling width, where the list at its pill leaves no room for a list beside it (Sean, 2026-12-22: "when the
+  // model chooser does not have enough space to the right, it does not show up the effort level"): the list opens just
+  // far enough left of its pill, and a model's efforts open at its right over the mouse as in a wide tab, as wide as the
+  // room there. Laid out as a browser did it at 605 wide: the pill 128 from the left, the list 340 wide, the efforts 269
+  {
+    const anchors = { 't-model': [128, 504], 't-mode': [128, 504] }, putBack = layOut({ menu: 340, submenu: 269 }, anchors);
+    window.innerWidth = 605;
+    $('#t-model').click();
+    assert.strictEqual(window.getComputedStyle($('#menu')).minWidth, '190px', 'a list is never narrower than a list beside a row is made');
+    assert.strictEqual($('#menu').style.left, '63px', 'the list: far enough left of its pill for a list of 190 at its right');
+    hoverOn(row('Opus 5.5'));
+    assert.deepStrictEqual([$('#submenu').style.left, $('#submenu').style.width, window.getComputedStyle($('#submenu')).boxSizing, $('#submenu').style.top, $('#menu').style.visibility],
+      ['402px', '195px', 'border-box', '232px', ''], 'a model\'s efforts at its right, over the mouse: as wide as the room there, and placed by their height at that width');
+    assert.deepStrictEqual(sub('#submenu').map((x) => x.label), ['Low', 'High'], 'with no way back: the list is still there');
+    eff('Low').click(); assert.deepStrictEqual(out.pop(), { type: 'setChoice', sid: 'a', model: 'opus', effort: 'low' });
+    // a wide tab: the list at its pill, a model's efforts at their own width
+    window.innerWidth = 1000;
+    $('#t-model').click();
+    assert.strictEqual($('#menu').style.left, '128px');
+    hoverOn(row('Opus 5.5'));
+    assert.deepStrictEqual([$('#submenu').style.left, $('#submenu').style.width, $('#submenu').className, $('#submenu').style.top], ['467px', '', 'pop sub', '264px']);
+    d.body.click();
+    anchors['t-model'] = [300, 504]; $('#t-model').click(); hoverOn(row('Opus 5.5'));
+    assert.deepStrictEqual([$('#menu').style.left, $('#submenu').style.left], ['300px', '639px'], 'room at both sides: the right');
+    d.body.click(); anchors['t-model'] = [128, 504];
+    // a list with nothing to open beside it stays at its pill, in the tab of middling width too
+    window.innerWidth = 605;
+    $('#t-mode').click(); assert.strictEqual($('#menu').style.left, '128px', 'the modes'); d.body.click();
+    // too narrow for the two side by side (under 550): the list at its pill, a model's efforts in its place, as in the sidebar
+    window.innerWidth = 549;
+    $('#t-model').click();
+    assert.strictEqual($('#menu').style.left, '128px');
+    hoverOn(row('Opus 5.5')); assert.strictEqual($('#submenu'), null, 'over a model: nothing on the list');
+    row('Opus 5.5').querySelector('.chev').click();
+    assert.deepStrictEqual([$('#menu').style.visibility, sub('#submenu').map((x) => x.label)], ['hidden', ['Opus 5.5', 'Low', 'High']], 'its ›: its efforts in the list\'s place');
+    d.body.click(); putBack();
   }
 
   // the toggle: Claude Code's own mark alone, right after the pill; grey while fast mode is off, on a model that has it
@@ -653,7 +716,7 @@ assert.deepStrictEqual($$('#menu .h').map((n) => n.textContent), ['Permission mo
 assert.deepStrictEqual(menuItems().map((x) => [x.label, x.on]), [['Ask', true], ['Edits', false], ['Plan', false], ['Auto', false], ['Bypass', false], ['Permissions…', false]]);
 assert.strictEqual($$('#menu .note').length, 0);
 pickItem('Plan'); assert.deepStrictEqual(out.pop(), { type: 'setMode', sid: 'a', value: 'plan' });
-// its last row, under a line: the Permissions tab for this Claude tab (note 108); it sets no mode and closes the menu
+// its last row, under a line: the Permissions tab for this Claude tab (note 710); it sets no mode and closes the menu
 $('#t-mode').click();
 assert.deepStrictEqual(menuItems().map((x) => x.label).slice(-2), ['Bypass', 'Permissions…']);
 assert.deepStrictEqual(menuItems().pop().desc, 'What this tab may do without asking, and why');
@@ -738,7 +801,7 @@ assert.strictEqual(order($('#t-mic')) < order($('#send')) && order($('#t-mic')) 
 mic.click(); assert.deepStrictEqual(out.pop(), { type: 'voiceStart', sid: 'b' });
 host({ type: 'tabs', tabs: [A, B], active: 'a' });
 
-// ---- files added to a message (note 114): chips, which the host makes and the page names by id
+// ---- files added to a message (note 223): chips, which the host makes and the page names by id
 assert.strictEqual($('#t-add').title, 'Add files or folders to the message');
 assert(/<path[^>]* d="M3\.5 4\.5V10a4\.5/.test($('#t-add').innerHTML) && !/M8 2\.5v11/.test($('#t-add').innerHTML), 'a paperclip, not a plus');
 $('#t-add').click(); assert.deepStrictEqual(out.pop(), { type: 'attach', sid: 'a' });
@@ -833,7 +896,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'b' });
 assert.strictEqual($('#input').value, 'About z:\nAbout w: ', 'a background tab gets it in its draft');
 type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 
-// ---- a TL;DR made ahead (note 129): drawn at the end of the chat as his message "TL;DR", with what was read as its
+// ---- a TL;DR made ahead (note 630): drawn at the end of the chat as his message "TL;DR", with what was read as its
 // tag, as attached files are named, and the lines as its answer, each on a line of its own, as plain text. Newer lines
 // before he writes take the place of those drawn; once he has written after them, they stay. None of it is a message of
 // his: not in the box's history, and no work begun
@@ -1047,14 +1110,14 @@ ev('a', { kind: 'note', level: 'warn', text: 'Opus 5.5\'s safeguards flagged thi
   assert.deepStrictEqual([n.className, n.querySelector('a') && n.querySelector('a').href], ['msg status warn', 'https://support.claude.com/en/articles/8106465']); }
 ev('a', { kind: 'note', text: 'an ordinary note' });
 assert.strictEqual($$('#panes .pane .status').pop().className, 'msg status', 'an ordinary note is not marked');
-// a tab that has been on both vendors: the way it went in its tooltip, the other's colour beside its mark (note 202)
+// a tab that has been on both vendors: the way it went in its tooltip, the other's colour beside its mark (note 222)
 host({ type: 'tabs', tabs: [with_(A, { path: ['claude', 'codex', 'claude'] }), B], active: 'a' });
 { const d = $$('#tabs .tab')[0];
   assert(/^Claude 1 · Claude → Codex → Claude · double-click to rename$/.test(d.title), d.title);
   assert(d.querySelector('.kw .k.m-claude') && d.querySelector('.kw .vdot.codex'), 'its mark, and Codex\'s dot');
   assert(!$$('#tabs .tab')[1].querySelector('.vdot'), 'a tab on one vendor has none'); }
 host({ type: 'tabs', tabs: [A, B], active: 'a' });
-// the tab went on with the other vendor here: a divider, with that vendor's mark (note 202)
+// the tab went on with the other vendor here: a divider, with that vendor's mark (note 222)
 ev('a', { kind: 'note', vendor: 'codex', text: 'Continued on Codex with GPT-6-Luna · read 2 messages of the conversation above (about 1K tokens)' });
 { const n = $$('#panes .pane .status').pop();
   assert.strictEqual(n.className, 'msg status switch');
@@ -1079,7 +1142,7 @@ host({ type: 'tabs', tabs: [with_(A, { profile: GW_P, backend: 'gateway', starte
 assert(/Last answered by xai\/grok-4\.6\. /.test($('#t-model').title), 'the model button names what answered last');
 host({ type: 'tabs', tabs: [A, B], active: 'a' });
 
-// ---- footer: the tab's profile pill, the list of profiles, and the reading its profile gives (note 205)
+// ---- footer: the tab's profile pill, the list of profiles, and the reading its profile gives (note 230)
 const $m = $('#meter'), $mp = $('#m-profile'), $mk = $('#m-mark'), $mu = $('#m-usage');
 host({ type: 'meter', meter: null, codex: null });
 assert(!shown($m), 'hidden while the host has no reading');
@@ -1186,7 +1249,7 @@ $mp.click(); pickItem('＋ Add your own…'); assert.deepStrictEqual([out.pop(),
 host({ type: 'openProfiles', sid: 'b' }); assert.strictEqual($('#menu'), null, 'not for a tab this page isn\'t showing');
 host({ type: 'openProfiles', sid: 'a' });
 assert.deepStrictEqual([menuItems().map((i) => i.label).length, $mp.getAttribute('aria-expanded')], [5, 'true'], 'the list, on the pill');
-assert.strictEqual(d.activeElement.querySelector('.l').textContent, '＋ Add your own…', 'open on Add (design 205, R53)');
+assert.strictEqual(d.activeElement.querySelector('.l').textContent, '＋ Add your own…', 'open on Add (design 230, R53)');
 key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement.querySelector('.l').textContent, 'codex', 'the profiles above it, a key away');
 host({ type: 'openProfiles', sid: 'a' }); assert(!!$('#menu'), 'asked again, it stays open');
 $mp.click(); assert.strictEqual($('#menu'), null);
@@ -1531,7 +1594,7 @@ showTabs(onAcme());
   assert.deepStrictEqual([reading(), $mu.title], [['log in'], 'Claude usage unavailable: not logged in to a Claude subscription on this machine.\nThe line under each answer shows this tab\'s tokens.\nClick for detail, and to log in.'], 'a sign-in with no answer: its tab\'s tokens, under each answer');
   showTabs(with_(A, onProfile(Object.assign({}, ENTERPRISE, { id: 'p-new' }))));
   assert.deepStrictEqual([reading(), $mu.title], [['—'], 'No reading yet for Claude Enterprise.\nThe line under each answer shows this tab\'s tokens.'], 'one not read yet');
-  // an Enterprise seat billed per use: its spend this period, as the host's meter sums it up (note 205): the share left in
+  // an Enterprise seat billed per use: its spend this period, as the host's meter sums it up (note 230): the share left in
   // the footer, the money in its hover, and a row of the usage panel; switched off, red and said; no limits, said
   { const M = require('../src/meter'), AT = 1790708709271;
     const seat = (id, limits) => { BYP[id] = M.summarize({ mode: 'subscription', backend: 'subscription', limits, fetchedAt: AT }, {}); showTabs(with_(A, onProfile(Object.assign({}, ENTERPRISE, { id })))); };
@@ -1577,7 +1640,7 @@ showTabs(onAcme());
   $('#m-usage').click(); assert.deepStrictEqual(puRows()[0], ['Profile', 'Acme, AI gateway']); $('#m-usage').click();
   host({ type: 'meter', meter: METER, byProfile: {}, cost: null }); }
 host({ type: 'tabs', tabs: [A, B], active: 'a' });
-// the skill pack (note 116): a pill on the right, just before the session stats, and its card: the phases (or pstack's last
+// the skill pack (note 251): a pill on the right, just before the session stats, and its card: the phases (or pstack's last
 // skill), the four packs and None with the chat's own marked, Install on a missing one, and the line on what a change does
 { const $ph = () => $('#meter .phase'), card = () => $('.phasecard');
   const rows = () => $$('.phasecard .ph').map((r) => [r.querySelector('.mk').textContent, r.querySelector('.n').textContent, r.querySelector('.sk').textContent, r.classList.contains('now')]);
@@ -1636,7 +1699,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
   assert.deepStrictEqual(rows().filter((r) => r[3]).map((r) => r[2]), ['subagent-driven-development'], 'beside the skill');
   showA({ phase: { phase: 'Plan', skill: 'writing-plans', progress: { done: 5, total: 9 } } });
   assert.deepStrictEqual(pill(), ['Plan', false], 'no count in another phase');
-  // what the pill reads (note 116's table)
+  // what the pill reads (note 251's table)
   showA({});
   assert.deepStrictEqual([...pill(), rows().filter((r) => r[3]).length], ['trivialpowers', true, 0], 'a pack with phases, in none: its name, dimmed; the phases, none marked');
   showA({ pack: 'superpowers', packLoaded: ['superpowers'] });
@@ -1769,7 +1832,7 @@ assert.strictEqual($mu.title, 'Usage through the gateway is not reported here. T
 host({ type: 'tabs', tabs: [with_(A, onProfile(ACME, { backend: 'gateway', started: true })), B], active: 'a', gateway: Object.assign({}, GW, { exists: true, ok: true }), profiles: PROFILES });
 assert.deepStrictEqual([$mp.textContent, $mp.classList.contains('warn'), $mp.title], ['Acme', false, 'Acme, AI gateway. Click for the profiles.'], 'in order once the file is');
 assert(/Backend: LLM gateway\. /.test($('#t-model').title), 'the model button names it too');
-// the + opens the list of profiles (note 208): a new tab's profile, model and effort are picked as it opens
+// the + opens the list of profiles (note 221): a new tab's profile, model and effort are picked as it opens
 const NEW_ROWS = ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex', '＋ Add your own…'];
 $('#add').click(); assert.deepStrictEqual(menuItems().map((i) => i.label), NEW_ROWS);
 pickItem('codex'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'codex', profile: 'p-c' });
@@ -1822,7 +1885,7 @@ assert.ok(!puOf().textContent.includes('$600'), 'none of the budget'); $mu.click
 host({ type: 'tabs', tabs: [with_(A, onProfile(ACME, { backend: 'gateway', started: true })), B], active: 'a', gateway: Object.assign({}, GW, { exists: true, ok: true }) });
 host({ type: 'budget', budget: null });
 assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title], [['—'], 'Usage through the gateway is not reported here. The line under each answer shows its tokens.']);
-// the company's sign-in profile (note 133) is the company's too, but no gateway: its tab ignores the budget
+// the company's sign-in profile (note 821) is the company's too, but no gateway: its tab ignores the budget
 {
   const SIGN_IN = { id: 'company-sign-in', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, icon: 'claude' };
   host({ type: 'tabs', tabs: [with_(A, onProfile(SIGN_IN, { backend: 'subscription', started: true })), B], active: 'a', gateway: GW }); host({ type: 'budget', budget: BV });
@@ -1833,7 +1896,7 @@ assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title],
 }
 host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0;   // what the clicks above sent is not the next section's
 
-// ---- note 208: "+" opens the list of profiles, each with its models and their efforts, to open a tab on
+// ---- note 221: "+" opens the list of profiles, each with its models and their efforts, to open a tab on
 {
   const NT = { 'p-1': [{ value: '', label: 'default · Opus 5.5', efforts: ['low', 'high'], defaultEffort: '' }, { value: 'fable', label: 'Fable 5.1', efforts: ['low', 'high'], defaultEffort: 'high' }, { value: 'haiku', label: 'Haiku 4.5', efforts: [], defaultEffort: '' }] };
   const hover = (n) => n.dispatchEvent(new window.MouseEvent('mouseenter')), row = (label) => menuItems().find((i) => i.label === label).n;
@@ -1952,6 +2015,54 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     $('#submenu .it.back').click();
     assert.deepStrictEqual([$('#submenu'), $('#menu').style.visibility, d.activeElement], [null, '', row('claude (personal)')], 'the way back: the list again, on the profile');
     key(d.activeElement, 'Escape'); window.innerWidth = wide;
+  }
+  // a tab of middling width, as the model pill's list there (Sean, 2026-12-22): the mouse over a profile opens its models
+  // beside it, as wide as the room; over a model, its efforts at the side of the models away from the profiles, which stay
+  // in sight. With under 190 at that side the mouse opens none, as in the sidebar, and › or → draws them in the models'
+  // place. From the "+" of the tab strip, at the left, and from the editor title bar's, at the right
+  {
+    const putBack = layOut({ menu: 243, submenu: 350, submenu2: 269 }, { add: [96, 8], 'nt-anchor': [860, 0] });
+    const at = (n) => n && [n.style.left, n.style.width], style = (q, k) => window.getComputedStyle($(q)).getPropertyValue(k);
+    /** Where the three lists are ([left, width made]; null: not open), in a window `width` wide, the mouse over a profile, then a model */
+    const lists = (width, open) => {
+      window.innerWidth = width; open(); hover(row('claude (personal)')); hover(submenuItems()[1].n);
+      assert.deepStrictEqual(['#menu', '#submenu'].map((q) => $(q).style.visibility), ['', ''], 'none in another\'s place: ' + width);
+      return ['#menu', '#submenu', '#submenu2'].map((q) => at($(q)));
+    };
+    const strip = () => $('#add').click(), bar = () => host({ type: 'openNewTab' });
+    assert.deepStrictEqual(lists(1000, strip), [['96px', ''], ['338px', ''], ['687px', '']], 'a wide tab: side by side');
+    assert.deepStrictEqual([$('#submenu').className, style('#submenu .hint', 'grid-area')], ['pop sub', ''], 'at its own width: a model\'s id beside its name'); d.body.click();
+    assert.deepStrictEqual(lists(900, strip), [['96px', ''], ['338px', ''], ['687px', '205px']], 'the efforts as wide as the room past the models');
+    assert.strictEqual($('#submenu2').className, 'pop sub tight'); d.body.click();
+    assert.deepStrictEqual(lists(840, bar), [['589px', ''], ['240px', ''], ['8px', '233px']], 'the profiles at the right: past the models is their left, though their right has more room'); d.body.click();
+    // under 190 past the models: none for the mouse, though there is room for them over the profiles
+    assert.deepStrictEqual(lists(700, bar), [['449px', ''], ['100px', ''], null]); d.body.click();
+    assert.deepStrictEqual(lists(860, strip), [['96px', ''], ['338px', ''], null]);
+    // a model's ›: its efforts in the models' place, just as wide, so that the profiles stay in sight, and up from the
+    // models' top (264) where they would go past the window's end; the way back first, to the model
+    const inPlace = () => [at($('#submenu2')), $('#submenu2').style.top, $('#submenu2').className, $$('#submenu2 .it .l').map((n) => n.textContent), $('#submenu').style.visibility, $('#menu').style.visibility];
+    submenuItems()[1].n.querySelector('.chev').click();
+    assert.deepStrictEqual(inPlace(), [['338px', '350px'], '232px', 'pop sub drill tight', ['Fable 5.1', 'Low', 'High'], 'hidden', '']);
+    for (const k of ['ArrowLeft', 'Escape']) {
+      key(d.activeElement, k); assert.deepStrictEqual([$('#submenu2'), $('#submenu').style.visibility, d.activeElement], [null, '', submenuItems()[1].n], k + ': the models again, on the model');
+      key(d.activeElement, 'ArrowRight'); assert.deepStrictEqual([at($('#submenu2')), d.activeElement.textContent], [['338px', '350px'], 'Low'], '→: as its ›');
+    }
+    hover(row('codex')); assert.deepStrictEqual([$('#submenu2'), $('#submenu').style.visibility], [null, ''], 'another profile, in reach: its models'); d.body.click();
+    assert.deepStrictEqual(lists(605, strip), [['96px', ''], ['338px', '259px'], null], 'the models as wide as the room');
+    // a list made narrower is as wide as it is made: a long word in it breaks, and a model's id goes under its name, where
+    // it can't run into it
+    assert.deepStrictEqual(['box-sizing', 'max-width', 'overflow-wrap'].map((k) => style('#submenu', k)), ['border-box', 'none', 'anywhere']);
+    assert.strictEqual(style('#submenu .hint', 'grid-area'), '2 / 2 / auto / -1', 'the id: under the name');
+    // its rows are higher so, and a profile can have more models than the window is high: it scrolls
+    assert.deepStrictEqual(['max-height', 'overflow-y'].map((k) => style('#submenu', k)), ['calc(100vh - 26px)', 'auto'], 'every model within reach');
+    submenuItems()[1].n.querySelector('.chev').click();
+    assert.deepStrictEqual(inPlace(), [['338px', '259px'], '232px', 'pop sub drill tight', ['Fable 5.1', 'Low', 'High'], 'hidden', ''], 'the efforts no wider than the models, though they ask for 269'); d.body.click();
+    assert.deepStrictEqual(lists(500, strip), [['55px', ''], ['297px', '195px'], null], 'the profiles moved left for the models'); d.body.click();
+    // the sidebar: the models in the profiles' place and a model's efforts in theirs, at least as wide, nothing beside to keep in sight
+    window.innerWidth = 300; strip(); hover(row('claude (personal)')); assert.strictEqual($('#submenu'), null);
+    row('claude (personal)').querySelector('.chev').click(); submenuItems()[2].n.querySelector('.chev').click();
+    assert.deepStrictEqual(['#submenu', '#submenu2'].map((q) => [$(q).className, at($(q)), $(q).style.minWidth, $(q).style.top]), [['pop sub drill', ['8px', ''], '243px', '36px'], ['pop sub drill', ['8px', ''], '350px', '36px']]);
+    d.body.click(); putBack();
   }
   out.length = 0;
 }
@@ -2281,7 +2392,7 @@ window.close();
   p3.w.close();
 }
 
-// ---- a tab's icon is its profile's (note 205, A profile's icon): the tab strip, the footer's mark and the list's rows
+// ---- a tab's icon is its profile's (note 230, A profile's icon): the tab strip, the footer's mark and the list's rows
 // draw it by id; the vendors' own places keep the vendor's, or the company's in its place
 {
   const MARK = 'vscode-resource://host/mark.svg', FG = 'var(--vscode-foreground)', CUBE = 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg';
@@ -2419,7 +2530,7 @@ window.close();
   p5.w.close();
 }
 
-// ---- note 208: the line under an answer ends with ⑂ (fork up to it) and ⧉ (copy it); an answer read back gets one too
+// ---- note 221: the line under an answer ends with ⑂ (fork up to it) and ⧉ (copy it); an answer read back gets one too
 {
   const pf = page(ICONS); pf.out.length = 0;
   const tabsF = (a, b) => pf.host({ type: 'tabs', tabs: [with_(A, a), with_(B, b || {})], active: 'a' });
@@ -3094,7 +3205,7 @@ window.close();
       ['mine', 'off', '40', '200', '200', '—', 'off'],
     ], 'each folder: its switch, its counts, how it is searched, and what is happening to it; one section short is not a build in progress');
     assert.strictEqual(what(), 'Codebase search is on on this machine' + asOf, 'the head: the machine\'s switch, and when the panel was read');
-    // the totals (note 206): this window's folders that are searched (on, and not left out whole by .codebaseignore),
+    // the totals (note 241): this window's folders that are searched (on, and not left out whole by .codebaseignore),
     // summed; indexed, those up to date; by meaning as a whole once every one with sections is. The repositories' row
     // waits for the service's count
     assert.deepStrictEqual(sums(), [['', 'indexed', 'files', 'sections', 'with vectors', 'search'], ['this window', '2 of 5', '2,238', '14,000', '96%', 'by meaning in 2 of 4']]);
@@ -3133,7 +3244,7 @@ window.close();
     assert.deepStrictEqual(sums()[2].slice(4), ['—', '—'], 'nothing in it: neither');
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [f('works', 14, 94, 94)], totals: null, totalsWhy: 'The search service is not running, so the other repositories are not counted.' });
     assert.deepStrictEqual([sums()[1], box().querySelector('table.ixsum tr:nth-child(2) td:nth-child(2)').colSpan, box().querySelector('.ixnote')], [['repositories', 'The search service is not running, so the other repositories are not counted.'], 5, null], 'none counted: why, in the row');
-    // what the indexer is doing (note 206), as the status bar says it: the host tells every page as it changes; a line
+    // what the indexer is doing (note 241), as the status bar says it: the host tells every page as it changes; a line
     // under the head with its pause, and the footer's pill
     p9.host({ type: 'indexing', indexing: { state: 'indexing', ready: 7, copies: 10, why: null, job: { name: 'awp', phase: 'vectors', done: 50, total: 1300 } } });
     assert.deepStrictEqual([line().querySelector('.what').textContent, line().querySelector('button').textContent, btn.textContent, btn.classList.contains('spin'), btn.title],
@@ -3155,7 +3266,7 @@ window.close();
     assert.deepStrictEqual([line().querySelector('.what').textContent, btn.textContent], ['Indexing: 3 of 12 indexed', 'index 3/12'], 'as a push does');
     p9.host({ type: 'indexing', indexing: null });
     assert.deepStrictEqual([line(), btn.textContent], [null, 'index']);
-    // the tab's copies and their switches (note 206): the head says the machine's switch; a copy borrowing its value says
+    // the tab's copies and their switches (note 241): the head says the machine's switch; a copy borrowing its value says
     // from where, one with its own says so and offers the way back
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true,
       folders: [f('a', 10, 100, 100, { kind: 'checkout', from: 'workspace', place: '/git' }), f('b', 10, 100, 100, { kind: 'checkout', from: 'copy', place: '/git/b', back: '/git' }), f('c', 10, 100, 100, { kind: 'checkout', from: 'copy', place: '/git/c', back: null })] });
@@ -3170,7 +3281,7 @@ window.close();
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, home: '/home/u',
       folders: [f('works', 14, 94, 94, { kind: 'folder', from: 'workspace', place: '/home/u' }), f('d', 10, 100, 100, { kind: 'worktree', from: 'main', place: '/home/u/git/d' })] });
     assert.deepStrictEqual([rowText(1).trim(), rowText(2).trim()], ['on from workspace ~', 'on from main checkout ~/git/d']);
-    // what is happening to each folder, the first that holds (note 206): a copy set aside, the indexer at it, the queue
+    // what is happening to each folder, the first that holds (note 241): a copy set aside, the indexer at it, the queue
     // paused and why for a folder with work outstanding (not built, queued, or short of vectors; one up to date waits
     // on nothing), its place in the service's queue
     p9.host({ type: 'indexStatus', sid: 'c', at: AT, on: true, usable: true, meaning: true, folders: [
@@ -3228,7 +3339,7 @@ window.close();
     assert.deepStrictEqual([p9.shown(btn), p9.shown(box()), btn.getAttribute('aria-pressed')], [false, false, 'false'], 'no folder any more: the panel closes with the button');
     p9.w.close();
   }
-  // ---- Jira ticket keys in what is said, for the projects jay knows, open the ticket through jay (note 108)
+  // ---- Jira ticket keys in what is said, for the projects jay knows, open the ticket through jay (note 211)
   {
     const pj = page(ICONS); pj.out.length = 0;
     pj.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'a' });
@@ -3274,7 +3385,7 @@ window.close();
     assert.deepStrictEqual([all(), ans.innerHTML], [[], before], 'an empty list: the page as it was without jay');
     pj.w.close();
   }
-  // ---- a plain click on a link to the Jira part's site (a ticket, or a /wiki/ page while it shows pages) opens it there (note 130)
+  // ---- a plain click on a link to the Jira part's site (a ticket, or a /wiki/ page while it shows pages) opens it there (note 411)
   {
     const RULES = (pages, projects) => ({ type: 'linkRules', rules: { site: 'https://example.atlassian.net', pages, projects: projects || [] } });
     const pc = page(ICONS); pc.out.length = 0;
@@ -3327,7 +3438,7 @@ window.close();
     assert.deepStrictEqual([sent(), e.defaultPrevented, opened.splice(0)], [[], false, [W]], 'Ctrl-click keeps the browser');
     pc.w.close();
   }
-  // ---- the secret check on Send (note 110): the message waits, a strip says why, and the user decides
+  // ---- the secret check on Send (note 212): the message waits, a strip says why, and the user decides
   {
     const ps = page(ICONS); ps.out.length = 0;
     const settle = () => new Promise((r) => setTimeout(r, 20));
@@ -3451,7 +3562,7 @@ window.close();
     assert.deepStrictEqual(sends(), [{ type: 'send', sid: 'b', text: 'b once more: ' + GHU }], 'off for b at once');
     ps.w.close();
   }
-  // ---- the strip lists what it found (note 110): in a long message, such as a handoff from another session, each value
+  // ---- the strip lists what it found (note 212): in a long message, such as a handoff from another session, each value
   // is a row with its line, its rule and the text around it; a click selects it in the box, the next click its next place
   {
     const ps = page(ICONS); ps.out.length = 0;
@@ -4035,7 +4146,7 @@ window.close();
     assert.deepStrictEqual(order(), ['U:q', 'the answer', 'line', 'U:later', 'answer to later', 'the topic'], 'a result ends the turn it waited on');
     pq.w.close();
   }
-  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the page says when it is at the side bar's
+  // the side bar dragged closed (note 101, 2026-12-20): the page says when it is at the side bar's
   // minimum width, so the host can tell a drag that shut the side bar from Ctrl+B; an editor group is never that narrow
   {
     const pn = page(ICONS); pn.out.length = 0;

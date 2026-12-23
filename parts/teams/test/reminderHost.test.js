@@ -1,5 +1,5 @@
 'use strict';
-// The reminders' host (note 128): the minute tick, delivery to the companion or the dialog, answers and the badge.
+// The reminders' host (note 313): the minute tick, delivery to the companion or the dialog, answers and the badge.
 // A fake clock and timers, a store on a temp dir, a fake companion and dialog. Made-up meetings.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');

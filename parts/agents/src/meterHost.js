@@ -1,5 +1,5 @@
 'use strict';
-// The editor-facing half of the meter: polling, caching, each sign-in folder's own reading (note 205), the cost of the
+// The editor-facing half of the meter: polling, caching, each sign-in folder's own reading (note 230), the cost of the
 // machine's conversations for a tab on an API key or Bedrock, Codex's reading and its Bedrock settings, the OpenAI key's
 // move out of secret storage, and Claude's sign-in. The gauge itself is the footer of each tab; perch puts nothing in the
 // status bar.
@@ -27,7 +27,7 @@ const OFF_CLOUDS = { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0' }
 // for `claude --settings`, which ranks above the user's settings files: env.CLAUDE_CODE_USE_BEDROCK=1 in ~/.claude/settings.json
 // is applied over the process's environment, and so would a Vertex switch there be
 const SIGN_IN_SETTINGS = JSON.stringify({ env: OFF_CLOUDS });
-/** A sign-in for `email` that opens as before (note 205, "Where a sign-in opens"): the account to sign in as, and what to do if another is there. */
+/** A sign-in for `email` that opens as before (note 230, "Where a sign-in opens"): the account to sign in as, and what to do if another is there. */
 const asBefore = (email) => `Perch: sign in as ${email}. If claude.ai in your browser is signed in as another account, log out there first, or open the link the terminal shows in a private window.`;
 const unref = (t) => { if (t && typeof t.unref === 'function') t.unref(); return t; };
 /** A Claude Code folder as a sign-in is kept by: '' for ~/.claude (no CLAUDE_CONFIG_DIR), else its full path. */
@@ -83,7 +83,7 @@ class MeterHost {
     // told (dir, where) as a steered sign-in's page opens, and (dir, '') as the sign-in ends; dir as folderKey keys it
     this.onSignInOpened = null;
     this.loginPollMs = 2000;
-    this.pagePollMs = 250;             // how often a steered sign-in looks for the page Claude Code hands over (note 205)
+    this.pagePollMs = 250;             // how often a steered sign-in looks for the page Claude Code hands over (note 230)
     this.pageWaitMs = 15000;           // with none by then, its account is named as for a sign-in that opens as before
     // the sign-in folders the tabs are on, as their processes are given them (follow), and each folder's reading, by that
     // string: its meter, what the usage endpoint last said with its login, and its own backoff (readingOf)
@@ -228,7 +228,7 @@ class MeterHost {
   }
   /**
    * The cost of the machine's Claude conversations, estimated from its transcripts at list prices, as the footer draws it
-   * under a tab on an API key or Bedrock (note 205): the window's own reading while it counts cost, else the count made
+   * under a tab on an API key or Bedrock (note 230): the window's own reading while it counts cost, else the count made
    * for those tabs; "no data yet" before either.
    */
   costState() {
@@ -261,7 +261,7 @@ class MeterHost {
 
   /**
    * ChatGPT plan usage, as Codex last recorded it on this machine: the machine's ChatGPT login's, which the footer shows
-   * under a tab on that login only (note 205). A file read: no request is made.
+   * under a tab on that login only (note 230). A file read: no request is made.
    */
   codexState() {
     let u;
@@ -280,7 +280,7 @@ class MeterHost {
 
   /**
    * The OpenAI key an earlier build kept in VS Code's secret storage, moved into `file` (the OpenAI key's file, a path),
-   * where every install on the machine finds it, as the Anthropic key is kept (note 205). The file is written only when
+   * where every install on the machine finds it, as the Anthropic key is kept (note 230). The file is written only when
    * it is missing or empty (atomically, mode 600). A missing one is made new, never replacing one another install has
    * made since it was looked for, which is then read as found there (R28); an empty one is replaced. The secret is
    * deleted only once the file holds the key; a file holding another key (another install's) is left as it is, and so is
@@ -453,7 +453,7 @@ class MeterHost {
    * or until the wait runs out. The credentials of an old login may still be there, so their being there is not enough.
    * Resolves true when a new login is there. `steer`, for a sign-in whose page opens where login planned it: the page
    * Claude Code hands the script in its folder is looked for until it comes, then opened (openSignInPage), or given to
-   * the company's sign-in program when the steer has one (runSignInProgram, note 133); the folder goes with the
+   * the company's sign-in program when the steer has one (runSignInProgram, note 821); the folder goes with the
    * sign-in, and the program, still running, is stopped. `s.end(ok, why)` ends it, `why` kept for endedWhy: 'closed'
    * when the company's sign-in window was closed, else ''.
    * @param {{ plan: { argv: string[], where: string, private: boolean }|null, dir: string, email?: string,
@@ -503,7 +503,7 @@ class MeterHost {
     return s.done;
   }
 
-  // ---- where a sign-in opens (note 205, "Where a sign-in opens")
+  // ---- where a sign-in opens (note 230, "Where a sign-in opens")
   /**
    * Whether a sign-in's page can be opened where its account is: on Linux or macOS, with the browser on this machine.
    * Not in a remote window, nor in VS Code on the web, whose browser is on another machine; not on Windows.
@@ -549,14 +549,14 @@ class MeterHost {
       return;
     }
     if (plan) this.trace(`sign-in: ${plan.argv[0]} didn't start, so the page goes to the system's browser`);
-    // the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again (ruling 7, note 130)
+    // the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again (ruling 7, note 411)
     Promise.resolve(vscode.env.openExternal(url)).catch((e) => this.trace(`sign-in: the page couldn't be opened: ${(e && e.message) || e}`));
     if (email) vscode.window.showInformationMessage(why ? `Perch: ${why}, so the sign-in opened in your browser: ${asBefore(email).slice('Perch: '.length)}` : asBefore(email));
     this.signInOpened(folder, 'your browser');
   }
 
   /**
-   * The page Claude Code handed over, `url`, given to the company's sign-in program (`steer.program`, note 133), the
+   * The page Claude Code handed over, `url`, given to the company's sign-in program (`steer.program`, note 821), the
    * callback prefix after it: the `redirect_uri` the page names, on this machine. The program opens it in its own
    * browser, where the company's other sign-ins are, and once it runs it is said so, and where the page opened told;
    * one that can't be started (not installed yet, its company file already there, say) is said nothing of, and the
@@ -626,7 +626,7 @@ class MeterHost {
    * folder of its own, else in ~/.claude. One at a time: pressed again while one waits, its terminal is brought back.
    * Given `email`, the account it is for, its page opens where that account is, or, with `privateWindow`, in a private
    * window, where this machine's browser allows (openingFor); else as before, with a notice naming the account. Given
-   * `program`, the company's sign-in program (note 133), its page goes to that program wherever a page can be handed
+   * `program`, the company's sign-in program (note 821), its page goes to that program wherever a page can be handed
    * over (steerable), the plan kept for when the program doesn't open it (runSignInProgram).
    * Returns true when a sign-in was opened, false when none was.
    * @param {{ claudeDir?: string, email?: string, privateWindow?: boolean,
@@ -652,11 +652,11 @@ class MeterHost {
     const own = folderKey(claudeDir);
     const program = this.loginProgram();
     if (program) {
-      // Where its page opens (note 205, "Where a sign-in opens"): Claude Code opens it with the program BROWSER names, here
+      // Where its page opens (note 230, "Where a sign-in opens"): Claude Code opens it with the program BROWSER names, here
       // a script in a folder of the sign-in's own that hands the page over (SignInBrowser.makeCatcher), and the page is
       // opened as planned (watchSignIn). Asked only where it can be steered, so a sign-in that can't opens at once. None
       // opens after the window closes, or after Remove ended it meanwhile (endSignIn). With the company's program (note
-      // 133), the page is handed over for it even with no plan, which is then for when it doesn't open the page
+      // 821), the page is handed over for it even with no plan, which is then for when it doesn't open the page
       let opening = null, catcher = null;
       const toProgram = !!companyProgram && this.steerable();
       if (toProgram || (this.steerable() && (email || privateWindow))) {
@@ -695,7 +695,7 @@ class MeterHost {
   }
 
   /**
-   * How to sign a sign-in's folder of its own out (Remove, note 205): Claude Code's own `auth logout`, by the program a
+   * How to sign a sign-in's folder of its own out (Remove, note 230): Claude Code's own `auth logout`, by the program a
    * sign-in runs (loginProgram), in a sign-in terminal's environment (signInEnv), Bedrock and Vertex off so that its
    * login is revoked as well as forgotten, and with the keys and token the profile's process runs without blanked
    * (SIGN_IN_CLEARS), as that process has them. `{ argv, env }`, env whole, for a run without a shell; null when there is

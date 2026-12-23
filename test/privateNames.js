@@ -1,6 +1,6 @@
 'use strict';
 // The names the tests keep out of tracked files live in a file git does not track, in the clone's git folder
-// (info/private-names.json, note 119). Errors here name the group and the index, never a name.
+// (info/private-names.json, note 910). Errors here name the group and the index, never a name.
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');

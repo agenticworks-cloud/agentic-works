@@ -1,5 +1,5 @@
 'use strict';
-// The central Permissions tab: its pure page parts and its panel host (note 108, "The central tab").
+// The central Permissions tab: its pure page parts and its panel host (note 710, "The central tab").
 process.exitCode = 1;
 const assert = require('assert');
 const T = require('../src/permissionsTab.js');

@@ -1,5 +1,5 @@
 'use strict';
-// The actions of a profile's row on Agentic Works' Connections page (note 205): perch.profileAction, and its Rename and
+// The actions of a profile's row on Agentic Works' Connections page (note 230): perch.profileAction, and its Rename and
 // Remove; Rename's renameTo is the footer list's rename too, and moveTo the footer list's moves. PerchView keeps the
 // entry points (profileAction, and removingFolder, which a tab's send asks); each function here is given the window's
 // PerchView (`view`).
@@ -16,7 +16,7 @@ const LOGOUT_MS = 15000;   // Remove waits this long at most for a folder's sign
 const ROW_ACTIONS = ['signIn', 'deviceCode', 'change', 'rename', 'remove', 'add'];   // what a profile's row asks of perch.profileAction
 
 /**
- * What a profile made for itself, where Agentic Works makes it (note 205), which Remove deletes: a sign-in's folder,
+ * What a profile made for itself, where Agentic Works makes it (note 230), which Remove deletes: a sign-in's folder,
  * profiles/<id>/claude (`folder`, as listed, or null), and its key or gateway file in profiles/<id>/ (`files`). What it
  * names anywhere else is not its own, made or not (~/.claude, Connect Claude's key and gateway files, a list written by
  * hand): left as it is.
@@ -35,12 +35,12 @@ function madeBy(p, home) {
  */
 function whatGoes(p, home, view) {
   const made = madeBy(p, home), kind = made.folder ? folderKind(made.folder, home, p.id) : '';
-  // an own folder on an account another Claude profile is on isn't signed out (note 133): that profile's name
+  // an own folder on an account another Claude profile is on isn't signed out (note 821): that profile's name
   const shared = made.folder && (kind === 'none' || kind === 'own') ? view.accountSharedWith(p) : '';
   return { made, kind: kind === 'none' ? 'own' : kind, shared };
 }
 /**
- * What Remove's modal says (note 205, R57, R58): what goes, or that nothing does; this window's tabs on it; the turns it
+ * What Remove's modal says (note 230, R57, R58): what goes, or that nothing does; this window's tabs on it; the turns it
  * stops. A folder that is a link, or no folder of its own, goes alone, and nothing is signed out through it; nor is an
  * own folder whose account `shared` (another profile's name) is on too.
  */
@@ -73,7 +73,7 @@ function keptTail({ stopped, signedOut }) {
 }
 
 /**
- * What a profile's row asks (perch.profileAction, note 205, R56): `signIn`, a Claude sign-in's Sign In or ChatGPT's Log
+ * What a profile's row asks (perch.profileAction, note 230, R56): `signIn`, a Claude sign-in's Sign In or ChatGPT's Log
  * In; `deviceCode`, ChatGPT's Device Code; `change`, Change…, the panel on its way's form; `rename`; `remove`; and
  * `add`, Add a profile…, the panel in add mode from no tab, so that none moves. An action its profile has not, or one
  * there is not, does nothing, which the output says; a profile no longer listed is said. Resolves once a rename or a
@@ -118,7 +118,7 @@ async function renameFromRow(view, p) {
   else view.trace(`profiles: Rename on ${p.id}: ${kept.reason}`);
 }
 /**
- * Profile `id` renamed to `name`, trimmed: Rename's on the Connections page, and the footer's list's (its ✎, note 205),
+ * Profile `id` renamed to `name`, trimmed: Rename's on the Connections page, and the footer's list's (its ✎, note 230),
  * judged on the list as it is now, since another window may have changed it meanwhile, and written through the store,
  * which tells every page. Null once renamed, or named so already; else what kept its name, `{ kind, reason }`: `gone`, no
  * longer listed; `company`, the company's, which the company file names; `name`, one that can't be used (P.nameError's
@@ -140,7 +140,7 @@ function renameTo(view, id, name) {
 }
 
 /**
- * Profile `id` moved before profile `before`, or last for none: the footer list's drag, and Alt+↑/↓ there (note 205), the
+ * Profile `id` moved before profile `before`, or last for none: the footer list's drag, and Alt+↑/↓ there (note 230), the
  * company's too. Judged on the list as it is now, since another window may have changed it meanwhile, and written
  * through the store, which tells every page; the Connections page's rows follow. Null once moved, or where it was
  * already; else what kept the order, `{ kind, reason }`: `gone`, the one moved or the one to go before no longer listed;
@@ -228,7 +228,7 @@ async function removeAsked(view, p) {
     else fail(q.name, reason);
     return;
   }
-  // off the list: its account goes with it (note 205); one that can't be written is said in the output, and is no other's
+  // off the list: its account goes with it (note 230); one that can't be written is said in the output, and is no other's
   try { removeAccount(view.accountsFile(), q.id); } catch (e) { view.trace(`profiles: ${q.id}: its account entry could not be deleted: ${why(e)}`); }
   try { PI.removeIcon(view.iconsFile(), q.id); } catch (e) { view.trace(`profiles: ${q.id}: its icon entry could not be deleted: ${why(e)}`); }
   view.readIconPicks();

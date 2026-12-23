@@ -67,7 +67,7 @@ assert.strictEqual(normalizeClaudeModels([{ value: 'default', resolvedModel: 'cl
 assert.deepStrictEqual(normalizeClaudeModels([{ value: 'opus', displayName: 'Opus' }]).defaultModel, { label: '', model: '', description: '', efforts: [], defaultEffort: '' });
 assert.strictEqual(normalizeClaudeModels([]), null); assert.strictEqual(normalizeClaudeModels(undefined), null);
 
-// fast mode (the footer's toggle, note 110): a model Claude Code says has it is marked `fast`, and so is the default
+// fast mode (the footer's toggle, note 212): a model Claude Code says has it is marked `fast`, and so is the default
 // when the model a new session starts on has it. No other entry has the key, so a catalog without it reads as before
 const FAST = [
   { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best', supportsEffort: true, supportedEffortLevels: L, supportsFastMode: true },

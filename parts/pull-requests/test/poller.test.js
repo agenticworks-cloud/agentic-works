@@ -1,5 +1,5 @@
 'use strict';
-// Poller (design 101, "Polling").
+// Poller (design 530, "Polling").
 const test = require('node:test'); const assert = require('node:assert');
 const { createPoller, pickInterval, UNFOCUSED_FACTOR, BACKOFF_START_MS, BACKOFF_MAX_MS } = require('../src/poller');
 const { GitHubError } = require('../src/github');

@@ -1,5 +1,5 @@
 'use strict';
-// Signing in (design 201). Every way to sign in returns the same Auth object, which the rest of chirp uses for tokens:
+// Signing in (design 311). Every way to sign in returns the same Auth object, which the rest of chirp uses for tokens:
 //   { method, accessToken(), refresh(), tenantId(), account(), signIn(opts), hasChannels(), hasMail(), hasCalendar(), signOut() }
 const { createTokenStore, SignInNeeded, Offline } = require('./tokenStore');
 
@@ -13,10 +13,10 @@ const AUTHORITY = authorityFor(DEFAULT_TENANT);
 const adminConsentLink = (clientId, tenant) => `${LOGIN}/${tenant || DEFAULT_TENANT}/adminconsent?client_id=${clientId}`;
 const CHAT_SCOPES = ['User.Read', 'Chat.ReadWrite', 'ChatMessage.Send', 'Chat.Create', 'User.ReadBasic.All', 'offline_access'];
 const CHANNEL_SCOPES = ['Team.ReadBasic.All', 'Channel.ReadBasic.All', 'ChannelMessage.Read.All', 'ChannelMessage.Send'];
-// Mail (note 117) is a step of its own, asked by name: the app's registration doesn't list it, so the admin approval
+// Mail (note 320) is a step of its own, asked by name: the app's registration doesn't list it, so the admin approval
 // link never asks a company to approve it. Only Mail.Read and Mail.Send: nothing here changes a mailbox.
 const MAIL_SCOPES = ['Mail.Read', 'Mail.Send'];
-// The calendar (note 128) is asked as mail is, by name: Calendars.Read only, since nothing here changes a calendar.
+// The calendar (note 313) is asked as mail is, by name: Calendars.Read only, since nothing here changes a calendar.
 const CALENDAR_SCOPES = ['Calendars.Read'];
 
 class SignInCancelled extends Error { constructor() { super('Sign-in was cancelled'); this.name = 'SignInCancelled'; } }
@@ -75,7 +75,7 @@ const calendarIn = (scopes) => (!scopes || !scopes.length ? null : scopes.some((
 
 const accountOf = (token, tenant) => { const c = claims(token); return c && c.oid ? { id: c.oid, username: c.upn, name: c.name, tenantId: c.tid || tenant || null } : null; };
 
-/** The token file another tool keeps (design 101, "Signing in"), as an Auth. */
+/** The token file another tool keeps (design 310, "Signing in"), as an Auth. */
 function createTokenFileAuth({ file, fetch }) {
   const store = createTokenStore({ file, fetch });
   let last = null;
@@ -99,7 +99,7 @@ const FALLBACK_NOTE = "Your editor's Microsoft sign-in can't be used; using a si
 const CODE_FALLBACK_NOTE = "The app doesn't allow sign-in codes; using the editor's Microsoft sign-in";
 
 /**
- * Picks the way to sign in (design 201, "Choosing a way"), building each method only when it's needed.
+ * Picks the way to sign in (design 311, "Choosing a way"), building each method only when it's needed.
  * @param o.method   'auto' | 'editor' | 'deviceCode' | 'tokenFile'
  * @param o.tokenFile  the configured path, or ''
  * @param o.preferCode  auto tries the sign-in code first (a company's own app: it needs no redirect for the editor)

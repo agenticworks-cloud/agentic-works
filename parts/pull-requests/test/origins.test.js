@@ -1,5 +1,5 @@
 'use strict';
-// Background lookups of this machine's chat for each PR (design 101, "Where a PR was made").
+// Background lookups of this machine's chat for each PR (design 530, "Where a PR was made").
 const test = require('node:test'); const assert = require('node:assert');
 const { createLocalOrigins, RETRY_MISS_MS } = require('../src/origins');
 const { parseOrigin, originLines } = require('../src/origin');

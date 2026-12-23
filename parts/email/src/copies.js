@@ -1,7 +1,7 @@
 'use strict';
 // Each open email thread as a plain-text file under ~/.cache/agentic-works/copies/email, so an agent can read it; and
-// at the top of ~/.cache/agentic-works, current.email as a copy of the one most recently in front (note 117, "What
-// agents read"), and needs-you.email, the list of what needs him, with each thread's TL;DR (note 129). The Teams
+// at the top of ~/.cache/agentic-works, current.email as a copy of the one most recently in front (note 320, "What
+// agents read"), and needs-you.email, the list of what needs him, with each thread's TL;DR (note 630). The Teams
 // part's mirror, adapted: folders mode 700, files mode 600, each written to a temp file and renamed.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -53,7 +53,7 @@ function block(m, hide = (t) => t) {
 }
 
 /**
- * The header lines of the thread's TL;DR (note 129), after the three that name it: its lines are hidden already, and
+ * The header lines of the thread's TL;DR (note 630), after the three that name it: its lines are hidden already, and
  * each is kept to one line, as the names above are. None without one, or with lines that are no list (a record another
  * build wrote).
  */
@@ -62,7 +62,7 @@ function tldrHead(tldr) {
   return headerLines(Object.assign({}, tldr, { lines: tldr.lines.map(oneLine) }), '# ');
 }
 
-/** The thread as text: `{ conversationId, subject, messages }`, messages oldest first; `tldr` its TL;DR (note 129). */
+/** The thread as text: `{ conversationId, subject, messages }`, messages oldest first; `tldr` its TL;DR (note 630). */
 function formatThread(thread, hide = (t) => t, tldr = null) {
   const messages = (thread.messages || []).slice(-HISTORY_CAP);
   const people = [];
@@ -82,7 +82,7 @@ function formatThread(thread, hide = (t) => t, tldr = null) {
  *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
  *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
  *  @param log told what the list could not do, and a needs-you.email that could not be written
- *  @param tldrOf(conversationId) the thread's TL;DR (note 129), or null: a copy's header carries it */
+ *  @param tldrOf(conversationId) the thread's TL;DR (note 630), or null: a copy's header carries it */
 function createCopies({ dir, currentFile = path.join(dir, CURRENT), listFile = path.join(path.dirname(currentFile), LIST), enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {}, tldrOf = () => null }) {
   // conversation id -> { path, key, tldrAt: the `at` of the TL;DR the copy was last written with, or null }
   const entries = new Map();
@@ -115,7 +115,7 @@ function createCopies({ dir, currentFile = path.join(dir, CURRENT), listFile = p
     }
     const fresh = !e;
     if (!e) { e = { path: desired, key: 'email:' + thread.conversationId, tldrAt: null }; entries.set(thread.conversationId, e); }
-    // the TL;DR as it is now (note 129); one that can't be had is none, and the copy is written all the same. Its `at`
+    // the TL;DR as it is now (note 630); one that can't be had is none, and the copy is written all the same. Its `at`
     // is kept before the write: a copy that can't be written is tried again at its tab's next read, not at each refresh
     const tldr = trace(() => tldrOf(thread.conversationId)) || null;
     e.tldrAt = tldr ? tldr.at : null;
@@ -162,7 +162,7 @@ function createCopies({ dir, currentFile = path.join(dir, CURRENT), listFile = p
       }
       return false;
     },
-    /** Writes needs-you.email, the list of what needs him (note 129), unless its text is the one last written and the
+    /** Writes needs-you.email, the list of what needs him (note 630), unless its text is the one last written and the
      *  file is still there: one removed from outside (another window's Sign Out or switch, or by hand) comes back. A
      *  write that fails is tried again at the next call, and logged once: again only after one has worked, or the list
      *  was dropped. Never throws. */

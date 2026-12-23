@@ -6,7 +6,7 @@
 // so a side bar left on one, or closed, records `none` and starts as VS Code starts it.
 // The side bar dragged closed (docs/notes/101, 2026-12-20): VS Code hides the side bar when its edge is dragged under
 // its minimum width (170 px). A view's page says when it is at that width, so a view hiding then was dragged shut, not
-// hidden with Ctrl+B; with agenticWorks.sideBar.keep on, the side bar is opened again on it.
+// hidden with Ctrl+B; with agenticWorks.sideBar.keep on, the side bar is opened again, on its own last view.
 
 const KEY = 'agenticWorks.sideBar.last';
 const WAIT_MS = 1000;
@@ -47,20 +47,41 @@ class SideBarMemory {
     // hidden while at the side bar's minimum width: dragged shut, not hidden with Ctrl+B or the activity bar, which
     // leave the width alone. With the setting on it is opened again once the drag is over (DRAG_MS from the last hide),
     // and no `none` is recorded while that waits
-    if (this.narrow.has(container) && this.keep()) {
+    // A view hides at that width for a click on the activity bar too, so nothing waits while another of ours shows
+    if (this.narrow.has(container) && this.keep() && !this.visible.size) {
       const hadEditor = !!this.editorActive();
       this.dragTimer = this.setTimer(() => {   // a show cancels it (above), and so does dispose()
         this.dragTimer = null;
-        this.reopen(container, hadEditor, true);
+        this.afterDrag(hadEditor);
       }, DRAG_MS);
       return;
     }
+    this.waitNone();
+  }
+
+  // one of ours replacing another hides the first before it shows the second: wait a second before `none`
+  waitNone() {
     if (this.visible.size || this.noneTimer) return;
-    // one of ours replacing another hides the first before it shows the second: wait a second before `none`
     this.noneTimer = this.setTimer(() => {
       this.noneTimer = null;
       if (!this.visible.size && !this.disposed) this.write('none');
     }, WAIT_MS);
+  }
+
+  // The drag is over, and none of ours shows. The side bar is closed first, so VS Code's record of it, which a drag can
+  // leave saying shown while it is hidden, agrees with the screen; then "Focus into Primary Side Bar" shows it on its
+  // own last view: ours after a drag, and the one he picked when the hide was a click on the activity bar for a view
+  // not ours (opening ours by name undid that click: Sean, 2026-12-22). It never switches views. Then `none` waits its
+  // second: one of ours showing drops it
+  async afterDrag(hadEditor) {
+    try {
+      await this.run('workbench.action.closeSidebar');
+      await this.run('workbench.action.focusSideBar');
+      if (hadEditor) await this.run('workbench.action.focusActiveEditorGroup');
+    } catch (err) {
+      this.log(`Agentic Works could not reopen the side bar's view: ${err && err.message}`);
+    }
+    this.waitNone();
   }
 
   // a view's page saying it is at the side bar's minimum width, or wide again (src/sideBarTell.js passes it on)
@@ -71,11 +92,9 @@ class SideBarMemory {
   }
 
   // the side bar opened on one of our views. Opening a container focuses it: with `hadEditor` (an editor tab was
-  // active) the focus goes back to its group. `closeFirst` (after a drag): the side bar is closed first, so VS Code's
-  // record of it, which a drag can leave saying shown while it is hidden, agrees with the screen before it opens
-  async reopen(container, hadEditor = !!this.editorActive(), closeFirst = false) {
+  // active) the focus goes back to its group. At a start only: after a drag it is afterDrag()
+  async reopen(container, hadEditor = !!this.editorActive()) {
     try {
-      if (closeFirst) await this.run('workbench.action.closeSidebar');
       await this.run(`workbench.view.extension.${container}`);
       if (hadEditor) await this.run('workbench.action.focusActiveEditorGroup');
     } catch (err) {

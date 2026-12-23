@@ -1,11 +1,13 @@
 'use strict';
-// What the person changed against what the company file says (note 137). A tracked setting the person changed is
-// theirs and is kept; one they left alone takes the company file's value. ~/.config/agentic-works/own-choices.json
-// holds { chosen: { key: value }, written: { key: value } }: chosen is what the person set, written is what Agentic
-// Works last wrote itself (its own write is not a choice).
+// What the person changed against what the company file says (note 822). A tracked setting the person changed is
+// theirs and is kept; one they left alone takes the company file's value. Each install (installOf) keeps a record,
+// { userDir, chosen: { key: value }, written: { key: value } }: userDir is the User folder of the VS Code whose settings
+// it is about, chosen is what the person set, written is what is no choice of theirs: what Agentic Works last wrote
+// itself, or the company's value where a setting had it already.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 
 const PART_IDS = ['agents', 'email', 'jira', 'pullRequests', 'repos', 'teams'];
@@ -55,21 +57,57 @@ function companyField(key) {
   return Object.prototype.hasOwnProperty.call(FIELDS, key) ? FIELDS[key].at.slice() : undefined;
 }
 
-function choicesFile({ home = os.homedir() } = {}) {
-  return path.join(home, '.config', 'agentic-works', 'own-choices.json');
+const hasOwn = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
+const configDir = (home) => path.join(home, '.config', 'agentic-works');
+
+// An install: one profile of one VS Code or, with VS Code in a browser, that browser. Each has its own icons and extension
+// state (globalState), and so a record of its own, by an id kept in that state: its folder of global storage doesn't tell
+// profiles apart. Its settings may be another's too (every browser on one code-server, a profile that uses the default
+// one's): fromRecords. { id, choices: its record, lock: its activity bar helper's, userDir: the VS Code's User folder,
+// null without a storage folder }.
+const INSTALL_ID_KEY = 'agenticWorks.installId';   // src/activity-bar.py finds the profile's database by it
+const INSTALL_ID = /^[0-9a-f]{16}$/;
+function installOf(context, { home = os.homedir(), log = () => {} } = {}) {
+  let id = context.globalState.get(INSTALL_ID_KEY);
+  if (typeof id !== 'string' || !INSTALL_ID.test(id)) {
+    id = randomBytes(8).toString('hex');
+    Promise.resolve(context.globalState.update(INSTALL_ID_KEY, id))
+      .catch((err) => log(`Company choices: this install's id could not be kept: ${(err && err.message) || err}`));
+  }
+  const at = (ext) => path.join(configDir(home), 'own-choices', `${id}.${ext}`);
+  const storage = context.globalStorageUri && context.globalStorageUri.fsPath;
+  return { id, choices: at('json'), lock: at('lock'), userDir: storage ? path.dirname(path.dirname(storage)) : null };
+}
+
+// The one record, and the one lock, that every VS Code of a home shared in 1.1.51 to 1.1.54
+function sharedFiles({ home = os.homedir() } = {}) {
+  return { choices: path.join(configDir(home), 'own-choices.json'), lock: path.join(configDir(home), 'activity-bar.lock') };
 }
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-// a missing or unreadable file reads as nothing chosen, nothing written; never throws
+// a missing or unreadable file reads as nothing chosen, nothing written; never throws. The record all shared before names
+// no userDir
 function readChoices(file) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!isObject(data)) return { chosen: {}, written: {} };
-    return { chosen: isObject(data.chosen) ? data.chosen : {}, written: isObject(data.written) ? data.written : {} };
+    return { ...(typeof data.userDir === 'string' ? { userDir: data.userDir } : {}),
+      chosen: isObject(data.chosen) ? data.chosen : {}, written: isObject(data.written) ? data.written : {} };
   } catch {
     return { chosen: {}, written: {} };
   }
+}
+
+// Every record of a home, the one changed last first: each install's, and the one all shared before
+function allRecords({ home = os.homedir() } = {}) {
+  const dir = path.join(configDir(home), 'own-choices');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && INSTALL_ID.test(f.slice(0, -5))); } catch { /* none yet */ }
+  const changed = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+  return [...names.map((f) => path.join(dir, f)), sharedFiles({ home }).choices]
+    .map((file) => ({ ...readChoices(file), at: changed(file) }))
+    .sort((a, b) => b.at - a.at);
 }
 
 // mode 0600, written to a temp file and renamed in
@@ -88,157 +126,212 @@ function writePrivate(file, text) {
 }
 
 function writeChoices(file, data) {
-  writePrivate(file, `${JSON.stringify({ chosen: data.chosen || {}, written: data.written || {} }, null, 2)}\n`);
+  writePrivate(file, `${JSON.stringify({ userDir: data.userDir, chosen: data.chosen || {}, written: data.written || {} }, null, 2)}\n`);
 }
 
-// A setting now holds `value`. When that is not what Agentic Works wrote, it is the person's choice, unless it is the
-// company's value (or, with the company setting nothing, Agentic Works' own default): then the company is followed again.
+// One change to an install's record, made by change(data) on what the file holds by now: another window, or an event
+// since, may have changed it. Written only where that changed something: fromRecords goes by which was changed last
+function changeChoices({ choices, userDir }, change) {
+  const data = readChoices(choices);
+  const before = JSON.stringify(data);
+  change(data);
+  if (JSON.stringify(data) !== before) writeChoices(choices, { ...data, userDir });
+}
+
+// A tracked setting as `config` (vscode.workspace.getConfiguration()) has it: the person's own value, or its default
+// where it isn't set; and the value that counts as no change when the company sets nothing
+function settingNow(config, key) {
+  const info = config.inspect ? config.inspect(key) : null;
+  const set = Boolean(info) && info.globalValue !== undefined;
+  const value = set ? info.globalValue : (info ? info.defaultValue : config.get(key));
+  return { value, set, byDefault: defaultFor(key, info ? info.defaultValue : undefined) };
+}
+
+// whether a value is the company's or, with the company setting nothing, Agentic Works' own default
+function follows(key, value, company, defaultValue) {
+  const theirs = companyValue(company, key);
+  return isDeepStrictEqual(value, theirs === undefined ? defaultValue : theirs);
+}
+
+// A setting now holds `value`. When that is not what Agentic Works wrote, it is the person's choice, unless it follows the
+// company: then it counts as written, whoever set it, and a choice recorded before is dropped. Agentic Works writes nothing
+// over a choice, so with one recorded, a value it once wrote is the person's too.
 function noteChange(data, key, value, company, defaultValue) {
   if (!Object.prototype.hasOwnProperty.call(TRACKED, key)) return data;
   data.chosen = data.chosen || {};
   data.written = data.written || {};
-  const theirs = companyValue(company, key);
-  const follows = theirs === undefined ? isDeepStrictEqual(value, defaultValue) : isDeepStrictEqual(value, theirs);
-  if (follows) delete data.chosen[key];
-  else if (!(Object.prototype.hasOwnProperty.call(data.written, key) && isDeepStrictEqual(value, data.written[key]))) data.chosen[key] = value;   // Agentic Works' own write is no choice
+  const own = !hasOwn(data.chosen, key) && hasOwn(data.written, key) && isDeepStrictEqual(value, data.written[key]);
+  if (follows(key, value, company, defaultValue)) {
+    delete data.chosen[key];
+    data.written[key] = value;
+  } else if (!own) data.chosen[key] = value;
   return data;
 }
 
-// The company file was just published (read back): choices equal to its values are dropped, then each tracked setting
-// the person did not choose takes the company's value. `written` is set before update() runs, so the change event it
-// fires is recognised as Agentic Works' own (persist(data), when given, puts it in the file first: another window
-// sees the event too). A failed update is not recorded and does not stop the others.
-async function applyCompany(data, company, { current, update, persist }) {
-  data.chosen = data.chosen || {};
-  data.written = data.written || {};
+// At each start: whose a value is that doesn't follow the company, when it isn't the choice recorded here. Another
+// install may share these settings, and only those open as the person changes one record it: the home's records say
+// (`records()`, allRecords, read only when needed), of those that have the value the one changed last. Chosen there, it
+// is the person's here too; written, it is no choice, and one recorded here before is dropped. A record that names another
+// User folder than `userDir`, this VS Code's, is about other settings: it counts only when none about these has the
+// value, and only for a setting set here, which may have come with a copy of them. One that isn't set here takes no
+// choice away: a settings file broken for the moment reads as the defaults. `now(key)` is settingNow's. The bar is left
+// out: it is one profile's.
+function fromRecords(data, company, now, records, userDir) {
+  let all = null;
   for (const key of SETTINGS) {
-    const theirs = companyValue(company, key);
-    if (theirs !== undefined && Object.prototype.hasOwnProperty.call(data.chosen, key) && isDeepStrictEqual(data.chosen[key], theirs)) delete data.chosen[key];
+    const { value, set, byDefault } = now(key);
+    const same = (o) => hasOwn(o, key) && isDeepStrictEqual(o[key], value);
+    if (same(data.chosen) || follows(key, value, company, byDefault)) continue;
+    all = all || records();
+    const known = all.filter((r) => same(r.chosen) || same(r.written));
+    const here = known.find((r) => !r.userDir || r.userDir === userDir);
+    const last = here || (set ? known[0] : undefined);
+    if (last && same(last.chosen)) data.chosen[key] = value;
+    else if (here && set) delete data.chosen[key];
   }
+  return data;
+}
+
+// For Publish: the choices as the settings have them now. One may have been changed again where this install didn't see it
+// (closed at the time).
+function choicesNow(data, company, now) {
   for (const key of SETTINGS) {
-    const theirs = companyValue(company, key);
-    if (theirs === undefined || Object.prototype.hasOwnProperty.call(data.chosen, key)) continue;
-    if (isDeepStrictEqual(current(key), theirs)) continue;
-    const before = data.written[key];
-    const had = Object.prototype.hasOwnProperty.call(data.written, key);
-    data.written[key] = theirs;
+    if (!hasOwn(data.chosen, key)) continue;
+    const { value, byDefault } = now(key);
+    noteChange(data, key, value, company, byDefault);
+  }
+  return data;
+}
+
+// At each start: a choice equal to the company's value is dropped, and each tracked setting the person did not choose takes
+// the company's value. All of those are noted as written, one that has the value already too (as in noteChange), before
+// the first update() runs: the change event an update fires reads the record, here and in another window, and must find
+// it Agentic Works' own. An update that fails is taken out again and does not stop the others. `record(change)` is
+// changeChoices, on this install's record.
+async function applyCompany(record, company, { current, update }) {
+  const writes = [];
+  record((data) => {
+    for (const key of SETTINGS) {
+      const theirs = companyValue(company, key);
+      if (theirs === undefined) continue;
+      if (hasOwn(data.chosen, key) && !isDeepStrictEqual(data.chosen[key], theirs)) continue;
+      delete data.chosen[key];
+      if (!isDeepStrictEqual(current(key), theirs)) writes.push({ key, theirs, before: data.written[key] });
+      data.written[key] = theirs;
+    }
+  });
+  for (const { key, theirs, before } of writes) {
     try {
-      if (persist) persist(data);   // in the file before the write, for another window's change event
       await update(key, theirs);
     } catch {
-      if (had) data.written[key] = before; else delete data.written[key];
+      record((data) => { data.written[key] = before; });   // undefined, with none before: left out of the file
     }
   }
-  return data;
 }
 
-// ---- The activity bar (note 137). VS Code keeps it in its state database and writes that back from memory when it
+// ---- The activity bar (note 822). VS Code keeps it in its state database and writes that back from memory when it
 // exits, so a write while it runs is lost: src/activity-bar.py, spawned detached, waits for VS Code's main process to
-// exit and then writes. One helper waits at a time: the lock file holds its pid and the bar it will write.
+// exit and then writes. One helper waits at a time for an install: its lock holds the helper's pid, the bar it will write
+// and the one it expects to find.
 
-function activityBarLock({ home = os.homedir() } = {}) {
-  return path.join(home, '.config', 'agentic-works', 'activity-bar.lock');
-}
-
-// { pid, wanted }, plus `skipped: true` when the helper found the person had changed the bar while it waited and so
-// wrote nothing (src/activity-bar.py marks it); null when there is no lock or it can't be read
+// { pid, wanted, expect }, plus `skipped: true` when the helper found the person had changed the bar while it waited and
+// so wrote nothing (src/activity-bar.py marks it). The lock all shared before has no `expect`. null when there is no lock
+// or it can't be read
 function readLock(file) {
   try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!isObject(data) || !Number.isInteger(data.pid) || data.pid <= 0 || !FIELDS[ACTIVITY_BAR].is(data.wanted)) return null;
-    return data.skipped === true ? { pid: data.pid, wanted: data.wanted, skipped: true } : { pid: data.pid, wanted: data.wanted };
+    const { pid, wanted, expect, skipped } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!Number.isInteger(pid) || pid <= 0 || !FIELDS[ACTIVITY_BAR].is(wanted)) return null;
+    return { pid, wanted, expect, ...(skipped === true ? { skipped } : {}) };
   } catch {
     return null;
   }
 }
 
-function writeLock(file, { pid, wanted }) {
-  writePrivate(file, `${JSON.stringify({ pid, wanted })}\n`);
+function writeLock(file, { pid, wanted, expect }) {
+  writePrivate(file, `${JSON.stringify({ pid, wanted, expect })}\n`);
 }
 
 function removeLock(file) {
   try { fs.unlinkSync(file); } catch { /* not there */ }
 }
 
-// True while pid runs and is the helper: a pid used again by another program is not (it must never be stopped). Async:
-// without /proc (macOS), `ps` answers, given half a second; the extension host never waits on it.
-async function helperAlive(pid) {
+// The command line of the helper that runs as pid, its arguments apart by a NUL (/proc) or a space (ps): '' when it is
+// gone, or the pid is another program's by now (which must never be stopped). Async: without /proc (macOS), `ps`
+// answers, given half a second; the extension host never waits on it.
+async function helperCommand(pid) {
   try {
     process.kill(pid, 0);
   } catch (err) {
-    if (!err || err.code !== 'EPERM') return false;
+    if (!err || err.code !== 'EPERM') return '';
   }
+  let command;
   try {
-    return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('activity-bar.py');
-  } catch { /* no /proc (macOS), or gone */ }
-  return new Promise((resolve) => {
-    require('node:child_process').execFile('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 500 },
-      (err, stdout) => resolve(!err && String(stdout).includes('activity-bar.py')));
-  });
+    command = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+  } catch {   // no /proc (macOS), or gone
+    command = await new Promise((resolve) => {
+      require('node:child_process').execFile('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 500 },   // -ww: whole, however long
+        (err, stdout) => resolve(err ? '' : String(stdout)));
+    });
+  }
+  return command.includes('activity-bar.py') ? command : '';
+}
+
+// whether the helper a lock names still waits: by now its pid may be another install's helper, with a lock of its own
+async function helperAlive(pid, lockFile) {
+  return (await helperCommand(pid)).includes(path.basename(lockFile));
 }
 
 function stopHelper(pid) {
   try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
 }
 
+// A helper of 1.1.51 to 1.1.54 (the shared lock's) that waits for this VS Code, `mainPid`, to quit would write the bar
+// by its old reading and, in a window on another profile, into the default profile's: stopped. One that waits for
+// another VS Code is that one's, and left.
+async function stopSharedHelper({ home, mainPid = process.ppid, command = helperCommand, kill = stopHelper } = {}) {
+  const { lock: file } = sharedFiles({ home });
+  const lock = readLock(file);
+  if (!lock || !new RegExp(`--after-pid[\\0 ]${mainPid}(?!\\d)`).test(await command(lock.pid))) return;
+  kill(lock.pid);
+  removeLock(file);
+}
+
 // At start: the bar as VS Code has it now (`read`, async: null when it can't be read, and then nothing happens). The
 // first read is the baseline (written), not a choice; after that, a bar that is not what Agentic Works wrote is the
 // person's (noteChange), unless it is the company's. A bar Agentic Works handed a helper that has not been written yet
-// (the helper waits, or is gone without writing) is no choice either; but one the helper did not write because the
-// person changed the bar while it waited (its lock marked skipped) is: the bar as it is now is theirs. Then, with no
+// (the helper waits, or is gone without writing) is no choice either, while it is the one that helper expects. One the
+// person changed since is theirs; so is one the helper found changed, and left (its lock marked skipped). Then, with no
 // choice and a company bar other than the one shown, `spawn(wanted, current)` starts the helper (returns its pid;
 // nothing, or a throw, when it could not; `current` is what it expects to find), the lock takes its pid, and written
 // the company's bar. A helper already waiting with the same bar is left; one with another bar, or one no longer
-// needed, is stopped. `alive(pid)` may be async. `persist(data)` saves the record when it changed. `reread()`, when
-// given, returns the record afresh once the bar is read: a choice recorded meanwhile (the read may take seconds) is
-// then not written over.
-async function activityBarAtStart(data, company, { read, spawn, persist, reread, lockFile = activityBarLock(), alive = helperAlive, kill = stopHelper }) {
+// needed, is stopped. `alive(pid, lockFile)` may be async. The record (`record`, as applyCompany's) is opened once the
+// waiting is over: reading the bar may take seconds, and a change recorded meanwhile stays.
+async function activityBarAtStart(record, company, { read, spawn, lockFile, alive = helperAlive, kill = stopHelper }) {
   const current = await read();
-  if (!FIELDS[ACTIVITY_BAR].is(current)) return data;
-  if (reread) {
-    const now = reread();
-    data.chosen = now.chosen;
-    data.written = now.written;
-  }
-  data.chosen = data.chosen || {};
-  data.written = data.written || {};
-  const before = JSON.stringify(data);
-  const has = (o) => Object.prototype.hasOwnProperty.call(o, ACTIVITY_BAR);
+  if (!FIELDS[ACTIVITY_BAR].is(current)) return;
   const lock = readLock(lockFile);
-  const pending = lock && !lock.skipped && await alive(lock.pid) ? lock : null;
-  if (!has(data.written)) {
-    data.written[ACTIVITY_BAR] = current;
-  } else if (lock && !lock.skipped && isDeepStrictEqual(lock.wanted, data.written[ACTIVITY_BAR]) && !isDeepStrictEqual(current, lock.wanted)) {
-    if (!pending) data.written[ACTIVITY_BAR] = current;   // gone without writing: the bar as it is is the baseline again
-  } else {
-    noteChange(data, ACTIVITY_BAR, current, company, undefined);
-  }
-  if (lock && !pending) removeLock(lockFile);
-  const wanted = has(data.chosen) ? undefined : companyValue(company, ACTIVITY_BAR);
-  if (wanted === undefined || isDeepStrictEqual(wanted, current)) {
-    if (pending) {
-      kill(pending.pid);
-      removeLock(lockFile);
-      data.written[ACTIVITY_BAR] = current;
+  const pending = lock && !lock.skipped && await alive(lock.pid, lockFile);
+  record((data) => {
+    const has = (o) => hasOwn(o, ACTIVITY_BAR);
+    const unwritten = lock && !lock.skipped && isDeepStrictEqual(current, lock.expect);
+    if (!has(data.written) || unwritten) data.written[ACTIVITY_BAR] = current;
+    else noteChange(data, ACTIVITY_BAR, current, company, undefined);
+    const wanted = has(data.chosen) ? undefined : companyValue(company, ACTIVITY_BAR);
+    const needed = wanted !== undefined && !isDeepStrictEqual(wanted, current);
+    const kept = needed && pending && isDeepStrictEqual(lock.wanted, wanted);   // the helper that waits will write it
+    if (pending && !kept) kill(lock.pid);
+    if (lock && !kept) removeLock(lockFile);
+    if (!needed) return;
+    if (!kept) {
+      let pid = null;
+      try { pid = spawn(wanted, current); } catch { /* none, as with no pid: the next start tries again */ }
+      if (!Number.isInteger(pid) || pid <= 0) return;
+      writeLock(lockFile, { pid, wanted, expect: current });
     }
-  } else if (pending && isDeepStrictEqual(pending.wanted, wanted)) {
     data.written[ACTIVITY_BAR] = wanted;
-  } else {
-    if (pending) {
-      kill(pending.pid);
-      removeLock(lockFile);
-      data.written[ACTIVITY_BAR] = current;
-    }
-    let pid = null;
-    try { pid = spawn(wanted, current); } catch { pid = null; }
-    if (Number.isInteger(pid) && pid > 0) {
-      writeLock(lockFile, { pid, wanted });
-      data.written[ACTIVITY_BAR] = wanted;
-    }
-  }
-  if (persist && JSON.stringify(data) !== before) persist(data);
-  return data;
+  });
 }
 
-module.exports = { TRACKED, SETTINGS, ACTIVITY_BAR, companyValue, companyField, defaultFor, choicesFile, readChoices, writeChoices, noteChange,
-  applyCompany, activityBarLock, readLock, writeLock, activityBarAtStart };
+module.exports = { TRACKED, SETTINGS, ACTIVITY_BAR, INSTALL_ID_KEY, companyValue, companyField, defaultFor, installOf, sharedFiles, allRecords,
+  readChoices, writeChoices, changeChoices, settingNow, noteChange, fromRecords, choicesNow, applyCompany, readLock, writeLock,
+  activityBarAtStart, helperAlive, stopSharedHelper };

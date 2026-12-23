@@ -1,5 +1,5 @@
 'use strict';
-// Entry point (design 101, "Polling", "Settings"): builds the pieces, wires the commands, settings and window focus
+// Entry point (design 530, "Polling", "Settings"): builds the pieces, wires the commands, settings and window focus
 // to the poller, and registers the PRs view. deps ({ run, request, client, timers, now }) is for tests only.
 const vscode = require('vscode');
 const { createAccounts, defaultRun } = require('./accounts');
@@ -111,7 +111,7 @@ function activate(context, deps = {}) {
   });
 
   const handoff = createHandoff(vscode);
-  // A PR's title in its chat's first sentence is hidden by the rules (note 123); the service is the Agents part's. This
+  // A PR's title in its chat's first sentence is hidden by the rules (note 721); the service is the Agents part's. This
   // part writes no copies, so the holder serves only the user's exceptions; a context without services hides with none.
   const secretUse = context.services ? context.services.use('secretValues') : undefined;
   if (secretUse) context.subscriptions.push(secretUse);
@@ -166,7 +166,7 @@ function activate(context, deps = {}) {
     vscode.extensions.onDidChange(() => { showConnectionsLink().catch((e) => log(describe(e))); }),
     vscode.commands.registerCommand('kestrel.refresh', () => { sync.relist(); sync.fast(); poller.kick(); }),
     vscode.commands.registerCommand('kestrel.watch', (url) => { if (sync.watch(url)) poller.kick(); }),
-    // A repo's tab asks these (note 106): internal, as perch.insertText is, so not in package.json.
+    // A repo's tab asks these (note 520): internal, as perch.insertText is, so not in package.json.
     vscode.commands.registerCommand('kestrel.repoPulls', (spec) => repoView.repoPulls(spec)),
     vscode.commands.registerCommand('kestrel.repoBases', (spec) => repoView.repoBases(spec)),
     vscode.commands.registerCommand('kestrel.pullPage', (spec) => repoView.pullPage(spec)),

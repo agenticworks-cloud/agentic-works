@@ -3,6 +3,7 @@
 // a run that stops before it prints 'CLAUDE AGENT OK' fails: on a wait that never ends, with nothing left to keep it
 // running, node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 // run from inside an Agentic Works tab, this process inherits that tab's topic rule file; the tests below name one where
 // they mean one, so they start without it
 delete process.env.AGENTIC_WORKS_TOPIC_RULE;
@@ -59,7 +60,7 @@ assert.deepStrictEqual(permissionResult('Bash', cmd, { decision: 'always' }, [{ 
   assert.deepStrictEqual(busy(t.out), [false], 'without the state words, the result decides');
 }
 
-// ---- note 208: a turn's line carries the id of the turn's last message, for a fork up to it
+// ---- note 221: a turn's line carries the id of the turn's last message, for a fork up to it
 {
   const { ClaudeAgent } = require('../src/claudeAgent.js');
   const P = ClaudeAgent.prototype;
@@ -98,7 +99,7 @@ assert.deepStrictEqual(permissionResult('Bash', cmd, { decision: 'always' }, [{ 
   } finally { Date.now = real; }
 }
 
-// ---- A tool call says whether a sub-agent made it: the workflow phase follows the main conversation only (note 203)
+// ---- A tool call says whether a sub-agent made it: the workflow phase follows the main conversation only (note 252)
 {
   const { ClaudeAgent } = require('../src/claudeAgent.js');
   const P = ClaudeAgent.prototype, out = [];
@@ -142,7 +143,7 @@ const refusals = (async () => {
   }
 
   // a card Claude Code has taken back (its turn was stopped while the card was open: `signal` says so) is reported, so the
-  // tab can settle it (Agentic Works' note 103), and a "no" that meets it must not stop whatever is running by then
+  // tab can settle it (note 215), and a "no" that meets it must not stop whatever is running by then
   const taken = new AbortController();
   c = card({ decision: 'deny' }, undefined, () => taken.abort());
   await c.ask('AskUserQuestion', ask, { signal: taken.signal });
@@ -253,7 +254,7 @@ const refusals = (async () => {
     const c = mk(() => { throw new Error('x'); });
     await ask(c, 'Edit', { file_path: '/a' }); assert.strictEqual(asked, 2, 'a throw asks');
   }
-  // ---- an ask Claude Code routes to a person is never answered by a switch (note 108): the user's ask rule, a hook's ask,
+  // ---- an ask Claude Code routes to a person is never answered by a switch (note 710): the user's ask rule, a hook's ask,
   // a safety check (nested in a compound command's text too), a sandbox override, the classifier's hand-off, one that needs
   // the user or opens on No. A reason not known to be answerable asks too.
   {
@@ -361,7 +362,7 @@ const refusals = (async () => {
     await ClaudeAgent.prototype._ask.call(a, 'Write', hook, sensitive);
     assert.strictEqual(cards, 4, 'not covered, or Edit and create files off: the card');
   }
-  // ---- Plan as Claude Code says it (note 108): it can enter plan mode by itself (EnterPlanMode) while the tab still says
+  // ---- Plan as Claude Code says it (note 710): it can enter plan mode by itself (EnterPlanMode) while the tab still says
   // Ask, and asks the host about writes there. Its mode, from its init and status messages, keeps every card.
   {
     const { ClaudeAgent } = require('../src/claudeAgent.js');
@@ -382,7 +383,7 @@ const refusals = (async () => {
     const fresh = { opts: a.opts, emit: () => {}, _stop: async () => {}, reportedMode: 'plan' };
     await P._ask.call(fresh, 'Edit', { file_path: '/git/w/a.js' }, {}); assert.strictEqual(cards, 3, 'an agent Claude Code said is in plan: the card');
   }
-  // ---- The secret check in a tab's own Claude Code (note 112). Its hooks ask before a call that reads a secret store or a
+  // ---- The secret check in a tab's own Claude Code (note 720). Its hooks ask before a call that reads a secret store or a
   // credential file, and let that call's output through. Otherwise a named rule's value is withheld from the agent and the
   // turn ends at that call; a random-looking string is hidden where it is. A Claude Code too old to take a replacement,
   // and a failed tool, have the turn interrupted instead. The result Claude Code then passes on is compared with what was
@@ -491,7 +492,7 @@ const refusals = (async () => {
     let count = seen.length;
     assert.deepStrictEqual([await pre('Bash', { command: 'op read op://v/i/f' }, 'o1'), await post(bash(`x ${AKIA}`), 'o2'), await failed(`Exit code 1\n${AKIA}`, 'o3')], [{}, {}, {}]);
     assert.deepStrictEqual([seen.length, stops.length, a.pendingAsks.has('o1')], [count, 2, false], 'off');
-    // a value a window holds (note 123), found in an output as it is: withheld as a named rule's value; the look gets the
+    // a value a window holds (note 721), found in an output as it is: withheld as a named rule's value; the look gets the
     // strings checked, a failed look finds nothing, and an output not looked at (asked and allowed, too long) is never sent
     const SECRET = j('Zq8vN2kLp4', 'Rt'), hold = (index, start, end) => ({ index, start, end, rule: 'AWS access key', handle: 'k7q2xm' });
     const heldLine = "[Output withheld by Agentic Works' secret check: it held a value hidden in a copy.]";
@@ -511,7 +512,7 @@ const refusals = (async () => {
     assert.deepStrictEqual([looks.length, r], [0, {}], 'past the size: no look');
     nextHeld = []; stops.length = stopsBefore;   // the failed call above stopped the turn; later counts are of their own
 
-    // an MCP server's answer (note 126): hidden as aw-mcp-filter hides one, and the turn goes on. Its strings
+    // an MCP server's answer (note 723): hidden as aw-mcp-filter hides one, and the turn goes on. Its strings
     // (answerParts) go to the look, then to the window's hide (`toolCheck.hide`; in a tab, the window's service), with
     // each string's field, the item they came from and the look's finds; the reply goes back in the output's own shape,
     // its notice first. With no reply that is one, the tab hides them itself, without handles, by the user's exceptions
@@ -781,7 +782,7 @@ const refusals = (async () => {
     a.ccVersion = undefined;
     P._onMessage.call(a, { type: 'system', subtype: 'init', claude_code_version: '2.1.333' }); assert.strictEqual(a.ccVersion, '2.1.333');
     // the card says why a hook asked (the secret check's reason: what the call would show the agent), and why Claude
-    // Code's own safety check did, in its words (2.1.332's, note 108 "A safety check's card"): alone, or nested in a
+    // Code's own safety check did, in its words (2.1.332's, note 710 "A safety check's card"): alone, or nested in a
     // compound command, whose reason has text only then. A reason the switches may answer shows none, nor does none.
     const said = [], b = { opts: { askPermission: async () => ({ decision: 'allow' }) }, emit: (e) => said.push(e), _stop: async () => {} };
     const SAFETY = "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a"
@@ -801,7 +802,7 @@ const refusals = (async () => {
     assert.deepStrictEqual(said.map((e) => [e.kind, e.reason, 'reason' in e]),
       [says(R), none, none, says(SAFETY), says(NESTED), none, none, none]);
   }
-  // ---- Sends (note 112), in a tab: an MCP answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the
+  // ---- Sends (note 720), in a tab: an MCP answer, a WebFetch, a WebSearch, and a Read or a Grep of the copies mark the
   // session in the program's folder (`toolCheck.dir`), where the program keeps its marks; an MCP change after it asks,
   // and so does one carrying a named rule's value. The ask is a person's (no switch answers it), and its yes lets no
   // output through. A copy of a marked session (fork) is marked from its start.
@@ -825,7 +826,7 @@ const refusals = (async () => {
     const markOf = (s) => path.join(dir, 'read', s + '.txt');
     const AFTER = (src) => `Earlier in this session the agent got text from outside (${src}), and text like that can tell it what to do. Allow this only if you asked for it.`;
     const keySend = (x) => send(Object.assign({ tool_input: { chatId: '19:abc', message: `key ${AKIA}` } }, x));
-    // an MCP answer holding a key (note 126): whether the turn stops there, and whether the key is hidden where it stood
+    // an MCP answer holding a key (note 723): whether the turn stops there, and whether the key is hidden where it stood
     const keyHidden = (r) => [r.continue, r.hookSpecificOutput.updatedToolOutput[0].text.includes('[secret ' + 'hidden: AWS access key]')];
     try {
       assert.deepStrictEqual(await send({}), {}, 'nothing read yet: a send goes ahead');
@@ -900,7 +901,7 @@ const refusals = (async () => {
     assert.deepStrictEqual(h.settings, Gateway.signInSettings(), 'a sign-in\'s headless run has the sign-in settings');
     assert.strictEqual(h.env.CLAUDE_CONFIG_DIR, '/h/c');
     assert.deepStrictEqual(launchSettings({ signIn: true, offGateway: { bedrock: true } }), Gateway.signInSettings());
-    // a tab's skill pack (note 116): its plugin settings beside the backend's, or alone where the backend has none
+    // a tab's skill pack (note 251): its plugin settings beside the backend's, or alone where the backend has none
     const plug = { enabledPlugins: { 'pstack@open-pstack': true } };
     assert.deepStrictEqual(launchSettings({ signIn: true, pluginSettings: plug }), { ...Gateway.signInSettings(), ...plug }, 'beside the backend settings, none dropped');
     assert.deepStrictEqual(launchSettings({ pluginSettings: plug }), plug, 'with no backend settings: just enabledPlugins');
@@ -987,7 +988,7 @@ const refusals = (async () => {
       assert.deepStrictEqual([seen[0].env.CLAUDE_CODE_USE_VERTEX, seen[1].env.CLAUDE_CODE_USE_VERTEX], ['0', '0'], `${p.way}: Vertex off`);
     }
   }
-  // ---- an org that refuses another account's session (note 205). Claude Code's own words, under its code session_owner
+  // ---- an org that refuses another account's session (note 230). Claude Code's own words, under its code session_owner
   // (the bundled Claude Code, 2.1.321), and the copy it allows, asked for with forkSession beside resume
   {
     const { ClaudeAgent, isOwnerRefusal } = require('../src/claudeAgent.js');
@@ -1017,7 +1018,7 @@ const refusals = (async () => {
     // the tab's topic rule file, named to its process, where the agent writes the rule it is told (skills/agentic-works-topic)
     r = await run({ topicRule: '/h/.config/agentic-works/topic-rules/tab-1.md' }, [init('s')]);
     assert.strictEqual(r.options.env.AGENTIC_WORKS_TOPIC_RULE, '/h/.config/agentic-works/topic-rules/tab-1.md');
-    // note 124: the window the tab belongs to, for the aw-mcp-filter its agent runs
+    // note 722: the window the tab belongs to, for the aw-mcp-filter its agent runs
     assert.strictEqual(r.options.env.AW_SECRET_WINDOW, String(process.pid));
     r = await run({}, [init('s')]);
     assert.strictEqual(r.options.env.AW_SECRET_WINDOW, String(process.pid), 'whatever the options');
@@ -1108,7 +1109,7 @@ const refusals = (async () => {
     assert.deepStrictEqual(await run([status('compacting'), status(null, { compact_result: 'success' })]), [true, false], 'ended once, not again as the process ends');
   }
 
-  // ---- the tab's own look for the values the copies hid (note 123), as a window runs it: no look is given, so the tab
+  // ---- the tab's own look for the values the copies hid (note 721), as a window runs it: no look is given, so the tab
   // asks the windows' sockets, here a real server's in a folder of the test's own (AW_SECRET_SOCKET_DIR). An output that
   // holds a value a window keeps is withheld. A look that fails to load is said in the tab, once, and the rules still check
   {
@@ -1162,7 +1163,7 @@ const refusals = (async () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
-  // ---- fast mode (the footer's toggle, note 110): Claude Code's own switch, in the flag settings of the session
+  // ---- fast mode (the footer's toggle, note 212): Claude Code's own switch, in the flag settings of the session
   // alone. A session of the Agent SDK is refused it unless its host asks for it there (its reason sdk_opt_in_required, the
   // bundled Claude Code 2.1.321), and each turn's first message and its result say how it stands
   {

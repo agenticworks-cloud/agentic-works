@@ -27,7 +27,7 @@ curl -fsSL https://agenticworks.cloud/install | bash
 That is the latest release's `agentic-works-install.sh`; it is also on the
 [releases page](https://github.com/agenticworks-cloud/agentic-works/releases). The design is
 [docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md), the installer's
-[docs/notes/102-agentic-works-installer.md](docs/notes/102-agentic-works-installer.md).
+[docs/notes/810-install.installer.md](docs/notes/810-install.installer.md).
 
 Run it without `sudo`: it asks for your password when it needs it, after listing what it adds system-wide. It:
 
@@ -46,7 +46,7 @@ extensions and recent folders under `~/.local/share/agentic-works/<name>/`, so y
 is (nothing uninstalled there) and both can run at once. You start it with the `agentic-works` command
 (`~/.local/bin`) or its icon in the app launcher; its windows show under that icon in the dock, apart from VS Code's,
 and `code` in its own terminals opens in it. The design:
-[docs/notes/107-own-vscode.md](docs/notes/107-own-vscode.md).
+[docs/notes/811-install.own-vscode.md](docs/notes/811-install.own-vscode.md).
 
 It prints a ✓ / – / ✗ checklist and is safe to run again; a second run changes nothing that is in place. Running
 the newest installer is also how Agentic Works is updated.
@@ -65,7 +65,7 @@ the newest installer is also how Agentic Works is updated.
 
 Supported: macOS (arm64, x86_64); Ubuntu 22.04+ and Debian-based Linux; RHEL/Rocky 8 and 9; Fedora, on a desktop
 where VS Code runs. Not Windows, and not a server reached over Remote-SSH. The design:
-[docs/notes/102-agentic-works-installer.md](docs/notes/102-agentic-works-installer.md).
+[docs/notes/810-install.installer.md](docs/notes/810-install.installer.md).
 
 ## Switching parts on and off
 
@@ -117,7 +117,7 @@ Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira a
 sign-in profile>, Connect Claude, Sign in to GitHub, Agentic Development Skill Pack, Connect your tools, Sign in to
 Teams, Connect Jira and Confluence, Search your code by meaning, Choose your parts. Your
 email appears only when the company file has an `email`, the sign-in only when it has a `signIn`
-([note 133](docs/notes/133-two-claude-profiles-from-the-company.md)), and Connect your tools only when it lists at
+([note 821](docs/notes/821-company.two-claude-profiles.md)), and Connect your tools only when it lists at
 least one `mcpServers` entry. The first step not yet done is open, the others closed with their tick, and a step once
 done stays done. VS Code's own walkthrough is still there as a fallback, on the Welcome page.
 
@@ -205,7 +205,7 @@ files. Required keys are marked **required**.
   `codex` Codex's. `stepsOff` (optional): Get started steps left out, from `email`, `secrets`, `skillPack`,
   `claude`, `tools` and `codebase`; a step left out isn't shown, doesn't count, and has no Connections row. Each
   goes to the matching setting at start, unless the person has changed that setting: theirs wins
-  ([note 137](docs/notes/137-publishing-the-company-file.md)). A bad value is dropped with a note, as `jira`'s is.
+  ([note 822](docs/notes/822-company.publishing-the-file.md)). A bad value is dropped with a note, as `jira`'s is.
 - `version` and `published` (optional): the file's version, a whole number (0 without one), and `{ "at", "by" }`,
   when and from which Agentic Works it was published. Publish writes both.
 - `gateway` (optional): `name` (**required**), `baseUrls` (**required**, a non-empty list of http(s) URLs, tried in
@@ -251,7 +251,7 @@ files. Required keys are marked **required**.
   sign-in's does. It is stopped once the sign-in is over, and after 15 minutes at most. The profile may share its
   account with one of the person's own, whose Remove then signs nothing out. A bad `signIn` is dropped with a note, as
   `jira`'s is, and a bad `browserCommand` alone, the page then opening in the browser. Its design:
-  [note 133](docs/notes/133-two-claude-profiles-from-the-company.md).
+  [note 821](docs/notes/821-company.two-claude-profiles.md).
 - `topic` (optional): how a tab's topic is picked, the few words that show what it is working on while it works.
   `rule` is text of 1 to 500 characters, such as `"Start with the Jira key when the message has one."`. `words` is
   the most words a topic may have, a whole number from 2 to 12 (4 by default). Both are optional, and both are added
@@ -304,7 +304,7 @@ files. Required keys are marked **required**.
   launch settings, after its skill pack's: Claude Code runs the file with VS Code's own Node, the hook's JSON on its
   stdin, and takes what it prints as it takes any command hook's output, so a `PreToolUse` hook can rewrite a call's
   input (`updatedInput`) or refuse it (`permissionDecision: "deny"`). A missing file, or a missing Node, lets the call
-  through. The terminal `claude` and Codex tabs aren't given them. Its design: [note 131](docs/notes/131-company-hooks.md).
+  through. The terminal `claude` and Codex tabs aren't given them. Its design: [note 820](docs/notes/820-company.hooks.md).
 - `skillCatalog` (optional, on one entry of `mcpServers`): `true` marks that server as the company's skill catalog, a
   server through which a task finds and fetches the company's skills as it needs them, rather than a set copied at
   each start. The Skills tab gives it one node, "<company>'s skills", with one switch, on unless the user turns it
@@ -319,14 +319,14 @@ files. Required keys are marked **required**.
   in `open` first and open, the rest by name and closed. The URL may not hold `${token}`.
 
   Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`, `agentic-works-search`
-  ([note 134](docs/notes/134-search-everywhere.md)) and `agentic-works-topic`) are copied the same way at every start,
+  ([note 242](docs/notes/242-search.everywhere.md)) and `agentic-works-topic`) are copied the same way at every start,
   with a company file or without one, and recorded in `~/.config/agentic-works/own-skills-2.json` (begun as a copy of
   an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote, is left
   alone.
   A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
 - `secretFilter` (optional, on an entry of `mcpServers`): `true` puts Agentic Works' `aw-mcp-filter` in front of that
   server, so what the secret check's rules find in its answers is hidden before an agent reads it
-  ([note 124](docs/notes/124-secrets-in-mcp-answers.md)). Only a server started as a command (a `stdio` `register`)
+  ([note 722](docs/notes/722-secrets.mcp-answers.md)). Only a server started as a command (a `stdio` `register`)
   can have it; on any other, the file is invalid. **Connect your tools** then gives Claude Code the filtered entry in
   place of the server's own: the filter's program, with the server's command and arguments after `--` and its `env`
   as it was. An entry of the server's own that Agentic Works wrote before moves to the filtered one by itself, at the
@@ -379,18 +379,20 @@ One sign-in can serve two uses: point `teams.signIn.tokenFile` or `jira.signIn.t
 server's sign-in writes, and the Teams or Jira step ticks by itself after Connect your tools.
 
 **Publish** makes the company file from a person's own setup
-([note 137](docs/notes/137-publishing-the-company-file.md)). From its first start, each install keeps track of
+([note 822](docs/notes/822-company.publishing-the-file.md)). From its first start, each install keeps track of
 what the person changes among the parts, the status bar, the activity bar, the Get started steps left out and the
-New Claude and Codex Tab buttons (`~/.config/agentic-works/own-choices.json`). The status bar counts as off by
-default, as the installer leaves it, so turning it on is a change. With a company file, the activity bar that goes
-in is the person's recorded change to it, not the bar as it shows now.
-**Agentic Works: Publish Company File** (in the Command Palette, and linked from the `agenticWorks.companySource`
-setting) shows what will go in, lets the person untick any of their changes, and writes one file, such as
-`acme.agenticworks`: a zip of the company file in use, the files it names beside it (icons, skills, hooks), and those
-changes, with the next `version`. A key or token in any file it carries, or a file it names that isn't there, stops
-it. A `~/` or absolute path, or one outside the company file's folder, is not carried: it must be on each laptop
-already. `jira.email` is left out: it is each person's own. A file's exec bit goes with it, so a skill's script
-still runs.
+New Claude and Codex Tab buttons, in `~/.config/agentic-works/own-choices/`: a file for each VS Code profile, or for
+each browser VS Code is opened in. They are read together at each start, as two of them may share their settings. The
+status bar counts as off by default, as the installer leaves it, so turning it on is a change. With a company file, the
+activity bar that goes in is the person's recorded change to it, not the bar as it shows now.
+**Agentic Works: Publish Company File** (in the Command Palette, a button at the top of the Connections page, and
+linked from the `agenticWorks.companySource` setting) shows what will go in, lets the person untick any of their
+changes, and writes one file, such as `acme.agenticworks`: a zip of the company file in use, the files it names beside
+it (icons, skills, hooks), and those changes, with the next `version`. A key or token in any file it carries, or a
+file it names that isn't there, stops it. A `~/` or absolute path, or one outside the company file's folder, is not
+carried: it must be on each laptop already. `jira.email` is left out: it is each person's own. A file's exec bit goes
+with it, so a skill's script still runs. When there is no company file, or its `icons` have neither `claude`
+nor `ai`, Publish asks for the company's icon: an `.svg`, with another for dark themes if wanted, or none.
 
 Put that file on each laptop, or at a location every install reads, with two machine settings put in place as the
 company file is (an installer, Intune):
@@ -455,96 +457,6 @@ MIT. See [LICENSE](LICENSE).
 
 ## Design
 
-[docs/notes/101-agentic-works.md](docs/notes/101-agentic-works.md): what Agentic Works is, how it was built, and what was verified.
-
-[docs/notes/110-connections.md](docs/notes/110-connections.md): when a connection is lost, and the Connections page.
-
-[docs/notes/111-open-chat.md](docs/notes/111-open-chat.md): Open chat, one Claude chat per Teams chat, ticket, page, PR and commit, found again with one click.
-
-[docs/notes/112-secret-check-tool-output.md](docs/notes/112-secret-check-tool-output.md): the secret check on what tools return: an ask before a secret store is read, and keys kept from the agent.
-
-[docs/notes/113-agent-instructions.md](docs/notes/113-agent-instructions.md): where the instructions Claude and Codex read come from, and which of them Agentic Works, a company or the user should ship. Its first recommendation, a skill of Agentic Works' own for the item in front, was built on works2, then merged and released in 1.1.33.
-
-[docs/notes/117-email.md](docs/notes/117-email.md): the Email part, which counts the emails that need you on the
-activity bar and opens each thread in a tab to read, ask about and answer; built on works5, merged locally into main in
-`872a1bf` and included in 1.1.38.
-
-[docs/notes/118-security-review.md](docs/notes/118-security-review.md): the security review of pull requests: a model reads every PR into main for credentials and for the private rules' words, and a PR merges by itself only when it and the secret scan both pass. Built on works6, merged into main, and set up on 2026-12-10.
-
-[docs/notes/119-going-public.md](docs/notes/119-going-public.md): going public: this repo stays private, where work is
-pushed and reviewed, and a public repo gets each merge into main the review passed, one commit with its PR's title,
-from a workflow whose GitHub App is the only thing allowed to write there. Built, set up on 2026-12-10, and first
-published on 2026-12-11.
-
-[docs/notes/121-teams-needs-you.md](docs/notes/121-teams-needs-you.md): Teams' Needs you: a section at the top of the
-Teams sidebar for the chats and channels waiting on you, which the Teams icon's badge counts, kept in a folder every
-window shares, with a mentions-only switch in the view's menu. Built on works7 and included in 1.1.39.
-
-[docs/notes/122-jira-needs-you.md](docs/notes/122-jira-needs-you.md): Jira and Confluence's Needs you: a section above
-the Jira part's Jira | Confluence switch for the mentions of you anywhere on the site, the tickets newly assigned to
-you, and others' comments on your tickets and pages, which the Jira icon's badge counts, kept in a folder every window
-shares. Built on works7 and included in 1.1.41.
-
-[docs/notes/123-secrets-in-copies.md](docs/notes/123-secrets-in-copies.md): Secrets in the copies: what the secret
-check's rules find is hidden in the copies agents read and in what the sidebars keep, a copy is deleted with the last
-tab showing its item, and an agent uses a hidden value by its handle, fetched with `aw-secret` in its own command once
-you allow that command. Built on works4, merged locally into main in `49d0731e` and included in 1.1.42; what a window
-holds in memory, bounded for a window left open, on held-values-bounded, merged locally into main in `816f720b` and
-included in 1.1.46.
-
-[docs/notes/124-secrets-in-mcp-answers.md](docs/notes/124-secrets-in-mcp-answers.md): Secrets in an MCP server's
-answers: `aw-mcp-filter`, a small MCP server of Agentic Works' that stands in front of a server under its name, hides
-what the secret check's rules find in each answer before the agent's client reads it, whatever the check's switch says,
-and an agent uses a hidden value by its handle, as in the copies. A flag in the company file puts the filter in front of
-a server. Built on works4, merged locally into main in `88c1c754` and included in 1.1.44.
-
-[docs/notes/126-one-way-to-hide-mcp-answers.md](docs/notes/126-one-way-to-hide-mcp-answers.md): One way to hide an
-MCP answer: with the secret check on, an MCP tool's output is hidden as `aw-mcp-filter` hides an answer, ids kept and
-each value held by a window with a handle, and the turn goes on, so an answer the filter hid comes out of the check
-unchanged and the check's proof that a filter is in front is taken out. Built on works4, merged locally into main in
-`5cf65adc` and included in 1.1.45.
-
-[docs/notes/127-key-from-a-chat-step-by-step.md](docs/notes/127-key-from-a-chat-step-by-step.md): Using a key sent in
-a chat, step by step: what happens when an agent is asked to use a colleague's AWS keys from a Teams chat and configure
-a cluster, from the chat it reads, through the keys hidden with handles in the copy or the MCP answer, to `aw-secret`'s
-ask and what is looked for after; in a tab, a terminal, with the check off, in Codex, and on Windows. Two UML sequence
-diagrams draw the whole path, a warm-up and one at a glance, and nine numbered ones its flows, each step said after its
-diagram. Written on works4, merged locally into main in `ff7c4b6e` and included in 1.1.46; the two diagrams of the
-whole path on flows-at-a-glance, merged locally into main in `fc5018be` and included in 1.1.46.
-
-[docs/notes/129-needs-you-ready-ahead.md](docs/notes/129-needs-you-ready-ahead.md): Needs you, ready ahead: for each
-chat, channel and email thread in Needs you, a run on Haiku with no tools reads the newest part, its secrets hidden, and
-writes one or two very short lines, anything that waits on him first. They show as the row's tooltip, Ask opens a chat
-already ending with them and sends them with his next message, and the copies and a list per part carry them. Built on
-works3, merged locally into main in `c43e7a24` and included in 1.1.47.
-
-[docs/notes/130-links-to-jira-open-in-jira.md](docs/notes/130-links-to-jira-open-in-jira.md): A link to Jira opens in
-the Jira part, wherever it's clicked: in a Claude or Codex answer, a Teams chat, an email, a Jira ticket or Confluence
-page, a pull request or a commit, a plain click on a link to a ticket or a Confluence page of the Jira part's site opens
-it in the Jira part, and the browser gets it only when the Jira part can't. Ticket keys of the projects it knows,
-written as plain text, are links too, and so are Jira's smart links in the Jira part's own tabs. Built on links-to-jira,
-merged locally into main in `94d6b754` and included in 1.1.46.
-
-[docs/notes/131-folders-under-one-name.md](docs/notes/131-folders-under-one-name.md): The parts' folders, under Agentic
-Works' name: every folder and file Agentic Works writes as it runs is named for it, not for the extensions it grew out
-of. The parts' copies go to `~/.cache/agentic-works` and what must last to `~/.local/share/agentic-works`; the six
-files that say what is in front sit together at the top of the first. The new version carries over, once, what it
-can't fetch again; an older Agentic Works beside it, in another VS Code or a window not yet reloaded, keeps working
-with the old folders, which go once none is installed or running. Built on folders-under-one-name, merged locally into
-main in `6de2a253` and included in 1.1.47.
-
-[docs/notes/134-search-everywhere.md](docs/notes/134-search-everywhere.md): A name asked about, looked up everywhere you
-can see: a Claude tab asked about a name it can't place, a project, system, team or code name, looks it up on its own,
-with the person's own access, in their mail, Teams chats, files, Jira and Confluence (in the repository first, when
-the tab works in one), trying the ways people write the name, and answers in two to four sentences, then its sources
-and the places it couldn't search. Agentic Works' own skill `agentic-works-search` does it with the tools the tab
-already has; nothing is indexed or kept on the laptop. Measured with ten real names, it found nine, against two
-without it, in about a minute a name. Built on search-everywhere, merged locally into main in `2d51f9da` and included
-in 1.1.50.
-
-[docs/notes/136-checking-a-release.md](docs/notes/136-checking-a-release.md): Checking a release, and what leaves the
-machine: `node scripts/verify-release.js` checks that a release's .vsix holds only the public source at its tag, the
-npm packages its lockfile pins and vsce's own files, and that its installer is the tag's and installs that .vsix.
-[SECURITY.md](SECURITY.md) says how to report a vulnerability, how changes are checked, and every host Agentic Works
-connects to, a list a test keeps in step with the code. Built on security-md, merged locally into main in `56a0d378`
-and included in 1.1.50.
+How each part came to be as it is, what was asked, decided, built and checked, is in the notes, which
+[docs/notes/000-notes.md](docs/notes/000-notes.md) lists by area. The first to read is
+[note 101](docs/notes/101-agentic-works.md): what Agentic Works is, how it was built, and what was verified.

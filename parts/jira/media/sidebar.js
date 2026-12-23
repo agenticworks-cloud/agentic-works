@@ -3,7 +3,7 @@
   'use strict';
   const vscode = acquireVsCodeApi();
   const d = document;
-  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // the side bar dragged closed (note 101, 2026-12-20): the host hears when this view is at the side
   // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width
   let atMinWidth = false;
   const saySideBarWidth = () => { const w = window.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; vscode.postMessage({ type: 'sideBarNarrow', narrow: n }); } };
@@ -164,7 +164,8 @@
   // the project picker
   const projectBox = combobox({ noun: 'project', nouns: 'projects', label: 'Project', placeholder: 'Pick a project', items: () => state.projects, recent: () => state.recentProjects,
     current: () => state.project, choose: (key) => post({ type: 'setProject', key }) });
-  // the period picker: quarters, sprints or fix versions (state.quarters / state.quarter hold its choices and value)
+  // the period picker: quarters and the current sprints, sprints, or fix versions (state.quarters / state.quarter hold its
+  // choices and value)
   const quarterSel = el('select', 'quarter'); quarterSel.setAttribute('aria-label', 'Quarter');
   quarterSel.addEventListener('change', () => post({ type: 'setPeriod', id: quarterSel.value }));
   const periodNote = el('div', 'period-note'); periodNote.hidden = true;
@@ -199,11 +200,17 @@
   // a copy of KEY_RE in src/ticket.js (the page loads nothing from the host): keep the two the same
   const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 
-  function fill(sel, items, value, blank) {
-    const opts = items.map((x) => { const o = el('option', '', x.label); o.value = x.value; return o; });
-    if (blank) { const o = el('option', '', blank); o.value = ''; opts.unshift(o); }
-    sel.replaceChildren(...opts);
-    sel.value = value || '';
+  // the picker's choices; the current sprints among the quarters' go last, under a heading of their own
+  function fillPeriods() {
+    const all = state.quarters || [], sprints = all.filter((x) => x.sprint);
+    const option = (x) => { const o = el('option', '', x.label); o.value = x.id; return o; };
+    quarterSel.replaceChildren(...all.filter((x) => !x.sprint).map(option));
+    if (sprints.length) {
+      const g = el('optgroup'); g.label = sprints.length > 1 ? 'Current sprints' : 'Current sprint';
+      g.append(...sprints.map(option)); quarterSel.append(g);
+    }
+    quarterSel.value = state.quarter || '';
+    quarterSel.setAttribute('aria-label', sprints.length ? 'Quarter or sprint' : PERIOD_LABELS[state.periodKind] || 'Quarter');
   }
 
   const matches = (n, q) => n.key.toLowerCase().includes(q) || String(n.summary).toLowerCase().includes(q);
@@ -307,21 +314,31 @@
       searchRows(n.children, q, [...ancestors, n], n.summary, out);
     }
   }
-  // The path row above the children shown (Sean, 2026-12-15; jay note 101): "All › 12 › 14 Build the widget". Each
+  // The path row above the children shown (Sean, 2026-12-15; note 410): "All › 12 › 14 Build the widget". Each
   // step is a chip of its own (Sean, 2026-12-21): the view's own name goes back to the top and a key back to it, in
-  // blue; the key you're in is grey and does nothing, nor does its title after it, plain text ("let's not do grey
-  // subject line links, only the ticket number is grey").
+  // blue; the key you're in is grey and does nothing ("should not be clickable as it does not change anything"). Its
+  // title after it opens that ticket, as a row's does (Sean, 2026-12-22: "[the key]'s subject line is not clickable
+  // on the jira sidebar"): a button, so a key press reaches it too, in the row's text colour ("let's not do grey
+  // subject line links, only the ticket number is grey"), with its words cut short inside it.
   function crumbRow(path) {
     const r = el('div', 'crumbs'); r.setAttribute('role', 'navigation'); r.setAttribute('aria-label', 'Path');
-    const back = (text, up) => { const b = el('button', 'crumb', text); b.type = 'button'; b.dataset.up = String(up); return b; };
+    const btn = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
+    const back = (text, up) => { const b = btn('crumb', text); b.dataset.up = String(up); return b; };
     r.append(back(state.mode === 'mine' ? 'Mine' : 'All', 0));
     path.forEach((n, i) => {
       r.append(el('span', 'sep', '›'));
       if (i < path.length - 1) { r.append(back(shortKey(n.key), i + 1)); return; }
       const here = el('span', 'here', shortKey(n.key)); here.setAttribute('aria-current', 'location'); here.title = tooltip(n);
-      const title = el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)); title.title = here.title;
-      r.append(here, title);
+      const name = btn('name'); name.dataset.open = n.key; name.title = here.title;
+      name.append(el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
+      r.append(here, name);
     });
+    return r;
+  }
+  // Mine, where only others have tickets (a sprint with none of his): it says so, with the way to theirs
+  function noneOfMine() {
+    const r = el('div', 'empty', 'Nothing of yours here. '), all = el('button', 'link', 'Show all');
+    all.type = 'button'; all.dataset.mode = 'all'; r.append(all);
     return r;
   }
 
@@ -346,8 +363,7 @@
     controls.hidden = out; tree.hidden = out;
     if (out) { tree.replaceChildren(); return; }
     projectBox.refresh();
-    fill(quarterSel, (state.quarters || []).map((x) => ({ value: x.id, label: x.label })), state.quarter);
-    quarterSel.setAttribute('aria-label', PERIOD_LABELS[state.periodKind] || 'Quarter');
+    fillPeriods();
     periodNote.hidden = !state.periodNote; periodNote.textContent = state.periodNote || '';
 
     const q = query();
@@ -371,7 +387,10 @@
         }
       }
       rows.push(...items);
-      if (!items.length) rows.push(el('div', 'empty', q ? 'No matches' : state.loading ? 'Loading…' : state.treeLoading ? 'Loading tickets…' : 'Nothing here'));
+      if (!items.length) {
+        rows.push(!q && state.others ? noneOfMine()
+          : el('div', 'empty', q ? 'No matches' : state.loading ? 'Loading…' : state.treeLoading ? 'Loading tickets…' : 'Nothing here'));
+      }
       const asKey = searchBox.value.trim().toUpperCase();
       if (KEY_RE.test(asKey) && !allKeys(state.groups.flatMap((g) => g.nodes), new Set()).has(asKey.toLowerCase())) {
         const r = el('div', 'row open-key', `Open ${asKey}`); r.dataset.open = asKey; rows.unshift(r);
@@ -399,9 +418,13 @@
     if (t.dataset && t.dataset.toggle) { leaveSearch(); goTo(t.dataset.toggle.split(',')); return; }
     const path = at('.row .path');
     if (path) { leaveSearch(); goTo(path.dataset.path.split(',')); return; }
-    // the path row's blue chips go back up; the key you're in and its title do nothing
+    // the path row's blue chips go back up; the key you're in does nothing; its title opens that ticket
     const up = at('.crumbs [data-up]');
     if (up) { goTo(pathNodes().slice(0, Number(up.dataset.up)).map((n) => n.key)); return; }
+    const name = at('.crumbs [data-open]');
+    if (name) { post({ type: 'open', key: name.dataset.open }); return; }
+    const mode = at('.empty [data-mode]');
+    if (mode) { post({ type: 'setMode', mode: mode.dataset.mode }); return; }
     const row = at('.row');
     if (!row) return;
     const key = row.dataset.open || row.dataset.key;
@@ -433,7 +456,7 @@
     else if (m.type === 'focusSignIn') focusSignIn();
     else if (m.type === 'focusSearch') (shownSide === 'confluence' ? confSearchBox : searchBox).focus();
   });
-  // ---- the Confluence side (notes/102 "The sidebar"): the switch, then account, search, space box, Mentions, My pages and the page tree
+  // ---- the Confluence side (note 420, "The sidebar"): the switch, then account, search, space box, Mentions, My pages and the page tree
   if (!saved.confExpanded) saved.confExpanded = {};
   const sideSwitch = el('div', 'side-switch'); sideSwitch.setAttribute('role', 'group'); sideSwitch.setAttribute('aria-label', 'Jira or Confluence');
   let shownSide = 'jira';

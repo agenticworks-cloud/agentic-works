@@ -76,9 +76,13 @@ const CSS = `
   .chev.open svg { transform: rotate(90deg); }
   .spin svg { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  /* a row's hover buttons always fit: they keep their width, and on a row too short for all of it the branch gives
-     way first (its shrink factor dwarfs the name's), then the name */
+  /* a row's buttons always fit: they keep their width, and so does a branch's ▾. On a row too short for all of it a
+     repo's long name is cut first, down to about its first eight letters, fewer in a narrow side bar: it grows from them
+     into what the rest leaves, up to all of it. Then the branch's name, down to a letter, then a short name: the
+     branch's shrink factor dwarfs the name's, as a name cut by even 1/32px is drawn with an ellipsis. 118px: all else
+     on the row, the branch at its smallest and a dot beside the button */
   .acts { margin-left: auto; display: none; padding-left: 4px; flex: none; }
+  .label.long { flex: 1 0 min(9ch, calc(100% - 118px)); max-width: max-content; }
   /* shown on hover, and on the selected row, as VS Code's own trees show theirs */
   .ws:hover .acts, .row:hover .acts, .row.selected .acts { display: inline-flex; }
   /* a checkout's rows coloured as Explorer's, one line per git colour key */
@@ -95,6 +99,14 @@ const CSS = `
   .gbadge.dot { opacity: 0.4; }
   .gbadge.dot svg { width: 14px; height: 14px; }
   .row:hover .acts ~ .gbadge, .row.selected .acts ~ .gbadge { margin-left: 0; }
+  /* on a row with a branch, the button's place at the end is there before the button is, so that the ▾ stays where it is
+     when the mouse comes: a click meant for it would land on the button. A changed repo's dot stands in that place and
+     gives it to the button while the mouse is on the row; on the selected row it stands beside the button */
+  .row .branch ~ .acts { display: inline-flex; visibility: hidden; padding-left: 2px; }
+  .row .branch ~ .acts ~ .gbadge { margin-left: -22px; min-width: 22px; box-sizing: border-box; padding-left: 0; justify-content: flex-end; }
+  .row:hover .branch ~ .acts, .row.selected .branch ~ .acts { visibility: visible; }
+  .row:hover .branch ~ .gbadge { visibility: hidden; }
+  .row.selected .branch ~ .acts ~ .gbadge { margin-left: 0; visibility: visible; }
   .ws .keep { margin-left: auto; display: inline-flex; padding-left: 4px; }
   /* a workspace's Remove leads its row, in a slot as wide as a GitHub row's arrow that is there when the button is
      hidden, so the folder and its name sit indented; Add Workspace… and the name box have the slot empty */
@@ -119,6 +131,8 @@ const CSS = `
   @media (hover: none) {
     .ws .acts, .row .acts { display: inline-flex; }
     .row .acts ~ .gbadge { margin-left: 0; }
+    .row .branch ~ .acts { visibility: visible; }
+    .row .branch ~ .acts ~ .gbadge { margin-left: 0; visibility: visible; }
     .ws .lead .act { visibility: visible; }
   }
   input.name::placeholder { color: var(--vscode-input-placeholderForeground); }
@@ -126,9 +140,12 @@ const CSS = `
   .hint.error { background: var(--vscode-inputValidation-errorBackground); border-color: var(--vscode-inputValidation-errorBorder); }
   .hint.info { background: var(--vscode-inputValidation-infoBackground); border-color: var(--vscode-inputValidation-infoBorder); }
   /* the Delete… box: media/deletebox.css, which a workspace's tab shares */
-  /* a repo's branch, after its description: a label that opens the branch drop-down under the row */
-  .branch { margin-left: 6px; flex: 0 1000 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: 0.92em;
+  /* a repo's branch, after its description: a label that opens the branch drop-down under the row; only its name is ever
+     cut short, never its ▾ */
+  .branch { margin-left: 6px; display: inline-flex; flex: 0 1e6 auto; min-width: 2.2em; max-width: 50%; overflow: hidden; font-size: 0.92em;
     color: var(--vscode-descriptionForeground); border-radius: 3px; padding: 0 3px; cursor: pointer; }
+  .brname { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .brarrow { flex: none; white-space: pre; }
   .branch:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
   /* the drop-down, as the Delete… box: a bordered box under the row, its left edge under the row's icon */
   .brmenu { margin: 2px 4px 6px; padding: 4px 0; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
@@ -153,6 +170,9 @@ const CSS = `
     box-shadow: 0 6px 6px -6px var(--vscode-scrollbar-shadow, rgba(0, 0, 0, 0.4)); }
   #sticky .acts { display: none !important; }
   #sticky .acts ~ .gbadge { margin-left: auto; }   /* so its letter or dot stays at the end, selected, hovered or touched */
+  /* on a row with a branch the button's empty place stays, its dot in it, so its names are cut as they are at rest */
+  #sticky .branch ~ .acts { display: inline-flex !important; visibility: hidden; }
+  #sticky .branch ~ .acts ~ .gbadge { margin-left: -22px; visibility: visible; }
   #sticky .branch { pointer-events: none; }   /* a pinned row only scrolls to its row */
   .row.selected { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
   #tree:focus .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }

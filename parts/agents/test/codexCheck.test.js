@@ -1,5 +1,5 @@
 'use strict';
-// The check each codex program passes before its first TL;DR (note 135): run once against a stand-in for the Responses
+// The check each codex program passes before its first TL;DR (note 631): run once against a stand-in for the Responses
 // API on 127.0.0.1, with the run's own quiet arguments, a fake key, an empty temp home and its proxies pointed at a
 // local listener. Stand-in codex programs here, small node scripts; the real bundled one only in the last test, against
 // the same loopback stand-in.

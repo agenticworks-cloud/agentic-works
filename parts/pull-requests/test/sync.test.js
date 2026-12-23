@@ -1,5 +1,5 @@
 'use strict';
-// Sync round (design 101, "Accounts", "The query", "Polling").
+// Sync round (design 530, "Accounts", "The query", "Polling").
 const test = require('node:test'); const assert = require('node:assert');
 const { createSync } = require('../src/sync');
 const { createTracker } = require('../src/tracker');

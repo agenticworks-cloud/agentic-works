@@ -1,5 +1,5 @@
 'use strict';
-// The proof that a quiet Codex run has no tool and talks to nothing but its provider (note 135): the bundled `codex`
+// The proof that a quiet Codex run has no tool and talks to nothing but its provider (note 631): the bundled `codex`
 // program, run with quietCodexArgs against a stand-in for the Responses API, with a fake key and a temp home, in a
 // network namespace of its own with only loopback (quietCodexNet.js), so nothing can leave the machine and whatever it
 // tries to reach is seen. No request may carry a tool, the prompt comes on stdin, and nothing else is reached.

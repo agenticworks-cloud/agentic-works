@@ -1,5 +1,5 @@
 'use strict';
-// The composer's secret check (note 110): does a message about to be sent hold a password or key? It runs in the page,
+// The composer's secret check (note 212): does a message about to be sent hold a password or key? It runs in the page,
 // on the text alone: `findSecrets` and `entropy` below are written into the page's script as source, and RULES as data,
 // so they must stand alone (no require, nothing from outside themselves but each other and RULES) and must not contain
 // the text that closes a script. `sha256Hex` is plain JavaScript so the page needs no crypto.subtle, which a page served
@@ -102,7 +102,7 @@ function findSecrets(text, { ignore = [] } = {}) {
     if (ignored(value)) return;
     found.push({ rule, name: name(rule), start, end, value });
   };
-  // a placeholder a copy holds (note 123), `[secret hidden: <rule name>]` or with `, handle <h>`, the `]` perhaps written \]:
+  // a placeholder a copy holds (note 721), `[secret hidden: <rule name>]` or with `, handle <h>`, the `]` perhaps written \]:
   // its span is marked taken first, so no rule reports the words in it. Built here, from RULES' names, as the function
   // stands alone in the page.
   const placeholder = new RegExp('\\[secret hidden: (?:' + RULES.map((r) => r.name.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('|') + ')(?:, handle [a-z2-7]{6})?\\\\?\\]', 'g');

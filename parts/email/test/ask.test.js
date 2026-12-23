@@ -78,7 +78,7 @@ test("the tooltip has a person who is only in a message's To", () => {
   assert.strictEqual(threadSpec(thread, { mine: new Set(['ben.carter@example.com']) }).tooltip, 'S\nAna Silva, Kim Lee');
 });
 
-test("the spec carries the thread's TL;DR made ahead (note 129) when one is given, and has no tldr key without one", () => {
+test("the spec carries the thread's TL;DR made ahead (note 630) when one is given, and has no tldr key without one", () => {
   const tldr = { lines: ['Ana asks for the numbers.'], count: 1, unit: 'email', to: '2026-12-07T14:01:00.000Z', at: '2026-12-07T14:02:30.000Z' };
   const plain = threadSpec(t);
   assert.deepStrictEqual(threadSpec(t, { tldr }), Object.assign({}, plain, { tldr }));
@@ -96,7 +96,7 @@ test("an Ask chat's first sentence hides a key in the subject", () => {
   assert.ok(s.about.startsWith('This chat is about the email thread Key [secret ' + 'hidden: AWS access key] ('));
 });
 
-// ---- what a run reads (note 129)
+// ---- what a run reads (note 630)
 const { tldrMessages, audienceOf } = require('../src/ask');
 const MINE = new Set(['ben.carter@example.com']);
 const em = (id, from, hm, over) => Object.assign({ id, from, receivedDateTime: at(7, ...hm), uniqueBody: { content: 'text ' + id } }, over);

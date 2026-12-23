@@ -1,6 +1,6 @@
 'use strict';
 // Which conversations mention Sean, kept across restarts in the extension's global state: flags until the conversation
-// is opened, the search hits already looked at (by the flags, and by Needs you, note 121), and the time chirp first ran
+// is opened, the search hits already looked at (by the flags, and by Needs you, note 620), and the time chirp first ran
 // (older hits never flag).
 const { mentionsUser } = require('./model');
 
@@ -59,7 +59,7 @@ function nameQuery(me) {
   return first ? `"${first}"` : null;
 }
 
-/** The search for messages that mention the signed-in user, Microsoft's own KQL term; tried beside the name (an experiment, design 101). */
+/** The search for messages that mention the signed-in user, Microsoft's own KQL term; tried beside the name (an experiment, design 310). */
 const MENTIONED_QUERY = 'IsMentioned:true';
 
 /** Whether a search hit was written by him: by the sender's user id, or by its address and his; a name alone says nothing. */
@@ -134,7 +134,7 @@ async function searchHits({ api, g, me, state, log }) {
 }
 
 /**
- * One pass of the channel mention check (design 101, "Polling and mentions"; note 121): search recent messages for
+ * One pass of the channel mention check (design 310, "Polling and mentions"; note 620): search recent messages for
  * Sean's first name and for mentions of him, then fetch each channel hit that is new to the flags (not seen, and not
  * older than the baseline) or, with `since` and `onMention` given, new to Needs you (not seen by it, and not older than
  * `since`). One fetch serves both; a hit he wrote himself is not fetched. When the message's mentions really include

@@ -1,5 +1,5 @@
 'use strict';
-// The parts' own hiding of secrets in their copies (note 123): parts/*/src/secretHide.js, the same bytes in the Teams,
+// The parts' own hiding of secrets in their copies (note 721): parts/*/src/secretHide.js, the same bytes in the Teams,
 // Email, Jira, Repos and Pull requests parts, with secretCheck.js beside it.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -235,7 +235,7 @@ test('a service with no shim (no global storage): the short placeholder and the 
 });
 
 // A value over 4,096 characters is hidden with the short placeholder: no holder keeps one, neither the window nor a
-// part, so it gets no handle (note 123, How much a window holds). The runs are made up here: SHA-256 chained from a
+// part, so it gets no handle (note 721, How much a window holds). The runs are made up here: SHA-256 chained from a
 // seed, in base64url, which the random rule finds whole
 const run = (n, seed) => {
   let s = '', x = seed;

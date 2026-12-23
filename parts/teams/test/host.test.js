@@ -1,5 +1,6 @@
 'use strict';
 // The extension host against a fake vscode, a fake Graph and a throwaway token file and cache folder (~/.cache/agentic-works: copies/teams and current.teams). No network.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
@@ -75,7 +76,7 @@ function graph(world) {
       return new Response(null, { status: 302, headers: { location: dl } });
     }
     if (p === '/me') return ok(ME);
-    // the calendar (note 128): world.events overlapping the range asked (all-day ones always; the host picks the day's)
+    // the calendar (note 313): world.events overlapping the range asked (all-day ones always; the host picks the day's)
     if (p.startsWith('/me/calendarView?')) {
       const q = new URLSearchParams(u.search), from = Date.parse(q.get('startDateTime')), to = Date.parse(q.get('endDateTime'));
       return ok({ value: (world.events || []).filter((ev) => ev.isAllDay || (Date.parse(ev.start.dateTime + 'Z') < to && Date.parse(ev.end.dateTime + 'Z') > from)) });
@@ -161,7 +162,7 @@ function start(world, o = {}) {
   ui.config['teams.signIn.clientId'] = o.clientId || '';
   ui.config['teams.signIn.tenant'] = o.tenant || '';
   ui.config['teams.needsYou.mentionsOnly'] = o.mentionsOnly;
-  // meeting reminders (note 128) only in the tests that ask: elsewhere a running meeting would open the fallback dialog
+  // meeting reminders (note 313) only in the tests that ask: elsewhere a running meeting would open the fallback dialog
   ui.config['teams.calendar.remind'] = o.remind === true;
   const sec = o.secrets || secrets();
   const configDir = o.configDir || path.join(dir, 'config');
@@ -178,7 +179,7 @@ const running = [];
 test.afterEach(() => { for (const p of ui.panels) p.dispose(); for (const h of running.splice(0)) h.api.dispose(); });
 const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
-// Needs you (note 121): the folder a test's window keeps its records in, the hidden view's badge, the section's state
+// Needs you (note 620): the folder a test's window keeps its records in, the hidden view's badge, the section's state
 const { createNeedsStore } = require('../src/needsStore');
 const needsDir = (cfg) => path.join(cfg, 'teams', 'needs');
 const folderOf = (h) => createNeedsStore({ dir: needsDir(h.configDir) });
@@ -205,7 +206,7 @@ const app = (id, time) => ({ id, messageType: 'message', createdDateTime: time, 
 const reads = (h, id) => h.fetch.calls.filter((c) => c.path.startsWith(`/chats/${id}/messages?`)).length;
 const keys = (view) => needsOf(view).rows.map((r) => r.key);
 
-test('a chat nobody wrote in stays out of Chats, as in Teams: read once per last message, back when someone writes (note 101)', async () => {
+test('a chat nobody wrote in stays out of Chats, as in Teams: read once per last message, back when someone writes (note 310)', async () => {
   ui.focused = true;
   const added = (id, time) => Object.assign(sys(id, time), { eventDetail: { '@odata.type': '#microsoft.graph.membersAddedEventMessageDetail' } });
   const called = (id, time) => Object.assign(sys(id, time), { eventDetail: { '@odata.type': '#microsoft.graph.callEndedEventMessageDetail' } });
@@ -224,7 +225,7 @@ test('a chat nobody wrote in stays out of Chats, as in Teams: read once per last
   assert.deepStrictEqual(lastState(view).chats.map((r) => r.id), ['s', 'g', 'k', 'a']);
 });
 
-test('More chats: the next 50 a click, kept fresh by every poll, and no row once Graph has none left (note 101)', async () => {
+test('More chats: the next 50 a click, kept fresh by every poll, and no row once Graph has none left (note 310)', async () => {
   ui.focused = true;
   const world = { chatPage: 2, chats: ['a', 'b', 'c', 'd', 'e'].map((id, i) => chat(id, { lastMessagePreview: msg('p' + id, 'b', at('11:0' + (5 - i))) })) };
   const h = start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
@@ -964,7 +965,7 @@ test('a reload with a tab not yet shown: no second tab', async () => {
 });
 
 // Sean, 2026-12-17: "why do we have 2 teams tabs in the main window? didn't we say we want only one per kind?" (as
-// Email's, note 117): opening a chat closes a Teams tab VS Code brought back but hasn't shown, and forgets it
+// Email's, note 320): opening a chat closes a Teams tab VS Code brought back but hasn't shown, and forgets it
 test('after a reload, opening a chat closes the Teams tab VS Code brought back but has not shown, and forgets it', async () => {
   ui.focused = true; ui.panels.length = 0; ui.resetTabs();
   const ws = memento();
@@ -1178,7 +1179,7 @@ test('recent emoji and the skin tone are kept for every tab, and the page loads 
   again.dispose(); h.api.dispose();
 });
 
-test('the chat tab runs the Jira link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', async () => {
+test('the chat tab runs the Jira link rules (jiraLinks.js, note 411) under its nonce, before its own scripts', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
   const panel = await openTab(h, PLAT);
@@ -1288,7 +1289,7 @@ test('Count Every New Message sets the setting for the user, and the rows follow
   assert.deepStrictEqual([ui.updates.at(-1), keys(view)], [['teams.needsYou.mentionsOnly', true, 1], []]);
 });
 
-// ---- channel mentions (Task 13), and in Needs you (note 121)
+// ---- channel mentions (Task 13), and in Needs you (note 620)
 const CHAN_KEY = `channel:${TEAM}/${CHAN}`;
 const at18 = () => Date.parse('2026-11-18T12:00:00Z');
 function mentionWorld() {
@@ -2222,7 +2223,7 @@ test('a different account clears the old one\'s data first', async () => {
   assert.deepStrictEqual(h.api.mentions.flagged(), [], 'the other account\'s mentions are gone');
 });
 
-// ---- microsoftSignIn, offered to other parts (note 117)
+// ---- microsoftSignIn, offered to other parts (note 320)
 /** A fake of the context's services: records what is offered, and hands back a disposable. */
 function fakeServices() {
   const offered = {}; let withdrawn = 0;
@@ -2621,7 +2622,7 @@ test('a tab loading in front, after a reload, is highlighted too', async () => {
   assert.ok(view.webview.posted.some((x) => x.type === 'front' && x.ref.id === PLAT));
 });
 
-// ---- when current.teams is stamped (root note 113, from the final review): a load in the active tab, with the window
+// ---- when current.teams is stamped (note 250, from the final review): a load in the active tab, with the window
 // focused or the conversation picked by the user; its tab made active; the window's focus back with its tab active
 const { timeLine, timeLineOf } = require('../src/frontTime');
 const currentOf = (h) => { try { return fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8'); } catch (_) { return null; } };
@@ -3238,7 +3239,7 @@ for (const method of ['auto', 'tokenFile']) {
   });
 }
 
-// ---- Open chat (design note 111)
+// ---- Open chat (design note 224)
 test('open chat: init says whether Perch can; the message opens it with the chat spec; a note says where it is', async () => {
   ui.focused = true; ui.panels.length = 0;
   const specs = []; let answer = { result: 'opened' };
@@ -3344,7 +3345,7 @@ test('a message\'s Ask in a channel: a post, a reply with its post; a deleted po
   } finally { delete ui.commands['perch.openItemChat']; }
 });
 
-// ---- images and files (design 101, "Images and files")
+// ---- images and files (design 310, "Images and files")
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 const hostedPath = (id) => `/chats/${PLAT}/messages/m3/hostedContents/${id}/$value`;
 const hostedUrl = (id) => 'https://graph.microsoft.com/v1.0' + hostedPath(id);
@@ -3544,7 +3545,7 @@ test('an Open that VS Code can\'t show says so', async () => {
   assert.ok(ui.out.includes("error: chirp: couldn't open image.png."), ui.out.join('\n'));
 });
 
-// ---- the mail step (note 117, "Mail permission")
+// ---- the mail step (note 320, "Mail permission")
 const mailCodes = (h) => h.fetch.calls.filter((c) => c.path === 'login:devicecode' && /Mail\.Read/.test(c.scope));
 const codes = (h) => h.fetch.calls.filter((c) => c.path === 'login:devicecode');
 
@@ -3762,7 +3763,7 @@ test('a sign-in while signed in that drops mail and fails to ask again is heard 
   want.dispose();
 });
 
-// ---- the calendar permission (note 128, "Permission"): mail's rules, with calendar for mail
+// ---- the calendar permission (note 313, "Permission"): mail's rules, with calendar for mail
 const CAL_WANTED = 'chirp.calendarWanted';
 /** What the sidebar's Today is told from now on: its access as it changes, 'off' while it isn't shown. */
 const hearCalendar = (view) => {
@@ -3973,7 +3974,7 @@ test('sign out forgets the calendar was wanted', async () => {
   assert.strictEqual(h.api.calendar.now(), 'notAsked');
 });
 
-// ---- Today (note 128, "The Today section"): the sidebar's read of today's meetings, and its clicks
+// ---- Today (note 313, "The Today section"): the sidebar's read of today's meetings, and its clicks
 const { CALENDAR_MS } = require('../src/calendar');
 const local = (h, min = 0, day = 17) => new Date(2026, 11, day, h, min);   // the machine's zone: the tests run in any
 const CAL_NOW = local(10, 15).getTime();
@@ -4300,7 +4301,7 @@ test('at midnight Today reads the new day', async () => {
   assert.ok(timers.find(midnightAfter(t)), 'armed again for the next midnight');
 });
 
-// ---- Reminders (note 128): the badge's share, Join from Today, the account's state
+// ---- Reminders (note 313): the badge's share, Join from Today, the account's state
 const { createReminderStore } = require('../src/reminderStore');
 const COMPANION = ['_agenticWorks.notify.remind', '_agenticWorks.notify.answers'];
 /** Agentic Works Audio's commands, as another extension's: the reminders handed to it, never answered. */
@@ -4497,7 +4498,7 @@ test('the sidebar gives a group chat its two photos and a meeting chat the calen
   assert.doesNotMatch(posts[1].chats[1].faceSrc, /v=/, 'the calendar never changes');
 });
 
-// ---- secrets hidden in what is kept (note 123)
+// ---- secrets hidden in what is kept (note 721)
 const KEY = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
 const SHORT = '[secret ' + 'hidden: AWS access key]';
 
@@ -4551,7 +4552,7 @@ test('records from before are rewritten hidden, once; and the copies from before
   h.api.dispose();
 });
 
-// links to the Jira part's tickets and pages open there (design note 130)
+// links to the Jira part's tickets and pages open there (design note 411)
 const JIRA_SITE = 'https://example.atlassian.net';
 const { ASK_EVERY_MS, ASK_SOON_MS } = require('../src/jiraLinks');
 function jiraPart(answers) {
@@ -4606,7 +4607,7 @@ test('the rules are asked again every five minutes, and the timer stops with the
   } finally { jira.done(); }
 });
 
-// ruling 8 (note 130): the parts start together, and the Jira part has a site only once it has signed in, pages only once
+// ruling 8 (note 411): the parts start together, and the Jira part has a site only once it has signed in, pages only once
 // Confluence's check has passed; so the host asks again 2, 5, 15 and 45 seconds after its start
 test('the rules are asked again 2, 5, 15 and 45 s after the start, each change told to the tabs; the part stopping clears those to come', async () => {
   ui.focused = true; ui.panels.length = 0;
@@ -4666,8 +4667,8 @@ test('a ticket link or page link a tab sends opens in the Jira part, else in the
   } finally { jira.done(); }
 });
 
-// ruling 7 (note 130): the browser is given the address itself, a string, which VS Code opens as it is; a Uri's query
-// VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+// ruling 7 (note 411): the browser is given the address itself, a string, which VS Code opens as it is; a Uri's query
+// VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 320)
 test('a Safe Links address the Jira part can\'t open reaches the browser as the same string', async () => {
   ui.focused = true; ui.panels.length = 0; ui.opened.length = 0;
   const INNER = JIRA_SITE + '/wiki/pages/viewpage.action?pageId=123';
@@ -4685,7 +4686,7 @@ test('a Safe Links address the Jira part can\'t open reaches the browser as the 
   } finally { vscode.env.openExternal = open; jira.done(); }
 });
 
-// ---- Needs you, ahead (note 129): after each poll, one window makes the TL;DR of each row that has none for its
+// ---- Needs you, ahead (note 630): after each poll, one window makes the TL;DR of each row that has none for its
 // newest message. The Agents part's two commands are stood in for in ui.commands, as Open chat's are.
 const ana = (id, time, html, extra) => msg(id, 'a', time, html, Object.assign({ from: { user: { id: 'a', displayName: 'Ana Silva' } } }, extra));
 /** A group chat that Ana's mention lands in Needs you; before it, Ben's message, his answer, and Ben's older one. */
@@ -4716,7 +4717,7 @@ test('Needs you ahead: a mention lands a group chat in Needs you; one run gets t
     const mark = ui.out.length;
     const h = start(aheadWorld(), { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => tldrIn(h, 'chat:g'));
-    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time. With Not for you's filter on (note 132),
+    // each message's time is Graph's own, so the TL;DR's `to` is an ISO time. With Not for you's filter on (note 610),
     // the run is asked to judge, and Ana's mention, the message that put the row there, is marked
     assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:g', name: 'Ops', unit: 'message', kind: 'group', me: 'Sean Ahn', judge: true, part: 'teams', trigger: 'reason', messages: [
       { from: 'Ben Carter', time: '2026-11-17T11:50:00Z', text: 'Deploy moved to Thursday' },
@@ -5069,7 +5070,7 @@ test("Needs you ahead: a run's read that ends while Sign Out is still in its ste
   } finally { agents.off(); delete ui.config['agents.needsYouTldr.enabled']; }
 });
 
-// ---- Needs you ahead, handed on (note 129): Ask's spec, the copies' header and needs-you.teams, at the top of
+// ---- Needs you ahead, handed on (note 630): Ask's spec, the copies' header and needs-you.teams, at the top of
 // ~/.cache/agentic-works, carry the TL;DR, while the switch is on and the conversation's row shows
 const { headerLines } = require('../src/ahead');
 const SWITCHES = ['agents.needsYouTldr.enabled', 'agenticWorks.agents.enabled'];
@@ -5355,7 +5356,7 @@ test('Needs you ahead: a TL;DR of another shape in the folder (a window of anoth
   } finally { agents.off(); delete ui.commands['perch.openItemChat']; }
 });
 
-// ---- the final review's fixes (note 129)
+// ---- the final review's fixes (note 630)
 test("Needs you ahead: an answer of another shape (its `to` or `at` no ISO time, its count none) keeps nothing, and the output says so", async () => {
   // the Agents part ships apart from Teams: what it answers is checked as the folder's TL;DRs are
   for (const odd of [{ to: 'Nov 17 2026 11:55' }, { at: 'now' }, { count: 0 }]) {
@@ -5478,7 +5479,7 @@ test('Needs you ahead: a round that throws once Teams has stopped says nothing, 
   }
 });
 
-// ---- the bell (note 128): a click in Today or the card silences or restores a meeting's reminders
+// ---- the bell (note 313): a click in Today or the card silences or restores a meeting's reminders
 const bellOfRow = (view, id) => today(view).meetings.find((m) => m.id === id).bell;
 async function bellWorld() {
   ui.focused = true; ui.picks.length = 0; ui.answerPick = null;
@@ -5587,7 +5588,7 @@ test("a change made by another window's store redraws Today and the Calendar tab
   } finally { dropCompanion(); }
 });
 
-// ---- Not for you (note 132): with the filter on, the TL;DR's run also judges whether the message that put the row
+// ---- Not for you (note 610): with the filter on, the TL;DR's run also judges whether the message that put the row
 // there asks something of him; a row it is sure asks nothing goes to the fold, out of the badge, with Needs me and
 // Clear all, and is listed after Needs you. teams/counts keeps what was let in, what moved, and what was left
 // unjudged, and why.
@@ -5932,7 +5933,7 @@ test('Not for you: a message whose run kept its TL;DR but no verdict (not read, 
   }
 });
 
-test('his first name typed in a group chat (note 132): the message and the chat are counted once, across polls', async () => {
+test('his first name typed in a group chat (note 610): the message and the chat are counted once, across polls', async () => {
   ui.focused = true;
   const hit = msg('n2', 'b', at('11:55'), 'Sean, can you look?');
   const world = { chats: [chat('g', { lastMessagePreview: hit }), chat('d', { chatType: 'oneOnOne', lastMessagePreview: msg('n3', 'b', at('11:56'), 'Sean?') })],
@@ -5948,7 +5949,7 @@ test('his first name typed in a group chat (note 132): the message and the chat 
   assert.ok(!JSON.stringify(countsIn(h)).includes('Sean'));
 });
 
-test("his first name typed in a group chat (note 132): a message the count can't read is logged, and the chat's poll goes on", async () => {
+test("his first name typed in a group chat (note 610): a message the count can't read is logged, and the chat's poll goes on", async () => {
   ui.focused = true;
   // Ben's newest is unread; his message before it, read already, has mentions of a shape Graph never gives
   const odd = msg('n2', 'b', at('11:57'), 'Sean, can you look?', { mentions: {} });

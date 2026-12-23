@@ -77,7 +77,12 @@ const EXCEPTIONS = {
   // crowd a thread
   'parts/email/media/thread.css .msg:hover > button.ask': { tapped: true },
   'parts/teams/media/conversation.css .msg:hover > .react-bar': { tapped: true, hiddenBy: '.react-bar' },
+  // not a button: a repo row's dot, which makes way for the row's button while the mouse is on the row. Where nothing
+  // hovers the button is always there, and the dot stays beside it (also after a tap, which leaves the row hovered)
+  'parts/repos/src/page.js .row:hover .branch ~ .gbadge': { hides: '.row .branch ~ .acts ~ .gbadge' },
 };
+/** How specific a selector is, for those here (classes and pseudo-classes only, no ids). */
+const weight = (sel) => (sel.match(/[.:]/g) || []).length;
 const used = new Set();
 let checked = 0;
 for (const { name, css } of sheets) {
@@ -102,6 +107,12 @@ for (const { name, css } of sheets) {
         if (ex.selected || ex.tapped) {
           const by = ex.hiddenBy || twin, d = Object.assign({}, ...rules.filter((x) => x.sels && x.sels.includes(by)).map((x) => decls(x.body)));
           assert.ok(d.visibility === 'hidden' || d.display === 'none' || d['pointer-events'] === 'none', `${name}: ${by} stays hidden where nothing hovers, but a tap there still hits it: hide it with visibility or display, or give ${s} its twin`);
+        }
+        if (ex.hides) {
+          assert.deepStrictEqual(shown, [['visibility', 'hidden']], `${name}: ${s} only hides`);
+          const back = touch > rules.indexOf(r) ? rules[touch].rules.filter((x) => x.sels && x.sels.includes(ex.hides)).map((x) => decls(x.body).visibility).filter(Boolean).at(-1) : undefined;
+          assert.strictEqual(back, 'visible', `${name}: ${ex.hides} is shown where nothing hovers`);
+          assert.ok(weight(ex.hides) >= weight(s), `${name}: ${ex.hides} wins there over ${s}, which a tap leaves on`);
         }
         if (ex.dimmed) {
           const o = rules.filter((x) => x.sels && x.sels.includes(ex.dimmed)).map((x) => decls(x.body).opacity).filter(Boolean).at(-1);

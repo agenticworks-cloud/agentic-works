@@ -1,5 +1,5 @@
 'use strict';
-// A profile's icon (note 205): the icons, each way's own, the one a profile shows, and the picks file beside the list.
+// A profile's icon (note 230): the icons, each way's own, the one a profile shows, and the picks file beside the list.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

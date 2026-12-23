@@ -1,5 +1,5 @@
 'use strict';
-// An MCP output as the filter's texts (src/mcpOutput.js, note 126): the texts of an output and a way to put them back,
+// An MCP output as the filter's texts (src/mcpOutput.js, note 723): the texts of an output and a way to put them back,
 // the hits that fit, the hiding, and the words for the user's note. Values are joined here from pieces.
 // a run that stops before it prints 'mcpOutput tests passed' fails
 process.exitCode = 1;

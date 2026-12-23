@@ -1,5 +1,5 @@
 'use strict';
-// The tree an email's HTML is given to the page as (src/htmlTree.js, note 117, *As it's written*): parsed by parse5 as
+// The tree an email's HTML is given to the page as (src/htmlTree.js, note 320, *As it's written*): parsed by parse5 as
 // the HTML standard parses it, scripts off, as in a document the page would have parsed; the tags the page keeps as they
 // are, any other as a stand-in, its words, and its style blocks' text. An email whose tree would be past a limit has
 // none, and shows as text.

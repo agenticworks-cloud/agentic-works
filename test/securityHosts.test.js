@@ -1,5 +1,5 @@
 'use strict';
-// SECURITY.md's "What leaves the machine" against the code (note 136), both ways: every host the shipped files name is
+// SECURITY.md's "What leaves the machine" against the code (note 920), both ways: every host the shipped files name is
 // in that section, and every host in its tables of what the code connects to and of names it never connects to is
 // still in the shipped code, its Markdown aside, so the list can't go stale unseen. Shipped: what the .vsix holds but
 // SECURITY.md itself, Agentic Works Audio and the installer. A host counts when it is written as a URL, a quoted name

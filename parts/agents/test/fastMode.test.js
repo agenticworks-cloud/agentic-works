@@ -1,11 +1,12 @@
 'use strict';
-// Fast mode, as the host takes it (note 110): the footer's toggle turns it on and off, and a pick in the model pill's
+// Fast mode, as the host takes it (note 212): the footer's toggle turns it on and off, and a pick in the model pill's
 // list (a model, one of its efforts) leaves it as it is. Fast mode is the tab's: kept with it, never the profile's
 // choice for new tabs, off when the tab leaves a model that has it, and off, with Claude Code's reason said, when
 // Claude Code does not give it. No model calls: the agents are fakes.
 // a run that stops before it prints 'FAST MODE OK' fails: on a wait that never ends, with nothing left to keep it
 // running, node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 // every activation writes under HOME, so the run has a HOME of its own before anything is required, and no folder of
 // Claude Code's or usage readings of a developer's
 process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-fast-'));
@@ -29,6 +30,9 @@ const STATE = 'perch.sessions.v1', CHOICES = 'perch.claude.choiceByProfile';
 /** Wait for what takes some ticks (a switch reads the conversation first), up to two seconds; the assertion after it says if it never came */
 const until = async (pred) => { for (let i = 0; i < 400 && !pred(); i++) await new Promise((r) => setTimeout(r, 5)); };
 const off = (words) => `Fast mode is off: ${words}. This tab runs at standard speed.`;
+// refused for want of usage credits, which neither the plan's usage nor its API credits stand in for: with where they
+// are had, by an admin on another page than one's own; the page draws each address as a link
+const CREDITS = 'it needs usage credits, and they are off or used up for this account. They are bought apart from the plan, at https://claude.ai/settings/usage (on a Team or Enterprise plan, by an admin, at https://claude.ai/admin-settings/usage)';
 // what a tab says when Claude Code did not take a turn-off, with Claude Code's own words for it, when it has some
 const unsure = (words) => `Fast mode may still be on: Claude Code could not turn it off${words}. The next message shows how it stands.`;
 // what the toggle says: turned on, with what it costs (the words its hint gives too); and of a change made while a turn runs
@@ -107,7 +111,7 @@ const WAITS = { on: 'Fast mode starts when this turn ends. ' + COST, off: 'Fast 
   // on behind the tab; what the process said is forgotten as it is told (below). Said once
   a.emit({ kind: 'fast', state: 'off', why: 'extra_usage_disabled' });
   assert.deepStrictEqual([tab().fast, tab().fastState, 'fast' in saved()], [false, '', false]);
-  assert.deepStrictEqual(fastNotes().slice(1), [off('it needs usage credits, and they are off or used up for this account')]);
+  assert.deepStrictEqual(fastNotes().slice(1), [off(CREDITS)]);
   assert.strictEqual(v.events(c).filter((e) => e.kind === 'note').pop().level, 'warn');
   assert.deepStrictEqual(told(a), [['fast', false]]);
   a.emit({ kind: 'fast', state: 'off', why: 'extra_usage_disabled' });
@@ -383,7 +387,7 @@ const WAITS = { on: 'Fast mode starts when this turn ends. ' + COST, off: 'Fast 
     const said = fastNotes().length;
     a.emit({ kind: 'fast', state: 'off', why: 'extra_usage_disabled' });
     assert.deepStrictEqual([fastNotes().slice(said), told(a), tab().fast, tab().fastState, 'fast' in saved()],
-      [[off('it needs usage credits, and they are off or used up for this account')], [['fast', false]], false, '', false]);
+      [[off(CREDITS)], [['fast', false]], false, '', false]);
     a.finish(); await flush();
     assert.deepStrictEqual([fastNotes().length, told(a)], [said + 1, []], 'the turn over: nothing more');
   }

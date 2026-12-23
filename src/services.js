@@ -1,8 +1,8 @@
 'use strict';
-// What one part offers another inside Agentic Works (docs/notes/117-email.md, "Services"): a part offers a value by
-// name, another part uses it by name. Parts start in folder order, so a use can come before the offer; it sees a value
-// offered later, and sees it go when the offer is disposed or the offering part stops. The registry is handed to each
-// part on its own context only, never on VS Code's, so no other extension can reach a value.
+// What one part offers another inside Agentic Works (docs/notes/320-email.design.md, "Services"): a part offers a value
+// by name, another part uses it by name. Parts start in folder order, so a use can come before the offer; it sees a
+// value offered later, and sees it go when the offer is disposed or the offering part stops. The registry is handed to
+// each part on its own context only, never on VS Code's, so no other extension can reach a value.
 
 class Services {
   constructor({ log }) {

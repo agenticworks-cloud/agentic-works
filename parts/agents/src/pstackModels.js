@@ -1,5 +1,5 @@
 'use strict';
-// pstack's model sheet (note 116, pstack's model sheet). By default pstack sends some roles to other agents: a bug fix's
+// pstack's model sheet (note 251, pstack's model sheet). By default pstack sends some roles to other agents: a bug fix's
 // code, performance work and hill-climbing to Codex, exploring and judgment calls to Gemini. A role whose agent is not
 // there drops out; pstack does not run it on Claude instead. So a Claude chat handed pstack gets a sheet that keeps every
 // role on the chat's own model, where its Claude folder has none: the sheet and one line in CLAUDE.md that imports it,

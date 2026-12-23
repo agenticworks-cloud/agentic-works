@@ -1,5 +1,5 @@
 'use strict';
-// One sync round (design 101, "Accounts", "The query", "Polling"): for each gh account list the open PRs cheaply,
+// One sync round (design 530, "Accounts", "The query", "Polling"): for each gh account list the open PRs cheaply,
 // fetch details only for PRs that changed, and hand the rows to the tracker.
 const { NoGhError } = require('./accounts');
 

@@ -1,5 +1,6 @@
 'use strict';
 // Needs you's counts (parts/*/src/counts.js, the same bytes in four parts): by day, once across windows.
+require('./ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

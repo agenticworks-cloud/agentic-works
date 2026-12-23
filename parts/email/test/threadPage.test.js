@@ -644,7 +644,7 @@ test('what is hidden does not show: the box or the line about Outlook, by what t
   assert.strictEqual(shown(p, '.reply .reply-form'), 'none');
 });
 
-// ---- Ask (note 117)
+// ---- Ask (note 320)
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'thread.css'), 'utf8');
 const askOf = (box) => box.querySelector(':scope > button.ask');
 const footerAsk = (p) => p.d.querySelector('.ask-footer a');
@@ -838,7 +838,7 @@ test('the sender\'s photo is centered on the sender line, not hung below the nam
   assert.ok(/\.msg \.meta\s*\{[^}]*align-items:\s*center/.test(CSS), 'centering the photo and the name');
 });
 
-// ---- as it's written (note 117): an email's HTML, in a box of its own
+// ---- as it's written (note 320): an email's HTML, in a box of its own
 const msgs = (p) => [...p.d.querySelectorAll('.messages .msg')];
 const emailOf = (p, i = 0) => msgs(p)[i].querySelector('.body.email');
 const inside = (p, i = 0) => emailOf(p, i).shadowRoot;
@@ -866,7 +866,7 @@ test("an email with HTML shows as it's written, in a box of its own that a new r
 
 test("each box has its stylesheet before Chromium lays it out: one the page makes once of the host's text", () => {
   // a stylesheet linked in a box comes after the page has laid the box out, and Chromium lays all of it out again when
-  // it comes, in the email's font: an email near its limits held the tab 2.5 s so, twice its time (note 117)
+  // it comes, in the email's font: an email near its limits held the tab 2.5 s so, twice its time (note 320)
   const p = page({ sheets: true });
   p.send(thread([m('1', { html: '<p>One</p>' }), m('2', { html: '<p>Two</p>' })]));
   const boxes = [...p.d.querySelectorAll('.messages .msg .body.email')];
@@ -950,7 +950,7 @@ test("an email that would take Chromium too long to lay out shows its text: the 
 
 test("an email's text is laid out a hundred lines to a block: Chromium's time for one block of mixed directions grows with the square of its lines", () => {
   // 50,000 lines of Hebrew words in one block took it 2.7 s, and in blocks of 100 lines 0.08 s. A mark that ends a
-  // paragraph shows as a line break, which it is (note 117)
+  // paragraph shows as a line break, which it is (note 320)
   const p = page();
   const line = 'שלום x\n', text = line.repeat(250), cut = line.length * 120;
   const url = 'https://example.com/a';
@@ -965,7 +965,7 @@ test("an email's text is laid out a hundred lines to a block: Chromium's time fo
 
 test("an email's text is laid out 500 runs of right-to-left words to a block at most, a line cut where one ends: Chromium's time for one block grows with the square of its runs too", () => {
   // 25,000 Hebrew words on one line, each after a Latin one, took it 0.73 s in one block; Hebrew words with spaces and
-  // stops between them are one run (note 117)
+  // stops between them are one run (note 320)
   const p = page();
   const line = 'a א '.repeat(1200), marks = 'a⁧b⁩'.repeat(300);   // a run each א, and each mark of an isolate
   p.send(thread([m('1', { segments: [line, '\n', marks] })]));
@@ -988,7 +988,7 @@ test("an email's lines of right-to-left words alone are each a line of a block t
 });
 
 test("an email's text is laid out in pieces of at most 200 characters, each a text node of its own, cut where the email's HTML is: Chromium goes through a text's runs of one script or font again for each of its lines", () => {
-  // one line of 200,000 "a中 " took it 59 s as one text, and 0.4 s as 2,000 text nodes (note 117)
+  // one line of 200,000 "a中 " took it 59 s as one text, and 0.4 s as 2,000 text nodes (note 320)
   // each text node's words, | for an end to a stretch Chromium shapes in one go, and ^ for a place a line may break
   const nodes = (e) => [...e.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.tagName === 'SPAN' && !n.firstChild && n.style.verticalAlign === 'top' ? '|'
     : n.tagName === 'WBR' ? '^' : '?'));
@@ -1011,7 +1011,7 @@ test("an email's text is laid out in pieces of at most 200 characters, each a te
   k.send(thread([m('1', { segments: ['한국어 '.repeat(1000)] })]));
   assert.strictEqual(nodes(k.d.querySelector('.messages .body').firstElementChild).filter((n) => n === '|').length, 3, 'after each 1,000 characters');
   // a word that goes 1,000 characters with no space gets a place a line may break, as an email's does: 300,000 Myanmar
-  // letters with no space took Chromium 39.9 s as an email's text (note 117)
+  // letters with no space took Chromium 39.9 s as an email's text (note 320)
   const placesIn = (s) => {
     const t = page();
     t.send(thread([m('1', { segments: [s] })]));
@@ -1049,7 +1049,7 @@ test("an email's text is laid out in pieces of at most 200 characters, each a te
 });
 
 test("an email's text that would take Chromium more than 1.2 s to lay out, in a tab as narrow as VS Code makes one, shows up to there, and a line says the rest is in Outlook", () => {
-  // in a tab 220 px wide, Myanmar letters in words of 1,000 took it 9 µs each, and Latin words 0.2 µs a letter (note 117)
+  // in a tab 220 px wide, Myanmar letters in words of 1,000 took it 9 µs each, and Latin words 0.2 µs a letter (note 320)
   const shown = (segments) => { const p = page(); p.send(thread([m('1', { segments })])); return p.d.querySelector('.messages .body'); };
   const REST = 'The rest of this email is too long to show here. Open in Outlook shows it.';
   const whole = shown(['က'.repeat(80000)]);
@@ -1072,7 +1072,7 @@ test("an email's text that would take Chromium more than 1.2 s to lay out, in a 
 
 test("each link in an email's text counts to what laying the text out costs, as its words do: making one and laying it out took the page up to 9 µs", () => {
   // in a tab 220 px wide, links of a word each ("Picture", as the host names a picture's address) took the page 9 to
-  // 12 µs each, of which the word 2.5: 240,000 of them 2.2 s (note 117)
+  // 12 µs each, of which the word 2.5: 240,000 of them 2.2 s (note 320)
   const shown = (segments) => { const p = page(); p.send(thread([m('1', { segments })])); return p.d.querySelector('.messages .body'); };
   const links = (n) => Array.from({ length: n }, () => [{ text: 'Picture', url: 'https://a.example/' }, ' ']).flat();
   const many = shown(links(240000));
@@ -1092,7 +1092,7 @@ test("each link in an email's text counts to what laying the text out costs, as 
 
 test("a text with a word the page may put no break in for a long way (a format character between each two letters) is cut sooner: Chromium's time for such a word grows with the square of its length", () => {
   // in a tab 220 px wide, 400,000 characters of Chinese and a word joiner by turns took Chromium 13.5 s, and 200,000
-  // 3.4 s; of "a" and one 4.6 s and 1.2 s (note 117)
+  // 3.4 s; of "a" and one 4.6 s and 1.2 s (note 320)
   const shown = (segments) => { const p = page(); p.send(thread([m('1', { segments })])); return p.d.querySelector('.messages .body'); };
   const REST = 'The rest of this email is too long to show here. Open in Outlook shows it.';
   const stuck = shown(['中⁠'.repeat(200000)]);

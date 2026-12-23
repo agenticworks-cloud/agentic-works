@@ -1,6 +1,6 @@
 'use strict';
 // An email's tree, made in a worker off the host's thread, which is stopped at a deadline, and by Email stopping (note
-// 117, *As it's written*).
+// 320, *As it's written*).
 
 const test = require('node:test'); const assert = require('node:assert');
 const path = require('node:path'); const { spawnSync } = require('node:child_process');

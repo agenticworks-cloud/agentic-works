@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createMirror, shortId, fileName, formatChat, formatChannel, stamp, HISTORY_CAP } = require('../src/mirror');
@@ -271,7 +272,7 @@ test('clearAll also removes conversation files from earlier sessions', () => {
   assert.strictEqual(fs.existsSync(a), false);
 });
 
-// ---- the time line (note 113)
+// ---- the time line (note 250)
 const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
 const CHANNEL = { kind: 'channel', id: '19:q@thread.tacv2', teamId: 'T', team: 'Product Team', name: 'General' };
 
@@ -342,7 +343,7 @@ test('dropCurrent deletes the copy, never throws, and a later setCurrent writes 
   assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });
 
-// ---- secrets hidden in the copies (note 123)
+// ---- secrets hidden in the copies (note 721)
 const { notice } = require('../src/secretHide');
 const j = (...p) => p.join('');
 const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
@@ -471,7 +472,7 @@ test('clearAll releases every key and disposes the open list', () => {
   assert.ok(open.calls.some((c) => c[0] === 'dispose'));
 });
 
-// ---- the TL;DR made ahead (note 129): a copy's header carries its conversation's, and the list of what needs him
+// ---- the TL;DR made ahead (note 630): a copy's header carries its conversation's, and the list of what needs him
 const TLDR = { lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: 2, unit: 'message',
   to: '2026-12-17T14:01:00.000Z', at: '2026-12-17T14:02:30.000Z' };
 const TLDR_HEAD = [

@@ -1,5 +1,5 @@
 'use strict';
-// The branch each repo's tab shows (note 109): one small file per machine, ~/.config/agentic-works/repo-branches.json,
+// The branch each repo's tab shows (note 521): one small file per machine, ~/.config/agentic-works/repo-branches.json,
 // keyed by the repo's name in lower case. Neither method throws; a file that is not a JSON object is never written over.
 const os = require('os');
 const path = require('path');

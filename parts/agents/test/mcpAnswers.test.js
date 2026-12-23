@@ -1,5 +1,5 @@
 'use strict';
-// The texts of an MCP answer, the notice, and the withheld and refused answers (src/mcpAnswers.js, note 124).
+// The texts of an MCP answer, the notice, and the withheld and refused answers (src/mcpAnswers.js, note 722).
 // a run that stops before it prints 'mcpAnswers tests passed' fails
 process.exitCode = 1;
 const assert = require('assert');

@@ -1,5 +1,5 @@
 'use strict';
-// The page a repo's tab shows, as a file for the chat (note 109, calls 24 and 25): its name, how it is written, and
+// The page a repo's tab shows, as a file for the chat (note 521, calls 24 and 25): its name, how it is written, and
 // what it holds for a commit and for a PR.
 const assert = require('assert');
 const fs = require('fs');
@@ -8,7 +8,7 @@ const path = require('path');
 const { DEFAULT_DIR, CURRENT, pageName, createPageFiles, commitText, pullText, specOfPageFile } = require('../src/pageFiles.js');
 const { cleanHtml } = require('../src/clean.js');
 
-// specOfPageFile: a page's file gives the spec its Ask would send (note 111, *A tab that read an item*): the key with the
+// specOfPageFile: a page's file gives the spec its Ask would send (note 224, *A tab that read an item*): the key with the
 // repo in lower case, the PR's address for the Agents part's search for the chat that made it; anything else, none
 {
   const SHA0 = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
@@ -186,7 +186,7 @@ assert.strictEqual(text, [
   assert.ok(t.includes('## Message\n\nCache the token per account (#47)\n\n## Files'), 'a message of one line');
 }
 // the files cut at the page's 50: with one page of them on GitHub, how many more, exactly; with more pages, that many
-// and more, as the size says (note 109, call 41)
+// and more, as the size says (note 521, call 41)
 {
   const fifty = Array.from({ length: 50 }, (_, i) => ({ path: `f${i}.js`, additions: 1, deletions: 0 }));
   const cut = (o) => commitText({ repo: 'acme/widgets', branch: 'develop', pr: null, commit: { ...COMMIT, files: fifty, ...o } }).split('\n');
@@ -272,7 +272,7 @@ assert.strictEqual(pr, [
   assert.ok(odd.includes('\n- Status: CI failed: &lt;script&gt;\n'), odd);
   assert.ok(!/<script/i.test(odd), odd);
 }
-// a line for each other thing its page shows, and only when the page shows it (note 109, call 24): who merged it; when
+// a line for each other thing its page shows, and only when the page shows it (note 521, call 24): who merged it; when
 // it was opened and last updated; the PRs panel's line, in plain words, with the extra its row shows for a PR it
 // tracks; the checks; who asked for changes and who approved; and, the timeline being cut, how many earlier comments
 // are on GitHub alone
@@ -356,7 +356,7 @@ assert.strictEqual(pr, [
   assert.ok(x.text.startsWith('# PR #45 in acme/widgets: password: `' + PHH('Secret assignment') + '`\n'), x.text);
 }
 
-// a hidden page's head still gives the spec (notes 111 and 123): specOfPageFile reads a page's first 12 lines, and the
+// a hidden page's head still gives the spec (notes 224 and 721): specOfPageFile reads a page's first 12 lines, and the
 // notice goes after the title as '>' lines. Here it is its longest, four lines (with a shim): a commit's "- Hash:" line
 // is then the 9th of the 12, so a notice four lines longer would push it out, and this fails
 {

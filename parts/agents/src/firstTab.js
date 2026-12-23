@@ -1,6 +1,6 @@
 'use strict';
 // Which tab an installer's first start opens (agents.firstStart.openClaudeTab): on the profile of the agent that can
-// answer at once (design 205). No VS Code dependency. (Sean, 2026-11-24)
+// answer at once (design 230). No VS Code dependency. (Sean, 2026-11-24)
 
 /**
  * Each vendor's profile last used, `{ id, ready }`, or null for none. Claude's, when it is ready: a Claude tab on it.

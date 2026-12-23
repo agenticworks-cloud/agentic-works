@@ -12,11 +12,11 @@ const { oldModels } = require('./oldInstalls');
 const TICK_MS = 120;
 const AUDIO_API = 2;             // what this perch was written against; 1 still records, but cannot transcribe there
 // Agentic Works Audio's commands, and those of Perch Audio, the extension it replaces, on a computer not moved over yet
-// (note 115). Agentic Works Audio answers Perch Audio's too, while Perch Audio isn't installed
+// (note 260). Agentic Works Audio answers Perch Audio's too, while Perch Audio isn't installed
 const NEW = '_agenticWorks.audio.';
 const OLD = '_perch.audio.';
 // Agentic Works Audio's id, which bringIn installs where only Perch Audio answers, and how long after the window starts
-// it asks (note 115)
+// it asks (note 260)
 const NEW_ID = 'agenticworks.agentic-works-audio';
 const BRING_IN_DELAY_MS = 20000;
 const NO_COMPANION = 'Agentic Works Audio is not installed on this computer. It records from your microphone, so it has to be installed where you are sitting, even when the workspace is remote. It comes with Agentic Works from the Marketplace; if it was removed, install Agentic Works Audio (agenticworks.agentic-works-audio) from the Extensions view on this computer. From a checkout of Agentic Works: make install-audio in parts/agents, then reload the window.';
@@ -100,7 +100,7 @@ class VoiceHost {
 
   /**
    * Agentic Works Audio, where only Perch Audio answers: installed, as Agentic Works' extension pack would have, then
-   * asked again, which starts it, and it replaces Perch Audio; dictation uses Perch Audio meanwhile (note 115). One
+   * asked again, which starts it, and it replaces Perch Audio; dictation uses Perch Audio meanwhile (note 260). One
    * answers when its command is found, whatever it answers: no microphone is still an answer. Once in each window, and
    * nothing is kept: an install that fails is tried again in the next. this.via keeps the one that answered last.
    * @returns {Promise<'new'|'neither'|'installed'|'not-yet'|'install-failed'|'done'>} 'new' (the new one answers) and

@@ -1,5 +1,6 @@
 'use strict';
 // The extension as VS Code runs it: what activation registers and cleans up, and what each command does.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -65,10 +66,10 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     const repo = { fullName: 'seanahn/perch', owner: 'seanahn', name: 'perch', cloneUrl: bare, htmlUrl: 'https://github.com/seanahn/perch', defaultBranch: 'main' };
     const node = { kind: 'repo', account, repo };
 
-    // the git asker goes with the extension (note 101)
+    // the git asker goes with the extension (note 510)
     assert.ok(context.subscriptions.includes(ext._state().sidebar.git));
     // Check out: cloned into the folder, pushes as the account, appended to the workspace, no new window; git is asked
-    // about a checkout holding the new copy (note 101)
+    // about a checkout holding the new copy (note 510)
     const sidebar0 = ext._state().sidebar, gitAfter = sidebar0.gitAfter.bind(sidebar0), touched = [];
     sidebar0.gitAfter = (paths) => { touched.push(paths); return gitAfter(paths); };
     await vscode.commands.executeCommand('gannet.checkout', node);
@@ -105,7 +106,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
     assert.strictEqual(sh('git config --local credential.https://github.com.username', byHand).trim(), 'seanahn');
     assert.strictEqual(ext._state().local.checkoutsOf('seanahn/byhand')[0].login, 'seanahn');
 
-    // the shield's copies (note 108): every copy Repos remembers, with its repo; the title bar's shield opens the central tab
+    // the shield's copies (note 710): every copy Repos remembers, with its repo; the title bar's shield opens the central tab
     {
       const got = await vscode.commands.executeCommand('gannet.copies');
       assert.ok(Array.isArray(got) && got.some((c) => c.path === byHand && c.repo === 'seanahn/byhand'), JSON.stringify(got));
@@ -590,7 +591,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       await ext.deactivate();
     }
 
-    // 2026-12-05 (note 101): several rows, Delete… on the GitHub side too, and Delete Local Copy…
+    // 2026-12-05 (note 510): several rows, Delete… on the GitHub side too, and Delete Local Copy…
     {
       const hM = path.join(t, 'hM');
       const gh2 = path.join(tmp, 'gh2'), away = path.join(tmp, 'away');
@@ -980,12 +981,12 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         const junk = path.join(wsN, 'junk');
         sh('git init -q junk && git -C junk -c user.name=t -c user.email=t@t commit -q --allow-empty -m one', wsN);
         fs.writeFileSync(path.join(junk, 'draft.md'), 'x');
-        // note 101: one git run gives junk's colours and its line's "N changed", asked as its line is listed; after ⟳,
+        // note 510: one git run gives junk's colours and its line's "N changed", asked as its line is listed; after ⟳,
         // asked again at once, however fresh its answer
         const junkAnswers = () => view._posted.filter((m) => m.type === 'git' && m.root === junk && m.map).length;
         await until("junk's count", async () => /1 changed/.test((await rowOf('junk')).description));
         assert.ok(junkAnswers() > 0, "junk's colours went to the page");
-        // the page reports junk's row open: the extension's watch is on its folder (note 101); closed again after
+        // the page reports junk's row open: the extension's watch is on its folder (note 510); closed again after
         await view._send({ type: 'open', ids: ['w:' + wsN, (await rowOf('junk')).id] });
         assert.ok(rec.watchers.some((x) => !x.disposed && x.glob.base === junk), 'a watcher on the open checkout');
         await view._send({ type: 'open', ids: [] });
@@ -995,7 +996,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         const answered = junkAnswers();
         await vscode.commands.executeCommand('gannet.refresh');
         await until('junk asked again after ⟳', async () => { await rowOf('junk'); return junkAnswers() > answered; });
-        // a workspace's own Delete is in its tab (note 108), never under its line: home's tab has none; the tab of a
+        // a workspace's own Delete is in its tab (note 710), never under its line: home's tab has none; the tab of a
         // workspace whose folder went asks nothing more, so opens no box; a call that names no row gets a message, as
         // there is no line to put a box under (the box's own refusals: deleteBox.test.js)
         const tabOf = async (p) => {
@@ -1088,7 +1089,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         assert.ok(isecTab.disposed, 'its tab closed');
         assert.ok(st.workspaces.list().includes(wsN));
         assert.strictEqual(rec.messages.filter((m) => m.level === 'warning').length, warned, 'no dialog, ever');
-        // 2026-12-03: Add to Chat on a workspace's folder or file (note 114): the path goes to the Agents part's chat tab
+        // 2026-12-03: Add to Chat on a workspace's folder or file (note 223): the path goes to the Agents part's chat tab
         // used last, through its command, with the workspace for a new tab's folder; without the part, a word, no throw
         fs.writeFileSync(path.join(wsN, 'notes.md'), 'x');
         const said = [];
@@ -1103,7 +1104,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         await vscode.commands.executeCommand('gannet.addToChat', {});
         assert.deepStrictEqual(said, [{ paths: [path.join(wsN, 'notes.md')], dir: wsN }, { paths: [path.join(wsN, 'later')], dir: wsN }], 'a row of a workspace\'s tree only');
         rec.commands.delete('perch.addToChat');
-        // 2026-12-05: Rename… (note 101): the menu asks the page for its box; the page names the row, VS Code renames it
+        // 2026-12-05: Rename… (note 510): the menu asks the page for its box; the page names the row, VS Code renames it
         fs.writeFileSync(path.join(wsN, 'ren.txt'), 'x');
         const renRow = await rowOf('ren.txt');
         const sent = view._posted.length;
@@ -1199,7 +1200,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       await ext.deactivate();
     }
 
-    // a repo tab's branch (note 109) is read with the part's GitHub client, and a pick is kept under the home the part
+    // a repo tab's branch (note 521) is read with the part's GitHub client, and a pick is kept under the home the part
     // was started with, never the real one; so is the file of the page in front, for the chat
     {
       const hR = path.join(t, 'hR');
@@ -1228,7 +1229,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.deepStrictEqual(links(), { shown: 'prs', branch: 'main', choices: [{ name: 'main', count: 0 }] }, 'GitHub\'s default, which it has');
       await tab.webview._send({ type: 'branch', name: 'main' });
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(hR, '.config', 'agentic-works', 'repo-branches.json'), 'utf8')), { 'acme/widgets': 'main' });
-      // the list read is kept in the part's storage folder, for the next tab with none to show (note 106, "The PR list")
+      // the list read is kept in the part's storage folder, for the next tab with none to show (note 520, "The PR list")
       assert.strictEqual(tab.webview.posted.at(-1).view.body.kind, 'list');
       const listsDir = path.join(t, 'store-r', 'pull-lists');
       const keptFiles = fs.existsSync(listsDir) ? fs.readdirSync(listsDir) : [];
@@ -1244,7 +1245,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const file = path.join(shared, 'copies', 'repos', 'acme', 'widgets', `commit-${SHA.slice(0, 12)}.md`);
       assert.deepStrictEqual(await vscode.commands.executeCommand('gannet.activeRepoPageFile'), { path: file, label: 'commit' });
       assert.ok(fs.readFileSync(file, 'utf8').startsWith('# Commit 4e2f9a1 in acme/widgets: Cache the token per account\n'));
-      // and which commit a page's file holds, as its Ask names it (note 111): only a file under copies/repos, or one of
+      // and which commit a page's file holds, as its Ask names it (note 224): only a file under copies/repos, or one of
       // the two current files at the top of the shared folder
       assert.ok(!manifest.contributes.commands.some((cm) => cm.command === 'gannet.itemChatOfFile'), 'not in the manifest');
       const spec = await vscode.commands.executeCommand('gannet.itemChatOfFile', file);
@@ -1267,7 +1268,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       await ext.deactivate();
     }
 
-    // a copy's path alone (note 108, "Opened by a path"): a copy with no login of its own, of a repo an account's list
+    // a copy's path alone (note 710, "Opened by a path"): a copy with no login of its own, of a repo an account's list
     // has, is read with that account, and the tab is titled as GitHub spells the repo
     {
       const hP = path.join(t, 'hP');
@@ -1296,6 +1297,99 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       assert.strictEqual(keptFor, who.login, 'the account the sidebar lists it under');
       tab.dispose();
       for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+    }
+
+    // a copy's pin and Check Out Another Copy are in its repo's tab (Sean, 2026-12-22): the tab pins the copy for its
+    // account as the row's menu does, and checks out as Check Out does, asking where as a copy is here already
+    {
+      const hK = path.join(t, 'hK'), dirK = path.join(hK, 'code'), copy = path.join(dirK, 'widgets');
+      fs.mkdirSync(dirK, { recursive: true });
+      const url = 'https://github.com/acme/widgets.git';
+      sh(`git clone -q "${bare}" widgets && git -C widgets remote set-url origin ${url}`, dirK);
+      const runK = async (cmd, args) => (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com'
+        ? { code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' } : run(cmd, args));
+      const row = (owner, name) => ({ full_name: `${owner}/${name}`, owner: { login: owner }, name, clone_url: `https://github.com/${owner}/${name}.git`,
+        html_url: `https://github.com/${owner}/${name}`, default_branch: 'main' });
+      const fetchK = async (u) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/user\/repos/.test(String(u)) ? [row('acme', 'widgets')] : []) });
+      const c = seed(ctx('storeK'), 'gannet.workspaces', [dirK]);
+      await ext.activateWith(c, { run: runK, fetch: fetchK, home: hK });
+      const st = ext._state();
+      await st.tree.getChildren();
+      for (let i = 0; i < 500 && !st.tree.listedBy('acme/widgets'); i++) await new Promise((r) => setTimeout(r, 5));
+      const tabOf = async (spec) => {
+        assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { account: 'lee', ...spec }), 'shown');
+        return rec.panels.at(-1);
+      };
+      const header = (p) => p.webview.posted.filter((m) => m.view).at(-1).view.header;
+      const outNow = () => (machine(c)['gannet.copiesOut'] || {}).lee || {};
+      const tab = await tabOf({ repo: 'acme/widgets', copy });
+      assert.deepStrictEqual([header(tab).copy, header(tab).pinned], [copy, true]);
+      await tab.webview._send({ type: 'removeRecent', path: copy });
+      assert.deepStrictEqual([outNow(), header(tab).pinned], [{ 'acme/widgets': [copy] }, false], 'out of Recent, and the tab says so');
+      await tab.webview._send({ type: 'addRecent', path: copy });
+      assert.deepStrictEqual([outNow(), header(tab).pinned], [{}, true]);
+      // Check Out Another Copy: closed without a pick, nothing; a pick, a clone there from GitHub's address (kept from
+      // the network here by git's own insteadOf), which the tab then lists
+      const here = () => fs.readdirSync(dirK).sort(), told = rec.messages.length;
+      opts.quickPick = () => undefined;
+      await tab.webview._send({ type: 'checkout' });
+      assert.deepStrictEqual([rec.quickPicks.at(-1).opts.title, rec.quickPicks.at(-1).items.map((i) => [i.label, i.description])],
+        ['Check out acme/widgets to…', [['~/code', 'has widgets'], ['Other folder…', undefined]]]);
+      assert.deepStrictEqual([here(), rec.messages.length], [['widgets'], told], 'and says nothing');
+      const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`, GIT_CONFIG_VALUE_0: url };
+      const was = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+      Object.assign(process.env, env);
+      opts.quickPick = (items) => items[0];
+      try { await tab.webview._send({ type: 'checkout' }); } finally {
+        opts.quickPick = undefined;
+        for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+      const second = path.join(dirK, 'acme-widgets');
+      assert.deepStrictEqual(here(), ['acme-widgets', 'widgets'], JSON.stringify(rec.messages.at(-1)));
+      assert.strictEqual(sh('git config --local credential.https://github.com.username', second).trim(), 'lee', 'it pushes as the tab\'s account');
+      assert.deepStrictEqual([[...header(tab).copies].sort(), header(tab).copy, header(tab).pinned], [[second, copy], copy, true], 'the tab stays on its copy');
+      // each copy has its own pin: one taken out or put back leaves the other as it was
+      const pinOf = async (dir) => { await tab.webview._send({ type: 'copy', path: dir }); return header(tab).pinned; };
+      const after = async (type, dir) => { await tab.webview._send({ type, path: dir }); return [await pinOf(copy), await pinOf(second)]; };
+      assert.deepStrictEqual(await after('removeRecent', copy), [false, true]);
+      assert.deepStrictEqual(await after('removeRecent', second), [false, false]);
+      assert.deepStrictEqual(await after('addRecent', second), [false, true]);
+      assert.deepStrictEqual(await after('addRecent', copy), [true, true]);
+      tab.dispose();
+      // a repo here that the account's list doesn't have has no row under the account, so its tab has neither
+      const gears = path.join(dirK, 'gears');
+      sh(`git clone -q "${bare}" gears && git -C gears remote set-url origin https://github.com/acme/gears.git`, dirK);
+      await st.local.scan(dirK);
+      const other = await tabOf({ repo: 'acme/gears', copy: gears });
+      assert.deepStrictEqual([header(other).copy, 'pinned' in header(other)], [gears, false]);
+      const asked = rec.quickPicks.length;
+      for (const m of [{ type: 'removeRecent', path: gears }, { type: 'checkout' }]) await other.webview._send(m);
+      for (const none of [undefined, {}]) await vscode.commands.executeCommand('gannet.checkout', none);
+      assert.deepStrictEqual([outNow(), rec.quickPicks.length], [{}, asked], 'and a click does nothing, nor Check Out with no repo');
+      other.dispose();
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+      // the window reloaded: a tab VS Code brings back is drawn while the part still starts, before it has its tree, and
+      // gets the pin once it has it: the lists kept on disk have the repo
+      let go, starting = false;
+      const held = new Promise((r) => { go = r; });   // the token server's start, one of the slow ones before the tree
+      const c2 = { ...ctx('storeK'), workspaceState: makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'lee' } }) };
+      const started = ext.activateWith(c2, { run: runK, fetch: fetchK, home: hK, startServer: async () => { starting = true; await held; throw new Error('no sockets here'); } });
+      for (let i = 0; i < 1000 && !starting; i++) await new Promise((r) => setTimeout(r, 5));
+      const logged = () => rec.outputs.filter((o) => o.name === 'Repos').flatMap((o) => o.lines), before = logged().length;
+      const back = vscode.window.createWebviewPanel('gannet.repo', 'widgets', 1, {});
+      await rec.serializers['gannet.repo'].deserializeWebviewPanel(back, { repo: 'acme/widgets' });
+      const bodyOf = (p) => p.webview.posted.filter((m) => m.view).at(-1).view.body.kind;
+      for (let i = 0; i < 500 && bodyOf(back) === 'reading'; i++) await new Promise((r) => setTimeout(r, 5));
+      assert.notStrictEqual(bodyOf(back), 'reading', 'its page is drawn');
+      assert.deepStrictEqual([starting, header(back).copies.length, 'pinned' in header(back)], [true, 2, false], 'with no pin yet');
+      assert.deepStrictEqual(logged().slice(before), [], 'which is no fault to log');
+      go();
+      await started;
+      assert.strictEqual(header(back).pinned, true, 'and with it once the tree is there');
+      back.dispose();
+      for (const d of c2.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
 
@@ -1400,7 +1494,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       for (const d of c.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
     }
-    // note 123: pages written before they were hidden go once, the two current files with them; then the pages no window
+    // note 721: pages written before they were hidden go once, the two current files with them; then the pages no window
     // shows go. The pages are under copies/repos, the current files at the top of the shared folder, whose other files
     // (the other parts') are never touched
     {

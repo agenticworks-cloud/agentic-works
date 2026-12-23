@@ -1,4 +1,4 @@
-// The codebase-search status bar item (src/searchStatusBar.js, docs/notes/206): barState is pure but for `alive`.
+// The codebase-search status bar item (src/searchStatusBar.js, docs/notes/241): barState is pure but for `alive`.
 const assert = require('assert');
 const { barState, indexing, SearchStatusBar } = require('../src/searchStatusBar');
 

@@ -1,5 +1,5 @@
 'use strict';
-// The check a codex program passes before its first Needs you TL;DR (note 135). The run takes the codex the machine has
+// The check a codex program passes before its first Needs you TL;DR (note 631). The run takes the codex the machine has
 // (a setting's, the SDK's, the ChatGPT extension's), which may be any version; the live test proves the quiet arguments
 // only on the one in a dev checkout. So each binary is run once, with the run's own arguments and model, against a
 // stand-in for the Responses API on 127.0.0.1, with a fake key, an empty temp home and its proxies pointed at a local
@@ -76,7 +76,7 @@ function killGroup(child) {
 }
 
 /**
- * Check a codex program (note 135): run it once with the quiet run's own arguments (`args`, ending '-'), the stand-in
+ * Check a codex program (note 631): run it once with the quiet run's own arguments (`args`, ending '-'), the stand-in
  * provider put in before the '-', in an empty temp home under `cache` (Codex refuses one under /tmp), with an env of
  * its own (PATH, HOME and CODEX_HOME the temp home, a fake key, every proxy variable the local listener, NO_PROXY
  * loopback; never the caller's keys), CHECK_PROMPT on stdin; killed, with its process group where the platform allows,

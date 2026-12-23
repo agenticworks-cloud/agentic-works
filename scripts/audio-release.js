@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Agentic Works Audio's part of Agentic Works' release (note 115). The root Makefile runs `check` before make release
+// Agentic Works Audio's part of Agentic Works' release (note 260). The root Makefile runs `check` before make release
 // builds anything, `build` after Agentic Works' own build, and `publish` in make release-publish, after its checks and
 // before the GitHub release. Agentic Works Audio's version, <V> in parts/agents/audio/package.json, is released when
 // its tag, agentic-works-audio-v<V> (made at the commit it was published from), is there and its files are as they
@@ -19,7 +19,7 @@ const AUDIO_FILES = Object.freeze(['parts/agents/audio', 'parts/agents/src/voice
 const TAG_PREFIX = 'agentic-works-audio-v';
 // What the built .vsix must hold: the engine's copies, which make -C parts/agents audio-engine makes, and the
 // recorder's library for each platform the extension ships to (.vscodeignore leaves out raspberry-pi's). Perch Audio
-// carries the same recorder and engine: a new one that can't load them where the old one can is a bad build (note 115).
+// carries the same recorder and engine: a new one that can't load them where the old one can is a bad build (note 260).
 const VSIX_ENTRIES = Object.freeze([
   'extension/src/engine.js',
   'extension/voice/server.py',
@@ -174,7 +174,7 @@ async function checked(o) {
     throw stop(`${NAME} has uncommitted changes; commit them first`);
   }
   if (hasPerchAudioIcon(o)) {
-    throw stop(`${NAME} still has Perch Audio's icon; it needs its own before its first release (note 115)`);
+    throw stop(`${NAME} still has Perch Audio's icon; it needs its own before its first release (note 260)`);
   }
   return s;
 }
@@ -191,7 +191,7 @@ async function check(o = {}) {
 
 /** What the built .vsix holds, as unzip -Z1 lists it: a stop when it can't be listed, lacks one of VSIX_ENTRIES (the
  *  first missing is named), holds the extension's tests, or holds a file that is neither tracked by git, a copy of one,
- *  nor an npm package's (note 119). */
+ *  nor an npm package's (note 910). */
 function checkVsix(s, vsix, o) {
   const listing = o.run('unzip', ['-Z1', vsix], { cwd: o.root, env: o.env });
   if (listing.code !== 0) {

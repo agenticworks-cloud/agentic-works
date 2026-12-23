@@ -1,5 +1,5 @@
 'use strict';
-// A workspace's Permissions tab (note 108, "A workspace's tab"): one tab per workspace, what it asks the Agents part,
+// A workspace's Permissions tab (note 710, "A workspace's tab"): one tab per workspace, what it asks the Agents part,
 // what the page's messages may make it do, and the page's words.
 const assert = require('assert');
 const fs = require('fs');

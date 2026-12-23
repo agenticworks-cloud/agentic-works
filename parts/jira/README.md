@@ -55,10 +55,10 @@ jay works with Jira Cloud only. There are three ways to sign in:
   chip, `› 14`, that goes down into it, and a row above them shows the
   way back, a chip for each step: `All › 12 › 14 Build the widget` (or
   `Mine › …`). Click All or Mine for the epics again, or a blue key for
-  that level; the grey key, the one you're in, and its title do
-  nothing. Clicking anywhere else on a row opens its ticket. The
-  sidebar stays where you left it across refreshes and reloads, or goes
-  to the nearest level still there.
+  that level; the grey key, the one you're in, does nothing, and its
+  title opens that ticket. Clicking anywhere else on a row opens its
+  ticket. The sidebar stays where you left it across refreshes and
+  reloads, or goes to the nearest level still there.
 - **Search:** typing lists every ticket in the tree whose key or title
   matches, wherever it is, each after its path (`12 › 14 ›`, or
   `12 › 14` before a match's chip); click the path to go there. After 3
@@ -78,12 +78,13 @@ jay works with Jira Cloud only. There are three ways to sign in:
   viewed.
 - **Project picker:** type to filter by key or name. Your 5 most
   recent projects come first.
-- **Period picker:** a quarter, a sprint or a fix version (see
-  "Periods").
+- **Period picker:** a quarter or a current sprint; with `jira.period`,
+  any sprint or a fix version instead (see "Periods").
 - **Mine | All**, at the end of the account line. Mine shows every
   epic that holds something of yours, with its whole tree; other
-  people's tickets show in grey. All shows every epic, Unclaimed first,
-  then Claimed.
+  people's tickets show in grey. Where only other people have tickets,
+  it says "Nothing of yours here", with a "Show all" link. All shows
+  every epic, Unclaimed first, then Claimed.
 - **Columns:** each row shows the columns in `jira.columns`. The
   default is key, summary, assignee and status; you can add type,
   priority, due, labels and estimate.
@@ -117,7 +118,7 @@ must have granted Confluence's granular scopes (such as
 them the Confluence side says "This sign-in can't use Confluence yet".
 Jira is unaffected.
 
-Design and rulings: [docs/notes/102-confluence.md](docs/notes/102-confluence.md).
+Design and rulings: [docs/notes/420-confluence.design.md](../../docs/notes/420-confluence.design.md).
 
 ## Periods
 
@@ -143,15 +144,22 @@ like `FY2027Q3` or a title like `Backups [Q3FY27]`, set:
 
 Q3 FY27 is then November 2026 to January 2027.
 
+After the quarters, the picker lists the project's current sprints, if
+its tickets are in any. Pick one to see that sprint's tickets; when it
+ends, its board's next sprint takes its place. They are read from the
+tickets, so your sign-in needs no access to boards. A sprint left open
+more than 30 days past its end date isn't listed.
+
 **Sprints** lists the active sprints of the project's boards, then a
-few future and recently closed ones. It needs Jira Software; if the
-sign-in can't read boards, jay falls back to quarters.
+few future and recently closed ones. If the sign-in can't read boards,
+it lists the open sprints the project's tickets are in; if it can't
+read those either, jay falls back to quarters.
 
 **Fix versions** lists the project's unreleased versions, then a few
 recently released ones.
 
 For sprints and versions, the tickets carry the period, and jay shows
-each one under its epic, with "No epic" last.
+each one under its epic, with "No epic" last, its open tickets first.
 
 ## Which view opens a ticket
 
@@ -200,7 +208,7 @@ results" and on "Open KEY".
   Ctrl/Cmd-click on a link, and any other link, open in the browser. A
   Confluence page tab does the same, but opens a ticket as a click in
   the tree does
-  ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)).
+  ([note 411](../../docs/notes/411-jira.links.md)).
 - **Conflicts:** before saving, jay re-reads the field. If it changed
   in Jira since you opened it, jay doesn't save; it keeps your draft and
   offers Reload.
@@ -265,10 +273,10 @@ of those 20 minutes by people, not you, that don't mention you:
 `jira.watched.comment` and `jira.watched.ticket`, what a rule for
 watched tickets would let in. No model judges these rows, and nothing
 shows the counts: they are read by hand, or by an agent
-([note 132](../../docs/notes/132-needs-you-rules.md)).
+([note 610](../../docs/notes/610-needs-you.rules.md)).
 
 The design, and what it can miss:
-[note 122](../../docs/notes/122-jira-needs-you.md).
+[note 621](../../docs/notes/621-needs-you.jira.md).
 
 ## Notifications
 
@@ -295,7 +303,7 @@ Works deletes it. What the secret check's rules find in a ticket or a
 Confluence page (a key, a token, a password) is hidden in its file and in
 Needs you's records, while the tab shows the real text; an agent can use
 a hidden value only through `aw-secret`, once you allow its command
-([note 123](../../docs/notes/123-secrets-in-copies.md)). Agentic Works
+([note 721](../../docs/notes/721-secrets.copies.md)). Agentic Works
 installs a skill that tells its agents to read `current.jira`; for
 Cursor's own agent, add this line to its rules (or, for Claude Code
 without Agentic Works, to `~/.claude/CLAUDE.md`). jay never writes those
@@ -319,7 +327,7 @@ files:
   through `jay.openTicket` and `jay.openPage` a link to a ticket or a
   page of the site, and a ticket key of those projects, in the words
   their tabs show
-  ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)).
+  ([note 411](../../docs/notes/411-jira.links.md)).
 
 ## What jay writes to disk
 
@@ -352,7 +360,7 @@ the copies, the cache, the current files and `seen.json`, and empties Needs you'
 | `jira.site` | (empty) | Your Jira Cloud site URL, for API-token sign-in |
 | `jira.signIn.tokenFile` | (empty) | A token file another tool keeps: OAuth JSON, or a jira-mcp wrapper or env file. Wins when set |
 | `jira.signIn.refreshCommand` | (empty) | A command that refreshes an OAuth token file |
-| `jira.period` | `quarter` | What the period picker lists: `quarter`, `sprint` or `fixVersion` |
+| `jira.period` | `quarter` | What the period picker lists: `quarter` (quarters, then the current sprints), `sprint` or `fixVersion` |
 | `jira.quarter.fiscalYearStart` | `1` | The month the fiscal year starts, 1 to 12 |
 | `jira.quarter.patterns` | `["label:FY{YYYY}Q{Q}", "label:FY{YY}-Q{Q}", "summary:[Q{Q}FY{YY}]"]` | How epics mark their quarter |
 | `jira.placeholderAssignees` | `[]` | Display names or account ids that count as unclaimed, for example `["Team Queue"]` |
@@ -375,8 +383,8 @@ make vendor      # rebuilds the committed ProseMirror bundle, media/prosemirror.
 ## Design
 
 What jay is for and the decisions behind it:
-[docs/notes/101-design.md](docs/notes/101-design.md). Needs you and the
-badge: [note 122](../../docs/notes/122-jira-needs-you.md).
+[docs/notes/410-jira.design.md](../../docs/notes/410-jira.design.md). Needs you and the
+badge: [note 621](../../docs/notes/621-needs-you.jira.md).
 
 ## License
 

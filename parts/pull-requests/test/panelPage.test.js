@@ -1,5 +1,5 @@
 'use strict';
-// The panel page script, run in jsdom with a fake acquireVsCodeApi (design 101, "A row").
+// The panel page script, run in jsdom with a fake acquireVsCodeApi (design 530, "A row").
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');

@@ -1,5 +1,5 @@
 'use strict';
-// Rename… (note 101): what may be renamed, what a name may be, and why VS Code's rename may have said no. No VS Code
+// Rename… (note 510): what may be renamed, what a name may be, and why VS Code's rename may have said no. No VS Code
 // dependency; a rename runs no git.
 const fs = require('fs');
 const path = require('path');

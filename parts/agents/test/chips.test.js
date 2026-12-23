@@ -1,5 +1,5 @@
 'use strict';
-// Files added to a message (note 114, src/chips.js): which paths are taken, how each vendor is told of them, how a
+// Files added to a message (note 223, src/chips.js): which paths are taken, how each vendor is told of them, how a
 // past message is shown without them, and the @ list, in a throwaway folder.
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');

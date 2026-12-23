@@ -4,7 +4,7 @@
 // never in a process's argv. Claude Code rewrites this file while it runs, so it is re-read just before each write,
 // every other key is kept as found, and the write is atomic (a temp file renamed over it). A file that isn't a JSON
 // object is never rewritten.
-// A server the company file flags (secretFilter) is given with aw-mcp-filter in front of it (note 124): the filter's
+// A server the company file flags (secretFilter) is given with aw-mcp-filter in front of it (note 722): the filter's
 // entry (parts/agents/src/mcpFiltered.js), which counts as the server's own entry it wraps. The uninstall puts the
 // server's own back (unwrapFilters).
 const fs = require('node:fs');

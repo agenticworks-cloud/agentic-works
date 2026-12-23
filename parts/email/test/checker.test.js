@@ -390,7 +390,7 @@ test('a record of a message with no subject or preview has none: only text is gi
   assert.deepStrictEqual(['subject' in r, 'preview' in r], [false, false]);
 });
 
-// His own rules (note 139): asked before today's rules.
+// His own rules (note 611): asked before today's rules.
 
 const SENDER = 'notifications@acmecharge.example';
 const SUBJECT = 'Rate change at your station';

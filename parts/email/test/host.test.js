@@ -57,7 +57,7 @@ function fakeGraph() {
     const p = url.replace(GRAPH, '');
     // the folders and the search, each on its exact path, so that the check's reads below still get their answers
     if (p.startsWith('/me/mailFolders/sentitems?') && g.sentitems) { g.sentAsks = g.sentAsks + 1; return reply(g.sentitems, { error: { code: 'x' } }); }
-    // the daily CC count's read of the Inbox (note 132): `inboxSince` answers it, and `inboxAsks` keeps what was asked
+    // the daily CC count's read of the Inbox (note 610): `inboxSince` answers it, and `inboxAsks` keeps what was asked
     if (p.startsWith('/me/mailFolders/inbox/messages?')) { g.inboxAsks.push(decodeURIComponent(p)); return reply(200, { value: g.inboxSince }); }
     const named = WELL_KNOWN.find((name) => p.startsWith(`/me/mailFolders/${name}?`));
     if (named) return reply(200, { id: 'folder-' + named });
@@ -83,7 +83,7 @@ function fakeGraph() {
       if (g.threadFails[conv]) return reply(g.threadFails[conv], { error: { code: 'x' } });
       return reply(200, { value: g.threads[conv] || g.thread });
     }
-    // one message read by its id, Add rule's (note 139): `byId[id]`, else 404; `byIdFail[id]` a status, or 'offline'
+    // one message read by its id, Add rule's (note 611): `byId[id]`, else 404; `byIdFail[id]` a status, or 'offline'
     const byId = /^\/me\/messages\/([^/?]+)\?\$select=[^&]*parentFolderId/.exec(p);
     if (byId) {
       const id = decodeURIComponent(byId[1]);
@@ -768,7 +768,7 @@ async function openTab(w, conv = 'conv-t') {
   return panel;
 }
 
-// ruling 8 (note 130): the parts start together, and the Jira part has a site only once it has signed in, pages only once
+// ruling 8 (note 411): the parts start together, and the Jira part has a site only once it has signed in, pages only once
 // Confluence's check has passed; so Email asks it again 2, 5, 15 and 45 seconds after its start
 test('the Jira part is asked again 2, 5, 15 and 45 s after the start, each change told to the open tabs; stopping clears those to come', async () => {
   const { ASK_SOON_MS } = require('../src/jiraLinks');
@@ -1932,7 +1932,7 @@ test("reads he starts show VS Code's progress line, a round's don't", async () =
   w.stop();
 });
 
-// ---- Needs you, ahead (note 129): after each check, one window makes the TL;DR of each thread in Needs you whose
+// ---- Needs you, ahead (note 630): after each check, one window makes the TL;DR of each thread in Needs you whose
 // newest email has none. The Agents part's two commands are stood in for in the ui.commands boot() has just made. Each
 // test stops its window however it ends: one left running would answer the next test's switch with runs of its own.
 const KEY = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
@@ -2012,7 +2012,7 @@ test('Needs you ahead: a thread in Needs you gets one run, with the emails after
     const mark = ui.out.length;
     await until(() => tldrIn(w, 'q4'));
     // each email's time is Graph's own, so the TL;DR's `to` is an ISO time; the junk email after them is left out. With
-    // Not for you's filter on (note 132), the run judges Ben's, the thread's newest email that counts; Microsoft names
+    // Not for you's filter on (note 610), the run judges Ben's, the thread's newest email that counts; Microsoft names
     // him by no name here, so he is his address
     assert.deepStrictEqual(agents.calls, [{ key: 'email:conv-q', name: NAME, unit: 'email', kind: 'email', me: 'sean@example.com',
       judge: true, part: 'email', trigger: 'reason', messages: [
@@ -2346,7 +2346,7 @@ test('Needs you ahead: Email stopped while a run is out keeps nothing, says noth
   } finally { w.stop(); }   // twice when it ran to the stop: the second does nothing
 });
 
-// ---- Needs you ahead, handed on (note 129): Ask, the copies and needs-you.email carry the TL;DR kept, while its
+// ---- Needs you ahead, handed on (note 630): Ask, the copies and needs-you.email carry the TL;DR kept, while its
 // thread shows in Needs you, both switches are on and the folder is this window's account's
 const { headerLines, stampOf } = require('../src/ahead');
 const { timeLineOf, withTime } = require('../src/frontTime');
@@ -2815,7 +2815,7 @@ test('Needs you ahead, either switch off from the start: Ask has no tldr, the co
   }
 });
 
-// ---- the final review's fixes (note 129)
+// ---- the final review's fixes (note 630)
 test('Needs you ahead: an answer of another shape (its `to` or `at` no ISO time, its count none) keeps nothing, and the output says so', async () => {
   // the Agents part ships apart from Email: what it answers is checked as the folder's TL;DRs are
   for (const odd of [{ to: 'Dec 5 2026 12:20' }, { at: 'now' }, { count: 0 }]) {
@@ -2975,7 +2975,7 @@ test("mail allowed in one window: the other's own Allow mail moves its Email on,
   } finally { stop(); }
 });
 
-// ---- The daily CC count (note 132): once a day, after a check that worked and with no model run, Email reads the
+// ---- The daily CC count (note 610): once a day, after a check that worked and with no model run, Email reads the
 // Inbox since the last read and counts the people's mail that has him on CC and not in To, by email and by thread.
 const DAY = 24 * 60 * MIN;
 const CC_FIELDS = 'id,conversationId,receivedDateTime,from,toRecipients,ccRecipients';
@@ -3043,7 +3043,7 @@ test('the CC count: a read that fails is logged, writes no mark, and the day is 
   } finally { w.stop(); }
 });
 
-// ---- Not for you (note 132): with the filter on, the TL;DR's run also judges whether the thread's newest email that
+// ---- Not for you (note 610): with the filter on, the TL;DR's run also judges whether the thread's newest email that
 // counts asks something of him; a thread it is sure asks nothing goes to the fold, out of the badge, with Needs me and
 // Clear all, and is listed after Needs you. email/counts keeps what was let in, what moved, and what was left
 // unjudged, and why.
@@ -3353,7 +3353,7 @@ test("Not for you: the run's by reaches the record, and a Codex-judged thread co
   } finally { w.stop(); }
 });
 
-// ---- Add rule from an Inbox row (note 139): the page's message, the one read of the email, the line in the sidebar
+// ---- Add rule from an Inbox row (note 611): the page's message, the one read of the email, the line in the sidebar
 
 const STATION = { emailAddress: { name: 'AcmeCharge', address: 'notifications@acmecharge.example' } };
 const SUBJECT = 'Rate change at your station';
@@ -3684,7 +3684,7 @@ test("Email stopped while Add rule's read is out: once it answers, nothing is wr
   assert.deepStrictEqual([w.posted().length, ui.out.slice(logged)], [posts, []]);
 });
 
-// ---- the pass over the conditions (note 139, the final review): what each of them is for
+// ---- the pass over the conditions (note 611, the final review): what each of them is for
 
 test("Add rule does nothing while Teams is signed in as another account this window hasn't begun a sign-in for", async () => {
   const w = await ruleWindow([station('s1')]);
@@ -3753,7 +3753,7 @@ test("Add rule tells the email's open tab at once that it is in Needs you, with 
   } finally { w.stop(); }
 });
 
-// ---- A rule's rows, Remove rule and Email: Needs You Rules (note 139)
+// ---- A rule's rows, Remove rule and Email: Needs You Rules (note 611)
 
 const CHARGE = 'notifications@acmecharge.example';
 /** A rule in the window's folder, made at `made` on the tests' clock; its key. */

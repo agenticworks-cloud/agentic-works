@@ -1,5 +1,5 @@
 'use strict';
-// aw-mcp-filter in front of an MCP server (note 124): its name (the shim's in global storage, the program's in bin/),
+// aw-mcp-filter in front of an MCP server (note 722): its name (the shim's in global storage, the program's in bin/),
 // and its entry in Claude Code's config, which runs the shim with the server's own command and args after `--`:
 //   { "type": "stdio", "command": "<global storage>/aw-mcp-filter", "args": ["--name", <name>, "--", <command>, <args>…] }
 // Connect your tools (src/tools.js) writes it for a server the company file flags, the explorer shows the server's own

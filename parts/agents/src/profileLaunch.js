@@ -89,7 +89,7 @@ function profileReady(profile, ctx) {
     case 'claude:signIn': {
       // signed out: what its last sign-in found, refused or not confirmed (ctx.signInVerdict), when that is kept
       if (!ctx.readCredentials(folderOf(profile, ctx))) return no((ctx.signInVerdict && ctx.signInVerdict(profile.id)) || 'Signed out.');
-      // a login on another account than the profile's doesn't run (note 205): ctx.wrongAccount says whose it is, or ''
+      // a login on another account than the profile's doesn't run (note 230): ctx.wrongAccount says whose it is, or ''
       const wrong = ctx.wrongAccount ? ctx.wrongAccount(profile) : '';
       if (wrong) return no(wrong);
       // nor one whose account its last sign-in couldn't confirm, until a sign-in passes (ctx.signInUnconfirmed)

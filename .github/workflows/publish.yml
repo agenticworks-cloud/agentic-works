@@ -8,7 +8,7 @@
 # The four inputs of a run by hand are Sean's alone: agents run as him on GitHub, so nothing can tell their runs from
 # his, and each input's description says so where an agent looks before running one.
 #
-# How it works and why: docs/notes/119-going-public.md, "Publishing" and "The App".
+# How it works and why: docs/notes/910-repo.going-public.md, "Publishing" and "The App".
 name: Publish
 
 on:

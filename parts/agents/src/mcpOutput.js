@@ -1,5 +1,5 @@
 'use strict';
-// An MCP server's output as the texts the secret check hides the way aw-mcp-filter does (note 126): one unit, ids kept,
+// An MCP server's output as the texts the secret check hides the way aw-mcp-filter does (note 723): one unit, ids kept,
 // the notice first. Pure functions; nothing here reads or writes a window. It runs beside the hook program too, so it
 // requires only node's own modules and its sibling files.
 

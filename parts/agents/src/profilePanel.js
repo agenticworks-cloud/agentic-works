@@ -1,5 +1,5 @@
 'use strict';
-// The host side of the profile panel's modes (note 205), in Connect Claude's panel (src/connectClaude.js, state.add):
+// The host side of the profile panel's modes (note 230), in Connect Claude's panel (src/connectClaude.js, state.add):
 // Add a Profile, and Change…, one profile's own form (state.add.edit). PerchView keeps the entry points (addProfile, and
 // connectMessage's case for the modes); each function here is given the window's PerchView (`view`).
 
@@ -16,7 +16,7 @@ const { landedAccount, judge, isEmail, setAccount, accountEntry } = require('./p
 const addSection = (msg) => (msg.vendor === 'codex' && msg.way === 'bedrock' ? 'codexBedrock' : String(msg.way || ''));
 
 /**
- * Whether a profile has a Change… (R54, note 205): every one the user added, for its name and icon. The company's has
+ * Whether a profile has a Change… (R54, note 230): every one the user added, for its name and icon. The company's has
  * Connect Claude's own form, which sets its key.
  */
 const editable = (p) => !!p && !p.company;
@@ -62,7 +62,7 @@ function moveToAdded(view, from, p) {
   view.continueIn(now.vendor, { sid: s.id, model: null, profile: now.id }).catch((e) => view.trace(`profiles: tab ${s.id.slice(0, 8)} could not go on to ${now.name}: ${(e && e.message) || e}`));
 }
 
-/** A profile just added from the "+" list, and connected: a tab opens on it, and none moves (note 208), under the name typed in that list, if one was. One removed since opens nothing. */
+/** A profile just added from the "+" list, and connected: a tab opens on it, and none moves (note 221), under the name typed in that list, if one was. One removed since opens nothing. */
 function openAdded(view, p, name) {
   if (!p || !view.profileOf(p.id)) { view.trace(`profiles: ${p && p.id} is no longer listed, so no tab opens on it`); return; }
   view.addSession(p.vendor, { profile: p.id, name });
@@ -124,7 +124,7 @@ function editState(view, id) {
  * Add a Profile's Check and save, or a sign-in's Sign In… (connectClaude.js's addProfile: a name and a way, with its
  * fields); Change…'s, on the profile the panel was opened for (editFromPanel). A message from a page drawn for the
  * other mode, before the panel turned, is not this mode's. Saved once its check passes, or, for a sign-in, as Sign In…
- * is pressed; a check that answers after the panel has closed, or turned to another mode, saves nothing (design 205,
+ * is pressed; a check that answers after the panel has closed, or turned to another mode, saves nothing (design 230,
  * Adding a profile; Minor 3). A key or a gateway goes in a file of the profile's own, ~/.config/agentic-works/profiles/
  * <id>/, which it made (`made`); a Claude sign-in runs from ~/.claude while no profile does and it holds no login,
  * else from a folder of its own. Once connected, the profile takes the tab the panel was asked from (moveToAdded): a
@@ -237,7 +237,7 @@ async function addFromPanel(view, msg, ctx, post) {
       // is no reason to refuse it
       if (useLogin) {
         if (!(st.claudeDirFree && st.claudeLogin)) { verdict('~/.claude has no login to use now. Press Sign In… instead.'); say({ type: 'state', state: view.connectState(ctx) }); return; }
-        // the account ~/.claude holds, checked against the other profiles as a landed login is (rule 2, note 205)
+        // the account ~/.claude holds, checked against the other profiles as a landed login is (rule 2, note 230)
         // nothing is signed in or saved, so the refusal names no sign-in
         const landed = landedAccount('~/.claude', home);
         if (landed) {
@@ -250,7 +250,7 @@ async function addFromPanel(view, msg, ctx, post) {
         added(p, `Added ${name}, signed in as ${st.claudeLogin}.`);
         return;
       }
-      // Sign In…: the account it is for, as typed, trimmed (note 205)
+      // Sign In…: the account it is for, as typed, trimmed (note 230)
       const account = String(msg.account == null ? '' : msg.account).trim();
       if (!account) { verdict('An account email is needed.'); return; }
       if (!isEmail(account)) { verdict('That doesn\'t look like an email.'); return; }
@@ -292,11 +292,11 @@ function announce(view, say, at, { from, open, tabName }, name) {
 /**
  * What the panel says once its sign-in of profile `p` is over, `landed` as profileSignIn resolved: signed in, it is
  * added (`added`); refused, the sentence, with Sign In in a Private Window where a private window can be opened here
- * (note 205, "Where a sign-in opens"), for this profile alone (ctx.privateRetry); else why it stays signed out.
+ * (note 230, "Where a sign-in opens"), for this profile alone (ctx.privateRetry); else why it stays signed out.
  */
 async function signInOver(view, p, landed, ctx, { gone, say, verdict, added }) {
   if (landed) { const who = accountEmail(p.folder, require('os').homedir()); added(p, who ? `${p.name} is signed in as ${who}.` : `${p.name} is signed in.`); return; }
-  const refused = landed === false && view.signInVerdict(p.id);   // its account refused, or not read in time (note 205)
+  const refused = landed === false && view.signInVerdict(p.id);   // its account refused, or not read in time (note 230)
   if (refused && !view.signInUnconfirmed(p.id) && await view.meter.privateOffered()) {
     if (gone()) return;   // offered only where it is shown: a panel turned to another form meanwhile shows none
     ctx.privateRetry = p.id;
@@ -469,12 +469,13 @@ function settingsChange(view, was, msg) {
 }
 
 /**
- * A profile changed (Change…): the tabs on it take the change from their next message (R12), as tabs on a gateway take
- * a save of the gateway form, which each process started after it reads. A Claude process keeps what it started with
- * (the gateway's address and key, the API key, Bedrock's profile and region) for as long as it runs, so a Claude tab on
- * the profile ends its process now, between turns, or after its turn, and its next message resumes the session on the
- * profile as it is, as a change of codebase search does (searchChanged); each says so. A Codex tab's next turn is given
- * its profile's key as it is then (Session.syncCodexLaunch).
+ * A profile changed (Change…): the tabs on it take the change from their next message (R12). A Claude process keeps what
+ * it started with (the gateway's address and key, the API key, Bedrock's profile and region) for as long as it runs, so
+ * a Claude tab on the profile ends its process now, between turns, or after its turn, and its next message resumes the
+ * session on the profile as it is, as a change of codebase search does (searchChanged); each says so. A Codex tab's next
+ * turn is given its profile's key as it is then (Session.syncCodexLaunch). A gateway's file saved any other way (the
+ * gateway form, another window, by hand) is not told here: each tab on it sees the change as its next message is sent
+ * (Session.gatewayChanged).
  */
 function tabsFollow(view, p) {
   for (const s of view.sessions) {

@@ -1,6 +1,6 @@
 'use strict';
 // Runs a poll again and again: never two at once, four times slower while the window is not focused, and backing off
-// when Jira throttles (429/503) or the network is down: the longer of Retry-After and a backoff of 5 s doubling to 5 min (design 101, "Polling and mentions").
+// when Jira throttles (429/503) or the network is down: the longer of Retry-After and a backoff of 5 s doubling to 5 min (design 410, "Polling and mentions").
 const UNFOCUSED_FACTOR = 4;
 const BACKOFF_START_MS = 5000;
 const BACKOFF_MAX_MS = 300000;

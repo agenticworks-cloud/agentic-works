@@ -1,5 +1,5 @@
 'use strict';
-// The dependency audit (note 118), run by .github/workflows/dependency-audit.yml on every PR into main: npm audit for
+// The dependency audit (note 911), run by .github/workflows/dependency-audit.yml on every PR into main: npm audit for
 // each package-lock.json at the PR's head and at its base, compared by compare.js. It fails only on a high or critical
 // advisory the PR adds, or when an audit can't run; the rest goes in the job's summary.
 //

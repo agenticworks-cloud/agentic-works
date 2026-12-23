@@ -10,7 +10,7 @@ a tab can change vendor in the middle of a task.
 - **Usage in the footer** — the plan's windows or the cost, a panel with the detail, the session's threads and sub-agents, and each turn's tokens under its answer ([usage](#usage-in-the-footer)).
 - **Permissions as the vendor has them** — Claude's modes and Codex's sandbox and approval policy, per tab, with the prompts answered in the tab ([permissions](#permissions)).
 
-[![The working layout: the Explorer, files in the middle, a locked group of Perch tabs on the right, the terminal below](docs/notes/901-window.png)](docs/notes/901-setup.md#3b-the-window-annotated)
+[![The working layout: the Explorer, files in the middle, a locked group of Perch tabs on the right, the terminal below](../../docs/notes/214-window.png)](../../docs/notes/214-agents.setup.md#3b-the-window-annotated)
 
 ## Why: the vendors' own agents, so their caching
 
@@ -43,7 +43,8 @@ Codex on Bedrock: every turn after the first read its whole prefix from
 the cache), with a lag on the newest options (the hour-long Claude cache
 only on some models, no 5m/1h breakdown). Behind a proxy such as an LLM
 gateway, whether the markers survive depends on the route; perch shows
-what came back, and [note 103](docs/notes/101-purpose-and-rationale.md#n103) says what was measured.
+what came back, and [note 210](../../docs/notes/210-agents.purpose.md#token-economy-how-the-reuse-is-achieved) says what
+was measured.
 
 ```
 PERCH TAB   (the vendor's agent lays out the prompt; perch never touches it)
@@ -126,8 +127,8 @@ terminal session" on no source, and a public 5.5× figure turns out to be
 one run on mixed models with no cache analysis. What perch can show is
 that a tab's cache reads and costs are a terminal's, turn by turn, in its
 own footer. The full reasoning, with what has and has not been verified,
-is in the design notes, [102](docs/notes/101-purpose-and-rationale.md#n102) and
-[103](docs/notes/101-purpose-and-rationale.md#n103).
+is in the design notes, [210](../../docs/notes/210-agents.purpose.md#why-a-shell-and-not-an-agent) and
+[210](../../docs/notes/210-agents.purpose.md#token-economy-how-the-reuse-is-achieved).
 
 | Tab kind | Agent | How it runs | Auth |
 | --- | --- | --- | --- |
@@ -257,8 +258,8 @@ title bar, in the Sessions view's title bar (beside Connections), or in the
 sidebar view's tab bar. Every profile of both vendors is a row, with its mark
 and its way in grey. To name the tab, type a name in the box at the top
 first; Enter there opens it on the first profile. Click a row to open a tab on it, or **›** to pick one of
-its models, and that model's **›** to pick an effort. In the sidebar, with no
-room beside the list, **›** opens the next list in its place, with **‹** at
+its models, and that model's **›** to pick an effort. With no room beside a
+list, as in the sidebar, **›** opens the next one in its place, with **‹** at
 its top to go back; the footer's list does the same. **＋ Add your own…**
 comes last, and opens a tab on the new profile once it connects. (From the
 Command Palette with no Perch tab in front, it is a quick pick of Claude and
@@ -266,7 +267,7 @@ Codex.)
 Under each answer, the line of time, tokens and cost ends with **⑂** (Claude
 tabs), which copies the conversation up to that answer into a new tab, named
 *name (fork)*, and **⧉**, which copies the answer in Markdown. The design is
-[note 208](docs/notes/208-new-tabs-fork-and-copy.md).
+[note 221](../../docs/notes/221-tab.new-fork-and-copy.md).
 
 Each tab is its own session
 with its own agent process, context, mode, draft, and transcript. Open as
@@ -342,7 +343,7 @@ a Jira ticket or a Confluence page of the Jira part's site opens it in
 the Jira part, or in the browser when the Jira part can't (Ctrl/Cmd-click
 still opens the browser), and a ticket key of a project the Jira part
 knows, in an answer or in your own message, is a link to the ticket
-([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)). Each
+([note 411](../../docs/notes/411-jira.links.md)). Each
 code block, and each tool call's command, shows a copy button when the
 pointer is over it. The
 transcript keeps to its end as more arrives, until you scroll away to
@@ -450,7 +451,7 @@ its tooltip and in the sessions list (`Claude → Codex → Claude`), where
 any of its records opens it; a name you give it goes to every record.
 Each switch is logged in the Perch output channel (View › Output ›
 Perch). The design and the measurements are in
-[note 202](docs/notes/202-switching-vendors-in-a-tab.md).
+[note 222](../../docs/notes/222-tab.switching-vendors.md).
 
 ## Setup, step by step
 
@@ -488,7 +489,7 @@ plan's reading. The picture is from before profiles: its footer shows
 the other vendor's mark and the backend pill, `sub`. Since then the
 composer's **+** for files is a paperclip, and the footer's **usage**
 pill is gone: the reading opens the same panel. Every control is
-numbered and named in [note 901](docs/notes/901-setup.md), which is the
+numbered and named in [note 214](../../docs/notes/214-agents.setup.md), which is the
 same guide at full length.
 
 ## Install
@@ -506,7 +507,7 @@ make install-audio   # in parts/agents: Agentic Works Audio, linked the same way
 ```
 
 Step by step, from a bare VS Code to the working layout and a profile
-for each vendor: [note 901](docs/notes/901-setup.md).
+for each vendor: [note 214](../../docs/notes/214-agents.setup.md).
 
 Reload the window, then press **Ctrl+Alt+P** (Cmd+Alt+P on a Mac):
 `Agents: Open` brings back the tab you last used, or, with none open, the
@@ -519,7 +520,7 @@ command palette.
 A profile is a named way to connect, for the whole machine, and each tab runs on one, picked in its footer. So one
 window can have a Claude tab on a company's Claude Enterprise, one on a personal subscription, and one on the
 company's gateway, each going on with its own conversation. The design, and the decisions made as it was built, are
-in [note 205](docs/notes/205-profiles.md).
+in [note 230](../../docs/notes/230-profiles.how-a-tab-connects.md).
 
 | Vendor | Way | What the profile holds |
 |---|---|---|
@@ -595,8 +596,9 @@ own, is signed out at once. One on another profile's account, one in `~/.claude`
 where it is, and the profile reads as on the wrong account. Either way the profile is signed out or on the wrong
 account, and doesn't run: its tabs wait with **Sign In**, and the panel, or a warning, says which account landed and to
 log out of claude.ai in the browser, or sign in there as the profile's account, then press **Sign In** again, as in
-[note 205](docs/notes/205-profiles.md#the-account-a-sign-in-lands-on). One whose account couldn't be read doesn't run
-either, until a sign-in passes. Profiles added before this take the account their login is for, once.
+[note 230](../../docs/notes/230-profiles.how-a-tab-connects.md#the-account-a-sign-in-lands-on). One whose account
+couldn't be read doesn't run either, until a sign-in passes. Profiles added before this take the account their login is
+for, once.
 
 **Where a sign-in opens.** On Linux and macOS, a sign-in for an account opens its page itself: in the browser profile
 signed in to that account (Chrome, Chromium, Edge or Brave, matched by the account each browser profile is signed in
@@ -606,7 +608,7 @@ sign-in's typed line to a script in a folder of its own under the extension's st
 (Windows, a remote window, VS Code on the web, Safari and other browsers) the sign-in opens as before, and the notice
 names the account. A refused sign-in, where a private window can be opened, offers **Sign In in a Private Window**
 (**Log In in a Private Window** in Connect Claude), which runs it again there. See
-[note 205](docs/notes/205-profiles.md#where-a-sign-in-opens).
+[note 230](../../docs/notes/230-profiles.how-a-tab-connects.md#where-a-sign-in-opens).
 
 **The Connections page** shows the profiles where Claude's row was, in the list's order, each with its state
 (`Signed in as <email>`, `Connected with …`) and its controls: **Sign In** for a Claude sign-in, **Log In** and
@@ -636,8 +638,8 @@ Codex's. The company's profiles show the company's mark. Another is picked in th
 once, mid-turn too, and nothing restarts; Remove deletes a profile's entry. While a tab works, its icon moves on the
 editor tab, the working line and the footer, as in [Where tabs live](#where-tabs-live): the cube turns, its lines
 pulsing orange. An icon that can't be shown here (Claude Code or the Codex extension not installed, or the company file
-without its mark) shows as its way's. The design is note 205's
-[A profile's icon](docs/notes/205-profiles.md#a-profiles-icon).
+without its mark) shows as its way's. The design is note 230's
+[A profile's icon](../../docs/notes/230-profiles.how-a-tab-connects.md#a-profiles-icon).
 
 **Where things are kept.** The list is `~/.config/agentic-works/profiles.json`, with no secrets in it, shared by
 every VS Code on the machine. Keys are in files readable by you alone: Connect Claude's
@@ -724,7 +726,13 @@ fresh remote has neither. Each tab runs on its profile
   rejects the request. The first message to a tab whose file is
   missing or incomplete is held back, and the note's **Open the File**
   opens that profile's file (made from a template, readable by you
-  alone); the button stays under the note. What `~/.claude/settings.json`
+  alone); the button stays under the note. A key, address or model name
+  you change later, in the form or in the file, reaches each tab on that
+  gateway with its next message, after a turn that runs: the tab says so
+  and restarts, and the conversation goes on. When the gateway refuses
+  the key, the turn stops, what you sent goes back in the box with any
+  messages queued behind it, and a note has the gateway's reason, **Get a
+  Key** and **Leave the Gateway**. What `~/.claude/settings.json`
   says does not matter: with Claude set to Bedrock there, a tab on the
   gateway still goes to the gateway, because Perch gives its process the gateway's
   variables (all but the token) as settings of its own, which Claude Code
@@ -813,14 +821,14 @@ updated from an earlier version. The tab's **This tab** section shows, for one C
 it is on or asks, and where that comes from; it follows the Claude tab used last. **Permissions…**, the last row of a
 Claude tab's permission mode menu, opens it for that tab. It opens where a file would, as a repo's tab does, and
 splits the window only when every group holds chats. See
-[note 108](../../docs/notes/108-permissions.md#split).
+[note 710](../../docs/notes/710-permissions.per-folder.md#split).
 A workspace's dot folders, such as a repository's `.git`, `.vscode` and `.claude`, follow them as its other folders
 do, and so does Claude Code's own check on writing a file of its lists (one there, a `lefthook.yml`, an `.npmrc`);
 home's own dot folders (`~/.ssh`, `~/.claude`) and `~/Library` always ask, also where a link among them leads (a
 dotfiles repository's), and so does Claude Code's folder where the tab's `CLAUDE_CONFIG_DIR` puts it.
 The folders in `/tmp` are covered too, for reading and editing only, while `agents.permissions.tmp` is on, as it is
 by default: files directly in `/tmp` still ask, and so do commands in a tab working there
-([note 108](../../docs/notes/108-permissions.md#tmp)).
+([note 710](../../docs/notes/710-permissions.per-folder.md#tmp)).
 Of home's own, only Agentic Works' copies are read without asking: the chats and channels, the tickets and pages, the
 PR and commit pages, and the email threads its parts write under `~/.cache/agentic-works/copies`, and each part's
 current item at the top of `~/.cache/agentic-works` (`current.teams`, `current.jira`, `current.confluence`,
@@ -829,9 +837,9 @@ current item at the top of `~/.cache/agentic-works` (`current.teams`, `current.j
 `~/.cache/agentic-works/email`) count too, while they are there, until a later release drops them. They follow
 "Read from Jira, Confluence, Teams, …" of the workspace the tab works in, wherever in it, and a tab in no workspace
 reads them without asking. Only reading, only those files by name, and never through a link
-([note 108](../../docs/notes/108-permissions.md#copies)). Needs you's counts, in each part's
+([note 710](../../docs/notes/710-permissions.per-folder.md#copies)). Needs you's counts, in each part's
 `~/.config/agentic-works/<part>/counts/`, aren't among them: a tab asks before it reads one, as for the rest of home's
-own ([note 132](../../docs/notes/132-needs-you-rules.md)). Where these and the agents part's other folders are, and
+own ([note 610](../../docs/notes/610-needs-you.rules.md)). Where these and the agents part's other folders are, and
 what becomes of an older version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Codex: the SDK runs `codex exec`, which is non-interactive. Approvals
@@ -868,7 +876,7 @@ Claude Code and a Codex tab like Codex.
 Workspace, Full access, the last in amber), the model with its effort,
 **IDE context**, and a round send button.
 
-**Adding files** ([note 114](../../docs/notes/114-adding-files-to-chat.md)). A file or folder added
+**Adding files** ([note 223](../../docs/notes/223-tab.adding-files.md)). A file or folder added
 to a message shows as a chip above the message box (its name, the full path on hover, an × to take
 it off) and goes with the next message only; a message queued while a turn runs takes its chips with
 it. Four ways in: the paperclip; typing `@` at the start of the box
@@ -957,21 +965,21 @@ than as text (a Markdown file opened rendered, an image) is attached by
 its path alone while its tab is the one its group shows: it has no
 cursor or selection to send. A repo's tab from the Repos part, while it shows a PR's page or a commit's page, is
 named the same way, by a file with what the page shows, labelled `(PR)` or `(commit)`
-([note 109](../../docs/notes/109-repo-branch-and-commits.md)).
+([note 521](../../docs/notes/521-repo-tab.branch-and-commits.md)).
 
 **Open chat.** The other parts' **Ask** links (on a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
 call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, sending nothing, or makes it with
 its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first message,
-unseen in its bubble. A chat open in another window is only named ([note 111](../../docs/notes/111-open-chat.md)). A
+unseen in its bubble. A chat open in another window is only named ([note 224](../../docs/notes/224-tab.open-chat.md)). A
 Teams message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own
 after a draft, and `filled` in the result says it went in. A new Claude tab whose
 first turn read an item's copy (a Teams chat's, a ticket's, a page's, a PR's or a commit's) takes the item's name when
 that turn ends, and becomes its chat if the item has none (`itemFromReads`; the parts' `itemChatOfFile` commands say
-what a file is; note 111, *A tab that read an item*).
+what a file is; note 224, *A tab that read an item*).
 
 **A TL;DR made ahead.** For each chat, channel and email thread in Teams' and Email's Needs you, a small model writes
 one or two short lines ahead of time, what waits on you first
-([note 129](../../docs/notes/129-needs-you-ready-ahead.md)). Those parts ask the hidden command
+([note 630](../../docs/notes/630-needs-you.ready-ahead.md)). Those parts ask the hidden command
 `perch.itemLinesReady` whether a run could go now (the switch, the day's runs, the program and its sign-in; it
 prepares nothing), then call `perch.makeItemLines` with the newest messages, their secrets hidden.
 A run goes as a topic is named: on Haiku, or the profile's own model where it has no Haiku; one turn, no tools, no MCP
@@ -979,7 +987,7 @@ servers, hooks off and no session kept; on the Claude profile last used, in `~/.
 after 60 seconds. Unlike a topic's, its prompt goes on stdin, not as an argument, so another user of the machine can't
 read the messages in the process list. A machine with no Claude (no Claude profile; Claude Code not signed in: no login
 in `~/.claude`, no Anthropic key, no `ANTHROPIC_API_KEY`, `CLAUDE_CODE_USE_BEDROCK` or gateway; AWS credentials alone
-don't count) runs it on Codex instead ([note 135](../../docs/notes/135-needs-you-on-codex.md)): `codex exec -`, the
+don't count) runs it on Codex instead ([note 631](../../docs/notes/631-needs-you.on-codex.md)): `codex exec -`, the
 prompt on stdin, on the Codex profile last used, else Codex's own login, on its catalog's small model at low effort
 (on Bedrock, its default model), falling back to Codex's default where that model isn't served. Every tool is off
 (`src/quietCodex.js`: no shell, no MCP servers, no web search, no plugins or skills, not the user's `config.toml`),
@@ -1018,7 +1026,7 @@ together, from local midnight. Past 100, `perch.itemLinesReady` answers
 day says so in the Agents output, and `capped.<HH>` keeps the hour, once across windows. A run for talk, such as a
 group chat's messages after the @mention that keeps its row, waits 15 minutes from the conversation's last run, and
 one for a message that puts the row there 2, as Teams' and Email's claims decide
-([note 132](../../docs/notes/132-needs-you-rules.md)).
+([note 610](../../docs/notes/610-needs-you.rules.md)).
 
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from
@@ -1062,7 +1070,7 @@ write it there for the active tab's folder. `Agents: Remove Values
 Marked Not a Secret…` lists the values marked, newest first, by when,
 rule and length, and has the check flag the ones you pick again (a
 message already sent stays sent); `Agents: Clear Secret-Check
-Exceptions` forgets every "Not a secret". The rules are in note 110.
+Exceptions` forgets every "Not a secret". The rules are in note 212.
 
 The same check covers what the agent's tools return: before a command
 reads a secret store or credential file it asks you, saying the agent
@@ -1098,7 +1106,7 @@ automation that reads, then comments, turn the check off in that
 folder's settings, or run it with
 `--settings '{"disableAllHooks":true}'`; either turns off the output
 check too. The design and what was built are in
-[note 112](../../docs/notes/112-secret-check-tool-output.md).
+[note 720](../../docs/notes/720-secrets.tool-output.md).
 
 Agentic Works' copies hide what the rules find. A copy of an item you
 open (a Teams chat or channel, an email thread, a Jira ticket, a
@@ -1119,7 +1127,7 @@ holds at most 10,000 values, of 1 MiB in all, the oldest going first,
 and none over 4,096 characters: a longer one is hidden all the same,
 with no handle. On Windows a copy shows `[secret hidden: <rule>]`, with
 no handle: there is no `aw-secret` there. The design and what was built
-are in [note 123](../../docs/notes/123-secrets-in-copies.md).
+are in [note 721](../../docs/notes/721-secrets.copies.md).
 
 An MCP server's answers can be hidden too, by `aw-mcp-filter`: a small
 MCP server of Agentic Works' that stands in front of another under its
@@ -1150,7 +1158,7 @@ company's form at each window start: wrap only a server no company file
 lists, and otherwise ask the company for the flag. Uninstalling Agentic
 Works puts each server's own entry back. Not on Windows. The design and
 what was built are in
-[note 124](../../docs/notes/124-secrets-in-mcp-answers.md).
+[note 722](../../docs/notes/722-secrets.mcp-answers.md).
 
 While the check is on, it hides an MCP server's answer as the filter
 does, in a tab and in a terminal: the same rules, ids kept, each value
@@ -1159,7 +1167,7 @@ So an answer the filter hid passes the check unchanged. The answers of
 `codebase` and `ide`, which come from your own machine, are checked as
 a command's output is. On Windows a tab and a terminal hide an MCP
 answer without handles. The design and what was built are in
-[note 126](../../docs/notes/126-one-way-to-hide-mcp-answers.md).
+[note 723](../../docs/notes/723-secrets.one-way-to-hide.md).
 
 Not included: Codex's microphone. A webview cannot open the microphone;
 Codex does it with a companion extension that records natively. perch could
@@ -1207,6 +1215,15 @@ each later switch bills part or all of it again. Clicked while a turn
 runs, the `↯` changes at once, and the line says that fast mode starts,
 or stops, when that turn ends.
 
+On a subscription, usage credits are the only thing that pays for fast
+mode. They are bought apart from the plan, at
+[claude.ai/settings/usage](https://claude.ai/settings/usage) (on a Team
+or Enterprise plan, by an admin, at
+[claude.ai/admin-settings/usage](https://claude.ai/admin-settings/usage)).
+The usage the plan includes does not pay for it, and neither do the
+monthly API credits some plans come with. On an API key, fast mode is
+billed with the rest of the key's usage.
+
 Picking another model or effort leaves fast mode as it is. Moving to a
 model without it turns it off, and it stays off when you come back.
 
@@ -1217,8 +1234,9 @@ another profile or to the other vendor. Where it goes while a turn runs
 that turn ends: a turn runs at the speed it began with.
 
 If Claude Code does not give it (no usage credits, or none left; your
-organization has it off), the tab says why in a line, the `↯` goes grey
-and the tab runs at standard speed. If Claude Code could not turn it off
+organization has it off), the tab says why in a line (for want of
+credits, with a link to where they are bought), the `↯` goes grey and
+the tab runs at standard speed. If Claude Code could not turn it off
 when asked, the tab says that fast mode may still be on, and the next
 message shows how it stands. An API key's tabs show the `↯` as the
 window's own model list has it, so a key whose organization has no fast
@@ -1266,11 +1284,11 @@ profile last used when that is ready, else Codex on the Codex profile last
 used when that is, else Claude with no profile, which offers to add one) are for an
 installer that sets a machine up. A pill in a Claude tab's footer names the
 phase of a skill-driven workflow (Design, Plan, Build, Finish); see
-[the design](docs/notes/203-workflow-phase-and-first-start.md).
+[the design](../../docs/notes/252-skills.workflow-phase.md).
 
 A Claude tab on the company's gateway shows the person's budget in its footer, as `27.1d 86%` (the time until it
 refills, then the share left), when the company file names a `budgetCommand`; a click opens the usage panel, whose
-Budget row links to the company's usage page. See [the design](docs/notes/204-gateway-budget.md).
+Budget row links to the company's usage page. See [the design](../../docs/notes/231-profiles.gateway-budget.md).
 
 Build's task count (Sean, 2026-11-24): in Build the pill reads `Build 5/9`,
 the tasks marked complete in subagent-driven-development's ledger
@@ -1285,10 +1303,10 @@ in plain words finds the files that answer it, even when they share no
 names with it. It is Cursor's codebase index, done the Perch way: a tool
 the agent calls, so results come after the cached prompt, never into it.
 The design and the measurements are in
-[note 201](docs/notes/201-codebase-indexing.md). One search service for the machine, and search across your
-repositories — the two stages of [note 206](docs/notes/206-codebase-search-across-repos.md)'s step 3 — are built:
+[note 240](../../docs/notes/240-search.codebase-indexing.md). One search service for the machine, and search across your
+repositories — the two stages of [note 241](../../docs/notes/241-search.across-repos.md)'s step 3 — are built:
 their decisions are in that note's
-[Building it](docs/notes/206-codebase-search-across-repos.md#building-it). What comes next is in the same
+[Building it](../../docs/notes/241-search.across-repos.md#building-it). What comes next is in the same
 note: a search pack.
 
 - **Off by default, one switch for the machine.** The user setting
@@ -1368,7 +1386,7 @@ note: a search pack.
   instructions alone, the agent decides whether to search and words the
   query itself; it sees only the hits, a line a file, and reads the
   first. Step by step, and where it goes wrong:
-  [note 201](docs/notes/201-codebase-indexing.md#how-the-agents-learn-to-use-it).
+  [note 240](../../docs/notes/240-search.codebase-indexing.md#how-the-agents-learn-to-use-it).
 - **Codex may need telling.** Claude reaches for the tool by itself;
   Codex, in testing, kept to `rg`. A line in the repository's `AGENTS.md`
   ("use `codebase_search` when you do not know the names involved")
@@ -1389,7 +1407,7 @@ note: a search pack.
   how many files went, and its tooltip names them; Perch's output has a
   line for each, with the top score or why there was none.
   `agents.codebaseIndex.fileList` (default on) turns it off
-  ([note 206](docs/notes/206-codebase-search-across-repos.md), step 4).
+  ([note 241](../../docs/notes/241-search.across-repos.md), step 4).
 - `agents.codebaseIndex.python` names the Python to run it on, if not
   `python3`.
 - `agents.codebaseIndex.threads`, 1 to 8 (default 1), gives the service
@@ -1612,16 +1630,16 @@ managed.
 ## Skill packs
 
 Each chat works with one skill pack: tstack, pstack, Superpowers, Trivialpowers, or none, in that order. tstack is
-pstack with no spec and no test written first ([tstack](../../docs/notes/116-skill-packs.md#tstack)). The pill's card
+pstack with no spec and no test written first ([tstack](../../docs/notes/251-skills.packs.md#tstack)). The pill's card
 lists them under the phases; a pick is for that chat from its next message, and new chats start with the pack the user
 picked last, else the company file's `skillPack.default`, else Trivialpowers. A pick made before the company file named
 a pack gives way to it once; a pick made while it names one always wins. The first default is picked in the walkthrough.
 A chat keeps its pack through a reload, and past its tab: opened again from Sessions, by its session id, or forked from
-the list, it starts with the pack it was last on ([kept by its session](../../docs/notes/116-skill-packs.md#kept)).
+the list, it starts with the pack it was last on ([kept by its session](../../docs/notes/251-skills.packs.md#kept)).
 A pack that is not installed is shown dimmed with an Install button. Claude and Codex tabs both have it. A Claude chat
 handed pstack or tstack gets pstack's model sheet, with every role on the chat's own model, where its Claude folder has
-none ([pstack's model sheet](../../docs/notes/116-skill-packs.md#models)). The design and what was tried: [note
-116](../../docs/notes/116-skill-packs.md).
+none ([pstack's model sheet](../../docs/notes/251-skills.packs.md#models)). The design and what was tried: [note
+251](../../docs/notes/251-skills.packs.md).
 
 ## Cost
 
@@ -1649,7 +1667,7 @@ This part publishes nothing. Agentic Works Audio, the microphone
 companion, is an extension of its own, because it has to run on the
 computer you sit at while Perch runs with the workspace. It is
 published, as `agenticworks.agentic-works-audio`, by the root's
-`make release-publish` (note 115), at its own version, the one in
+`make release-publish` (note 260), at its own version, the one in
 `audio/package.json`. While that version has no tag,
 `agentic-works-audio-v<version>`, the root's `make release` builds its
 `.vsix` and checks that it holds the recorder's libraries and the

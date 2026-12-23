@@ -70,7 +70,7 @@ try:
     assert got == ['notes.txt', 'plain/sub/readme.md'], got
 
     # a folder that is no repository gives its loose files only; home gives none
-    F = tempfile.mkdtemp(); repo(F, 'r'); write(F, 'x.md', '# x\n'); write(os.path.join(F, 'sub'), 'y.md', '# y\n')
+    F = tempfile.mkdtemp(dir=TMP); repo(F, 'r'); write(F, 'x.md', '# x\n'); write(os.path.join(F, 'sub'), 'y.md', '# y\n')
     assert indexer.list_files(F, indexer.Ignore(F)) == ['sub/y.md', 'x.md']
     old = os.environ.get('HOME'); os.environ['HOME'] = F
     try:
@@ -79,8 +79,8 @@ try:
         os.environ['HOME'] = old
     cap = indexer.MAX_FILES; indexer.MAX_FILES = 3
     try:
-        big = repo(tempfile.mkdtemp(), 'big'); [write(big, f'f{i}.md', '# f\n') for i in range(5)]; commit(big, 'five')
-        loose = tempfile.mkdtemp(); [write(loose, f'f{i}.md', '# f\n') for i in range(5)]
+        big = repo(tempfile.mkdtemp(dir=TMP), 'big'); [write(big, f'f{i}.md', '# f\n') for i in range(5)]; commit(big, 'five')
+        loose = tempfile.mkdtemp(dir=TMP); [write(loose, f'f{i}.md', '# f\n') for i in range(5)]
         assert len([p for p in indexer.list_files(big, indexer.Ignore(big)) if p.startswith('f')]) == 5, 'no cap in a checkout'
         assert len(indexer.list_files(loose, indexer.Ignore(loose))) == 3, 'the cap stays for a walk'
     finally:
@@ -100,7 +100,7 @@ try:
     assert ix.update()['changed'] == 0 and ix.generation() == g0, 'same content: no new generation'
     assert not os.path.exists(os.path.join(ix.dir, 'vectors.bin')), 'no embedder: no file of vectors'
 
-    # ---- the store: a keyword index per copy, one vector store per machine (note 206, Building it)
+    # ---- the store: a keyword index per copy, one vector store per machine (note 241, Building it)
     assert ix.path == os.path.join(ix.dir, 'keywords.db') and indexer.base_dir() == os.environ['CODEINDEX_CACHE']
     assert ix.store == indexer.store_path() == os.path.join(os.environ['CODEINDEX_CACHE'], 'vectors.db')
     if os.name == 'posix':                               # as an older version made it, on the way to a tree's folder
@@ -191,7 +191,7 @@ try:
         assert ixt.embed_missing() == 0 and Fake.calls == calls, 'a copy finds its vectors made'
         assert ixt.counts()['vectors'] == ixt.counts()['sections']
 
-        # a search turns its words into a vector once, however many copies it covers (note 206, Made fast on 2026-12-19)
+        # a search turns its words into a vector once, however many copies it covers (note 241, Made fast on 2026-12-19)
         class Counted(indexer.Embedder):
             """The real embedder's queries, on a model that counts the texts it is given."""
             texts = []
@@ -265,7 +265,7 @@ try:
         assert rows(iw2) == 32, 'its own change: at once'
 
         # ---- each copy's vectors in a file of its own beside its keyword index, with each row's file, lines and name:
-        # written by the indexer, only read by a search, which reads nothing of the store (note 206, Made fast)
+        # written by the indexer, only read by a search, which reads nothing of the store (note 241, Made fast)
         fr = many(TMP, 'filed', 12)
         fstore = os.path.join(TMP, 'filed-vectors.db')
         ixf = indexer.Index(fr, embedder=Fake(), store=fstore)
@@ -446,9 +446,9 @@ try:
         assert i1.update() == {'files': 1, 'changed': 1, 'removed': 0} and taken() == [('h-screened', 'fake', 64, 1)]
         assert i1.generation(schema='v') > g, 'the store\'s generation moves: a copy holding its vectors reads them'
 
-    # ---- credentials (note 201, What is indexed; 2026-12-05: gcloud's token cache, at the root of a folder that is no
+    # ---- credentials (note 240, What is indexed; 2026-12-05: gcloud's token cache, at the root of a folder that is no
     # repository, was indexed, its token kept in the index's text). Each fake one below is built from pieces, so this file
-    # holds none whole, and the secret check on what tools print (note 112) never takes it for one.
+    # holds none whole, and the secret check on what tools print (note 720) never takes it for one.
     MARK = 'zq7xk3w9v2m8p4n6'                                  # in every fake one: looked for in the index's own bytes
     j = ''.join
     TOKEN = j(('ya', '29.c0Afake', MARK, 'q1r5'))              # a Google access token's shape
@@ -769,7 +769,7 @@ try:
     def after(n):
         return lambda: asked.append(1) or len(asked) > n
     assert iy.update(should_yield=after(2)) == {'files': 2, 'changed': 2, 'removed': 0, 'yielded': True}
-    assert iy.counts()['updated'] is None, 'a first pass that gave way: not indexed yet (note 206, Building it)'
+    assert iy.counts()['updated'] is None, 'a first pass that gave way: not indexed yet (note 241, Building it)'
     assert not os.path.exists(os.path.join(iy.dir, 'vectors.bin')), 'nor its file of vectors written'
     assert iy.update() == {'files': 5, 'changed': 3, 'removed': 0}, 'the rest; nothing dropped for not being reached'
     assert isinstance(iy.counts()['updated'], int), 'a pass through: indexed'

@@ -1,5 +1,5 @@
 'use strict';
-// Ask (design note 117, after note 111): what a thread tab sends to the Agents part's perch.openItemChat, and the line
+// Ask (design note 320, after note 224): what a thread tab sends to the Agents part's perch.openItemChat, and the line
 // to show when the chat did not open in this window. The Agents part finds the thread's one chat and shows it, or makes
 // it with its box empty and the sentence naming the thread kept for its first message; this file only words the
 // thread. A message's Ask sends the same, with a line naming the message for the chat's box (messageLine).
@@ -37,7 +37,7 @@ function people(messages, mine) {
  * The spec for a thread's chat.
  * @param thread  { conversationId, subject, messages }, as the tab has read it (messages oldest first)
  * @param o       { mine: a Set of his own addresses, lowercase; hide: the subject's hiding, the short form (default
- *                none); tldr: the thread's TL;DR made ahead (note 129), which Ask draws at the end of the chat; none,
+ *                none); tldr: the thread's TL;DR made ahead (note 630), which Ask draws at the end of the chat; none,
  *                no key }
  */
 function threadSpec(thread, { mine = new Set(), hide = (t) => t, tldr = null } = {}) {

@@ -1,5 +1,5 @@
 'use strict';
-// Row tracker (design 101, "Events" and the throttling/partial-results bullets under "Polling"):
+// Row tracker (design 530, "Events" and the throttling/partial-results bullets under "Polling"):
 // an in-memory store that turns each account's poll results into ordered rows, events, a badge and notes.
 const { rowState } = require('./model');
 
@@ -12,7 +12,7 @@ function createTracker({ now }) {
   let globalNote = null;       // sync's own note (no gh)
   let pollNote = null;         // the poller's note (throttled, offline, rate limit)
   const listeners = [];
-  const hidden = new Map();     // url -> { missingSince, account }: what the user hid (design 101, "Hiding a PR")
+  const hidden = new Map();     // url -> { missingSince, account }: what the user hid (design 530, "Hiding a PR")
   const hiddenListeners = [];
   const leftListeners = [];
   const hiddenEntries = () => [...hidden].map(([url, h]) => ({ url, missingSince: h.missingSince, account: h.account }));
@@ -23,7 +23,7 @@ function createTracker({ now }) {
     && a.changedAt === b.changedAt && a.highlight === b.highlight && a.error === b.error;
 
   function apply(account, prs) {
-    const left = [];   // rows this complete result no longer has: merged or closed (design 101, "Merged elsewhere")
+    const left = [];   // rows this complete result no longer has: merged or closed (design 530, "Merged elsewhere")
     const first = !applied.has(account);
     applied.add(account);
     let changed = false;

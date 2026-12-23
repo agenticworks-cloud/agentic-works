@@ -1,5 +1,5 @@
 'use strict';
-// The composer's secret check (note 110): which rules match what, what is left alone, and the ignore list. The samples
+// The composer's secret check (note 212): which rules match what, what is left alone, and the ignore list. The samples
 // are put together here from pieces, so the source holds no whole key a scanner would stop.
 const assert = require('assert');
 const { RULES, findSecrets, entropy, sha256Hex } = require('../src/secretCheck');
@@ -198,7 +198,7 @@ for (const [what, big] of [['dots', 'a.'.repeat(50000)], ['hyphens and pluses', 
   assert(ms < 1000, '100K characters of ' + what + ' in under a second (it took 1.9 s when the URL rule was quadratic): ' + ms + ' ms');
 }
 
-// ---- the private-key rule reads the text once (note 112): a header with no END after it was searched to the end of the
+// ---- the private-key rule reads the text once (note 720): a header with no END after it was searched to the end of the
 // text from every header, so 2,000,000 characters of headers took 8.4 s, and 1.9 MB of grep-style header lines 3.3 s
 {
   const HEADER = j('-----BEGIN ', 'RSA PRIVATE KEY-----');
@@ -228,7 +228,7 @@ for (const [what, big] of [['dots', 'a.'.repeat(50000)], ['hyphens and pluses', 
   assert(blocks > 100, `the texts held blocks with an END, not headers alone only: ${blocks}`);
 }
 
-// ---- the assignment rule's names, code values and speed (note 112)
+// ---- the assignment rule's names, code values and speed (note 720)
 {
 const V = j('Zq8vN2k', 'Lp4Rt7w');   // 14 characters, not code, not random-looking
 for (const key of ['accessToken', 'refreshToken', 'sessionToken', 'authToken', 'idToken', 'bearerToken', 'clientSecret',
@@ -292,7 +292,7 @@ const t0 = Date.now(), many = findSecrets('password: '.repeat(200000));
 assert.ok(many.length > 90000 && Date.now() - t0 < 2000, `${many.length} matches in ${Date.now() - t0} ms`);
 }
 
-// ---- a placeholder a copy holds (note 123) is not a secret: the rules pass over it, in both forms
+// ---- a placeholder a copy holds (note 721) is not a secret: the rules pass over it, in both forms
 {
   const PH = (n) => '[secret ' + 'hidden: ' + n + ']', PHH = (n, h) => '[secret ' + 'hidden: ' + n + ', handle ' + h + ']';
   assert.deepStrictEqual(findSecrets('password: ' + PH('Secret assignment')), []);

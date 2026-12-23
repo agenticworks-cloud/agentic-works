@@ -1,5 +1,5 @@
 'use strict';
-// The texts in an MCP answer, the notice, and the answers aw-mcp-filter writes itself (note 124): the texts it hides,
+// The texts in an MCP answer, the notice, and the answers aw-mcp-filter writes itself (note 722): the texts it hides,
 // the answer it withholds when hiding fails, and the one it gives for a call it refuses. Pure functions on JSON-RPC
 // messages; the relay sends the texts away to be hidden and puts them back.
 

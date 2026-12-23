@@ -1,5 +1,5 @@
 'use strict';
-// Where a Claude sign-in's page opens (note 205, "Where a sign-in opens"): in the system's browser for https pages, in
+// Where a Claude sign-in's page opens (note 230, "Where a sign-in opens"): in the system's browser for https pages, in
 // the browser profile signed in to the account the sign-in is for, else in a private window, where no account is
 // signed in to claude.ai. And the script Claude Code hands its page to, as the program BROWSER names, which writes it
 // where the window that started the sign-in reads it. No VS Code here: the window's half is in meterHost.
@@ -22,7 +22,7 @@ const BRAVE = { name: 'Brave', flag: '--incognito', where: 'a Brave private wind
 const FIREFOX = { name: 'Firefox', flag: '--private-window', where: 'a Firefox private window' };
 
 // Linux, by desktop file: the browser, and where it keeps its profiles (cfg: XDG_CONFIG_HOME, else ~/.config), as a
-// package, a snap or a Flatpak installs it. Stable channels only (note 205)
+// package, a snap or a Flatpak installs it. Stable channels only (note 230)
 const LINUX = {
   'google-chrome.desktop': [CHROME, (cfg) => path.join(cfg, 'google-chrome')],
   'com.google.Chrome.desktop': [CHROME, (cfg, home) => path.join(home, '.var/app/com.google.Chrome/config/google-chrome')],
@@ -193,7 +193,7 @@ function makeCatcher(root) {
   fs.chmodSync(dir, 0o700);
   const helper = path.join(dir, 'open-page'), part = path.join(dir, 'page.part'), page = path.join(dir, 'page');
   fs.writeFileSync(helper, '#!/bin/sh\n'
-    + '# Agentic Works: hands Claude Code\'s sign-in page to the window that started the sign-in, which opens it (note 205)\n'
+    + '# Agentic Works: hands Claude Code\'s sign-in page to the window that started the sign-in, which opens it (note 230)\n'
     + 'umask 077\n'
     + `printf '%s' "$1" > ${shellQuote(part)} && mv -f ${shellQuote(part)} ${shellQuote(page)}\n`, { mode: 0o700 });
   fs.chmodSync(helper, 0o700);

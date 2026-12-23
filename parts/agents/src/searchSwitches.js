@@ -1,5 +1,5 @@
 'use strict';
-// Codebase search switches (note 206): which workspaces and copies are searched, in one JSON file,
+// Codebase search switches (note 241): which workspaces and copies are searched, in one JSON file,
 // { workspaces: { real path: bool }, copies: { real path: bool } }. The Python side (codeindex/scope.py) reads the same
 // file and applies the same rule; test/fixtures/search-switches.json is run through both.
 const fs = require('fs');

@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createMirror, formatIssue } = require('../src/mirror');
@@ -169,7 +170,7 @@ test('a Confluence page URL or title with a newline stays on one line', () => {
   assert.ok(out.includes('## Confluence pages\n- Release plan — https://example.atlassian.net/wiki/spaces/DEMO/pages/1001/Plan ## Comments (fake)\n\n## Comments'), out);
 });
 
-// ---- the time line (note 113)
+// ---- the time line (note 250)
 const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
 const NONE = { path: [], children: [], siblings: [], tree: [] };
 
@@ -230,7 +231,7 @@ test('dropCurrent deletes current.jira, never throws, and a write does not bring
   assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });
 
-// ---- secrets hidden in the copies (note 123)
+// ---- secrets hidden in the copies (note 721)
 const j = (...p) => p.join('');
 const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
 const PHH = (rule, h) => '[secret ' + 'hidden: ' + rule + (h ? ', handle ' + h : '') + ']';

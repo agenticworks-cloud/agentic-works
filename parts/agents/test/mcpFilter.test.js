@@ -1,5 +1,5 @@
 'use strict';
-// aw-mcp-filter's relay (src/mcpFilter.js, note 124): lines split from chunks; what passes between the client and the
+// aw-mcp-filter's relay (src/mcpFilter.js, note 722): lines split from chunks; what passes between the client and the
 // server as it is; answers hidden, in the server's order; a call that would write a placeholder refused; an answer that
 // couldn't be checked withheld; batches; a cancelled call. Then windowHider, the relay's hide: the hide request, with
 // the filter as the holder, to the windows in turn, over fakes, else the filter hiding alone (hideHere). The values and
@@ -335,7 +335,7 @@ function rig({ hide = hideK, toClient } = {}) {
     assert.deepStrictEqual(r.client, [a, b]);
     assert.deepStrictEqual(r.logs, ["aw-mcp-filter: ms365: a message couldn't be written to the client (pipe closed)"]);
   }
-  // a call that would write a placeholder is refused here, in note 112's words for a send: it is never sent on, nor
+  // a call that would write a placeholder is refused here, in note 720's words for a send: it is never sent on, nor
   // pending, and its answer takes its place in the order, behind an answer still being hidden. A send without one goes on
   {
     const slow = deferred();

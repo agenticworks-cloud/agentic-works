@@ -1,8 +1,9 @@
 # 110 — When a connection is lost
 
-A survey, 2026-11-29, of main at a7292cb; nothing has been changed for it yet. For each service Agentic Works
-connects to: what happens today when the network goes or a sign-in stops working, how to get it back by hand, and the
-gaps. Each part's own notes hold its design; this note holds how the code behaves, so that a fix can start here.
+A survey, 2026-11-29, of main at a7292cb. What has been fixed since is marked at its [gap](#gaps), and where a line
+would mislead, as of 2026-12-22. For each service Agentic Works connects to: what happens today when the network goes
+or a sign-in stops working, how to get it back by hand, and the gaps. Each part's own notes hold its design; this
+note holds how the code behaves, so that a fix can start here.
 
 Then, the same day, a design: [one page for every connection](#design), like Get started, that the views and the
 Claude tabs link to when a connection has dropped. Sean agreed its ways in and its look from two mockups; the rest is
@@ -10,9 +11,11 @@ marked as my calls, for him to check; he answered the two questions the builder 
 
 **Stage 1 of the design is built** on works3, 2026-11-29 to 30, and released in 1.1.23: the page, its rows and
 checks, each part's state and change signal, and the views' link ([Stages](#design-stages)). Its sections and calls
-20 to 49 say what was built; stage 2, the Claude tabs, is as designed. The gaps stay as they are until their own
-fixes, but for the three the flows need (gap 31 is fixed; gaps 3 and 11 wait for stage 2). There is no PR: the works
-session merges works3. How it reads for a user: [README](../../README.md#first-start), "First start".
+20 to 51 say what was built; stage 2, the Claude tabs, is as designed, and not built (2026-12-22). The gaps stay as
+they are until their own fixes, but for gap 9, which the page closes, and the three the flows need (gap 31 is fixed;
+gap 3 is fixed since, but for a tab following a VPN; gap 11 waits for stage 2). Gaps 1, 2, 4 and 5 are fixed since too,
+by other work. There was no PR: works3 was merged into main on 2026-12-01 (de4b7b8f). How it reads for a user:
+[README](../../README.md#first-start), "First start".
 
 | | |
 | --- | --- |
@@ -25,13 +28,13 @@ session merges works3. How it reads for a user: [README](../../README.md#first-s
 | [GitHub: Pull Requests](#pull-requests) | And signing in to GitHub |
 | [Claude and Codex tabs](#agents) | And the usage meter, voice, the code index |
 | [Get started and Connect Your Tools](#root) | And why there is no view of all services |
-| [Gaps](#gaps) | Forty, by area |
+| [Gaps](#gaps) | Forty, by area, each fixed one marked |
 | [Notes that disagree with the code](#notes) | |
 | [A page for every connection](#design) | The design: what it is for, the ways in, the page, the parts, a Claude tab |
 | [One Microsoft sign-in](#design-shared) | The Teams view and the Teams tool Claude calls, signed in once |
 | [Stages](#design-stages) | The page and the parts first (built), then the tabs |
 | [The flows](#design-flows) | Three diagrams |
-| [The builder's calls](#design-calls) | Every decision that is not Sean's, for him to check; 20 to 49 are stage 1's |
+| [The builder's calls](#design-calls) | Every decision that is not Sean's, for him to check; 20 to 51 are stage 1's |
 | [Found on the way](#example-server) | The example company's server in `~/.claude.json` |
 
 <a id="asked"></a>
@@ -83,18 +86,19 @@ Each section says which folder its paths start from. The root's own files are wr
 | [Jira](#jira) | Tries again from 5 s, doubling to 5 min, under "Offline, retrying"; recovers by itself | Signs out: every Jira and Confluence poll stops, and the view asks for a sign-in. A token file that changes brings it back by itself | ⟳ **Jira: Refresh** signs in again with what is stored, nothing to type; **Sign In** asks for the email and token again |
 | [Confluence](#confluence) | As Jira | Shares Jira's sign-in. "Isn't available with this sign-in" stays until a refresh | ⟳ Jira: Refresh (focusing the window doesn't check again) |
 | [Teams](#teams) | As Jira, under "Offline, retrying"; recovers by itself | The lists become a "Sign in to Microsoft" button; it tries the stored sign-in every 5 s and comes back by itself once any window signs in | ⟳ **Teams: Refresh**, or **Sign In** |
-| [Repos](#repos) | Nothing tries again: rows go stale, and the next read shows "Could not reach GitHub" | A "Signed out" row; for a gh account only the words "run gh auth login" | ⟳ **Refresh** only; a new gh login isn't noticed by itself |
+| [Repos](#repos) | Nothing tries again: rows go stale, and the next read shows "Could not reach GitHub" | A "Signed out" row; for a gh account only the words "run gh auth login" | ⟳ **Refresh** only; a new gh login isn't noticed by itself, but for one made through Agentic Works (since 1.1.23) |
 | [Pull Requests](#pull-requests) | As Jira, under "Offline, retrying"; recovers by itself | Reads gh's token once more, then "gh login expired"; a new gh login is picked up within a poll | ⟳ **Pull Requests: Refresh**, ignored during a backoff (up to 5 min) |
-| [Claude tabs](#claude) | Claude Code retries silently (Working…); then the error comes as an answer marked done; the session survives | Subscription: a note with Log In, and the message back in the box. Gateway key: Get a Key or Leave the Gateway | Send again (Up-arrow recalls the message); there is no Retry button |
+| [Claude tabs](#claude) | Claude Code retries silently (Working…); then the error comes as an answer marked done (failed, since 1.1.34); the session survives | Subscription: a note with Sign In, and the message back in the box. Gateway key: Get a Key or Leave the Gateway | Send again (Up-arrow recalls the message); there is no Retry button |
 | [Codex tabs](#codex) | "Reconnecting… n/5", then failed; the thread is kept | A note with Log In or Device Code; messages wait until the login lands | Send again |
-| [Claude's tools (MCP)](#tools) | Checked only when Connect Your Tools opens, or after a sign-in | The row turns red: "Not connected: …" | Connect on that page; Claude tabs already open probably keep the old connection *(inferred)* |
+| [Claude's tools (MCP)](#tools) | Checked only when Connect Your Tools opens, or after a sign-in; since 1.1.23 on the Connections page too | The row turns red: "Not connected: …" | Connect on that page; Claude tabs already open probably keep the old connection *(inferred)* |
 | [Usage meter](#meter) | Keeps the last reading, in italics | A log in button | Recovers by itself |
 
 **Is there an easy way to reconnect?** One service at a time. Each view's ⟳ is its retry; Jira's and Teams' also
 sign in again with what is stored when an error has signed them out. Where a sign-in is needed, Jira and Teams put a
-Sign In button in their views; Repos and Pull Requests only say to run `gh auth login`. There is no one place that
-shows every service's state or reconnects them all ([No view of all services](#no-overview)), and Get started's ticks
-don't clear when a service drops ([Get started](#get-started)).
+Sign In button in their views; Repos and Pull Requests only say to run `gh auth login`. Until 1.1.23 there was no one
+place that shows every service's state or reconnects them all ([No view of all services](#no-overview)); now that is
+the [Connections page](#design), which these views link to while their connection is lost. Get started's ticks don't
+clear when a service drops ([Get started](#get-started)).
 
 <a id="jira"></a>
 
@@ -121,7 +125,8 @@ Paths start at `parts/jira/`.
 ### Polling
 
 - Jira: three polls, the tree every 60 s, open tabs every 30 s and "mine" every 5 min, all 4× slower while the window
-  is unfocused. Focusing the window runs them all at once (extension.js:620).
+  is unfocused. Focusing the window runs them all at once (extension.js:620). *Since 1.1.41 Needs you has two more: one
+  every 2 min, and a sweep every 15 min, which focusing doesn't run ([note 621](621-needs-you.jira.md)).*
 - Confluence: a probe every 5 min until it answers; then the open page tab every 30 s, mentions every 5 min and My
   pages every 15 min (src/confluenceSide.js:17-20, 104-137).
 
@@ -232,6 +237,7 @@ Microsoft's sign-in (`login.microsoftonline.com`), by `teams.signIn.method` (src
   (src/graph.js:6, 13-30).
 - Chats are polled every 30 s, channel mentions every 60 s, the list of teams every 30 min and open tabs every 5 s, all
   4× slower while the window is unfocused (src/extension.js:19, 28-29; src/conversation.js:10; src/poller.js:4).
+  *Since 1.1.46 Today's calendar is read too, every 5 min ([note 313](313-teams.calendar.md)).*
 
 ### The network down
 
@@ -291,10 +297,12 @@ From src/sender.js:38-65:
 
 ### Reconnecting by hand
 
-- **Teams: Refresh** (`chirp.refresh`, the refresh icon in the view's title) runs the chat poll again; signed out, it
-  tries the stored sign-in now (extension.js:509-512; test/host.test.js "Refresh while signed out recovers").
+- **Teams: Refresh** (`chirp.refresh`, the refresh icon in the view's title) runs the chat poll again, and since 1.1.46
+  reads Today's calendar; signed out, it tries the stored sign-in now (extension.js:509-512; test/host.test.js "Refresh
+  while signed out recovers").
 - **Teams: Sign In** (`chirp.signIn`, in the view's "…" menu and as the sidebar's button): a full sign-in, by the same
-  method.
+  method. *Since 1.1.23 the button runs the tool's own sign-in when a company tool keeps the token file ([call
+  28](#design-calls)).*
 - **Teams: Cancel Sign-in** (`chirp.cancelSignIn`) ends a sign-in stuck waiting.
 - **Agentic Works: Sign In to Teams** (`agenticWorks.teamsSignIn`, a walkthrough link only) and Get started's button
   run `chirp.signIn` in place; with a token file set, they use its Connect Your Tools row instead. `chirp.signInCode`
@@ -323,11 +331,14 @@ Paths start at `parts/repos/`.
 - The next read fails as "Could not reach GitHub: …" (github.js:66-67): a warning row in place of the children
   (src/tree.js:79-81, 241).
 - A redraw or ⟳ while offline shrinks each account to its own row and that error, hiding its organizations and All
-  repos (tree.js:122-140).
+  repos (tree.js:122-140). *Since 1.1.33 only ⟳ does, or an account nothing is kept of yet: any other drawing shows the
+  owners as last read. A start reads GitHub again behind its drawing; if that fails they stay as they are, and the
+  Connections page says so.*
 - Opening a file gives `FileSystemError.Unavailable` (src/fsProvider.js:33).
 - Failures aren't cached (tree.js:85, 219), and `repos-<login>.json` is written again only after a read that worked
   (tree.js:110-111).
-- On a stalled network, "Loading repos…" (media/page.js:178) stays until gh and `fetch` give up *(inferred)*.
+- On a stalled network, "Loading repos…" (media/page.js:178) stays until gh and `fetch` give up *(inferred)*. *Since
+  1.1.33 that is a first start only: a later one draws what was kept.*
 
 ### A token refused (401), or gh has none
 
@@ -348,7 +359,8 @@ Paths start at `parts/repos/`.
   last line>" (checkout.js:99-105; src/extension.js:195).
 - Its progress notification has Cancel; there is no retry.
 - A clone cut off by an extension restart goes on at the next start (extension.js:376-385).
-- Repos never runs fetch, pull or push itself.
+- Repos never runs fetch, pull or push itself. *Since 1.1.33 it runs `git fetch origin` when asked to: **Fetch, then
+  search again**, in the list a checkout's branch opens.*
 
 ### Reconnecting by hand
 
@@ -392,7 +404,8 @@ Paths start at `parts/pull-requests/`.
   setup-git`, with no terminal (root `src/githubSignIn.js`:14-15, 102-129). gh keeps the token.
 - A failure shows gh's last line; without gh, it says how to install it (githubSignIn.js:111-124; root
   `test/githubSignIn.test.js`).
-- Afterwards it refreshes Pull Requests (`kestrel.refresh`), but not Repos (root `src/extension.js`:432).
+- Afterwards it refreshes Pull Requests (`kestrel.refresh`), but not Repos (root `src/extension.js`:432). *Since 1.1.23
+  Repos too ([gap 31](#gaps-github)).*
 - `gannet.signIn` ("Sign In", hidden from the palette) is VS Code's own account sign-in, `getSession` with
   `createIfNone` (parts/repos/src/accounts.js:77).
 
@@ -401,7 +414,7 @@ Paths start at `parts/pull-requests/`.
 ## Claude and Codex tabs
 
 Paths start at `parts/agents/`. Four spots were brought up to date for profiles on 2026-12-04 ([note
-205](../../parts/agents/docs/notes/205-profiles.md) of the agents part): Claude's and Codex's credentials, a sign-in
+230](230-profiles.how-a-tab-connects.md) of the agents part): Claude's and Codex's credentials, a sign-in
 profile's login refused, and the usage meter. Their line numbers are that build's; the others are a7292cb's.
 
 <a id="claude"></a>
@@ -428,7 +441,7 @@ One Claude Code process per tab: started by the tab's first message, and kept un
     `sdk.d.ts`:3718), so the tab only says Working….
   - A gateway that can't be reached becomes a 502 from the relay (src/relay.js:90; test/relay.test.js:78).
   - When the retries run out, the error's text arrives as an ordinary answer, and the line under it says done, not
-    failed ([gap 2](#gaps)).
+    failed ([gap 2](#gaps)). *Since 1.1.34 it says failed.*
   - The process, the session and the transcript survive, and the next message carries on.
   - There is no Retry button, and the message isn't put back in the box; Up-arrow recalls it (src/webview.js:1231-1245).
     Stop (the send button, or **Agents: Stop Active Tab**, `perch.stop`) ends the retrying.
@@ -441,7 +454,10 @@ One Claude Code process per tab: started by the tab's first message, and kept un
 - **The gateway's key refused (401 or 403):** the relay sees it (relay.js:82-86) and the turn is stopped, which saves
   minutes of retries. A note offers **Get a Key** (it opens `perch.connectClaude`) and **Leave the Gateway**; the
   message goes back in the box, and the window checks the key again (extension.js:812-821). Test:
-  test/host.test.js:1672-1703.
+  test/host.test.js:1672-1703. *Since 1.1.51 Get a Key goes straight to the key (`getKeyFor`): the gateway's form, or
+  **Change…** on a profile with a gateway file of its own. Since 2026-12-23 (works8, merged locally into main in
+  `06c87483` and included in 1.1.55) the messages queued behind the turn go back in the box too, and the message sent
+  again goes on the new key ([gap 3](#gaps-agents)).*
 - **Bedrock refused:** only Claude Code's own words, with no button (extension.js:801). Its check before a turn looks
   only for `~/.aws` or `AWS_*` variables, not whether they still work (meter.js:366-370).
 - **Rate limits:** a rate limit that isn't "allowed" becomes a note, "rate limit: …" (claudeAgent.js:332-334). 5xx and
@@ -484,10 +500,12 @@ Each turn is a new `codex exec` process, through the Codex SDK (src/codexAgent.j
 
 - `api.anthropic.com/api/oauth/usage`, with Claude Code's sign-in token: a 10 s timeout, every 5 min
   (src/meter.js:290-306; src/meterHost.js:286). Each sign-in profile's folder is asked with its own login, while a tab
-  is on it, each with its own backoff (meterHost.js:124-206).
+  is on it, each with its own backoff (meterHost.js:124-206). *Since 1.1.38 one window asks for all of them, and they
+  share the reading and the wait ([note 230](230-profiles.how-a-tab-connects.md#one-reading-for-every-window)).*
 - The network down, or a 5xx: the last reading stays, in italics, with "could not reach api.anthropic.com". With
   nothing cached it tries again every 15 s (meter.js:228; meterHost.js:20, 332-336; test/host.test.js:694-701).
-- A 401 or 403, or a token past its expiry: a **log in** button (meter.js:204, 293, 301).
+- A 401 or 403, or a token past its expiry: a **log in** button (meter.js:204, 293, 301). *Since 1.1.37 a token past its
+  expiry that Claude Code can still renew shows `—` instead, with the reason in its hover.*
 - A 429: it waits 1 min, doubling up to 30, honouring Retry-After; Refresh is ignored meanwhile
   (meterHost.js:43-46, 314, 328-331; test/host.test.js:670-693).
 - It reads again as soon as `~/.claude/.credentials.json` changes (meterHost.js:272-280).
@@ -537,10 +555,10 @@ Paths start at the repo's root.
   - The one exception is `perch.gatewayRefused`: it unticks Connect, and shows "<gateway> refused your saved
     key… Get a key to replace it." (getStarted.js:241-261; getStartedPage.js:379-381). The page then opens again at
     the next start (extension.js:482-489; when exactly is inferred). It unticked Talk too until 2026-12-12; Talk
-    stays ticked now, being there to help people on board (note 101, *Talk stays done*). *Since 2026-12-13 the page
-    opens again only until the walkthrough has been finished once on the machine; after that a refused key shows
-    here, on the gateway's row, and on Get started only when it is opened (note 101, Get started, finished once,
-    finished for good).*
+    stayed ticked after that, being there to help people on board (note 101, *Talk stays done*); since 1.1.47
+    (2026-12-18) there is no Talk step. *Since 2026-12-13 the page opens again only until the walkthrough has been
+    finished once on the machine; after that a refused key shows here, on the gateway's row, and on Get started only
+    when it is opened (note 101, Get started, finished once, finished for good).*
   - A gateway that can't be reached counts as ready (note 101, lines 1517-1518).
   - Tests in test/getStarted.test.js: "a step ticks from its part's context key, and stays ticked"; "a refused key:
     Connect and the tab record cleared…"; "a refused key before Talk was done…".
@@ -559,10 +577,11 @@ Paths start at the repo's root.
 - **What the rows are:** the company file's `mcpServers` (`~/.config/agentic-works/company.json`, read once, at
   activation; src/extension.js:658-661). A row whose check passes is written into `~/.claude.json`, under
   `mcpServers[id]` (src/claudeMcp.js:65-74), for Claude Code to use. Servers set up in `~/.claude.json` by other means
-  aren't rows.
+  aren't rows. *Since 1.1.44 a server the company file flags is written there behind Agentic Works' filter ([note
+  722](722-secrets.mcp-answers.md)).*
 - **When rows are checked:** only when the page is created, and after a sign-in; never at start, and never on a timer
   (src/tools.js:11; note 101, lines 627-628; test/tools.test.js "…no check at construction"; test/loader.test.js
-  "…checks every row once…").
+  "…checks every row once…"). *Since 1.1.23 the Connections page checks them too ([call 26](#design-calls)).*
 - **The network down and an expired credential look the same.** The row turns red, "Not connected: <reason>"
   (src/toolsRows.js:46, 99), the reason being one of:
   - "HTTP 401" (tools.js:428);
@@ -606,7 +625,7 @@ Paths start at the repo's root.
 
 ### No view of all services
 
-There is none:
+There was none when this was surveyed; since 1.1.23 the [Connections page](#design) is one. As it was then:
 
 - no status bar item: `createStatusBarItem` appears only in parts/agents/test/stubs.js;
 - no command that checks or reconnects everything;
@@ -619,6 +638,9 @@ There is none:
 
 ## Gaps
 
+Each was checked again in the code on 2026-12-22 (1.1.54). A gap that is fixed, or has changed, says so; one that says
+nothing is still as it was.
+
 <a id="gaps-agents"></a>
 
 ### Claude and Codex tabs
@@ -626,6 +648,7 @@ There is none:
 Paths start at `parts/agents/`.
 
 1. **A Claude tab whose process has ended stays at Working… for good.** *Checked by hand; no test covers it.*
+   **Fixed in 1.1.32** (523767d5): the next message starts a new process, which resumes the session. As it was:
    - `ensureAgent` hands back the tab's agent whenever there is one (src/extension.js:925-926). The agent is cleared
      only when the tab restarts its process (a vendor or backend switch, a refused login, a changed gateway pin, a
      change to codebase search) or closes (`restart` and `dispose`, extension.js:1287-1304; restarted from lines 529,
@@ -638,22 +661,30 @@ Paths start at `parts/agents/`.
 2. **A failed Claude turn says done.** *Checked by hand.* The result's `ok` is `subtype === 'success'`
    (claudeAgent.js:328), and the SDK sends subtype success, with `is_error` true, for a turn that ended on an API error
    (the SDK's `sdk.d.ts`:6096). The retries before it are silent too. A failed gateway turn also ticks
-   `perch.gatewayAnswered` (extension.js:844).
-3. **A renewed gateway key doesn't reach a running tab.** *Checked by hand.*
+   `perch.gatewayAnswered` (extension.js:844). **Fixed in 1.1.34** (6eeafa1c): the line says failed, with the error,
+   and nothing is ticked. The retries are still silent.
+3. **A renewed gateway key doesn't reach a running tab.** *Checked by hand.* **Fixed in part in 1.1.34** (b55e91dc): a
+   gateway profile the user added, changed with **Change…**, restarts its tabs, which go on with the new key from
+   their next message (`tabsFollow`, src/profilePanel.js). **Fixed for every gateway since** (2026-12-23, built on
+   works8, merged locally into main in `06c87483` and included in 1.1.55): a tab whose gateway file has a new key,
+   address or model name restarts as its next message is sent, however the file was changed (`gatewayChanged`,
+   src/extension.js; [note 101](101-agentic-works.md), *A new gateway key reaches the tabs already open*). Still so:
+   the last line below, on a VPN. As it was, a key saved for the company's gateway, with Get a Key or Connect Claude,
+   didn't reach the tabs already on it, nor did an address:
    - A gateway tab's key is put in its process's environment when the process starts (src/extension.js:960); the
      relay forwards the process's headers unchanged (src/relay.js:4-6).
    - Nothing restarts a gateway tab when the key changes. A changed gateway pin and the window's backend switch both
      leave gateway tabs alone (extension.js:1028, 1459-1466), and the refusal's note asks for the message to be sent
      again (extension.js:812-821), to the same process.
-   - So the message is refused again until the tab's backend is switched away and back, the tab is opened again, or
-     the window is reloaded.
+   - So the message is refused again until the tab's backend (its profile, since 1.1.34) is switched away and back,
+     the tab is opened again, or the window is reloaded.
    - The company's address is chosen once per process too (src/claudeAgent.js:79), so a tab doesn't follow a VPN that
      comes or goes.
 4. **A replaced Codex API key doesn't reach open tabs** that already use a key (extension.js:1447 skips tabs whose
-   backend didn't change).
+   backend didn't change). **Fixed in 1.1.34** (cffb5f4e): each Codex turn runs with its profile's key as it is then.
 5. **A refused API key gets the subscription's login note**, because only gateway and Bedrock tabs are left out
    (extension.js:801); its Log In opens the subscription's sign-in. This assumes Claude Code reports a bad key as
-   `authentication_failed` *(inferred)*.
+   `authentication_failed` *(inferred)*. **Fixed in 1.1.34** (d312fb33): only a tab on a sign-in profile gets that note.
 6. **Claude Code's stderr is thrown away** (extension.js:901).
 7. **The Claude login note keeps its buttons after the login lands**; only Codex's notes are marked done
    (extension.js:2046-2055).
@@ -663,14 +694,18 @@ Paths start at `parts/agents/`.
 
 ### Everything at once
 
-9. **No one place shows or reconnects every service** ([No view of all services](#no-overview)).
+9. **No one place shows or reconnects every service** ([No view of all services](#no-overview)). **Fixed in 1.1.23:**
+   the [Connections page](#design).
 10. **Get started's ticks never clear**, so a service that has dropped stays done and never brings the page back.
     Neither Get started nor Connect Your Tools checks again when an open page is brought to the front (root
     `src/getStarted.js`:129-132; root `src/extension.js`:288-291). So Get started's Connect Jira and Sign In to Teams,
     which go through a tools row when a token file is set, can find a stale "connected" row and do nothing (root
-    `src/extension.js`:392-394).
+    `src/extension.js`:392-394). *That the ticks stay is meant since 1.1.42: a walkthrough finished once never opens
+    by itself again, and a lost connection is the Connections page's to show (note 101, Get started, finished once,
+    finished for good). The stale row is still so on Get started; the Connections page's Sign In runs all the same.*
 11. **Connect Your Tools checks only when its page is created, or after a sign-in**, and a reconnected server
-    probably reaches only the Claude tabs opened afterwards *(inferred)*.
+    probably reaches only the Claude tabs opened afterwards *(inferred)*. *Since 1.1.23 the Connections page checks its
+    rows too; the tabs wait for stage 2 ([Stages](#design-stages)).*
 12. **Connect Your Tools' sign-ins can hang:**
     - an mcpTool sign-in has no Cancel and can keep its row busy for up to about 17 min; closing the panel doesn't
       stop it (root `src/extension.js`:295-298);
@@ -678,8 +713,10 @@ Paths start at `parts/agents/`.
       terminal is closed (root `src/tools.js`:157-163).
 13. **Connect Your Tools' smaller gaps:**
     - a tokenPage row has no button that checks the saved token again, though the host can (root
-      `src/extension.js`:338; root `src/toolsRows.js`:57-72);
-    - entries in `~/.claude.json` are never removed, and entries with no row are never checked;
+      `src/extension.js`:338; root `src/toolsRows.js`:57-72); since 1.1.23 the Connections page's **Check all** checks
+      it with the other rows;
+    - entries in `~/.claude.json` are never removed (since 1.1.38 one is: the company's skill catalog's, once it is
+      turned off in the Skills list), and entries with no row are never checked;
     - a changed company file needs a window reload (root `src/extension.js`:263-266, 658-661).
 
 <a id="gaps-jira"></a>
@@ -692,14 +729,17 @@ Paths start at `parts/jira/`.
     command fails, and everything stops until the token file changes or Sign In or Refresh is pressed. The command's
     error output is thrown away (src/auth.js:104-105).
 15. **Timeouts and 5xx other than 503 are silent**: they are only logged, though the part's design
-    (docs/notes/101-design.md, lines 248-249) promises "Offline, retrying" for any failed refresh.
+    (docs/notes/410-jira.design.md, lines 248-249) promises "Offline, retrying" for any failed refresh. *Still only
+    logged; since 2026-12-22 that note says so ("Caching").*
 16. A tab whose first load failed is never tried again by itself; it needs Reload (src/ticket.js:72; src/page.js:77).
 17. **Signing out for a sign-in error tells no open tab.** The files an agent reads
     (`~/.cache/agentic-works/copies/jira/issues/*.jira`, `current.jira` and the page files) stay, with no time of
-    reading, so an agent can read stale data (src/mirror.js:42-46).
+    reading, so an agent can read stale data (src/mirror.js:42-46). *Since 1.1.33 `current.jira` and
+    `current.confluence` say when their item was brought to the front, not when it was read.*
 18. "Confluence isn't available" stays until Refresh, even when it came from a passing 403 or 404 on the probe.
 19. The sign-in message points to Sign In; Refresh, which signs in again with what is stored in one click, isn't
-    offered there.
+    offered there. *Since 1.1.23 the Connections page's Sign In refreshes first, where a company tool keeps the token
+    file ([call 29](#design-calls)).*
 20. A write that failed as offline isn't read back, so a Retry after a response that was lost could post a comment
     twice (src/writes.js:9, 57-61) *(inferred)*.
 
@@ -711,7 +751,8 @@ Paths start at `parts/teams/`.
 
 21. **Silent failures:** GraphTimeout, 5xx other than 503, a 401 that survives its retry and a 403 on chats are only
     logged, with no backoff, and the lists go stale (src/extension.js:187-195). Nothing ever shows outside the Teams
-    view: no notification and no status bar.
+    view: no notification and no status bar. *Teams' row on the Connections page (since 1.1.23) doesn't tell of them
+    either.*
 22. The editor method refreshes with the same silent `getSession` (src/editorAuth.js:55), so a token Graph keeps
     refusing loops silently. There is no `onDidChangeSessions` listener and no handling of claims challenges.
 23. A device-code refresh answered with a 429, or any 4xx (from a proxy, say *(inferred)*), deletes the tokens
@@ -719,7 +760,7 @@ Paths start at `parts/teams/`.
 24. Token refreshes have no timeout (deviceCode.js:39; src/tokenStore.js:48). A stalled one holds up every poll
     through the shared request in flight *(inferred: up to fetch's own limit of about 300 s)*.
 25. After a long outage the polls try only every 5 min, and Refresh runs only the chat poll again
-    (extension.js:511).
+    (extension.js:511), and since 1.1.46 Today's calendar's.
 26. Tabs never show offline or signed out, and their message box stays enabled.
 27. Loading older messages stops for good after one failure: the host never answers, and `loadingOlder` stays true
     (src/conversation.js:299-309; media/conversation.js:142-145, 171-173). Opening the tab again fixes it.
@@ -733,16 +774,22 @@ Paths start at `parts/teams/`.
 ### GitHub
 
 30. **Repos never tries again.** Error rows stay until ⟳, and opening a row again doesn't ask again
-    (parts/repos/media/page.js:214-219).
-31. **Repos doesn't notice a gh sign-in**, even one by the root's own command; ⟳ has to be pressed.
+    (parts/repos/media/page.js:214-219). *Since 1.1.33 an account's owners, at least, are drawn as last kept rather
+    than as an error, and a start reads them again.*
+31. **Repos doesn't notice a gh sign-in**, even one by the root's own command; ⟳ has to be pressed. **Fixed in
+    1.1.23** (0082aede) for a sign-in made through Agentic Works, from anywhere: it refreshes Repos too. One made
+    with `gh auth login` in a terminal still needs ⟳.
 32. The gh "Signed out" row and Pull Requests' notes are plain text, with no way to sign in from them
-    (parts/repos/src/tree.js:354; parts/pull-requests/media/panel.js:51).
+    (parts/repos/src/tree.js:354; parts/pull-requests/media/panel.js:51). *Since 1.1.23 both views show **All
+    connections…** then, and the page has each account's Sign In.*
 33. gh 2.45 has the wording "Timeout trying to log in to %s account %s", which none of the three patterns that read
     gh's accounts matches (parts/repos/src/accounts.js:38; parts/pull-requests/src/accounts.js:8; root
     `src/extension.js`:549). The effect on a stalled network is inferred, and untested: the account vanishes from
     Repos with no row; Pull Requests either says "Sign in…" (healed within 30 s), or drops that account as expired
     and doesn't list it again until Refresh (parts/pull-requests/src/sync.js:94-99).
 34. `orgsOf` turns any error into an empty list of organizations for the session (parts/repos/src/tree.js:92-93).
+    *Since 1.1.33 `fetchAccount` does, and keeps the empty list on disk too, over the one before, so the next start
+    draws it.*
 35. A clone that fails on a revoked token Repos has cached doesn't forget the token (parts/repos/src/extension.js:194),
     so tries keep failing until ⟳. A stalled clone holds up the one-at-a-time queue until Cancel
     (parts/repos/src/checkout.js:110-116) *(inferred)*.
@@ -751,6 +798,7 @@ Paths start at `parts/teams/`.
 38. A VS Code account revoked on GitHub: `gannet.signIn` doesn't pass `forceNewSession`, so it likely gets the same
     token back *(inferred)*.
 39. With no gh and no VS Code account, the Repos tree is blank, with no hint (parts/repos/media/page.js:211-212).
+    *Since 1.1.23 the **All connections…** line stands there.*
 
 ### Elsewhere
 
@@ -761,25 +809,29 @@ Paths start at `parts/teams/`.
 
 ## Notes that disagree with the code
 
-- parts/jira/docs/notes/102-confluence.md, line 343: a page save is sent again once after a 401. The code never sends
+All corrected on 2026-12-22, but for 311's lines 40-41: there the note is right, and the code still fails silently.
+What each said, with its line numbers from before:
+
+- docs/notes/420-confluence.design.md, line 343: a page save is sent again once after a 401. The code never sends
   a write again.
-- 102-confluence.md, lines 282-284: a 401 or 403 from `/wiki` while Jira works shows "Confluence isn't available
-  with this sign-in". The code does so for a 403 only on the probe (parts/jira/src/confluenceSide.js:106).
-- parts/jira/docs/notes/101-design.md, lines 248-249: a failed refresh leaves the cached tree with "Offline,
+- docs/notes/420-confluence.design.md, lines 282-284: a 401 or 403 from `/wiki` while Jira works shows "Confluence
+  isn't available with this sign-in". The code does so for a 403 only on the probe
+  (parts/jira/src/confluenceSide.js:106).
+- docs/notes/410-jira.design.md, lines 248-249: a failed refresh leaves the cached tree with "Offline,
   retrying". Timeouts and most 5xx are only logged ([gap 15](#gaps-jira)).
-- parts/teams/docs/notes/201-sign-in.md:
+- docs/notes/311-teams.sign-in.md:
   - lines 40-41 count a sign-in that fails silently as a failure of the design. A 401 that survives its retry is only
     logged ([gap 21](#gaps-teams));
   - line 225 leaves the editor method out of "network down";
   - line 226: device-code tokens are deleted only on `invalid_grant`. The code deletes them on any refusal that isn't
     a 5xx.
-- parts/teams/docs/notes/101-design.md, lines 296-297 and 426, quote an older message for a token file.
-- parts/repos/docs/notes/101-gannet.md, "Errors", leaves out network failures.
-- parts/pull-requests/docs/notes/101-design.md, lines 198-199: accounts are listed again after a round in which one
+- docs/notes/310-teams.design.md, lines 296-297 and 426, quote an older message for a token file.
+- docs/notes/510-repos.design.md, "Errors", leaves out network failures.
+- docs/notes/530-prs.design.md, lines 198-199: accounts are listed again after a round in which one
   was dropped. The code does that only after a token or 401 drop (parts/pull-requests/src/sync.js:63, against 94-99).
 - The Agents part's notes name commands "Perch: …" where package.json has "Agents: …", and call the gateway file's
   setting `perch.claude.gatewayEnv`; it is `agents.claude.gatewayEnv`.
-- parts/agents/docs/notes/110-features.md, line 175: the meter's "5xx → Retry" is a quick retry only while nothing is
+- docs/notes/212-agents.features.md, line 175: the meter's "5xx → Retry" is a quick retry only while nothing is
   cached.
 
 <a id="design"></a>
@@ -795,11 +847,11 @@ was built; stage 2, the Claude tabs, says what is designed ([Stages](#design-sta
 
 ### What it is for
 
-Today a connection that drops is found, and brought back, in its own view: the Teams view showed its connect button,
-and that button brought Teams back *(Sean)*. Nothing shows every connection at once, Get started's ticks say only
-what was once done, and a Claude tab doesn't know when what it was asked about needs a connection that has gone
-([In short](#summary); gaps 9 to 11). The page is one place, like Get started, where each connection says how it is
-now and can be brought back, and where the views and the Claude tabs send you when one has dropped.
+Before the page, a connection that dropped was found, and brought back, in its own view: the Teams view showed its
+connect button, and that button brought Teams back *(Sean)*. Nothing showed every connection at once, Get started's
+ticks say only what was once done, and a Claude tab doesn't know when what it was asked about needs a connection that
+has gone ([In short](#summary); gaps 9 to 11). The page is one place, like Get started, where each connection says
+how it is now and can be brought back, and where the views and the Claude tabs send you when one has dropped.
 
 ### Goals, and what it is not
 
@@ -837,25 +889,28 @@ now and can be brought back, and where the views and the Claude tabs send you wh
 - **What the parts say today.** Get started learns that a part is signed in by watching the parts' `setContext`
   calls: `kestrel.signedIn`, `perch.gatewayReady`, `perch.claudeConnected`, `chirp.signedIn`, `jay.signedIn`. They
   say yes or no, and nothing else: no reason, no time, no "offline, retrying". Each part's own view knows more (this
-  note's sections on each).
+  note's sections on each). Since stage 1 each part tells the page more, too ([What each part tells the
+  page](#design-parts)).
 - **Connect Your Tools** checks a company tool and says "Not connected: <reason>" (`src/tools.js`); servers Claude
   Code has from elsewhere aren't rows.
 - **A sign-in kept by another tool.** When `teams.signIn.tokenFile` or `jira.signIn.tokenFile` names a file that a
-  tool keeps, the part uses only that file (parts/teams/src/auth.js:103-104), and its own Sign In only reads the file
-  again. Bringing it back is that tool's sign-in, which Get started runs when the company file lists the tool as a
-  row whose `doneWhen` file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`:448-461).
+  tool keeps, the part uses only that file (`createAuth`, parts/teams/src/auth.js), and its own Sign In only reads the
+  file again (the Teams view's button runs the tool's sign-in since stage 1: [call 28](#design-calls)). Bringing it
+  back is that tool's sign-in, which Get started runs when the company file lists the tool as a row whose `doneWhen`
+  file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`).
 - **What a Claude tab knows.** What is in front is named by the part that shows it: a Teams conversation
   (`chirp.activeConversationFile`), a Jira ticket (`jay.activeIssueFile`) or a Confluence page (`jay.activePageFile`)
-  is a file the part keeps for agents (parts/agents/src/extension.js:221-226). Those files stay as they were when the
-  part is signed out, with nothing in them to say so (parts/teams/src/mirror.js; gap 17). So in Sean's example, "what's
+  is a file the part keeps for agents (`WEBVIEW_FILES`, parts/agents/src/extension.js). Since then a commit's or a
+  pull request's page (1.1.22) and an email thread (1.1.38) are too. Those files stay as they were when the part is
+  signed out, with nothing in them to say so (parts/teams/src/mirror.js; gap 17). So in Sean's example, "what's
   it about" with a Teams chat in front is answered from that file, not through a tool: a lost Teams sign-in fails
   nothing, and the file is only out of date.
 - **A tab's tool servers.** A tab can ask its process how each of its tool servers is: connected, failed, needs-auth,
-  pending or disabled (parts/agents/src/claudeAgent.js:404-408; the SDK's `McpServerStatus`). A server that runs on
+  pending or disabled (`mcpStatus`, parts/agents/src/claudeAgent.js; the SDK's `McpServerStatus`). A server that runs on
   this machine and whose own token has expired probably still says connected, and only its tool's answer says it
   couldn't sign in *(inferred)*. The SDK can start one server again in a running process (`reconnectMcpServer`).
-- **A tab's notes** can carry actions, shown as buttons, which run a host action or open a URL
-  (parts/agents/src/webview.js:1496-1499).
+- **A tab's notes** can carry actions, shown as buttons, which run a host action or open a URL (the `note` event,
+  parts/agents/src/webview.js).
 
 <a id="design-ways"></a>
 
@@ -866,8 +921,9 @@ now and can be brought back, and where the views and the Claude tabs send you wh
    link is in every view that can lose its sign-in: Teams, Jira and Confluence, Repos, Pull Requests *(my guess,
    agreed)*. A part runs as an extension of its own too, so its link shows only while Agentic Works' command is there
    *(my call)*. The AI Sessions view has a **Connections** button (a plug, just before Settings) on its title bar, at
-   all times while that command is there: `perch.connections`, hidden from the palette, opens the page at the Claude
-   row (`perch.connectionsPage` shows it).
+   all times while that command is there: `perch.connections`, hidden from the palette, opens the page at the row of
+   the active tab's profile, or at none without one (`perch.connectionsPage` shows it). The plug in a tab's list of
+   profiles does the same for its tab ([note 230](230-profiles.how-a-tab-connects.md)).
 2. **From a Claude tab,** when what was asked needs a connection that has gone. The tab's note says what happened and
    links to the page; the page doesn't open by itself *(Sean)*. When it shows: [A Claude tab](#design-tab).
 3. **Any time:** **Agentic Works: Connections** in the Command Palette *(my guess, agreed)*.
@@ -880,7 +936,7 @@ Each opens the one page (one at a time, like Get started), brought to the front 
 ### The page
 
 ```
- Connections for <title>                       Checked 14:05  [Check all]
+ Connections for <title>    Checked 14:05  [Check all]  [Publish Company File…]
  ✗ Sign in to Teams   Signed out        as of 14:05       | Sign in to Teams
      Signed out: expired                                  | Now: Signed out, since 14:02
      [Sign In to Teams]                                   | Why: Signed out: expired
@@ -903,15 +959,21 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   company's `steps.gateway`), Sign in to GitHub, Connect your tools (a row per company tool, as there), Sign in to
   Teams, Connect Jira and Confluence. Codex, which has no step, gets one *(my guess, agreed)*, named `Codex`, with
   Log In and Device Code. In Get started's order ([call 25](#design-calls); GitHub's row was first with a company
-  file until 2026-12-19). A part that is off has no row, as on Get started. Get started's other steps (Talk to…,
-  Search your code, Choose your parts) aren't connections and have none *(my call)*.
-  - Since profiles ([note 205](../../parts/agents/docs/notes/205-profiles.md), *The Connections page*), Claude's place
-    holds a row per profile, each with its way's buttons. A Claude sign-in's are **Sign In** and then **Change…**, for
+  file until 2026-12-19). A part that is off has no row, as on Get started. Get started's other steps (the company
+  email, the skill pack, Search your code, Choose your parts; Talk to… until 1.1.47) aren't connections and have none
+  *(my call)*.
+  - Since profiles ([note 230](230-profiles.how-a-tab-connects.md), *The Connections page*), Claude's place
+    holds a row per profile, each with its way's buttons, and **＋ Add a profile…** after them. Codex's profiles are
+    among them, so `Codex` has no row of its own. A Claude sign-in's buttons are **Sign In** and then **Change…**, for
     its name and icon; a profile the user added has **Rename** and **Remove** too.
   - Since 2026-12-19 the company's sign-in profile's row has **Sign In** alone: the profile is locked, as the
     gateway's is, and a Change… asked for it anyway does nothing, which the output says. Like the gateway's profile, it
     shows the company's mark (`icons.claude`, where the file has one) in a tab's footer and list; a tab on it shows no
-    gateway budget, which shows on the gateway's profile only ([note 133](133-two-claude-profiles-from-the-company.md)).
+    gateway budget, which shows on the gateway's profile only ([note 821](821-company.two-claude-profiles.md)).
+  - Since 1.1.51 the company's file has a row of its own, the first, where its location is set ([note
+    822](822-company.publishing-the-file.md)).
+  - Email has no row, and its view no link: its sign-in is Teams', whose row stands for both ([note
+    320](320-email.design.md)).
 - **A part and the tool that keeps its sign-in** (Jira and a company `command` row, say) can disagree: the Jira part
   signed out while the row's check still passes. The row then shows the part's state, with the tool's under it, as a
   note. Its button is the part's own one-click way back first (Teams and Jira: Refresh, which signs in again with what
@@ -953,11 +1015,11 @@ The Teams view and the Teams tool Claude calls share one sign-in *(Sean: "one sh
 file this was designed against, they are two today, with one app *(checked on that machine)*:
 
 - the Teams part signs in with its own device code, with the company's app in its settings, and keeps its tokens in
-  VS Code's secret storage (parts/teams/src/extension.js:136-140); `teams.signIn.tokenFile` isn't set;
+  VS Code's secret storage (`buildAuth`, parts/teams/src/extension.js); `teams.signIn.tokenFile` isn't set;
 - the Teams tool is a server the company installs outside Agentic Works, in `~/.claude.json`, with the same app. It
   signs in with a login tool of its own (a device code, shown in the chat), and keeps its tokens in a file of its
   own, with the fields the Teams part reads from a token file (`access_token`, `refresh_token`, `expires_at`,
-  `client_id`, `tenant_id`: parts/teams/src/tokenStore.js:44-71).
+  `client_id`, `tenant_id`: parts/teams/src/tokenStore.js).
 
 So either can expire without the other, and nothing in Agentic Works sees the tool's. To share it, the company:
 
@@ -971,14 +1033,15 @@ Then one sign-in brings both back:
 
 - **the page's Teams row:** its Sign In clears a Sign Out made in the Teams view and refreshes the Teams part first,
   then, if Teams is still signed out 5 s after the press, runs the tool's login, as Get started's Sign in to Teams runs
-  it when the token file is a tools row's (`toolSignIn`, src/extension.js:448-461; [call 29](#design-calls)). The
+  it when the token file is a tools row's (`toolSignIn`, src/extension.js; [call 29](#design-calls)). The
   tool's own row, under Connect your tools, ticks with it;
 - **a Claude tab's note** for the tool points at the Teams row, the part whose token file it is ([A Claude
   tab](#design-tab));
 - **the Teams view** says "Sign in with the tool that keeps <file>", and comes back by itself within 5 s of the file
-  being written (parts/teams/src/extension.js:261, 271). Its Sign In button runs the tool's sign-in through Agentic
-  Works (`agenticWorks.teamsSignIn`, src/extension.js:672) when Agentic Works is there, so the button that brought
-  Teams back still does; without Agentic Works, it reads the file again, as today *(my call)*;
+  being written (`signedOut` and `watchForSignIn`, parts/teams/src/extension.js). Its Sign In button runs the tool's
+  sign-in through Agentic Works (`viewSignIn` there, `agenticWorks.teamsSignIn` in src/extension.js) when Agentic
+  Works is there, so the button that brought Teams back still does; without Agentic Works, it reads the file again, as
+  today *(my call)*;
 - **the tool's code** opens with the company's code helper (`teams.codeCommand`), as Teams' own code does on Get
   started and on the page (`openTeamsCodePage`, src/signInActions.js:323) *(my call)*.
 
@@ -1009,16 +1072,17 @@ shows what the part does report until the part reports more *(my call)*.
 **Built:** each part has a request command, `<prefix>.connectionState`, hidden from the palette, and a change signal,
 the number in the context key `<prefix>.connection`. The prefixes: `perch` (Agents), `jay` (Jira), `chirp` (Teams),
 `kestrel` (Pull Requests), `gannet` (Repos). The command answers `{ rows: [...] }`: Agents two rows, `claude` and
-`codex`; Teams `teams`; Jira `jira`; Pull Requests and Repos each a `github` row with its accounts. A plain ask
-answers from what the part knows. `{ fresh: true }` asks the service now, and waits for it up to 8 s, then answers
-with what the part has ([call 47](#design-calls)). Calls 21 to 24 and 38 to 49 say what a row carries and how each
-part reaches it.
+`codex` (since 1.1.34 a row per profile, `profile:<id>`, for Claude's and Codex's alike: [note
+230](230-profiles.how-a-tab-connects.md)); Teams `teams`; Jira `jira`; Pull Requests and Repos each a `github` row
+with its accounts. A plain ask answers from what the part knows. `{ fresh: true }` asks the service now, and waits
+for it up to 8 s, then answers with what the part has ([call 47](#design-calls)). Calls 21 to 24 and 38 to 49 say
+what a row carries and how each part reaches it.
 
 <a id="design-tab"></a>
 
 ### A Claude tab
 
-The tab shows a note with the link in two cases *(my call, from Sean's example)*:
+Stage 2, not built yet. The tab shows a note with the link in two cases *(my call, from Sean's example)*:
 
 - **The context is out of date.** A message is sent while what is in front comes from a part that is signed out: a
   Teams conversation, a Jira ticket or a Confluence page. Since nothing fails in that case ([What it stands
@@ -1026,12 +1090,12 @@ The tab shows a note with the link in two cases *(my call, from Sean's example)*
   second; a part slower than that gives no note). The note comes before the answer: "Teams is signed out since
   14:02, so this chat may be out of date." The message is still sent, and the agent answers from the file as it was.
   With the file in front not attached (the tab's setting), there is no note. Codex tabs get this note too: a tab
-  names the file in front with its message on either backend (parts/agents/src/extension.js:1081).
+  names the file in front with its message on either backend (`sendNow`, parts/agents/src/extension.js).
 - **A tool couldn't sign in.** After a turn, for a server a tool call of that turn went to: its state is needs-auth
   or failed, or its tool answered with an error whose words say a sign-in was refused or expired (a 401 or 403,
   unauthorized, expired, sign in, log in). Which words each company tool uses is the builder's to find. Pending and
   disabled don't count, nor a server the turn didn't call. In a Codex tab only the error's words count: Codex
-  reports each tool call's server and error (parts/agents/src/codexAgent.js:243-246), but no server states.
+  reports each tool call's server and error (`mcp_tool_call`, parts/agents/src/codexAgent.js), but no server states.
 
 One note per connection in a turn, whichever case or both (a Teams chat in front, and Claude calling a Teams tool,
 make one). The notes the tabs already show when a connection has gone (Claude's login, the gateway's key, Codex's
@@ -1055,12 +1119,14 @@ A row is picked out only for the open that came from the tab.
 
 ### After a connection is back
 
-A tab picks it up from its next message, with no new tab *(my call)*:
+Stage 2, not built yet. A tab picks it up from its next message, with no new tab *(my call)*:
 
 - **a tool server** is started again in the running process (the SDK's `reconnectMcpServer`), so the conversation and
   its prompt cache go on;
 - **what lives in the process's environment** (the gateway's key) needs the process started again: after the turn,
-  keeping the conversation, as a backend switch does;
+  keeping the conversation, as a backend switch does (since 1.1.34 a profile changed with **Change…** does so to its
+  tabs, and since 2026-12-23, on works8, merged locally into main in `06c87483` and included in 1.1.55, any change to
+  a gateway's file does: [gap 3](#gaps-agents));
 - **the out-of-date context** needs nothing: the part writes its file again once it is back.
 
 The tab says so in one line: "Teams is back; this tab uses it from the next message."
@@ -1090,13 +1156,14 @@ guess, agreed)*. Agentic Works lists these rows itself, not the company file *(S
 ### Stages
 
 Built in two stages, each with a plan of its own, written when the stage before it is built *(my call, as note
-106's)*:
+520's)*:
 
 1. **The page and what the parts tell it:** the page, its rows and checks, **Agentic Works: Connections**, each
    part's state and change signal, the views' link, the Teams view's button with a shared sign-in, and the GitHub
    row's refresh of Repos (gap 31). It works on its own, from the Command Palette and from the views.
-   **Stage 1 built; its plan is deleted, and was last in eaf36b3.** There is no PR: the works session merges works3.
-   **Left for later,** from stage 1's final review, each with why it waits:
+   **Stage 1 built; its plan is deleted, and was last in eaf36b3.** There was no PR: works3 was merged into main on
+   2026-12-01 (de4b7b8f), and it was released in 1.1.23.
+   **Left for later,** from stage 1's final review, each with why it waits (all six still so on 2026-12-22):
    - Repos' first plain ask waits for its first accounts read (up to 8 s): the GitHub row has Pull Requests' meanwhile.
    - Teams' signed-out retry moves `as of` every 5 s, Microsoft asked or not: telling which needs auth's internals.
    - Teams' fresh ask meeting a 429 or 503 answers connected: the poller's next round, seconds later, shows throttled.
@@ -1104,7 +1171,9 @@ Built in two stages, each with a plan of its own, written when the stage before 
    - The parts' cached command lists should read a miss again (a part turned on later): a narrow case, after the merge.
    - Get started's tools-row Connect can't undo a Sign Out made in the Teams or Jira view: Get started stays (call 31).
 2. **The tabs:** a tab's notes and link, the rows a tab reports, the link in the notes the tabs already show, and a
-   tab picking a connection up again at its next message (gaps 3 and 11).
+   tab picking a connection up again at its next message (gaps 3 and 11). **Not built (2026-12-22),** but for gap 3's,
+   which came with profiles and, for the company's gateway, on 2026-12-23 (works8, merged locally into main in
+   `06c87483` and included in 1.1.55).
 
 The company's own changes for the shared sign-in (its token file setting, and the tool's row) come after stage 1.
 The rows for gcloud, az and aws come after both stages, and the page shows no place for them before then *(my
@@ -1189,7 +1258,7 @@ picking the tool up again once its row is back:
 Not drawn *(my calls)*:
 
 - **A sign-in already waiting,** begun from the Teams view or Get started: the row shows it waiting, with its code,
-  and its Sign In starts no second one (the Teams part doesn't: parts/teams/src/extension.js:337-342).
+  and its Sign In starts no second one (the Teams part doesn't: `signIn`, parts/teams/src/extension.js).
 - **The code expires** before the sign-in is done: the row stays open with that reason, and Sign In starts a new one.
 - **The page closed while a sign-in waits:** the sign-in goes on in the part; the page, opened again, shows it
   waiting, or done.
@@ -1207,8 +1276,9 @@ the front, and a row's sign-in runs even when its check passes ([The page](#desi
 
 The page shows what the parts report, so other gaps make a row wrong until they are fixed: gaps 15 and 21 (silent
 timeouts and errors: a row stays connected while the part fails); gaps 1 and 2 (a Claude tab whose process has ended,
-or whose turn failed, says nothing a note could follow); gap 17 (the files agents read say nothing of a sign-out: the
-second flow asks the part instead). This is for ordering the work, not part of the design.
+or whose turn failed, says nothing a note could follow; both fixed since, in 1.1.32 and 1.1.34); gap 17 (the files
+agents read say nothing of a sign-out: the second flow asks the part instead). This is for ordering the work, not
+part of the design.
 
 <a id="design-calls"></a>
 
@@ -1266,7 +1336,9 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     signed out, refused, can't reach, not running; ! offline, throttled, not checked, waiting; … checking. Times are
     `HH:MM`, with the day (`28 Nov`) before it when not today. The whos: Teams' account; Jira's `<email> on
     <site>`; GitHub's logins; Claude's the gateway's name, `your Claude subscription`, `your Anthropic API key` or
-    `Bedrock, <region>`; Codex's `ChatGPT`, `your OpenAI API key` or `Bedrock, <region>`.
+    `Bedrock, <region>`; Codex's `ChatGPT`, `your OpenAI API key` or `Bedrock, <region>`. *Since 1.1.34, on the
+    profiles' rows ([note 230](230-profiles.how-a-tab-connects.md)), a Claude sign-in reads `Signed in as <email>`,
+    and ChatGPT `Signed in with ChatGPT`.*
 23. **The limits:** a plain ask waits 2 s, Check all 10 s for each part, and 10 s for the tools' check. A part asked
     fresh waits up to 8 s for its service, then answers with what it has (call 47). A part asks its service again,
     in the background, when what it last heard is older than its own poll: Teams 30 s, Jira 60 s, Pull Requests 60 s,
@@ -1285,7 +1357,8 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     without one Claude, Teams, Jira, GitHub. Then Codex, named `Codex`. GitHub's accounts read `<login> · gh` or
     `<login> · VS Code`, then the account's state and its reason, each with its Sign In; connected, the row reads
     `Signed in as <logins>`. *With a company file GitHub came first until 2026-12-19, when it moved after Claude as
-    on Get started ([note 133](133-two-claude-profiles-from-the-company.md)).*
+    on Get started ([note 821](821-company.two-claude-profiles.md)). Since 1.1.34 the profiles' rows, Codex's among
+    them, stand in Claude's place, and since 1.1.51 the company file's row is before them all.*
 26. **The tools rows** are checked when the page is made, if they never were, as Get started checks them; not when
     it comes to the front. Each keeps when it was last checked.
 27. **The views' link** shows only while the view shows a lost connection: the Teams view signed out; Jira's or
@@ -1319,7 +1392,7 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
 30. **Gap 31's fix** is in the root's GitHub sign-in itself, so a sign-in from Get started refreshes Repos too.
 31. **Get started's sign-in controls** become shared pieces of both pages (`src/signInControls.js` for the page,
     `src/signInActions.js` for the host); what Get started shows and does doesn't change.
-32. **The Codex row's buttons** are its tab note's: Log In and Device Code.
+32. **The Codex row's buttons** are its tab note's: Log In and Device Code (a ChatGPT profile's row's since 1.1.34).
 33. **The details' words.** What it stopped: `The Teams view's chats and channels.`; `The Jira and Confluence views,
     and the tickets and pages open in tabs.`; `The Pull Requests list.` and `Repos' GitHub rows.`; `New messages in
     Claude tabs.`; `New messages in Codex tabs.`; `Claude's use of these tools.` What Sign In does: Teams `Opens
@@ -1329,26 +1402,28 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     or with a token file `Refreshes Jira, then runs <tool>'s sign-in if Jira is still signed out.`; GitHub `Signs in
     with gh in your browser, then refreshes Pull Requests and Repos.`, and a VS Code account `Opens VS Code's GitHub
     sign-in.`; Claude `Connect Claude's ways in, as on Get started.`; Codex `Runs Codex's login: Log In in your
-    browser, or Device Code with a code.`; your tools `Each tool's own button signs it in.`
+    browser, or Device Code with a code.`; your tools `Each tool's own button signs it in.` *A profile's row has words
+    of its own since 1.1.34: what it stopped, `<n> Claude tabs on this profile`, and `What Change… does`.*
 34. **Five new reasons:** Jira signed out from its own view, `Signed out from the Jira view.`; Repos with no account,
-    `No GitHub account in gh or VS Code.`; Claude with no way in chosen, `Claude isn't connected yet.`; Claude on an
-    API key with none saved, `No API key saved.`; Claude's gateway answering the key check with an error, a 502 say,
-    `<name> answered 502.`, where no answer at all (off the VPN, a timeout) reads `Can't reach <name>: on the VPN?`.
+    `No GitHub account in gh or VS Code.`; Claude with no way in chosen, `Claude isn't connected yet.` (gone since
+    1.1.34: with no profile there is only **＋ Add a profile…**); Claude on an API key with none saved, `No API key
+    saved.`; Claude's gateway answering the key check with an error, a 502 say, `<name> answered 502.`, where no answer
+    at all (off the VPN, a timeout) reads `Can't reach <name>: on the VPN?`.
     The rest are the parts' own words: Claude's subscription reasons are the usage meter's, as a sentence, and API or
     Bedrock with no credentials is the first sentence of the tab's own note; Pull Requests' are its panel's, as plain
     words (`Sign in with gh auth login`, `<login>: gh login expired, run gh auth login`).
 35. **The page takes a message only for what it drew:** a row or a GitHub account it sent, and a link only to
     `https:`. A sign-in control's message goes with its row (GitHub's with the GitHub row; Teams' and its code's with
-    Teams'; Jira's form and Sign In with Jira's; Connect Claude's with Claude's), and is taken only while that row is
-    drawn for a part that runs. One of a flow already running (GitHub's Copy code & open, Open GitHub and Cancel;
-    Teams' Copy code & open and Cancel; Get a key's Cancel) is taken while the flow runs, so it can always be
-    stopped. Why: the page shows a part's words, and nothing it is sent should steer the host. The page draws a
-    part's words (a reason, a note, a name, a login) as text only, never as a link. The one link it holds is the Jira
-    form's `Create one`, and VS Code opens it itself (2026-12-05). It went to the host as `openLink`, with its
-    default stopped, as on Get started; but VS Code opens any link clicked in a webview whether or not the page stops
-    the default, so it opened twice, and asked first for a domain VS Code doesn't trust. The host now opens no link
-    the page names, on this page or on Get started. Built on works4, merged locally into main in 591114f (2026-12-05)
-    and included in 1.1.38.
+    Teams'; Jira's form and Sign In with Jira's; Connect Claude's with Claude's, since 1.1.34 the walkthrough's
+    profile's), and is taken only while that row is drawn for a part that runs. One of a flow already running
+    (GitHub's Copy code & open, Open GitHub and Cancel; Teams' Copy code & open and Cancel; Get a key's Cancel) is
+    taken while the flow runs, so it can always be stopped. Why: the page shows a part's words, and nothing it is
+    sent should steer the host. The page draws a part's words (a reason, a note, a name, a login) as text only, never
+    as a link. The one link it holds is the Jira form's `Create one`, and VS Code opens it itself (2026-12-05). It
+    went to the host as `openLink`, with its default stopped, as on Get started; but VS Code opens any link clicked in
+    a webview whether or not the page stops the default, so it opened twice, and asked first for a domain VS Code
+    doesn't trust. The host now opens no link the page names, on this page or on Get started. Built on works4, merged
+    locally into main in 591114f (2026-12-05) and included in 1.1.38.
 36. **The details column** is for the row last opened; before any is, the row the page was opened at, else the first
     open row, else the first row. A new open at a row (a view's `All connections…`, the Command Palette) counts as
     opening it: the host's state carries `pickSeq`, a number that goes up with each open at a row, and when the page
@@ -1360,10 +1435,11 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     form, and its row has no waiting); a rate limit (Pull Requests, Repos) is throttled; a Repos account refused for
     SSO is refused, and one refused with a 401 signed out; Claude's gateway is its key check (works, refused, can't
     reach, checking); Claude's subscription is the usage meter's error (not logged in or expired: signed out; no
-    network: can't reach; rate limited: throttled; any other error: not checked yet); a Codex login Codex refused is
-    refused. Teams signed in, with a sign-in step running (the channels step), stays connected, with its who. Why:
-    waiting is a sign-in bringing a lost connection back, and a row must not say a working connection stopped. If
-    wrong: the channels step's pending sign-in doesn't show on the page (the Teams view shows it).
+    network: can't reach; rate limited: throttled; any other error: not checked yet; since 1.1.37 a login only unused
+    for a while is connected, with a note); a Codex login Codex refused is refused. Teams signed in, with a sign-in
+    step running (the channels step), stays connected, with its who. Why: waiting is a sign-in bringing a lost
+    connection back, and a row must not say a working connection stopped. If wrong: the channels step's pending
+    sign-in doesn't show on the page (the Teams view shows it).
 
 From stage 1's build:
 
@@ -1399,7 +1475,8 @@ From stage 1's build:
     account for every kind of error. Why: `Can't reach` is about reaching GitHub, not one repo answering 403. If
     wrong: a GitHub outage seen only below the owners shows on the tree's nodes but not on the page until the next
     owners read.
-44. **Agents' two rows,** `claude` and `codex`, as the part knows them:
+44. **Agents' two rows,** `claude` and `codex` (since 1.1.34 a row per profile, by the same rules: [note
+    230](230-profiles.how-a-tab-connects.md)), as the part knows them:
     - a row whose state comes from a check is not checked yet before any: the gateway with no key check for the
       file's key, the subscription with no reading and no error;
     - the usage meter's other errors (a bad response, the cost scan, any other) give not checked yet, with the

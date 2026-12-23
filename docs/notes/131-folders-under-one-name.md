@@ -6,8 +6,9 @@ kestral, etc repos from seanahn owner eventually. so, i dont want agentic-works 
 directory names"; to doing it in two changes, the folders first, "you're right"; to the plan, "looks good"; asked
 whether an older Agentic Works must keep working beside the new one, "they should both work with different
 folders"; to this note, "approve" (2026-12-17).)*
-Designed on the branch `folders-under-one-name`, from main at `4367cb00`, as note 128; numbered 131 when it was
-approved, on 2026-12-17, as main's note 128 is the Teams calendar. The branch took main at `fd65521b` the same day.
+Designed on the branch `folders-under-one-name`, from main at `4367cb00`, under the number 128; numbered 131 when it
+was approved, on 2026-12-17, as main had given 128 to the Teams calendar, which is note 313 since. The branch took main
+at `fd65521b` the same day.
 Built on the branch `folders-under-one-name`, merged locally into main in `6de2a253` and included in 1.1.47. There is no
 PR: the branch is merged locally. Its plan is deleted; the plan's last commit is `f32964cb`
 (`git show f32964cb:docs/superpowers/plans/2026-12-17-folders-under-one-name.md` reads it). What the build settled,
@@ -36,10 +37,10 @@ one per kind of item, sit together.
 2. **Later: the names in VS Code and in the code.** The Output panel's logs (chirp, jay, kestrel, Perch); command, view,
    setting and saved-state names (`chirp.signIn`, `jay.refresh`, `perch.main`, `perchAudio.saveRecordings`,
    `gannet.repoTabs.v1`, and Email's `pigeon.*`); the Repos part's `gannet:` addresses; environment variables
-   (`PERCH_*`, `KESTREL_MACHINE`); the User-Agent of its requests; file names in the repo (`bin/gannet-credential.js`,
-   notes 103 and 104); the tests' sample repos (`seanahn/perch`); the installer's clean-up of the old `seanahn.*`
-   extensions. Not designed here. One thing it must keep: an older version's secret check steps aside inside a tab by
-   `PERCH_SECRET_CHECK_HOST`, so the tabs go on setting it while an older version may be installed.
+   (`PERCH_*`, `KESTREL_MACHINE`); the User-Agent of its requests; a file name in the repo (`bin/gannet-credential.js`);
+   the tests' sample repos (`seanahn/perch`); the installer's clean-up of the old `seanahn.*` extensions. Not designed
+   here. One thing it must keep: an older version's secret check steps aside inside a tab by `PERCH_SECRET_CHECK_HOST`,
+   so the tabs go on setting it while an older version may be installed.
 
 ## Goals, non-goals, anti-goals
 
@@ -53,7 +54,7 @@ one per kind of item, sit together.
 - **Anti-goals.** Losing what can't be fetched again: which of Jira's mentions, comments and new epics have been seen,
   the secret check's settings and Not a secret list, the merges already noted, an installed code index or voice.
   Deleting a folder that something installed or running still uses, or one whose contents haven't been carried over
-  yet. Two checks on one tool call, which note 112 rules out ("exactly one set of Agentic Works entries"). A slower
+  yet. Two checks on one tool call, which note 720 rules out ("exactly one set of Agentic Works entries"). A slower
   start. An old folder left once nothing older is installed or running.
 
 ## Where things go
@@ -62,7 +63,7 @@ Two homes, by what they hold *(the split is my call; Sean approved the plan)*:
 
 - **`~/.cache/agentic-works/`**: copies of what Microsoft, Atlassian and GitHub hold, which a part writes again when it
   needs them. The six current files sit at its top, and beside them the lists of what needs him, `needs-you.teams` and
-  `needs-you.email` (note 129) *(Sean, 2026-12-18)*. The parts' other copies go in `copies/`, where no older version
+  `needs-you.email` (note 630) *(Sean, 2026-12-18)*. The parts' other copies go in `copies/`, where no older version
   writes: an older one keeps Email's and the Repos part's copies in `email/` and `repo-pages/` here.
 - **`~/.local/share/agentic-works/`**: what Agentic Works keeps and can't fetch again quickly. Agentic Works' own VS
   Code keeps a folder per flavor here already; a flavor can't be given the name of one of the folders below *(my
@@ -76,21 +77,21 @@ Two homes, by what they hold *(the split is my call; Sean approved the plan)*:
 | `~/.cache/agentic-works/email/current.email` | `~/.cache/agentic-works/current.email` | the thread in front | Email |
 | `~/.cache/agentic-works/repo-pages/current-pr.md` | `~/.cache/agentic-works/current-pr.md` | the PR in front | Repos |
 | `~/.cache/agentic-works/repo-pages/current-commit.md` | `~/.cache/agentic-works/current-commit.md` | the commit in front | Repos |
-| none; only an unreleased build wrote `~/.chirp/needs-you.teams` | `~/.cache/agentic-works/needs-you.teams` | the list of what needs him (note 129) | Teams |
-| none; only an unreleased build wrote `~/.cache/agentic-works/email/needs-you.email` | `~/.cache/agentic-works/needs-you.email` | the list of what needs him (note 129) | Email |
+| none; only an unreleased build wrote `~/.chirp/needs-you.teams` | `~/.cache/agentic-works/needs-you.teams` | the list of what needs him (note 630) | Teams |
+| none; only an unreleased build wrote `~/.cache/agentic-works/email/needs-you.email` | `~/.cache/agentic-works/needs-you.email` | the list of what needs him (note 630) | Email |
 | `~/.chirp/chats/`, `channels/` | `~/.cache/agentic-works/copies/teams/chats/`, `channels/` | each open chat or channel | Teams |
 | `~/.jay/issues/`, `pages/`, `cache/` | `~/.cache/agentic-works/copies/jira/issues/`, `pages/`, `cache/` | open tickets and pages; page trees | Jira |
 | `~/.cache/agentic-works/email/threads/`, `photos/` | `~/.cache/agentic-works/copies/email/threads/`, `photos/` | open threads; people's photos | Email |
 | `~/.cache/agentic-works/repo-pages/<owner>/…` | `~/.cache/agentic-works/copies/repos/<owner>/…` | open PRs' and commits' pages | Repos |
-| `.hidden-1` in `~/.chirp`, `~/.jay`, `~/.cache/agentic-works/email/` and `repo-pages/` | `.hidden-1` in each part's folder in `copies/` | a folder's copies were cleared once (note 123) | Teams, Jira, Email, Repos |
+| `.hidden-1` in `~/.chirp`, `~/.jay`, `~/.cache/agentic-works/email/` and `repo-pages/` | `.hidden-1` in each part's folder in `copies/` | a folder's copies were cleared once (note 721) | Teams, Jira, Email, Repos |
 | `~/.jay/seen.json` | `~/.local/share/agentic-works/jira/seen.json` | which mentions, comments and new epics have been seen | Jira |
 | `~/.jay/refresh.lock` | `~/.local/share/agentic-works/jira/refresh.lock` | one window at a time refreshes a token file | Jira |
 | `~/.cache/perch/handoff/` | `~/.cache/agentic-works/handoff/` | chats' handoffs | Agents |
-| none; it was never elsewhere | `~/.cache/agentic-works/tldr/` | the folder that the TL;DR runs work in (note 129) | Agents |
-| `~/.cache/kestrel/pr-origin.log` | `~/.cache/agentic-works/pr-origin.log` | the PR-origin hook's problems | the hook (note 113, row 7) |
+| none; it was never elsewhere | `~/.cache/agentic-works/tldr/` | the folder that the TL;DR runs work in (note 630) | Agents |
+| `~/.cache/kestrel/pr-origin.log` | `~/.cache/agentic-works/pr-origin.log` | the PR-origin hook's problems | the hook (note 250, row 7) |
 | `~/.local/share/perch/codeindex/`, `voice/` | `~/.local/share/agentic-works/codeindex/`, `voice/` | the code index's and voice's own Python and models | Agents, Audio |
-| `~/.local/share/perch/secret-check/` | `~/.local/share/agentic-works/secret-check/` | the secret check's program and settings (note 112) | Agents |
-| `~/.local/share/perch/secret-windows/` | `~/.local/share/agentic-works/secret-windows/` | the handles' key, and a socket per window (note 123) | Agents |
+| `~/.local/share/perch/secret-check/` | `~/.local/share/agentic-works/secret-check/` | the secret check's program and settings (note 720) | Agents |
+| `~/.local/share/perch/secret-windows/` | `~/.local/share/agentic-works/secret-windows/` | the handles' key, and a socket per window (note 721) | Agents |
 | `~/.local/share/perch/copies-open/` | `~/.local/share/agentic-works/copies-open/` | which copies each window has open | Teams, Jira, Email, Repos |
 | `perch-item-claims/`, `perch-noted-merges/`, `perch-open-tabs/` in a Claude config folder | `agentic-works/item-claims/`, `noted-merges/`, `open-tabs/` in it | per Claude config folder: `~/.claude`, each profile's | Agents |
 | `perch-images-…`, `chirp-files-…`, `gannet-search-….ignore` in the temp folder; the storage fallback `perch…`; Audio's diagnostic recordings `perch-<time>-<device>.wav` | `agentic-works-images-…`, `agentic-works-files-…`, `agentic-works-search-….ignore`, `agentic-works…`, `agentic-works-<time>-<device>.wav` | short-lived, or kept only when asked for | Agents, Teams, Repos, Audio |
@@ -103,13 +104,13 @@ Two homes, by what they hold *(the split is my call; Sean approved the plan)*:
 
 The six files that say what is in front sit side by side at the top of `~/.cache/agentic-works/`, under the names they
 have now. Each is written as now: when its item comes to the front in a focused window, with its
-`# Brought to the front:` line (note 113). The items skill (`skills/agentic-works-items`) lists them there.
+`# Brought to the front:` line (note 250). The items skill (`skills/agentic-works-items`) lists them there.
 
 While an older version is installed, it writes its own six where they were. The skill lists those too, as an older
 version's, and an agent takes, of a kind's two files, the one with the later `# Brought to the front:` line: the item
 the user last brought to the front, in whichever version. That is the rule the skill already has between kinds.
 
-Beside them are the lists of what needs him, `needs-you.teams` and `needs-you.email` (note 129), written as note 129
+Beside them are the lists of what needs him, `needs-you.teams` and `needs-you.email` (note 630), written as note 630
 has them *(Sean, 2026-12-18)*. The skill lists them there, and only there. A build from before this change, never
 released, wrote them at `~/.chirp/needs-you.teams` and `~/.cache/agentic-works/email/needs-you.email`. Those lists stay
 as last written until the clean-up deletes their folders, so the skill sends no agent to them *(ruling in the build)*.
@@ -118,7 +119,7 @@ as last written until the clean-up deletes their folders, so the skill sends no 
 
 An older Agentic Works may run beside the new one: in another kind of VS Code on the same machine (Sean's tablet
 reaches a `code serve-web` on his machine, which neither `make install` nor the installer updates), or in a window not
-yet reloaded after the update ("Reload any open VS Code windows", note 102). Each writes only its own folders: the
+yet reloaded after the update ("Reload your local VS Code windows", note 810). Each writes only its own folders: the
 older one the old places, the new one the new. While an older one may use them, the new version writes, moves and
 deletes nothing in the old places, but for Jira's lock (below).
 
@@ -132,14 +133,14 @@ keep out of the new one's way, so for each, the new version keeps out of the old
   from the user's edits, and leaves the old record as it was. An older version then finds a copy that isn't as its
   record says, takes it for the user's edit, and leaves it, as it leaves any edited copy. So the new version's skill
   stays, the one that lists both versions' files *(my call)*.
-- **The secret check's entries in Claude's `settings.json`** (note 112). Note 112 wants exactly one set of Agentic Works
+- **The secret check's entries in Claude's `settings.json`** (note 720). Note 720 wants exactly one set of Agentic Works
   entries, and that is the new version's: its test for its own entries knows the older program's path as well as its
   own, so its install takes the older version's out and puts its own in, as an update does today. An older version's
   test doesn't know the new path: at its start it puts its own entries back beside the new ones. The new version takes
   them out again when it next installs: at its next start, or when Claude's `settings.json` changes while it runs.
   Inside a tab both step aside, as now, and the tab's own check runs. *(My call: two checks on one call each rewrite its
   output from the same original, and only one rewrite can be kept.)*
-- **The windows' sockets** (note 123). Each version's windows open their sockets in its own folder. The new version's
+- **The windows' sockets** (note 721). Each version's windows open their sockets in its own folder. The new version's
   `aw-secret`, `aw-mcp-filter` and output check ask the windows in the new folder and, while the old one is there,
   those in it too; they delete nothing there. A window not yet reloaded shares its kind's storage with the new version,
   whose start rewrites the `aw-secret` and `aw-mcp-filter` there: that window's copies name that `aw-secret`, which so
@@ -148,7 +149,7 @@ keep out of the new one's way, so for each, the new version keeps out of the old
   it makes an item's chat, and the merges already noted. The new version writes its own (`agentic-works/` in the Claude
   config folder). When it checks whether another window has a session open, is making an item's chat or has noted a
   merge, it reads the older version's records as well as its own. The older version reads only its own *(my call)*.
-- **What an agent may read.** The read permissions an agent gets for the copies (`permissions.js`, note 108) and the
+- **What an agent may read.** The read permissions an agent gets for the copies (`permissions.js`, note 710) and the
   secret check's list of copy folders (`toolSecrets.js`, by which reading someone else's text marks a session) cover an
   older version's copies as well as the new ones while those are there: the items skill may send an agent to one.
 - **Jira's refresh lock.** With a sign-in by token file, the user's refresh command runs in one window at a time, held
@@ -179,7 +180,7 @@ writes its copies and current files again as items come to the front.
 
 1. The step keeps a record, in the new place, of what it has carried over. A thing on the record is done: a later
    start costs reading the record, and logs nothing.
-2. A thing not on it is copied whole under a temporary name beside the new place, renamed in, and put on the record.
+2. A thing not on it is copied whole under a temporary name beside the new place, linked in, and put on the record.
    Where a window that started at the same moment got there first, that window's copy stays and this one's is dropped.
    A thing the old place doesn't have goes on the record as it is.
 3. A copy that fails stays off the record, and the next start tries again. A temporary copy that a start cut short
@@ -238,7 +239,7 @@ While either holds, nothing is deleted, and the log names what keeps the old pla
  3   |                  |<-- not yet -------------------------|                  |
      |                  | [on it: nothing done]               |                  |
  4   |                  |-- read it ------>|                  |                  |
- 5   |                  |-- copy, rename in, record it ------>|                  |
+ 5   |                  |-- copy, link in, record it -------->|                  |
      |                  | [taken meanwhile: theirs stays, ours dropped]          |
      |                  | [failed: off the record, tried next start]             |
  6   |                  | [log once what came]                |                  |
@@ -253,7 +254,7 @@ While either holds, nothing is deleted, and the log names what keeps the old pla
 2. Before any part starts, the step asks of each thing it carries over whether it is on its record.
 3. The first time, it isn't. Once it is, nothing is done and nothing is logged.
 4. The step reads the old place.
-5. It writes a copy beside the new place, renames it in, and puts it on the record. Where a window that started at the
+5. It writes a copy beside the new place, links it in, and puts it on the record. Where a window that started at the
    same moment got there first, that window's copy stays and this one's is dropped. A copy that fails stays off the
    record, and the next start tries again.
 6. The log says what was carried over.
@@ -330,12 +331,12 @@ The old file is `~/.jay/current.jira`; the new file is `~/.cache/agentic-works/c
 ## Readers, changed with it
 
 - The items skill's table (`skills/agentic-works-items/SKILL.md`): the new files, and an older version's beside them.
-- The read permissions an agent gets for the copies (`parts/agents/src/permissions.js`, note 108) and the secret
+- The read permissions an agent gets for the copies (`parts/agents/src/permissions.js`, note 710) and the secret
   check's list of copy folders (`parts/agents/src/toolSecrets.js`): the new folders, and the old ones while they are
   there.
-- Each part's own paths: Teams' `chirpDir`, Jira's `jayDir` and its refresh lock (`auth.js`), Email's and the Repos
-  part's copies and current files, the agents part's folders, Agentic Works Audio's `voice.js`; the sign-outs delete
-  their copies at the new places.
+- Each part's own paths: Teams' `chirpDir` (`cacheDir` and `copiesDir` now), Jira's `jayDir` (those two and `dataDir`
+  now) and its refresh lock (`auth.js`), Email's and the Repos part's copies and current files, the agents part's
+  folders, Agentic Works Audio's `voice.js`; the sign-outs delete their copies at the new places.
 - `src/uninstall.js`: the new places, and the old ones only when the clean-up would delete them.
 - The READMEs that name the old paths: the root one, and the Teams, Jira and agents parts'. The line they suggest for
   an agent's rules names the items skill, or, for an agent without skills, the new file.
@@ -343,17 +344,17 @@ The old file is `~/.jay/current.jira`; the new file is `~/.cache/agentic-works/c
   [Audio](../../parts/agents/audio/README.md), [Teams](../../parts/teams/README.md),
   [Jira](../../parts/jira/README.md), [Email](../../parts/email/README.md),
   [pull requests](../../parts/pull-requests/README.md) and [Repos](../../parts/repos/README.md).
-- The notes that say where things are now: 108, 109, 110, 111, 112, 113, 115, 117, 122, 123 and 127, the Jira part's
-  101 and 102, the pull requests part's 101, and the Teams and agents parts' notes. What they tell of the past stays as
+- The notes that say where things are now: 710, 521, 110, 224, 720, 250, 260, 320, 621, 721 and 724, the Jira part's
+  410 and 420, the pull requests part's 530, and the Teams and agents parts' notes. What they tell of the past stays as
   it was.
 
 ## What waited on Sean
 
 - **His `~/.claude/CLAUDE.md`.** Its lines naming `~/.jay/current.jira`, `~/.jay/current.confluence` and
-  `~/.chirp/current.teams`, with "written by jay" and "written by chirp", were his, added by hand (note 113, rows 1 to
+  `~/.chirp/current.teams`, with "written by jay" and "written by chirp", were his, added by hand (note 250, rows 1 to
   3). The new paths in their place would have sent an agent on the tablet to the other version's item; the items
   skill, which reads both, does what they did. On 18 December they became one line naming the skill, at his word.
-- **His copy of the PR-origin hook** (`~/.claude/hooks/pr-origin.js`, put there by hand; note 113, row 7). It wrote
+- **His copy of the PR-origin hook** (`~/.claude/hooks/pr-origin.js`, put there by hand; note 250, row 7). It wrote
   `~/.cache/kestrel`, and would have made that folder again after the clean-up. On 18 December the new file was copied
   over it, at his word: it writes `~/.cache/agentic-works/pr-origin.log`.
 - **What is installed on his machine.** The tablet's `code serve-web` keeps its extensions in
@@ -553,7 +554,7 @@ now waits only while a window runs an older version: one not reloaded since its 
 - **Uninstall** removes the six current files, the two lists of what needs him and the secret check's entries of
   either program, then runs the clean-up, which deletes the old places only when nothing older is installed or
   running.
-- **The lists of what needs him** (note 129), at the top beside the current files *(Sean, 2026-12-18)*. Teams'
+- **The lists of what needs him** (note 630), at the top beside the current files *(Sean, 2026-12-18)*. Teams'
   `createMirror` and Email's `createCopies` take a `listFile` beside their `currentFile`; without one, the list goes
   beside `currentFile` *(ruling in the build)*. A Read of one marks the session, as a Read of a current file does
   (`COPY_FILES` in `toolSecrets.js`), and is a copy's read, which the `mcpRead` row ("Read from Jira, Confluence,

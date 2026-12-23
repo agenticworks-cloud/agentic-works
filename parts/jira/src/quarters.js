@@ -1,6 +1,6 @@
 'use strict';
 // Fiscal quarters and the patterns that mark an epic as in one. The fiscal year is named by the calendar year it ends in;
-// patterns are 'label:' (exact label) or 'summary:' (part of the title) templates (design 101, "Quarters").
+// patterns are 'label:' (exact label) or 'summary:' (part of the title) templates (design 410, "Quarters").
 const pad2 = (n) => String(n % 100).padStart(2, '0');
 
 function quarterOf(date, fyStart) {

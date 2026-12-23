@@ -1,6 +1,6 @@
 'use strict';
 // An email's tree (htmlTree's treeOf), made in a worker, off the host's thread, so the host's thread never waits on it:
-// a tree still being made at its deadline is stopped, and the email shows as text (note 117). parse5 7 held its thread
+// a tree still being made at its deadline is stopped, and the email shows as text (note 320). parse5 7 held its thread
 // for a second or more in one step on one tag with thousands of attributes, which no limit of the tree's sees; parse5
 // 8.1.1 has no step that slow that we know of, and the worker stays for any it has.
 

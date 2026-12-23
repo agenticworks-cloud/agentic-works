@@ -1,6 +1,6 @@
 'use strict';
 // Images and files in a message: what a message has, the shares id, previews through a fake Graph, the cache, the
-// limit on fetches at once, and safe names on disk (design 101, "Images and files").
+// limit on fetches at once, and safe names on disk (design 310, "Images and files").
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { Readable, PassThrough } = require('stream');

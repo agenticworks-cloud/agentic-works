@@ -2,7 +2,7 @@
 
 // Publish's calls to GitHub's REST API: commit statuses, pulls, releases and their files, and a GitHub App's bot
 // identity. No answer or a 5xx is tried again; a 4xx is not. No error carries a token, a header, a body or a query:
-// only the method, the path and the status. Why: docs/notes/119-going-public.md.
+// only the method, the path and the status. Why: docs/notes/910-repo.going-public.md.
 
 const { GitHubError } = require('../security-review/github');
 

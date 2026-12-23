@@ -1,5 +1,5 @@
 'use strict';
-// What a workspace's switches allow a Claude tab to do without asking (note 108).
+// What a workspace's switches allow a Claude tab to do without asking (note 710).
 // Pure rules: no VS Code API, no storage; a host keeps the switches and calls decide().
 const fs = require('fs');
 const os = require('os');
@@ -21,7 +21,7 @@ const ROWS = [
 ];
 // a fresh install: every switch on (Sean, 2026-12-03: "on fresh installation, enable the switch")
 const DEFAULTS = Object.fromEntries(ROWS.map(r => [r.id, true]));
-// five switches are a workspace's own (and later a copy's); five are central, one value for every Claude tab (note 108,
+// five switches are a workspace's own (and later a copy's); five are central, one value for every Claude tab (note 710,
 // "Per copy, central, and this tab")
 const FOLDER_ROWS = ['read', 'edit', 'delete', 'commit', 'push'];
 const CENTRAL_ROWS = ['shell', 'web', 'mcpRead', 'mcpChange', 'agents'];
@@ -31,11 +31,11 @@ const EVERYWHERE = 'everywhere';   // the note's "allowed (…)" when every swit
 // /tmp's folders, beyond the Repos list, when the host is told to cover them: reading and editing there, nothing else
 const TMP = '/tmp';
 const TMP_VALUES = Object.fromEntries(FOLDER_ROWS.map(id => [id, id === 'read' || id === 'edit']));
-// Agentic Works' copies, which its parts write under home for a Claude tab to read (note 108, "Agentic Works' copies"):
+// Agentic Works' copies, which its parts write under home for a Claude tab to read (note 710, "Agentic Works' copies"):
 // a folder under home, as plain names (`*`: any one), and the names of the copies in it. Teams' chats and channels
 // (~/.cache/agentic-works/copies/teams), Jira's tickets and Confluence's pages (copies/jira), the Repos part's PR and
-// commit pages (copies/repos; note 109), and the Email part's threads (copies/email; note 117), with each part's
-// current item, and Teams' and Email's lists of what needs him (note 129), at the top of ~/.cache/agentic-works
+// commit pages (copies/repos; note 521), and the Email part's threads (copies/email; note 320), with each part's
+// current item, and Teams' and Email's lists of what needs him (note 630), at the top of ~/.cache/agentic-works
 // (note 131). Then an older version's, which it keeps writing until its windows are reloaded: ~/.chirp, ~/.jay,
 // ~/.cache/agentic-works/repo-pages and ~/.cache/agentic-works/email
 const COPIES = [
@@ -50,7 +50,7 @@ const COPIES = [
   ['.cache/agentic-works/email', /^current\.email$/], ['.cache/agentic-works/email/threads', /\.email$/],
 ].map(([dir, name]) => ({ dir: dir.split('/'), name }));
 // the folders they are listed in (~/.cache/agentic-works/copies, and an older version's), and everything inside them: a
-// listing shows names only. The secret check names the same folders when a Read of them brings someone else's text into a session (note 112, Sends)
+// listing shows names only. The secret check names the same folders when a Read of them brings someone else's text into a session (note 720, Sends)
 const COPY_FOLDERS = COPY_DIRS.map(d => d.split('/'));
 
 /**
@@ -586,7 +586,7 @@ const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * The switches kept per workspace (the five folder rows) and centrally (the five central rows), and the workspaces Repos
- * lists; nothing here waits on Repos (note 108). tmp says, at each question, whether /tmp's folders are covered too.
+ * lists; nothing here waits on Repos (note 710). tmp says, at each question, whether /tmp's folders are covered too.
  */
 function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () => false, onList = () => {} }) {
   // the keys: per workspace; the defaults an older build settled (no longer read or written, left in the memento); central
@@ -755,7 +755,7 @@ function createPermissionsHost({ memento, run, title, now = Date.now, tmp = () =
   return { valuesOf, set, copyValuesOf, setCopy, centralValues, setCentral, view, copyView, centralView, tabView, workspaces, refresh, decide };
 }
 
-/** Whether a and b are one folder where they land, compared case-folded as copies are (note 108). */
+/** Whether a and b are one folder where they land, compared case-folded as copies are (note 710). */
 function samePlace(a, b, realpath = fs.realpathSync) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
   const ra = place(a, realpath), rb = place(b, realpath);

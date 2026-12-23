@@ -9,7 +9,7 @@ const { expandHome } = require('./gateway');
 const PROFILE_ROOT = '~/.config/agentic-works/profiles';
 // What stays in the folder and is never linked: everything tied to the signed-in account, its organization, a token, a
 // remote or cloud session, a daemon or server, a lock, or telemetry and usage. Claude Code makes them again in the
-// folder. The list is from the bundled Claude Code (note 205) and is checked again on upgrades; isOwnEntry adds a name guard.
+// folder. The list is from the bundled Claude Code (note 230) and is checked again on upgrades; isOwnEntry adds a name guard.
 const OWN_ENTRIES = [
   // the login (it holds the MCP servers' OAuth sign-ins, `mcpOAuth`) and the account file with its backups
   '.credentials.json', '.claude.json', '.claude.json.backup', 'backups',
@@ -493,7 +493,7 @@ function sayNames(names) { return names.length < 2 ? names.join('') : `${names.s
  * Deletes a profile's folder, `<id>/claude` in the profiles folder (with `id`, that profile's only): links are removed,
  * never followed, and so are its own entries. Anything else throws (removablePath), and so does a folder holding an
  * entry that is neither its own nor a link (unsettledEntries), deleting nothing: what a run made there goes into
- * ~/.claude first (prepareFolder), as design 205 deletes only a folder's own files and its links.
+ * ~/.claude first (prepareFolder), as design 230 deletes only a folder's own files and its links.
  */
 function removeFolder(folder, home = os.homedir(), id = null) {
   const p = removablePath(folder, home, id);

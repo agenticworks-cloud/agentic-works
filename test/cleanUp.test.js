@@ -97,7 +97,7 @@ function fillOld(s) {
   put(old.ownSkillsRecord, '{"version":1,"skills":{}}\n');
 }
 
-// the lists of what needs him (note 129), at the top of ~/.cache/agentic-works beside the current files
+// the lists of what needs him (note 630), at the top of ~/.cache/agentic-works beside the current files
 const LISTS = ['needs-you.teams', 'needs-you.email'];
 /** Something in each new place. */
 function fillNew(s) {

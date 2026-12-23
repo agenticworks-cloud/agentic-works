@@ -1,5 +1,5 @@
 'use strict';
-// Device-code sign-in (design 201, "2. Device-code sign-in"): chirp shows a code, the user enters it at microsoft.com, and
+// Device-code sign-in (design 311, "2. Device-code sign-in"): chirp shows a code, the user enters it at microsoft.com, and
 // chirp keeps the tokens in the editor's secret storage and refreshes them itself.
 const { GRANTED_SCOPE, DEFAULT_TENANT, authorityFor, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, graphScope, claims, accountOf, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
 

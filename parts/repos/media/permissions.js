@@ -1,4 +1,4 @@
-// A workspace's tab page (note 108, "A workspace's tab"): the workspace's name, then its Permissions and its Codebase
+// A workspace's tab page (note 710, "A workspace's tab"): the workspace's name, then its Permissions and its Codebase
 // search while the Agents part is on, then its Delete. The host sends what the tab holds and the views the Agents part
 // answered; `switches.js` and `deletebox.js` draw them; this page posts what a click means and keeps the workspace's
 // path for a reload. It runs in the webview only (the drawing code is in those two, which is what the tests load).

@@ -1,6 +1,6 @@
 'use strict';
-// VS Code runs this after Agentic Works is uninstalled (vscode:uninstall, note 113): the secret check's uninstall
-// first (note 112), then aw-mcp-filter's entries put back as the servers' own (note 124), then Agentic Works' own
+// VS Code runs this after Agentic Works is uninstalled (vscode:uninstall, note 250): the secret check's uninstall
+// first (note 720), then aw-mcp-filter's entries put back as the servers' own (note 722), then Agentic Works' own
 // skill (only while unedited) and the parts' copies, and last the clean-up of an older version's places, which deletes
 // them only when nothing older is installed or running (note 131). Each step is tried on its own, and a failed one is
 // logged (to stderr as a program, as are the clean-up's lines); run as a program it exits 0, as VS Code ignores the
@@ -13,7 +13,7 @@ const { unwrapFilters } = require('./claudeMcp');
 const { cleanUp } = require('./cleanUp');
 const { uninstall, paths } = require('../parts/agents/src/secretHookInstall');
 
-// The copies of the front item the parts write, and Teams' and Email's lists of what needs him (note 129), relative to
+// The copies of the front item the parts write, and Teams' and Email's lists of what needs him (note 630), relative to
 // the home.
 const COPIES = [
   '.cache/agentic-works/current.teams',

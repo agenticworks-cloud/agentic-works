@@ -1,5 +1,5 @@
 'use strict';
-// The switches' host side (note 108, "In the repo's tab"): what a workspace's or a copy's Permissions switches ask of
+// The switches' host side (note 710, "In the repo's tab"): what a workspace's or a copy's Permissions switches ask of
 // the Agents part's commands (perch.permissions.get, .set, .getCopy, .setCopy, .open) and how its answer is shaped for
 // a page. It draws nothing: a tab (or the repo's page) posts what it answers. Nothing here ever makes the Agents part
 // wait: this side only asks.

@@ -67,7 +67,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const local = createLocalRepos({ memento: machine, home });
   const workspaces = W.createWorkspaces({ memento: machine, home });
   const listed = () => workspaces.list().filter(W.exists);
-  // every copy Repos remembers, with its repo and its account: a copy's path opens its repo's tab (note 108)
+  // every copy Repos remembers, with its repo and its account: a copy's path opens its repo's tab (note 710)
   const copies = () => [...local.all().entries()].flatMap(([repo, cs]) => (cs || []).filter((c) => c && typeof c.path === 'string').map((c) => ({ path: c.path, repo, login: c.login })));
   // one set of switches for the repo's tab (a copy's) and the workspace's tab: both ask the Agents part through it
   const switches = createSwitches({
@@ -86,14 +86,21 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const pagesDir = path.join(sharedDir, 'copies', 'repos');
   const currentFiles = Object.values(CURRENT).map((n) => path.join(sharedDir, n));
   context.subscriptions.push({ dispose: () => { holder.releaseAll(); holder.dispose(); copiesOpen.dispose(); } });
-  // a repo's tab (note 106): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
+  // a repo's tab (note 520): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
   // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
-  // for the chat (note 109). The PR lists it reads are kept in this part's storage folder, so that a tab with none to
-  // show draws the last one at once (note 106, "The PR list")
+  // for the chat (note 521). The PR lists it reads are kept in this part's storage folder, so that a tab with none to
+  // show draws the last one at once (note 520, "The PR list"). It pins a copy and checks the repo out again as the copy's
+  // row did (note 510, "One button on a checked-out repo's row"), with the tree, which such a tab may be drawn before
+  let tree = null, sidebar = null;
   const panels = createRepoPanels({
     vscode, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), workspaceState: context.workspaceState, local,
     clientFor, branches: createBranchStore({ file: path.join(home, '.config', 'agentic-works', 'repo-branches.json') }),
     pages: createPageFiles({ dir: pagesDir, currentDir: sharedDir }), lists: createPullLists({ dir: path.join(store, 'pull-lists') }), switches, holder, copiesOpen, log,
+    rowActions: {
+      pinned: (login, repo, dir) => (tree && tree.listedIn(login, repo) ? tree.pinnedCopies(login, repo).some((c) => c.path === dir) : undefined),
+      pin: async (login, repo, dir, on) => { await (on ? tree.pin(login, repo, [dir]) : tree.unpin(login, repo, [dir])); tree.redraw(); },
+      checkOut: (login, repo) => checkOut({ account: { login }, repo: tree.listedIn(login, repo) }),
+    },
   });
   context.subscriptions.push(panels);
   // Pages written before they were hidden go, once (the page files under copies/repos and the two current files; the
@@ -115,7 +122,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     } catch (e) { log(e); throw e; }
   });
   try { copiesOpen.sweep(allPages()); } catch (e) { log(e); }
-  // a workspace's tab, which its line's gear opens (note 108); a copy's path opens its repo's tab instead
+  // a workspace's tab, which its line's gear opens (note 710); a copy's path opens its repo's tab instead
   const permissions = createPermissionsPanels({
     vscode, media: vscode.Uri.joinPath(context.extensionUri || vscode.Uri.file(context.extensionPath), 'media'), switches,
     openCopy: (c) => {
@@ -180,7 +187,6 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // The connection's answer for the Connections page (note 110): the accounts as last read, and the errors the tree met
   // with them. gannet.connection is a number raised whenever the answer's JSON differs from the last raised.
   const conn = { accounts: null, asOf: null, state: 'unchecked', since: now(), raisedFor: '', number: 0, queued: false };
-  let tree = null, sidebar = null;
   function connectionRow() {
     const accountRows = (conn.accounts || []).map((a) => {
       const p = tree && tree.problems.get(a.login);
@@ -232,17 +238,19 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const lost = () => { const r = connectionRow(); return r.state !== 'connected' && r.state !== 'unchecked'; };
 
   const deleteRoots = () => [...workspaces.list(), ...[...local.all().values()].flat().map((c) => c.path), ...newFolders.list().map((r) => r.path)];
-  // one git run per checkout gives its colours and its workspace line's "N changed" (note 101); the sidebar asks for
+  // one git run per checkout gives its colours and its workspace line's "N changed" (note 510); the sidebar asks for
   // the checkouts its rows show
   const git = createGitAsker({ run, log });
   tree = new GannetTree({ vscode, accounts, clientFor, recent, onAccounts: noteAccounts, onProblem: signalConnection, local, cache: createRepoCache(store), workspaces, home, newFolders, hiddenOwners: () => settings().get('hiddenOwners', []), hiddenAccounts: () => settings().get('hiddenAccounts', []),
     countOf: (dir) => { const m = git.last(dir); return m ? m.count : null; } });
-  // a copy added, removed or moved changes what a repo's tab may show: its Permissions page looks again
+  // a copy added, removed, moved or pinned changes what a repo's tab may show: its header and its Permissions page look
+  // again; a tab drawn before the tree was there does now
   context.subscriptions.push(tree.onDidChangeTreeData(() => panels.recheck()));
+  panels.recheck();
   const gfs = new GannetFs({ vscode, clientFor, accounts });
   sidebar = new GannetSidebar({ vscode, tree, workspaces, home, extensionUri: context.extensionUri || vscode.Uri.file(context.extensionPath), checkName: (dir, name) => nameCheck(dir, name), listFolders: (dir) => listFolders(dir, newFolders.list()), lost, run, git,
     // the checkouts with a row open, watched while the sidebar shows; what git's last answer lists as ignored asks
-    // nothing when it changes (note 101)
+    // nothing when it changes (note 510)
     watch: (onChange) => createGitWatcher({ vscode, onChange, answerOf: (root) => git.last(root) }),
     log,   // a redraw of the git colours that failed: a bug, to the Repos output channel as the asker's are
     // what Rename… may act on (renaming.js): Delete's roots, and what Repos lists and the window has open
@@ -259,7 +267,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     } });
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   // Delete…'s box is drawn under its line: a row's in the Repos view, a workspace's own (w:<path>, no rows) in that
-  // workspace's tab (note 108). One box at a time: the place it was drawn in hears when it moves or closes.
+  // workspace's tab (note 710). One box at a time: the place it was drawn in hears when it moves or closes.
   let boxIn = null;   // where the box is drawn: { token, tab }, tab the workspace's path, or null for the Repos view
   const drawBox = (tab, box) => (tab === null ? sidebar.post({ type: 'deleteBox', box }) : permissions.postBox(tab, box));
   const postBox = (box) => {
@@ -381,6 +389,12 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     }
   }
 
+  /** Check Out, from a repo's row, its menu or its tab: into the folder whereTo says, if any. */
+  async function checkOut(node) {
+    const dir = await whereTo(node.repo);
+    if (dir) await doCheckout(node, dir);
+  }
+
   /** The one checkout a command acts on: a checkout node's, or the only one a repo row stands for. */
   const oneCheckout = (node) => {
     if (!node) return null;
@@ -468,7 +482,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   // It asks in a box in the Repos view, right under the row it is about (Sean, 2026-12-02; deleteBox.js), which says
   // whether it goes to the Trash or for good (a remote window has no trash) and names the repos inside with work on no
   // remote as git answers. Refused outside the listed directories, on the home folder or one holding it, and on one
-  // holding this VS Code: the box says so. A workspace's own Delete is in its tab (note 108), not here.
+  // holding this VS Code: the box says so. A workspace's own Delete is in its tab (note 710), not here.
   // `arg`: { nodeId } (a row's menu or bin: the rows selected with it), or { ids, at } (the page's own: the rows, and
   // the row the box goes under). Rows name paths on this side only.
   function deletePath(arg) {
@@ -481,7 +495,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     else deleteBox.open({ paths: rows.items.map((r) => r.path), ids: rows.items.map((r) => r.id), stays: rows.items.filter((r) => r.stays).map((r) => r.id), at: named.at });
   }
 
-  // Add to Chat on a workspace's folder or file (2026-12-03; note 114): its path to the Agents part's chat tab
+  // Add to Chat on a workspace's folder or file (2026-12-03; note 223): its path to the Agents part's chat tab
   // used last, through perch.addToChat, with its workspace as the folder for a new tab when none is open (the Agents
   // part looks for the file's repo first). `arg`: a row's context, { nodeId }. Without the part: a word, nothing else.
   async function addToChat(arg) {
@@ -586,11 +600,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       const left = hidden.filter((l) => l !== node.login);
       if (left.length !== hidden.length) await settings().update('hiddenAccounts', left, vscode.ConfigurationTarget.Global);
     },
-    'gannet.checkout': async (node) => {
-      if (!node || !node.repo) return;
-      const dir = await whereTo(node.repo);
-      if (dir) await doCheckout(node, dir);
-    },
+    'gannet.checkout': async (node) => { if (node && node.repo) await checkOut(node); },
     'gannet.checkoutTo': async (node) => {
       if (!node || !node.repo) return;
       const f = await pickFolder(`Check out ${node.repo.fullName} to…`);
@@ -635,7 +645,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     'gannet.openRepoPanel': (spec) => panels.open(spec),
     // for the Agents part: the file of the repo tab's page in front, { path, label }, or null
     'gannet.activeRepoPageFile': () => panels.activePageFile(),
-    // for the Agents part (note 111, *A tab that read an item*): the Open chat spec of the commit or PR a page's file
+    // for the Agents part (note 224, *A tab that read an item*): the Open chat spec of the commit or PR a page's file
     // under ~/.cache/agentic-works/copies/repos holds, or one of the two current files at the top of ~/.cache/agentic-works,
     // as its Ask would send it; null for any other file. Only its head is read
     'gannet.itemChatOfFile': (file) => {
@@ -700,7 +710,7 @@ async function confirmStop() {
   return true;
 }
 
-// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+// the side bar's view at a start (note 101): the view tells Agentic Works when it shows or hides
 const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, activateWith, deactivate, confirmStop, _state: () => state };

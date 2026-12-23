@@ -1,5 +1,6 @@
 'use strict';
 // The extension host against a fake vscode, a fake Jira, fake timers and a throwaway home (its .cache/agentic-works and .local/share/agentic-works/jira). No network.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
@@ -19,6 +20,7 @@ function raw(key, o = {}) {
   } };
 }
 
+const FIELDS_PATH = '/rest/api/3/field';   // the site's fields: world.fields, none by default (a Jira without Jira Software)
 // the tickets the fake knows: the tree's, and world.issues (tickets outside the project, for Needs you)
 const allIssues = (world) => [...Object.values(world.epics).flat(), ...world.children, ...(world.issues || [])];
 
@@ -41,6 +43,7 @@ function jira(world) {
     if (p === '/rest/api/3/myself') return ok(world.me || ME);
     if (p === '/rest/api/3/project/search') return ok({ values: world.projects, isLast: true });
     if (p === '/rest/api/3/priority') return ok([]);
+    if (p === FIELDS_PATH) return ok(world.fields || []);
     if (p === '/rest/agile/1.0/board') return ok({ values: world.boards || [], isLast: true });
     let a = /^\/rest\/agile\/1\.0\/board\/(\d+)\/sprint$/.exec(p);
     if (a) return ok({ values: (world.sprints || {})[a[1]] || [], isLast: true });
@@ -179,7 +182,7 @@ const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 // which ticket a jay tab holds: its label is the kind ("Jira"), so the key is read from the document's title
 const keyOf = (p) => { const m = /<title>([^<]*)<\/title>/.exec(p.webview.html); return m ? m[1] : null; };
 const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
-// Needs you's own searches (note 122) ask for the summary alone; the tree's, the tabs' and the mine poll's ask for more
+// Needs you's own searches (note 621) ask for the summary alone; the tree's, the tabs' and the mine poll's ask for more
 const needsSearch = (c) => !!c.fields && c.fields.length === 1 && c.fields[0] === 'summary';
 const keysOf = (st) => st.groups.flatMap((g) => g.nodes).map((n) => n.key);
 const JWT = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
@@ -745,7 +748,7 @@ test('a mention lights the epic; seen clears it', async () => {
   const st = lastState(h.view);
   assert.deepStrictEqual(st.events['DEMO-1'], { mention: true, bold: true, newEpic: false }, 'rolled up to the epic');
   assert.strictEqual(st.events['DEMO-2'].mention, true);
-  assert.strictEqual(h.view.shownBadge, 0, 'the badge is Needs you\'s now (note 122), on the hidden view');
+  assert.strictEqual(h.view.shownBadge, 0, 'the badge is Needs you\'s now (note 621), on the hidden view');
   assert.ok(h.fetch.calls.some((c) => c.url.includes('/issue/DEMO-2/comment')));
   assert.ok(!h.fetch.calls.some((c) => c.url.includes('/issue/DEMO-1/comment')), 'comments only for changed issues');
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
@@ -1130,6 +1133,123 @@ test('sign out forgets the cached sprint list (Jira data kept in globalState)', 
   assert.deepStrictEqual(lastState(h.view).quarters, [], 'nothing of the list is shown');
 });
 
+// ---- quarters, with the project's current sprints after them: read from the Sprint field of its tickets
+const OPEN = 'sprint in openSprints()';
+const cur = (id, board = 7) => ({ ...sprint(id, 'active', { start: '2027-01-04T10:00:00.000Z', end: '2027-01-18T10:00:00.000Z' }), boardId: board });
+/** What the search for tickets in an open sprint finds: a ticket in each of these. */
+const ticketsIn = (...sprints) => sprints.map((s, i) => { const t = raw(`DEMO-${90 + i}`); t.fields.customfield_9 = [s]; return t; });
+function openWorld(sprints, o = {}) {
+  const w = sprintWorld({ fields: [{ id: 'customfield_9', name: 'Sprint', schema: { type: 'array', items: 'json', custom: 'com.pyxis.greenhopper.jira:gh-sprint' } }], ...o });
+  w.inPeriod[OPEN] = ticketsIn(...sprints);
+  return w;
+}
+const sprintsListed = (st) => st.quarters.slice(7);   // after the six quarters and Any quarter
+
+test("quarters: the current sprint is listed after them and nothing waits for it; picked, it shows the sprint's tickets", async () => {
+  const held = gate();
+  const h = start({ world: openWorld([cur(42)], { hold: { [FIELDS_PATH]: held.p } }) });
+  await settle();
+  let st = lastState(h.view);
+  assert.deepStrictEqual(keysOf(st), ['DEMO-1'], "the quarter's tickets are there while the sprints are still asked for");
+  assert.deepStrictEqual([st.quarters.length, st.treeLoading], [7, false]);
+  held.release(); await settle();
+  st = lastState(h.view);
+  assert.deepStrictEqual(sprintsListed(st), [{ id: '42', label: 'Sprint 42', sprint: true }]);
+  assert.deepStrictEqual([st.quarters[6].id, st.quarter, st.periodKind, st.periodNote], ['any', 'any', 'quarter', null]);
+
+  h.view.webview._receive({ type: 'setPeriod', id: '42' }); await settle();
+  st = lastState(h.view);
+  assert.strictEqual(st.quarter, '42'); assert.ok(jqls(h).includes('project = "DEMO" AND sprint = 42'));
+  assert.deepStrictEqual(keysOf(st), ['DEMO-1', 'DEMO-5']); assert.deepStrictEqual(st.groups.map((g) => g.id), ['mine', 'noepic']);
+  assert.strictEqual(sprintsListed(st).length, 1);
+  assert.ok(!h.fetch.calls.some((c) => c.url.includes('/rest/agile/')), 'no board is asked for: this sign-in may not read them');
+  h.view.webview._receive({ type: 'setPeriod', id: 'any' }); await settle();
+  st = lastState(h.view);
+  assert.strictEqual(st.quarter, 'any'); assert.deepStrictEqual(keysOf(st), ['DEMO-1']);
+  assert.strictEqual(jqls(h).filter((j) => j.includes(OPEN)).length, 1, 'read again after 15 minutes, not at each pick');
+});
+
+test("a picked sprint that has ended gives way to its board's next one at a refresh, and no quarter shows in between", async () => {
+  const h = start({ world: openWorld([cur(42), cur(50, 8)]), stored: { 'jay.quarter': { sprint: '42', board: 7 } } });
+  await settle();
+  assert.strictEqual(lastState(h.view).quarter, '42'); assert.deepStrictEqual(keysOf(lastState(h.view)), ['DEMO-1', 'DEMO-5']);
+  h.world.inPeriod[OPEN] = ticketsIn(cur(43), cur(50, 8));
+  const n = h.view.webview.posted.length;
+  await ui.commands['jay.refresh'](); await settle();
+  assert.strictEqual(lastState(h.view).quarter, '43'); assert.deepStrictEqual(keysOf(lastState(h.view)), ['DEMO-6']);
+  const between = h.view.webview.posted.slice(n).filter((m) => m.type === 'state').map((m) => m.quarter);
+  assert.deepStrictEqual([...new Set(between)], ['42', '43']);
+  assert.ok(!jqls(h).some((j) => j.includes('issuetype = Epic')), "a quarter's tickets are never asked for");
+});
+
+test("another project's sprints are listed for it, though it was picked while the first one's tree was loading", async () => {
+  const held = gate(), world = openWorld([cur(42)], { gate: held.p });
+  world.inPeriod[`OTH|${OPEN}`] = ticketsIn(cur(60));
+  const h = start({ world });
+  await settle();
+  h.view.webview._receive({ type: 'setProject', key: 'OTH' });
+  h.world.gate = null; held.release(); await settle(80);
+  const st = lastState(h.view);
+  assert.strictEqual(st.project, 'OTH'); assert.deepStrictEqual(sprintsListed(st).map((c) => c.id), ['60']);
+});
+
+test('the sprints failing to load changes nothing else: a line in the log, none when offline, and another try at the next poll', async () => {
+  const h = start({ world: openWorld([cur(42)], { fail: (p) => (p === FIELDS_PATH ? new Response('{}', { status: 500 }) : null) }) });
+  const logged = () => ui.out.filter((l) => l.includes('Jira returned 500')).length;
+  await settle();
+  const st = lastState(h.view);
+  assert.deepStrictEqual([st.signedIn, st.error, st.note, st.periodNote, st.quarters.length], [true, null, null, null, 7]);
+  assert.deepStrictEqual(keysOf(st), ['DEMO-1']); assert.strictEqual(logged(), 1);
+  const lines = ui.out.length;
+  h.world.fail = (p) => { if (p === FIELDS_PATH) throw new TypeError('fetch failed'); return null; };
+  h.timers.fire(); await settle();
+  assert.strictEqual(ui.out.length, lines, 'offline is said by the polls'); assert.strictEqual(lastState(h.view).quarters.length, 7);
+  h.world.fail = null; h.timers.fire(); await settle();
+  assert.deepStrictEqual(sprintsListed(lastState(h.view)).map((c) => c.id), ['42']);
+});
+
+test("the sprints' 401 for a sign-in that was replaced signs nobody out; the current one's does, as any other", async () => {
+  const held = gate(); let bad = false;
+  const h = start({ world: openWorld([cur(42)], { hold: { [FIELDS_PATH]: held.p }, fail: (p) => (bad && p === FIELDS_PATH ? new Response('{}', { status: 401 }) : null) }) });
+  await settle();
+  h.world.hold = null;
+  ui.setConfig('jira.site', SITE); await settle();   // signs in again
+  assert.deepStrictEqual(sprintsListed(lastState(h.view)).map((c) => c.id), ['42']);
+  bad = true; held.release(); await settle();
+  assert.deepStrictEqual([lastState(h.view).signedIn, lastState(h.view).error], [true, null]);
+  ui.setConfig('jira.site', SITE); await settle();
+  assert.deepStrictEqual([lastState(h.view).signedIn, lastState(h.view).error], [false, 'API token rejected: Jira: Sign In again']);
+});
+
+test("the sprints asked for before another sign-in aren't taken for its own, and none are shown once jay is off", async () => {
+  const held = gate(), h = start({ world: openWorld([cur(42)], { hold: { [FIELDS_PATH]: held.p } }) });
+  await settle();
+  h.world.hold = null;
+  ui.setConfig('jira.site', SITE); await settle();   // signs in again, and has its own list
+  h.world.inPeriod[OPEN] = ticketsIn(cur(43)); held.release(); await settle();   // what the last one asked for comes in now
+  h.view.webview._receive({ type: 'setMode', mode: 'all' }); await settle();
+  assert.deepStrictEqual(sprintsListed(lastState(h.view)).map((c) => c.id), ['42']);
+
+  const late = gate(), off = start({ world: openWorld([cur(42)], { hold: { [FIELDS_PATH]: late.p } }) });
+  await settle();
+  ext.deactivate();   // the view goes with it, and a message to it would throw
+  const n = off.view.webview.posted.length; late.release(); await settle();
+  assert.strictEqual(off.view.webview.posted.length, n);
+});
+
+test('Mine with nothing of mine in a period that has tickets: the page is told others have some, once they are loaded', async () => {
+  const world = openWorld([cur(42)]); world.inPeriod['sprint = 42'] = [raw('DEMO-8', { assignee: OTHER })];
+  const h = start({ world, stored: { 'jay.quarter': { sprint: '42', board: 7 } } });
+  await settle();
+  const states = h.view.webview.posted.filter((m) => m.type === 'state');
+  assert.ok(states.some((m) => m.treeLoading)); assert.ok(states.every((m) => !(m.treeLoading && m.others)));
+  assert.deepStrictEqual([lastState(h.view).groups, lastState(h.view).others], [[], true]);
+  h.view.webview._receive({ type: 'setMode', mode: 'all' }); await settle();
+  assert.deepStrictEqual([keysOf(lastState(h.view)), lastState(h.view).others], [['DEMO-8'], false]);
+  h.view.webview._receive({ type: 'setMode', mode: 'mine' }); h.view.webview._receive({ type: 'setPeriod', id: 'any' }); await settle();
+  assert.deepStrictEqual([keysOf(lastState(h.view)), lastState(h.view).others], [['DEMO-1'], false]);
+});
+
 // ---- review fixes
 test('versions: a 401 that survives the refresh is a sign-in problem, not "not available"', async () => {
   const h = start({ config: { 'jira.period': 'fixVersion' }, world: sprintWorld({ fail: (p) => (p.endsWith('/versions') ? new Response('{}', { status: 401 }) : null) }) });
@@ -1191,7 +1311,7 @@ test('recentProjects: most recent first, deduped, max 5, posted; invalid ignored
   assert.deepStrictEqual(lastState(h.view).recentProjects, ['C', 'F', 'E', 'D', 'B']);
 });
 
-// ---- startup without waiting (design 101, "Startup without waiting")
+// ---- startup without waiting (design 410, "Startup without waiting")
 const FP = `token:${SITE}|ann@example.com`;
 const remembered = (o = {}) => ({
   'jay.lastSession': { fingerprint: FP, accountId: ME.accountId, displayName: ME.displayName, emailAddress: 'ann@example.com',
@@ -1545,7 +1665,7 @@ test('a reload with a tab not yet shown: no second tab; closed unshown, it is go
 });
 
 // Sean, 2026-12-17: "why do we have 2 teams tabs in the main window? didn't we say we want only one per kind?" The same
-// for a ticket and a page tab (as Email's, note 117): opening one closes the tab of its kind VS Code brought back after a
+// for a ticket and a page tab (as Email's, note 320): opening one closes the tab of its kind VS Code brought back after a
 // reload but hasn't shown, and forgets it; not while one may have an editor open
 test('after a reload, opening a ticket or a page closes the tab of its kind VS Code brought back but has not shown', async () => {
   const ws = memento();
@@ -1675,7 +1795,7 @@ test('sidebar search: an assignee listed in jira.placeholderAssignees has owner 
   assert.strictEqual(r.items[0].owner, 'none'); assert.strictEqual(r.items[0].assignee, 'Bo Sample');
 });
 
-// ---- jira.ticketView (design 101, "Which view opens a ticket")
+// ---- jira.ticketView (design 410, "Which view opens a ticket")
 test('ticketView "atlassian": a click opens the Atlassian page, writes the file, marks seen and current.jira', async () => {
   const h = start({ config: { 'jira.ticketView': 'atlassian' } });
   const tabs = atlassian();
@@ -1823,7 +1943,7 @@ test('ticketView: closing the tracked Atlassian tab removes its file', async () 
   assert.strictEqual(await ui.commands['jay.activeIssueFile'](), null);
 });
 
-// current.jira from the Atlassian view (root note 113, from the final review): the click's own load, or a load of the
+// current.jira from the Atlassian view (note 250, from the final review): the click's own load, or a load of the
 // ticket in the active editor, in a focused window; one on screen in another group is fetched again but keeps its time
 test('ticketView: a ticket on screen in another group, a code file the active editor: the tab poll fetches it again and current.jira keeps its time; as the active editor, it is stamped again', async (tt) => {
   const { timeLine, timeLineOf } = require('../src/frontTime');
@@ -2020,7 +2140,7 @@ test('jay.projectKeys returns the loaded project keys; [] when signed out', asyn
   assert.deepStrictEqual(await ui.commands['jay.projectKeys'](), []);
 });
 
-// ---- Confluence (design 102)
+// ---- Confluence (design 420)
 const wikiCalls = (h) => h.fetch.calls.filter((c) => c.url.includes('/wiki/'));
 const isProbe = (c) => /\/wiki\/api\/v2\/spaces\?limit=1$/.test(c.url);
 const cqlOf = (c) => new URL(c.url).searchParams.get('cql');
@@ -2135,7 +2255,7 @@ test('mentions: the first poll is the baseline; a new mention by someone else li
   assert.deepStrictEqual(lastState(h.view).conf.mentions, []);
   h.world.mentionHits = [chit('5001', { type: 'comment', title: 'Re: Demo Home', container: '1001' }), chit('1001'), chit('1002', { by: ME })];
   h.timers.fire(); await settle();
-  assert.strictEqual(h.view.shownBadge, 0, 'the badge is Needs you\'s now (note 122), on the hidden view');
+  assert.strictEqual(h.view.shownBadge, 0, 'the badge is Needs you\'s now (note 621), on the hidden view');
   assert.deepStrictEqual(lastState(h.view).conf.mentions, [{ id: '5001', pageId: '1001', title: 'Re: Demo Home', byName: 'Bo Sample', at: '2027-01-15T11:00:00.000Z', lit: true }]);
   h.view.webview._receive({ type: 'openMention', id: '5001' }); await settle();
   const panel = ui.panels.at(-1);
@@ -2609,7 +2729,7 @@ test('recent pages: the recentlyViewedContent CQL, in the order returned; a fail
   assert.deepStrictEqual(recentReplies(h, 'confRecentResults').at(-1), { type: 'confRecentResults', id: 4, items: [], fallback: true });
 });
 
-// ---- Needs you (note 122): the hidden badge view, its pollers, and what the tabs and the sidebar do to it
+// ---- Needs you (note 621): the hidden badge view, its pollers, and what the tabs and the sidebar do to it
 const NEEDS_AT = '2027-01-15T11:30:00.000+0000';   // half an hour before the clock's start
 const NEEDS_KEY = 'ACME-412';
 const mentionsMe = docOf([{ type: 'text', text: 'can you check ' }, { type: 'mention', attrs: { id: ME.accountId, text: '@Ann' } }]);
@@ -2952,7 +3072,7 @@ test('Needs you: Sign Out in another window empties the folder here too', async 
   assert.strictEqual(needsBadge().value, 0);
 });
 
-test('Needs you: a sweep reads the watched count once in each 15-minute slot (note 132)', async () => {
+test('Needs you: a sweep reads the watched count once in each 15-minute slot (note 610)', async () => {
   const h = start();
   await settle(80);
   const watched = () => h.fetch.calls.filter((c) => c.jql && c.jql.startsWith('watcher = currentUser()')).length;

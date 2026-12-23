@@ -80,7 +80,7 @@ const OWN_SETTINGS = {
     default: [],
     description: 'Get started steps to leave out: they are not shown, do not count toward finishing the walkthrough, and their Connections rows are left out. A company file can set this.',
   },
-  // where the company's published file is, and the version it asks for (src/companySource.js, note 137): the company puts
+  // where the company's published file is, and the version it asks for (src/companySource.js, note 822): the company puts
   // them in place as it does its file (an installer, Intune), so they are the machine's
   'agenticWorks.companySource': {
     type: 'string',
@@ -153,7 +153,7 @@ function buildManifest(root) {
     claim('configuration property', key, 'agenticWorks');
     switches[key] = { type: 'boolean', default: true, order: i, description: `${part.title}: switch this part on or off.` };
   });
-  // Agentic Works' own settings beside the switches (the company's short list, note 137)
+  // Agentic Works' own settings beside the switches (the company's short list, note 822)
   Object.entries(OWN_SETTINGS).forEach(([key, schema], i) => {
     claim('configuration property', key, 'agenticWorks');
     switches[key] = { ...schema, order: parts.length + i };

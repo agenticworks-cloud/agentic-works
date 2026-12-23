@@ -158,7 +158,7 @@ assert.deepStrictEqual(P.cleanList('garbage'), P.emptyList());
   assert.deepStrictEqual([P.byId(clash, 'company').name, P.byId(clash, 'p-h').name], [n201, `${n201} 2`]);
   assert.strictEqual(P.uniqueName(hand, n201), `${n201} 2`);
 }
-// the company's sign-in profile (note 133): before the gateway's, locked, its folder kept
+// the company's sign-in profile (note 821): before the gateway's, locked, its folder kept
 {
   const ids = (x) => P.ordered(x).map((p) => p.id);
   const clone = (x) => JSON.parse(JSON.stringify(x));

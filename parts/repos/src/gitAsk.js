@@ -1,5 +1,5 @@
 'use strict';
-// The one place git is asked about checkouts (note 101, "What git is asked"): `git status` for a checkout, at most
+// The one place git is asked about checkouts (note 510, "What git is asked"): `git status` for a checkout, at most
 // AT_ONCE at a time; a listing or the focus asks nothing while the last answer is fresh; a checkout's runs are paced by
 // how long its last one took, and one that hangs is stopped. Each answer, a colour map or null for a failure, goes to
 // the onAnswer listeners. While inactive (the sidebar hidden) nothing is asked.
@@ -88,7 +88,7 @@ function createGitAsker({ run, now = Date.now, timers = { setTimeout, clearTimeo
 
   /**
    * The colour map when git says 0; null when it says anything else, can't be run or is stopped, with no message (note
-   * 101), and null when the map can't be made from its answer, which is a bug, so it is logged.
+   * 510), and null when the map can't be made from its answer, which is a bug, so it is logged.
    */
   async function answerOf(root, signal) {
     let r;

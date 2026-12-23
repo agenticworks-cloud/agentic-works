@@ -770,7 +770,7 @@ test('in a channel, a tapped reply is its own: its post isn\'t tapped with it, a
   assert.deepStrictEqual(tappedOnes(c), [false, false, false, false], "the post's reply box is elsewhere");
 });
 
-// ---- images and files (design 101, "Images and files")
+// ---- images and files (design 310, "Images and files")
 /** A page with a fake IntersectionObserver: io.show(node) scrolls a watched node into view. */
 function pageWithIO() {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
@@ -988,7 +988,7 @@ test('your own message gets no avatar img even with a faceSrc', () => {
   assert.strictEqual(p.d.querySelector('.msg.mine img.avatar'), null);
 });
 
-// a link to the Jira part's site, or a key of its projects, opens there (design note 130)
+// a link to the Jira part's site, or a key of its projects, opens there (design note 411)
 const SITE = 'https://example.atlassian.net';
 const RULES = { type: 'linkRules', rules: { site: SITE, pages: true, projects: ['PLAT'] } };
 const TICKET_URL = SITE + '/browse/PLAT-123456';

@@ -1,5 +1,5 @@
 'use strict';
-// aw-mcp-filter (bin/aw-mcp-filter.js, note 124): the program a client starts in a server's place, here in front of
+// aw-mcp-filter (bin/aw-mcp-filter.js, note 722): the program a client starts in a server's place, here in front of
 // the stand-in server (test/fixtures/stdioServer.js). An answer hidden by a window, its values held while the filter
 // runs, by none, past a window from before that answers {}; a call refused; what the server sends that isn't JSON;
 // answers out of order; the server's exit, its signals, its environment, one that can't start; a line the relay can't
@@ -8,6 +8,7 @@
 // joined from pieces, and nothing of the real home is used.
 // a run that stops before it prints 'awMcpFilter tests passed' fails
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 // main in-process also asks an older version's windows, in the home's folder: a home of the test's, never this machine's (note 131)
 process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'awmcpfilter-home-'));
 const assert = require('assert');
@@ -409,7 +410,7 @@ const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
     }
 
     // ---- a hide names the filter's own process as its holder, read once through readProc, and nothing more (note
-    // 126): no parent is read, and neither the server's name, a Claude Code session nor a tab's id is sent, whatever
+    // 723): no parent is read, and neither the server's name, a Claude Code session nor a tab's id is sent, whatever
     // the filter's environment holds. Here the window records each request, and gives the texts back as they came
     {
       const dir = tmp('aw-rec-'), got = [];

@@ -1,4 +1,4 @@
-/* The repo tab (notes 106 and 109): the header, the row of links, the PR list and a PR's page, in the theme's colours. */
+/* The repo tab (notes 520 and 521): the header, the row of links, the PR list and a PR's page, in the theme's colours. */
 body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
   color: var(--vscode-foreground); background: var(--vscode-editor-background); }
 .fill { flex: 1; }
@@ -6,19 +6,23 @@ body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); 
 .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .link:focus-visible, .line:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .link.icon { font-size: 1.15em; line-height: 1; }
+.link.icon svg { vertical-align: -3px; }   /* the sidebar's icons, level with ⟳ */
 /* the Ask, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
 .footer .link.pill { display: inline-block; padding: 1px 10px; border-radius: 12px; background: var(--vscode-badge-background, rgba(128,128,128,.2)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); text-decoration: none; }
 .footer .link.pill:hover { text-decoration: none; color: var(--vscode-badge-foreground, var(--vscode-foreground)); filter: brightness(1.15); }
 .footer .link.pill:focus-visible { outline-offset: 1px; }
 
-/* the header */
-.head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 12px; padding: 12px 0 8px;
+/* the header; in a tab too narrow for a name 14em wide beside its buttons, the buttons go to a line of their own under it */
+.head { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0 8px;
   background: var(--vscode-editor-background); border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); }
-.head .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.head .name { flex: 1 1 14em; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.head .acts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.head .acts .link { white-space: nowrap; }
 .head .repo { font-weight: 600; font-size: 1.1em; overflow-wrap: anywhere; }
 .head .place { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 select.copy, select.branch { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
   border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 0 2px; }
+select.copy { max-width: 100%; text-overflow: ellipsis; }
 
 /* the row of links: what the tab shows; under it, on a line of its own, the branch it is shown for */
 .links { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 4px; }

@@ -1,5 +1,5 @@
 'use strict';
-// The Calendar tab's page script (note 128, "The Calendar tab"), run in jsdom with a fake acquireVsCodeApi. Times are the
+// The Calendar tab's page script (note 313, "The Calendar tab"), run in jsdom with a fake acquireVsCodeApi. Times are the
 // machine's, as the page shows them; made-up meetings.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');

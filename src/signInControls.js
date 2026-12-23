@@ -282,7 +282,7 @@ function SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow = tru
 
     const sub = way('subscription', 'Claude subscription', 'Your Claude plan, with Claude Code\'s own sign-in in a terminal.');
     v.logIn = button('Log In', '', () => { clearVerdicts(); v.saved.hidden = true; agents({ type: 'subscription' }); });
-    // offered by Agents with a refused login, where a private window can be opened (its note 205): that sign-in again, its
+    // offered by Agents with a refused login, where a private window can be opened (note 230): that sign-in again, its
     // page in a private window
     v.logInPrivate = button('Log In in a Private Window', 'secondary', () => { clearVerdicts(); v.saved.hidden = true; agents({ type: 'subscription', privateWindow: true }); });
     v.logInPrivate.hidden = true;

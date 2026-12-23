@@ -386,7 +386,7 @@ function ownSetup() {
   }
   assert.ok(text.includes('An older Agentic Works may still run beside this one'));
   assert.ok(text.includes('read both and take the one with the later `# Brought to the front:` line'));
-  // the lists of what needs him (note 129) at the top too, and only there: those an unreleased build wrote at the old
+  // the lists of what needs him (note 630) at the top too, and only there: those an unreleased build wrote at the old
   // places stay as last written, so no agent is sent to them; with no list, it reads the conversation (note 131)
   for (const f of ['needs-you.teams', 'needs-you.email']) {
     assert.ok(text.includes(`| \`~/.cache/agentic-works/${f}\` |`), `${f} at the top of ~/.cache/agentic-works`);
@@ -395,7 +395,7 @@ function ownSetup() {
     assert.ok(!text.includes(f), `no list at the old place ${f}`);
   }
   assert.ok(text.includes('With no list (the TL;DRs or the copies off, or the part not signed in), find and read the'));
-  // a list's Not for you part (note 132): "what needs me?" is answered from Needs you, and a conversation in the fold is
+  // a list's Not for you part (note 610): "what needs me?" is answered from Needs you, and a conversation in the fold is
   // read before it is said to need nothing
   assert.ok(text.includes('A list may end with a part headed `# Not for you: <n>, …`.'));
   assert.ok(text.includes('answer from the entries in Needs you, the part before `# Not for you`'));

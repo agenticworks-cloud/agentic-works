@@ -144,7 +144,7 @@ test('the preview and the tooltip show the hidden form', () => {
   assert.ok(M.chatRow(chat, ME, {}).tooltip.includes(K), 'with no hide, as it was');
 });
 
-test('lastIsEvent: a chat whose last message is a system event (note 101, "Chats nobody wrote in")', () => {
+test('lastIsEvent: a chat whose last message is a system event (note 310, "Chats nobody wrote in")', () => {
   assert.strictEqual(M.lastIsEvent({ lastMessagePreview: { id: '1', messageType: 'systemEventMessage', from: null } }), true);
   assert.strictEqual(M.lastIsEvent({ lastMessagePreview: { id: '1', from: null, body: { content: '<systemEventMessage/>' } } }), true, 'no messageType: the body says so');
   assert.strictEqual(M.lastIsEvent({ lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z') }), false);

@@ -1,5 +1,5 @@
 'use strict';
-// The review bot summary (design 101, "The review bot summary").
+// The review bot summary (design 530, "The review bot summary").
 const test = require('node:test'); const assert = require('node:assert');
 const { parseSummary, summaryForHead } = require('../src/reviewSummary');
 

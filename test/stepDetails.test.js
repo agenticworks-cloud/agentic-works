@@ -77,7 +77,7 @@ assert.strictEqual(renderDetails('{{skillPack}}', { skillPack: 'tstack' }), '<p>
 assert.strictEqual(renderDetails('{{skillPack}}'), '<p>Trivialpowers</p>');
 assert.ok(stepDetails('skillPack').includes('Until you pick, new chats get Trivialpowers.'));
 
-// ---- {{signIn}}: the company's sign-in profile's name (note 133), escaped as the other words are
+// ---- {{signIn}}: the company's sign-in profile's name (note 821), escaped as the other words are
 assert.strictEqual(renderDetails('{{signIn}}', { signIn: 'Claude <b>Enterprise</b>' }), '<p>Claude &lt;b&gt;Enterprise&lt;/b&gt;</p>');
 assert.strictEqual(renderDetails('{{signIn}}'), '<p>your company&#39;s Claude profile</p>', 'none given');
 // the sign-in step's details name the profile, and the company's note (its notes.signIn) goes first

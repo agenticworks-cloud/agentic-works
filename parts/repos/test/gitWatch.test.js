@@ -1,5 +1,5 @@
 'use strict';
-// The watch (note 101, "What the watch sees"): which file events of a checkout ask git again, and which folders gained
+// The watch (note 510, "What the watch sees"): which file events of a checkout ask git again, and which folders gained
 // or lost files, through a fake file watcher; a burst is one change per window; a worktree's git folders are watched too.
 const assert = require('assert');
 const fs = require('fs');

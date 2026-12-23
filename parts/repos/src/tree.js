@@ -284,6 +284,12 @@ class GannetTree {
   /** Whether GitHub lists this repo for any account, as far as read: recently pushed, or a kept All repos list. */
   isListed(fullName) { return !!this.listedBy(fullName); }
 
+  /** The repo as the account's own list has it, as far as read, or null: only such a repo has a row under the account. */
+  listedIn(login, fullName) {
+    const hit = (list) => (list || []).find((r) => same(r.fullName, fullName));
+    return hit(this.pushed.get(login) || (this.keptOwners(login) || {}).pushed) || hit(this.knownList(login)) || null;
+  }
+
   /** Whether the repo shows in Recent under its owner's row for `login`, as ownerChildren draws it. */
   async inRecent(login, fullName) {
     const shown = await this.topOf(login, String(fullName).split('/')[0]);
@@ -445,7 +451,7 @@ class GannetTree {
    * and files, each one deletable; a folder that is a git repo carries its GitHub repo and how many files git says are
    * changed. One level at a time, and at once (a folder of 101 repos took 25 s when it waited for git): the count is
    * git's last answer (countOf); the sidebar asks git as the rows are listed, and draws the folder again when a count
-   * moves (note 101).
+   * moves (note 510).
    */
   async wsDir(dir, root = null) {
     const kids = diskChildren(dir, root).map((n) => (n.kind === 'disk' ? { ...n, ws: true } : n));

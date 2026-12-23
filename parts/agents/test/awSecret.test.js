@@ -1,5 +1,5 @@
 'use strict';
-// aw-secret (bin/aw-secret.js, note 123): the program an agent's command runs to fetch a value the copy hid.
+// aw-secret (bin/aw-secret.js, note 721): the program an agent's command runs to fetch a value the copy hid.
 // a run that stops before it prints 'awSecret tests passed' fails
 process.exitCode = 1;
 delete process.env.AW_SECRET_SOCKET_DIR;

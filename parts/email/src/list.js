@@ -62,7 +62,7 @@ function recordRow(r, now, { tldr = false, fold = false, rules = new Map() } = {
   };
 }
 
-// His own rule let it in (note 139): no verdict has a say on it.
+// His own rule let it in (note 611): no verdict has a say on it.
 const byRule = (r) => typeof r.rule === 'string';
 
 /** Whether a record's row is in the fold: the filter is `on`, its verdict says no to its own email, Needs me not given,
@@ -73,7 +73,7 @@ function foldOf(r, on) {
 }
 
 /**
- * The counts of Needs you (note 132), as [name, key] pairs, the key the email's id: `email.toYou.in` for each of
+ * The counts of Needs you (note 610), as [name, key] pairs, the key the email's id: `email.toYou.in` for each of
  * `records` (counts.js keeps a key once a day, so a thread counts `in` on each day it is drawn); with `on` (the filter),
  * the verdict on the record's own email as `email.toYou.down.<kind>` (it asks nothing) or `email.toYou.up` (else), only
  * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, or one of

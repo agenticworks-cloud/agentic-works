@@ -1,7 +1,7 @@
 'use strict';
 // Agentic Works is public and generic: no tracked file names the company whose installer layers on top of it (its name, its
 // hosts, its repos, its models, its app ids). The names are in a file git does not track, in the clone's git folder
-// (note 119); a clone without it skips. .superpowers/ (working notes, not shipped) and node_modules are left out.
+// (note 910); a clone without it skips. .superpowers/ (working notes, not shipped) and node_modules are left out.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,7 +11,7 @@ const { namesFile, readNames } = require('./privateNames');
 const root = path.join(__dirname, '..');
 const names = readNames(root);
 if (!names) {
-  console.log(`noCompanyNames.test.js skipped: no names file at ${namesFile(root)} (note 119)`);
+  console.log(`noCompanyNames.test.js skipped: no names file at ${namesFile(root)} (note 910)`);
   process.exit(0);
 }
 const PATTERNS = names.company.patterns;

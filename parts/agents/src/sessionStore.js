@@ -73,11 +73,11 @@ async function claudeWhere(api, id, dir) {
   return hit ? { dir } : {};
 }
 
-/** What a tab sent, without the blocks it adds after the message: the files added to it (note 114), the IDE context, the skill pack told (note 116). */
+/** What a tab sent, without the blocks it adds after the message: the files added to it (note 223), the IDE context, the skill pack told (note 251). */
 const withoutIde = (v) => String(v === undefined || v === null ? '' : v).split(/<ide_context>|<attached_files>|<codebase_files>|<skill_pack>/)[0].trim();
-/** A message without the skill pack telling a tab adds after everything else it sends (note 116): never the user's words. */
+/** A message without the skill pack telling a tab adds after everything else it sends (note 251): never the user's words. */
 const withoutPack = (v) => String(v).replace(/\s*<skill_pack>[\s\S]*?<\/skill_pack>\s*$/, '');
-// the file list a tab adds after a message (note 206, step 4): a past message is shown without it
+// the file list a tab adds after a message (note 241, step 4): a past message is shown without it
 const withoutList = (v) => String(v).replace(/\n\n<codebase_files>\n[\s\S]*?\n<\/codebase_files>/g, '');
 /**
  * A Claude session's title from what the Agent SDK says of it (`summary`: the name, else the title Claude Code gives a
@@ -235,7 +235,7 @@ function claudeSaid(text) {
  * @returns {{text: string, tag?: string}}
  */
 function splitIde(raw) {
-  // the files added to the message (note 114) come first, in a block of their own: their names lead the tag
+  // the files added to the message (note 223) come first, in a block of their own: their names lead the tag
   const { text: said, names } = splitAttached(withoutList(withoutPack(raw || ''))), files = filesTag(names, 0);
   const at = said.indexOf('\n<ide_context>');
   if (at < 0) return Object.assign({ text: said.trim() }, files ? { tag: files } : {});
@@ -305,7 +305,7 @@ async function claudePhase(id, { dir, claudeDir = claudeConfigDir() } = {}) {
  * @param {object[]} messages  as the Agent SDK returns them
  * @param {Map<string, string>} [notes]  the words of Claude Code's notices, by their record's uuid (claudeNotices): the SDK
  *   returns a notice as its place in the conversation only
- * @param {{turns?: boolean}} [opts]  `turns`: end each turn with `{kind: 'turnEnd', at, session}` (note 208), before the next
+ * @param {{turns?: boolean}} [opts]  `turns`: end each turn with `{kind: 'turnEnd', at, session}` (note 221), before the next
  *   prompt and at the end, when the turn has any event. `at` is the uuid of the last message of the main conversation before
  *   it, and `session` its session: where a fork of the answer is cut. A record that starts mid-turn ends that turn too.
  */
@@ -321,7 +321,7 @@ function claudeEvents(messages, notes, { turns = false } = {}) {
     if (m.type === 'user') {
       const raw = blocks.filter((b) => b && b.type === 'text').map((b) => claudeSaid(b.text)).filter(Boolean).join('\n'), images = blocks.filter(isImage).length;
       const { text: sent, tag } = splitIde(raw);
-      const ahead = splitAhead(sent);   // the TL;DR block sent ahead of his words (note 129): drawn as it was live
+      const ahead = splitAhead(sent);   // the TL;DR block sent ahead of his words (note 630): drawn as it was live
       const said = ahead ? [ahead.before, ahead.after].map((x) => x.trim()).filter(Boolean).join('\n\n') : sent;
       if (said || images || tag) { endTurn(); if (ahead) out.push({ kind: 'tldr', lines: ahead.tldr.lines, label: labelOf(ahead.tldr) }); out.push(Object.assign({ kind: 'user', text: said, queued: false }, images ? { images } : {}, tag ? { tag } : {})); }   // tag: a message of files alone
       for (const b of blocks) if (b && b.type === 'tool_result') {
@@ -671,7 +671,7 @@ function codexEvents(text, { turns = false } = {}) {
     if ((p.type === 'function_call_output' || p.type === 'custom_tool_call_output') && collabCalls.has(p.call_id || p.id)) continue;
     if (p.type === 'message' && Array.isArray(p.content)) {
       if (p.role === 'user') {
-        // Codex's own blocks in the user's role start with a tag; a message of files alone starts with Perch's (note 114)
+        // Codex's own blocks in the user's role start with a tag; a message of files alone starts with Perch's (note 223)
         const said = p.content.filter((c) => c && c.type === 'input_text' && typeof c.text === 'string' && (!c.text.trim().startsWith('<') || c.text.trim().startsWith('<attached_files>'))).map((c) => c.text).join('\n');
         const { text: words, tag } = splitIde(said), images = p.content.filter(isImage).length;
         if (words || images || tag) { endTurn(); out.push(Object.assign({ kind: 'user', text: words, queued: false }, images ? { images } : {}, tag ? { tag } : {})); }
@@ -716,7 +716,7 @@ function codexRollout(id, home, { strict = false } = {}) {
 
 /**
  * All of a Codex thread's record, as events, read at once: a thread is one file, so a turn about to start can read it
- * without waiting (a thread handed over whole, note 205). None for a thread with no file. `strict`: a sessions folder
+ * without waiting (a thread handed over whole, note 230). None for a thread with no file. `strict`: a sessions folder
  * that can't be listed throws, as a file that can't be read does, and is not taken for no record.
  */
 function codexTranscript(id, { home = path.join(os.homedir(), '.codex'), strict = false, turns = false } = {}) {
@@ -751,7 +751,7 @@ async function loadTranscript(kind, id, { dir, home = path.join(os.homedir(), '.
 
 /**
  * The newest `limit` entries of a transcript's events, and how many came before them (`earlier`). A turn's end (`turnEnd`,
- * note 208) is no entry: it is not counted, and it stays only after an entry kept, so the turn the cut starts in still ends.
+ * note 221) is no entry: it is not counted, and it stays only after an entry kept, so the turn the cut starts in still ends.
  */
 function lastEntries(events, limit) {
   const entry = (e) => !e || e.kind !== 'turnEnd';

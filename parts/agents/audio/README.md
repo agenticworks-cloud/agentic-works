@@ -9,7 +9,8 @@ the recording over for Agentic Works to turn into text, or turns it into text
 itself and hands over the words. It does the latter when this computer has an
 NVIDIA GPU (or `agents.voice.runOn` is `local`), with the same Whisper
 engine Agentic Works has, set up once into `~/.local/share/agentic-works/voice` here
-([note 131](../../../docs/notes/131-folders-under-one-name.md) says where it and the other folders are).
+([note 131](https://github.com/agenticworks-cloud/agentic-works/blob/main/docs/notes/131-folders-under-one-name.md)
+says where it and the other folders are).
 
 It is installed with Agentic Works. On its own it does nothing.
 
@@ -39,7 +40,7 @@ the dialog is used. An old libnotify without action support shows no
 notification at all; the badge and the dialog still work. A notification
 claimed by a window that closed before it was answered isn't shown again by
 another window. The design, and the limits:
-[note 128, Reminders](https://github.com/agenticworks-cloud/agentic-works/blob/main/docs/notes/128-teams-calendar.md#reminders-designed-2026-12-18).
+[note 313, Reminders](https://github.com/agenticworks-cloud/agentic-works/blob/main/docs/notes/313-teams.calendar.md#reminders-designed-2026-12-18).
 
 Audio is held in memory only while a recording is in progress. Nothing is
 written to disk, and nothing here reads workspace files.
@@ -50,4 +51,4 @@ transcribe, and says so once. Where Perch Audio isn't installed, it answers
 Perch Audio's commands too, for whatever still calls them.
 
 The design, and how it replaces Perch Audio:
-[note 115](https://github.com/agenticworks-cloud/agentic-works/blob/main/docs/notes/115-agentic-works-audio.md).
+[note 260](https://github.com/agenticworks-cloud/agentic-works/blob/main/docs/notes/260-audio.md).

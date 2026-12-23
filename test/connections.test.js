@@ -118,7 +118,7 @@ const answersNow = () => ({
   pullRequests: { rows: [{ id: 'github', state: 'connected', who: 'lee', accounts: [{ login: 'lee', via: 'gh', state: 'connected' }], asOf: NOW }] },
   repos: { rows: [{ id: 'github', state: 'connected', who: 'lee, mina', accounts: [{ login: 'lee', via: 'gh', state: 'connected' }, { login: 'mina', via: 'vscode', state: 'connected' }], asOf: NOW }] },
 });
-// What Agents answers with profiles (note 205): a row per profile, `profile:<id>`, in the pill's order; none marked as
+// What Agents answers with profiles (note 230): a row per profile, `profile:<id>`, in the pill's order; none marked as
 // the walkthrough's yet
 const profilesNow = () => ({ rows: [
   { id: 'profile:company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true, walkthrough: false, removable: false, state: 'connected', who: 'Acme AI Gateway', asOf: NOW },
@@ -564,6 +564,20 @@ test('a fresh ask joins the plain ask waiting behind the one out and makes it fr
   await s.extension.deactivate();
 });
 
+test('Publish Company File… runs the command, with no arguments of the page, and with every part off', async () => {
+  const s = await pageSetup();
+  const ran = [];
+  assert.strictEqual(typeof s.ui.commands['agenticWorks.publishCompany'], 'function', 'the command it runs is there');
+  s.ui.commands['agenticWorks.publishCompany'] = (...a) => { ran.push(a); };
+  const p = await s.open();
+  assert.deepStrictEqual(ran, [], 'opening the page publishes nothing');
+  await p.receive({ type: 'publish', target: '/somewhere/else' });
+  assert.deepStrictEqual(ran, [[]]);
+  for (const id of ['agents', 'jira', 'teams', 'pullRequests', 'repos']) await setEnabled(s.ui, id, false);
+  await p.receive({ type: 'publish' });
+  assert.deepStrictEqual(ran, [[], []], 'it needs no part');
+});
+
 test('codexLogin runs only while a Codex row is drawn running and Agents runs', async () => {
   const s = await pageSetup();
   const ran = [];
@@ -936,7 +950,7 @@ test("with a tools row keeping their token files, Teams and Jira show their own 
 
 // The rows come in Get started's order (note 110, call 25), read from the two pages of one window: Get started's
 // steps, kept to the ids both have, are the rows' ids in the same order. With a company file that names every step
-// (its email, its sign-in profile, its tools), both have claude, github, tools, teams and jira (note 133 moved GitHub
+// (its email, its sign-in profile, its tools), both have claude, github, tools, teams and jira (note 821 moved GitHub
 // after Claude on both); without one, claude, teams, jira and github
 test("the rows' order is Get started's, on the ids both have, with a company file and without", async () => {
   const BOTH = ['claude', 'github', 'tools', 'teams', 'jira'];
@@ -1100,7 +1114,7 @@ test("a part's answer reaches the page cut to Row's fields: no token, no time ah
   await s.extension.deactivate();
 });
 
-// the company's file (note 137): a row only with agenticWorks.companySource set, first, from what the start found
+// the company's file (note 822): a row only with agenticWorks.companySource set, first, from what the start found
 test("the company file's row shows only with agenticWorks.companySource set, and follows the sync", async () => {
   const none = await pageSetup();
   await none.open();
@@ -1120,7 +1134,7 @@ test("the company file's row shows only with agenticWorks.companySource set, and
   await s.extension.deactivate();
 });
 
-// the company's short list (note 137): a step left out of Get started has no row here
+// the company's short list (note 822): a step left out of Get started has no row here
 test('a step in agenticWorks.getStarted.stepsOff has no row on the page', async () => {
   // baseline: with the company's tools (hasTools()) and nothing off, the tools and claude rows are there
   const base = await pageSetup();

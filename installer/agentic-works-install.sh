@@ -8,10 +8,10 @@
 # which Agentic Works replaces; installs this release's Agentic Works .vsix (SHA-256 checked), its companion extensions and the
 # GitHub CLI (signed in from Agentic Works' walkthrough, not here); sets VS Code's look and its activity-bar icons (on a
 # VS Code never started), then opens VS Code. On Linux it does this in a VS Code of its own (its own folders, a launcher
-# command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched (note 107).
+# command and an app-launcher icon; no profile or standalone step): the user's own VS Code is not touched (note 811).
 # It prints a checklist, one line per step. Each step checks first, so
 # a rerun only fills in what is missing. A failed step is reported and the run goes on; the exit status is 1 when
-# any step failed. Design: docs/notes/102-agentic-works-installer.md.
+# any step failed. Design: docs/notes/810-install.installer.md.
 #
 # Runs under macOS's /bin/bash 3.2: no associative arrays, mapfile, ${x,,}, |& or [[ -v ]].
 # No `set -e`: each step reports its own result and the run continues.
@@ -55,7 +55,7 @@ DOWNLOAD_URL="https://code.visualstudio.com/download"
 HOMEBREW_INSTALLER="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
 CLAUDE_INSTALLER=${AGENTIC_WORKS_INSTALL_CLAUDE_INSTALLER:-"https://claude.ai/install.sh"}
 MS_KEY="https://packages.microsoft.com/keys/microsoft.asc"
-# The skill packs (note 116): `<plugin>@<marketplace>|<repo>` words, repeated from parts/agents/src/skillPacks.js (a test
+# The skill packs (note 251): `<plugin>@<marketplace>|<repo>` words, repeated from parts/agents/src/skillPacks.js (a test
 # keeps them equal). Only Trivialpowers stays on. Superpowers has no Codex plugin yet; Trivialpowers' Codex plugin is
 # `superpowers@superpowers-dev`, which stays on there too.
 SKILLPACKS_CLAUDE="trivialpowers@trivialpowers-dev|agenticworks-cloud/trivialpowers superpowers@claude-plugins-official|anthropics/claude-plugins-official pstack@open-pstack|ericlitman/open-pstack"
@@ -74,7 +74,7 @@ WINDOW_OPENED=0  # this run opened a VS Code window (to make the profile): open_
 WINDOW_AT=0  # $SECONDS when that window was open: the settings step writes settings.json once more, that window's settle time later
 WINDOW_MARK=""  # --window-mark FILE: made when this run opened a VS Code window, so a setup run around it doesn't open another
 PROFILE=""  # --profile NAME (macOS): the VS Code profile the extensions, settings and icons go into; else the user's own
-NAME="Agentic Works"  # --name NAME: on Linux, whose VS Code of its own this is (its folders, launcher and icon); note 107
+NAME="Agentic Works"  # --name NAME: on Linux, whose VS Code of its own this is (its folders, launcher and icon); note 811
 ICON_FILE=""  # --icon FILE: on Linux, the PNG or SVG the desktop entry shows
 OWN=0  # 1 on Linux: Agentic Works' own VS Code, on the folders below; the user's own VS Code is never called
 SLUG="" OWN_ROOT="" OWN_DATA="" OWN_EXT="" OWN_SHARED=""
@@ -333,7 +333,7 @@ slug_of() {  # $1 = a name: lowercase, each run of other characters than a-z and
   printf '%s\n' "$out"
 }
 
-set_own_folders() {  # on Linux: Agentic Works' own VS Code's folders, for NAME (note 107); --profile is refused there
+set_own_folders() {  # on Linux: Agentic Works' own VS Code's folders, for NAME (note 811); --profile is refused there
   [ "$OS" = macos ] && return 0
   if [ -n "$PROFILE" ]; then
     printf 'agentic-works-install: --profile is gone on Linux: Agentic Works has a VS Code of its own; update the command that ran this\n' >&2
@@ -358,7 +358,7 @@ is_cursor() {  # true when $1, or what it links to, lives in a Cursor folder: Cu
 }
 
 CURSOR_CODE=""  # a `code` on the PATH that opens Cursor, passed over
-OWN_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agentic-works"  # every name's own VS Code is in a folder in it (note 107)
+OWN_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agentic-works"  # every name's own VS Code is in a folder in it (note 811)
 
 is_own_code() {  # $1 = a `code`: true when it is an Agentic Works VS Code's <root>/bin/code, never VS Code itself
   local r
@@ -751,7 +751,7 @@ EOF_VERSION
   CODE_VERSION=$first
 }
 
-code_argv() {  # CODE_ARGV = VS Code's CLI, the one way it is run: on Linux on Agentic Works' own folders (note 107); on
+code_argv() {  # CODE_ARGV = VS Code's CLI, the one way it is run: on Linux on Agentic Works' own folders (note 811); on
   # macOS in --profile's profile, and as root with the --user-data-dir it insists on
   if [ "$OWN" = 1 ]; then
     CODE_ARGV=("$CODE" --user-data-dir "$OWN_DATA" --extensions-dir "$OWN_EXT" --shared-data-dir "$OWN_SHARED")
@@ -866,7 +866,7 @@ own_running() {  # on Linux: true while Agentic Works' own VS Code runs (the hel
 }
 
 vscode_open() {  # true while VS Code's app runs here: a local window or a Remote one, which can't be told apart here.
-  # On Linux only Agentic Works' own VS Code matters; the user's own is never looked at (note 107)
+  # On Linux only Agentic Works' own VS Code matters; the user's own is never looked at (note 811)
   if [ "$OWN" = 1 ]; then own_running; return; fi
   have pgrep || return 1
   case $OS in
@@ -892,7 +892,7 @@ ask_vscode_closed() {  # before the standalone extensions go: open local windows
 
 check_standalone() {  # the standalone five would clash with Agentic Works (the same command ids): uninstall them, or stop
   local installed id found="" failed="" names rc
-  [ "$OWN" = 1 ] && return 0  # on Linux Agentic Works' own extensions folder has none of them (note 107)
+  [ "$OWN" = 1 ] && return 0  # on Linux Agentic Works' own extensions folder has none of them (note 811)
   skipped standalone "Standalone extensions" && return 0
   find_code || return 0  # no VS Code, no extensions
   installed=$(installed_extensions)
@@ -1078,14 +1078,14 @@ ensure_companions() {  # Claude Code and ChatGPT (Perch runs their claude and co
   fi
 }
 
-# ---- Linux: the launcher and the icon of Agentic Works' own VS Code (note 107) --------------------------------------
+# ---- Linux: the launcher and the icon of Agentic Works' own VS Code (note 811) --------------------------------------
 
 LAUNCHER=""  # ~/.local/bin/<slug>: runs VS Code on Agentic Works' own folders; the icon runs it, a company's command too
 DESKTOP=""   # the desktop entry, in the app launcher
 
 launcher_text() {  # the launcher script: the code found now, written in; if that one is gone, the first non-Cursor `code`
   printf '#!/usr/bin/env bash\n'
-  printf "# %s: Agentic Works' own VS Code, on folders of its own (written by agentic-works-install; note 107)\n" "$NAME"
+  printf "# %s: Agentic Works' own VS Code, on folders of its own (written by agentic-works-install; note 811)\n" "$NAME"
   printf 'code=%q\ndata=%q\next=%q\nshared=%q\n' "$CODE" "$OWN_DATA" "$OWN_EXT" "$OWN_SHARED"
   printf 'own=%q\n' "$OWN_HOME"  # its bin/code, and any other name's, runs a launcher: never taken for VS Code
   printf 'slug=%q\n' "$SLUG"
@@ -1179,7 +1179,7 @@ ensure_launcher() {
   launcher_now=$(launcher_text)
   desktop_now=$(desktop_text "$icon")
   if [ "$(cat "$LAUNCHER" 2> /dev/null)" != "$launcher_now" ]; then
-    # the dock (note 107): a VS Code that a launcher from before it started shows under VS Code's icon until it is
+    # the dock (note 811): a VS Code that a launcher from before it started shows under VS Code's icon until it is
     # started again; a reload doesn't do it
     if [ -f "$LAUNCHER" ] && ! grep -q SNAP_INSTANCE_NAME "$LAUNCHER" 2> /dev/null && own_running; then restart=1; fi
     { mkdir -p "${LAUNCHER%/*}" && printf '%s\n' "$launcher_now" > "$LAUNCHER" && chmod 755 "$LAUNCHER"; } 2>> "$LOG" ||
@@ -1187,14 +1187,14 @@ ensure_launcher() {
     DOCK_RESTART=$restart  # once the launcher that gives it is there
     changed=1
   fi
-  # <root>/bin/code runs the launcher; the settings step puts it first on the PATH of its own terminals (note 107)
+  # <root>/bin/code runs the launcher; the settings step puts it first on the PATH of its own terminals (note 811)
   shim_now=$(printf '#!/usr/bin/env bash\nexec %q "$@"' "$LAUNCHER")
   if [ "$(cat "$OWN_ROOT/bin/code" 2> /dev/null)" != "$shim_now" ]; then
     { mkdir -p "$OWN_ROOT/bin" && printf '%s\n' "$shim_now" > "$OWN_ROOT/bin/code" && chmod 755 "$OWN_ROOT/bin/code"; } \
       2>> "$LOG" || { step_end failed "couldn't write $OWN_ROOT/bin/code"; return 0; }
     changed=1
   fi
-  # the helper, kept for the launcher, which runs its ai-icon as it starts VS Code (note 107): this installer's own
+  # the helper, kept for the launcher, which runs its ai-icon as it starts VS Code (note 811): this installer's own
   if helper_src=$(helper_path) && [ -f "$helper_src" ] && [ "$(file_sum "$helper_src")" != "$(file_sum "$OWN_HELPER")" ]; then
     cat "$helper_src" > "$OWN_HELPER" 2>> "$LOG" || { step_end failed "couldn't write $OWN_HELPER"; return 0; }
     changed=1
@@ -1298,7 +1298,7 @@ ensure_claude() {  # Claude Code's CLI, from Anthropic's installer (user-level: 
   fi
 }
 
-# ---- the skill packs (note 116): Trivialpowers, Superpowers and pstack installed, Trivialpowers alone on -------------
+# ---- the skill packs (note 251): Trivialpowers, Superpowers and pstack installed, Trivialpowers alone on -------------
 
 SP_WARNINGS=0  # this step's warnings: each is a line under it, and none fails the step or the run
 SP_IN="" SP_OFFED="" SP_ONED=""  # what the step did, for its line: installed, turned off, turned on
@@ -1339,7 +1339,7 @@ sp_cmd() {  # $1 = the program, then its arguments: run and logged; a failure wa
 
 sp_codex_list() {  # $1 = codex: the plugins installed from the packs' marketplaces, each marketplace's list flattened, one
   # after another; false when one is not a list. Never the whole list: signed in to ChatGPT, that first downloads Codex's
-  # remote plugin catalog wherever its copy is over 3 hours old (165 MB, about 90 s; note 116)
+  # remote plugin catalog wherever its copy is over 3 hours old (165 MB, about 90 s; note 251)
   local entry market seen=" " one all=""
   for entry in $SKILLPACKS_CODEX; do
     market=${entry%%|*} market=${market#*@}
@@ -1922,7 +1922,7 @@ apply_icons() {  # the activity bar's icons, the editor title bar's buttons but 
   look_step icons "Icons" vscode-layout "activity bar, editor title bar and panel trimmed" "couldn't write the icon layout; see $LOG"
   case $STEP_RESULT:$HELPER_OUT in
     skipped:*"already has an icon layout"*) step_say "to hide an icon, a title-bar button or a panel tab yourself, right-click it" ;;
-    done:?*) step_say "$HELPER_OUT" ;;  # the company file's activity bar, or why it wasn't used (note 102)
+    done:?*) step_say "$HELPER_OUT" ;;  # the company file's activity bar, or why it wasn't used (note 810)
   esac
 }
 
@@ -1956,7 +1956,7 @@ apply_ai_icon() {  # the company's own mark on the AI activity bar (note 101): i
   esac
 }
 
-open_own() {  # Linux, a first install (or root): Agentic Works' own VS Code, through the launcher, on --folder (note 107)
+open_own() {  # Linux, a first install (or root): Agentic Works' own VS Code, through the launcher, on --folder (note 811)
   local -a args=()
   [ -n "$FOLDER" ] && [ "$TRUST_FOLDER" = 1 ] && args+=(--disable-workspace-trust)
   [ -z "$FOLDER" ] || args+=("$FOLDER")
@@ -2195,7 +2195,7 @@ cleanup() {  # on exit: the log is kept, and named, when a step failed and somet
 finish() {
   printf '\n'
   tally
-  if [ "$DOCK_RESTART" = 1 ]; then  # a reload isn't enough (note 107's dock)
+  if [ "$DOCK_RESTART" = 1 ]; then  # a reload isn't enough (note 811's dock)
     printf 'Quit %s and start it again, to use Agentic Works %s with its windows under its own icon in the dock.\n' \
       "$NAME" "$AGENTIC_WORKS_VERSION"
     return 0

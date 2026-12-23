@@ -1,5 +1,5 @@
 'use strict';
-// "Needs you" (design note 122): which tickets and pages are waiting on him. Pure functions only: the checks gather
+// "Needs you" (design note 621): which tickets and pages are waiting on him. Pure functions only: the checks gather
 // the reads, the store keeps the records, and these decide what is a fact, how records merge and which are rows.
 const { mentionsOf, toText } = require('./adf');
 
@@ -278,7 +278,7 @@ function rowsOf(records, { confluenceOn }) {
   return rows.sort((a, b) => ms(b.time) - ms(a.time));
 }
 
-/** The rule a row comes in by (note 132): a ticket's reason, or one of a page's three. */
+/** The rule a row comes in by (note 610): a ticket's reason, or one of a page's three. */
 function ruleOf(row) {
   if (row.kind !== 'conf') return `jira.${row.why}`;
   if (row.why === 'mention') return row.where === 'comment' ? 'confluence.mentionComment' : 'confluence.mentionPage';

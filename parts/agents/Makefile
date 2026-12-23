@@ -1,7 +1,7 @@
 # The Agents part: its checks and tests, and Agentic Works Audio's development install and packaging
 #
 # Agentic Works is installed and released from the root Makefile, and the root's 'make release-publish' publishes
-# the audio extension too (note 115). Nothing here publishes.
+# the audio extension too (note 260). Nothing here publishes.
 
 VSCE = npx --yes @vscode/vsce
 

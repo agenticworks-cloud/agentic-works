@@ -970,7 +970,7 @@ withHome((home, claude) => {
   assert.ok(!isLink(folder + '/settings.json') && read(folder + '/settings.json') === '{"new":1}', 'kept, not linked');
 });
 
-// ---- Remove (note 205): removablePath says where removeFolder would delete, or why it won't, changing nothing; given
+// ---- Remove (note 230): removablePath says where removeFolder would delete, or why it won't, changing nothing; given
 // the profile's id, only that profile's folder, as the kernel sees it, passes (a link from its folder to another's: not)
 withHome((home, claude) => {
   const root = path.join(home, '.config/agentic-works/profiles');

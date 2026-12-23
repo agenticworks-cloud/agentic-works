@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The codebase search service, one per machine (design: docs/notes/206-codebase-search-across-repos.md, Building it).
+"""The codebase search service, one per machine (design: docs/notes/241-search.across-repos.md, Building it).
 
 usage: service.py [--version V] [--idle S]
 
@@ -14,7 +14,7 @@ One JSON object a line each way:
         the others: across.py; "roots" is then not needed)
     {"op": "status", "roots": [...]}                 ->  {"text": ...}
     {"op": "totals"}                                 ->  {"meaning": bool, "totals": {"repositories": {...}} | null}
-        (the index panel's totals, note 206: the copies kept up to date and those indexed, their files, sections and
+        (the index panel's totals, note 241: the copies kept up to date and those indexed, their files, sections and
         vectors, those searched by meaning and those set aside, and the copies switched off; null before a world)
     {"op": "stop"}                                   ->  {"ok": true}, then a clean stop
 
@@ -223,7 +223,7 @@ def _folders(roots):
 
 
 class Service:
-    """The machine's search service (note 206, Building it): its lock held, its indexer owned, searches answered on its
+    """The machine's search service (note 241, Building it): its lock held, its indexer owned, searches answered on its
     socket, a thread a connection. The searches have an embedding model of their own, at normal priority, so that a
     search never waits on the indexer's; it, and the copies' indexes with their vectors in memory, are let go after
     UNLOAD_S unused. Nothing starts until serve()."""
@@ -475,7 +475,7 @@ class Service:
             self._why = self._why or 'asked'
             self._stopping = True       # serve() stops; this answer is sent first, as _stop() waits for it
             return {'ok': True}
-        if op == 'totals':              # the index panel's totals (note 206): no roots, no check
+        if op == 'totals':              # the index panel's totals (note 241): no roots, no check
             try:
                 return self.totals()
             except Exception as e:
@@ -486,7 +486,7 @@ class Service:
         here = req.get('here') if op in ('search', 'status', 'files') else None
         if here is not None and not (isinstance(here, str) and os.path.isabs(here)):
             return {'error': 'here: an absolute folder'}
-        if op == 'files':               # the file list with a message (note 206, step 4): no roots, no check
+        if op == 'files':               # the file list with a message (note 241, step 4): no roots, no check
             if here is None:
                 return {'error': 'here: an absolute folder'}
             if self.world is None:
@@ -518,7 +518,7 @@ class Service:
             return {'text': f'codebase_search failed: {e}', 'error': True}
 
     def totals(self):
-        """The index panel's totals (note 206), read when it opens and at its refresh: over the copies search keeps up
+        """The index panel's totals (note 241), read when it opens and at its refresh: over the copies search keeps up
         to date (the world's roots, which the indexer's progress counts as copies), how many there are and how many are
         indexed: with an index, waiting for nothing (neither queued nor the job, as the progress counts the copies
         waiting) and not set aside; the files, sections and vectors their indexes hold, for this service's model, read
@@ -783,7 +783,7 @@ def upgrade(argv):
 def more_files(want=FILES):
     """Where fewer files may be open at once than `want` (256, on macOS, unless its parent raised it), up to `want`, as
     the hard limit allows: a search keeps a vectors file mapped, and open, for each copy it reads, as long as it holds
-    that copy's vectors (UNLOAD_S), and a search across repositories reads one a repository (note 206, Made fast on
+    that copy's vectors (UNLOAD_S), and a search across repositories reads one a repository (note 241, Made fast on
     2026-12-19). Windows has no such limit."""
     try:
         import resource

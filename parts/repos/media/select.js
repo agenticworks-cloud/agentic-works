@@ -1,4 +1,4 @@
-// Selecting rows on the Repos page (note 101, "Several rows…"): which rows are local, which share a place, and what a
+// Selecting rows on the Repos page (note 510, "Several rows…"): which rows are local, which share a place, and what a
 // click or a key does to the selection. Pure; under Node (tests) it is `module.exports`, in the webview `window.GannetSelect`.
 (function () {
   'use strict';

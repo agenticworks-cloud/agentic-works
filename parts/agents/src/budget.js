@@ -1,7 +1,7 @@
 'use strict';
 // The gateway budget in words: the footer's text and level, its hover and the panel, from the reader's state
 // (a Reading from budgetCommand.js, when it was read, a failure, a sign-in). Pure: no vscode, no I/O.
-// (Design: docs/notes/204-gateway-budget.md, "The footer", "The hover" and "The panel".)
+// (Design: docs/notes/231-profiles.gateway-budget.md, "The footer", "The hover" and "The panel".)
 const { fmtEta } = require('./meter');
 
 const OLD_MS = 900000;

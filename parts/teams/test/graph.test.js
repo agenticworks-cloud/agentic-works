@@ -68,7 +68,7 @@ test('getAll follows nextLink up to max', async () => {
   assert.strictEqual(fetch.calls.length, 2);
 });
 
-// ---- bytes: an image or a file's content (design 101, "Images and files")
+// ---- bytes: an image or a file's content (design 310, "Images and files")
 const blob = (status, buf, headers) => new Response(buf, { status, headers });
 
 test('bytes: the body and its type, with the token', async () => {
@@ -108,7 +108,7 @@ test('bytes: more than max is TooBig, from its length or its body', async () => 
   await assert.rejects(unsaid.bytes('/x', { max: 5 }), (e) => e instanceof TooBig);
 });
 
-// ---- stream: a file's content as it arrives, for Download and Open (design 101, "Images and files")
+// ---- stream: a file's content as it arrives, for Download and Open (design 310, "Images and files")
 test('stream: the body as it arrives and its type; a redirect followed without the token, https only; an error status is a GraphError', async () => {
   const { Readable } = require('stream');
   const fetch = fakeFetch([blob(302, null, { location: 'https://acme-my.sharepoint.com/dl/1?tempauth=x' }), blob(200, Buffer.from('doc'), { 'content-type': 'application/pdf; q=1' })]);

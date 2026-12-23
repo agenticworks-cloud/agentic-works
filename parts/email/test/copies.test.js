@@ -161,7 +161,7 @@ test("a deleted or a junk email's header says so", () => {
   assert.match(text, /^## Ben Carter, Dec 5 14:01$/m);
 });
 
-// ---- secrets hidden in the copies (note 123)
+// ---- secrets hidden in the copies (note 721)
 const { notice } = require('../src/secretHide');
 const j = (...p) => p.join('');
 const K = j('AKIA', 'IOSFODNN7', 'EXAMPLE');
@@ -242,7 +242,7 @@ test('clearAll releases every key and disposes the open list', () => {
   assert.ok(open.calls.some((c) => c[0] === 'dispose'));
 });
 
-// ---- the TL;DR made ahead (note 129): a copy's header carries its thread's, and the list of what needs him
+// ---- the TL;DR made ahead (note 630): a copy's header carries its thread's, and the list of what needs him
 const { formatThread } = require('../src/copies');
 const { stampOf } = require('../src/ahead');
 const { timeLine } = require('../src/frontTime');

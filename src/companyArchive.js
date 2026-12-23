@@ -1,4 +1,4 @@
-// The company file as one file: a small zip writer and reader, no dependency (note 137).
+// The company file as one file: a small zip writer and reader, no dependency (note 822).
 // Standard zip: local headers, central directory, end record; deflate on write, deflate or stored on read.
 // No zip64, no encryption. unpack checks every entry in memory first, so a bad archive writes nothing.
 const fs = require('node:fs');

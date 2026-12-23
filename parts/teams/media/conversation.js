@@ -8,7 +8,7 @@
   const ALLOWED = new Set(['p', 'br', 'b', 'i', 'u', 's', 'strong', 'em', 'code', 'pre', 'blockquote', 'ul', 'ol', 'li', 'a', 'span', 'div', 'at']);
   const DROP = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript', 'svg', 'math']);
 
-  // the Jira part's link rules, from the host (note 130)
+  // the Jira part's link rules, from the host (note 411)
   let linkRules = { site: null, pages: false, projects: [] };
   const ticketed = (node) => jiraLinks.linkTicketKeys(node, linkRules.projects, d, (key) => vscode.postMessage({ type: 'openTicket', key }));
   jiraLinks.takeJiraClicks(d, () => linkRules, (x) => vscode.postMessage(x));
@@ -22,7 +22,7 @@
   header.append(title, members);
   const list = el('div', 'messages');
   const composer = el('div', 'composer');
-  // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 111) ----
+  // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 224) ----
   const chatLink = el('a', 'link pill', 'Ask');   // Sean, 2026-12-01: "Ask"
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
   // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip");
@@ -43,7 +43,7 @@
     for (const b of d.querySelectorAll('.react-bar button.ask')) b.hidden = !on;
   };
   const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
-  // A finger can't hover (Agentic Works' note 101, Buttons a finger can reach): a tap on a message shows its hover bar as
+  // A finger can't hover (note 101, Buttons a finger can reach): a tap on a message shows its hover bar as
   // a hover does, until a tap elsewhere, and a redrawn message keeps it (messageEl). A finger's or a pen's tap, not a
   // mouse's click: its hover shows the bar. A scroll ends in a pointercancel, with no pointerup, so it changes nothing;
   // a finger dragged where nothing scrolls ends in a pointerup, but one more than TAP_SLOP_PX from where it went down is
@@ -116,7 +116,7 @@
     // preventDefault or not, without asking in a trusted workspace. Asked to as well, the host opened it a second time,
     // with openExternal, which asks first for a domain VS Code doesn't trust (2026-12-05). The exception is a link to the
     // Jira part's site: takeJiraClicks (above) takes a plain click on it for the Jira part and stops it at the document,
-    // so VS Code never sees it. And its projects' ticket keys in the text become links, which open there (note 130).
+    // so VS Code never sees it. And its projects' ticket keys in the text become links, which open there (note 411).
     ticketed(b);
     const lines = (b.textContent.match(/\n/g) || []).length + b.querySelectorAll('br, p, li, div').length;
     if (lines > CLAMP_LINES || b.textContent.length > 600) b.classList.add('clamped');
@@ -230,7 +230,7 @@
     return box;
   }
 
-  // ---- images and files (design 101, "Images and files"). The page asks the host for each as it scrolls into view,
+  // ---- images and files (design 310, "Images and files"). The page asks the host for each as it scrolls into view,
   // naming it only by its message and index; the host fetches it and answers with a data URI or a card, kept here so a
   // redrawn message shows it at once.
   const DATA_IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]*$/;

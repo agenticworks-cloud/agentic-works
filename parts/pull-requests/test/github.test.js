@@ -1,5 +1,5 @@
 'use strict';
-// GitHub GraphQL client (design 101, "The query" and "Polling"); a fake request, never the network.
+// GitHub GraphQL client (design 530, "The query" and "Polling"); a fake request, never the network.
 const test = require('node:test'); const assert = require('node:assert');
 const { createClient, GitHubError, normalizeChecks } = require('../src/github');
 const page1 = require('./fixtures/list-page1.json');
@@ -127,7 +127,7 @@ test('normalizes status contexts', () => {
 });
 
 test('a commit status is marked as one, a check run is not', () => {
-  // A bot can hold a commit status pending until a person approves (design 101, "States", rule 6).
+  // A bot can hold a commit status pending until a person approves (design 530, "States", rule 6).
   const [status, untyped, run] = normalizeChecks([
     { __typename: 'StatusContext', context: 'sign-off', state: 'PENDING' },
     { context: 'old/ci', state: 'PENDING' },
@@ -207,7 +207,7 @@ test('more than 50 checks: a synthetic pending check keeps the row running, neve
   const [done] = (await createClient({ request: g.request }).detailPrs('tok', ['PR_7'])).prs;
   assert.strictEqual(rowState(done).rule, 9);
   // the review bot's blockers on the head: a pending commit status no longer counts, but checks past the first page
-  // may still be running (design 101, "States", rule 6)
+  // may still be running (design 530, "States", rule 6)
   const marker = Buffer.from(JSON.stringify({ blockers: ['touches control paths'], findings: [] })).toString('base64');
   node.reviews.nodes = [{ author: { login: 'review-bot' }, body: `<!-- pr-auto-review-findings: ${marker} -->`, state: 'COMMENTED',
     commit: { oid: node.headRefOid }, submittedAt: '2026-01-05T00:03:00Z' }];
@@ -231,7 +231,7 @@ test('GraphQL RATE_LIMITED and a 403 with no remaining points are rate waits unt
   await assert.rejects(call(fail(403, null, { 'x-ratelimit-remaining': '12' })), kindOf('http', { status: 403 }));
 });
 
-// The repo's tab (note 106, "The PR list" and "The PR page").
+// The repo's tab (note 520, "The PR list" and "The PR page").
 const node = (over = {}) => ({ ...detail.data.nodes[0], ...over });
 const RL = { remaining: 1, resetAt: 'r', cost: 1 };
 const pullOf = (pullRequest) => ok({ data: { repository: { pullRequest }, rateLimit: RL } });

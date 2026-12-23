@@ -81,7 +81,7 @@ test('dispose clears the faces timer', () => {
   sb.dispose(); assert.strictEqual(sb.faceTimer, null);
 });
 
-test("Not for you (note 132): Needs me and Clear all reach their handlers with each thread's id and email's, as strings; Clear all's 200 at most", () => {
+test("Not for you (note 610): Needs me and Clear all reach their handlers with each thread's id and email's, as strings; Clear all's 200 at most", () => {
   const calls = [];
   const { sb } = make({ handlers: { needsMe: (r) => calls.push(['needsMe', r]), clearAll: (rows) => calls.push(['clearAll', rows]) } });
   const v = ui.resolveSidebar(); const r = (m) => v.webview._receive(m);
@@ -95,7 +95,7 @@ test("Not for you (note 132): Needs me and Clear all reach their handlers with e
   sb.dispose();
 });
 
-test("Not for you's rows get their faces too (note 132)", () => {
+test("Not for you's rows get their faces too (note 610)", () => {
   const { sb } = make(); const v = ui.resolveSidebar();
   const row = (id, key) => ({ id, name: 'Kim', time: '1', subject: 's', preview: 'a newsletter', face: { key, name: 'Kim' }, clearable: true, draft: false, fold: true });
   sb.update(Object.assign(next(), { needs: { count: 0, line: '', note: null, rows: [], folded: [row('f1', 'kim@example.com')] } }));

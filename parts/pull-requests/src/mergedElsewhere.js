@@ -1,6 +1,6 @@
 'use strict';
 // A PR merged outside kestrel (on GitHub, by someone else) leaves the list like any closed PR. When one leaves, ask
-// GitHub whether it was merged, and if so tell perch, as the panel's merge does (design 101, "Merged elsewhere").
+// GitHub whether it was merged, and if so tell perch, as the panel's merge does (design 530, "Merged elsewhere").
 // One at a time; a failed lookup is logged and dropped, never retried.
 function createMergeWatch({ prByUrl, tokenFor, noteMerged, log = () => {} }) {
   let chain = Promise.resolve();

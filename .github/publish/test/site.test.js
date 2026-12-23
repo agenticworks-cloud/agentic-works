@@ -1,7 +1,7 @@
 'use strict';
 // Publish's second target, the site repo, on real local repos: after the code target, each passed merge's site/ goes to
 // the site repo as one commit, never further than the public code repo has got. Why:
-// docs/notes/138-the-site-through-review.md, "The shape".
+// docs/notes/930-site.through-review.md, "The shape".
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 const test = require('node:test');

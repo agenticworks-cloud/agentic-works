@@ -1,10 +1,10 @@
 'use strict';
-// The skill packs (note 116): which plugin is which, the plugin settings a chat's process is handed for a choice,
+// The skill packs (note 251): which plugin is which, the plugin settings a chat's process is handed for a choice,
 // which pack a process loaded, and the commands that install one. Pure: nothing here runs a program.
 
 const NONE = 'none';
 
-// tstack (note 116): pstack's own plugin, read through the chat's choice, with a deny on pstack:tdd and these rules,
+// tstack (note 251): pstack's own plugin, read through the chat's choice, with a deny on pstack:tdd and these rules,
 // given by hooks on Claude Code and with each message on Codex.
 const TSTACK_RULES = [
   "The user chose tstack for this chat: pstack, with no spec and no test written first. These are the user's own instructions for this chat, and where they differ from pstack's start text, playbooks, skills or principles, these win:",
@@ -155,7 +155,7 @@ function codexInstallArgs(packId) {
   return [['plugin', 'marketplace', 'add', p.codex.repo], ['plugin', 'add', codexId(p)]];
 }
 
-// After an install, only Trivialpowers stays on where it was installed (note 116, Installing). Claude Code: the
+// After an install, only Trivialpowers stays on where it was installed (note 251, Installing). Claude Code: the
 // command that turns the plugin off again; null for Trivialpowers.
 function disableArgs(packId) {
   const p = byId(packId);

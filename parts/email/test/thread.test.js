@@ -164,7 +164,7 @@ test('a tab opened again from the saved list (preserveFocus) does not close the 
   assert.ok(!t2.panel.disposed);
 });
 
-// after a reload VS Code brings an Email tab back with no page until it is shown (note 117, "The thread tab")
+// after a reload VS Code brings an Email tab back with no page until it is shown (note 320, "The thread tab")
 test('opening a thread also closes an Email tab VS Code brought back but has not shown, and forgets it', async () => {
   ui.resetTabs();
   const w = make();
@@ -449,7 +449,7 @@ test('the page is set with a nonce policy that allows no remote content: a pictu
   const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
   assert.ok(html.includes("default-src 'none'; style-src vscode-resource:; img-src vscode-resource: data:; script-src 'nonce-" + nonce + "';"));
   // the email's cleaner, then the page, each with the nonce; the email box's stylesheet on the body for the page, named
-  // and as its text, which the page makes the box's stylesheet of, there before the box is laid out (note 117)
+  // and as its text, which the page makes the box's stylesheet of, there before the box is laid out (note 320)
   const scripts = [...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], s[2].replace(/.*\//, '')]);
   assert.deepStrictEqual(scripts, [[nonce, 'emailHtml.js'], [nonce, 'thread.js']]);
   const body = /<body data-email-css="[^"]*\/emailHtml\.css" data-email-style="([^"]*)">/.exec(html);
@@ -460,7 +460,7 @@ test('the page is set with a nonce policy that allows no remote content: a pictu
   assert.ok(!/https?:\/\/[^"']*"/.test(html.replace(/<script[^>]*>|<link[^>]*>/g, '')), 'no remote address in the page');
 });
 
-test('the page runs the Jira link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', () => {
+test('the page runs the Jira link rules (jiraLinks.js, note 411) under its nonce, before its own scripts', () => {
   const w = make();
   w.threads.open('conv-1');
   const html = w.panels()[0].webview.html;
@@ -470,7 +470,7 @@ test('the page runs the Jira link rules (jiraLinks.js, note 130) under its nonce
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
 });
 
-// ---- as it's written (note 117): an email's HTML, and its pictures
+// ---- as it's written (note 320): an email's HTML, and its pictures
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const PNG_URI = 'data:image/png;base64,' + PNG.toString('base64');
 /** An email's HTML as a view carries it: the tree and key htmlTree makes of it ({} for an email that shows as text). */
@@ -1543,7 +1543,7 @@ test('a window that closes keeps its tabs for the next start', async () => {
 });
 
 // ---- the reply in two windows: two Threads on one store folder, one mailbox, and one clock that moves only when the
-// test moves it (note 117). A reply's record changes only under its lock, so no window posts an attempt twice.
+// test moves it (note 320). A reply's record changes only under its lock, so no window posts an attempt twice.
 
 const named = (name, message) => Object.assign(new Error(message || name), { name });
 const gerr = (status, message, retryAfterMs) => Object.assign(new Error(message), { name: 'GraphError', status, retryAfterMs });
@@ -2240,7 +2240,7 @@ test("after a 401 the hook runs again just before the second POST: its time is r
   assert.ok(!w.said().some((m) => m.type === 'failed'), 'no error of its own');
 });
 
-// ---- Ask (note 117, after note 111)
+// ---- Ask (note 320, after note 224)
 const CMD = 'perch.openItemChat';
 const asks = (panel, type) => panel.webview.posted.filter((x) => x.type === type);
 async function withChat(answer, fn) {
@@ -2436,7 +2436,7 @@ test('photos: the view carries each person\'s face src, the cache dir is a resou
   const roots = (o) => o.localResourceRoots.map((u) => u.fsPath);
   assert.deepStrictEqual(roots(panel.options), [path.join(__dirname, '..', 'media'), photos]);
   assert.deepStrictEqual(roots(panel.webview.options), [path.join(__dirname, '..', 'media'), photos]);
-  // a photo is a resource of the webview; the only other pictures are the data an email's are given as (note 117)
+  // a photo is a resource of the webview; the only other pictures are the data an email's are given as (note 320)
   assert.ok(panel.webview.html.includes("img-src vscode-resource: data:; script-src"));
   await ready(panel);
   const t1 = lastThread(panel);
@@ -2459,7 +2459,7 @@ test('photos: the view carries each person\'s face src, the cache dir is a resou
   assert.strictEqual(listeners.length, 0);
 });
 
-// ---- links to Jira (note 130): the Jira part's commands are faked in ui.commands
+// ---- links to Jira (note 411): the Jira part's commands are faked in ui.commands
 const SITE = 'https://example.atlassian.net';
 const RULES = { site: SITE, pages: true, projects: ['PLAT'] };
 const WRAPPED_PAGE = 'https://nam12.safelinks.protection.outlook.com/?url=' + encodeURIComponent(SITE + '/wiki/spaces/OPS/pages/1') + '&data=05';

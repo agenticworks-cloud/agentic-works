@@ -1,5 +1,5 @@
 'use strict';
-// chirp: Microsoft Teams in VS Code. Wires sign-in (design 201), Graph, the pollers, the sidebar and the conversation tabs.
+// chirp: Microsoft Teams in VS Code. Wires sign-in (design 311), Graph, the pollers, the sidebar and the conversation tabs.
 const vscode = require('vscode');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const crypto = require('crypto');
 const { createAuth, createTokenFileAuth, CHIRP_CLIENT_ID, claims, calendarIn, signInApp, adminConsentLink, clientIdProblem, tenantProblem, SignInNeeded, Offline, SignInCancelled, SignInFailed } = require('./auth');
@@ -39,7 +39,7 @@ const LISTS_KEY = 'chirp.lists';
 const OPEN_TABS_KEY = 'chirp.openTabs.v1';   // workspaceState: the conversation tabs open in this workspace (savedTabs.js)
 const CHANNELS_WANTED = 'chirp.channelsWanted';
 const MAIL_WANTED = 'chirp.mailWanted';
-const CALENDAR_WANTED = 'chirp.calendarWanted';   // Calendars.Read was granted once (note 128), as MAIL_WANTED
+const CALENDAR_WANTED = 'chirp.calendarWanted';   // Calendars.Read was granted once (note 313), as MAIL_WANTED
 const USER_SIGNED_OUT = 'chirp.userSignedOut';   // shared by windows, kept across reloads: only Sign In clears it
 const NO_TOKEN_FILE = 'Set teams.signIn.tokenFile to the token file to use.';
 const LOST = 'Signed out: sign in again';
@@ -82,7 +82,7 @@ function activate(context, deps = {}) {
   const cfg = (k) => vscode.workspace.getConfiguration('teams').get(k);
   const setMentionsOnly = (value) => vscode.workspace.getConfiguration('teams').update('needsYou.mentionsOnly', value, vscode.ConfigurationTarget.Global);
   const mentions = createMentionState(context.globalState);
-  // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 123). The service
+  // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 721). The service
   // is the Agents part's; a context without services (a test of its own) hides with the short placeholder.
   const secretUse = context.services ? context.services.use('secretValues') : undefined;
   if (secretUse) context.subscriptions.push(secretUse);
@@ -97,7 +97,7 @@ function activate(context, deps = {}) {
   // more after them; unwritten: a chat whose last message is a system event, by id, as its read found it: { last, empty }
   const s = { me: null, teams: [], chats: [], lastPreview: new Map(), counts: new Map(), status: null, throttle: null,
     signedOut: false, signIn: null, channels: 'off', chatPages: 1, moreChats: false, unwritten: new Map() };
-  // The sign-in other parts use (note 117), offered below once `auth` exists; its hooks look at auth when asked.
+  // The sign-in other parts use (note 320), offered below once `auth` exists; its hooks look at auth when asked.
   // `changed` tells them when a login starts or stops working, and when the account's data must be forgotten.
   const { service: signInService, changed: signInChanged, wantsMail } = createSignInService({
     signedIn: () => !s.signedOut && !!auth.account(), account: () => auth.account(), method: () => auth.method,
@@ -110,12 +110,12 @@ function activate(context, deps = {}) {
   let mailKey = 'unknown';
   const mailChanged = () => { const m = mailNow(); if (m !== mailKey) { mailKey = m; if (signedInKey === true) signInChanged('mail'); } };
   // every token read, Teams' own and the parts', may find what another window's step wrote (mail allowed there): the
-  // parts hear of it then (R38); the calendar state likewise (note 128)
+  // parts hear of it then (R38); the calendar state likewise (note 313)
   let lastToken = null;   // the token last read: a company app's calendar access is read from its scopes
   const readToken = async (read) => { const t = await read(); lastToken = t; mailChanged(); calendarChanged(); return t; };
-  // mail goes into a request only when it was granted before and a part wants it now (note 117)
+  // mail goes into a request only when it was granted before and a part wants it now (note 320)
   const mailAsked = () => methodNow() !== 'tokenFile' && !app.company && !!context.globalState.get(MAIL_WANTED) && wantsMail();
-  // The calendar permission (note 128), mail's rules with teams.calendar.show for "a part wants it". A company's app and
+  // The calendar permission (note 313), mail's rules with teams.calendar.show for "a part wants it". A company's app and
   // the token file carry what their token's scopes say (a token that lists none counts as having it until a 403).
   const calendarShown = () => cfg('calendar.show') !== false;
   const calendarAsked = () => methodNow() !== 'tokenFile' && !app.company && !!context.globalState.get(CALENDAR_WANTED) && calendarShown();
@@ -183,7 +183,7 @@ function activate(context, deps = {}) {
     }).catch(() => { /* an older VS Code */ });
   }
   function markAnswer() { conn.asOf = Date.now(); signalConnection(); }
-  // people's photos (design 120): cached under the extension's global storage; Graph is read when a photo is wanted, so g is late
+  // people's photos (design 330): cached under the extension's global storage; Graph is read when a photo is wanted, so g is late
   const photosDir = deps.photosDir || (context.globalStorageUri && context.globalStorageUri.fsPath ? path.join(context.globalStorageUri.fsPath, 'photos') : null);
   const faces = photosDir ? createFaces({ dir: photosDir, bytes: (p, o) => g.bytes(p, o) }) : null;
   const sidebar = new Sidebar(context.extensionUri, { meName: () => (s.me && s.me.displayName) || '', faces, photosDir });
@@ -223,12 +223,12 @@ function activate(context, deps = {}) {
   const methodNow = () => (auth.current() ? auth.current().method : null);
   const channelsOn = () => s.channels === 'enabled';
   const userOut = () => !!context.globalState.get(USER_SIGNED_OUT);
-  // Needs you (note 121): the chats waiting on Sean, kept in a folder of records every window shares. The Teams icon's
+  // Needs you (note 620): the chats waiting on Sean, kept in a folder of records every window shares. The Teams icon's
   // badge is a hidden, always empty view's, so it shows from the window's start, before the sidebar's webview is ever
   // opened; VS Code adds up the badges of a container's views, so the sidebar's own view carries none.
   const badgeView = vscode.window.createTreeView('chirp.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   context.subscriptions.push(badgeView);
-  // its badge adds Needs you's share and the meeting reminders' (note 128), their tooltips one under the other
+  // its badge adds Needs you's share and the meeting reminders' (note 313), their tooltips one under the other
   let needsBadge = { value: 0, tooltip: '' }, remindBadge = { value: 0, tooltip: '' };
   const showBadge = () => {
     badgeView.badge = { value: needsBadge.value + remindBadge.value, tooltip: [needsBadge.tooltip, remindBadge.tooltip].filter(Boolean).join('\n') };
@@ -241,19 +241,19 @@ function activate(context, deps = {}) {
       needsStore.rewriteAll((r) => hideRecord(r, hideShort));
     } catch (e) { log(e); throw e; }
   });
-  // Needs you's TL;DRs (note 129) are made and shown only while the Agents part is on, and its switch is too
+  // Needs you's TL;DRs (note 630) are made and shown only while the Agents part is on, and its switch is too
   const tldrOn = () => vscode.workspace.getConfiguration('agenticWorks').get('agents.enabled', true) !== false
     && vscode.workspace.getConfiguration('agents').get('needsYouTldr.enabled', true) !== false;
-  // Not for you (note 132): a row the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is on
+  // Not for you (note 610): a row the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is on
   // and the filter's own switch is too. Off, no run is asked for a verdict, and every row is in Needs you, as before
   const foldOn = () => tldrOn()
     && vscode.workspace.getConfiguration('agents').get('needsYouFilter.enabled', true) !== false;
-  // Needs you's counts (note 132), by day: the rows its rules let in, what the model moved, and what it left unjudged.
+  // Needs you's counts (note 610), by day: the rows its rules let in, what the model moved, and what it left unjudged.
   // Beside the records' folder, not in it: a Sign Out empties that, and leaves these, which hold no text
   const counts = createCounts({ dir: path.join(configDir, 'teams', 'counts'), now });
   // dispose() has run (the window closing, or Teams switched off): a TL;DR run still out keeps nothing and says nothing
   // (the output closes with the part), and a render after it, that run's or a poll's still out, writes neither the list
-  // nor a copy (note 129)
+  // nor a copy (note 630)
   let disposed = false;
   const mentionsOnly = () => cfg('needsYou.mentionsOnly') !== false;
   const needs = createNeedsCheck({
@@ -263,13 +263,13 @@ function activate(context, deps = {}) {
       const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
       return c ? `${t.name} › ${c.name}` : null;
     },
-    // the badge counts Needs you's rows only; the fold's go to the page as `folded` (note 132)
+    // the badge counts Needs you's rows only; the fold's go to the page as `folded` (note 610)
     onView: (v) => {
       needsBadge = v.badge; showBadge(); sidebar.update({ needs: { rows: v.rows, folded: v.folded, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
       tldrFiles(v);
     },
   });
-  // Needs you, ahead (note 129): after each poll, one window (the claims in files decide which) makes the TL;DR of each
+  // Needs you, ahead (note 630): after each poll, one window (the claims in files decide which) makes the TL;DR of each
   // row that has none for its newest message, newest first, one at a time (tldrReady and runTldr are below the polls)
   const tldrLog = (e) => { if (!disposed) log(e); };   // the output closes with Teams: a run still out says nothing
   const tldrPass = createAheadPass({
@@ -279,7 +279,7 @@ function activate(context, deps = {}) {
     wanted: () => needs.tldrWanted(), ready: tldrReady, run: runTldr, log: tldrLog,
   });
   sidebar.onClear((key) => needs.clear(key));
-  // Not for you (note 132): Needs me brings a row of the fold back up, and Clear all clears the fold's rows, each only
+  // Not for you (note 610): Needs me brings a row of the fold back up, and Clear all clears the fold's rows, each only
   // while its message is still the one the page showed it for
   sidebar.onNeedsMe(({ key, at }) => needs.needsMe(key, at));
   sidebar.onClearAll((rows) => needs.clearAll(rows));
@@ -319,7 +319,7 @@ function activate(context, deps = {}) {
     return s.chats.filter((c) => !isUnwritten(c)).map((c) => model.chatRow(c, meId, { mention: mentions.isFlagged(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null, hide: hideShort }));
   }
   /**
-   * Nobody wrote in it, as its read found for the last message it still has (note 101, "Chats nobody wrote in"): a 1:1
+   * Nobody wrote in it, as its read found for the last message it still has (note 310, "Chats nobody wrote in"): a 1:1
    * made from Start a chat and never written in, which Teams doesn't list. Not read yet, it shows.
    */
   function isUnwritten(c) {
@@ -392,7 +392,7 @@ function activate(context, deps = {}) {
       // a count never fails the chat's poll: what it throws (a message shape it doesn't expect) is logged
       if (claimed && alive()) { try { countNameCalls(c, messages, me); } catch (e) { log(e); } }
     }
-    // note 132's count of what a looser rule would let in: his first name typed in a group or meeting chat, today, with
+    // note 610's count of what a looser rule would let in: his first name typed in a group or meeting chat, today, with
     // no @mention. Ids only are keys, so a message and a chat count once a day; whatever the setting and the filter
     function countNameCalls(c, messages, me) {
       if (c.chatType === 'oneOnOne') return;
@@ -415,7 +415,7 @@ function activate(context, deps = {}) {
     await readAll(chats.filter((c) => judged.has(c.id) && !first.includes(c)));
     // "Checking…" ends with the window's first chat poll, also when the folder is another account's (none shows).
     // Either way what the poll wrote shows now, not when the folder's watcher hears it. Then the rows' TL;DRs
-    // (note 129), after every poll that ends, something new or not: the pass never starts by itself, so a run waiting
+    // (note 630), after every poll that ends, something new or not: the pass never starts by itself, so a run waiting
     // out its two or ten minutes goes at the first poll after them
     if (!stop && g0 === gen) { needs.polled(); tldrAfterPoll(); } else needs.render();
     if (stop) throw stop;
@@ -475,7 +475,7 @@ function activate(context, deps = {}) {
   }
   // Another window's Sign Out is first seen here: as a poll it refused (signedOut, above) or, this window's sign-in
   // lost already, at a try to sign in again (retry). The list of what needs him goes then, as the Sign Out's own
-  // window takes it away; one of an older build doesn't (note 129)
+  // window takes it away; one of an older build doesn't (note 630)
   function watchForSignIn() {
     const retry = async () => {
       if (userOut()) { mirror.dropList(); return; }
@@ -649,7 +649,7 @@ function activate(context, deps = {}) {
    * @returns 'allowed' | 'cancelled' (Teams' own Cancel, or nothing was asked) | 'failed'
    */
   function enableMail() { return extraStep(() => ({ mail: true, calendar: calendarAsked() }), MAIL_WANTED); }
-  /** The calendar step (note 128), as the mail step, with mail kept when it is wanted. */
+  /** The calendar step (note 313), as the mail step, with mail kept when it is wanted. */
   function enableCalendar() { return extraStep(() => ({ mail: mailAsked(), calendar: true }), CALENDAR_WANTED); }
   /** At a sign-in: mail and calendar, whichever is wanted, in one step. */
   function enableExtras() { return extraStep(() => ({ mail: mailAsked(), calendar: calendarAsked() }), null); }
@@ -714,7 +714,7 @@ function activate(context, deps = {}) {
 
   const chatPoller = addPoller(pollChats, CHAT_LIST_MS);
 
-  // ---- Today (note 128): today's meetings for the sidebar, read while signed in with the calendar shown and allowed
+  // ---- Today (note 313): today's meetings for the sidebar, read while signed in with the calendar shown and allowed
   const COULDNT_REFRESH = "Couldn't refresh the calendar";
   const NO_ACCESS = { company: "Your company's app doesn't include calendar access.", tokenFile: "The token file's sign-in doesn't include calendar access." };
   // meetings: as read, with their links, which the clicks need and the page doesn't get. forbidden: a 403 said this
@@ -727,7 +727,7 @@ function activate(context, deps = {}) {
   const ownApp = () => methodNow() !== 'tokenFile' && !app.company;
   const signedInNow = () => signedInKey === true && !s.signedOut;
   const localDay = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-  // the Calendar tab (note 128): the week or month, read only while signed in with the calendar allowed. Without access
+  // the Calendar tab (note 313): the week or month, read only while signed in with the calendar allowed. Without access
   // (not asked, refused, or after a 403) it reads and logs nothing: null, an empty grid, until a grant or Refresh
   const calendarTab = createCalendarTab({ vscode, context, now, log, signedIn: signedInNow, timers: { set: setTimeoutFn, clear: clearTimeoutFn },
     read: async (from, to) => {
@@ -770,7 +770,7 @@ function activate(context, deps = {}) {
       cal.error = COULDNT_REFRESH; sendCalendar(); return;
     }
     if (g0 !== gen) return;
-    // Today shows the day's; the reminders get the whole read (note 128)
+    // Today shows the day's; the reminders get the whole read (note 313)
     Object.assign(cal, { meetings: onDay(all, at), remind: all, day: localDay(at), error: null });
     sendCalendar();
     remindTick();
@@ -850,13 +850,13 @@ function activate(context, deps = {}) {
     return openOutside(m.webLink);
   }
   async function joinMeeting(id) { const m = meetingOf(id); if (m) await openOutside(m.joinUrl); }
-  /** Join clicked in Today or the Calendar tab's card: the meeting's reminders end too (note 128). */
+  /** Join clicked in Today or the Calendar tab's card: the meeting's reminders end too (note 313). */
   async function joinClicked(id) {
     if (reminders) reminders.host.joined(id).catch(log);
     await joinMeeting(id);
   }
 
-  // ---- meeting reminders (note 128): a host per account, its state in that account's own folder. On while signed in
+  // ---- meeting reminders (note 313): a host per account, its state in that account's own folder. On while signed in
   // with the calendar shown and allowed and teams.calendar.remind on; the companion (Agentic Works Audio) is asked for
   // by its commands, wherever it runs
   const REMIND = '_agenticWorks.notify.remind', ANSWERS = '_agenticWorks.notify.answers';
@@ -979,7 +979,7 @@ function activate(context, deps = {}) {
     saveLists();
   }
   const teamsPoller = addPoller(pollTeams, TEAMS_MS);
-  // A channel row of Needs you (note 121), on the channel pass: the message that keeps it there, deleted, gone (404) or
+  // A channel row of Needs you (note 620), on the channel pass: the message that keeps it there, deleted, gone (404) or
   // in a team he has left (403), takes it out; else his newest reply in its thread, or post in the channel, answers it
   async function checkChannel(c, me, alive) {
     let message;
@@ -990,7 +990,7 @@ function activate(context, deps = {}) {
     if (message && message.deletedDateTime) { needs.gone(c.key, c.messageId, alive); return; }
     const replies = await api.postReplies(g, c.teamId, c.channelId, c.postId, { top: 20 });
     const { posts } = await api.channelMessages(g, c.teamId, c.channelId, { top: 20 });
-    // the posts only, not their replies: a reply of his under another post doesn't answer (note 121's known limits)
+    // the posts only, not their replies: a reply of his under another post doesn't answer (note 620's known limits)
     const his = replies.concat(posts).filter((m) => fromPerson(m) && m.from.user.id === me.id).map((m) => m.createdDateTime);
     const newest = his.reduce((a, t) => (!a || Date.parse(t) > Date.parse(a) ? t : a), null);
     if (newest) needs.channelAnswered(c.key, newest, alive);
@@ -1023,11 +1023,11 @@ function activate(context, deps = {}) {
     }
     needs.render();
     if (stop) throw stop;
-    if (g0 === gen) tldrAfterPoll();   // the rows' TL;DRs (note 129), as after a chat poll
+    if (g0 === gen) tldrAfterPoll();   // the rows' TL;DRs (note 630), as after a chat poll
   }
   const mentionPoller = addPoller(pollMentions, MENTIONS_MS);
 
-  // A run's read throttled, Microsoft out of reach, or the sign-in lost (note 129): as every other reader here, the
+  // A run's read throttled, Microsoft out of reach, or the sign-in lost (note 630): as every other reader here, the
   // round stops there, and no run goes until a poll ends. Only the pass's own reads hold it: the pollers' s.throttle
   // is one slot for them all, which a tab closed while throttled leaves set
   let tldrHeld = false;
@@ -1036,10 +1036,10 @@ function activate(context, deps = {}) {
     tldrHeld = false;
     tldrPass.kick().catch(tldrLog);
   }
-  /** A row left unjudged (note 132), counted by why: `teams.<rule>.unjudged.<why>`, keyed as every count of a row is,
+  /** A row left unjudged (note 610), counted by why: `teams.<rule>.unjudged.<why>`, keyed as every count of a row is,
    *  by its key and the time of the message that put it there (a TL;DR item's `key` and `at`). */
   const countUnjudged = (item, why) => counts.add(`teams.${item.rule}.unjudged.${why}`, `${item.key}|${item.at}`);
-  // A TL;DR run could go now (note 129): the switch on, signed in as someone known and no Sign Out begun (its first
+  // A TL;DR run could go now (note 630): the switch on, signed in as someone known and no Sign Out begun (its first
   // step marks it, before its awaits), nothing held, and the Agents part able to run one. Its command missing (the
   // part off, or not installed) throws or answers nothing: not ready, either way
   async function tldrReady() {
@@ -1049,7 +1049,7 @@ function activate(context, deps = {}) {
     if (!can()) return false;
     try {
       const r = await vscode.commands.executeCommand('perch.itemLinesReady');
-      // the day's runs used (note 132): with the filter on, each row waiting on a run for the message that put it there
+      // the day's runs used (note 610): with the filter on, each row waiting on a run for the message that put it there
       // stays in Needs you unjudged, and is counted so (once a day, as every count)
       if (r && r.ok !== true && r.cap === true && foldOn()) {
         for (const item of needs.tldrWanted()) if (!item.talk) countUnjudged(item, 'cap');
@@ -1059,12 +1059,12 @@ function activate(context, deps = {}) {
     } catch (e) { return false; }
   }
   /**
-   * One conversation's TL;DR (note 129): its newest part read (a chat's newest 50 messages; a channel's post that
+   * One conversation's TL;DR (note 630): its newest part read (a chat's newest 50 messages; a channel's post that
    * mentions him and its newest 50 replies), and other people's messages after his last, hidden, handed to the Agents
    * part, the message that put the row there marked. Its lines are kept unless the account signed out, or changed, or
    * the switch went off, meanwhile, and only if the answer is of the shape this build keeps.
    *
-   * Not for you (note 132): with the filter on (foldOn) the run is asked to judge, and its verdict on that message is
+   * Not for you (note 610): with the filter on (foldOn) the run is asked to judge, and its verdict on that message is
    * kept with the lines (verdictOf). A run for that message, not talk's, that leaves the row unjudged is then counted
    * by why: the message not read whole, no verdict this build keeps, or no run made (no lines, not kept, or thrown).
    * One stopped by a Sign Out or a switch meanwhile is his doing, not a failure, and isn't, however it ends (Ruling 9).
@@ -1119,7 +1119,7 @@ function activate(context, deps = {}) {
     return { made: true };
   }
   /**
-   * A run's verdict as the record keeps it (note 132): `asks` and `kind` as the Agents part answered them, `for` the
+   * A run's verdict as the record keeps it (note 610): `asks` and `kind` as the Agents part answered them, `for` the
    * time of the message that put the row there, `at` when the answer was made, and `question`, whether a question of
    * theirs keeps the row up whatever the verdict (asksQuestion): in a one-to-one, in any of the messages the run read;
    * for an @mention, in that message; else none. Null for an answer with no verdict, or one not of the shape this build
@@ -1147,8 +1147,8 @@ function activate(context, deps = {}) {
     return (await api.chatMessages(g, item.key.slice('chat:'.length), { top: 50 })).messages;
   }
   /**
-   * A conversation's TL;DR (note 129) for Ask and the copies, by its Needs you record's key: the record's while it
-   * reaches the message that put the row there (talk's runs wait 15 minutes, note 132, so it may be behind the newest),
+   * A conversation's TL;DR (note 630) for Ask and the copies, by its Needs you record's key: the record's while it
+   * reaches the message that put the row there (talk's runs wait 15 minutes, note 610, so it may be behind the newest),
    * the switch is on, the folder is this window's account's and its row shows by today's switches; else null.
    */
   function tldrOf(key) {
@@ -1158,10 +1158,10 @@ function activate(context, deps = {}) {
     return why ? recordTldr(r, why.message) : null;
   }
   /**
-   * The TL;DRs in the files an agent reads (note 129), at each render of Needs you: after a change of its folder (this
+   * The TL;DRs in the files an agent reads (note 630), at each render of Needs you: after a change of its folder (this
    * window's or another's), a poll, or a switch. An open copy is written again when its TL;DR came, changed or went;
    * and the list of what needs him, while this account's rows show, Needs you has checked and the switch is on, is
-   * written when its text changed: Needs you's rows, then the fold's (note 132), each with its kind's words. Neither
+   * written when its text changed: Needs you's rows, then the fold's (note 610), each with its kind's words. Neither
    * stops the render: a write that fails is logged. After dispose(), neither.
    */
   function tldrFiles(v) {
@@ -1200,7 +1200,7 @@ function activate(context, deps = {}) {
   // Copies written before they were hidden go, once; then the copies no window shows any more (a window that died with
   // tabs open), before any tab loads
   clearOnce(copiesDir, () => { try { mirror.clearAll(); } catch (e) { log(e); throw e; } });
-  // the list of what needs him (note 129) is kept only while the copies and the TL;DR switch are on: one left from
+  // the list of what needs him (note 630) is kept only while the copies and the TL;DR switch are on: one left from
   // before either went off while no window ran (another machine's settings, say) goes now
   if (cfg('agentFiles') === false || !tldrOn()) mirror.dropList();
   try {
@@ -1212,7 +1212,7 @@ function activate(context, deps = {}) {
     copiesOpen.sweep(copies);
   } catch (e) { log(e); }
   /**
-   * For the Agents part (note 111, *A tab that read an item*): the Open chat spec of the conversation a copy of chirp's
+   * For the Agents part (note 224, *A tab that read an item*): the Open chat spec of the conversation a copy of chirp's
    * holds, a .teams file under ~/.cache/agentic-works/copies/teams, or current.teams at the top of ~/.cache/agentic-works,
    * as its Ask would send it; null for any other file. Only the copy's head is read.
    */
@@ -1252,7 +1252,7 @@ function activate(context, deps = {}) {
   });
   sidebar.onOpen((ref) => { try { conversations.open(ref); } catch (e) { log(e); } });
   // the Jira part's link rules (which links its tickets and pages are): asked now; again 2, 5, 15 and 45 s on, as the Jira
-  // part, starting with this window, signs in and checks Confluence (note 130); then every few minutes; and a tab asks
+  // part, starting with this window, signs in and checks Confluence (note 411); then every few minutes; and a tab asks
   // again when it comes into view
   const askLinkRules = () => conversations.refreshLinkRules().catch((e) => log(e));
   askLinkRules();
@@ -1288,11 +1288,11 @@ function activate(context, deps = {}) {
     }
   }
 
-  // other parts' sign-in (note 117); a context without services (Teams' own tests) offers nothing
+  // other parts' sign-in (note 320); a context without services (Teams' own tests) offers nothing
   if (context.services) context.subscriptions.push(context.services.offer('microsoftSignIn', signInService));
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('chirp.sidebar', toldSideBar(context, 'chirp.sidebar', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
-    // a window coming forward also checks the reminders: the start-time dialog shows in the window in front (note 128)
+    // a window coming forward also checks the reminders: the start-time dialog shows in the window in front (note 313)
     vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conversations.onFocus(); remindTick(); } }),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel, state) => conversations.restore(panel, state) }),
     // the Calendar tab, as it was at the reload; with teams.calendar.show off it isn't brought back
@@ -1305,9 +1305,9 @@ function activate(context, deps = {}) {
       if (e.affectsConfiguration('teams.agentFiles')) { if (cfg('agentFiles') === false) mirror.clearAll(); else needs.render(); }
       if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
       if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); redrawBells(); remindTick(); }
-      // the TL;DR switch (note 129), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
+      // the TL;DR switch (note 630), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
       // off, the list goes, and the render writes the open copies again without their TL;DRs. Not for you's filter
-      // (note 132) likewise: the rows fold, or come back up, by the verdicts kept, with no run for a verdict alone
+      // (note 610) likewise: the rows fold, or come back up, by the verdicts kept, with no run for a verdict alone
       if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter') || e.affectsConfiguration('agenticWorks.agents')) {
         if (!tldrOn()) mirror.dropList();
         needs.render(); tldrPass.kick().catch(tldrLog);
@@ -1452,8 +1452,8 @@ function activate(context, deps = {}) {
     try { await pollCalendar(); } catch (e) { if (!(e && (e.status === 429 || e.status === 503))) onPollError(e); }
   }
   function dispose() {
-    disposed = true;   // first: nothing of the TL;DRs lands after this (note 129)
-    // switched off, nothing keeps current.teams or the list of what needs him (note 129) up to date, so both go; the
+    disposed = true;   // first: nothing of the TL;DRs lands after this (note 630)
+    // switched off, nothing keeps current.teams or the list of what needs him (note 630) up to date, so both go; the
     // Calendar tab goes too (it holds this account's meetings and its clicks would reach this activation)
     if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); mirror.dropList(); } else saved.windowClosing();
     clearIntervalFn(linkTimer); for (const t of linkSoon) clearTimeoutFn(t);
@@ -1489,7 +1489,7 @@ function activate(context, deps = {}) {
   current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows, needs, needsStore,
     // the calendar permission, for tests
     calendar: { now: calendarNow, allow: allowCalendar, shown: calendarShown },
-    // the meeting reminders (note 128), for tests: the account's folder (null while none runs) and a tick now
+    // the meeting reminders (note 313), for tests: the account's folder (null while none runs) and a tick now
     reminders: { dir: () => (reminders ? reminders.dir : null), tick: () => (reminders ? reminders.host.tick() : Promise.resolve()) } };
   return current;
 }
@@ -1503,7 +1503,7 @@ async function confirmStop() {
   return true;
 }
 
-// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+// the side bar's view at a start (note 101): the view tells Agentic Works when it shows or hides
 const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop, CHAT_LIST_MS };

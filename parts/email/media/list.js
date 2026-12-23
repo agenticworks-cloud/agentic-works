@@ -8,7 +8,7 @@
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const post = (m) => vscode.postMessage(m);
   const btn = (label, cls, fn) => { const b = el('button', cls || '', label); b.type = 'button'; b.addEventListener('click', fn); return b; };
-  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // the side bar dragged closed (note 101, 2026-12-20): the host hears when this view is at the side
   // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width
   let atMinWidth = false;
   const saySideBarWidth = () => { const w = window.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; vscode.postMessage({ type: 'sideBarNarrow', narrow: n }); } };
@@ -22,7 +22,7 @@
   needsHead.append(needsTw, needsName, needsLine);
   const needsNote = el('div', 'note needs-note'); needsNote.hidden = true;
   const needsList = el('div', 'list needs-list'); needsList.setAttribute('role', 'list'); needsList.setAttribute('aria-label', 'Needs you');
-  // Not for you (note 132): the threads a model is sure ask nothing of him, after Needs you's list, while there are
+  // Not for you (note 610): the threads a model is sure ask nothing of him, after Needs you's list, while there are
   // any. Its line, with their count, opens and closes them: closed at first, and as he leaves it for the page's life.
   // Its name says the model put them there, so it reads as the model's call to check.
   const FOLD_NAME = 'Not for you — model\'s guess';
@@ -99,7 +99,7 @@
     cantRead: ["Couldn't read your mail.", null, null],
   };
 
-  // Your own rules (note 139). The line under a row's subject that the page opened: Add rule's ({ add: the email's id })
+  // Your own rules (note 611). The line under a row's subject that the page opened: Add rule's ({ add: the email's id })
   // or a rule's ({ rule: the thread's id }), one at a time, kept through every state while its row can still have it.
   // The extension's line (state.ruleLine, how Add rule went) is drawn on its Inbox row while none of these is open
   let openLine = null;
@@ -251,7 +251,7 @@
     const body = el('div', 'body');
     const top = el('div', 'line top');
     top.append(el('span', 'name', r.name));
-    // a row his rule let in (note 139): "· your rule" after the name, and the mark when its sender wasn't confirmed
+    // a row his rule let in (note 611): "· your rule" after the name, and the mark when its sender wasn't confirmed
     if (r.rule) {
       const mine = lineButton('your rule', 'your-rule', () => openRuleLine({ rule: r.id }));
       mine.title = ruleText('Your rule:', r.rule);
@@ -266,13 +266,13 @@
     top.append(el('span', 'time', r.time));
     const sub = el('div', 'line subject-line');
     sub.append(el('span', 'subject', r.subject));
-    // a row of Not for you (note 132): Needs me, beside its Clear, brings it back up for the email it was shown for
+    // a row of Not for you (note 610): Needs me, beside its Clear, brings it back up for the email it was shown for
     if (r.fold) {
       const m = btn('Needs me', 'needs-me', (e) => { e.stopPropagation(); post({ type: 'needsMe', id: r.id, emailId: r.emailId }); });
       m.title = 'Needs me: back to Needs you';
       sub.append(m);
     }
-    // an Inbox row that can have a rule (note 139): Needs me opens Add rule's line
+    // an Inbox row that can have a rule (note 611): Needs me opens Add rule's line
     if (r.needsMe) {
       const m = btn('Needs me', 'needs-me', (e) => { e.stopPropagation(); openRuleLine({ add: r.emailId }); });
       m.title = 'Needs me: emails like this one in Needs you';

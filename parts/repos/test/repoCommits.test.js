@@ -1,5 +1,5 @@
 'use strict';
-// Reading a branch's commits for the repo tab (note 109, call 20): at most 30, what GitHub says of the branch, and the
+// Reading a branch's commits for the repo tab (note 521, call 20): at most 30, what GitHub says of the branch, and the
 // words for a failure.
 const assert = require('assert');
 const { readCommits, readCommit, isSha, COMMITS_SHOWN } = require('../src/repoCommits.js');
@@ -67,7 +67,7 @@ const fake = (o = {}) => {
       { ok: false, error: { kind: 'notFound', message: 'GitHub has no acme/widgets that lee can read.' } });
   }
   // an empty repo: GitHub reads the repo, its default branch main, but has no branch at all and answers the list 409
-  // "Git Repository is empty.": the words of an empty repo, never those of a missing branch (note 109, call 39)
+  // "Git Repository is empty.": the words of an empty repo, never those of a missing branch (note 521, call 39)
   {
     const { client } = fake({ hasBranch: async () => false, listCommits: async () => { throw new GitHubError('empty', 409, 'Git Repository is empty.'); } });
     assert.deepStrictEqual(await readCommits({ client, ...REPO, branch: 'main' }),

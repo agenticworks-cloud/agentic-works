@@ -1,5 +1,5 @@
 'use strict';
-// Which emails count (note 117): the rules for checks 2 and 3, as pure functions over Graph's message shape. The
+// Which emails count (note 320): the rules for checks 2 and 3, as pure functions over Graph's message shape. The
 // check reads sender and type first and the headers last, since the headers cost a Graph call for each message.
 
 const crypto = require('node:crypto');
@@ -55,7 +55,7 @@ const toHim = (message, addresses) => !!message && Array.isArray(message.toRecip
 const fromHim = (message, addresses) => !!message && addresses.has(addressOf(message.from));
 
 /** `messages` from a person (an address that isn't an automated sender's or his own) with one of his addresses `mine`
- *  (a Set) in CC and none in To: the daily CC count's (note 132). Each is `{ id, conversationId }`. */
+ *  (a Set) in CC and none in To: the daily CC count's (note 610). Each is `{ id, conversationId }`. */
 function ccOnly(messages, mine) {
   const found = [];
   for (const m of Array.isArray(messages) ? messages : []) {
@@ -68,7 +68,7 @@ function ccOnly(messages, mine) {
   return found;
 }
 
-// His own rules (note 139): the same sender's address and the same subject, for emails that arrive after its start.
+// His own rules (note 611): the same sender's address and the same subject, for emails that arrive after its start.
 
 // The subject as a rule keeps it: as shown, with the secret check's hiding, as a record keeps one.
 const ruleSubject = (subject, hide = (t) => t) => hide(cleanSubject(subject));

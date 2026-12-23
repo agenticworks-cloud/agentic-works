@@ -1,4 +1,4 @@
-/* Inside an email's box (note 117, *As it's written*): what a mail reader gives an email before its own styles, which
+/* Inside an email's box (note 320, *As it's written*): what a mail reader gives an email before its own styles, which
    are on its elements and win. Of the tab's styles only what is inherited reaches in here, and that is set again. */
 .email-root { color: #000; font-family: "Segoe UI", -apple-system, Calibri, Arial, sans-serif; font-size: 14px; line-height: normal; white-space: normal; overflow-wrap: break-word; text-align: left; }
 .email-root a { color: #0563c1; text-decoration: underline; cursor: pointer; }

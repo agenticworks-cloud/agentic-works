@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.54",
+  "version": "1.1.55",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -2182,7 +2182,7 @@
               "fixVersion"
             ],
             "enumDescriptions": [
-              "Quarters, matched on epics by the quarter patterns",
+              "Quarters, matched on epics by the quarter patterns, then the project's current sprints",
               "The project's sprints (Jira Software)",
               "The project's fix versions"
             ],

@@ -257,7 +257,7 @@ test('a refresh keeps what the record says about mail', async () => {
   assert.strictEqual(auth.hasMail(), true);
 });
 
-// ---- the calendar permission (note 128): asked as mail is
+// ---- the calendar permission (note 313): asked as mail is
 test('Allow calendar is a new code asking Calendars.Read beside the rest; the record keeps calendar', async () => {
   const secrets = fakeSecrets();
   const fetch = fakeFetch([tokens(), tokens({ refresh_token: 'r2' }), tokens({ refresh_token: 'r3' })]);

@@ -1,4 +1,4 @@
-// The Calendar tab (note 128): a bar (‹ Today ›, the range, Week | Month), then the week or the month, drawn from the
+// The Calendar tab (note 313): a bar (‹ Today ›, the range, Week | Month), then the week or the month, drawn from the
 // meetings the host reads for the range shown. Built with textContent only. Times are the machine's, 12-hour h:mm with
 // no AM/PM; "today" and the now line follow the clock each minute, without asking the host.
 (function () {

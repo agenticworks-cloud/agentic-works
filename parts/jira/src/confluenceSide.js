@@ -1,5 +1,5 @@
 'use strict';
-// The Confluence side of jay's host (design 102): its sign-in check, the page tabs, the page tree, Mentions, My pages, its
+// The Confluence side of jay's host (design 420): its sign-in check, the page tabs, the page tree, Mentions, My pages, its
 // pollers and the sidebar's Confluence messages. extension.js builds one and wires it in; this file holds what is Confluence's
 // so the Jira host stays as it was. Confluence never signs Jira out: a refusal only shows a note and stops these pollers.
 const path = require('path');
@@ -35,7 +35,7 @@ const SIDES = new Set(['jira', 'confluence']);
 const SECTIONS = new Set(['mine', 'tree']);
 const ID_RE = /^\d+$/;
 const WRITES = ['savePage', 'addComment', 'reply', 'editComment'];
-const COMMENT_WRITES = new Set(['addComment', 'reply']);   // an edit of a comment answers nothing (note 122)
+const COMMENT_WRITES = new Set(['addComment', 'reply']);   // an edit of a comment answers nothing (note 621)
 const NOT_SIGNED_IN = { ok: false, kind: 'failed', message: 'Not signed in' };
 // Thrown by the proxies while Confluence isn't ready (not signed in, still probing, refused): tabs wait; never a Jira sign-out.
 const WAIT = 'confluenceWait';

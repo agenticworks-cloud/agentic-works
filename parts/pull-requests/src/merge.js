@@ -1,6 +1,6 @@
 'use strict';
-// Merging (design 101, "Merging"): a modal confirm, a re-check of the row, then one guarded merge call. Never retried,
-// never unguarded. Also the in-place branch update for a "behind base" row (design 101, "Updating a branch").
+// Merging (design 530, "Merging"): a modal confirm, a re-check of the row, then one guarded merge call. Never retried,
+// never unguarded. Also the in-place branch update for a "behind base" row (design 530, "Updating a branch").
 const { rowState } = require('./model');
 
 const METHOD_LABEL = { SQUASH: 'Squash and merge', MERGE: 'Create a merge commit', REBASE: 'Rebase and merge' };
@@ -14,7 +14,7 @@ function pickMethod(allowed, preferred) {
 
 const UPDATE_SETTLE_MS = 120000;
 
-/** The one method a row can merge with, when it isn't the setting's to pick (design 101, "Why a PR is blocked"). */
+/** The one method a row can merge with, when it isn't the setting's to pick (design 530, "Why a PR is blocked"). */
 const onlyMethod = (state) => (state.action && state.action.method) || null;
 
 function createMerger({

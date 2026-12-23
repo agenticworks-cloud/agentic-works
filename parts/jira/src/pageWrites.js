@@ -1,7 +1,7 @@
 'use strict';
 // The safety layer for every Confluence page save and comment: one pending write per page, the page version
 // as the conflict check, read-back after a timeout, and never a second send of the same write.
-// Same rules as writes.js (101's Jira writer), which supplies the shared guard.
+// Same rules as writes.js (410's Jira writer), which supplies the shared guard.
 const { sameAdf } = require('./adf');
 const { makeGuard, fail, OWN_COMMENT_WINDOW_MS } = require('./writes');
 

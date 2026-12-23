@@ -1,5 +1,5 @@
 'use strict';
-// Open chat (design note 111): what a ticket or page sends to Perch's perch.openItemChat, and the line to show when the
+// Open chat (design note 224): what a ticket or page sends to Perch's perch.openItemChat, and the line to show when the
 // chat did not open in this window. Perch finds the chat and shows it, or makes it with its box empty and this
 // sentence naming the item kept for its first message; this file only words the item.
 const COMMAND = 'perch.openItemChat';
@@ -57,7 +57,7 @@ async function open(vscode, spec) {
 
 /**
  * The spec for the ticket or page a copy of jay's holds (mirror.js's and pageMirror.js's heads), as its Ask would send
- * it; null for any other text. For a tab whose first turn read the copy (note 111, *A tab that read an item*).
+ * it; null for any other text. For a tab whose first turn read the copy (note 224, *A tab that read an item*).
  */
 function specOfFile(content) {
   const lines = String(content || '').split('\n', 12);

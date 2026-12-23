@@ -38,5 +38,5 @@ agentic-works.json
 agentic-works.contributes.json
 installer/**
 dist/**
-# the Pages site (note 138): not shipped
+# the Pages site (note 930): not shipped
 site/**

@@ -15,7 +15,7 @@ const { Services } = require('./services');
 const { SideBarMemory } = require('./sideBar');
 const { companyFile, readCompany, companyEmailEnv, EMAIL_KEY } = require('./company');
 const { syncAtStart, forgetCopy, plainUrls } = require('./companySource');
-const { SETTINGS, choicesFile, readChoices, writeChoices, noteChange, applyCompany, activityBarLock, activityBarAtStart, defaultFor } = require('./companyChoices');
+const { SETTINGS, installOf, allRecords, changeChoices, settingNow, noteChange, fromRecords, applyCompany, activityBarAtStart, stopSharedHelper } = require('./companyChoices');
 const skills = require('./skills');
 const skillChoices = require('./skillChoices');
 const { Tools } = require('./tools');
@@ -60,7 +60,7 @@ function claimGetStartedRequest() {
 }
 // The parts' context keys the Get started page ticks on: VS Code cannot read one back, so Agentic Works notes their setContext
 // (and chirp.signInCodeWaiting, a Teams code waiting, which it shows; perch.newTabReady, on which a first run's tab
-// opens; perch.companySignInOpened, where the sign-in step's page opened, which it shows (note 133); and the parts'
+// opens; perch.companySignInOpened, where the sign-in step's page opened, which it shows (note 821); and the parts'
 // change signals, <prefix>.connection, on which the Connections page asks the part again)
 const WATCHED_CONTEXTS = ['kestrel.signedIn', 'perch.gatewayReady', 'perch.gatewayRefused', 'perch.claudeConnected', 'perch.skillPackChosen', 'chirp.signedIn', 'jay.signedIn',
   'perch.companySignedIn', 'chirp.signInCodeWaiting', 'perch.newTabReady', 'perch.companySignInOpened', ...CONNECTION_KEYS];
@@ -92,14 +92,15 @@ class AgenticWorks {
   // again from the old folders (a fake in tests; under the same flag, none runs)
   // `cleanUp`: src/cleanUp.js's step, which deletes the old folders once the parts have started, when nothing older is
   // installed or running (a fake in tests; under the same flag, none runs)
-  // `readActivityBar`: src/publish.js's, which runs python on VS Code's state database (a fake in tests; under the same
+  // `readActivityBar`: src/publish.js's, which runs python on VS Code's state databases (a fake in tests; under the same
   // flag, none runs: it reads nothing); `spawnActivityBar`: child_process.spawn for the helper that writes the company's
   // activity bar once VS Code has exited (a fake in tests; under the same flag, the real one throws)
   constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
-    this.services = new Services({ log: (l) => this.log(l) });   // what parts offer one another (note 117)
+    this.install = installOf(base, { log: (l) => this.log(l) });   // whose record of the person's changes this is (note 822)
+    this.services = new Services({ log: (l) => this.log(l) });   // what parts offer one another (note 320)
     this.makeTools = makeTools;
     this.startCodeCommand = startCodeCommand;   // the company's program for Teams' code page (a fake in tests)
     this.codeHelper = null;            // that program while it runs for a tools row's code: { id, stop }
@@ -302,7 +303,7 @@ class AgenticWorks {
   }
 
   // agenticWorks.company: a valid company file; agenticWorks.companyTools: valid, with at least one MCP server;
-  // agenticWorks.companySignIn: valid, naming a sign-in profile (signIn: the walkthrough's sign-in step, note 133). A
+  // agenticWorks.companySignIn: valid, naming a sign-in profile (signIn: the walkthrough's sign-in step, note 821). A
   // key that cannot be set is logged, as setFailed does.
   /**
    * The company's skills copied, each the user hasn't turned off in the Skills list (src/skillChoices.js), and those
@@ -360,7 +361,7 @@ class AgenticWorks {
 
   toolsNow() {
     if (!this.tools) {
-      // a server the company file flags is registered with aw-mcp-filter in front of it (note 124): its shim is in
+      // a server the company file flags is registered with aw-mcp-filter in front of it (note 722): its shim is in
       // Agentic Works' global storage, where the Agents part writes it at each window start
       const globalStorage = this.base.globalStorageUri && this.base.globalStorageUri.fsPath;
       this.tools = this.makeTools({ company: this.company.company, onChange: (rows) => this.toolsChanged(rows),
@@ -370,7 +371,7 @@ class AgenticWorks {
   }
 
   // At each window start, once the parts have started (the Agents part writes the filter's shim at its start): the
-  // entries Connect your tools wrote moved to the form the company file asks for now (Tools.moveEntries, note 124). A
+  // entries Connect your tools wrote moved to the form the company file asks for now (Tools.moveEntries, note 722). A
   // registration pass, not a check; what fails is logged. Nothing with no servers, or with the window closing.
   moveToolEntries() {
     if (this.closed || !this.hasTools()) return;
@@ -684,67 +685,69 @@ class AgenticWorks {
     }
   }
 
+  // What the company file sets: nothing without one (or with one that can't be used), and Agentic Works' own defaults apply
+  companyValues() { return this.company && this.company.ok ? this.company.company : {}; }
+
+  // ... and by now: another browser on the same settings may have started since with a newer file, and written its values,
+  // which are nobody's change. A file that can't be used for the moment: what it said at this start
+  companyNow() {
+    const read = readCompany(companyFile());
+    return read.ok ? read.company : this.companyValues();
+  }
+
   // The person's changes to the settings the company file also sets, recorded so a newer company file never takes
   // them back (companyChoices). A failure here is logged and goes no further.
   noteCompanyChoices(event) {
     try {
-      const company = this.company && this.company.ok ? this.company.company : {};   // none: Agentic Works' own default applies
       const keys = SETTINGS.filter((key) => event.affectsConfiguration(key));
       if (keys.length === 0) return;
-      const file = choicesFile();
-      this.choices = readChoices(file);   // afresh: another window's writes are in the file, not in this record
-      const config = vscode.workspace.getConfiguration();
-      const before = JSON.stringify(this.choices);
-      for (const key of keys) {
-        const info = config.inspect ? config.inspect(key) : null;
-        const value = info && info.globalValue !== undefined ? info.globalValue : (info ? info.defaultValue : config.get(key));
-        noteChange(this.choices, key, value, company, defaultFor(key, info ? info.defaultValue : undefined));
-      }
-      if (JSON.stringify(this.choices) !== before) writeChoices(file, this.choices);
+      const company = this.companyNow();
+      changeChoices(this.install, (data) => {
+        for (const key of keys) {
+          const { value, byDefault } = settingNow(vscode.workspace.getConfiguration(), key);
+          noteChange(data, key, value, company, byDefault);
+        }
+      });
     } catch (err) {
       this.log(`Company choices: a change could not be recorded: ${errorText(err)}`);
     }
   }
 
-  // At start, with or without a company file: the record is kept from the first start. With one, its values go to the
-  // settings the person has not changed.
+  // At start, with or without a company file: a change the person made in another install, where the setting has it here
+  // too, is theirs here (fromRecords). Then, with a company file, its values go to the settings they have not changed.
   async applyCompanyValues() {
     try {
-      const file = choicesFile();
-      this.choices = readChoices(file);
-      if (!this.company || !this.company.ok) return;
-      const config = vscode.workspace.getConfiguration();
-      await applyCompany(this.choices, this.company.company, {
-        current: (key) => {
-          const info = config.inspect ? config.inspect(key) : null;
-          return info && info.globalValue !== undefined ? info.globalValue : (info ? info.defaultValue : config.get(key));
-        },
-        update: (key, value) => config.update(key, value, vscode.ConfigurationTarget.Global),
-        persist: (data) => writeChoices(file, data),
+      const company = this.companyValues();
+      const now = (key) => settingNow(vscode.workspace.getConfiguration(), key);
+      const record = (change) => changeChoices(this.install, change);
+      record((data) => fromRecords(data, company, now, allRecords, this.install.userDir));
+      await applyCompany(record, company, {
+        current: (key) => now(key).value,
+        update: (key, value) => vscode.workspace.getConfiguration().update(key, value, vscode.ConfigurationTarget.Global),
       });
-      writeChoices(file, this.choices);
     } catch (err) {
       this.log(`Company choices: the company file's values could not be applied: ${errorText(err)}`);
     }
   }
 
-  // At start, after the settings: the activity bar (note 137), read from VS Code's state database beside Agentic Works'
-  // global storage. The person's change is recorded; with none, a company bar other than the one shown is handed to
+  // At start, after the settings: the activity bar (note 822), read from VS Code's state database for the profile this
+  // window is on. The person's change is recorded; with none, a company bar other than the one shown is handed to
   // src/activity-bar.py, detached, which writes it once VS Code's main process (this extension host's parent) has
   // exited: VS Code writes that database from memory when it exits. Nothing read (no python3, no database): nothing
   // happens. A failure is logged, never shown.
   async applyActivityBar() {
     try {
       if (process.platform === 'win32') return;
-      const storage = this.base.globalStorageUri && this.base.globalStorageUri.fsPath;
-      if (!storage) return;
-      const db = path.join(path.dirname(storage), 'state.vscdb');
-      const file = choicesFile();
-      const lockFile = activityBarLock();
-      const company = this.company && this.company.ok ? this.company.company : {};
-      const data = readChoices(file);   // afresh: written by applyCompanyValues, or another window
-      await activityBarAtStart(data, company, {
-        read: () => this.readActivityBar(db),
+      const { lock: lockFile } = this.install;
+      await stopSharedHelper();
+      let db;   // where the bar was read is where it is written
+      await activityBarAtStart((change) => changeChoices(this.install, change), this.companyValues(), {
+        read: async () => {
+          const found = await this.readActivityBar(this.install);
+          if (!found) return null;
+          db = found.db;
+          return found.bar;
+        },
         // `current`, the bar as read now: another bar by the time VS Code has exited is the person's change, kept
         spawn: (wanted, current) => {
           const script = path.join(__dirname, 'activity-bar.py');
@@ -755,11 +758,8 @@ class AgenticWorks {
           child.unref();
           return child.pid;
         },
-        persist: (d) => writeChoices(file, d),
-        reread: () => readChoices(file),   // afresh after the bar's read: a choice made meanwhile is kept
         lockFile,
       });
-      this.choices = data;
     } catch (err) {
       this.log(`Activity bar: the company's could not be set: ${errorText(err)}`);
     }
@@ -834,7 +834,7 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownEdit', orOlder('markdown.reopenAsSource', 'workbench.action.reopenTextEditor')));
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')));
   // the Get started page (the walkthrough stays on VS Code's Welcome page), at a step when one is asked for ({ step }:
-  // the Agents part's Open Get Started, from its warning that no company email is saved; note 133)
+  // the Agents part's Open Get Started, from its warning that no company email is saved; note 821)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', (opts) => {
     r.getStarted.open({ step: opts && typeof opts.step === 'string' ? opts.step : undefined });
   }));
@@ -854,7 +854,7 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.codebaseSearchNotNow', () => {}));
   // the walkthrough's Connect Claude step, left for now: its completion event; the step is also done once Claude is connected (perch.claudeConnected)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.connectClaudeNotNow', () => {}));
-  // the walkthrough's company sign-in step (note 133): the Agents part signs the company's sign-in profile in and says
+  // the walkthrough's company sign-in step (note 821): the Agents part signs the company's sign-in profile in and says
   // how it went (the Get started page's step asks it quietly, and says that itself); left for now: its completion
   // event. The step is also done once that profile is signed in (perch.companySignedIn).
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.companySignIn', () => vscode.commands.executeCommand('perch.companySignIn')));
@@ -889,7 +889,7 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newClaudeTab', (spec) => besideWalkthrough('perch.newClaude', spec)));
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.newCodexTab', (spec) => besideWalkthrough('perch.newCodex', spec)));
   // a company installer's first run, with gateway.openTabOnTalk (src/getStarted.js): a Claude tab on the profile new
-  // tabs start on, once it can run, an open one shown rather than another opened (perch.openFirstTab, note 133)
+  // tabs start on, once it can run, an open one shown rather than another opened (perch.openFirstTab, note 821)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openFirstTab', (spec) => besideWalkthrough('perch.openFirstTab', spec)));
   // the PRs part reads the logins the GitHub CLI holds; signing in is gh's own, without a terminal (startGithubSignIn).
   // Already signed in, it says so first and offers another account. From here (the Command Palette, Connect Your
@@ -960,7 +960,7 @@ function start(context, options = {}) {
     const now = readCompany(companyFile());
     return now.ok ? r.syncCompanySkills(now.company.skills) : null;
   }));
-  // Agentic Works: Publish Company File (note 137): the company file in use and the person's changes, as one file
+  // Agentic Works: Publish Company File (note 822): the company file in use and the person's changes, as one file
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.publishCompany', () =>
     publishCompany({ vscode, context, findSecrets: require('../parts/agents/src/secretCheck').findSecrets })
       .catch((err) => { r.log(`Publish failed: ${errorText(err)}`); vscode.window.showErrorMessage(`Publish failed: ${(err && err.message) || err}`); })));
@@ -1022,7 +1022,7 @@ function start(context, options = {}) {
   return r;
 }
 
-// The company's location at this start (note 137), for the Connections page: { state, version, reason, required }.
+// The company's location at this start (note 822), for the Connections page: { state, version, reason, required }.
 // state is syncCompany's ('none', 'current', 'updated', 'unreachable') or 'pending' when it had not answered within
 // its wait (it then goes on behind: a newer file it takes is read by the parts as they next look, all of it from the
 // next start); version is the company file's in use at this start;
@@ -1051,7 +1051,7 @@ function companySyncState(r, options = {}) {
 // VS Code gives what activate returns to any extension that asks (vscode.extensions.getExtension(…).exports), so it
 // returns nothing: Agentic Works' object holds the context, with the secret storage where the Teams part keeps a
 // sign-in code's tokens (docs/notes/101, 2026-12-06). With agenticWorks.companySource set, the company's file is read
-// from its location first, waited on for at most 3 s (src/companySource.js, note 137): activate then returns a promise
+// from its location first, waited on for at most 3 s (src/companySource.js, note 822): activate then returns a promise
 // of nothing, and the start goes on with the copy there is whatever happens.
 function activate(context, options) {
   closed = false;

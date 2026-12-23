@@ -133,7 +133,7 @@ function plugins(home) {
 
 /**
  * What an MCP server runs, or where it is: its command and arguments, or its type and address. Never its env or headers.
- * A server with aw-mcp-filter in front of it (note 124) is shown by its own command, then marked.
+ * A server with aw-mcp-filter in front of it (note 722) is shown by its own command, then marked.
  */
 function mcpWhat(c) {
   if (!c || typeof c !== 'object') return '';

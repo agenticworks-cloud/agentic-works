@@ -1,5 +1,5 @@
 'use strict';
-// Files and folders added to a message (note 114): the chips above the message box. The host makes every chip, from a
+// Files and folders added to a message (note 223): the chips above the message box. The host makes every chip, from a
 // path it was given or checked itself; this is what it needs for that, with no vscode in it.
 //
 // How a chip reaches the agent was tried with a real run on each vendor (2026-12-03): Claude Code expands an @-mention

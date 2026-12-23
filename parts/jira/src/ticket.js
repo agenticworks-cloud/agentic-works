@@ -1,6 +1,6 @@
 'use strict';
 // Ticket tabs: each open Jira ticket as a webview panel ('jay.ticket'), editable through writes.js, mirrored to
-// ~/.cache/agentic-works/copies/jira/issues/<KEY>.jira, and copied to ~/.cache/agentic-works/current.jira while it is in front in a focused window (design 101, "The ticket
+// ~/.cache/agentic-works/copies/jira/issues/<KEY>.jira, and copied to ~/.cache/agentic-works/current.jira while it is in front in a focused window (design 410, "The ticket
 // tab" and "How the agent knows the ticket in front"). The shell is a webview panel (Task 2 decision); everything else goes
 // through one TicketTab, given { webview, onDidDispose, onDidChangeViewState, reveal } and the panel's view state.
 const crypto = require('crypto');
@@ -17,9 +17,9 @@ const VIEW_TYPE = 'jay.ticket';
 const TAB_LABEL = 'Jira';   // one ticket tab at a time, so its label names the kind; the page's header shows the key
 // A Jira issue key: the one pattern jay uses (the host here and in extension.js; media/sidebar.js keeps a copy)
 const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
-// What a tab's links may open in jay when its owner has no jay.linkRules answer (note 130)
+// What a tab's links may open in jay when its owner has no jay.linkRules answer (note 411)
 const NO_LINKS = { site: null, pages: false, projects: [] };
-// jiraLinks.js, which a tab's page runs: it classifies links and keys and takes their clicks (note 130). Read once.
+// jiraLinks.js, which a tab's page runs: it classifies links and keys and takes their clicks (note 411). Read once.
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 const TEXT_FIELDS = new Set(['summary', 'description']);
 const SET_FIELDS = new Set(['assignee', 'priority', 'duedate', 'labels']);
@@ -166,10 +166,10 @@ class TicketTab {
       case 'openPage': {
         if (typeof m.url !== 'string' || !/^https:\/\//i.test(m.url)) return;
         let done = false;
-        // a Safe Links address, which the page took by the address inside it, is opened in jay by that address (note 130)
+        // a Safe Links address, which the page took by the address inside it, is opened in jay by that address (note 411)
         try { done = !!(this.owner.openPage && await this.owner.openPage(unwrapSafeLinks(m.url))); } catch (e) { this.owner.log(e); }
         // the browser is given the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes
-        // again, and a Safe Links wrapper's inner "?" would come out "%253F" (note 130; Agentic Works' note 117)
+        // again, and a Safe Links wrapper's inner "?" would come out "%253F" (note 411; note 320)
         if (!done) await this.owner.vscode.env.openExternal(m.url);
         return;
       }
@@ -222,8 +222,8 @@ class TicketTab {
  * @param o.getIndex()   the loader's issues by key (may be empty)
  * @param o.me           { accountId, displayName }
  * @param o.isFocused()  whether this window has focus
- * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 130)
- * @param o.confluence, o.siteUrl(), o.openPage(url)  optional (design 102): the Confluence api, the site, and the page-tab opener (a boolean)
+ * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
+ * @param o.confluence, o.siteUrl(), o.openPage(url)  optional (design 420): the Confluence api, the site, and the page-tab opener (a boolean)
  * @param o.keepFile(key) optional: true when another view still shows key, so closing jay's tab keeps its file
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
  * @param o.frontChanged()  optional: tells Perch to ask jay.activeIssueFile again (front.js)
@@ -385,7 +385,7 @@ function createTickets(o) {
   // One ticket tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
   // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
   // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 117).
+  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 320).
   function closeOthers(keep) {
     const gone = new Set();
     for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) { gone.add(tab); tab.shell.dispose(); }

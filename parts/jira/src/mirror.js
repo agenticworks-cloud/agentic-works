@@ -1,6 +1,6 @@
 'use strict';
 // Each open ticket as a plain-text file under ~/.cache/agentic-works/copies/jira, and current.jira as a copy of the one in
-// front, at the top of ~/.cache/agentic-works, so the agent beside jay can read it (design 101, "How the agent knows the
+// front, at the top of ~/.cache/agentic-works, so the agent beside jay can read it (design 410, "How the agent knows the
 // ticket in front").
 const fs = require('fs'); const path = require('path');
 const { toText } = require('./adf');

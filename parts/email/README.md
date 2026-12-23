@@ -20,7 +20,7 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   confirmed" too when the sender is outside your addresses' domains and Microsoft didn't confirm it. A click on
   "your rule" shows the rule with **Remove rule**, and **Email: Needs You Rules** in the Command Palette lists them
   all. When a rule's file can't be read, Needs you's line ends "; a rule can't be read" ("; 2 rules can't be read")
-  ([note 139](../../docs/notes/139-needs-you-by-your-rule.md)).
+  ([note 611](../../docs/notes/611-needs-you.your-own-rule.md)).
 - **The view** starts with **Needs you**, a section with its emails right under its line, as in Teams: each thread's
   sender, subject and first words, newest first, whatever folder the list below shows. Its line shows the count and
   when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first.
@@ -47,7 +47,7 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   words, and only https ones open. A click on a link to a Jira ticket or a Confluence page of the Jira part's site,
   inside Outlook's Safe Links or not, opens it in the Jira part, or in the browser when the Jira part can't
   (Ctrl/Cmd-click still opens the browser), and a ticket key of a project the Jira part knows is a link to the ticket,
-  but not in Junk Email ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)). An email in Junk Email
+  but not in Junk Email ([note 411](../../docs/notes/411-jira.links.md)). An email in Junk Email
   shows as text, with no pictures and its links as text, as
   Outlook turns them off; so does one over a megabyte, one that would keep the tab too long to build or lay out as
   written, an older one when the thread's HTML is too much to send the tab at once, or one past the thread's newest
@@ -73,7 +73,7 @@ window, and `~/.cache/agentic-works/current.email`, the thread last in front. Al
 Teams' **Sign Out**, or a sign-in as another account, deletes it, but for your rules, which only that account uses, and
 Needs you's counts (below). What the secret check's rules find (a key, a token, a password) is hidden in the copies and
 in the list's subjects and previews, while the thread's tab shows the real text; an agent can use a hidden value only
-through `aw-secret`, once you allow its command ([note 123](../../docs/notes/123-secrets-in-copies.md)). Where these
+through `aw-secret`, once you allow its command ([note 721](../../docs/notes/721-secrets.copies.md)). Where these
 folders are, and what happens to an older version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Each Needs you thread can have a TL;DR made ahead: one or two short lines, what waits on you first, which show when you
@@ -82,9 +82,9 @@ emails after your last reply, their secrets hidden, to the Agents part, which ru
 Agents part is on, and its setting `agents.needsYouTldr.enabled` too (on by default). One window makes each TL;DR,
 after claiming the thread in `~/.config/agentic-works/email/claims/`, which Sign Out empties with the rest. The
 Agents part makes at most 100 runs a day, Email's and Teams' together
-([note 132](../../docs/notes/132-needs-you-rules.md)). `~/.cache/agentic-works/needs-you.email` lists the threads in
+([note 610](../../docs/notes/610-needs-you.rules.md)). `~/.cache/agentic-works/needs-you.email` lists the threads in
 Needs you now, each with its TL;DR, for an agent asked "what needs me?"; it goes with the copies, and when that setting
-is turned off ([note 129](../../docs/notes/129-needs-you-ready-ahead.md)).
+is turned off ([note 630](../../docs/notes/630-needs-you.ready-ahead.md)).
 
 With the Agents part's `agents.needsYouFilter.enabled` on too (on by default), the run that makes a thread's TL;DR
 also says whether its newest email that counts asks something of you; it is told your name beside your address, and
@@ -98,9 +98,9 @@ counts, which is judged afresh. Needs me and Clear all act only on a thread whos
 Clear all clears it only up to that email, so one that came since stays. `needs-you.email` then ends with a *Not for
 you* part: each thread's subject, conversation id and kind. With this setting, the TL;DR's or the Agents part off,
 nothing is judged and every thread is in Needs you; the verdicts kept fold their threads again when it is back on
-([note 132](../../docs/notes/132-needs-you-rules.md)). Where the Agents part ran the TL;DR on Codex, because the
+([note 610](../../docs/notes/610-needs-you.rules.md)). Where the Agents part ran the TL;DR on Codex, because the
 machine has no Claude, those counts carry `.codex`: `email.toYou.codex.down.<kind>`, `email.toYou.codex.up`,
-`email.toYou.codex.back` ([note 135](../../docs/notes/135-needs-you-on-codex.md)).
+`email.toYou.codex.back` ([note 631](../../docs/notes/631-needs-you.on-codex.md)).
 
 Needs you's counts are in `~/.config/agentic-works/email/counts/`, by day, for 90 days. They hold no text, name or
 address, as each count is a file named by a hash, so Sign Out leaves them. Each thread drawn counts as
@@ -113,7 +113,7 @@ since the last such read, 24 hours back at most, and counts what came from a per
 email and by thread: `email.cc.email` and `email.cc.thread`, what a rule that took CC would let in, with no model run.
 A sender is judged a person by its address alone, with no header read, so these may count high. `cc-read.json` beside
 them keeps where that read began. Nothing shows the counts: they are read by hand, or by an agent
-([note 132](../../docs/notes/132-needs-you-rules.md)).
+([note 610](../../docs/notes/610-needs-you.rules.md)).
 
 ## Settings
 
@@ -129,5 +129,5 @@ The part's switch, `agenticWorks.email.enabled`, is in the root README's
 
 ## Design
 
-[docs/notes/117-email.md](../../docs/notes/117-email.md): what Email is for, what was built and why, how it was
-checked, and its known limits.
+[docs/notes/320-email.design.md](../../docs/notes/320-email.design.md): what Email is for, what was built and why, how
+it was checked, and its known limits.

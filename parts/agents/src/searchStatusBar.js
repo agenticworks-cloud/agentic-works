@@ -1,5 +1,5 @@
 'use strict';
-// The status bar item of codebase search (docs/notes/206): indexing progress, and a click pauses or resumes it. The same
+// The status bar item of codebase search (docs/notes/241): indexing progress, and a click pauses or resumes it. The same
 // state is told to the index panel under a tab's composer, for its line and the footer's pill, the status bar being
 // hidden by default.
 const path = require('path');

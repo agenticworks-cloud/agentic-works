@@ -32,7 +32,7 @@ const SITE_FILES = { 'index.html': '<p>Example Works</p>\n' };
 
 /**
  * A bare site repo whose main holds one commit of `files` (folder-relative paths), made as a person, not the App. The
- * same files give the same tree as the private main's `site/`, so the site head matches that merge (note 138).
+ * same files give the same tree as the private main's `site/`, so the site head matches that merge (note 930).
  */
 function makeSiteRepo(files) {
   const siteDir = tempDir('publish-site-');

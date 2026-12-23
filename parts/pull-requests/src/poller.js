@@ -1,5 +1,5 @@
 'use strict';
-// Runs a sync again and again (design 101, "Polling"): never two at once, the wait picked per round, and backing off
+// Runs a sync again and again (design 530, "Polling"): never two at once, the wait picked per round, and backing off
 // when GitHub throttles or the network is down: retryAfterMs when given, else 5 s doubling to 5 min. While such a
 // wait holds, kick() (focus, Refresh, watch, a merge) does nothing, so nothing re-hits GitHub early. A `local` wait
 // (no gh) is not GitHub's: it neither holds nor notes (sync shows its own note).

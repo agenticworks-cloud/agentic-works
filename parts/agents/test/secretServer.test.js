@@ -1,7 +1,7 @@
 'use strict';
-// The window's secret values (src/secretServer.js, note 123): the handles' key, the values held and looked for, the
+// The window's secret values (src/secretServer.js, note 721): the handles' key, the values held and looked for, the
 // window's socket and its value op with the ask, the ask's words, the shims (aw-secret's, and aw-mcp-filter's, note
-// 124), the service the parts use, and the window's one hide of an MCP answer (note 126): on the socket, for a filter
+// 722), the service the parts use, and the window's one hide of an MCP answer (note 723): on the socket, for a filter
 // or a terminal's hook program, and in this process, for a tab.
 // a run that stops before it prints 'secretServer tests passed' fails
 process.exitCode = 1;
@@ -335,7 +335,7 @@ const namesZ = shell(naming('zzzzzz'));
     const quoted = (s) => "'" + s.split("'").join("'\\''") + "'";
     assert.strictEqual(fs.readFileSync(shim, 'utf8'), [
       '#!/bin/sh',
-      "# Agentic Works' aw-secret (note 123): gives an agent's command a value hidden in a copy, once the user allows it.",
+      "# Agentic Works' aw-secret (note 721): gives an agent's command a value hidden in a copy, once the user allows it.",
       `AW_SECRET_SOCKET_DIR='/h/o'\\''k/secret-windows' ELECTRON_RUN_AS_NODE=1 exec ${quoted(process.execPath)} ${quoted(script)} "$@"`,
       '',
     ].join('\n'));
@@ -344,19 +344,19 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(JSON.parse(execFileSync(shim, ['k7q2xm', 'a b'], { encoding: 'utf8' })), ["/h/o'k/secret-windows", '1', ['k7q2xm', 'a b']], 'it runs, quotes and all');
     writeShim({ dir: gs, execPath: '/opt/other/code', script: '/ext/new/bin/aw-secret.js', socketDir: '/s' });
     assert.ok(fs.readFileSync(shim, 'utf8').endsWith(`exec '/opt/other/code' '/ext/new/bin/aw-secret.js' "$@"\n`), 'written again on the next start');
-    // a shim of another name, with its own line about it (aw-mcp-filter's, note 124), beside aw-secret's
+    // a shim of another name, with its own line about it (aw-mcp-filter's, note 722), beside aw-secret's
     const other = writeShim({ dir: gs, execPath: '/opt/other/code', script: '/ext/new/bin/aw-mcp-filter.js', socketDir: '/s',
-      name: 'aw-mcp-filter', about: "Agentic Works' aw-mcp-filter (note 124): its own line." });
+      name: 'aw-mcp-filter', about: "Agentic Works' aw-mcp-filter (note 722): its own line." });
     assert.strictEqual(other, path.join(gs, 'aw-mcp-filter'));
     assert.strictEqual(fs.readFileSync(other, 'utf8'), [
       '#!/bin/sh',
-      "# Agentic Works' aw-mcp-filter (note 124): its own line.",
+      "# Agentic Works' aw-mcp-filter (note 722): its own line.",
       `AW_SECRET_SOCKET_DIR='/s' ELECTRON_RUN_AS_NODE=1 exec '/opt/other/code' '/ext/new/bin/aw-mcp-filter.js' "$@"`,
       '',
     ].join('\n'));
     assert.strictEqual(mode(other), 0o700);
     assert.deepStrictEqual(fs.readdirSync(gs).sort(), ['aw-mcp-filter', 'aw-secret'], 'no temp file left');
-    assert.strictEqual(fs.readFileSync(shim, 'utf8').split('\n')[1], "# Agentic Works' aw-secret (note 123): gives an agent's command a value hidden in a copy, once the user allows it.");
+    assert.strictEqual(fs.readFileSync(shim, 'utf8').split('\n')[1], "# Agentic Works' aw-secret (note 721): gives an agent's command a value hidden in a copy, once the user allows it.");
 
     // ---- startSecretValues on 'win32': no shim file, service.shim and service.handleOf null, nothing held
     const ex = () => ({ ignore: ['^ok-'], allowed: [] });
@@ -382,12 +382,12 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(Object.keys(sv.service).sort(), ['exceptions', 'handleOf', 'hideAnswer', 'hold', 'release', 'shim']);
     assert.strictEqual(sv.service.shim, path.join(g, 'aw-secret'));
     assert.ok(fs.readFileSync(sv.service.shim, 'utf8').endsWith(`AW_SECRET_SOCKET_DIR='${wdir}' ELECTRON_RUN_AS_NODE=1 exec '/x/code' '/ext/agents/bin/aw-secret.js' "$@"\n`));
-    // ... and aw-mcp-filter's beside it (note 124): this VS Code's Node running bin/aw-mcp-filter.js, told the sockets
+    // ... and aw-mcp-filter's beside it (note 722): this VS Code's Node running bin/aw-mcp-filter.js, told the sockets
     assert.strictEqual(sv.filterShim, path.join(g, 'aw-mcp-filter'));
     assert.strictEqual(mode(sv.filterShim), 0o700);
     assert.strictEqual(fs.readFileSync(sv.filterShim, 'utf8'), [
       '#!/bin/sh',
-      "# Agentic Works' aw-mcp-filter (note 124): an MCP server in front of another, hiding secrets in its answers.",
+      "# Agentic Works' aw-mcp-filter (note 722): an MCP server in front of another, hiding secrets in its answers.",
       `AW_SECRET_SOCKET_DIR='${wdir}' ELECTRON_RUN_AS_NODE=1 exec '/x/code' '/ext/agents/bin/aw-mcp-filter.js' "$@"`,
       '',
     ].join('\n'));
@@ -411,7 +411,7 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(await request(ws, { op: 'holds', handle: 'k7q2xm' }), { holds: true });
     sv.service.release('teams:x');
     assert.deepStrictEqual(await request(ws, { op: 'any' }), { any: false });
-    // a tab's MCP answer, hidden in this process by the window's one hide (note 126): the handle under the user's key,
+    // a tab's MCP answer, hidden in this process by the window's one hide (note 723): the handle under the user's key,
     // the notice naming aw-secret, what was hidden, and its values held under the tab's key until it is released
     const hk = sv.service.handleOf(K);
     const r = sv.service.hideAnswer('claude-tab:t1', [`key ${K}`], { fields: [null], where: { item: "jira's get_issue" } });
@@ -420,7 +420,7 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(await request(ws, { op: 'holds', handle: hk }), { holds: true });
     sv.service.release('claude-tab:t1');
     assert.deepStrictEqual(await request(ws, { op: 'holds', handle: hk }), { holds: false });
-    // the window hides for a filter (note 124): the handle under the user's key, the notice naming aw-secret
+    // the window hides for a filter (note 722): the handle under the user's key, the notice naming aw-secret
     const me = { pid: process.pid, start: readProc(process.pid).start };   // a filter, as the window reads one
     assert.deepStrictEqual(await request(ws, { op: 'hide', texts: [`key ${K}`], fields: [null], holder: me, where: { item: "ms365's list-chat-messages" } }),
       { texts: [`key [secret hidden: AWS access key, handle ${sv.service.handleOf(K)}]`], notice: answerNotice({ shim: sv.service.shim }) });
@@ -523,7 +523,7 @@ const namesZ = shell(naming('zzzzzz'));
     lk.release('a');
     assert.deepStrictEqual([lk.keys(), lk.list('a')], [['b'], []]);
 
-    // ---- what a window keeps in memory (note 123, How much a window holds): each string a copy of its own; no value over
+    // ---- what a window keeps in memory (note 721, How much a window holds): each string a copy of its own; no value over
     // 4,096 characters; at most 10,000 values, of 524,288 characters in all (1 MiB at two bytes each), under all the
     // keys, the oldest going first
     {
@@ -652,7 +652,7 @@ const namesZ = shell(naming('zzzzzz'));
     assert.deepStrictEqual(hheld.keys(), ['process:777:s1']);
     // a text with nothing to hide: no notice
     assert.deepStrictEqual(await hide(['nothing here']), { texts: ['nothing here'], notice: null });
-    // the proof's request is gone (note 126): it is answered {}, as any request the window doesn't know; and a hide
+    // the proof's request is gone (note 723): it is answered {}, as any request the window doesn't know; and a hide
     // that still names a server, a session, a parent or a tab is answered as one without them
     assert.deepStrictEqual(await request(hs.path, { op: 'filteredFor', name: 'ms365', session: 's', agent: 1 }), {});
     const proof = { name: 'ms365', session: 's', parent: { pid: 66, start: 's66', ppid: 1 }, tab: j('9c2e7a41', '0d5b3f86', 'e1a4c7d2', '6b9f0e35') };
@@ -820,7 +820,7 @@ const namesZ = shell(naming('zzzzzz'));
     servers.push(plain);
     assert.deepStrictEqual(await request(plain.path, { op: 'hide', texts: ['a'], holder, where: {} }), {});
 
-    // a request reads only the holder it names (Ruling 35): a hide, its own, at its key's first hide only (note 126);
+    // a request reads only the holder it names (Ruling 35): a hide, its own, at its key's first hide only (note 723);
     // any other request, none. A holder whose process has gone stays held, and a hide from it is answered, until the
     // timer sweeps (below)
     {

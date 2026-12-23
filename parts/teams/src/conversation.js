@@ -1,7 +1,7 @@
 'use strict';
 // Conversation tabs: each open chat or channel as a webview panel, polled while open, mirrored to ~/.cache/agentic-works/copies/teams, and (chats
 // only) marked read in Teams only while Sean can see it; and each message's More options: Reply with quote, Copy link,
-// and Delete with Undo; and its images and files, shown in the tab, with Download and Open (design 101, "A chat tab", "A
+// and Delete with Undo; and its images and files, shown in the tab, with Download and Open (design 310, "A chat tab", "A
 // channel tab", "Read state", "More options on a message" and "Images and files").
 const vscode = require('vscode');
 const crypto = require('crypto');
@@ -110,7 +110,7 @@ class Conversations {
    *                            the tab shows, or null when it shows none
    * @param o.onSent(target, message)  a send worked, to the sender's target (Needs you takes the row out); optional
    * @param o.onOpened(key)     a conversation was opened (its mention clears)
-   * @param o.tldrOf(key)       the conversation's TL;DR made ahead (note 129), by its tab's key, or null: Ask sends it
+   * @param o.tldrOf(key)       the conversation's TL;DR made ahead (note 630), by its tab's key, or null: Ask sends it
    *                            with the spec; optional
    * @param o.addPoller(run, everyMs)
    * @param o.saved             the open tabs, kept for a host that closes them (savedTabs.js); optional
@@ -163,7 +163,7 @@ class Conversations {
   // One conversation tab at a time: opening another closes the ones with no unsent text, so tabs don't pile up. A tab
   // whose page has typed, unsent text (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
   // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with unsent text stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 117).
+  // unless a tab with unsent text stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 320).
   closeOthers(keep) {
     const gone = new Set();
     for (const tab of [...this.tabs.values()]) {
@@ -289,8 +289,8 @@ class Conversations {
 
   /**
    * A ticket link, a page link or a ticket key the page took a click on: the Jira part's when it is, else the browser. A
-   * link's address is used only when it is https; anything else is ignored (note 130). The browser is given the address
-   * as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again (Agentic Works' note 117).
+   * link's address is used only when it is https; anything else is ignored (note 411). The browser is given the address
+   * as a string, which VS Code opens as it is: a Uri's query it decodes and encodes again (note 320).
    */
   async openJiraLink(m) {
     if (m.type === 'openTicket' && m.url === undefined) return openKey(vscode, m.key);
@@ -397,7 +397,7 @@ class Conversations {
     if (tab.chatTimer.unref) tab.chatTimer.unref();
   }
 
-  /** The conversation's TL;DR (note 129) for Ask, asked at the click: none when it has none or the TL;DRs are off. */
+  /** The conversation's TL;DR (note 630) for Ask, asked at the click: none when it has none or the TL;DRs are off. */
   tldrFor(tab) { return this.tldrOf ? this.tldrOf(tab.key) : null; }
 
   /** Opens the conversation's chat, and says under the footer where it is when it is not here. */
@@ -486,7 +486,7 @@ class Conversations {
     if (this.front === tab || tab.panel.active) {
       this.front = tab;
       // current.teams only for the active tab, with the window focused or the conversation picked: a tab restored behind
-      // another, or in a window that reports no focus, isn't brought to the front by its load (root note 113)
+      // another, or in a window that reports no focus, isn't brought to the front by its load (note 250)
       if (tab.panel.active && (picked || this.isFocused())) this.mirror.setCurrent(file);
       if (this.onFront) this.onFront(tab.ref);
     }
@@ -977,7 +977,7 @@ class Conversations {
   }
 
   /** The window has its focus back: chats on screen are marked read, and the conversation whose tab is the active one,
-   * once loaded, is brought to the front again, so the window used last wins (root note 113). */
+   * once loaded, is brought to the front again, so the window used last wins (note 250). */
   onFocus() {
     for (const tab of this.tabs.values()) this.maybeMarkRead(tab).catch((e) => this.log(e));
     const active = [this.front, ...this.tabs.values()].find((t) => t && t.panel.active);
@@ -996,7 +996,7 @@ class Conversations {
 
   /**
    * Every loaded tab's copy written again, as it holds its messages: a conversation's TL;DR came, changed or went (note
-   * 129), as Email's Threads.recopy. current.teams follows, as at any write. A write that fails is logged, and the
+   * 630), as Email's Threads.recopy. current.teams follows, as at any write. A write that fails is logged, and the
    * other tabs are written all the same.
    */
   recopy() {

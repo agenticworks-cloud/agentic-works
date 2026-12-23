@@ -1,5 +1,5 @@
 'use strict';
-// The Teams endpoints chirp uses (design 101, "Polling and mentions" and "Sending"). Each takes the graph from graph.js.
+// The Teams endpoints chirp uses (design 310, "Polling and mentions" and "Sending"). Each takes the graph from graph.js.
 const e = encodeURIComponent;
 const html = (content) => ({ body: { contentType: 'html', content } });
 const chan = (teamId, channelId) => `/teams/${e(teamId)}/channels/${e(channelId)}`;

@@ -1,5 +1,5 @@
 'use strict';
-// The arguments of a Codex run with no tool at all, its prompt on stdin (note 135).
+// The arguments of a Codex run with no tool at all, its prompt on stdin (note 631).
 const test = require('node:test');
 const assert = require('assert');
 const fs = require('fs');
@@ -23,7 +23,7 @@ test('the args end with "-", never carry a prompt, and turn every QUIET_OFF feat
   assert.strictEqual(a.filter((x) => x === '--disable').length, QUIET_OFF.length);
   assert.strictEqual(a.length, head.length + 2 * QUIET_OFF.length + 1, 'nothing else: no model, no effort, no prompt');
   for (const f of ['shell_tool', 'unified_exec', 'apps', 'plugins', 'multi_agent', 'view_image', 'hooks']) assert.ok(QUIET_OFF.includes(f), f);
-  // each feature of Codex 0.159.0 that gives a tool (note 135) is off in the args themselves, by name
+  // each feature of Codex 0.159.0 that gives a tool (note 631) is off in the args themselves, by name
   const off = a.filter((x, i) => a[i - 1] === '--disable');
   const tools = ['shell_tool', 'unified_exec', 'view_image', 'multi_agent', 'goals', 'apps', 'plugins', 'remote_plugin',
     'skill_search', 'tool_suggest', 'hooks', 'browser_use', 'browser_use_external', 'in_app_browser', 'computer_use',
@@ -96,7 +96,7 @@ test('codexOwnProvider: a config.toml that picks its own provider, or a provider
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-// the run's own provider (note 135, narrowed): `amazon-bedrock` on a Bedrock run, `openai` (or none) on a ChatGPT or
+// the run's own provider (note 631, narrowed): `amazon-bedrock` on a Bedrock run, `openai` (or none) on a ChatGPT or
 // API run; any other, or a base URL for the run's own, stops it
 test('codexOwnProvider: the run\'s own provider is fine, any other or its own at another URL stops it', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-codex-provider-'));

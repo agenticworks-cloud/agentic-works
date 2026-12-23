@@ -29,11 +29,13 @@ WANTED_SETTINGS = {
     "workbench.secondarySideBar.defaultVisibility": "hidden",
     "workbench.activityBar.location": "top",
     # a file opened from the Explorer gets a tab of its own, and the group whose last file closes stays where it is,
-    # so the Claude tab's group keeps its place on the right (note 102)
+    # so the Claude tab's group keeps its place on the right (note 810)
     "workbench.editor.enablePreview": False,
     "workbench.editor.closeEmptyGroups": False,
-    "workbench.statusBar.visible": False,  # no status bar (Sean, 2026-12-19; note 102)
-    "workbench.layoutControl.enabled": False,  # no layout icons at the title bar's right (Sean, 2026-12-22; note 102)
+    # a double-click on a tab hides the other groups, rather than narrowing them (Sean, 2026-12-22; note 810)
+    "workbench.editor.doubleClickTabToToggleEditorGroupSizes": "maximize",
+    "workbench.statusBar.visible": False,  # no status bar (Sean, 2026-12-19; note 810)
+    "workbench.layoutControl.enabled": False,  # no layout icons at the title bar's right (Sean, 2026-12-22; note 810)
 }
 # --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
@@ -56,7 +58,7 @@ SHOWN_VIEWLETS = [
 ]
 VENDOR_VIEWLETS = ["workbench.view.extension.claude-sidebar", "workbench.view.extension.claude-sessions-sidebar"]
 HIDDEN_VIEWLETS = ["workbench.view.scm", "workbench.view.debug", "workbench.view.testing"] + VENDOR_VIEWLETS
-# A company file's activityBar (note 102) names its icons by these names: those shown in its order, the others here
+# A company file's activityBar (note 810) names its icons by these names: those shown in its order, the others here
 # hidden, Claude Code's and Codex's too; other extensions' icons are left to VS Code. A list of pairs, as 3.6's dicts
 # keep no order.
 ACTIVITY_BAR = [
@@ -82,7 +84,7 @@ BAD_ACTIVITY_BAR = ("the company file's activityBar isn't a list of %s; the defa
 #   2026-11-25). Their diff buttons (accept, reject) are left alone.
 # - VS Code's Split Editor (Right, or Down when splits go down: one command). On a Claude or Codex tab it only opens an
 #   empty group, as VS Code shows a webview once; Ctrl+\ and a tab's right-click menu still split.
-# - VS Code's Unlock Group, on every Claude or Codex tab as Agents locks a group that holds only them (note 106), so
+# - VS Code's Unlock Group, on every Claude or Codex tab as Agents locks a group that holds only them (note 520), so
 #   that a click doesn't undo the lock; and Lock Group, its twin in a floating window. The Command Palette has both.
 HIDDEN_COMMANDS_KEY = "menu.hiddenCommands"
 HIDDEN_TITLE_COMMANDS = [
@@ -425,7 +427,7 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
     terminal_bin = os.environ.get("AGENTIC_WORKS_TERMINAL_BIN")
     upgrade = {}  # type: Dict[str, dict]
     if terminal_bin:
-        # Agentic Works' own VS Code (note 107): a local VS Code gives `code` in its terminal no way to find the
+        # Agentic Works' own VS Code (note 811): a local VS Code gives `code` in its terminal no way to find the
         # instance it runs in, so `code` would open in the user's; the installer's <root>/bin/code is the launcher.
         # And the CHROME_DESKTOP that VS Code made of the launcher's SNAP_INSTANCE_NAME (the dock) is taken out: an
         # Electron program started from one of its terminals would put its windows under this one's icon (VS Code

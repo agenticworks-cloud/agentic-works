@@ -1,7 +1,7 @@
 'use strict';
 // Delete… asks in a box in the Repos view, right under the line it is about, not in VS Code's dialog (Sean, 2026-12-02:
 // "it takes forever to generate the list on what's not pushed, then it shows this giant ugly confirmation dialog"); a
-// workspace's own box is in its tab, under Delete Recursively… (note 108). One box at a time. It says at once what
+// workspace's own box is in its tab, under Delete Recursively… (note 710). One box at a time. It says at once what
 // Delete would do, then fills in as git answers about each repo, a few at a time (deleting.js); Delete is there once
 // every repo has answered or had its time, and wants the folder's name typed when something in it is at stake. This
 // side decides; the page draws what it is sent (media/deletebox.js, deleteBoxHtml).

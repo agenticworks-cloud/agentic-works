@@ -37,7 +37,7 @@ withHome((home) => {
   assert.deepStrictEqual(A.readAccounts(file), {});
   fs.writeFileSync(file, JSON.stringify({ a: { email: 'x@example.com' }, b: { email: 5 }, c: 'x' }));
   assert.deepStrictEqual(A.readAccounts(file), { a: { email: 'x@example.com' } });
-  // the ids of an account a refused sign-in left in the folder (note 205): kept, with an email or without one
+  // the ids of an account a refused sign-in left in the folder (note 230): kept, with an email or without one
   A.setAccount(file, 'r1', { refused: { accountUuid: 'a-ops', organizationUuid: 'o-acme' } });
   A.setAccount(file, 'r2', { email: 'me@example.com', refused: { accountUuid: 'a-ops', organizationUuid: 'o-acme' } });
   fs.writeFileSync(file, JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(file, 'utf8')), { r3: { refused: { accountUuid: 'a' } }, r4: { refused: 'x' } })));
@@ -103,7 +103,7 @@ assert.deepStrictEqual(A.judge({ want: { email: 'me@example.com' }, landed: acct
 assert.deepStrictEqual(A.judge({ want: null, landed: acct('ops@acme.example', 'a1', 'o2'), others: [acme] }), { ok: true });
 assert.deepStrictEqual(A.judge({ want: null, landed: acct('me@example.com', 'a9', 'o9'), others: [acme, { name: 'X', account: null }] }), { ok: true });
 
-// the pair (note 133): the company's sign-in profile and one of the user's own may share an account, once rule 1 passes
+// the pair (note 821): the company's sign-in profile and one of the user's own may share an account, once rule 1 passes
 const mine = { name: 'Mine', account: acct('ben.carter@acme.example', 'a1', 'o1'), pair: true };
 const ben = acct('ben.carter@acme.example', 'a1', 'o1'), ana = acct('ana.silva@acme.example', 'a2', 'o1');
 assert.deepStrictEqual(A.judge({ want: { email: 'Ben.Carter@acme.example' }, landed: ben, others: [mine] }), { ok: true });
@@ -124,7 +124,7 @@ assert.strictEqual(
 assert.strictEqual(
   A.refusalText({ name: 'Personal', landedEmail: 'ops@acme.example', want: 'me@example.com' }),
   'The sign-in landed on ops@acme.example, not me@example.com, so Personal stays signed out. claude.ai in your browser is signed in as that account: log out there, or sign in as me@example.com, then press Sign In again. If me@example.com isn\'t this profile\'s account, remove the profile and add it again.');
-// the company's profile (note 133) can't be removed, and its account is the email Get started saved: a rule-1 refusal
+// the company's profile (note 821) can't be removed, and its account is the email Get started saved: a rule-1 refusal
 // has no sentence on removing it, but one on changing that email, a way out of a mistyped one; the rest as for any.
 // One of the user's own keeps its sentence
 assert.strictEqual(

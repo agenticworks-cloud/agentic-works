@@ -201,7 +201,7 @@ assert.strictEqual(
   assert.throws(() => U.setUpWalkthrough(P.emptyList(), 'codex:api', ctx()), /No such way/, 'Claude\'s ways only');
 }
 
-// a gateway key saved, the company naming a sign-in profile: the last used stays when there is one (note 133), so a
+// a gateway key saved, the company naming a sign-in profile: the last used stays when there is one (note 821), so a
 // sign-in done first in Get started stays where new tabs start; with none, the gateway becomes it
 {
   const marked = (l) => l.profiles.filter((p) => p.walkthrough).map((p) => p.id);

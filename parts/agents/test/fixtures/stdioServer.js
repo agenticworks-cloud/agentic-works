@@ -1,5 +1,5 @@
 'use strict';
-// A stand-in MCP server for aw-mcp-filter's tests (note 124): JSON-RPC over stdio, one message a line each way, and no
+// A stand-in MCP server for aw-mcp-filter's tests (note 722): JSON-RPC over stdio, one message a line each way, and no
 // MCP library. It answers initialize, tools/list (one tool, list-chat-messages) and each tools/call, whatever its tool,
 // with STANDIN_ANSWER as one text block, and STANDIN_STRUCTURED (JSON), when set, as its structuredContent. Any other
 // request gets an error; a notification, nothing. Its environment says what else it does:

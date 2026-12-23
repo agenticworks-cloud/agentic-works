@@ -1,5 +1,5 @@
-"""The codebase index of one directory tree (design: docs/notes/201-codebase-indexing.md; how it is stored: note 206,
-Building it).
+"""The codebase index of one directory tree (design: docs/notes/240-search.codebase-indexing.md; how it is stored:
+note 241, Building it).
 
 Its files are cut into sections (Python functions and classes, Markdown sections, windows of lines) and kept in a
 SQLite FTS5 table for keyword search (BM25): a keyword index per tree (a copy of a repository, say), which keeps no copy
@@ -40,7 +40,7 @@ REREAD_S = 60                   # a copy's vectors in memory, read again for wha
 SCORE_ROWS = 16384              # vectors scored at a time: their float32 copy stays small (24 MB at 384 dimensions)
 QUERIES = 16                    # the queries whose vectors the embedder keeps
 BEST = 4000                     # a search looks for each file's best section among this many of the most similar
-VECTORS = 'vectors.bin'         # a copy's vectors as one file, beside its keyword index (note 206, Made fast on 2026-12-19)
+VECTORS = 'vectors.bin'         # a copy's vectors as one file, beside its keyword index (note 241, Made fast on 2026-12-19)
 END = b'AWVECS1\n'              # its last 8 bytes; the 8 before them, the length of what it says of itself
 SIZES = {'i1': 1, 'u1': 1, '<f4': 4, '<i4': 4, '<i8': 8}
 ARRAYS = {'vec': 'i1', 'scale': '<f4', 'file': '<i4', 'start': '<i4', 'end': '<i4', 'name_at': '<i8', 'names': 'u1',
@@ -230,7 +230,7 @@ def best(sims, file, k):
 
 class Vectors:
     """A copy's vectors, and where each row's section is: read from its file, mapped into memory, or through the store
-    (note 206, Made fast on 2026-12-19). The rows go in the sections' order; `m` holds them at 8 bits, `scales` a scale a
+    (note 241, Made fast on 2026-12-19). The rows go in the sections' order; `m` holds them at 8 bits, `scales` a scale a
     row, `file`, `start` and `end` its file (a number) and lines. `info` says what they were read from: the model, the
     keyword index's mark and generation (`made`, `gen`), the store's generation (`store`), when they were read or
     written (`at`), and the copy's counts of files, sections and sections with a vector (`rows`)."""
@@ -588,7 +588,7 @@ class Embedder:
 
     def query(self, text):
         """The query's vector, normalized, and not to be written to. The last QUERIES are kept: a search across
-        repositories turns its words into a vector once, not once a repository (note 206, Made fast on 2026-12-19)."""
+        repositories turns its words into a vector once, not once a repository (note 241, Made fast on 2026-12-19)."""
         import numpy as np
         with self._held:
             v = self._queries.get(text)
@@ -816,7 +816,7 @@ class Index:
                 removed += 1
             if changed or removed:
                 _bump(db)
-            if not yielded:         # a copy counts as indexed once a pass of it is through (note 206, Building it)
+            if not yielded:         # a copy counts as indexed once a pass of it is through (note 241, Building it)
                 db.execute("INSERT OR REPLACE INTO meta VALUES ('updated', ?)", (str(int(time.time())),))
             # the store last, held briefly (the class's note). A crash before the commit leaves vectors of older rules
             # behind, which finish_rescreen() deletes
@@ -1068,7 +1068,7 @@ class Index:
     def _vectors(self, marks=None):
         """The copy's vectors (Vectors): those in memory while they match the keyword index (its mark and generation)
         and are current (_current()); else its file's, mapped into memory, on the same terms; else read through the
-        store, as before the file, and kept in memory (note 206, Made fast on 2026-12-19). A search writes nothing: the
+        store, as before the file, and kept in memory (note 241, Made fast on 2026-12-19). A search writes nothing: the
         indexer writes the file. `marks`: _marks(), read already."""
         model = self.embedder.model_name
         made, gen, _ = marks or self._marks()
@@ -1108,7 +1108,7 @@ class Index:
 
     def _keep_vectors(self, db):
         """The copy's vectors file brought up to date, at the end of a keyword pass that went through or a run of vectors
-        that finished (note 206, Made fast on 2026-12-19): written again when it is missing, or of another model, keyword
+        that finished (note 241, Made fast on 2026-12-19): written again when it is missing, or of another model, keyword
         index or generation, or when the store now holds a vector it is short of, for one of the copy's sections (another
         copy made it). Only the indexer writes it; without numpy or an embedder that can make vectors, it writes none.
         Whether it wrote one: one it cannot write (the disk full, the index locked) it only does not write, the pass's
@@ -1212,7 +1212,7 @@ class Index:
     def search(self, query, k=8):
         """By meaning once most sections have vectors, else by keywords. Returns (mode, results). By meaning, up to two
         keyword hits from the sections still without vectors follow, marked `unvectored`: search by meaning cannot see
-        them, and they are the newest (note 206, Ahead of the queue)."""
+        them, and they are the newest (note 241, Ahead of the queue)."""
         marks = self._marks()
         c = self.counts(marks)
         if self.embedder and self.embedder.available() and c['sections'] and c['vectors'] >= 0.9 * c['sections']:
@@ -1231,7 +1231,7 @@ def open_index(root, embedder=None):
 
 
 def indexed(root):
-    """Whether a copy counts as indexed (note 206, Building it): a keyword pass of it by this version of the indexer
+    """Whether a copy counts as indexed (note 241, Building it): a keyword pass of it by this version of the indexer
     has finished without giving way (update() stamps `updated` only then). Until then the indexer is making it, and no
     search answers from it: not from a part of it, nor from an index of another version. Read only: nothing is made."""
     path = os.path.join(cache_dir(root, create=False), 'keywords.db')

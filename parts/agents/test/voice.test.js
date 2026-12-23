@@ -3,6 +3,7 @@
 // a run that stops before it prints 'VOICE OK' fails: on a wait that never ends, with nothing left to keep it running,
 // node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const cp = require('child_process');
 const { VoiceEngine, DEFAULT_HOME, linkModels, claimInstall, CLAIM_TOUCH_MS, CLAIM_STALE_MS } = require('../src/voice');

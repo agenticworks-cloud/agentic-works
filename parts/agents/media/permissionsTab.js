@@ -1,4 +1,4 @@
-// The central Permissions tab's page (note 108): draws the HTML the Agents part sends, and says which switch was
+// The central Permissions tab's page (note 710): draws the HTML the Agents part sends, and says which switch was
 // clicked and what it should become, or which place was. Everything in that HTML was escaped by the host.
 (function () {
   'use strict';

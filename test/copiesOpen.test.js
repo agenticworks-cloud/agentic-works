@@ -1,6 +1,7 @@
 'use strict';
-// Which copies each live window shows (note 123): parts/*/src/copiesOpen.js, the same bytes in the Teams, Email, Jira
+// Which copies each live window shows (note 721): parts/*/src/copiesOpen.js, the same bytes in the Teams, Email, Jira
 // and Repos parts.
+require('./ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

@@ -4,7 +4,7 @@
 // "Main check". TruffleHog, the private words and the model read it as they read a PR; the result is the run's
 // summary and the status "Main check", which Publish's gate reads. The run's log is public once the repo is: it holds
 // counts, short SHAs, sizes, times, token use and the outcome, never a path, a title, a file's content, a private word
-// or rule, a token, or anything TruffleHog printed beyond a count. Why: docs/notes/119-going-public.md, "Checking
+// or rule, a token, or anything TruffleHog printed beyond a count. Why: docs/notes/910-repo.going-public.md, "Checking
 // main" and "Decided for the build".
 const crypto = require('crypto');
 const fs = require('fs');

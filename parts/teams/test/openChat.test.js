@@ -139,8 +139,8 @@ test("an Ask chat's first sentence hides a key in the chat's name", () => {
   assert.ok(!JSON.stringify(ch).includes(K));
 });
 
-// A copy hides what the rules find and puts its notice after the header (note 123); specOfFile reads the copy's first 8
-// lines for the spec a tab is named by (note 111). The notice here is its longest, four lines (with a shim). The header
+// A copy hides what the rules find and puts its notice after the header (note 721); specOfFile reads the copy's first 8
+// lines for the spec a tab is named by (note 224). The notice here is its longest, four lines (with a shim). The header
 // lines come before it, so its length moves none of them; this fails if the notice ever comes first.
 test("specOfFile: a hidden copy's head still gives the spec, a key pair in a message or a key in the name", () => {
   const { hideCopy } = require('../src/secretHide');
@@ -169,7 +169,7 @@ test("specOfFile: a hidden copy's head still gives the spec, a key pair in a mes
   }
 });
 
-// ---- the TL;DR made ahead (note 129): Ask's spec carries the conversation's, and a copy's header that has one still
+// ---- the TL;DR made ahead (note 630): Ask's spec carries the conversation's, and a copy's header that has one still
 // gives the spec its head names
 const TLDR = { lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: 2, unit: 'message',
   to: '2026-12-17T14:01:00.000Z', at: '2026-12-17T14:02:30.000Z' };

@@ -1,5 +1,5 @@
 'use strict';
-// Installing the tool-output secret check's program and its Claude Code entries (note 112). Every path is under a
+// Installing the tool-output secret check's program and its Claude Code entries (note 720). Every path is under a
 // fresh temp folder: the real ~/.claude/settings.json and ~/.local/share/agentic-works are never touched.
 const assert = require('assert');
 const fs = require('fs');
@@ -191,7 +191,7 @@ const hookInput = (ev) => JSON.stringify({ hook_event_name: ev, session_id: 's',
 const r = runCopy(hookInput('PreToolUse'));
 assert.deepStrictEqual([r.status, r.stdout, r.stderr], [0, '', '']);
 // the copy, run as this test's child, so its parent is no Claude Code that could hold the values, given an MCP answer
-// holding a key (note 126): it hides the answer itself, without handles, the turn going on, and asks no window: here a
+// holding a key (note 723): it hides the answer itself, without handles, the turn going on, and asks no window: here a
 // stand-in, in a process of its own, that writes down each request it gets and answers {}. A copy without mcpOutput.js
 // (one cut short) says an MCP answer wasn't checked, and still withholds a command's output holding a key, its look at
 // the windows asked. A home of its own

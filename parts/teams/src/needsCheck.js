@@ -1,5 +1,5 @@
 'use strict';
-// "Needs you" (design note 121): between the folder of records every window shares (needsStore.js), the rules that make
+// "Needs you" (design note 620): between the folder of records every window shares (needsStore.js), the rules that make
 // rows of them (needsYou.js), and this window's view (the sidebar's section and the Teams icon's badge). The rows show
 // only for the account this window shows, and only while the folder is that account's.
 const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, reasonOf, ruleOf, tldrOf, countsOf, LOOK_BACK_MS } = require('./needsYou');
@@ -13,11 +13,11 @@ const { dayOf } = require('./counts');
  * @param o.channelsOn   () → whether channels are on, asked at each render
  * @param o.channelName  (teamId, channelId) → "Team › Channel" from the teams list, or null
  * @param o.onView       told { rows, count, mentionsOnly, checked, badge, drawn } at each render. `drawn` is the rows
- *                       as made, before the page's shape, for the list of what needs him (note 129); null while the
+ *                       as made, before the page's shape, for the list of what needs him (note 630); null while the
  *                       rows can't show (no account shown, or the folder another account's)
  * @param o.hideSecrets (text) → the text with its secrets hidden: every text and name a record keeps goes through it
- * @param o.tldrOn       () → whether the rows show their TL;DRs (note 129), asked at each render
- * @param o.foldOn       () → whether a sure no goes to the fold (note 132), asked at each render. `onView` is told the
+ * @param o.tldrOn       () → whether the rows show their TL;DRs (note 630), asked at each render
+ * @param o.foldOn       () → whether a sure no goes to the fold (note 610), asked at each render. `onView` is told the
  *                       fold's rows as `folded`; `rows`, `count` and `badge` are the up rows only. tldrWanted asks it
  *                       too: on, a row with no verdict on its message wants a run
  * @param o.counts       a counts object (counts.js) the render adds what it drew and what left to, or null: none counted
@@ -206,7 +206,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   }
 
   /**
-   * Needs me (note 132): the fold's row for the message at `at` is up again, and stays so. Written only while that is
+   * Needs me (note 610): the fold's row for the message at `at` is up again, and stays so. Written only while that is
    * still the record's reason message; `back` is counted.
    */
   function needsMe(key, at) {
@@ -221,7 +221,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   }
 
   /**
-   * Clear all (note 132): each of `rows` ({ key, at }, as the fold showed them) whose reason message is still at `at`
+   * Clear all (note 610): each of `rows` ({ key, at }, as the fold showed them) whose reason message is still at `at`
    * and is in the fold now is cleared as `clear` does; then one render.
    */
   function clearAll(rows) {
@@ -238,8 +238,8 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   }
 
   /**
-   * The rows a TL;DR is wanted for (note 129): this account's, with none that reaches their newest message; and with
-   * the filter on (note 132), those with no verdict on the message that put them there, also when their TL;DR reaches
+   * The rows a TL;DR is wanted for (note 630): this account's, with none that reaches their newest message; and with
+   * the filter on (note 610), those with no verdict on the message that put them there, also when their TL;DR reaches
    * the newest: a message that came while the run before was out, which that run read but wasn't asked to judge. Those
    * with `talk` false (none reaches even the message that put the row there, or only a verdict is wanted) come first,
    * then those with `talk` true, each newest message first. Each has that message's id (`through`), its name hidden (a
@@ -268,9 +268,9 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   }
 
   /**
-   * A run's TL;DR (note 129), kept while `alive()` (the run is still the window's, and the folder still its account's)
+   * A run's TL;DR (note 630), kept while `alive()` (the run is still the window's, and the folder still its account's)
    * and the folder is the account shown: its lines hidden as every text a record keeps is, and the row drawn at once.
-   * A `verdict` (note 132) goes in the same put. Returns whether it was kept: a write the folder refuses keeps nothing
+   * A `verdict` (note 610) goes in the same put. Returns whether it was kept: a write the folder refuses keeps nothing
    * either.
    */
   function keepTldr(key, tldr, alive, verdict = null) {

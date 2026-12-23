@@ -1,5 +1,5 @@
 'use strict';
-// The secret check on what tools return (note 112): which commands ask, which writes are refused, what is withheld or
+// The secret check on what tools return (note 720): which commands ask, which writes are refused, what is withheld or
 // hidden in a tool's output and in what shape, and the texts. The samples and placeholders are joined here from pieces,
 // so the source holds no whole key a scanner would stop and no whole placeholder the check would refuse to write.
 const assert = require('assert');
@@ -261,9 +261,9 @@ assert.deepStrictEqual([T.holdsAnyOf([])('abc'), T.holdsAnyOf([''])('abc')], [fa
 // a key with a character no media subtype has (a file name with _) is checked, not taken for a binary type
 assert.strictEqual(T.checkOutput('mcp__acme__files', { 'model/my_settings.py': "DB_PASSWORD = '" + "acme-pw-2026'" }, on).kind, 'withhold');
 
-// ---- sends (note 112, Sends): an MCP tool that changes something asks when its input holds a secret, or when the
+// ---- sends (note 720, Sends): an MCP tool that changes something asks when its input holds a secret, or when the
 // session has read someone else's text
-// note 108's split of MCP tools by the words of their names, which permissions.js takes from here
+// note 710's split of MCP tools by the words of their names, which permissions.js takes from here
 for (const [tool, kind] of [
   ['mcp__jira__jira_get_issue', 'read'], ['mcp__jira__confluence_get_page', 'read'], ['mcp__ms365__list-chat-messages', 'read'],
   ['mcp__ms365__read-email', 'read'], ['mcp__ms365__read-email-attachment', 'read'], ['mcp__claude_ai_Gmail__search_threads', 'read'],
@@ -306,7 +306,7 @@ for (const rel of ['current.teams', 'current.jira', 'current.confluence', 'curre
 assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/current.teams' }, at), 'Read ~/.cache/agentic-works/current.teams', 'named from ~');
 for (const rel of ['pr-origin.log', 'handoff/s-1.md', 'current.teams/x', 'current.other', 'copy.teams'])
   assert.strictEqual(T.outsideSource('Read', { file_path: '/home/u/.cache/agentic-works/' + rel }, at), null, rel);
-// the lists of what needs him (note 129), at the top beside the current files: a Read of either marks; another file
+// the lists of what needs him (note 630), at the top beside the current files: a Read of either marks; another file
 // there doesn't
 for (const rel of ['needs-you.teams', 'needs-you.email'])
   assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/' + rel }, at), `Read ~/.cache/agentic-works/${rel}`, rel);
@@ -361,7 +361,7 @@ assert.strictEqual(T.askFor('mcp__jira__jira_search', { jql: PH('AWS access key'
 assert.strictEqual(sendTo({ message: 'docs: ' + PH('…') }), null, 'the ellipsis is not a placeholder');
 assert.strictEqual(sendTo({ message: 'k = ' + PHH('AWS access key', 'k7q2xm') }).reason, sendDeny, 'the handle form is refused in a send');
 assert.strictEqual(sendTo({ message: PH('AWS access key') }, w({ enabled: false })), null, 'off');
-// the refusal alone, which aw-mcp-filter asks of each call it would send on (note 124): no switch, the same words
+// the refusal alone, which aw-mcp-filter asks of each call it would send on (note 722): no switch, the same words
 assert.strictEqual(T.placeholderRefusal('mcp__ms365__send-chat-message', { content: 'see ' + PHH('AWS access key', 'abcdef') }), sendDeny);
 assert.strictEqual(T.placeholderRefusal('mcp__ms365__list-chat-messages', { content: 'see ' + PHH('AWS access key', 'abcdef') }), null, 'a read writes nothing');
 assert.strictEqual(T.placeholderRefusal('mcp__ms365__send-chat-message', { content: 'see you at 3' }), null);
@@ -397,7 +397,7 @@ assert.strictEqual(T.askFor('mcp__jira__jira_add_comment', { body: 'x' }, on, { 
 assert.deepStrictEqual(Object.keys(ask('op read op://v/i/f')).sort(), ['decision', 'reason']);
 assert.deepStrictEqual(Object.keys(T.askFor('Bash', { command: 'op read op://v/i/f' }, on, { outside: 'WebSearch' })).sort(), ['decision', 'reason']);
 
-// a value a window holds (note 123), found as it is: withheld as a named rule's value
+// a value a window holds (note 721), found as it is: withheld as a named rule's value
 {
   const S = j('Zq8vN2kLp4', 'Rt'), hit = (index, start, end) => ({ index, start, end, rule: 'AWS access key', handle: 'k7q2xm' });
   const gone = "[Output withheld by Agentic Works' secret check: it held a value hidden in a copy.]";

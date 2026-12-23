@@ -1,7 +1,8 @@
 'use strict';
 // Reads the private main's first-parent history for Publish and Check main: each merge as one commit, the tree a commit
 // holds, where a tree last stood, and the PR number and title a merge recorded. Each function takes `git`, a runner
-// called as git(args) or git(args, { buffer }): Publish's own or the review's. Why: docs/notes/119-going-public.md.
+// called as git(args) or git(args, { buffer }): Publish's own or the review's. Why:
+// docs/notes/910-repo.going-public.md.
 
 /**
  * @typedef {object} Commit
@@ -39,7 +40,7 @@ function findPlace(git, head, tree) {
 
 /**
  * The tree SHA of folder `dir` in `rev`, or null when `rev` has no such folder (or `dir` is a file there). The site
- * target reads awp's `site/` this way: docs/notes/138-the-site-through-review.md, "The shape".
+ * target reads awp's `site/` this way: docs/notes/930-site.through-review.md, "The shape".
  */
 function subtreeOf(git, rev, dir) {
   let sha;
@@ -53,7 +54,7 @@ function subtreeOf(git, rev, dir) {
 
 /**
  * The newest commit on `end`'s first-parent line, `end` included, whose `dir` folder is the tree `tree`, or null. It
- * finds where the reviewed site stood on main (note 138, "The shape"); one git call per commit is fine at main's size.
+ * finds where the reviewed site stood on main (note 930, "The shape"); one git call per commit is fine at main's size.
  */
 function findSubtreePlace(git, end, dir, tree) {
   const out = git(['log', '--first-parent', '--format=%H', end]);

@@ -1,5 +1,5 @@
 'use strict';
-// The page a repo's tab shows, a commit's or a PR's, as a Markdown file a chat is told of (note 109, "What the chat is
+// The page a repo's tab shows, a commit's or a PR's, as a Markdown file a chat is told of (note 521, "What the chat is
 // told"; calls 24 and 25): one per page under ~/.cache/agentic-works/copies/repos/<owner>/<name>/, written again each
 // time the page is read, the folders 0700 and the files 0600. An agent reads it, so a commit's author is named by
 // login, else by the commit's own name: never "you", never ghost. write never throws.
@@ -28,7 +28,7 @@ function pageName(repo, want) {
   return want.kind === 'pull' ? `${base}/pr-${want.number}.md` : null;
 }
 
-// the copies of the page in front, one per label (note 113), at the top of ~/.cache/agentic-works
+// the copies of the page in front, one per label (note 250), at the top of ~/.cache/agentic-works
 const CURRENT = { PR: 'current-pr.md', commit: 'current-commit.md' };
 
 /**
@@ -85,13 +85,13 @@ function createPageFiles({ dir = DEFAULT_DIR, currentDir = dir, fs = require('fs
 }
 
 /**
- * A commit's page (note 109, call 21) as Markdown: the title; its address, hash, branch, who and when, its PR and its
+ * A commit's page (note 521, call 21) as Markdown: the title; its address, hash, branch, who and when, its PR and its
  * size; then its message, put back together as the headline, a blank line and the rest; and the files the page lists,
  * with how many more GitHub has.
  */
 function commitText({ repo, branch, commit, pr, hide = (unit) => unit }) {
   const c = commit || {};
-  // what people wrote goes through `hide` as written, before oneLine() puts it on one line (note 123)
+  // what people wrote goes through `hide` as written, before oneLine() puts it on one line (note 721)
   const where = { from: String(c.login || c.name || 'unknown'), time: iso(c.at) };
   const hid = (x) => (typeof x === 'string' && x ? hide(x, where) : x);
   const sha = oneLine(c.sha);
@@ -117,15 +117,15 @@ function commitText({ repo, branch, commit, pr, hide = (unit) => unit }) {
 }
 
 /**
- * A PR's page (note 106, "The PR page") as Markdown, written from the page the tab drew, its HTML cleaned there
- * (clean.js): the title; then a line for each thing the page shows, each only when it shows it (note 109, call 24):
+ * A PR's page (note 520, "The PR page") as Markdown, written from the page the tab drew, its HTML cleaned there
+ * (clean.js): the title; then a line for each thing the page shows, each only when it shows it (note 521, call 24):
  * its address, state, author and branches, who merged it, when it was opened and last updated, its size and commits,
  * the PRs panel's line, its checks, who asked for changes and who approved, and how many earlier comments are on
  * GitHub alone; then the description, and a section for each comment and review, with its comments on lines.
  */
 function pullText({ repo, page, hide = (unit) => unit }) {
   const p = page || {};
-  // what people wrote goes through `hide` as written, before esc() and oneLine() (note 123); each unit with its author and
+  // what people wrote goes through `hide` as written, before esc() and oneLine() (note 721); each unit with its author and
   // time. A body is HTML: it goes through hide.html, which reads it as the page shows it
   const through = (fn) => (from, at) => (x) => (typeof x === 'string' && x ? fn(x, { from: String(from || 'ghost'), time: iso(at) }) : x);
   const hidBy = through(hide), htmlBy = through(typeof hide.html === 'function' ? hide.html : hide);
@@ -187,7 +187,7 @@ function pullText({ repo, page, hide = (unit) => unit }) {
 
 /**
  * The Open chat spec for the commit or PR a page's file holds (commitText's and pullText's heads), as the page's Ask
- * sends it; null for any other text. For a tab whose first turn read the file (note 111, *A tab that read an item*). A
+ * sends it; null for any other text. For a tab whose first turn read the file (note 224, *A tab that read an item*). A
  * PR's is worded as the PRs part's prChatSpec words it (that part's code is not this one's to require), with its
  * address, so the Agents part can look for the chat that made the PR.
  */

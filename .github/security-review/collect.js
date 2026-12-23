@@ -3,7 +3,7 @@
 // lines each commit adds that the end result doesn't (for a merge, its combined diff, so a conflict's resolution is
 // read), the paths, each commit's message, author and committer, and the images as bytes. What can't be read is listed
 // as not reviewed: another binary, an image over 5 MB, a file whose name isn't UTF-8. Why:
-// docs/notes/118-security-review.md, "What it reads" and "Decided for the build".
+// docs/notes/911-repo.security-review.md, "What it reads" and "Decided for the build".
 const { execFileSync } = require('child_process');
 const path = require('path');
 

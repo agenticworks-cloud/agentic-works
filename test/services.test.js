@@ -1,6 +1,6 @@
 'use strict';
-// What one part offers another (src/services.js, docs/notes/117-email.md): offered before or after the use, withdrawn
-// with the offering part, never heard by a part that has stopped.
+// What one part offers another (src/services.js, docs/notes/320-email.design.md): offered before or after the use,
+// withdrawn with the offering part, never heard by a part that has stopped.
 const assert = require('node:assert');
 const { Services } = require('../src/services');
 

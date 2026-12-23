@@ -1,8 +1,9 @@
 'use strict';
-// The handoff text of note 202, against made-up transcripts and a throwaway Claude config dir. No real ~/.claude.
+// The handoff text of note 222, against made-up transcripts and a throwaway Claude config dir. No real ~/.claude.
 // a run that stops before it prints 'HANDOFF OK' fails: on a wait that never ends, with nothing left to keep it
 // running, node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const H = require('../src/handoff');
@@ -113,7 +114,7 @@ const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perch-handoff-'));
   const again = H.handoffText(rec).text;
   assert.ok(!again.includes('q1') && again.includes('back again') && again.includes('three'), 'a handoff the record holds is not handed on');
 
-  // ---- a thread handed over whole (note 205, R33): the hand-offs it received kept as they arrived
+  // ---- a thread handed over whole (note 230, R33): the hand-offs it received kept as they arrived
   const whole = H.handoffText(rec, { agent: 'Codex', whole: true });
   assert.ok(whole.text.includes('--- user\n' + ho + '\n\nback again') && whole.text.includes('one') && whole.text.includes('three'), whole.text);
   assert.strictEqual(H.ownWords(whole.text + '\n\nmine'), 'mine', 'what follows it is still the user\'s own');

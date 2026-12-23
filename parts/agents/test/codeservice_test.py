@@ -658,7 +658,7 @@ try:
             p = svc.indexer.progress()
             return not p['job'] and not p['queue']
         assert wait_for(quiet, 60)
-        # the index panel's totals (note 206): over the copies search keeps up to date, every one indexed with nothing
+        # the index panel's totals (note 241): over the copies search keeps up to date, every one indexed with nothing
         # waiting, their indexes' counts summed, how many are searched by meaning (90% of their sections with a
         # vector), and none set aside or off
         totals = lambda: svc.answer({'op': 'totals'})
@@ -737,7 +737,7 @@ try:
         assert how('keywords', 'meaning') == how('meaning', 'keywords')
         assert how('meaning', 'meaning') == 'Files by relevance, by meaning'
         assert how('keywords', 'keywords') == 'Files by relevance, KW'
-        # ---- the file list with a message (note 206, step 4): by meaning only, paths absolute, no check. The offline
+        # ---- the file list with a message (note 241, step 4): by meaning only, paths absolute, no check. The offline
         # suite has no model, so the service answers by keywords: no list. The meaning path goes through stub indexes
         files = lambda here, **kw: svc.answer(dict({'op': 'files', 'here': here, 'query': 'retry backoff', 'k': 5}, **kw))
         assert files(r1) == {'files': [], 'why': 'not by meaning'}, files(r1)
@@ -870,7 +870,7 @@ try:
                         == p7.pid)
         assert open(count).read() == 'x\n'
 
-    # ---- the index panel's totals (note 206), from each copy's counts as indexer.counts reads them (stubbed here): a
+    # ---- the index panel's totals (note 241), from each copy's counts as indexer.counts reads them (stubbed here): a
     # copy searched by meaning once 90% of its sections have a vector; indexed, one with an index that waits for nothing
     # (neither queued nor the job, by the indexer's progress) and is not set aside; the copies switched off apart; none
     # before a poll has made a world; a failure answered as one

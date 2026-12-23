@@ -48,7 +48,7 @@ assert.strictEqual(resolveSkill('brainstorming', L('brainstorming', 'x:plan-brai
 assert.strictEqual(resolveSkill('x:brainstorming', L('y:x:brainstorming')), 'x:brainstorming');
 assert.strictEqual(resolveSkill(null, L('x:a')), null);
 assert.strictEqual(resolveSkill('a', undefined), 'a');
-// ---- skillOfCommand: the skill a Codex shell command opens (Codex reads a skill's SKILL.md itself; note 116, Codex)
+// ---- skillOfCommand: the skill a Codex shell command opens (Codex reads a skill's SKILL.md itself; note 251, Codex)
 assert.strictEqual(skillOfCommand("sed -n '1,200p' /home/u/.codex/plugins/cache/open-pstack/pstack/1.22.0/skills/poteto-mode/SKILL.md"), 'pstack:poteto-mode', 'a plugin\'s: <plugin>:<skill>');
 assert.strictEqual(skillOfCommand('cat "/h/.codex/plugins/cache/superpowers-dev/superpowers/7.0.0/skills/brainstorming/SKILL.md"'), 'superpowers:brainstorming', 'quoted');
 // a bare name only from Codex's own skill folders: ~/.codex/skills, ~/.agents/skills, $CODEX_HOME/skills, or one named in `homes`

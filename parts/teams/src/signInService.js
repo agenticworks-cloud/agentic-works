@@ -1,5 +1,5 @@
 'use strict';
-// The sign-in Teams offers to other parts, in-process, as the service `microsoftSignIn` (note 117). It holds no login
+// The sign-in Teams offers to other parts, in-process, as the service `microsoftSignIn` (note 320). It holds no login
 // of its own: Teams' hooks answer, so what Email sees is what Teams has. No token is ever in state() or in what a
 // listener is told; accessToken() is the only way to one. Teams' own errors (SignInNeeded, Offline) pass through, and
 // are told apart by `name`.

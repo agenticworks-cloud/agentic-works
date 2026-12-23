@@ -1,5 +1,5 @@
 'use strict';
-// The dependency audit's comparison (note 118): npm audit's report for one package-lock.json read into findings, one
+// The dependency audit's comparison (note 911): npm audit's report for one package-lock.json read into findings, one
 // for each advisory on each package, then the PR's head compared with its base. Only a high or critical advisory the
 // head adds fails the check; the rest, and what the base already has, are listed in the job's summary. Built-ins only:
 // it runs, and its tests run, without node_modules.

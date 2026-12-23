@@ -48,12 +48,15 @@ REPOS                                [+ account] [⟳]
   shown (until ⟳, after which it shows uncounted until opened, so new repos are found). The account's full list is fetched once and kept on disk, so later starts and other
   windows show it at once; the row's tooltip says when it was fetched. **⟳** marks every list stale, and the next
   opening fetches it again. To put a repo in Recent, drag it from under **...** onto its owner, or use its pin; to
-  take one out, drag it onto **...**, or use its crossed-out pin. A repo with two or more copies has the pin on each
-  copy instead: one unpinned goes under the repo's row in **...**, and the repo stays in Recent with the others;
-  dragging the repo's row moves all the copies it shows. What you take out stays out until you pin it again; a new
-  checkout is pinned, and a repo with no copy here comes back when you open or check it out in Gannet. A copy's
-  pin is kept for this machine.
-- **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window. A row of
+  take one out, drag it onto **...**, or use its crossed-out pin. The pin is on the line of a repo that isn't checked
+  out, and at the top of the tab of one that is, for the copy chosen there; it is in the line's right-click menu too. A
+  repo with two or more copies also has it on each copy's line: one unpinned goes under the repo's row in **...**, and
+  the repo stays in Recent with the others; dragging the repo's row moves all the copies it shows. What you take out
+  stays out until you pin it again; a new checkout is pinned, and a repo with no copy here comes back when you open or
+  check it out in Gannet. A copy's pin is kept for this machine.
+- **A repo's PRs.** The small window on a repo's line, on hover, opens the repo's tab in the main window. On a
+  checked-out repo's line it is the only button, so that the branch and its ▾ keep their place; the copy's pin and
+  **Check Out Another Copy** are at the top of the tab, beside ⟳ and **Open on GitHub ↗**. A row of
   links, **PRs** and **Commits**, has the tab's branch on a line under it: the PRs into it, the one changed last
   first, or its commits as GitHub has them, each in GitHub's shape: its title, then a grey line with who and when.
   The branch is the one most open PRs go into until you pick another, with **Another branch…** for any of the
@@ -66,17 +69,18 @@ REPOS                                [+ account] [⟳]
   a Confluence page of the Jira part's site opens it in the Jira part, or in the browser when the Jira part can't
   (Ctrl/Cmd-click still opens the browser), and a ticket key of a project the Jira part knows, in the title, the
   description, a comment or a commit's message, is a link to the ticket
-  ([note 130](../../docs/notes/130-links-to-jira-open-in-jira.md)). A PR's page or a commit's page is also what a chat
+  ([note 411](../../docs/notes/411-jira.links.md)). A PR's page or a commit's page is also what a chat
   is told you are looking at. The button is **PRs and Commits**, or **Commits** with the PRs part switched off. On a
   repo with a copy here, while the Agents part is on, it is **PRs, Commits and Permissions** (**Commits and
   Permissions** with the PRs part off): the row's shield is gone into it, and a third page, **Permissions**, shows
   the chosen copy's switches in the tab, with a chooser when the repo has several copies; see
-  [note 108](../../docs/notes/108-permissions.md#repotab). The design:
-  [note 106](../../docs/notes/106-repo-panel.md) and
-  [note 109](../../docs/notes/109-repo-branch-and-commits.md).
+  [note 710](../../docs/notes/710-permissions.per-folder.md#repotab). The design:
+  [note 520](../../docs/notes/520-repo-tab.panel.md) and
+  [note 521](../../docs/notes/521-repo-tab.branch-and-commits.md).
 - **Checked out.** A repo checked out on this machine has a green Octocat. One checkout shows its branch, `main ▾`,
-  and expands to its files on disk; several show **2 copies** and expand to one row per checkout. Hovering shows each
-  checkout's path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+  and expands to its files on disk; several show **2 copies** and expand to one row per checkout. In a narrow side bar
+  a long name is cut short first, then the branch, and the ▾ always shows. Hovering shows each checkout's path, its
+  branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
 - **Switching branches.** Click a checkout's branch for a list under the row: its local branches, the current one
   ticked, the one committed to last first; type to narrow them, to search origin's branches (**Fetch, then search
   again** fetches first), or to create a branch of that name. Git's error, if it refuses, shows in the list.
@@ -96,7 +100,7 @@ REPOS                                [+ account] [⟳]
   folder with changes inside takes their colour and a faint dot. They follow VS Code's own settings,
   `git.decorations.enabled`, `explorer.decorations.colors` and `explorer.decorations.badges`. The rows a checkout
   shows, and when git is asked, are in
-  [note 101](docs/notes/101-gannet.md#git-colours-on-files-and-folders-05x).
+  [note 510](../../docs/notes/510-repos.design.md#git-colours-on-files-and-folders-05x).
 
 ## File search
 
@@ -123,29 +127,29 @@ clones. Upgrading from 0.2.0 carries its list over once, with each workspace fil
 plus `~/github` if it exists. A machine with no directories yet starts, once, with the ones that hold repos: `/git` on
 Linux, then the folders one level under your home folder (`~/code`, `~/Developer`, …; not hidden ones or `~/Library`),
 and your home folder itself when none do or it holds a repo directly. The design, with the reasons behind each rule:
-[docs/notes/101-gannet.md](docs/notes/101-gannet.md).
+[docs/notes/510-repos.design.md](../../docs/notes/510-repos.design.md).
 
 Each workspace line also has a gear, **Settings**, which opens the workspace's tab. Under the workspace's name come
 **Permissions**, where you switch what Claude tabs may do in that workspace's folders without asking, and **Codebase
-search**, both while the Agents part is on ([note 108](../../docs/notes/108-permissions.md)); then, last, **Delete**
-(below). Your home folder can't be deleted, so its tab has no Delete, and with the Agents part off its line has no
-gear.
+search**, both while the Agents part is on ([note 710](../../docs/notes/710-permissions.per-folder.md)); then, last,
+**Delete** (below). Your home folder can't be deleted, so its tab has no Delete, and with the Agents part off its line
+has no gear.
 
 A shield is on each copy's row, the rows a repo with several copies has under it (shown while the Agents part is on);
 a repo with one copy has its switches behind the repo row's one button. The shield opens its repo's tab on
-**Permissions** with that copy chosen ([note 108](../../docs/notes/108-permissions.md#repotab)); a copy has no
-Permissions tab of its own. There its five
+**Permissions** with that copy chosen ([note 710](../../docs/notes/710-permissions.per-folder.md#repotab)); a copy has
+no Permissions tab of its own. There its five
 switches (read, edit, delete, git commit, git push) say where each value comes from, the workspace's or this copy's,
 and **Back to** drops the copy's own value.
 A shield in the sidebar's title bar opens the central Permissions tab, where the web, commands, Jira, Confluence,
-Teams, … and sub-agents are set for every tab ([note 108](../../docs/notes/108-permissions.md#split)).
+Teams, … and sub-agents are set for every tab ([note 710](../../docs/notes/710-permissions.per-folder.md#split)).
 
 Each workspace is also a tree of its folders and files, closed at first: click its line to open it. A clone in it
 shows with the cat, its repo and how many files are changed. Each folder opens one level at a time and at once;
 the changed counts come a moment later, git being asked four repos at a time, so a folder of a hundred clones
 does not wait for all of them. **Add to Chat** (right-click a folder or file) adds it to the Agents chat tab used
 last, as a chip with the next message, and brings that tab to the front; with no tab open, it opens a Claude tab in
-the file's repo, or its workspace ([note 114](../../docs/notes/114-adding-files-to-chat.md)). **Delete…** (the bin
+the file's repo, or its workspace ([note 223](../../docs/notes/223-tab.adding-files.md)). **Delete…** (the bin
 on hover, or right-click) deletes a folder or file in it; on a folder the bin says **Delete Recursively…**, as all
 that is in it goes too. The workspace directory itself is deleted from its tab: **Delete Recursively…**, last there,
 which also takes it off the list and closes the tab. It always asks first, in a box that opens right under the row,
@@ -231,12 +235,12 @@ an owner needs nothing.
 Drag the row onto another owner, or right-click **Move to Owner…**, to move it; right-click **Forget** drops the
 row and keeps the folder. Reveal and Add to Window work on it as on a checkout. Once the folder's origin names a
 repo GitHub lists, it shows as an ordinary checkout under that repo's owner. ⟳ also rescans the workspaces, so a
-clone you made by hand shows up. The design: [docs/notes/101-gannet.md](docs/notes/101-gannet.md).
+clone you made by hand shows up. The design: [docs/notes/510-repos.design.md](../../docs/notes/510-repos.design.md).
 
 ## Checking out
 
-**Check Out** (the cloud icon on a repo, or right-click) clones the repo; on a repo already checked out the
-cloud icon is **Check Out Another Copy**:
+**Check Out** (the cloud icon on a repo, or right-click) clones the repo. A repo already checked out has the cloud icon
+at the top of its tab, as **Check Out Another Copy**; right-click still has **Check Out**. Where the copy goes:
 
 - with **no workspace yet**, it asks where Gannet should check out repos — `~/github` or a folder you choose — and
   adds that directory to Workspaces;
@@ -276,6 +280,7 @@ make install        # symlink into VS Code's extension folders
 make package        # gannet-<version>.vsix
 ```
 
-The design, and why it is the way it is: [docs/notes/101-gannet.md](docs/notes/101-gannet.md); a repo's tab and its
-PRs: [note 106](../../docs/notes/106-repo-panel.md). The folders and files it writes (the PR and commit pages, the git
-helper's shim) are named for Agentic Works: [note 131](../../docs/notes/131-folders-under-one-name.md).
+The design, and why it is the way it is: [docs/notes/510-repos.design.md](../../docs/notes/510-repos.design.md); a
+repo's tab and its PRs: [note 520](../../docs/notes/520-repo-tab.panel.md). The folders and files it writes (the PR and
+commit pages, the git helper's shim) are named for Agentic Works: [note
+131](../../docs/notes/131-folders-under-one-name.md).

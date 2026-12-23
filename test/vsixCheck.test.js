@@ -1,5 +1,5 @@
 'use strict';
-// scripts/vsix-check.js: what a .vsix may hold (note 119). Each case unpacks a .vsix by hand beside a scratch repo with
+// scripts/vsix-check.js: what a .vsix may hold (note 910). Each case unpacks a .vsix by hand beside a scratch repo with
 // real git; nothing here builds or reads a real .vsix.
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';

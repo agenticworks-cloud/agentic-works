@@ -1,5 +1,5 @@
 'use strict';
-// A folder for the secret windows' tests to make their sockets in (note 123). A unix socket's path is limited to about
+// A folder for the secret windows' tests to make their sockets in (note 721). A unix socket's path is limited to about
 // 104-108 bytes, and the windows' own folder moves to the temp folder when a socket in it would pass 100 characters
 // (MAX_SOCKET_PATH in src/secretWindows.js). The deepest socket these tests make is below the folder made here: a home's
 // file/, then the windows' folder (note 131's .local/share/agentic-works/secret-windows/window-9999999.sock). So the

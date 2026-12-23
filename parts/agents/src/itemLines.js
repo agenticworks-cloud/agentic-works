@@ -1,5 +1,5 @@
 'use strict';
-// A conversation's TL;DR, made ahead (note 129): one or two short lines on a Needs you row, so the user sees what a
+// A conversation's TL;DR, made ahead (note 630): one or two short lines on a Needs you row, so the user sees what a
 // conversation is about before opening it. The Teams and Email parts hand the newest messages over; a small model
 // (Haiku, no tools) writes the lines. This is the pure part: which messages fit in the run, what the model is asked, what
 // is kept of its answer, the label shown in the chat, and the block that goes into a chat with the user's next message
@@ -88,7 +88,7 @@ const fenced = (text) => text.split('</messages-').join('‹/messages-');
  * line each (oneLine), and each line of a message's text is indented under its header, so neither can pass for a rule
  * or for another message.
  *
- * With `judge` the run is also asked for a verdict line (note 132): whether the message marked `→` (a message's
+ * With `judge` the run is also asked for a verdict line (note 610): whether the message marked `→` (a message's
  * `reason`) asks something of the user or waits on them, read with the messages around it. A message's `to` (Email's
  * audience line) is shown after its time, and the `→` mark, only with `judge`; `to` is data too: one line, fenced. An
  * empty one (an email to him by BCC or through a list), or one that is nothing once on one line, isn't shown.

@@ -1,5 +1,5 @@
 'use strict';
-// aw-mcp-filter's relay (note 124), between an MCP client and the server the filter starts. It passes JSON lines both
+// aw-mcp-filter's relay (note 722), between an MCP client and the server the filter starts. It passes JSON lines both
 // ways as they are, but an answer from the server has its texts hidden before the client reads it, or is withheld when
 // that fails or a member name in it holds a secret, and a call from the client that would write a placeholder is
 // refused here, never sent on. What the server sends that isn't JSON-RPC is dropped, and an answer goes with JSON-RPC's

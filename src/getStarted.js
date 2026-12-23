@@ -12,7 +12,7 @@
 // With the company file's gateway.openTabOnTalk, a company installer's first run (its request file: firstRun) opens a
 // Claude tab by itself, empty, beside the page (agenticWorks.openFirstTab), on the profile new tabs start on: once the
 // Agents part says that profile can run (perch.newTabReady now, not a Not Now: the company's sign-in profile once
-// signed in, the gateway's once ready; note 133), while this page is open and the Agents part running, alongside any
+// signed in, the gateway's once ready; note 821), while this page is open and the Agents part running, alongside any
 // other Perch tab. One open at a time, one tab a first run; a failed open is tried again a few times while the page is
 // open. The talk step it was named for is gone, and with it the tab outside a first run, Open Claude Tab, New Claude
 // Tab and New Codex Tab, and the "Hello" typed in (Sean, 2026-12-18: "during walk through, we let the user say hello,
@@ -27,8 +27,8 @@
 // section's gitOrgs, each save also has git commit as the address in those organizations' repos (src/gitIdentity.js),
 // and the page shows a line saying what git does with it; an address saved before that gets git set once, at a start
 // (applySavedGitAddress). Each save is told to the Agents part too (perch.companyEmailSaved): the company's sign-in
-// profile signs in as the address (note 133).
-// With the company file's signIn (note 133), the sign-in step after the email signs in the company's sign-in profile
+// profile signs in as the address (note 821).
+// With the company file's signIn (note 821), the sign-in step after the email signs in the company's sign-in profile
 // through the Agents part (perch.companySignIn, quiet: the step says its own line). While it waits, the step says so
 // and where its page opened (perch.companySignInOpened); then the answer's line, a refusal's with Sign In in a Private
 // Window when offered. It is ticked once that profile is signed in (perch.companySignedIn), or with Not Now.
@@ -73,7 +73,7 @@ const OPEN_FIRST_TAB = 'agenticWorks.openFirstTab';
 const TAB_OPEN = ['opened', 'revealed'];   // perch.openFirstTab's answers when a tab is there
 // the pack new chats get, as the details name it (a test holds these to PACKS in parts/agents/src/skillPacks.js)
 const SKILL_PACK_LABELS = { tstack: 'tstack', pstack: 'pstack', superpowers: 'Superpowers', trivialpowers: 'Trivialpowers', none: 'no skill pack' };
-// the company's: the email first, as the company's sign-in profile signs in with it (note 133)
+// the company's: the email first, as the company's sign-in profile signs in with it (note 821)
 // No secret check step (Sean, 2026-12-21: "remove the turn on secret step, by default turn off"): the Agents part's
 // secret check is off unless turned on in settings or by its commands.
 const ORDER_COMPANY = ['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase',
@@ -103,7 +103,7 @@ const WAIT_BROWSER = 'Finish signing in in your browser.';
 const WAIT_CLAUDE = 'Signing in to Claude in the terminal…';
 // the company's key helper is running (Get a key, with gateway.keyCommand): in the Agents part, which keeps the key
 const waitKey = (name) => `Getting your ${name} key…`;
-// the company's sign-in step (note 133): perch.companySignIn is out, its page opened `where` when the Agents part says
+// the company's sign-in step (note 821): perch.companySignIn is out, its page opened `where` when the Agents part says
 const waitSignIn = (name, where) => `Signing in to ${name}…${where ? ` The page opened in ${where}.` : ''}`;
 // perch.companySignIn's answers, by the profile's name, as the step's line: these, a refusal's own text, or
 // SIGN_IN_FAILED
@@ -164,7 +164,7 @@ class GetStarted {
   }
 
   // `step`: a step's id for the page to open at (the Agents part's Open Get Started, from its warning that no company
-  // email is saved, asks for the email step; note 133)
+  // email is saved, asks for the email step; note 821)
   open({ step } = {}) {
     if (this.panel) {
       this.panel.reveal();
@@ -229,7 +229,7 @@ class GetStarted {
   // the company file's gateway.openTabOnTalk: a first run's Claude tab opens by itself
   autoTabOn() { const c = this.company(); return !!(c && c.gateway && c.gateway.openTabOnTalk); }
 
-  // the company file names a sign-in profile (signIn, note 133): the sign-in step is shown, with the Agents part on
+  // the company file names a sign-in profile (signIn, note 821): the sign-in step is shown, with the Agents part on
   hasSignIn() { const c = this.company(); return !!(c && c.signIn); }
 
   // Each step's signal now
@@ -363,7 +363,7 @@ class GetStarted {
   // (Sean's VS Code of its own, 2026-12-13: Get started at every reload, its Talk mark gone, which a refused key erased
   // until 1.1.40; the talk step itself is gone since 2026-12-18). The company's sign-in step counts as done too: a
   // record from before it never had it, and its profile shows up signed out in the tabs' lists and on the Connections
-  // page instead (note 133). Looked at once, so a record this build started is finished only by finishing: at its own
+  // page instead (note 821). Looked at once, so a record this build started is finished only by finishing: at its own
   // first start, Choose your parts is never done (only the page marks it). Once means once it has an answer, finished
   // or a record that doesn't count: one that counts but couldn't be recorded (a company file not valid, the file
   // refused) is looked at again at the next start.
@@ -407,7 +407,7 @@ class GetStarted {
   }
 
   shown(id) {
-    if (stepsOff(this.vscode).includes(id)) return false;   // the company's short list (note 137)
+    if (stepsOff(this.vscode).includes(id)) return false;   // the company's short list (note 822)
     if (id === 'tools') return this.agenticWorks.hasTools();
     if (id === 'email') { const c = this.company(); return !!(c && c.email); }
     if (id === 'parts') return true;
@@ -519,7 +519,7 @@ class GetStarted {
           if (panel === this.panel && this.stepAsked) { this.post({ type: 'openStep', step: this.stepAsked }, panel); this.stepAsked = ''; }
           break;
         case 'companySignIn': await this.companySignIn(m.privateWindow === true, panel); break;
-        // the packs, shown in the step (note 116): the Agents part's list; a pick installs one missing, then sets it, and
+        // the packs, shown in the step (note 251): the Agents part's list; a pick installs one missing, then sets it, and
         // the step is ticked by the context that sets; a failed install is said, with the list again
         case 'skillPacks': await this.sendPacks(panel); break;
         case 'skillPackPick': {
@@ -536,7 +536,7 @@ class GetStarted {
           const value = companyEmail(c, m.email);
           if (!value) { this.post({ type: 'email', error: `Enter your address ending in @${c.email.domain}.` }, panel); break; }
           await this.store.update(EMAIL_KEY, value);
-          // the Agents part signs the company's sign-in profile in as the address (note 133); not running, it takes the
+          // the Agents part signs the company's sign-in profile in as the address (note 821); not running, it takes the
           // saved one at its start, so a failure says nothing
           await Promise.resolve().then(() => run('perch.companyEmailSaved')).catch(() => {});
           this.markDone('email');
@@ -556,7 +556,7 @@ class GetStarted {
         case 'notNow':
           if ((m.step === 'email' || m.step === 'skillPack') && this.shown(m.step)) {
             this.markDone(m.step); this.refresh();
-            // the walkthrough's skill pack step is done by that context, as a pick sets it (note 116): Not Now leaves Trivialpowers
+            // the walkthrough's skill pack step is done by that context, as a pick sets it (note 251): Not Now leaves Trivialpowers
             if (m.step === 'skillPack') await Promise.resolve().then(() => run('setContext', 'perch.skillPackChosen', true)).catch(() => { /* an older VS Code */ });
             break;
           }
@@ -608,7 +608,7 @@ class GetStarted {
   set keyPollMs(ms) { this.signIn.keyPollMs = ms; }
   pollKey() { return this.signIn.pollKey(); }
 
-  // ---- the company's sign-in step (note 133)
+  // ---- the company's sign-in step (note 821)
 
   // Sign In, or Sign In in a Private Window: the Agents part signs the company's sign-in profile in, quietly (the step
   // says the answer); a press while one is out does nothing. The command failing (the Agents part not running) is
@@ -642,7 +642,7 @@ class GetStarted {
   // A company installer's first run (the request file): a Claude tab opens by itself once the profile new tabs start on
   // can run, alongside other Perch tabs, empty (Sean, 2026-11-27: "if it's first time, and if the ai gateway's
   // connection is already there, it should open a chat tab"; 2026-12-18: "open by itself just empty"): the company's
-  // sign-in profile once signed in, the gateway's once its key works (note 133). Neither: none, until one can.
+  // sign-in profile once signed in, the gateway's once its key works (note 821). Neither: none, until one can.
   firstRun() {
     Object.assign(this.autoTab, { firstRun: true, settled: false, tries: 0 });
     this.refresh();

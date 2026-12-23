@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createPageMirror, formatPage } = require('../src/pageMirror');
@@ -143,7 +144,7 @@ test('currentFile elsewhere: current.confluence is written, rewritten and remove
   m.write(view()); m.setCurrent(m.pathFor('DEMO', '1001')); m.dropCurrent(); assert.ok(!fs.existsSync(currentFile));
 });
 
-// ---- the time line (note 113)
+// ---- the time line (note 250)
 const T1 = Date.UTC(2026, 11, 2, 22, 3, 5), T2 = Date.UTC(2026, 11, 2, 23, 0, 0);
 const mk = (now) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pm-')); return { dir, m: createPageMirror({ dir, now }) }; };
 const otherView = () => { const v = view(); v.page = { ...v.page, id: '2002', title: 'Other', webUrl: 'https://example.atlassian.net/wiki/spaces/DEMO/pages/2002/Other' }; return v; };
@@ -205,7 +206,7 @@ test('dropCurrent deletes current.confluence, never throws, and a write does not
   assert.ok(fs.readFileSync(cur, 'utf8').includes(timeLine(T1)));
 });
 
-// ---- secrets hidden in the copies (note 123)
+// ---- secrets hidden in the copies (note 721)
 const jn = (...a) => a.join('');
 const KEY = jn('AKIA', 'IOSFODNN7', 'EXAMPLE');
 const holderOf = () => {

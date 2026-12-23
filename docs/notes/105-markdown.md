@@ -1,7 +1,7 @@
 # 105 — Markdown files open rendered
 
-Built, 2026-11-28, on the branch of notes [103](103-perch.md) and [104](104-gannet.md), cut from 1.1.11; in no
-release yet. With Agentic Works installed, a `.md` file opens as its rendered page and not as its text. The word
+Built, 2026-11-28, on the branch of notes [215](215-agents.changes.md) and [511](511-repos.changes.md), cut from 1.1.11;
+released in 1.1.18. With Agentic Works installed, a `.md` file opens as its rendered page and not as its text. The word
 **Edit** at the right of its tab row turns the same tab into the text editor, and **Preview** turns it back; VS
 Code's own two icons beside the word, and Ctrl+Shift+V, do the same. Opening rendered is two defaults that Agentic
 Works' manifest gives to settings of VS Code's, and each word is a command of Agentic Works' that runs VS Code's own
@@ -170,7 +170,7 @@ manifest, and not run.
 | `README.MD` | Rendered, with the words: the pattern ignores case, and so does the words' condition | Seen |
 | A `.markdown` file | Text, as before, and no word: VS Code offers its rendered editor for `*.md` only. VS Code's own two icons are on it | Seen |
 | A merge with conflicts | The merge editor, as before: the rendered editor's priority there is `never`, which a file association does not override | Read |
-| IDE context in Perch | A rendered tab is no text editor. Perch now names the file such a tab shows | Note [103](103-perch.md#rendered) |
+| IDE context in Perch | A rendered tab is no text editor. Perch now names the file such a tab shows | Note [215](215-agents.changes.md#rendered) |
 
 <a id="off"></a>
 
@@ -181,7 +181,7 @@ manifest, and not run.
 | One file, for now | **Edit** in its tab row, VS Code's icon beside it, or Ctrl+Shift+V |
 | One user, for good | **Reopen Editor With...** (a right-click on the tab, or the Command Palette), then **Configure default editor for '*.md'...**, then **Text Editor**. It writes `"workbench.editorAssociations": { "*.md": "default" }` to the user's settings. With that value set, a `.md` file opened as text again in the window; the menu itself was not clicked |
 | The words, for one user | A right-click on the word, then **Hide 'Edit'**, and the same on **Preview**. It is VS Code's menu for any entry of the row. Seen offered; not clicked |
-| Everyone: the default | Take the `configurationDefaults` block out of `agentic-works.contributes.json`, run `make manifest`, and drop the third of the default's tests ([Verification](#verification)). The build change, and Perch's change of note 103, can stay |
+| Everyone: the default | Take the `configurationDefaults` block out of `agentic-works.contributes.json`, run `make manifest`, and drop the third of the default's tests ([Verification](#verification)). The build change, and Perch's change of note 215, can stay |
 | Everyone: the words | Take the two commands, their two `editor/title` entries and their two `commandPalette` entries out of `agentic-works.contributes.json` and the two registrations out of `activate()` in `src/extension.js`, run `make manifest`, and drop the words' tests. The default does not need them |
 
 <a id="seen"></a>
@@ -239,7 +239,7 @@ VS Code's icons are dimmer, and clicked in its middle. It was a throwaway and is
 
 | | |
 | --- | --- |
-| **Whether this is what Sean wants** | His "update the doc and commit" was read as a yes to the default. He has seen descriptions of the default and of the words, not the window, and the words are not where he was told they would be ([why](#words)) |
+| **Whether this is what Sean wants** | His "update the doc and commit" was read as a yes to the default. When it was built he had seen descriptions of the default and of the words, not the window, and the words are not where he was told they would be ([why](#words)). It has been in every release since 1.1.18 |
 | **A new, empty `.md` file opens as an empty page** | Nothing can be typed until it is switched to text. Code could switch an empty file to text as it opens; not built |
 | **A line is lost** | A search hit, or Ctrl+P with a line, shows the rendered page and does not go to the line. VS Code's own behaviour for this editor |
 | **An older VS Code** | Agentic Works declares 1.94 as its floor, and only 1.129.1 was run. The rest of this row was read in VS Code's source at its release tags. The rendered editor is offered for `*.md` at 1.94.0 already, so the default would hold there. The same-tab switch is in 1.119.0 and not in 1.118.0. Before it the Markdown extension's icon on a rendered tab runs `markdown.showSource`, which shows the file's text in the same group, and its Ctrl+Shift+V runs `markdown.showPreview`, from the text only; the words run the older commands ([above](#words)), which are both in 1.94.0. `workbench.diffEditorAssociations` is in 1.120.0 and not in 1.119.0: before it a comparison of two Markdown files follows the first setting, and would show two rendered pages. Raising the floor, or leaving the default out below a version, is undecided |
@@ -273,6 +273,6 @@ VS Code's icons are dimmer, and clicked in its middle. It was a throwaway and is
 
 - What Agentic Works contributes itself, and how the root `package.json` is built from the parts: note
   [101](101-agentic-works.md), and `scripts/build-manifest.js`.
-- Perch's IDE context for a file shown rendered: note [103](103-perch.md#rendered).
-- How gannet opens a file: [gannet's note](../../parts/repos/docs/notes/101-gannet.md), and
+- Perch's IDE context for a file shown rendered: note [215](215-agents.changes.md#rendered).
+- How gannet opens a file: [gannet's note](510-repos.design.md), and
   [parts/repos/README.md](../../parts/repos/README.md).

@@ -387,6 +387,23 @@ const S = vscode.TreeItemCollapsibleState;
       // no newFolders: no rows
       assert.ok(!(await make().getChildren(await ownerNode('contoso'))).some((n) => n.kind === 'newFolder'));
     }
+    // a repo as an account's own list has it, so it has a row there, and a pin in its tab: from the pushed list or the
+    // full one, in any case, read this session or kept on disk; another account's having it does not count
+    {
+      // (GitHub's full list has the pushed ones too; here each has its own, to tell which one answered)
+      const mine = { seanahn: { pushed: [R('seanahn/perch')], all: [R('zz/last')] }, 'contoso-sean': { pushed: [R('contoso/hub')], all: [R('contoso/hub')] } };
+      const dir = fs.mkdtempSync(path.join(tmp, 'cacheLists-'));
+      const fresh = () => make({ cache: createRepoCache(dir), clientFor: (login) => ({ listOrgs: async () => [], listRepos: async ({ sort }) => (sort === 'pushed' ? mine[login].pushed : mine[login].all) }) });
+      const asks = (t) => ['SEANAHN/perch', 'zz/last', 'contoso/hub', 'contoso/unlisted'].map((r) => t.listedIn('seanahn', r));
+      const [perch] = mine.seanahn.pushed, [last] = mine.seanahn.all;
+      const t = fresh();
+      assert.deepStrictEqual(asks(t), [null, null, null, null], 'nothing read yet');
+      await t.getChildren();
+      assert.deepStrictEqual(asks(t), [perch, null, null, null], 'the pushed list');
+      await t.fullList('seanahn');
+      assert.deepStrictEqual(asks(t), [perch, last, null, null], 'and the full one');
+      assert.deepStrictEqual(asks(fresh()), [perch, last, null, null], 'kept on disk, nothing read since');
+    }
     // 0.5.6: a repo checked out on this machine ranks ahead of GitHub's pushed order, most recently worked on first
     {
       const pushed = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p9', 'p10', 'sec'].map((n) => R('contoso/' + n));
@@ -521,7 +538,7 @@ const S = vscode.TreeItemCollapsibleState;
       assert.deepStrictEqual(t.copiesOf({ kind: 'repo', account: { login: 'x' }, repo: R('acme/tools') }).map((c) => path.basename(c.path)), ['t1', 't2']);
     }
     // Sean, 2026-12-01: a workspace with many repos opened only after git status had run in every one (25 s for ~/git's
-    // 101). A folder's rows come at once. Note 101: a repo's "N changed" comes from the one git run that gives its
+    // 101). A folder's rows come at once. Note 510: a repo's "N changed" comes from the one git run that gives its
     // colours, which the sidebar asks for as the rows are listed; the tree runs no git, and reads the count (countOf)
     // each time it draws the row.
     {
@@ -541,7 +558,7 @@ const S = vscode.TreeItemCollapsibleState;
       kids = await t.wsDir(ws);
       assert.strictEqual(at(kids, 'r1').repo.changed, 2, 'read again as the row is drawn again');
     }
-    // Each row knows the checkout it is in and its path there (note 101); a checkout inside another has it as outer.
+    // Each row knows the checkout it is in and its path there (note 510); a checkout inside another has it as outer.
     {
       const ws = path.join(tmp, 'gitof');
       const put = (...p) => { const f = path.join(ws, ...p); fs.mkdirSync(path.dirname(f), { recursive: true }); return f; };

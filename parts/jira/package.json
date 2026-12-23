@@ -177,7 +177,7 @@
         "jira.period": {
           "type": "string",
           "enum": ["quarter", "sprint", "fixVersion"],
-          "enumDescriptions": ["Quarters, matched on epics by the quarter patterns", "The project's sprints (Jira Software)", "The project's fix versions"],
+          "enumDescriptions": ["Quarters, matched on epics by the quarter patterns, then the project's current sprints", "The project's sprints (Jira Software)", "The project's fix versions"],
           "default": "quarter",
           "description": "What the sidebar's second picker lists: quarters, sprints or fix versions."
         },

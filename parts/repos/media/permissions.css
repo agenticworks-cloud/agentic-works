@@ -1,4 +1,4 @@
-/* A workspace's tab (note 108): its name, then its Permissions, its Codebase search and its Delete, in the theme's
+/* A workspace's tab (note 710): its name, then its Permissions, its Codebase search and its Delete, in the theme's
    colours. */
 body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
   color: var(--vscode-foreground); background: var(--vscode-editor-background); }

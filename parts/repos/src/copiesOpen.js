@@ -1,5 +1,5 @@
 'use strict';
-// Which copies each live window shows (note 123). Each window keeps a list of the copy files its tabs show, in
+// Which copies each live window shows (note 721). Each window keeps a list of the copy files its tabs show, in
 // <dir>/<part>-<pid>.json; a copy is deleted when no live window of the part lists it any more. Edited only in
 // parts/teams/src and copied byte for byte into the Email, Jira and Repos parts (test/copiesOpen.test.js).
 const fs = require('fs');

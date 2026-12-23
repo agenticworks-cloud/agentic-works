@@ -87,8 +87,8 @@ test("the Asks' first sentences hide a key in a summary or a title", () => {
   assert.ok(pg.about.includes('[secret ' + 'hidden: AWS access key]'));
 });
 
-// A copy hides what the rules find and puts its notice after the header (note 123); specOfFile reads the copy's first 12
-// lines for the spec a tab is named by (note 111). The notice here is its longest, four lines (with a shim): a page's
+// A copy hides what the rules find and puts its notice after the header (note 721); specOfFile reads the copy's first 12
+// lines for the spec a tab is named by (note 224). The notice here is its longest, four lines (with a shim): a page's
 // "Space:" line is then the 9th of the 12, so a notice four lines longer would push it out, and this fails.
 test("specOfFile: a hidden copy's head still gives the spec, a key pair in the body or a key in the title", () => {
   const { hideCopy } = require('../src/secretHide');

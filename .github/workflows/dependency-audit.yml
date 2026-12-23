@@ -1,7 +1,7 @@
 # Dependency audit: npm audit on every PR into main, for each package-lock.json, at the PR's head and at its base
 # (.github/dependency-audit/audit.js). It fails only on a high or critical advisory the PR adds, or when an audit can't
 # run; what the PR adds below high, and what main already has, are listed in the job's summary. npm audits each
-# lockfile alone, so nothing is installed and no install script runs. Note 118 has the why.
+# lockfile alone, so nothing is installed and no install script runs. Note 911 has the why.
 #
 # Like the secret scan, it runs the PR's own copy of this file and of audit.js. It only reads: it comments on nothing,
 # and there's no run by hand.

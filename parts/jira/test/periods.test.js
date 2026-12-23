@@ -51,10 +51,12 @@ test('period JQL', () => {
 
 // ---- the selection, against a fake store, settings and api
 function memo(init = {}) { const m = new Map(Object.entries(init)); return { m, get: (k) => m.get(k), update: (k, v) => { if (v === undefined) m.delete(k); else m.set(k, JSON.parse(JSON.stringify(v))); return Promise.resolve(); } }; }
-function rig({ period = 'sprint', stored = {}, boards = [{ id: 1 }], sprints = { 1: [sp(7, 'active'), sp(8, 'future')] }, versions = [ver(30), ver(20)], t = Date.UTC(2027, 0, 15, 12) } = {}) {
+// tickets: the open sprints the project's tickets name; null on a site without Jira Software
+function rig({ period = 'sprint', stored = {}, boards = [{ id: 1 }], sprints = { 1: [sp(7, 'active'), sp(8, 'future')] }, versions = [ver(30), ver(20)], tickets = null, t = Date.UTC(2027, 0, 15, 12) } = {}) {
   const config = { 'period': period };
   const calls = [];
   const api = {
+    ticketSprints: async (p) => { calls.push(['tickets', p]); if (typeof tickets === 'function') return tickets(p); return tickets; },
     boards: async (p) => { calls.push(['boards', p]); if (typeof boards === 'function') return boards(); return boards; },
     sprints: async (id) => { calls.push(['sprints', id]); const v = sprints[id]; if (typeof v === 'function') return v(); return v || []; },
     versions: async (p) => { calls.push(['versions', p]); if (typeof versions === 'function') return versions(); return versions; },
@@ -199,4 +201,131 @@ test('a failed refetch keeps the cached list (and waits 15 minutes again); with 
   await assert.rejects(r.periods.ensure('DEMO'), SignInNeeded);
   const none = rig({ boards: () => { throw new JiraError(500); } });
   await assert.rejects(none.periods.ensure('DEMO'), (e) => e.status === 500);
+});
+
+// ---- the current sprints, after the quarters
+const cur = (id, o = {}) => sp(id, 'active', { boardId: 1, startDate: '2027-01-04T10:00:00Z', endDate: '2027-01-18T10:00:00Z', ...o });
+const DAY = 86400000, QUARTER_MS = 15 * 60000;
+const ids = (r, project = 'DEMO') => r.periods.select(project).choices.map((c) => c.id);
+const listed = async (o) => { const r = rig({ period: 'quarter', ...o }); await r.periods.listSprints('DEMO'); return r; };
+
+test("quarter mode: the project's current sprints come after the quarters, by name; a quarter stays the default and waits for no list", async () => {
+  const r = rig({ period: 'quarter', tickets: [cur(42, { name: 'Team B 10' }), cur(41, { name: 'Team B 9' }), cur(42, { name: 'Team B 10' }), cur(50, { name: 'Team A 3' }), cur(39, { state: 'closed' }), cur(60, { state: 'future' })] });
+  assert.strictEqual(await r.periods.ensure('DEMO'), false); assert.deepStrictEqual(r.calls, [], 'a quarter needs no list');
+  assert.strictEqual(await r.periods.listSprints('DEMO'), true); assert.deepStrictEqual(r.calls, [['tickets', 'DEMO']], 'read from the tickets, not from boards');
+  const p = r.periods.select('DEMO');
+  assert.deepStrictEqual(p.choices.slice(6), [{ id: 'any', label: 'Any quarter' }, { id: '50', label: 'Team A 3', sprint: true }, { id: '41', label: 'Team B 9', sprint: true }, { id: '42', label: 'Team B 10', sprint: true }]);
+  assert.deepStrictEqual([p.kind, p.id, p.defaultId, p.note], ['quarter', 'FY2027Q1', 'FY2027Q1', null]);
+  assert.deepStrictEqual([p.period.fy, p.period.q], [2027, 1]);
+  assert.strictEqual(ids(r, 'OTH').length, 7, "another project's sprints are its own"); assert.strictEqual(r.periods.select(null).choices.length, 7);
+  // read again after 15 minutes, or when marked stale
+  assert.strictEqual(await r.periods.listSprints('DEMO'), false);
+  r.clock.t += QUARTER_MS + 1; assert.strictEqual(await r.periods.listSprints('DEMO'), true);
+  r.periods.markStale(); assert.strictEqual(await r.periods.listSprints('DEMO'), true);
+  assert.strictEqual(r.calls.length, 3);
+  // no project, and the other modes, have no such list, however old it is
+  r.periods.markStale(); assert.strictEqual(await r.periods.listSprints(null), false);
+  r.config.period = 'sprint'; assert.strictEqual(await r.periods.listSprints('DEMO'), false);
+  r.config.period = 'fixVersion'; assert.strictEqual(await r.periods.listSprints('DEMO'), false);
+  assert.strictEqual(r.calls.length, 3);
+});
+
+test('a sprint left open long after its end is not current; one running late is, and so is one with no end', async () => {
+  const end = (days) => new Date(Date.UTC(2027, 0, 15, 12) - days * DAY).toISOString();
+  const r = await listed({ tickets: [cur(1, { endDate: end(500) }), cur(2, { endDate: end(31) }), cur(3, { endDate: end(29) }), cur(4, { endDate: null })] });
+  assert.deepStrictEqual(ids(r).slice(7), ['3', '4']);
+});
+
+test('a picked sprint is the period, remembered over a restart, and its list is waited for; a quarter picked again takes over', async () => {
+  const r = await listed({ tickets: [cur(42)] });
+  assert.strictEqual(r.periods.choose('DEMO', '43'), false, 'not listed');
+  assert.strictEqual(r.periods.choose('DEMO', '42'), true);
+  let p = r.periods.select('DEMO');
+  assert.deepStrictEqual([p.kind, p.id, p.period, p.defaultId], ['quarter', '42', { kind: 'sprint', id: '42' }, 'FY2027Q1']);
+  assert.strictEqual(r.store.get('jay.sprint'), undefined, "the sprint mode's choice is its own");
+  // a restart: the last list shows at once, and the view that needs it waits for a new one
+  const again = rig({ period: 'quarter', stored: Object.fromEntries(r.store.m), tickets: [cur(42)] });
+  assert.strictEqual(again.periods.select('DEMO').id, '42');
+  assert.strictEqual(await again.periods.ensure('DEMO'), false, 'still fresh');
+  again.periods.markStale(); assert.strictEqual(await again.periods.ensure('DEMO'), true); assert.deepStrictEqual(again.calls, [['tickets', 'DEMO']]);
+  // another project has no such sprint: the current quarter there, and the sprint back here
+  assert.deepStrictEqual([again.periods.select('OTH').id, again.periods.select('DEMO').id], ['FY2027Q1', '42']);
+  for (const [id, kept] of [['FY2026Q4', 'FY2026Q4'], ['any', 'any'], ['FY2027Q1', 'current']]) {
+    again.periods.choose('DEMO', '42'); assert.strictEqual(again.periods.choose('DEMO', id), true);
+    assert.strictEqual(again.store.get('jay.quarter'), kept); assert.strictEqual(again.periods.select('DEMO').id, id);
+  }
+  p = again.periods.select('DEMO'); assert.deepStrictEqual([p.period.fy, p.period.q], [2027, 1]);
+});
+
+test("a picked sprint that has ended is followed by its board's next one; between two, the current quarter; another board's never takes its place", async () => {
+  let open = [cur(42, { boardId: 7 }), cur(50, { boardId: 8, name: 'A first' })];
+  const r = await listed({ tickets: () => open });
+  r.periods.choose('DEMO', '42');
+  const next = async (list) => { open = list; r.clock.t += QUARTER_MS + 1; assert.strictEqual(await r.periods.ensure('DEMO'), true); return r.periods.select('DEMO').id; };
+  assert.strictEqual(await next([cur(50, { boardId: 8, name: 'A first' }), cur(43, { boardId: 7 })]), '43');
+  assert.deepStrictEqual(r.periods.select('DEMO').period, { kind: 'sprint', id: '43' });
+  assert.strictEqual(await next([cur(50, { boardId: 8, name: 'A first' })]), 'FY2027Q1', 'its board has none now');
+  assert.strictEqual(await next([cur(44, { boardId: 7 })]), '44', 'the next one began');
+  assert.strictEqual(await next([cur(41, { boardId: 7 }), cur(42, { boardId: 7 })]), '42', 'two at once on the board: the one picked, not the first');
+  // Jira named no board: nothing says which sprint comes next
+  const bare = await listed({ tickets: () => open }); open = [cur(42, { boardId: null })];
+  bare.clock.t += QUARTER_MS + 1; await bare.periods.listSprints('DEMO'); bare.periods.choose('DEMO', '42');
+  assert.strictEqual(bare.periods.select('DEMO').id, '42');
+  open = [cur(43, { boardId: null })]; bare.clock.t += QUARTER_MS + 1; await bare.periods.ensure('DEMO');
+  assert.strictEqual(bare.periods.select('DEMO').id, 'FY2027Q1');
+});
+
+test("no sprints where they can't be read, without a note and for 15 minutes; a failure tries again at the next poll, or keeps the older list", async () => {
+  const refuse = (s) => () => { throw new JiraError(s); };
+  for (const tickets of [null, [], refuse(400), refuse(401), refuse(403), refuse(404)]) {
+    const r = rig({ period: 'quarter', tickets });
+    assert.strictEqual(await r.periods.listSprints('DEMO'), true);
+    const p = r.periods.select('DEMO'); assert.deepStrictEqual([p.choices.length, p.id, p.note], [7, 'FY2027Q1', null]);
+    assert.strictEqual(await r.periods.listSprints('DEMO'), false); assert.strictEqual(r.calls.length, 1);
+  }
+  let fail = new JiraError(500);
+  const r = rig({ period: 'quarter', tickets: () => { if (fail) throw fail; return [cur(42)]; } });
+  await assert.rejects(r.periods.listSprints('DEMO'), (e) => e.status === 500);
+  fail = new SignInNeeded('rejected'); await assert.rejects(r.periods.listSprints('DEMO'), SignInNeeded);
+  fail = null; assert.strictEqual(await r.periods.listSprints('DEMO'), true, 'not remembered as none');
+  fail = new JiraError(500); r.periods.markStale();
+  assert.strictEqual(await r.periods.listSprints('DEMO'), false); assert.deepStrictEqual(ids(r).slice(7), ['42']);
+});
+
+test('sign-out forgets the sprints, and a list still on its way then is dropped', async () => {
+  let release; const gate = new Promise((res) => { release = res; });
+  const r = rig({ period: 'quarter', tickets: async () => { await gate; return [cur(42)]; } });
+  const p = r.periods.listSprints('DEMO'); r.periods.clear(); release();
+  assert.strictEqual(await p, false); assert.strictEqual(ids(r).length, 7); assert.strictEqual(r.store.get('jay.periodLists'), undefined);
+  await r.periods.listSprints('DEMO'); assert.strictEqual(ids(r).length, 8);
+  r.periods.clear(); assert.strictEqual(ids(r).length, 7);
+});
+
+test("another sign-in: a list still on its way for the last one isn't kept as its own; the lists shown stay until read again", async () => {
+  const waiting = []; const r = rig({ period: 'quarter', tickets: () => new Promise((res) => waiting.push(res)) });
+  const last = r.periods.listSprints('DEMO'); r.periods.signedInAgain();
+  const own = r.periods.listSprints('DEMO'); waiting[1]([cur(43)]); assert.strictEqual(await own, true);
+  waiting[0]([cur(42)]); assert.strictEqual(await last, false);
+  assert.deepStrictEqual(ids(r).slice(7), ['43']);
+  r.periods.signedInAgain(); assert.deepStrictEqual(ids(r).slice(7), ['43']);
+  const again = r.periods.listSprints('DEMO'); waiting[2]([cur(44)]); assert.strictEqual(await again, true); assert.deepStrictEqual(ids(r).slice(7), ['44']);
+});
+
+test("sprint mode where boards can't be read: the sprints the tickets are in; the note only when those can't be read either", async () => {
+  const refuse = (s) => () => { throw new JiraError(s); };
+  for (const o of [{ boards: refuse(401) }, { boards: refuse(403) }, { boards: refuse(404) }, { sprints: { 1: refuse(403) } }]) {
+    const r = rig({ ...o, tickets: [cur(42), cur(43)] });
+    assert.strictEqual(await r.periods.ensure('DEMO'), true);
+    const p = r.periods.select('DEMO');
+    assert.deepStrictEqual([p.kind, p.note, p.id], ['sprint', null, '42']);
+    assert.deepStrictEqual(p.choices, [{ id: '42', label: 'Sprint 42' }, { id: '43', label: 'Sprint 43' }, { id: 'any', label: 'Any sprint' }]);
+  }
+  const none = rig({ boards: refuse(403), tickets: refuse(403) });
+  await none.periods.ensure('DEMO');
+  assert.deepStrictEqual([none.periods.select('DEMO').kind, none.periods.select('DEMO').note], ['quarter', UNAVAILABLE.sprint]);
+  // boards that answer are asked alone
+  const both = rig({ tickets: [cur(42)] }); await both.periods.ensure('DEMO');
+  assert.deepStrictEqual(both.calls, [['boards', 'DEMO'], ['sprints', 1]]);
+  const down = rig({ boards: refuse(500), tickets: [cur(42)] });
+  await assert.rejects(down.periods.ensure('DEMO'), (e) => e.status === 500); assert.deepStrictEqual(down.calls, [['boards', 'DEMO']]);
 });

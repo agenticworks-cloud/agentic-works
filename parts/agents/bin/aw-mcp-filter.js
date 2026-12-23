@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// aw-mcp-filter --name <name> -- <command> [<args>…] (note 124): an MCP server over stdio that stands in front of
+// aw-mcp-filter --name <name> -- <command> [<args>…] (note 722): an MCP server over stdio that stands in front of
 // another under its name. It starts <command>, with the filter's environment but for the two variables its shim sets,
 // and relays JSON lines between the client and that server (src/mcpFilter.js): an answer's secrets are hidden by a
 // window, else by the filter itself, and a call that would write a placeholder is refused. It runs under VS Code's

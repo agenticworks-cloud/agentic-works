@@ -17,7 +17,7 @@
 // message while its row is drawn, a profile row's button while that row is drawn and Agents runs) and a link only when
 // it is https (call 35); a message of a sign-in flow that runs (a code, Copy code & open, Cancel) is taken whenever the
 // flow runs, so the user can always stop it. The sign-in controls' go to src/signInActions.js, made with `again` (call
-// 29), a tools row's to Connect Your Tools' host, and a profile row's to Agents (perch.profileAction, note 205).
+// 29), a tools row's to Connect Your Tools' host, and a profile row's to Agents (perch.profileAction, note 230).
 const { randomBytes } = require('node:crypto');
 const { connectionsHtml } = require('./connectionsPage');
 const { cleanAnswer, pageRows, addAt, clock, PROFILE } = require('./connectionRows');
@@ -44,7 +44,7 @@ const CONNECTION_KEYS = [...SIGNAL_OF.keys()];
 // a configuration change of these draws the page again: the parts' switches, Jira's site and token file, Teams' token file
 const WATCHED_SETTINGS = ['agenticWorks', 'jira', 'teams.signIn.tokenFile'];
 
-// the steps agenticWorks.getStarted.stepsOff leaves out (the company's short list, note 137): the names it allows, as an
+// the steps agenticWorks.getStarted.stepsOff leaves out (the company's short list, note 822): the names it allows, as an
 // array, and nothing else; Get started and this page both read it
 function stepsOff(vscode) {
   const v = vscode.workspace.getConfiguration('agenticWorks').get('getStarted.stepsOff');
@@ -368,6 +368,7 @@ class Connections {
       switch (m.type) {
         case 'ready': this.send(panel); break;
         case 'checkAll': this.checkAll(); break;   // not awaited: it ends by Check all's limit, and says so to the page
+        case 'publish': await this.vscode.commands.executeCommand('agenticWorks.publishCompany'); break;   // note 822
         case 'select': break;                      // the page keeps its own selection (call 36): nothing here follows it
         case 'codexLogin':   // an older Agents part's codex row (R63)
           if (this.drew('codex') && this.running('agents')) await this.vscode.commands.executeCommand('perch.codexLogin', { device: m.device === true });
@@ -393,7 +394,7 @@ class Connections {
     return r ? r.id : null;
   }
 
-  // A profile row's button (note 205, R56), run by Agents' perch.profileAction with the profile's id, while that row is
+  // A profile row's button (note 230, R56), run by Agents' perch.profileAction with the profile's id, while that row is
   // drawn and Agents runs; Add a profile… while Agents runs, with no id. Any other action, or a row not drawn, does nothing.
   async profileAction(m) {
     if (!this.running('agents')) return;

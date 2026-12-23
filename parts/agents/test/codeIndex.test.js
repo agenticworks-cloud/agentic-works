@@ -231,7 +231,7 @@ function make(o = {}) {
     assert.deepStrictEqual([await ix.check(['/r/a']), asked], [{ ok: true, copies: 1 }, { op: 'check', roots: ['/r/a'] }]);
     await new Promise((r) => srv.close(r));
 
-    // the file list with a message (note 206, step 4): the service's files op, 300 ms at most, null on anything odd
+    // the file list with a message (note 241, step 4): the service's files op, 300 ms at most, null on anything odd
     assert.strictEqual(await ix.files('/r/a', 'where retries back off'), null, 'files: no service, null');
     const LIST = { files: [{ path: '/r/a/x.py', start: 1, end: 9, score: 0.62 }], why: null };
     srv = await listen((c) => { c.on('data', (d) => { asked = JSON.parse(String(d)); c.end(JSON.stringify(LIST) + '\n'); }); });
@@ -252,7 +252,7 @@ function make(o = {}) {
     assert(Date.now() - tf < 600, `took ${Date.now() - tf} ms`);
     slow.forEach((c) => c.destroy()); await new Promise((r) => srv.close(r));
 
-    // the index panel's totals (note 206): the service's totals op; null with no service, for an answer not of the shape
+    // the index panel's totals (note 241): the service's totals op; null with no service, for an answer not of the shape
     // (an older service's "no such op" among them), or past its time
     assert.strictEqual(await ix.totals(), null, 'totals: no service, null');
     const TOTALS = { meaning: true, totals: { repositories: { copies: 161, indexed: 158, failed: 1, files: 48210, sections: 402113, vectors: 390050, by_meaning: 150, with_sections: 159, off: 3 } } };

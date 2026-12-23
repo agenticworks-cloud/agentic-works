@@ -1,4 +1,4 @@
-/* The central Permissions tab (note 108): a Tab section and a table of switches, in the theme's colours. */
+/* The central Permissions tab (note 710): a Tab section and a table of switches, in the theme's colours. */
 h2 { font-size: 1.05em; font-weight: 600; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); overflow-wrap: anywhere; }
 a { color: var(--vscode-textLink-foreground); }
 .mode { margin: 8px 0; padding: 6px 8px; border-left: 3px solid var(--vscode-focusBorder); }

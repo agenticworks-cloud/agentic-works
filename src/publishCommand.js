@@ -1,13 +1,13 @@
 'use strict';
-// Agentic Works: Publish Company File (note 137): what would go in, shown before writing, each of the person's changes
-// one they can leave out; the company's name when there's no company file; then a path to write to, remembered for the
-// next Publish. The work is src/publish.js's; this is the window's side of it.
+// Agentic Works: Publish Company File (note 822): what would go in, shown before writing, each of the person's changes
+// one they can leave out; the company's name when there's no company file, and its icon when none is named; then a path
+// to write to, remembered for the next Publish. The work is src/publish.js's; this is the window's side of it.
 const os = require('node:os');
 const path = require('node:path');
 const { companyFile, readCompany } = require('./company');
-const { choicesFile, readChoices } = require('./companyChoices');
+const { installOf, readChoices, choicesNow, settingNow } = require('./companyChoices');
 const { ARCHIVE_EXT } = require('./companyArchive');
-const { gather, build, writeOut, readActivityBar, ACTIVITY_BAR_KEY } = require('./publish');
+const { gather, build, needsIcon, writeOut, readActivityBar, ACTIVITY_BAR_KEY } = require('./publish');
 
 const TARGET_KEY = 'agenticWorks.publish.target';
 const PART_NAMES = { agents: 'Agents', email: 'Email', jira: 'Jira', pullRequests: 'Pull Requests', repos: 'Repos', teams: 'Teams' };
@@ -24,6 +24,31 @@ function describe({ key, value }) {
   return `${key}: ${JSON.stringify(value)}`;
 }
 
+// The company's icon: { light, dark? }, paths of .svg files; null for no icon; undefined when a question is put away,
+// which stops Publish as at its other questions. An SVG only: the activity bar takes nothing else.
+async function askIcon(window) {
+  const title = 'Publish Company File: company icon';
+  const choose = async (t) => {
+    const uris = await window.showOpenDialog({ title: t, openLabel: 'Use This Icon', canSelectMany: false, filters: { SVG: ['svg'] } });
+    return uris && uris[0] ? uris[0].fsPath : undefined;
+  };
+  const own = { label: 'Choose an SVG…', detail: "Shown on the activity bar in place of the bird, and on Claude tabs that use the company's gateway" };
+  const none = { label: 'No icon', detail: 'People see the bird' };
+  const picked = await window.showQuickPick([own, none], { title, placeHolder: "The company's icon (optional)" });
+  if (!picked) return undefined;
+  if (picked === none) return null;
+  const light = await choose(title);
+  if (!light) return undefined;
+  const darkTitle = `${title} for dark themes`;
+  const same = { label: 'Use the same file', detail: 'A dark icon is hard to see on a dark tab' };
+  const other = { label: 'Choose another SVG…', detail: 'Shown on tabs in dark themes, such as a white version' };
+  const theme = await window.showQuickPick([same, other], { title: darkTitle, placeHolder: 'The icon in dark themes' });
+  if (!theme) return undefined;
+  if (theme === same) return { light };
+  const dark = await choose(darkTitle);
+  return dark ? { light, dark } : undefined;
+}
+
 async function publishCompany({ vscode, context, home = os.homedir(), findSecrets }) {
   const file = companyFile({ home });
   const read = readCompany(file, { home });
@@ -31,12 +56,12 @@ async function publishCompany({ vscode, context, home = os.homedir(), findSecret
     vscode.window.showErrorMessage(`Publish stopped: the company file can't be used (${read.error}).`);
     return;
   }
-  const storage = context.globalStorageUri && context.globalStorageUri.fsPath;
-  const stateDb = storage ? path.join(path.dirname(storage), 'state.vscdb') : null;
+  const install = installOf(context, { home });
   // read only with no company file: with one, the person's recorded change to the bar is what goes in
-  const bar = read.ok ? null : await readActivityBar(stateDb);
+  const found = read.ok ? null : await readActivityBar(install);
+  const choices = choicesNow(readChoices(install.choices), read.ok ? read.company : {}, (key) => settingNow(vscode.workspace.getConfiguration(), key));
   const g = gather({ company: read.ok ? read.company : null, companyPath: read.ok ? file : null,
-    choices: readChoices(choicesFile({ home })), readActivityBar: () => bar });
+    choices, readActivityBar: () => found && found.bar });
 
   // the preview, first what always goes in and what doesn't, which can't be changed here: a message to read
   const lines = [];
@@ -69,7 +94,12 @@ async function publishCompany({ vscode, context, home = os.homedir(), findSecret
       validateInput: (v) => (v && v.trim() ? null : 'A company file needs a name') });
     if (!name) return;
   }
-  const b = build({ gathered: g, keep, name, findSecrets });
+  let icon = null;
+  if (needsIcon(g.json)) {
+    icon = await askIcon(vscode.window);
+    if (icon === undefined) return;
+  }
+  const b = build({ gathered: g, keep, name, icon, findSecrets });
   if (!b.ok) {
     vscode.window.showErrorMessage(`Publish stopped: ${b.error}. Nothing was written.`);
     return;

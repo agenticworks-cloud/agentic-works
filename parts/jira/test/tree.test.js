@@ -146,6 +146,30 @@ test('member tasks without an epic go in a final "No epic" group, in mine and al
   assert.deepStrictEqual(none.groups, [], 'nothing of mine without an epic: no group');
 });
 
+test('"No epic" lists its open tickets first, then the done ones, each by key; an epic\'s own tasks stay by key', () => {
+  const { NOEPIC } = require('../src/tree');
+  const done = { status: { name: 'Closed', category: 'done' } }, doing = { status: { name: 'In Progress', category: 'indeterminate' } };
+  const loose = [iss('DEMO-9', { ...done, assignee: me }), iss('DEMO-31', { assignee: me }), iss('DEMO-12', { ...done, assignee: me }), iss('DEMO-30', { ...doing, assignee: me })];
+  const epics = [iss('DEMO-1', { isEpic: true, assignee: me })];
+  const children = new Map([[NOEPIC, loose], ['DEMO-1', [iss('DEMO-4', { parentKey: 'DEMO-1' }), iss('DEMO-3', { ...done, parentKey: 'DEMO-1' })]]]);
+  for (const mode of ['mine', 'all']) {
+    const { groups } = buildTree({ epics, children, meId: ME, mode, placeholders: [] });
+    assert.deepStrictEqual(keys(groups.at(-1).nodes), ['DEMO-30', 'DEMO-31', 'DEMO-9', 'DEMO-12'], mode);
+    assert.deepStrictEqual(keys(groups[0].nodes[0].children), ['DEMO-3', 'DEMO-4']);
+  }
+});
+
+test('mine with nothing of mine tells whether others have tickets there', () => {
+  const { NOEPIC } = require('../src/tree');
+  const others = (epics, loose, mode = 'mine') => buildTree({ epics, children: new Map([[NOEPIC, loose]]), meId: ME, mode, placeholders: [] }).others;
+  const epic = iss('DEMO-1', { isEpic: true, assignee: bob }), his = iss('DEMO-9', { assignee: bob });
+  assert.strictEqual(others([epic], []), true, 'an epic');
+  assert.strictEqual(others([], [his]), true, 'a ticket without one');
+  assert.strictEqual(others([], []), false, 'nobody has any');
+  assert.strictEqual(others([epic], [iss('DEMO-10', { assignee: me })]), false, 'one is mine');
+  assert.strictEqual(others([epic], [his], 'all'), false, 'all of them show');
+});
+
 test('nodes carry assignee name, status name and owner (me / other / none; a placeholder is none)', () => {
   const ghost = person('acc-tbd', 'TBD Team');
   const epics = [iss('DEMO-1', { isEpic: true, assignee: me, status: { name: 'In Progress', category: 'indeterminate' } })];

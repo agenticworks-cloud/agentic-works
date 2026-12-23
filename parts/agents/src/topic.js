@@ -238,7 +238,7 @@ function modelMissing(text) {
   return line ? line.trim().slice(0, MODEL_LINE) : '';
 }
 
-// Codex's words when its backend won't serve the model asked for (note 135). Codex 0.159.0 has no wording of its own:
+// Codex's words when its backend won't serve the model asked for (note 631). Codex 0.159.0 has no wording of its own:
 // `codex exec` prints the server's error as it came, after "ERROR:". The ChatGPT backend's: "The '<model>' model is not
 // supported when using Codex with a ChatGPT account."; the OpenAI API's: "The model `<model>` does not exist or you do not
 // have access to it." (code "model_not_found")

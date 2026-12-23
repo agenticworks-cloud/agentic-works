@@ -681,7 +681,7 @@ test('no Needs you while signed out, or from a host that sends none', () => {
   assert.deepStrictEqual([q.d.querySelector('.needs-head').hidden, q.d.querySelector('.list.needs').hidden], [true, true]);
 });
 
-// ---- Today (note 128): today's meetings above Needs you; times are the machine's, as the page shows them
+// ---- Today (note 313): today's meetings above Needs you; times are the machine's, as the page shows them
 const T = (h, m) => new Date(2026, 11, 17, h, m).getTime();
 const meeting = (o) => Object.assign({ id: 'm', title: 'Meeting', start: T(9, 0), end: T(9, 30), allDay: false, day: null, place: '', online: false, joinable: false, organizer: 'Ann Sample', response: 'accepted' }, o);
 const MEETINGS = [
@@ -978,7 +978,7 @@ test('an ended or all-day meeting draws no bell even when told on', () => {
   assert.deepStrictEqual(todayRows(p).map((r) => !!r.querySelector('button.bell')), [false, false, true]);
 });
 
-// Not for you (note 132): the folded rows after the Needs you list
+// Not for you (note 610): the folded rows after the Needs you list
 const folded = (o) => need(Object.assign({ key: 'chat:f1', ref: { kind: 'chat', id: 'f1' }, name: 'Ana Silva', preview: 'a thanks or an ok', fold: true, at: '2026-12-18T10:00:00Z' }, o));
 const twoFolded = () => [folded(), folded({ key: 'chat:k', ref: { kind: 'chat', id: 'k' }, name: 'Kim Lee', at: '2026-12-18T11:00:00Z' })];
 
@@ -1064,7 +1064,7 @@ test("the host: needsMe and clearAll reach their handlers; one without a key doe
   assert.strictEqual(got[2][1].length, 200);
 });
 
-// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when the view is at the side bar's
+// the side bar dragged closed (note 101, 2026-12-20): the host hears when the view is at the side bar's
 // minimum width, so it can tell a drag that shut the side bar from Ctrl+B
 test("the host hears when the view is at the side bar's minimum width, and when it is wide again", () => {
   const p = page();

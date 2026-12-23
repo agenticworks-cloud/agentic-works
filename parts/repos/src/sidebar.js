@@ -16,7 +16,7 @@ const NOT_THERE = 'It is not there any more.';
 
 const PRS_SWITCH = 'agenticWorks.pullRequests.enabled';
 const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
-// VS Code's own switches for the git colours, read as the Explorer reads them (note 101)
+// VS Code's own switches for the git colours, read as the Explorer reads them (note 510)
 const GIT_COLOURS = 'git.decorations.enabled';
 const COLOUR_SWITCHES = [GIT_COLOURS, 'explorer.decorations.colors', 'explorer.decorations.badges'];
 const REDRAW_MS = 300;   // a workspace line's "N changed" is drawn again this long after its count moves
@@ -59,7 +59,7 @@ class GannetSidebar {
     // git: the asker (gitAsk.js), whose one run per checkout gives its colours and its line's "N changed"; none, no
     // git is asked
     // watch(onChange): makes the watch (gitWatch.js) on the checkouts with a row open; none, nothing is watched
-    // log(text): hears a redraw of the git colours that failed, a bug (note 101)
+    // log(text): hears a redraw of the git colours that failed, a bug (note 510)
     Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName, listFolders, lost, run, search, rules, renameFile, git, log });
     // whether the root lists the Connections command: asked once and kept, asked again after the extensions change
     this.commands = null;
@@ -73,21 +73,21 @@ class GannetSidebar {
     this.selection = [];   // the rows the page has selected, by id: Delete… and the like act on them
     this.deleteBox = null;   // the Delete… box (deleteBox.js), set once both are made: it posts through this view
     // the checkouts the rows drawn now show, whose answers go to the page (another's waits for its next listing), and
-    // those whose colours the page has had since it was drawn (note 101)
+    // those whose colours the page has had since it was drawn (note 510)
     this.listed = new Set();
     this.sent = new Set();
     // the checkouts each parent's rows show, by its id (null for a tree's top): the focus asks those of the lines that
-    // show, under a row the page has open (note 101)
+    // show, under a row the page has open (note 510)
     this.listedUnder = new Map();
     this.moved = new Set();   // folders whose line's count moved, drawn again REDRAW_MS after the first of them
     this.redrawTimer = null;
     this.gitSub = git ? git.onAnswer((root, map, prev) => this.gitAnswered(root, map, prev)) : null;
-    // the rows the page has open, by id, and the checkout each was in when last drawn: the checkouts watched (note 101)
+    // the rows the page has open, by id, and the checkout each was in when last drawn: the checkouts watched (note 510)
     this.openIds = [];
     this.openRoots = new Map();
     this.watcher = watch ? watch((root, change) => this.watched(root, change)) : null;
     this.watching = [];   // the checkouts the watch has now
-    // the window's focus coming back asks git again about the checkouts whose lines show (note 101): only a change from
+    // the window's focus coming back asks git again about the checkouts whose lines show (note 510): only a change from
     // away to focused, as VS Code also tells of a change of `active` alone; focused when it is not known
     const win = vscode.window;
     this.windowFocused = win?.state?.focused ?? true;
@@ -102,8 +102,8 @@ class GannetSidebar {
       this.post({ type: 'reset' });
     });
     // the PRs part's switch sets the title of the button on every repo's line that opens its tab, PRs and Commits or
-    // Commits (note 109); the Agents part's, what a workspace's tab holds, so whether home's line has the gear that
-    // opens it (note 108); VS Code's, how the git colours show (note 101): turned on, the checkouts listed are asked for them,
+    // Commits (note 521); the Agents part's, what a workspace's tab holds, so whether home's line has the gear that
+    // opens it (note 710); VS Code's, how the git colours show (note 510): turned on, the checkouts listed are asked for them,
     // and the open rows' checkouts as a change, however recent their answers: one made meanwhile went unseen
     const ws = vscode.workspace;
     this.configSub = ws && typeof ws.onDidChangeConfiguration === 'function'
@@ -129,7 +129,7 @@ class GannetSidebar {
   postFeatures() { const f = this.features(); this.shownLink = f.connections; this.post(f); }
 
   /** The git colours as VS Code's switches have them, each on unless false: null with git's off (no colours, and git
-   *  not asked for them); else whether the names are coloured, and whether the letters and dots show (note 101). */
+   *  not asked for them); else whether the names are coloured, and whether the letters and dots show (note 510). */
   decorations() {
     const on = (section, key) => this.vscode.workspace.getConfiguration(section).get(key, true) !== false;
     if (!on('git', 'decorations.enabled')) return null;
@@ -186,7 +186,7 @@ class GannetSidebar {
       this.cancelSearch();
       this.view = null;
       const had = this.watching;
-      if (this.git) this.git.setActive(false);   // gone: git asks nothing, and nothing is watched (note 101)
+      if (this.git) this.git.setActive(false);   // gone: git asks nothing, and nothing is watched (note 510)
       this.updateWatch();
       this.unwatched(had);
     });
@@ -200,7 +200,7 @@ class GannetSidebar {
   shown() { return !!this.view && this.view.visible !== false; }
 
   /** The view shown or hidden: while hidden git asks nothing and nothing is watched; shown, it counts as the focus
-   *  (note 101). */
+   *  (note 510). */
   shownOrHidden() {
     const on = this.shown(), had = this.watching;
     if (this.git) this.git.setActive(on);
@@ -210,7 +210,7 @@ class GannetSidebar {
 
   /** The watch stopped, the view hidden or gone: a change in the checkouts it had now goes unseen, so each is asked,
    *  which with git asking nothing marks it, and the view shown asks it at once, however recent its answer
-   *  (note 101). */
+   *  (note 510). */
   unwatched(had) { if (this.git) for (const root of had) this.git.ask(root, 'watch'); }
 
   /** A parent's rows to the page, then git asked about the checkouts they show, and the watch set again for the open
@@ -225,7 +225,7 @@ class GannetSidebar {
    * The checkouts a parent's rows show (each row's own, and the one a checkout inside another sits in) are listed now,
    * and kept as that parent's: the last answer for each goes to a page that hasn't had it, and git is asked about it (a
    * fresh answer spares a run: gitAsk.js). With the colours off, only a workspace's repo line asks, for its "N changed"
-   * (note 101).
+   * (note 510).
    */
   gitFor(parent, rows) {
     if (!this.git) return;
@@ -250,7 +250,7 @@ class GannetSidebar {
    * An answer from git (the asker's onAnswer), success or failure. For a checkout whose folder went (deleted or renamed
    * while git ran) it is forgotten, and a page showing its rows is told to drop their colours. One that comes while no
    * row shows the checkout (the tree being drawn again) is kept for the rows' next listing, which sends it. Else it
-   * goes to the page, and a count that moved has its folder drawn again, REDRAW_MS later (note 101).
+   * goes to the page, and a count that moved has its folder drawn again, REDRAW_MS later (note 510).
    */
   gitAnswered(root, map, prev) {
     if (!fs.existsSync(root)) {
@@ -277,12 +277,12 @@ class GannetSidebar {
     }, REDRAW_MS);
   }
 
-  /** A redraw for the git colours that failed (a row's or a folder's rows): a bug, logged with its stack (note 101). */
+  /** A redraw for the git colours that failed (a row's or a folder's rows): a bug, logged with its stack (note 510). */
   redrawFailed(what, e) { this.log(`git colours: could not draw the rows of ${what} again: ${traceOf(e)}`); }
 
   /**
    * After the part's own commands on disk (a branch switch, a rename, a delete, a check out): each checkout the asker
-   * knows that holds a path they touched is asked again, and one whose folder went is forgotten (note 101).
+   * knows that holds a path they touched is asked again, and one whose folder went is forgotten (note 510).
    */
   gitAfter(paths) {
     if (!this.git) return;
@@ -298,7 +298,7 @@ class GannetSidebar {
   /**
    * The window's focus back, or the view shown: each checkout listed whose line shows (listed under a row the page has
    * open, or at a tree's top) is asked, unless it answered in the last 30 s (gitAsk.js). Nothing while the view is
-   * hidden or git's colours are off (note 101).
+   * hidden or git's colours are off (note 510).
    */
   gitFocus() {
     if (!this.git || !this.shown() || this.decorations() === null) return;
@@ -313,7 +313,7 @@ class GannetSidebar {
   /**
    * The watch set to the checkouts the open rows are in, while the view shows and git's colours are on; else to none.
    * An open row not in the store (the tree being drawn again) keeps the checkout it was in, so a redraw doesn't stop
-   * and start its watch (note 101).
+   * and start its watch (note 510).
    */
   updateWatch() {
     if (!this.watcher) return;
@@ -329,7 +329,7 @@ class GannetSidebar {
   }
 
   /** The checkout an open row has watched: the one it is in, and for a workspace's line whose folder is a checkout,
-   *  that one, whose rows it lists, though the line takes no colour (note 101); null for none. */
+   *  that one, whose rows it lists, though the line takes no colour (note 510); null for none. */
   watchedRootOf(node) {
     if (node.kind === 'wsRoot') return fs.existsSync(path.join(node.path, '.git')) ? node.path : null;
     return this.tree.gitOf(node)?.root ?? null;
@@ -337,7 +337,7 @@ class GannetSidebar {
 
   /**
    * A watched checkout changed (gitWatch.js): git is asked again when its answer may differ, and each open row whose
-   * folder gained or lost files has its rows drawn again, so a file an agent writes shows (note 101). A row whose
+   * folder gained or lost files has its rows drawn again, so a file an agent writes shows (note 510). A row whose
    * redraw fails (a bug) is logged, and the rest are drawn.
    */
   async watched(root, { ask, dirs }) {
@@ -604,7 +604,7 @@ class GannetSidebar {
           const dir = m.id.slice(WS_ID.length);
           if (!this.listedDir(dir)) return;
           // its folder gone: the workspaces again, so the page has its line missing and waits for no rows of it before
-          // it says which rows are open (note 101)
+          // it says which rows are open (note 510)
           if (!W.exists(dir)) { this.refreshWorkspaces(); return; }
           this.store.put(m.id, { kind: 'wsRoot', path: dir });
         }
@@ -626,11 +626,11 @@ class GannetSidebar {
         // a repo row's pin, or a copy row's (2026-12-05)
         else if (node && m.act === 'addRecent' && (node.kind === 'repo' || node.kind === 'checkout') && node.place === 'all') await cmd('gannet.addToRecent', node);
         else if (node && m.act === 'removeRecent' && (node.kind === 'repo' || node.kind === 'checkout') && node.place === 'recent') await cmd('gannet.removeFromRecent', node);
-        // a copy row's shield (note 108 #repotab): its repo's tab on Permissions, that copy chosen; a repo row has none
+        // a copy row's shield (note 710 #repotab): its repo's tab on Permissions, that copy chosen; a repo row has none
         else if (node && m.act === 'permissions' && node.kind === 'checkout' && node.repo && node.checkout && typeof node.checkout.path === 'string') {
           await cmd('gannet.openRepoPanel', { repo: node.repo.fullName, ...(node.account ? { account: node.account.login } : {}), copy: node.checkout.path, view: 'permissions' });
         }
-        // a repo row's button: its tab, on its one copy when it has one (note 108 #repotab)
+        // a repo row's button: its tab, on its one copy when it has one (note 710 #repotab)
         else if (node && m.act === 'panel' && node.kind === 'repo' && node.repo && node.account) {
           const copies = this.tree.checkouts ? this.copiesOf(node) : [];
           await cmd('gannet.openRepoPanel', { repo: node.repo.fullName, account: node.account.login, ...(copies.length === 1 && typeof copies[0].path === 'string' ? { copy: copies[0].path } : {}) });
@@ -665,7 +665,7 @@ class GannetSidebar {
       case 'selection':
         this.selection = Array.isArray(m.ids) && m.ids.every((id) => typeof id === 'string') ? m.ids : [];
         return;
-      case 'open':   // the rows the page has open, by id: the checkouts they are in are watched (note 101)
+      case 'open':   // the rows the page has open, by id: the checkouts they are in are watched (note 510)
         if (!Array.isArray(m.ids) || !m.ids.every((id) => typeof id === 'string')) return;
         this.openIds = m.ids;
         this.updateWatch();
@@ -687,7 +687,7 @@ class GannetSidebar {
         return;
       case 'ws':
         if (m.act === 'add') await cmd('gannet.addWorkspace');
-        // the gear: the workspace's tab, with its switches, its search and its Delete (note 108)
+        // the gear: the workspace's tab, with its switches, its search and its Delete (note 710)
         else if (m.act === 'settings' && m.path && this.listedDir(m.path)) await cmd('gannet.openPermissions', { path: m.path });
         else if (m.act === 'remove' && m.path) await cmd('gannet.removeWorkspace', { path: m.path });
         else if (m.act === 'create' && m.path && typeof m.name === 'string') {

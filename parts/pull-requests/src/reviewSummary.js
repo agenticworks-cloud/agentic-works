@@ -1,5 +1,5 @@
 'use strict';
-// The review bot summary (design 101, "The review bot summary"): a hidden marker in a review body carrying base64 JSON.
+// The review bot summary (design 530, "The review bot summary"): a hidden marker in a review body carrying base64 JSON.
 const MARKER = /<!--\s*pr-auto-review-findings:\s*([A-Za-z0-9+/=]+)\s*-->/;
 
 /** { blockers, findings } counts and the blockers' text (`reasons`) from a review body, or null without a marker. */

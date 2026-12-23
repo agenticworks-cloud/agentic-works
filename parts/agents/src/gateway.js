@@ -145,7 +145,7 @@ const OFF_GATEWAY_VARS = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTH
  * "Fable" among them still 5.1 the day after 5.2, where the same login without the switch listed thirteen, 5.2 included.
  * It is cleared with '': Claude Code read '0' as on too. A tab on API / Bedrock keeps the file's value: its list does not
  * depend on the switch, and its conversations do not go to Anthropic, so nothing is gained by sending Anthropic the rest.
- * (docs/notes/114-quality-and-open-work.md, Backend-correct tabs, 5.)
+ * (docs/notes/213-agents.quality-and-open-work.md, Backend-correct tabs, 5.)
  */
 const TRAFFIC_VAR = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC';
 

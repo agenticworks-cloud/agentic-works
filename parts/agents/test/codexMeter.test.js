@@ -1,5 +1,6 @@
 'use strict';
 // Codex plan usage, read from throwaway session directories. No network, no real ~/.codex.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const C = require('../src/codexMeter');

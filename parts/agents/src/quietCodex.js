@@ -1,5 +1,5 @@
 'use strict';
-// A Codex run with no tool at all (note 135). Its prompt holds other people's messages, which may ask the model to do
+// A Codex run with no tool at all (note 631). Its prompt holds other people's messages, which may ask the model to do
 // things; a read-only sandbox still lets it read any file the user can, so every tool is off, not just writes. The
 // prompt goes on stdin (`-`), never in the arguments, where any user of the machine could read it. Proven against the
 // bundled codex by test/quietCodexLive.test.js: the request it sends carries no tool. Whichever codex the machine has

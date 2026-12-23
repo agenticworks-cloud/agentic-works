@@ -1,5 +1,5 @@
 'use strict';
-// Where a tab that is not a chat opens: where a file would open, never among the chats (note 106). One file, copied
+// Where a tab that is not a chat opens: where a file would open, never among the chats (note 520). One file, copied
 // byte for byte into the Repos part (a repo's tab, a workspace's Permissions tab) and the Agents part (the central
 // Permissions tab), so the three open alike (test/column.test.js).
 

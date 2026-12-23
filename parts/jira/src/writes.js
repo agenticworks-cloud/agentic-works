@@ -12,7 +12,7 @@ const KNOWN = new Set(['JiraError', 'Offline', 'SignInNeeded', 'ConfluenceUnavai
 function mapError(e, phase, product = 'Jira') {
   const name = e && e.name;
   if (name === 'ConfluenceUnavailable') return fail('failed', "Confluence isn't available with this sign-in");
-  // a refused sign-in is failed, with Retry (design 101: refresh once, then failed); the write is never resent by itself
+  // a refused sign-in is failed, with Retry (design 410: refresh once, then failed); the write is never resent by itself
   if (name === 'SignInNeeded') return fail('failed', 'Sign in again, then Retry');
   if (name === 'Offline') return fail('failed', phase === 'read' ? 'Offline — not sent' : 'Offline');
   if (name === 'Timeout') return fail('failed', phase === 'read' ? 'Timed out — not sent' : 'Timed out; not confirmed');

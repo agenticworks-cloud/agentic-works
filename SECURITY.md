@@ -27,8 +27,8 @@ Only the latest release is supported: a fix comes in a new release, which the in
 - This repo gets each merge as one commit, made by a GitHub App, the only thing allowed to write here; a merge goes out
   once the model's review has passed it, or once the maintainer has read it and let it out. So you'll find no pull
   requests or reviews here: they happen before a change arrives. The workflows are in
-  [.github/workflows](.github/workflows), and notes [118](docs/notes/118-security-review.md) and
-  [119](docs/notes/119-going-public.md) say how they work and why.
+  [.github/workflows](.github/workflows), and notes [911](docs/notes/911-repo.security-review.md) and
+  [910](docs/notes/910-repo.going-public.md) say how they work and why.
 - The tests run on the maintainer's machine, not in CI.
 - A release is built on the maintainer's machine. The build refuses a .vsix that holds a file which is neither this
   repo's nor an npm package's, and a release is published only once this repo's main has the same files. A release's

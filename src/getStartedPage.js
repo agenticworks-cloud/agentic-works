@@ -13,7 +13,7 @@
 //   text, privateOffered } or null }
 //   (teams.code: { userCode, verificationUri } while the page's Teams sign-in waits on its code, else null; the
 //   address is shown as text, never a link)
-//   (companySignIn: the company's sign-in step's (note 133): its Sign In out, where its page opened, the last answer's
+//   (companySignIn: the company's sign-in step's (note 821): its Sign In out, where its page opened, the last answer's
 //   line, and whether Sign In in a Private Window is offered)
 //   (details: HTML the host rendered from media/getstarted/, src/stepDetails.js, every word escaped there; the page
 //   shows it as it is); rows {rows} (the tools rows, src/toolsRows.js); agents {replies, of}
@@ -78,7 +78,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       v.emailError = (text) => { v.error.textContent = text || ''; v.error.hidden = !text; };
     },
 
-    // the company's sign-in step (note 133): the host has the Agents part sign its profile in; Sign In in a Private
+    // the company's sign-in step (note 821): the host has the Agents part sign its profile in; Sign In in a Private
     // Window only when the last answer offers it; that answer's line, read out; nothing to press while one waits
     companySignIn(v) {
       v.signInButton = button('Sign In', '', () => post({ type: 'companySignIn' }));

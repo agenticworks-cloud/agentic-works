@@ -126,7 +126,7 @@ test('an Agentic Works section with the switches first, then one section per par
   assert.strictEqual(Array.isArray(cfg), true);
   assert.deepStrictEqual(cfg.map((c) => c.title), ['Agentic Works', 'Part A', 'Part B']);
   assert.deepStrictEqual(cfg.map((c) => c.order), [0, 1, 2]);
-  // the switches, then Agentic Works' own settings (note 137), the side bar's last (docs/notes/101, 2026-12-20), off by
+  // the switches, then Agentic Works' own settings (note 822), the side bar's last (docs/notes/101, 2026-12-20), off by
   // default
   assert.deepStrictEqual(Object.keys(cfg[0].properties), ['agenticWorks.a.enabled', 'agenticWorks.b.enabled', 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.sideBar.keep']);
   assert.deepStrictEqual(Object.values(cfg[0].properties).map((p) => p.order), [0, 1, 2, 3, 4, 5, 6, 7]);
@@ -220,7 +220,7 @@ test('real tree builds', () => {
   const props = cfg[0].properties;
   assert.strictEqual(cfg[0].title, 'Agentic Works');
   assert.deepStrictEqual(Object.keys(props), [...parts.map((p) => `agenticWorks.${p.id}.enabled`), 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.sideBar.keep']);
-  // the company's location and version are the machine's, and the location's description links to Publish (note 137)
+  // the company's location and version are the machine's, and the location's description links to Publish (note 822)
   assert.deepStrictEqual([props['agenticWorks.companySource'].scope, props['agenticWorks.companyVersion'].scope], ['machine', 'machine']);
   assert.match(props['agenticWorks.companySource'].markdownDescription, /\[Publish Company File\]\(command:agenticWorks\.publishCompany\)$/);
   assert.deepStrictEqual([props['agenticWorks.getStarted.stepsOff'].default, props['agenticWorks.getStarted.stepsOff'].items.enum], [[], ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase']]);
@@ -383,7 +383,7 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   assert.deepStrictEqual(fs.readdirSync(path.join(root, 'media', 'walkthrough')).sort(), [...new Set(w.steps.map((st) => path.basename(st.media.markdown)))].sort());
   const [ghFirst, ghLater] = ['githubFirst', 'github'].map((id) => w.steps.find((st) => st.id === id));
   assert.deepStrictEqual([ghFirst.title, ghFirst.media.markdown, ghFirst.completionEvents], [ghLater.title, ghLater.media.markdown, ghLater.completionEvents], 'two copies of one step');
-  // the company's copy is no longer first (note 133): it comes before the company's tools, which may download through
+  // the company's copy is no longer first (note 821): it comes before the company's tools, which may download through
   // it. Its id stays githubFirst, as VS Code keeps a step's tick by its id
   assert.strictEqual(ghFirst.description, "Sign in to GitHub before your company's tools: they may download through it, and the PRs tab shows the PRs waiting on you.\n[Sign In to GitHub](command:agenticWorks.githubSignIn)");
   assert.deepStrictEqual(buttonsOf('companySignIn'), ['agenticWorks.companySignIn', 'agenticWorks.companySignInNotNow']);

@@ -1,4 +1,4 @@
-/* The Calendar tab (note 128): the bar, then the week (hours down the left, a column a day) or the month (a grid of
+/* The Calendar tab (note 313): the bar, then the week (hours down the left, a column a day) or the month (a grid of
    Sunday-started weeks). Colours are the theme's. The week's hour is 48px (calendar.js's HOUR). */
 html, body { height: 100%; }
 body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); }

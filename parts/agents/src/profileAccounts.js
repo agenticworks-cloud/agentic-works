@@ -1,6 +1,6 @@
 'use strict';
 // The account each Claude sign-in profile is kept for, the account a login landed on, and the judge of the two
-// (note 205, "The account a sign-in lands on"). Pure: it reads and writes only the files it is given.
+// (note 230, "The account a sign-in lands on"). Pure: it reads and writes only the files it is given.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -20,7 +20,7 @@ const refusedOf = (r) => (r && typeof r === 'object' && typeof r.accountUuid ===
 
 /**
  * The kept accounts by profile id; {} when the file is missing or unreadable. An entry is kept for its string email, or
- * for `refused`, the ids of the account a refused sign-in left in its folder (note 205); others are dropped.
+ * for `refused`, the ids of the account a refused sign-in left in its folder (note 230); others are dropped.
  */
 function readAccounts(file) { return keptOf(readState(file)); }
 
@@ -111,7 +111,7 @@ function wrongAccount(want, current) {
 
 /**
  * Rule 2: the landed account is another profile's. Rule 1: it is not the kept account. Rule 2 is told first. The pair
- * (note 133), the company's sign-in profile and one of the user's own, may share an account: an `other` with `pair` is
+ * (note 821), the company's sign-in profile and one of the user's own, may share an account: an `other` with `pair` is
  * let through when the profile has an email kept and the landed account is that one (rule 1 passes).
  * @param {{ want: object|null, landed: object, others: { name: string, account: object|null, pair?: boolean }[] }} a
  */
@@ -124,13 +124,13 @@ function judge({ want, landed, others }) {
 }
 
 /**
- * What the user is told when a login is refused. `company`: the profile is the company's (note 133), which can't be
+ * What the user is told when a login is refused. `company`: the profile is the company's (note 821), which can't be
  * removed, and whose account is the email Get started saved.
  */
 function refusalText({ name, landedEmail, otherName, want, company = false }) {
   const why = otherName ? `which ${otherName} already uses` : `not ${want}`;
-  // rule 1: the account kept may be the mistake. Changing it is Remove, then Add (note 205); for the company's
-  // profile, which can't be removed, it is the email saved in Get started's email step (note 133)
+  // rule 1: the account kept may be the mistake. Changing it is Remove, then Add (note 230); for the company's
+  // profile, which can't be removed, it is the email saved in Get started's email step (note 821)
   const kept = company ? ` If ${want} isn't your company email, change it in Get started's email step.`
     : ` If ${want} isn't this profile's account, remove the profile and add it again.`;
   return `The sign-in landed on ${landedEmail}, ${why}, so ${name} stays signed out. `

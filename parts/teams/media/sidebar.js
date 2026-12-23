@@ -3,7 +3,7 @@
   'use strict';
   const vscode = acquireVsCodeApi();
   const d = document;
-  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when this view is at the side
+  // the side bar dragged closed (note 101, 2026-12-20): the host hears when this view is at the side
   // bar's minimum width (170 px in VS Code), where a drag of its edge hides the side bar; 0 is hidden, not a width
   let atMinWidth = false;
   const saySideBarWidth = () => { const w = window.innerWidth; if (!w) return; const n = w <= 180; if (n !== atMinWidth) { atMinWidth = n; vscode.postMessage({ type: 'sideBarNarrow', narrow: n }); } };
@@ -20,7 +20,7 @@
   const selectedIndex = () => allRows().findIndex((r) => keyOf(r) === selectedKey);
 
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  // Today (note 128): today's meetings, above Needs you; the heading folds it, and Week ↗ opens the Calendar tab
+  // Today (note 313): today's meetings, above Needs you; the heading folds it, and Week ↗ opens the Calendar tab
   const todayHead = el('div', 'section today-head'); todayHead.setAttribute('role', 'button'); todayHead.tabIndex = 0; todayHead.hidden = true;
   const todayTwisty = el('span', 'twisty'), todayNext = el('span', 'today-next'), todayWeek = el('button', 'link today-week', 'Week ↗');
   todayHead.append(todayTwisty, d.createTextNode('Today'), todayNext, todayWeek);
@@ -32,7 +32,7 @@
   const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line');
   needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine);
   const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
-  // Not for you (note 132): the rows a model is sure ask nothing of him, folded after the Needs you list. Its name says
+  // Not for you (note 610): the rows a model is sure ask nothing of him, folded after the Needs you list. Its name says
   // the model put them there, so it reads as the model's call to check.
   const FOLD_NAME = 'Not for you — model\'s guess';
   const foldHead = el('div', 'section fold-head'); foldHead.setAttribute('role', 'button'); foldHead.tabIndex = 0; foldHead.hidden = true;
@@ -172,7 +172,7 @@
   }
 
   /** A row's picture beside its lines: one photo (a person's, or a meeting's calendar), or a group chat's two, overlapping
-   * in the same space (note 120, *Group chats*). */
+   * in the same space (note 330, *Group chats*). */
   function face(row, r) {
     const img = (src, cls) => { const i = el('img', cls); i.setAttribute('alt', ''); i.setAttribute('src', src); return i; };
     if (r.faceSrc) row.append(img(r.faceSrc, 'avatar'));

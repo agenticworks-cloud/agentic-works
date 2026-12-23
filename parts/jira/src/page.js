@@ -1,7 +1,7 @@
 'use strict';
 // Page tabs: each open Confluence page as a webview panel ('jay.page'), editable through pageWrites.js, mirrored to
 // ~/.cache/agentic-works/copies/jira/pages/<SPACE>-<id>.confluence, and copied to ~/.cache/agentic-works/current.confluence while it is in front in a focused window (design
-// 102, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab.
+// 420, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab.
 const crypto = require('crypto');
 const { KEY_RE, NO_LINKS, LINKS_SOURCE } = require('./ticket');
 const { parsePageUrl } = require('./pageLinks');
@@ -138,7 +138,7 @@ class PageTab {
   }
 
   /** The browser, given the address as a string, which VS Code opens as it is: a Uri's query it decodes and encodes
-   *  again, and a Safe Links wrapper's inner "?" would come out "%253F" (note 130; Agentic Works' note 117). */
+   *  again, and a Safe Links wrapper's inner "?" would come out "%253F" (note 411; note 320). */
   async openUrl(url) {
     if (!isHttps(url)) return;
     await this.owner.vscode.env.openExternal(url);
@@ -157,7 +157,7 @@ class PageTab {
         return this.page ? this.openUrl(this.page.webUrl) : undefined;
       case 'openPage': {
         // a Safe Links address, which the page took by the address inside it, is opened in jay by that address; the
-        // browser gets the address as the page sent it (note 130)
+        // browser gets the address as the page sent it (note 411)
         const hit = typeof m.url === 'string' ? parsePageUrl(unwrapSafeLinks(m.url), owner.siteUrl()) : null;
         if (hit) { await owner.open(hit.pageId, { commentId: hit.commentId }); return; }
         return this.openUrl(m.url);
@@ -211,7 +211,7 @@ class PageTab {
  * @param o.access()     'full' | 'read' | 'none': what this sign-in may do in Confluence
  * @param o.isFocused()  whether this window has focus
  * @param o.siteUrl()    the site, for telling Confluence links from others
- * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 130)
+ * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
  * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
  * @param o.frontChanged()  optional: tells Perch to ask jay.activePageFile again (front.js)
  */
@@ -306,7 +306,7 @@ function createPages(o) {
   // One page tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
   // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
   // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 117).
+  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 320).
   function closeOthers(keep) {
     const gone = new Set();
     for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) { gone.add(tab); tab.shell.dispose(); }

@@ -6,9 +6,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
 const stub = require('./vscodeStub');
 const { fakeSpawn, CODE_TEXT, UNREAD_TEXT } = require('./fakeGh');
 const { LOGIN_ARGS, SETUP_GIT_ARGS } = require('../src/githubSignIn');
+const { sharedFiles, readChoices, writeChoices, writeLock } = require('../src/companyChoices');
 
 const src = path.join(__dirname, '..', 'src');
 const tests = [];
@@ -90,6 +92,11 @@ async function activate(extension, base, options = { ghLogins: async () => [] })
   return agenticWorks;
 }
 const activated = () => fake.calls.filter((c) => c[0] === 'activate').map((c) => c[1]);
+// A globalState that keeps what it is given, as VS Code's does: with one for two starts, they are one install's; with
+// one each, two installs' (another VS Code, profile or browser)
+const memento = (init = {}) => { const m = new Map(Object.entries(init)); return { get: (k) => m.get(k), update: async (k, v) => { m.set(k, v); } }; };
+// what an install records of the person's changes (src/companyChoices.js); there is no file until there is something to say
+const recordOf = (agenticWorks) => { const { chosen, written } = readChoices(agenticWorks.install.choices); return { chosen, written }; };
 const tick = () => new Promise((r) => setImmediate(r));
 /** `p`, or 'timed out' if it has not settled within `ms`. */
 const within = (p, ms = 1000) => Promise.race([p, new Promise((r) => setTimeout(() => r('timed out'), ms))]);
@@ -200,6 +207,20 @@ test('the carry-over guard reads AGENTIC_WORKS_TEST_HARNESS_STRICT_GH: without i
   assert.ok(!fs.existsSync(newPlaces(home).jiraSeen), 'nothing is copied');
 });
 
+// What Agentic Works records at a start goes to the home folder: a test file that sets none of its own stops at the stub
+// (getStarted's had none, and turned Teams and Jira off in the engineer's own record, 2026-12-20 to 23)
+test('the stub asks for a home of its own: a temp folder, not the home it was started with', () => {
+  const saved = process.env.HOME;
+  try {
+    for (const home of [path.join(path.sep, 'home', 'engineer'), os.tmpdir(), `${os.tmpdir()}-other`]) {
+      process.env.HOME = home;
+      assert.throws(() => stub.install(), /needs a home of its own/, home);
+    }
+  } finally {
+    process.env.HOME = saved;
+  }
+});
+
 // VS Code gives what activate returns to any extension that asks (vscode.extensions.getExtension(…).exports), and
 // Agentic Works' object holds its context, with the secret storage where Teams keeps a sign-in code's tokens
 // (docs/notes/101, 2026-12-06). So activate returns nothing, and Agentic Works still starts and stops its parts.
@@ -212,7 +233,7 @@ test('activate hands VS Code nothing for other extensions, and Agentic Works sti
   assert.strictEqual(fake.calls.filter((c) => c[0] === 'deactivate').length, 4, 'deactivate stops what activate started');
 });
 
-// The dock (docs/notes/107): the launcher's SNAP_INSTANCE_NAME, which names the windows' class, and the CHROME_DESKTOP
+// The dock (docs/notes/811): the launcher's SNAP_INSTANCE_NAME, which names the windows' class, and the CHROME_DESKTOP
 // VS Code made of it are gone before a part starts, so nothing a part starts (an agent, a helper, an Electron program)
 // carries them.
 test("the launcher's SNAP_INSTANCE_NAME and its CHROME_DESKTOP are gone before any part starts", async () => {
@@ -236,13 +257,15 @@ test("the launcher's SNAP_INSTANCE_NAME and its CHROME_DESKTOP are gone before a
   await extension.deactivate();
 });
 
-// Agentic Works' own settings are its parts' switches and the settings it declares itself (OWN_SETTINGS in
-// scripts/build-manifest.js): a read of any other agenticWorks.* key is a setting the manifest never declares (the
-// manifest test checks the switches and own settings are declared).
+// Agentic Works' own settings are its parts' switches (the real ones': the person's changes are looked up for each, those
+// the fixture has no part for too) and the settings it declares itself (OWN_SETTINGS in scripts/build-manifest.js): a read
+// of any other agenticWorks.* key is a setting the manifest never declares (the manifest test checks the switches and own
+// settings are declared).
 test('every agenticWorks setting the host reads is a part switch or an own setting', async () => {
-  const { ui, extension, base, root } = setup();
+  const { ui, extension, base } = setup();
   await activate(extension, base);
-  const ids = fs.readdirSync(path.join(root, 'parts')).map((d) => JSON.parse(fs.readFileSync(path.join(root, 'parts', d, 'part.json'), 'utf8')).id);
+  const parts = path.join(src, '..', 'parts');
+  const ids = fs.readdirSync(parts).map((d) => JSON.parse(fs.readFileSync(path.join(parts, d, 'part.json'), 'utf8')).id);
   const switches = new Set([...ids.map((id) => `agenticWorks.${id}.enabled`), ...Object.keys(require('../scripts/build-manifest').OWN_SETTINGS)]);
   const reads = [...new Set(ui.reads)].filter((k) => k.startsWith('agenticWorks.'));
   assert.ok(reads.some((k) => switches.has(k)), `the switches are read (${reads})`);
@@ -465,7 +488,7 @@ test('part context reads getters of a frozen base lazily', async () => {
   assert.deepStrictEqual(ctx.subscriptions, []);
 });
 
-// Parts start in folder order: Agents before Teams. Services (docs/notes/117-email.md) let a use see an offer made later.
+// Parts start in folder order: Agents before Teams. Services (docs/notes/320-email.design.md) let a use see an offer made later.
 test('a part offers a service through its context and another uses it, whichever starts first', async () => {
   const { extension, base } = setup();
   let use = null;
@@ -1458,7 +1481,7 @@ test('agenticWorks.company and agenticWorks.companyTools follow the company file
   await env.extension.deactivate();
 });
 
-// the walkthrough's sign-in step shows while the company file names a sign-in profile (note 133); set false otherwise,
+// the walkthrough's sign-in step shows while the company file names a sign-in profile (note 821); set false otherwise,
 // as a key left from before an extension host restart would stay
 test('agenticWorks.companySignIn follows the company file\'s sign-in profile', async () => {
   const named = { ...COMPANY, email: { domain: 'example.com' }, signIn: { name: 'Claude Enterprise' } };
@@ -1493,15 +1516,15 @@ test('no company file: both keys false and nothing logged', async () => {
 });
 
 test("the company's activity bar: a helper spawned at start writes it once VS Code has exited", async () => {
-  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
-  const lock = path.join(process.env.HOME, '.config', 'agentic-works', 'activity-bar.lock');
-  fs.rmSync(choices, { force: true });
   const env = withCompanyFile({ ...COMPANY, activityBar: ['ai', 'explorer'] });
+  const globalState = memento();
+  env.base.globalState = globalState;
+  const db = '/a/User/profiles/5a51b756/globalStorage/state.vscdb';   // the read's word on where this profile's is
   const reads = [];
   const spawned = [];
   const options = {
     ghLogins: async () => [],
-    readActivityBar: async (db) => { reads.push(db); return ['explorer', 'search']; },
+    readActivityBar: async (install) => { reads.push(install); return { db, bar: ['explorer', 'search'] }; },
     spawnActivityBar: (cmd, args, opts) => {
       spawned.push({ cmd, args, opts });
       return { pid: 99999999, unref() { this.unrefed = true; }, on() { return this; } };
@@ -1509,25 +1532,28 @@ test("the company's activity bar: a helper spawned at start writes it once VS Co
   };
   const agenticWorks = await activate(env.extension, env.base, options);
   await agenticWorks.activityBarApplied;
-  assert.deepStrictEqual(reads, [path.join(env.root, 'state.vscdb')]);
+  const { install } = agenticWorks;
+  assert.deepStrictEqual(reads, [install]);
+  assert.strictEqual(install.userDir, path.dirname(env.root), 'the User folder, by the global storage it was given');
   assert.strictEqual(spawned.length, 1);
   const { cmd, args, opts } = spawned[0];
   assert.strictEqual(cmd, 'python3');
-  assert.deepStrictEqual(args, ['-I', path.join(src, 'activity-bar.py'), 'apply', path.join(env.root, 'state.vscdb'),
-    '["ai","explorer"]', '--after-pid', String(process.ppid), '--lock', lock, '--expect', '["explorer","search"]']);
+  assert.deepStrictEqual(args, ['-I', path.join(src, 'activity-bar.py'), 'apply', db,
+    '["ai","explorer"]', '--after-pid', String(process.ppid), '--lock', install.lock, '--expect', '["explorer","search"]']);
   assert.deepStrictEqual(opts, { detached: true, stdio: 'ignore' });
-  const saved = JSON.parse(fs.readFileSync(choices, 'utf8'));
-  assert.deepStrictEqual(saved, { chosen: {}, written: { activityBar: ['ai', 'explorer'] } });
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(lock, 'utf8')), { pid: 99999999, wanted: ['ai', 'explorer'] });
+  assert.deepStrictEqual(readChoices(install.choices), { userDir: install.userDir, chosen: {}, written: { activityBar: ['ai', 'explorer'] } });
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(install.lock, 'utf8')), { pid: 99999999, wanted: ['ai', 'explorer'], expect: ['explorer', 'search'] });
   await env.extension.deactivate();
 
   // the next start, the bar not yet written (the helper gone without writing): no choice; spawned again
   const again = withCompanyFile({ ...COMPANY, activityBar: ['ai', 'explorer'] });
+  again.base.globalState = globalState;
   spawned.length = 0;
   const second = await activate(again.extension, again.base, options);
   await second.activityBarApplied;
+  assert.strictEqual(second.install.choices, install.choices);
   assert.strictEqual(spawned.length, 1);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, {});
+  assert.deepStrictEqual(recordOf(second).chosen, {});
   await again.extension.deactivate();
 
   // nothing read (no python3, no database): nothing spawned, nothing shown
@@ -1537,9 +1563,8 @@ test("the company's activity bar: a helper spawned at start writes it once VS Co
   await third.activityBarApplied;
   assert.strictEqual(spawned.length, 0);
   assert.deepStrictEqual(none.ui.errors, []);
+  assert.deepStrictEqual(none.ui.out.filter((l) => l.includes('Activity bar')), []);
   await none.extension.deactivate();
-  fs.rmSync(choices, { force: true });
-  fs.rmSync(lock, { force: true });
 });
 
 test('a company context key that cannot be set is logged', async () => {
@@ -1937,7 +1962,7 @@ test('agenticWorks.toolsNotNow is registered and does nothing', async () => {
   await s.extension.deactivate();
 });
 
-// The company's file from a location (src/companySource.js, note 137): read at activation, before the company file and
+// The company's file from a location (src/companySource.js, note 822): read at activation, before the company file and
 // the parts, for at most its wait; past that the start goes on with the copy there is.
 async function withCompanyHome(fn) {
   const saved = process.env.HOME;
@@ -2082,28 +2107,302 @@ test("the company's location cleared: its copy is removed before the company fil
 // Agentic Works' default for the status bar is off (what its installer writes), not VS Code's on: with no company
 // file, turning it on is the person's change, and Publish carries it.
 test('the status bar turned on with no company file is recorded as the person\'s', async () => {
-  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
-  fs.rmSync(choices, { force: true });
   const { ui, extension, base } = setup();
-  await activate(extension, base);
+  const agenticWorks = await activate(extension, base);
   ui.config['workbench.statusBar.visible'] = true;
   ui.inspect['workbench.statusBar.visible'] = { defaultValue: true, globalValue: true };
   ui.changeConfig(['workbench.statusBar.visible']);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, { 'workbench.statusBar.visible': true });
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, { 'workbench.statusBar.visible': true });
   // and off again follows Agentic Works' default: no choice
   ui.config['workbench.statusBar.visible'] = false;
   ui.inspect['workbench.statusBar.visible'] = { defaultValue: true, globalValue: false };
   ui.changeConfig(['workbench.statusBar.visible']);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, {});
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, {});
   await extension.deactivate();
-  fs.rmSync(choices, { force: true });
 });
+
+// What the person changed is an install's own (note 822). Every VS Code of a home shared one record before: a part turned
+// off in one, such as the one opened in a browser, counted as the person's change in the others too, though it was on
+// there, and Publish would have turned it off for a whole company.
+test("a part turned off in one VS Code is no change in another of the same home", async () => {
+  const one = setup();
+  const other = setup();
+  const off = await activate(one.extension, one.base);
+  const on = await activate(other.extension, other.base);
+  await setEnabled(one.ui, 'teams', false);
+  assert.deepStrictEqual(recordOf(off).chosen, { 'agenticWorks.teams.enabled': false });
+  await setEnabled(other.ui, 'jira', false);
+  assert.deepStrictEqual(recordOf(on).chosen, { 'agenticWorks.jira.enabled': false });
+  assert.deepStrictEqual(recordOf(off).chosen, { 'agenticWorks.teams.enabled': false });
+  assert.strictEqual(fs.existsSync(sharedFiles().choices), false, 'the shared one is not made again');
+  await one.extension.deactivate();
+  await other.extension.deactivate();
+});
+
+test('two parts turned off at once are both recorded', async () => {
+  const TEAMS = 'agenticWorks.teams.enabled', JIRA = 'agenticWorks.jira.enabled';
+  const { ui, extension, base } = setup();
+  const agenticWorks = await activate(extension, base);
+  Object.assign(ui.config, { [TEAMS]: false, [JIRA]: false });
+  ui.changeConfig([TEAMS, JIRA]);   // one event, as when the settings file is saved by hand
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, { [JIRA]: false, [TEAMS]: false });
+  await extension.deactivate();
+});
+
+// A VS Code with settings of its own, in a User folder of its own. `open` starts a window of it, with the company file
+// saying `parts`; given another globalState, another browser's on the same settings. `turn` is the person's change, as VS
+// Code keeps it: a part is on by default, and one turned on is taken out of the settings file
+function vsCode() {
+  const settings = {}, own = memento();
+  const user = path.join(fs.mkdtempSync(path.join(process.env.HOME, 'code-')), 'User');
+  const open = async (parts, globalState = own) => {
+    const { ui, extension, base } = withCompanyFile({ ...COMPANY, parts });
+    ui.config = settings;
+    ui.inspect = new Proxy({}, { get: (_, key) => ({ defaultValue: true, globalValue: settings[key] }), deleteProperty: () => true });
+    base.globalState = globalState;
+    base.globalStorageUri = ui.vscode.Uri.file(path.join(user, 'globalStorage', 'agenticworks.agentic-works'));
+    const agenticWorks = await activate(extension, base);
+    await agenticWorks.companyApplied;
+    const turn = async (id, on) => {
+      const key = `agenticWorks.${id}.enabled`;
+      if (on) delete settings[key]; else settings[key] = false;
+      ui.changeConfig([key]);
+      for (let i = 0; i < 5; i++) await tick();
+    };
+    return { agenticWorks, turn, close: () => extension.deactivate() };
+  };
+  return { settings, open };
+}
+
+// A record is about the settings of its own VS Code, which it names by the User folder: in another, where Teams was never
+// set and so is on, the person's turning it back on is no change of theirs
+test("a part turned on against the company in one VS Code is no change in another", () => withCompanyHome(async () => {
+  const TEAMS = 'agenticWorks.teams.enabled';
+  const one = vsCode(), other = vsCode();
+  let w = await one.open({ teams: false });
+  assert.deepStrictEqual(one.settings, { [TEAMS]: false });
+  await w.turn('teams', true);
+  await w.close();
+  w = await other.open({ teams: false });
+  assert.deepStrictEqual([other.settings, recordOf(w.agenticWorks)], [{ [TEAMS]: false }, { chosen: {}, written: { [TEAMS]: false } }]);
+  assert.strictEqual(readChoices(w.agenticWorks.install.choices).userDir, w.agenticWorks.install.userDir);
+  await w.close();
+  // ... while in another browser on the first one's settings it is
+  w = await one.open({ teams: false }, memento());
+  assert.deepStrictEqual([one.settings, recordOf(w.agenticWorks)], [{}, { chosen: { [TEAMS]: true }, written: {} }]);
+  await w.close();
+}));
+
+// Of the records that have a value, one of the same settings says whose it is, however late another VS Code's was changed:
+// that one may still have as written what the company said before
+test("a later change in another VS Code doesn't undo the person's in this one", () => withCompanyHome(async () => {
+  const TEAMS = 'agenticWorks.teams.enabled', JIRA = 'agenticWorks.jira.enabled';
+  const server = vsCode(), desktop = vsCode();
+  const d = await desktop.open({ teams: false });   // open all the while: the company's newer file comes at its next start
+  let w = await server.open({ teams: false });
+  await w.close();
+  w = await server.open({ teams: true });
+  assert.deepStrictEqual(server.settings, { [TEAMS]: true });
+  await w.turn('teams', false);
+  await w.close();
+  await d.turn('jira', false);
+  fs.utimesSync(w.agenticWorks.install.choices, 1000, 1000);
+  fs.utimesSync(d.agenticWorks.install.choices, 2000, 2000);
+  assert.deepStrictEqual(recordOf(d.agenticWorks), { chosen: { [JIRA]: false }, written: { [TEAMS]: false } });
+  w = await server.open({ teams: true }, memento());   // another browser
+  assert.deepStrictEqual([server.settings, recordOf(w.agenticWorks).chosen], [{ [TEAMS]: false }, { [TEAMS]: false }]);
+  await w.close();
+  await d.close();
+}));
+
+// Installs can share their settings: every browser on one code-server, a profile that uses the default one's. Each keeps a
+// record of its own, and one that was closed as the person changed a setting must not undo it for them all
+test('a part turned off in one browser stays off when another opens the same settings', () => withCompanyHome(async () => {
+  const TEAMS = 'agenticWorks.teams.enabled', JIRA = 'agenticWorks.jira.enabled';
+  const settings = { [TEAMS]: true, [JIRA]: true };   // the server's
+  const open = async (globalState) => {
+    const env = withCompanyFile({ ...COMPANY, parts: { teams: true, jira: true } });
+    env.ui.config = settings;
+    env.base.globalState = globalState;
+    const agenticWorks = await activate(env.extension, env.base);
+    await agenticWorks.companyApplied;
+    return { ...env, agenticWorks };
+  };
+  const laptop = memento(), desktop = memento();
+  const first = await open(laptop);
+  await setEnabled(first.ui, 'teams', false);
+  await first.extension.deactivate();
+  const second = await open(desktop);
+  assert.deepStrictEqual([settings, recordOf(second.agenticWorks).chosen], [{ [TEAMS]: false, [JIRA]: true }, { [TEAMS]: false }]);
+  // ... and so does one turned off there, once the first browser, with a record already, opens again
+  await setEnabled(second.ui, 'jira', false);
+  await second.extension.deactivate();
+  const again = await open(laptop);
+  const both = { [TEAMS]: false, [JIRA]: false };
+  assert.deepStrictEqual([settings, recordOf(again.agenticWorks).chosen], [both, both]);
+  await again.extension.deactivate();
+}));
+
+// ... and the company's newer value, which another browser wrote from a file newer than this window's, is nobody's change
+test("a newer company value that another browser writes is no change of the person's", () => withCompanyHome(async () => {
+  const env = withCompanyFile({ ...COMPANY, parts: { teams: true } });
+  env.ui.config['agenticWorks.teams.enabled'] = true;
+  const agenticWorks = await activate(env.extension, env.base);
+  await agenticWorks.companyApplied;
+  fs.writeFileSync(env.file, JSON.stringify({ ...COMPANY, parts: { teams: false } }));
+  await setEnabled(env.ui, 'teams', false);
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, {});
+  // a file that can't be used for now says nothing: the one this window started with does
+  fs.writeFileSync(env.file, '{nope');
+  await setEnabled(env.ui, 'teams', true);
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, {});
+  await setEnabled(env.ui, 'teams', false);
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, { 'agenticWorks.teams.enabled': false });
+  await env.extension.deactivate();
+}));
+
+// When two records differ, the one changed last says whose a value is: a start that changes nothing leaves the file alone
+test('a start that changes nothing leaves the record as it was, its time too', () => withCompanyHome(async () => {
+  const globalState = memento(), settings = {};
+  const start = async () => {
+    const env = withCompanyFile({ ...COMPANY, parts: { teams: false }, activityBar: ['ai'] });
+    env.ui.config = settings;
+    env.base.globalState = globalState;
+    const agenticWorks = await activate(env.extension, env.base, { ghLogins: async () => [], readActivityBar: async () => ({ db: '/a/state.vscdb', bar: ['ai'] }) });
+    await agenticWorks.companyApplied;
+    await agenticWorks.activityBarApplied;
+    await env.extension.deactivate();
+    return agenticWorks;
+  };
+  const said = { chosen: {}, written: { 'agenticWorks.teams.enabled': false, activityBar: ['ai'] } };
+  const first = await start();
+  assert.deepStrictEqual(recordOf(first), said);
+  fs.utimesSync(first.install.choices, 1000, 1000);
+  assert.deepStrictEqual(recordOf(await start()), said);
+  assert.strictEqual(fs.statSync(first.install.choices).mtimeMs, 1000000);
+}));
+
+// The company takes the person's change (they published it) and changes another setting too, whose change event comes as the
+// start still goes on. Back to what the company said before, the first is the person's change again
+test("a choice the company took, turned back by the person, stays theirs", () => withCompanyHome(async () => {
+  const AGENTS = 'agenticWorks.agents.enabled', TEAMS = 'agenticWorks.teams.enabled';
+  const globalState = memento(), settings = { [AGENTS]: true, [TEAMS]: true };
+  const start = async (parts) => {
+    const env = withCompanyFile({ ...COMPANY, parts });
+    env.ui.config = settings;
+    env.base.globalState = globalState;
+    const agenticWorks = await activate(env.extension, env.base);
+    await agenticWorks.companyApplied;
+    return { ...env, agenticWorks };
+  };
+  const off = { agents: false, teams: false };
+  let w = await start({ agents: true, teams: true });
+  await setEnabled(w.ui, 'teams', false);
+  await w.extension.deactivate();
+  w = await start(off);
+  assert.deepStrictEqual(recordOf(w.agenticWorks), { chosen: {}, written: { [AGENTS]: false, [TEAMS]: false } });
+  await setEnabled(w.ui, 'teams', true);
+  await w.extension.deactivate();
+  w = await start(off);
+  assert.deepStrictEqual([settings, recordOf(w.agenticWorks).chosen], [{ [AGENTS]: false, [TEAMS]: true }, { [TEAMS]: true }]);
+  await w.extension.deactivate();
+}));
+
+test('a company value that could not be written is not recorded as written', () => withCompanyHome(async () => {
+  const env = withCompanyFile({ ...COMPANY, parts: { teams: false } });
+  env.ui.failUpdate = 'the settings file is broken';
+  const agenticWorks = await activate(env.extension, env.base);
+  await agenticWorks.companyApplied;
+  assert.deepStrictEqual(recordOf(agenticWorks), { chosen: {}, written: {} });
+  await env.extension.deactivate();
+}));
+
+// The record all shared in 1.1.51 to 1.1.54 is read with the others, and left as it is. A change in it is still the
+// person's, where the setting has it
+test("a change an older version recorded is still the person's", () => withCompanyHome(async () => {
+  const TEAMS = 'agenticWorks.teams.enabled', REPOS = 'agenticWorks.repos.enabled', STATUS = 'workbench.statusBar.visible';
+  const shared = sharedFiles().choices;
+  // the settings as VS Code has them: each is on by default, and one that is on is not in the person's file
+  const start = async (globalState, values, company) => {
+    const env = company ? withCompanyFile(company) : setup();
+    for (const [key, value] of Object.entries(values)) {
+      env.ui.config[key] = value;
+      env.ui.inspect[key] = { defaultValue: true, globalValue: value ? undefined : value };
+    }
+    env.base.globalState = globalState;
+    const agenticWorks = await activate(env.extension, env.base);
+    await agenticWorks.companyApplied;
+    const wrote = env.ui.updates.map(([k, v]) => [k, v]);
+    await env.extension.deactivate();
+    return { ...recordOf(agenticWorks), wrote };
+  };
+  const on = { ...COMPANY, parts: { repos: true, teams: true } };
+  writeChoices(shared, { chosen: { [TEAMS]: false, [REPOS]: false, [STATUS]: true }, written: {} });
+  const before = fs.readFileSync(shared, 'utf8');
+  // Teams is on here, as the company has it: another VS Code's change. Repos off and the status bar on hold here
+  const here = memento();
+  const mine = { [REPOS]: false, [STATUS]: true };
+  assert.deepStrictEqual(await start(here, { [TEAMS]: true, ...mine }, on), { chosen: mine, written: { [TEAMS]: true }, wrote: [] });
+  // Teams turned off here since, under that version put back for a while: any start looks, not the first alone
+  assert.deepStrictEqual(await start(here, { [TEAMS]: false, ...mine }, on), { chosen: { [TEAMS]: false, ...mine }, written: { [TEAMS]: true }, wrote: [] });
+  // ... with no company file too, for Publish to make one
+  assert.deepStrictEqual(await start(memento(), { [TEAMS]: false }, null), { chosen: { [TEAMS]: false }, written: {}, wrote: [] });
+  assert.strictEqual(fs.readFileSync(shared, 'utf8'), before, 'left as it was, for a VS Code still on such a version');
+  // Teams on, though the company says off, and at the first start the company's file is broken, or gone: the change counts
+  // once the file is back
+  writeChoices(shared, { chosen: { [TEAMS]: true }, written: {} });
+  for (const company of ['{nope', null]) {
+    const globalState = memento();
+    await start(globalState, { [TEAMS]: true }, company);
+    assert.deepStrictEqual(await start(globalState, { [TEAMS]: true }, { ...COMPANY, parts: { teams: false } }), { chosen: { [TEAMS]: true }, written: {}, wrote: [] });
+  }
+}));
+
+// ... but not its word on the activity bar: that was read wrongly, and was the default profile's whichever the window was
+// on, or another VS Code's. The bar as it is at the first start is where this install begins
+test("what an older version recorded of the activity bar isn't taken over", () => withCompanyHome(async () => {
+  writeChoices(sharedFiles().choices, { chosen: { activityBar: ['email', 'jira'] }, written: { activityBar: ['ai', 'jira'] } });
+  const start = async (company) => {
+    const env = withCompanyFile(company);
+    env.base.globalState = memento({ 'agenticWorks.firstStart.done': true });   // where that version ran
+    const spawned = [];
+    const agenticWorks = await activate(env.extension, env.base, { ghLogins: async () => [],
+      readActivityBar: async ({ userDir }) => ({ db: path.join(userDir, 'globalStorage', 'state.vscdb'), bar: ['email', 'jira'] }),
+      spawnActivityBar: (python, args) => { spawned.push(JSON.parse(args[4])); return { pid: 99999997, on: () => {}, unref: () => {} }; } });
+    await agenticWorks.activityBarApplied;
+    await env.extension.deactivate();
+    return { ...recordOf(agenticWorks), spawned };
+  };
+  assert.deepStrictEqual(await start({ ...COMPANY, activityBar: ['ai', 'explorer'] }),
+    { chosen: {}, written: { activityBar: ['ai', 'explorer'] }, spawned: [['ai', 'explorer']] });
+  assert.deepStrictEqual(await start(COMPANY), { chosen: {}, written: { activityBar: ['email', 'jira'] }, spawned: [] });
+}));
+
+// ... and a helper an older version left waiting for this VS Code to quit is stopped: it would write by that version's
+// reading, into the default profile's bar whichever this window is on
+if (process.platform !== 'win32' && !spawnSync('python3', ['--version']).error) {
+  test('a helper an older version left waiting is stopped at the start', async () => {
+    const { lock } = sharedFiles();
+    const helper = spawn('python3', ['-I', path.join(src, 'activity-bar.py'), 'apply', path.join(process.env.HOME, 'none.vscdb'), '["ai"]',
+      '--after-pid', String(process.ppid), '--lock', lock], { stdio: 'ignore' });
+    const ended = new Promise((resolve) => helper.on('exit', (code, signal) => resolve(signal)));
+    try {
+      writeLock(lock, { pid: helper.pid, wanted: ['ai'] });
+      const { extension, base } = setup();
+      const agenticWorks = await activate(extension, base);
+      await agenticWorks.activityBarApplied;
+      assert.strictEqual(await within(ended, 5000), 'SIGTERM');
+      assert.strictEqual(fs.existsSync(lock), false);
+      await extension.deactivate();
+    } finally {
+      helper.kill();
+    }
+  });
+}
 
 // A whole start with a company file that sets parts, the status bar and the New Tab buttons: the settings are written,
 // and the change events those writes fire are Agentic Works' own, not the person's choices.
 test("a start with a company file writes its settings, and its own writes are no choices", async () => {
-  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
-  fs.rmSync(choices, { force: true });
   const env = withCompanyFile({ ...COMPANY, parts: { teams: false }, statusBar: false, newTabs: { claude: false } });
   const agenticWorks = await activate(env.extension, env.base);
   await agenticWorks.activityBarApplied;
@@ -2111,19 +2410,16 @@ test("a start with a company file writes its settings, and its own writes are no
   const wrote = env.ui.updates.map(([k, v]) => [k, v]).sort();
   assert.deepStrictEqual(wrote, [['agenticWorks.agents.claudeTabButton', false], ['agenticWorks.teams.enabled', false],
     ['workbench.statusBar.visible', false]]);
-  const saved = JSON.parse(fs.readFileSync(choices, 'utf8'));
+  const saved = recordOf(agenticWorks);
   assert.deepStrictEqual(saved.chosen, {});
   assert.deepStrictEqual(saved.written, { 'agenticWorks.teams.enabled': false, 'workbench.statusBar.visible': false,
     'agenticWorks.agents.claudeTabButton': false });
   assert.strictEqual(agenticWorks.state('teams'), 'off');
   await env.extension.deactivate();
-  fs.rmSync(choices, { force: true });
 });
 
 // A choice recorded while the bar's read is out (up to 10 s) is not lost when the bar's pass writes the record.
 test('a choice made while the activity bar is read survives', async () => {
-  const choices = path.join(process.env.HOME, '.config', 'agentic-works', 'own-choices.json');
-  fs.rmSync(choices, { force: true });
   const env = withCompanyFile({ ...COMPANY, activityBar: ['ai'] });
   let release;
   const read = new Promise((resolve) => { release = resolve; });
@@ -2133,15 +2429,13 @@ test('a choice made while the activity bar is read survives', async () => {
   await tick();
   env.ui.config['agenticWorks.repos.enabled'] = false;
   env.ui.changeConfig(['agenticWorks.repos.enabled']);
-  assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')).chosen, { 'agenticWorks.repos.enabled': false });
-  release(['explorer']);
+  assert.deepStrictEqual(recordOf(agenticWorks).chosen, { 'agenticWorks.repos.enabled': false });
+  release({ db: '/a/state.vscdb', bar: ['explorer'] });
   await agenticWorks.activityBarApplied;
-  const saved = JSON.parse(fs.readFileSync(choices, 'utf8'));
+  const saved = recordOf(agenticWorks);
   assert.deepStrictEqual(saved.chosen, { 'agenticWorks.repos.enabled': false }, 'the choice is kept');
   assert.deepStrictEqual(saved.written.activityBar, ['ai'], "and the bar's pass did its part");
   await env.extension.deactivate();
-  fs.rmSync(choices, { force: true });
-  fs.rmSync(path.join(process.env.HOME, '.config', 'agentic-works', 'activity-bar.lock'), { force: true });
 });
 
 // The activity bar's read (python, up to 10 s) does not hold up the start: ready, and so the first start's pages, come
@@ -2153,7 +2447,7 @@ test('ready does not wait on the activity bar', async () => {
   const agenticWorks = await env.extension.start(env.base, { ghLogins: async () => [], readActivityBar: () => read,
     spawnActivityBar: () => { throw new Error('no helper here'); } });
   assert.strictEqual(await within(agenticWorks.ready), undefined, 'ready while the bar read is pending');
-  release(['explorer']);
+  release({ db: '/a/state.vscdb', bar: ['explorer'] });
   assert.notStrictEqual(await within(agenticWorks.activityBarApplied), 'timed out');
   await env.extension.deactivate();
   // a read that throws is logged, not a failed start

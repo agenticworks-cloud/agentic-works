@@ -30,7 +30,7 @@ const NO_SUCH_ITEM = 44;
 /**
  * A login as the meter keeps it: what it asks the usage endpoint with, and when that runs out; whether Claude Code can
  * renew it (a refresh token is there), and until when (refreshTokenExpiresAt, in ms, when the file gives one). Never the
- * refresh token itself: the meter renews nothing (note 205).
+ * refresh token itself: the meter renews nothing (note 230).
  */
 const loginOf = (c) => (c && c.accessToken ? {
   accessToken: c.accessToken, expiresAt: c.expiresAt,
@@ -107,7 +107,7 @@ function parseUsageLine(line) {
 /**
  * The spend an answer reports for the billing period (`extra_usage`, as Claude Code reads it: amounts in minor units of
  * its currency, is_enabled false while it can't cover sends), as a limit: the share used rounded to a whole percent, the
- * amounts as given; null with no limit set. An Enterprise seat billed per use has only this (note 205).
+ * amounts as given; null with no limit set. An Enterprise seat billed per use has only this (note 230).
  */
 function spendOf(x) {
   if (!x || typeof x !== 'object' || typeof x.monthly_limit !== 'number' || !(x.monthly_limit > 0)) return null;
@@ -257,7 +257,7 @@ function summarize(s, o = {}) {
   const sameReset = (a, b) => Math.abs(new Date(a.resetsAt).getTime() - new Date(b.resetsAt).getTime()) < 60000;
   const levelOf = (rem) => (rem < errorBelow ? 'error' : rem < warnBelow ? 'warn' : 'ok');
   const rank = { ok: 0, warn: 1, error: 2 };
-  if (!s.limits.length) {   // an answer with no limits: neither a window nor a spend limit (note 205)
+  if (!s.limits.length) {   // an answer with no limits: neither a window nor a spend limit (note 230)
     out.level = 'none';
     out.lines.push(vendor + ' usage: the plan reports no limits.');
   } else {

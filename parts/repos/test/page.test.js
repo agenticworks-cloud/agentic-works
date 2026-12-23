@@ -13,10 +13,13 @@ const ctx = JSON.parse(unattr(h.match(/data-vscode-context='([^']*)'/)[1]));
 assert.deepStrictEqual(ctx, { webviewSection: 'row', viewItem: 'file', nodeId: 'r/e:<b>', preventDefaultContextMenuItems: true });
 const folder = P.rowHtml({ id: 'd', label: 'src', icon: null, hasChildren: true }, 0, { open: false });
 assert.ok(folder.includes(P.ICONS.chevron) && !folder.includes(P.ICONS.file));
-assert.ok(P.rowHtml({ id: 'r', label: 'perch', icon: { id: 'github-alt' }, hasChildren: true, contextValue: 'repo-remote' }, 1, {}).includes('data-act="checkout"'));
-for (const cv of ['repo-local', 'repo-local-foreign', 'repo-multi']) {   // checked out: the button checks out another copy
-  const h = P.rowHtml({ id: 'r', label: 'perch', icon: { id: 'github-alt' }, hasChildren: true, contextValue: cv }, 1, {});
-  assert.ok(h.includes('data-act="checkout"') && h.includes('title="Check Out Another Copy"'), cv);
+// a repo only on GitHub has three buttons, its pin, its tab and Check Out; one with a copy here has its tab's alone, and
+// the tab has the other two (Sean, 2026-12-22, of the three: "they hide the branch selection combo")
+const actsOf = (html) => [...html.matchAll(/<button class="act" data-act="(\w+)"/g)].map((m) => m[1]);
+for (const [id, pin] of [['o:seanahn/r:seanahn/perch', 'removeRecent'], ['o:seanahn/all/r:seanahn/perch', 'addRecent']]) {
+  const row = (contextValue) => P.rowHtml({ id, label: 'perch', icon: { id: 'github-alt' }, hasChildren: true, contextValue }, 1, {});
+  assert.deepStrictEqual(actsOf(row('repo-remote')), [pin, 'panel', 'checkout'], id);
+  for (const cv of ['repo-local', 'repo-local-foreign', 'repo-multi']) assert.deepStrictEqual(actsOf(row(cv)), ['panel'], `${cv} ${id}`);
 }
 assert.ok(P.rowHtml({ id: 'r', label: 'perch', hasChildren: true, contextValue: 'repo-remote' }, 1, {}).includes('title="Check Out"'));
 assert.ok(!P.rowHtml({ id: 'c', label: '/git/perch', hasChildren: true, contextValue: 'checkout-local' }, 2, {}).includes('data-act="checkout"'));
@@ -131,7 +134,7 @@ assert.ok(ws2.includes('title="Create New Local Repo Folder…"'));
   assert.ok(open.includes('"viewItem":"ws-dir"') || open.includes('&quot;viewItem&quot;:&quot;ws-dir&quot;'), 'the right-click menu knows the row');
   assert.ok(!P.rowHtml({ id: 'o:x', label: 'x', contextValue: 'owner', hasChildren: true }, 0).includes('data-act="delete"'), 'not on GitHub rows');
 }
-// Delete…, the bins on every local row, and the box over several rows (note 101)
+// Delete…, the bins on every local row, and the box over several rows (note 510)
 {
   const bin = (cv) => (P.rowHtml({ id: 'x', label: 'x', contextValue: cv }, 0).match(/data-act="delete" title="([^"]+)"/) || [])[1];
   assert.deepStrictEqual(['ws-dir', 'disk-dir', 'newfolder', 'ws-file', 'disk-file', 'checkout-local', 'checkout-local-foreign', 'repo-local', 'repo-multi', 'repo-remote', 'owner'].map(bin),
@@ -250,14 +253,15 @@ assert.strictEqual(P.placeOf(ownerE.id), null);
 for (const r of [allR, recR]) assert.ok(P.rowHtml(r, 1, {}).includes('draggable="true"'), r.id);
 assert.ok(P.rowHtml(allG, 1, {}).includes('data-drop="1"'));
 assert.ok(P.rowHtml(allR, 2, {}).includes(`data-act="addRecent" title="Add to Recent">${P.ICONS.pin}</button>`));
-assert.ok(P.rowHtml(recR, 1, {}).includes(`data-act="removeRecent" title="Remove from Recent">${P.ICONS.unpin}</button>`));
-assert.ok(!P.rowHtml(recR, 1, {}).includes('addRecent') && !P.rowHtml(allR, 2, {}).includes('removeRecent'));
+const recGit = { ...recR, contextValue: 'repo-remote' };   // in Recent with no copy here: one with a copy has its pin in its tab
+assert.ok(P.rowHtml(recGit, 1, {}).includes(`data-act="removeRecent" title="Remove from Recent">${P.ICONS.unpin}</button>`));
+assert.ok(!P.rowHtml(recGit, 1, {}).includes('addRecent') && !P.rowHtml(allR, 2, {}).includes('removeRecent'));
 assert.ok(!P.rowHtml({ ...recR, id: 'o:contoso-sean:contoso/r:contoso/hub/c:/w/hub' }, 2, {}).includes('Recent'), 'not on a checkout');
 // pins per copy (2026-12-05: "don't we need to have the unpin icon on those 2 copies instead of [the repo's] node?"):
 // a repo row with two or more copies has none, each copy row has its own, by where its repo row sits
 const multiR = { ...recR, contextValue: 'repo-multi' };
 assert.ok(!P.rowHtml(multiR, 1, {}).includes('Recent'), 'several copies: not on the repo row');
-assert.ok(P.rowHtml(multiR, 1, {}).includes('data-act="checkout"') && P.rowHtml(multiR, 1, {}).includes('draggable="true"'), 'the rest stays');
+assert.ok(P.rowHtml(multiR, 1, {}).includes('draggable="true"'), 'dragged all the same');
 const copyRec = { id: 'o:contoso-sean:contoso/r:contoso/hub/c:/w/hub', label: '/w/hub', hasChildren: true, contextValue: 'checkout-local' };
 const copyAll = { id: 'o:contoso-sean:contoso/all/r:contoso/zeta/c:/w/z', label: '/w/z', hasChildren: true, contextValue: 'checkout-local-foreign' };
 assert.ok(P.rowHtml(copyRec, 2, {}).includes(`<span class="acts"><button class="act" data-act="removeRecent" title="Remove from Recent">${P.ICONS.unpin}</button><button class="act" data-act="delete" title="Delete Local Copy…">`), 'its pin, then its bin');
@@ -300,7 +304,7 @@ console.log('PAGE OK');
   for (const old of ['M14.5 2H7.71', 'M14.5 3H7.71']) assert.ok(!P.ICONS['new-folder'].includes(old) && !P.ICONS.folder.includes(old), 'not the older codicons');
 }
 
-// the gear: a workspace's tab (note 108), with its Permissions, its Codebase search and its Delete (Sean, 2026-12-13:
+// the gear: a workspace's tab (note 710), with its Permissions, its Codebase search and its Delete (Sean, 2026-12-13:
 // "then, the shield icons can change to configuration or something"). With the Agents part off the tab holds only
 // Delete, so then home, which can't be deleted, has none; never on a missing folder
 {
@@ -381,8 +385,8 @@ console.log('PAGE OK');
   assert.ok(/#sticky \{[^}]*position: sticky/.test(h) && /#sticky \{[^}]*top: 0/.test(h), 'pinned to the top as the page scrolls');
 }
 
-// the repo's tab (note 106, 109): a button on every repo's line, after the Recent button and before the cloud; it names
-// what the tab holds, PRs and Commits, or Commits with the PRs part off; never on a checkout's line
+// the repo's tab (note 520, 521): a button on every repo's line; it names what the tab holds, PRs and Commits, or
+// Commits with the PRs part off; never on a checkout's line
 {
   const button = (title) => `<button class="act" data-act="panel" title="${title}">${P.ICONS.panel}</button>`;
   assert.ok(P.ICONS.panel.startsWith('<svg'), 'drawn as the other icons are');
@@ -390,8 +394,6 @@ console.log('PAGE OK');
     const row = { id: 'o:acme:lee/r:acme/widgets', label: 'widgets', hasChildren: true, contextValue };
     const h = P.rowHtml(row, 1, {}, { prs: true });
     assert.ok(h.includes(button('PRs and Commits')), contextValue);
-    const at = h.indexOf('data-act="panel"');
-    assert.ok(h.indexOf('data-act="removeRecent"') < at && at < h.indexOf('data-act="checkout"'), contextValue + ': Recent, the tab, then the cloud');
     assert.ok(P.rowHtml(row, 1, {}, { prs: false }).includes(button('Commits')), contextValue + ': the PRs part off');
     assert.ok(P.rowHtml(row, 1, {}, {}).includes(button('PRs and Commits')), contextValue + ': before the host says');
     assert.ok(P.rowHtml(row, 1, {}).includes(button('PRs and Commits')), contextValue + ': no features given');
@@ -490,8 +492,13 @@ console.log('PAGE OK');
   const repo = (o = {}) => ({ id: 'o:acme:acme/r:acme/widgets', label: 'widgets', icon: { id: 'github-alt', color: 'charts.green' }, hasChildren: true, contextValue: 'repo-local', ...o });
   const h = P.rowHtml(repo({ branch: 'feat/<x>', description: 'archived' }), 1, {});
   assert.ok(h.includes('<span class="desc">archived</span>'), 'archived stays in the description');
-  assert.ok(/<span class="branch" data-act="branch" role="button" title="Switch branch">feat\/&lt;x&gt; ▾<\/span>/.test(h), h);
+  // its ▾ apart from its name, so that a short row cuts the name and never the ▾ (Sean, 2026-12-22)
+  assert.ok(h.includes('<span class="branch" data-act="branch" role="button" title="Switch branch"><span class="brname">feat/&lt;x&gt;</span><span class="brarrow"> ▾</span></span>'), h);
   assert.ok(h.indexOf('class="desc"') < h.indexOf('class="branch"'), 'after the description');
+  // a name of ten letters or more is the first to be cut, on a row with a branch
+  const label = (o) => /<span class="(label[^"]*)">/.exec(P.rowHtml(repo(o), 1, {}))[1];
+  assert.deepStrictEqual([label({ label: 'widgets-ui', branch: 'main' }), label({ label: 'widgets-u', branch: 'main' }), label({ label: 'widgets-ui-kit', branch: null })],
+    ['label long', 'label', 'label']);
   assert.ok(!P.rowHtml(repo({ description: '2 copies', contextValue: 'repo-multi' }), 1, {}).includes('data-act="branch"'), 'several copies: not clickable');
   assert.ok(P.rowHtml(repo({ description: '2 copies', contextValue: 'repo-multi' }), 1, {}).includes('<span class="desc">2 copies</span>'));
   assert.ok(!P.rowHtml(repo({ branch: null }), 1, {}).includes('class="branch"'), 'unreadable: nothing');
@@ -573,7 +580,7 @@ console.log('PAGE OK');
   assert.ok(!html.includes('.delbox {') && !html.includes('.dbtn {'), 'not twice');
   assert.ok(html.includes('<script nonce="n" src="S">') && html.includes('<script nonce="n" src="P">'));
   assert.ok(html.includes('aria-multiselectable="true"'));
-  // Rename… (note 101)
+  // Rename… (note 510)
   {
     const h = P.rowHtml({ id: 'o/r1/d:a.vsix', label: 'a.vsix', description: 'd', contextValue: 'disk-file' }, 2, { renaming: { typed: 'b<.vsix' } });
     assert.ok(h.includes('<input class="rename"') && h.includes('value="b&lt;.vsix"') && h.includes('aria-label="New name for a.vsix"'));
@@ -595,7 +602,7 @@ console.log('PAGE OK');
 console.log('SELECTED ROWS PAGE OK');
 }
 
-// the shield on the GitHub side (note 108): a row that stands for one copy has it, in its one acts group
+// the shield on the GitHub side (note 710): a row that stands for one copy has it, in its one acts group
 {
   const btn = '<button class="act" data-act="permissions" title="Permissions">';
   const draw = (cv, features) => P.rowHtml({ id: 'o:a/r:acme/widgets/c:1', label: 'widgets', hasChildren: true, contextValue: cv }, 1, {}, features);
@@ -605,7 +612,7 @@ console.log('SELECTED ROWS PAGE OK');
     assert.strictEqual(h.split('class="acts"').length - 1, 1, cv + ': one acts group');
     assert.ok(!draw(cv, { agents: false }).includes('data-act="permissions"') && !draw(cv, {}).includes('data-act="permissions"'), cv + ' none while the Agents part is off');
   }
-  // a repo row has no shield: its one button's title names the pages it opens (note 108)
+  // a repo row has no shield: its one button's title names the pages it opens (note 710)
   const title = (cv, f) => (/data-act="panel" title="([^"]*)"/.exec(P.rowHtml({ id: 'r', label: 'widgets', hasChildren: true, contextValue: cv }, 1, {}, f)) || [])[1];
   for (const cv of ['repo-local', 'repo-local-foreign', 'repo-multi']) {
     assert.strictEqual(title(cv, { prs: true, agents: true }), 'PRs, Commits and Permissions', cv);
@@ -620,16 +627,24 @@ console.log('SELECTED ROWS PAGE OK');
 
 // a row's hover buttons always fit (Sean, 2026-12-06, of a repo whose hover buttons were missing: "the branch it's on is
 // very long"; a branch may take half the row, and the buttons came after it, past the row's end): the buttons keep
-// their width, and on a row too short for all of it the branch gives way first, then the name (Repos note 101)
+// their width, and so does the branch's ▾, which opens its list (2026-12-22, of the buttons: "they hide the branch
+// selection combo"). On a row too short for all of it a long name is cut first, down to about its first 8 letters, then
+// the branch's name, down to a letter, then a short name (note 510)
 {
   const h = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'x', nonce: 'n' });
   const rule = (sel) => { const m = h.match(new RegExp(`\\n\\s*${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`)); return m ? m[1] : ''; };
-  assert.match(rule('.acts'), /flex: none/, 'the buttons never shrink');
-  assert.match(rule('.branch'), /flex: 0 1000 auto/, 'the branch gives way first');
-  assert.match(rule('.branch'), /min-width: 0/, 'as far as it must');
-  assert.match(rule('.label'), /flex: 0 1 auto/, 'then the name');
-  assert.match(rule('.label'), /min-width: 0/, 'as far as it must');
-  assert.match(rule('.branch'), /max-width: 50%/, 'with room, the branch still takes up to half the row');
+  const has = (sel, ...wanted) => { for (const d of wanted) assert.ok(new RegExp(`(^|[;\\s])${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(;|\\s*$)`).test(rule(sel)), `${sel} { ${d} }`); };
+  has('.acts', 'flex: none');
+  has('.brarrow', 'flex: none', 'white-space: pre');
+  // from its first 8 letters up into what the rest leaves, never past its own text: one of narrow letters has no gap after it
+  has('.label.long', 'flex: 1 0 min(9ch, calc(100% - 118px))', 'max-width: max-content');
+  has('.branch', 'display: inline-flex', 'min-width: 2.2em', 'max-width: 50%');   // with room, up to half the row
+  has('.label', 'flex: 0 1 auto', 'min-width: 0');
+  for (const cut of ['.label', '.brname']) has(cut, 'overflow: hidden', 'text-overflow: ellipsis', 'min-width: 0');
+  // the branch before a short name: at 1000 to 1 a nine-letter name lost 1/32 px to a long branch, and Chrome draws a name
+  // that much short with an ellipsis
+  const shrink = Number((/(?:^|;)\s*flex: 0 ([\d.e]+) auto/.exec(rule('.branch')) || [])[1]);
+  assert.ok(shrink >= 1e6, `the branch gives way ${shrink} to a short name's 1`);
   console.log('ROW BUTTONS FIT OK');
 }
 
@@ -637,7 +652,7 @@ console.log('SELECTED ROWS PAGE OK');
 // and the node icon and the node name, compact them"): the icon right against the arrow's column, the name 4 px after
 // the icon; where the arrow's column holds the row's only icon (a file) or there is none (a folder in a workspace), the
 // name 4 px after that column, so their names still line up. A workspace's line keeps its arrow under a GitHub row's
-// icon, and what lines up with its folder or its name moves with them (Repos note 101)
+// icon, and what lines up with its folder or its name moves with them (note 510)
 {
   const h = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'x', nonce: 'n' });
   const rule = (sel) => { const m = h.match(new RegExp(`\\n\\s*${sel.replace(/[.+]/g, '\\$&')} \\{([^}]*)\\}`)); assert.ok(m, sel); return m[1]; };
@@ -711,7 +726,7 @@ console.log('SELECTED ROWS PAGE OK');
     ['w:/git', [o('w:/git/d:a')]], ['w:/git/d:a', []]]);
   const open = new Set(['o1', 'o1/r1', 'o1/r1/d1', 'o2/r3', 'w:/git', 'w:/git/d:a']);
   assert.deepStrictEqual(P.openIdsOf([o('o1'), o('o2')], kids, open, ['w:/git', 'w:/x']), ['o1', 'o1/r1', 'o1/r1/d1', 'w:/git', 'w:/git/d:a']);
-  // note 101: none while an open row shown has no rows yet (being listed, as after a reset until each is in again), so
+  // note 510: none while an open row shown has no rows yet (being listed, as after a reset until each is in again), so
   // the sidebar keeps the rows it was told are open, and their watch; a closed row, or one not shown, holds nothing up
   const owners = [o('o1'), o('o2')], without = (id) => new Map([...kids].filter(([k]) => k !== id));
   assert.strictEqual(P.openIdsOf([...owners, o('o3')], kids, new Set([...open, 'o3']), ['w:/git']), null, 'an open root');
@@ -745,7 +760,7 @@ console.log('SELECTED ROWS PAGE OK');
   console.log('GIT COLOURS PAGE OK');
 }
 
-// note 101: the colours are drawn at most once a frame, so many answers at once (a listing's, the view shown again)
+// note 510: the colours are drawn at most once a frame, so many answers at once (a listing's, the view shown again)
 // draw the rows once; a draw that runs first (rows that came, say) has the colours too, and the one put off is
 // dropped; where no frame comes (none in the page, or none while the webview is hidden) a timer draws, so they show
 {
@@ -788,7 +803,7 @@ console.log('SELECTED ROWS PAGE OK');
 // work on a tablet as they show up only when the mouse is hovered over"): on a screen that can't hover, whatever a hover
 // shows is always there; the selected row shows its buttons, as VS Code's own trees do; and the right-click menu (a long
 // press, where the browser makes it one) has what the buttons do: Remove from List on a workspace's line, a row's pin on
-// its row (Repos note 101)
+// its row (note 510)
 {
   const css = require('../src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'x', nonce: 'n' })
     .match(/<style[^>]*>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
@@ -812,9 +827,12 @@ console.log('SELECTED ROWS PAGE OK');
   assert.ok(touch >= 0, 'an @media (hover: none)');
   // a hover's colours are only a hover's; anything else it does (shows a button, makes room for one) is what a finger misses
   const LOOKS = new Set(['background', 'color', 'text-decoration', 'outline', 'border-color', 'cursor']);
-  const shows = top.filter((r) => r.sels.some((s) => s.includes(':hover')) && Object.keys(decls(r.body)).some((p) => !LOOKS.has(p)));
+  const does = top.filter((r) => r.sels.some((s) => s.includes(':hover')) && Object.keys(decls(r.body)).some((p) => !LOOKS.has(p)));
+  // the one thing a hover hides, a changed repo's dot, for the button that takes its place (below)
+  const hides = does.filter((r) => decls(r.body).visibility === 'hidden'), shows = does.filter((r) => !hides.includes(r));
+  assert.deepStrictEqual(hides.map((r) => r.sels), [['.row:hover .branch ~ .gbadge']], 'what a hover hides');
   assert.deepStrictEqual(shows.flatMap((r) => r.sels.filter((s) => s.includes(':hover'))).sort(),
-    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
+    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.row:hover .branch ~ .acts', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
   for (const r of shows) {
     assert.ok(all.indexOf(r) < touch, 'after what it overrides');
     for (const s of r.sels.filter((x) => x.includes(':hover'))) {
@@ -831,6 +849,57 @@ console.log('SELECTED ROWS PAGE OK');
   assert.ok(on('#sticky .acts').some((d) => d.display === 'none !important'));
   assert.ok(on('#sticky .acts ~ .gbadge').some((d) => d['margin-left'] === 'auto'), 'a pinned row\'s letter at its end');
 
+  // a row with a branch (2026-12-22): its ▾ stays where it is when the pointer comes for it, so its one button keeps its
+  // place at the end while hidden, and a changed repo's dot stands in that place until the button shows there. Read as the
+  // browser does, by the rules that win: the most specific, then the last
+  {
+    const names = (compound) => compound.match(/[.#:]?[\w-]+|\[[^\]]*\]|[^\s\w]/g) || [];
+    const weigh = (sel) => names(sel.replace(/\s*[~+>]\s*/g, ' ')).reduce((n, t) => n + (t[0] === '#' ? 10000 : '.:['.includes(t[0]) ? 100 : 1), 0);
+    const fits = (steps, el) => {   // steps: the selector's compounds, with ~ between siblings; el: { is, before, up }
+      if (!names(steps.at(-1)).every((n) => el.is.includes(n))) return false;
+      if (steps.length === 1) return true;
+      if (steps.at(-2) === '~') return el.before.some((b) => fits(steps.slice(0, -2), b));
+      for (let a = el.up; a; a = a.up) if (fits(steps.slice(0, -1), a)) return true;
+      return false;
+    };
+    const styleOf = (el, finger) => {
+      const won = {};
+      for (const r of all.flatMap((x) => (x.sels ? [x] : finger && x === all[touch] ? x.rules : []))) {
+        for (const sel of r.sels.filter((s) => fits(s.replace(/\s*~\s*/g, ' ~ ').split(/\s+/), el))) {
+          for (const [p, v] of Object.entries(decls(r.body))) {
+            const weight = weigh(sel) + (v.includes('!important') ? 1e9 : 0);
+            if (!won[p] || weight >= won[p].weight) won[p] = { v: v.replace(/\s*!important/, ''), weight };
+          }
+        }
+      }
+      return (p) => (won[p] || {}).v;
+    };
+    /** What is at a row's end: its button (shown, hidden in its place, or gone), and its dot (in that place or beside it). */
+    const end = (state, { branch = true, finger = false, pinned = false } = {}) => {
+      const up = { is: ['.row', ...state], before: [], up: pinned ? { is: ['#sticky'], before: [], up: null } : null };
+      const el = (is, before) => ({ is: [is], before, up });
+      const first = branch ? [el('.branch', [])] : [], acts = el('.acts', first);
+      const a = styleOf(acts, finger), d = styleOf(el('.gbadge', [...first, acts]), finger);
+      return [a('display') === 'none' ? 'no button' : a('visibility') === 'hidden' ? 'its place' : 'button',
+        d('visibility') === 'hidden' ? 'no dot' : { '-22px': 'dot in the place', 0: 'dot beside', auto: 'dot at the end' }[d('margin-left')]];
+    };
+    assert.deepStrictEqual(end([]), ['its place', 'dot in the place']);
+    assert.deepStrictEqual(end([':hover']), ['button', 'no dot'], 'pointed at: the button where the dot was');
+    // where the button is not only a hover's, the two are side by side: the selected row, and a screen that can't hover
+    for (const s of [['.selected'], ['.selected', ':hover']]) assert.deepStrictEqual(end(s), ['button', 'dot beside'], s.join(' '));
+    for (const s of [[], [':hover'], ['.selected'], ['.selected', ':hover']]) assert.deepStrictEqual(end(s, { finger: true }), ['button', 'dot beside'], 'a finger, ' + s.join(' '));
+    // pinned over the tree it has no button, and its place is kept, so its name and branch stand as on the row below
+    for (const finger of [false, true]) for (const s of [[], [':hover'], ['.selected']]) assert.deepStrictEqual(end(s, { pinned: true, finger }), ['its place', 'dot in the place'], 'pinned, ' + s.join(' '));
+    // a row with no branch is as it was
+    assert.deepStrictEqual([end([], { branch: false }), end([':hover'], { branch: false }), end(['.selected'], { branch: false }), end([], { branch: false, finger: true }), end([':hover'], { branch: false, pinned: true })],
+      [['no button', 'dot at the end'], ['button', 'dot beside'], ['button', 'dot beside'], ['button', 'dot beside'], ['no button', 'dot at the end']]);
+    // the place, the button's 20 px and 2 before it, is as wide with the dot in it
+    const place = (sel) => Object.assign({}, ...on(sel));
+    assert.strictEqual(place('.row .branch ~ .acts')['padding-left'], '2px');
+    const inPlace = place('.row .branch ~ .acts ~ .gbadge');
+    assert.deepStrictEqual([inPlace['margin-left'], inPlace['min-width'], inPlace['box-sizing'], inPlace['padding-left'], inPlace['justify-content']], ['-22px', '22px', 'border-box', '0', 'flex-end']);
+  }
+
   // a long press: a row with a pin says which, so its menu has that pin; a row with none says nothing
   const ctxOf = (html) => JSON.parse(unattr(html.match(/data-vscode-context='([^']*)'/)[1]));
   const row = (id, contextValue) => ctxOf(P.rowHtml({ id, label: 'perch', hasChildren: true, contextValue }, 1, {}));
@@ -841,8 +910,8 @@ console.log('SELECTED ROWS PAGE OK');
   for (const [id, cv] of [['o:seanahn/r:seanahn/perch', 'repo-multi'], ['o:seanahn', 'owner'], ['o:seanahn/all', 'group-all'], ['w:/git/d:src', 'ws-dir']]) {
     assert.ok(!('gannetPin' in row(id, cv)), cv);
   }
-  // each row's pin button and its menu agree
-  for (const [id, cv] of [['o:seanahn/all/r:seanahn/perch', 'repo-local'], ['o:seanahn/r:seanahn/perch', 'repo-remote'], ['o:seanahn/r:seanahn/perch/c:0', 'checkout-local']]) {
+  // each row's pin button and its menu agree, where the row has the button (a repo with a copy here has the menu's alone)
+  for (const [id, cv] of [['o:seanahn/all/r:seanahn/perch', 'repo-remote'], ['o:seanahn/r:seanahn/perch', 'repo-remote'], ['o:seanahn/r:seanahn/perch/c:0', 'checkout-local']]) {
     const h = P.rowHtml({ id, label: 'perch', hasChildren: true, contextValue: cv }, 1, {});
     assert.strictEqual(ctxOf(h).gannetPin, h.includes('data-act="addRecent"') ? 'add' : h.includes('data-act="removeRecent"') ? 'remove' : undefined, id);
   }
@@ -855,7 +924,7 @@ console.log('SELECTED ROWS PAGE OK');
   console.log('TOUCH BUTTONS OK');
 }
 
-// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): narrowWatch tells the host when the view is at the
+// the side bar dragged closed (note 101, 2026-12-20): narrowWatch tells the host when the view is at the
 // side bar's minimum width, at load and as it changes, so it can tell a drag that shut the side bar from Ctrl+B
 {
   const win = (w) => { const o = { innerWidth: w, fns: [], addEventListener: (t, fn) => { if (t === 'resize') o.fns.push(fn); } }; o.resize = (nw) => { o.innerWidth = nw; o.fns.forEach((f) => f()); }; return o; };

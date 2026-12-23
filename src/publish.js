@@ -1,5 +1,5 @@
 'use strict';
-// Publish (note 137): the company file in use, the files it names beside it, and the person's recorded changes, as
+// Publish (note 822): the company file in use, the files it names beside it, and the person's recorded changes, as
 // one file for everyone (src/companyArchive.js). gather reads what would go in; build makes the file from what the
 // person keeps, stopping on a key or token in any text it carries; writeOut puts it in place. The command around them
 // is src/publishCommand.js.
@@ -117,7 +117,7 @@ function gather({ company, companyPath, choices, readActivityBar }) {
     changes.push({ key, value });
   }
   // With a company file, its bar stands unless the person's change is recorded (above): the bar as it shows may not
-  // have taken a newer company bar yet (that comes from VS Code's next start), or may lack an icon VS Code hid.
+  // have taken a newer company bar yet (that comes from VS Code's next start).
   if (company) return { json, files, mustBeThere, missing, leftOut, changes, activityBarRead: true };
   const bar = readActivityBar ? readActivityBar() : null;
   if (Array.isArray(bar)) changes.push({ key: ACTIVITY_BAR_KEY, value: bar });
@@ -134,12 +134,38 @@ function setAt(o, at, value) {
   return o;
 }
 
+// Whether Publish asks for the company's icon: no company file, or one that names no mark for Claude's tabs or the
+// activity bar. One that names either is left as its company made it.
+const needsIcon = (json) => { const i = obj(obj(json).icons); return !i.claude && !i.ai; };
+
+// `icon` ({ light, dark? }: paths of .svg files) put into the company file `out` as the mark of Claude's tabs and the
+// activity bar, under names no entry has. Returns what is wrong, or null with its files added to `entries`.
+function addIcon(out, entries, icon) {
+  const mark = {};
+  for (const [theme, base] of [['light', 'company-icon'], ['dark', 'company-icon-dark']]) {
+    if (!icon[theme]) continue;
+    const label = path.basename(icon[theme]);
+    let data;
+    try { data = fs.readFileSync(icon[theme]); } catch (err) { return `${label} cannot be read: ${err.message}`; }
+    if (!/<svg[\s/>]/i.test(data.toString('utf8'))) return `${label} isn't an SVG drawing`;
+    // a name that differs only in case is taken too: on macOS and Windows it is the same file
+    const taken = (name) => entries.some((e) => e.name.toLowerCase() === name);
+    let name = `${base}.svg`;
+    for (let i = 2; taken(name); i++) name = `${base}-${i}.svg`;
+    entries.push({ name, data, label });
+    mark[theme] = name;
+  }
+  const value = mark.dark ? mark : mark.light;
+  out.icons = { ...obj(out.icons), claude: value, ai: value };
+  return null;
+}
+
 const isText = (buf) => !buf.subarray(0, TEXT_PROBE).includes(0);
 
 // The file, from what gather found and the change keys the person keeps. `name`: the company's, needed only without a
 // company file. `findSecrets`: the composer's secret check (parts/agents/src/secretCheck.js). `by`: Agentic Works'
-// version. Nothing is written here.
-function build({ gathered, keep = [], name, findSecrets, by = require('../package.json').version, now = new Date() }) {
+// version. `icon`: the company's, when the person chose one (addIcon). Nothing is written here.
+function build({ gathered, keep = [], name, icon = null, findSecrets, by = require('../package.json').version, now = new Date() }) {
   const g = gathered;
   if (!g.json && !(typeof name === 'string' && name.trim())) return { ok: false, error: 'a company file needs a name' };
   if (g.missing && g.missing.length) return { ok: false, error: `${g.missing[0]} is not beside the company file` };
@@ -155,14 +181,17 @@ function build({ gathered, keep = [], name, findSecrets, by = require('../packag
   const was = g.json && Number.isInteger(g.json.version) && g.json.version >= 0 ? g.json.version : 0;
   out.version = was + 1;
   out.published = { at: now.toISOString(), by };
-  const entries = [{ name: COMPANY_JSON, data: Buffer.from(`${JSON.stringify(out, null, 2)}\n`) }];
+  const entries = [{ name: COMPANY_JSON }];
   for (const f of g.files) {
     let data;
     try { data = fs.readFileSync(f.path); } catch (err) { return { ok: false, error: `${f.name} cannot be read: ${err.message}` }; }
     entries.push({ name: f.name, data, mode: f.mode });   // an executable stays one (a skill's script)
   }
+  const bad = icon ? addIcon(out, entries, icon) : null;
+  if (bad) return { ok: false, error: bad };
+  entries[0].data = Buffer.from(`${JSON.stringify(out, null, 2)}\n`);
   for (const e of entries) {
-    if (isText(e.data) && findSecrets(e.data.toString('utf8')).length) return { ok: false, error: `a key or token in ${e.name}` };
+    if (isText(e.data) && findSecrets(e.data.toString('utf8')).length) return { ok: false, error: `a key or token in ${e.label || e.name}` };
   }
   return { ok: true, buffer: pack(entries), version: out.version };
 }
@@ -179,23 +208,25 @@ async function writeOut(buffer, target) {
   }
 }
 
-// The activity bar's shown icons, by the company file's names, from VS Code's state.vscdb (src/activity-bar.py, which
-// opens it read-only); null when there is no database or no python3, or it can't be read. Async: the extension host
-// never waits on python.
-async function readActivityBar(stateDb, { python = 'python3' } = {}) {
-  if (!stateDb || !fs.existsSync(stateDb)) return null;
+// The activity bar of an install (src/companyChoices.js's installOf), from its VS Code's state (src/activity-bar.py,
+// which opens it read-only): { db, bar }, the state database of the profile it is in and the icons on the bar, by the
+// company file's names; null when there is no such database or no python3, or it can't be read. An id made at this start
+// gets to the disk a moment later: it is looked for during `wait` seconds. Async: the extension host never waits on
+// python.
+async function readActivityBar({ userDir, id }, { python = 'python3', wait = 5 } = {}) {
+  if (!userDir) return null;
   let stdout;
   try {
-    ({ stdout } = await execFileAsync(python, ['-I', path.join(__dirname, 'activity-bar.py'), 'read', stateDb], { encoding: 'utf8', timeout: 10000 }));
+    ({ stdout } = await execFileAsync(python, ['-I', path.join(__dirname, 'activity-bar.py'), 'read', userDir, id, String(wait)], { encoding: 'utf8', timeout: 10000 }));
   } catch {
     return null;   // no python3, a non-zero exit, or too slow
   }
   try {
     const v = JSON.parse(stdout);
-    return Array.isArray(v) && v.every((x) => typeof x === 'string') ? v : null;
+    return v && typeof v.db === 'string' && Array.isArray(v.bar) && v.bar.every((x) => typeof x === 'string') ? { db: v.db, bar: v.bar } : null;
   } catch {
     return null;
   }
 }
 
-module.exports = { gather, build, writeOut, readActivityBar, ACTIVITY_BAR_KEY, PATH_FIELDS };
+module.exports = { gather, build, needsIcon, writeOut, readActivityBar, ACTIVITY_BAR_KEY, PATH_FIELDS };

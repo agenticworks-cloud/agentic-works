@@ -1,6 +1,6 @@
 'use strict';
 // The comment the review posts on the PR. It is built from the structured findings and quotes nothing: not the PR, not
-// the private rules, not a credential (note 118, "How it decides and reports").
+// the private rules, not a credential (note 911, "How it decides and reports").
 const { hasWord } = require('./words');
 const { SOURCES } = require('./prompt');
 
@@ -173,7 +173,7 @@ const TEST_FIRST = ['Nobody has run the tests on it: run them on its branch firs
   "`.github/security-review`'s, a version should be a week old, else wait, or merge knowing.",
   "Then run `make deps` and `make test`, and `make test-package` if the root's lockfile changed.",
   "`make deps` doesn't install `.github/security-review`'s packages: if its lockfile changed, also run",
-  '`npm ci --ignore-scripts` there and load the SDK, as note 118 says.',
+  '`npm ci --ignore-scripts` there and load the SDK, as note 911 says.',
   'Then merge it by hand.'].join(' ');
 
 const ADVICE = {

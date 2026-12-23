@@ -194,7 +194,7 @@ assert.strictEqual(c.querySelector('.waiting').textContent, 'Signing in to Claud
 assert.ok(shown(c.querySelector('.waiting')));
 host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
 assert.ok(!shown(c.querySelector('.waiting')));
-// its login refused, where a private window can be opened (Agents' note 205): Log In in a Private Window, beside Log In
+// its login refused, where a private window can be opened (note 230): Log In in a Private Window, beside Log In
 const sub = c.querySelector('.way[data-way="subscription"]');
 assert.ok(!button(sub, 'Log In in a Private Window'), 'not until Agents offers it');
 host({ type: 'agents', replies: [{ type: 'verdict', way: 'subscription', text: 'The sign-in landed on ops@acme.example, not me@example.com, so claude (personal) stays signed out.', ok: false, canForce: false, privateRetry: true }] });
@@ -411,7 +411,7 @@ host({ type: 'state', state: st({ steps: [] }) });
 host({ type: 'state', state: st({ email: { domain: 'example.com', value: 'saved@example.com' }, steps: [S('email', 'Your work email', true)] }) });
 assert.strictEqual(step('email').querySelector('input[name=email]').value, 'saved@example.com');
 
-// ---- the company's sign-in step (note 133): Sign In and Not Now; Sign In in a Private Window only when the host
+// ---- the company's sign-in step (note 821): Sign In and Not Now; Sign In in a Private Window only when the host
 // offers it; the answer's line, read out; while it waits, the host's waiting line and nothing to press
 {
   const signInState = (companySignIn, waiting = '') => st({ email: { domain: 'example.com', value: '' }, companySignIn,
@@ -731,7 +731,7 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
 }
 
 // ---- a fresh page, before Agents answers anything: Log In, and Log In in a Private Window not until Agents offers it
-// (Agents' note 205)
+// (note 230)
 {
   const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: () => {} }); } });
   const pw = page.window;

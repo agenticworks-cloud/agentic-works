@@ -48,7 +48,7 @@ class ProfileStore {
    * writing nothing, if the file can't be read.
    *
    * There is no lock between windows: two windows writing in the same instant each read the list before the other's
-   * write, and one update is lost (the last rename wins). Note 205 accepts this: a person changes the list in one
+   * write, and one update is lost (the last rename wins). Note 230 accepts this: a person changes the list in one
    * window at a time, and each write is whole, never a mix of two.
    */
   update(fn) {

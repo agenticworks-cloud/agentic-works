@@ -1,5 +1,5 @@
 'use strict';
-// The PRs part's answers for a repo's tab (note 106, "The list" and "The PR page"): a repo's open PRs and one PR's
+// The PRs part's answers for a repo's tab (note 520, "The list" and "The PR page"): a repo's open PRs and one PR's
 // page, read with the account the Repos part names, with the panel's own line and link for a PR the panel tracks.
 // Each answer is plain data, checked before anything is read, and none of them throws. The text in a page is GitHub's,
 // handed over as data: the Repos part cleans it before any of it is drawn.
@@ -31,7 +31,7 @@ const noLogin = (account) => ({ kind: 'noLogin', message: `PRs are read with gh.
 
 /**
  * GitHub works out whether a PR can merge in the background, and says UNKNOWN until it has: for a while after the
- * base branch moves, say. What the line says then is about to change (note 106, "When it is read").
+ * base branch moves, say. What the line says then is about to change (note 520, "When it is read").
  */
 const unsettled = (pr) => pr.mergeable === 'UNKNOWN' || pr.mergeState === 'UNKNOWN';
 
@@ -43,7 +43,7 @@ function lineOf(pr) {
   return line;
 }
 
-/** What went wrong, in the words the tab shows (note 106, "The list"). */
+/** What went wrong, in the words the tab shows (note 520, "The list"). */
 function errorOf(e, account, now) {
   const kind = e && e.kind;
   const message = String((e && e.message) || e);
@@ -177,7 +177,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
 
   /**
    * The panel's own link for a PR it tracks (`action` or `extra`), run only while the panel's row still shows what the
-   * tab drew: `expect` is the reason link's kind and words, or the second link's words (note 106, call 52). The row may
+   * tab drew: `expect` is the reason link's kind and words, or the second link's words (note 520, call 52). The row may
    * have moved on since the tab was drawn, and a click never runs a link nobody saw. False for any other PR, a link
    * that has changed, or nothing to do.
    */

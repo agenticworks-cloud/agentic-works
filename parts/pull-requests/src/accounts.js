@@ -1,5 +1,5 @@
 'use strict';
-// gh accounts and tokens (design 101, "Accounts"): the logins the gh CLI holds for github.com, and each one's token.
+// gh accounts and tokens (design 530, "Accounts"): the logins the gh CLI holds for github.com, and each one's token.
 const { execFile } = require('node:child_process');
 
 const HOST = 'github.com';

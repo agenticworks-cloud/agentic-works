@@ -1,7 +1,7 @@
 'use strict';
 // A login another tool keeps in a token file, shared: chirp reads the file before every request, refreshes it when it is
 // about to expire, and writes it back in the same format. The file is never left half-written (temp file, then rename), and a
-// newer token the other tool stored meanwhile always wins (design 101, "Signing in").
+// newer token the other tool stored meanwhile always wins (design 310, "Signing in").
 const fs = require('fs');
 
 const REFRESH_MARGIN_S = 60;

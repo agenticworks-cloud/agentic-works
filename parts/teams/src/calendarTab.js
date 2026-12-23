@@ -1,5 +1,5 @@
 'use strict';
-// The Calendar tab (note 128, "The Calendar tab"): one editor tab with the week or the month. The page says which range
+// The Calendar tab (note 313, "The Calendar tab"): one editor tab with the week or the month. The page says which range
 // it shows; the host reads that range on each show, on the tab's Refresh, and every 5 minutes while the tab is visible.
 // The page gets meetings without their links (meetingView); the host keeps them whole for the clicks.
 const crypto = require('crypto');

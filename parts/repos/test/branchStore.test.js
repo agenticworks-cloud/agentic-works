@@ -1,5 +1,5 @@
 'use strict';
-// Branch names, and the file that keeps each repo's branch (note 109).
+// Branch names, and the file that keeps each repo's branch (note 521).
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

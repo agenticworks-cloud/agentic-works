@@ -1,7 +1,7 @@
 'use strict';
-// GitHub GraphQL client (design 101, "The query" and "Polling"): the list query, the detail query, merge, branch update, and
+// GitHub GraphQL client (design 530, "The query" and "Polling"): the list query, the detail query, merge, branch update, and
 // error mapping (a primary rate limit is kind 'rate', which the poller waits out). Also the two readings of a repo's tab
-// (note 106): its open PRs and one PR's page. Every HTTP call goes through one injectable request(token, body).
+// (note 520): its open PRs and one PR's page. Every HTTP call goes through one injectable request(token, body).
 const https = require('node:https');
 const { parseOrigin } = require('./origin');
 const { rowState } = require('./model');
@@ -47,7 +47,7 @@ const DETAIL_QUERY = `query($ids: [ID!]!) {
   ${RATE}
 }`;
 
-// Why GitHub blocks a PR (design 101, "Why a PR is blocked"), asked only for those whose row would say "blocked".
+// Why GitHub blocks a PR (design 530, "Why a PR is blocked"), asked only for those whose row would say "blocked".
 const WHY_QUERY = `query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on PullRequest {${WHY_FIELDS} } }
   ${RATE}
@@ -58,7 +58,7 @@ const URL_QUERY = `query($url: URI!) {
   ${RATE}
 }`;
 
-// A repo's tab (note 106): its open PRs, the one updated last first, and one PR's page.
+// A repo's tab (note 520): its open PRs, the one updated last first, and one PR's page.
 const REPO_PULLS_QUERY = `query($owner: String!, $name: String!, $base: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, baseRefName: $base, first: 30, orderBy: { field: UPDATED_AT, direction: DESC }) {
@@ -195,7 +195,7 @@ const loginOf = (a) => (a && a.login) || 'ghost';   // GitHub's name for a delet
 const byTime = (a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0);
 
 /**
- * One PR's page (note 106, "The PR page"): toPr plus its text, branches, size, the first commits, and the latest 30
+ * One PR's page (note 520, "The PR page"): toPr plus its text, branches, size, the first commits, and the latest 30
  * comments and reviews together, oldest first. A review with no text and no line comments is left out of the timeline
  * but kept in reviewStates, which says who approved or asked for changes.
  */

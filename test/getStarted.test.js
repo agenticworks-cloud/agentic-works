@@ -22,6 +22,11 @@ process.exitCode = 1;
 const temps = [];
 process.on('exit', () => temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
+// A home folder of its own: the parts these tests turn on and off are recorded there as the person's choices, and the
+// engineer's own record got "Teams off" and "Jira off" that way, for Publish Company File to offer (2026-12-23)
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-getstarted-home-'));
+temps.push(process.env.HOME);
+
 const FOLDERS = { agents: ['agents', 'Agents (Claude Code and Codex)'], jira: ['jira', 'Jira & Confluence'], 'pull-requests': ['pullRequests', 'PRs'], repos: ['repos', 'Repos'], teams: ['teams', 'Teams'] };
 const fake = { parts: {}, calls: [] };
 global.__agenticWorksFake = fake;
@@ -110,7 +115,7 @@ async function activateFirst(env, options = {}) {
 }
 
 const EXAMPLE = require('./fixtures/exampleCompany');
-// a company file naming a sign-in profile (note 133), which needs the email section
+// a company file naming a sign-in profile (note 821), which needs the email section
 const SIGN_IN = { ...EXAMPLE, email: { domain: 'example.com' }, signIn: { name: 'Claude Enterprise' } };
 const expandHome = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 function fakeTools() {
@@ -196,7 +201,7 @@ test('words and order from the company file; steps of a part that is off are hid
   const s = await pageSetup({ ...EXAMPLE, title: 'Example Works', steps: { gateway: 'Connect Example Gateway' } });
   const st = await s.stateOf();   // the last state posted after ready
   assert.strictEqual(st.title, 'Get started with Example Works');
-  // no email section and no signIn: neither step; GitHub just before the skill pack (note 133)
+  // no email section and no signIn: neither step; GitHub just before the skill pack (note 821)
   assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts']);
   assert.deepStrictEqual(st.steps.slice(0, 3).map((x) => x.name), ['Connect Example Gateway', 'Sign in to GitHub', 'Agentic Development Skill Pack']);
   assert.strictEqual(st.companySignIn, null, 'no sign-in step: nothing of it in the state');
@@ -356,7 +361,7 @@ test('email: an address saved before git was set from it (or before the company 
   assert.strictEqual(calls.length, before);
 });
 
-// ---- the company's sign-in step (note 133): its second Claude profile, a sign-in on the company email, signed in by
+// ---- the company's sign-in step (note 821): its second Claude profile, a sign-in on the company email, signed in by
 // the Agents part (perch.companySignIn); right after the email step, before the gateway's, when the file names one
 test("the company's sign-in step: after the email, before the gateway's, named from the file; ticked by perch.companySignedIn or Not Now", async () => {
   const views = [];
@@ -423,7 +428,7 @@ test('without signIn: no sign-in step, and the walkthrough finishes without one'
 
 // An install from before: its record has the earlier build's steps, and no sign-in step, which it never had. The
 // walkthrough is finished (carryOver counts the new step as done, as it does Connect Claude), and nothing opens by
-// itself (note 133: the profile shows up signed out in the tabs' lists and on the Connections page instead)
+// itself (note 821: the profile shows up signed out in the tabs' lists and on the Connections page instead)
 test("an earlier build's record finished but for the new sign-in step: finished", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
   temps.push(dir);
@@ -533,7 +538,7 @@ test('an email saved tells the Agents part (perch.companyEmailSaved)', async () 
 });
 
 // The Agents part's Open Get Started, from its warning that no company email is saved, opens the page at the email step
-// (note 133)
+// (note 821)
 test('agenticWorks.getStarted with { step }: the page opens at that step', async () => {
   const s = await pageSetup(SIGN_IN);   // the page open, and ready
   const asked = (page) => page.posted.filter((m) => m.type === 'openStep');
@@ -663,7 +668,7 @@ test('the last step done on the page records the walkthrough finished on this ma
   }
 });
 
-// The company's short list (note 137): a step in agenticWorks.getStarted.stepsOff isn't shown and doesn't count toward
+// The company's short list (note 822): a step in agenticWorks.getStarted.stepsOff isn't shown and doesn't count toward
 // the walkthrough's finish
 test('a step in agenticWorks.getStarted.stepsOff is left out of the page and of the finish', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
@@ -709,6 +714,7 @@ test("a start reopens the side bar's last view of Agentic Works', unless it show
     env.ui.commands['workbench.view.extension.chirp'] = () => { env.order.push('chirp'); };
     env.ui.commands['workbench.action.focusActiveEditorGroup'] = () => { env.order.push('editor'); };
     env.ui.commands['workbench.action.closeSidebar'] = () => { env.order.push('close'); };
+    env.ui.commands['workbench.action.focusSideBar'] = () => { env.order.push('focus'); };
     env.ui.vscode.window.tabGroups = { activeTabGroup: { activeTab: editor ? { label: 'notes.md' } : undefined } };
     // the Teams part's view: told visible as VS Code resolves it on a reload
     fake.parts.teams = { activate: (context) => {
@@ -739,14 +745,15 @@ test("a start reopens the side bar's last view of Agentic Works', unless it show
     await env.extension.deactivate();
     // the side bar dragged closed (docs/notes/101, 2026-12-20): a view hidden while its page says it is at the side
     // bar's minimum width is opened again, the focus back in the editor, with agenticWorks.sideBar.keep on; off (the
-    // default) it stays hidden. Since 2026-12-22 once the drag is over (DRAG_MS), and closed first
+    // default) it stays hidden. Since 2026-12-22 once the drag is over (DRAG_MS), and closed first; then opened on
+    // the side bar's own last view ("Focus into Primary Side Bar"), not on Teams by name
     env = await begin({ last: 'chirp', config: { 'agenticWorks.sideBar.keep': true }, editor: true });
     env.order.length = 0;
     env.views.value.narrowed('chirp.sidebar', true); env.views.value.shown('chirp.sidebar', false);
     await new Promise((r) => setImmediate(r));
     assert.deepStrictEqual(env.order, [], 'dragged closed: nothing while the drag may still be going on');
     await new Promise((r) => setTimeout(r, DRAG_MS + 100));
-    assert.deepStrictEqual(env.order, ['close', 'chirp', 'editor'], 'dragged closed: closed, Teams again, then the focus back in the editor');
+    assert.deepStrictEqual(env.order, ['close', 'focus', 'editor'], 'dragged closed: closed, opened on its last view, then the focus back in the editor');
     await env.extension.deactivate();
     env = await begin({ last: 'chirp' });
     env.order.length = 0;
@@ -1367,7 +1374,7 @@ test("teams.codeCommand that can't be started: Microsoft's page opens in the bro
 });
 
 // ---- gateway.openTabOnTalk: a company installer's first run (its request file) opens a Claude tab by itself, empty,
-// on the profile new tabs start on, once that profile can run (perch.newTabReady, note 133). The talk step it was
+// on the profile new tabs start on, once that profile can run (perch.newTabReady, note 821). The talk step it was
 // named for is gone, and with it the tab outside a first run, Open Claude Tab and the "Hello" typed in (Sean,
 // 2026-12-18: "during walk through, we let the user say hello, let's get rid of this step"; the first run's tab: "open
 // by itself just empty")
@@ -1531,7 +1538,7 @@ test('a first run\'s tab: one open at a time; a failed one is tried again a few 
   await s.extension.deactivate();
 });
 
-// The first run's tab with the company's sign-in step (note 133): new tabs start on the sign-in profile, first in the
+// The first run's tab with the company's sign-in step (note 821): new tabs start on the sign-in profile, first in the
 // list, so the tab waits on its sign-in, not on the gateway; skipped, on a gateway key that makes the gateway the
 // profile new tabs start on (the Agents part says which can run: perch.newTabReady)
 const AUTO_SIGN_IN = { ...SIGN_IN, gateway: AUTO.gateway };
@@ -1629,7 +1636,7 @@ test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands an
   await p.extension.deactivate();
 });
 
-test('the skill pack step: the packs in place, through perch.skillPacks.request, and done once perch.skillPackChosen is set (note 116)', async () => {
+test('the skill pack step: the packs in place, through perch.skillPacks.request, and done once perch.skillPackChosen is set (note 251)', async () => {
   const s = await pageSetup(null);
   const asked = [];
   const packs = [{ id: 'tstack', label: 'tstack', line: 'l1', installed: false }, { id: 'none', label: 'None', line: 'l2', installed: true }];
@@ -1663,7 +1670,7 @@ test('the skill pack step: the packs in place, through perch.skillPacks.request,
   await n.extension.deactivate();
 });
 
-test('the skill pack step names the pack new chats get: the company file\'s, else Trivialpowers; Not Now stores no pick (note 116)', async () => {
+test('the skill pack step names the pack new chats get: the company file\'s, else Trivialpowers; Not Now stores no pick (note 251)', async () => {
   const { PACKS } = require('../parts/agents/src/skillPacks');
   const details = async (company) => {
     const s = await pageSetup(company);

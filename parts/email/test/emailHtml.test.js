@@ -1,7 +1,7 @@
 'use strict';
 // An email as the thread tab shows it (media/emailHtml.js), run in jsdom: the page is given the tree the host made of
 // the email's HTML (src/htmlTree.js) and builds the email's box from it; what an email may show there, and what it may
-// never do there (note 117, *As it's written*).
+// never do there (note 320, *As it's written*).
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');
 const { JSDOM } = require('jsdom');
@@ -647,7 +647,7 @@ test("an email's styles can't keep the page busy: reading them takes time in ste
 
 test("an element whose words decide its direction (dir=\"auto\", or a <bdi>) is given it once they're in: nothing is put in one after", () => {
   // Chromium looks through such an element's words again for each child put in it: built a child at a time, 50,000
-  // line breaks in one dir="auto" took the page 11 s more than the parse did (note 117)
+  // line breaks in one dir="auto" took the page 11 s more than the parse did (note 320)
   const w = page();
   const late = [];
   const decides = (e) => {   // what decides e's direction, if its words do: the nearest with a dir of its own, or a <bdi>
@@ -673,7 +673,7 @@ test("an element whose words decide its direction (dir=\"auto\", or a <bdi>) is 
 
 test("an element's display is kept when it's one an email lays out with; any other is left out: nested, some crash Chromium", () => {
   // nested 500 deep, a ruby-text, an inline box of WebKit's and an inline flow-root crashed its renderer; and no email
-  // lays out with a ruby, a math, or its parent's (note 117). A display of two words is kept or not as the browser reads
+  // lays out with a ruby, a math, or its parent's (note 320). A display of two words is kept or not as the browser reads
   // it back. jsdom 29 reads one as Chromium 140 and Chrome 150 do: an inline flow-root as an inline-block, kept and
   // counted as one (emailLayout.test.js); an inline list-item as itself, left out. Chromium 124, VS Code 1.94's, reads an
   // inline flow-root as itself too, left out, which this test can't see.
@@ -691,7 +691,7 @@ test("an element's display is kept when it's one an email lays out with; any oth
 
 test("a long text is laid out in pieces of at most 200 characters, each a text node of its own, so it shows as written: Chromium goes through a text's runs of one script or font again for each of its lines", () => {
   // 10,000 "a中 " 1 px wide took Chromium 1.2 s as one text, and 0.05 s as 100 text nodes, which it lays out as one
-  // text, in the same box; 100,000 in a box 100 px wide, 47.6 s and 0.25 s (note 117)
+  // text, in the same box; 100,000 in a box 100 px wide, 47.6 s and 0.25 s (note 320)
   const cut = (text, tag = 'p') => {
     const r = show(`<${tag}>${text}</${tag}>`);
     const kids = [...r.root.querySelector(tag).childNodes].filter((n) => !ENDS_SHAPING(n));
@@ -725,7 +725,7 @@ test("a stretch of words Chromium shapes in one go is ended by an empty span set
   // 150,000 Korean words, with spaces between them that the first font has, took it 1.8 s in one stretch, in one text
   // or many, and 0.13 s with such a span after every 50 words; so did Chinese words or Arabic ones with spaces, and
   // 150,000 "1中" with none (1.7 s). The span ends a stretch as a <br> does, and moves nothing; no selector of the
-  // email's sees it, as they are matched in a document of its own elements (note 117)
+  // email's sees it, as they are matched in a document of its own elements (note 320)
   const ends = (html) => {
     const r = show(html);
     assert.strictEqual(r.over, null);
@@ -762,7 +762,7 @@ test("a stretch of words Chromium shapes in one go is ended by an empty span set
 
 test("a word that goes 1,000 characters with no space gets a place a line may break (a <wbr>) where two letters meet: Chromium looks for where a line may break from each line's start to the next such place, so its time for a long word grows with its square", () => {
   // 300,000 Myanmar letters with no space took it 39.7 s in a paragraph, and as an email's text; 150,000 Thai letters
-  // with a vowel sign each, 4.6 s (note 117)
+  // with a vowel sign each, 4.6 s (note 320)
   const breaks = (html) => {
     const r = show(html);
     assert.strictEqual(r.over, null);

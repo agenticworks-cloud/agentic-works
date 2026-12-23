@@ -1,5 +1,5 @@
 'use strict';
-// A Confluence page tab's page: header, body and comments (add, reply, edit your own) (design 102, "The page tab"). Title and body
+// A Confluence page tab's page: header, body and comments (add, reply, edit your own) (design 420, "The page tab"). Title and body
 // are edited together and saved together, with the version number the draft started from as the conflict base. Every
 // write goes to the host as a message; the host answers `pending` then `result` for that op. A draft is never cleared on a
 // failure. No Confluence text is parsed as HTML: textContent here, ProseMirror's serializer in ticketEditor.js.
@@ -38,7 +38,7 @@
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   }
-  // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 130): the host's rules ride on the render
+  // What a link to the Jira site, or a ticket's key, does in the text drawn here (note 411): the host's rules ride on the render
   const rules = () => (data && data.linkRules) || self.jiraLinks.NO_RULES;
   const openKey = (key) => post({ type: 'open', key });
   /** Read-only text: cards are links, and the keys of known projects in it are links. An editor's DOM is never given this. */
@@ -77,7 +77,7 @@
   header.append(pathNav, headline, titleBox, byline, readOnly);
   const bodySec = el('section', 'page-body');
   const commentsSec = el('section', 'page-comments');
-  // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 111) ----
+  // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 224) ----
   const chatLink = el('a', 'link pill', 'Ask');   // Sean, 2026-12-01: "Ask", pinned to the bottom
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
   // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
@@ -391,7 +391,7 @@
   // A link in rendered Confluence text (https, http or mailto only: adfPm's safeHref) is VS Code's to open: it opens any
   // link clicked in a webview, on the window, whether or not the page prevents the default, and in a trusted workspace
   // without asking. The host opening it too, with openExternal, opened it twice and asked first (2026-12-05). A ticket or
-  // page of the Jira site opens in the Jira part instead (takeJiraClicks, note 130), and a click on a link in an editor
+  // page of the Jira site opens in the Jira part instead (takeJiraClicks, note 411), and a click on a link in an editor
   // only places the cursor: both go no further than the document, where VS Code would see them.
   self.jiraLinks.takeJiraClicks(document, rules, (m) => post(m.type === 'openTicket' ? { type: 'open', key: m.key } : { type: 'openPage', url: m.url }));
   document.addEventListener('click', (e) => {

@@ -1,5 +1,5 @@
 'use strict';
-// Publish: the company file in use and the person's choices as one file (src/publish.js; note 137).
+// Publish: the company file in use and the person's choices as one file (src/publish.js; note 822).
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');

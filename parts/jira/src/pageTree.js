@@ -1,6 +1,6 @@
 'use strict';
 // A space's page tree, loaded a level at a time (a space can hold thousands of pages), cached per space under ~/.cache/agentic-works/copies/jira/cache,
-// owned by the account that loaded it (design 102, "The sidebar"; 101's account-owned rule).
+// owned by the account that loaded it (design 420, "The sidebar"; 410's account-owned rule).
 // A Tree is { spaceId, items: Map<id, Item>, roots: [id], rootsNext }; an Item is the api's { id, kind, title, position } plus
 // { parentId, childrenLoaded, children: [id], next } (next: the cursor of the children's next page).
 const fs = require('fs'); const path = require('path');

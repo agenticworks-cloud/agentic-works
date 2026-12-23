@@ -1,5 +1,5 @@
 'use strict';
-// The watch (note 101, "What the watch sees"): tells the sidebar when a checkout's git answer may have changed, and
+// The watch (note 510, "What the watch sees"): tells the sidebar when a checkout's git answer may have changed, and
 // which folders gained or lost files, through VS Code's own file watcher. From git's own folder it takes only what
 // changes the answer (index, HEAD, the branch refs, packed-refs), so a run never sets off its own watch; a change to
 // what the last answer lists as ignored asks nothing; a burst of events is one change per window.

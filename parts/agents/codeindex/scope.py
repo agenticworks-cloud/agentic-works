@@ -1,4 +1,4 @@
-"""Codebase search scope: the per-workspace / per-copy switches (note 206). Standard library only; Python 3.8.
+"""Codebase search scope: the per-workspace / per-copy switches (note 241). Standard library only; Python 3.8.
 
 The switches file is JSON, {"workspaces": {real path: bool}, "copies": {real path: bool}}, written by the Node side
 (src/searchSwitches.js, the same rule). Here it is only read."""

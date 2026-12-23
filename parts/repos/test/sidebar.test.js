@@ -283,7 +283,7 @@ function fakeWatch() {
       await view._send({ type: 'deleteCancel', token: 4 });
       assert.strictEqual(calls.length, 4, 'no box: nothing');
     }
-    // 2026-12-05 (note 101): Rename… names a row; the host finds the path, checks it, and VS Code renames it
+    // 2026-12-05 (note 510): Rename… names a row; the host finds the path, checks it, and VS Code renames it
     {
       const R = require('../src/renaming.js');
       const dir = path.join(gh, 'rn');
@@ -356,7 +356,7 @@ function fakeWatch() {
       assert.strictEqual(sidebar.rowsFor([rn.id + '/d:h.txt', rn.id + '/d:h.txt']).items.length, 1);
       fs.rmSync(dir, { recursive: true, force: true });
     }
-    // Sean, 2026-12-01: a workspace's rows come at once, its repos' changed counts after. Note 101: a count comes with
+    // Sean, 2026-12-01: a workspace's rows come at once, its repos' changed counts after. Note 510: a count comes with
     // the checkout's colours, from the git run the sidebar asks for as the rows are listed; each answer goes to the
     // page apart from the rows, and a count that moved draws its folder again
     {
@@ -451,7 +451,7 @@ function fakeWatch() {
       fx.tree.countOf = null;
       for (const r of [proj, outer, late]) fs.rmSync(r, { recursive: true, force: true });
     }
-    // note 101: a checkout with a row open (its line, or a folder in it) is watched while the sidebar shows, and an
+    // note 510: a checkout with a row open (its line, or a folder in it) is watched while the sidebar shows, and an
     // open folder whose files come or go is drawn again; the window's focus and the view shown ask git again; nothing
     // is asked or watched while the view is hidden
     {
@@ -598,7 +598,7 @@ function fakeWatch() {
       assert.deepStrictEqual([w.made, w.disposed, g.calls.slice(c0)], [1, true, []]);
       fs.rmSync(proj, { recursive: true, force: true });
     }
-    // note 101: a change while the sidebar was hidden, or its colours off, went unseen. Shown again, the sidebar asks
+    // note 510: a change while the sidebar was hidden, or its colours off, went unseen. Shown again, the sidebar asks
     // at once the checkouts the watch had when it was hidden, or went, however recent their answers; a checkout whose
     // line alone shows waits out its 30 s. The colours turned back on ask the open rows' checkouts the same way. The
     // real asker, on a fake clock, so what runs git is seen
@@ -651,7 +651,7 @@ function fakeWatch() {
       sb.dispose(); git.dispose();
       for (const r of [proj, other]) fs.rmSync(r, { recursive: true, force: true });
     }
-    // note 101: the focus asks only the checkouts of lines that show, those listed under a row the page reports open
+    // note 510: the focus asks only the checkouts of lines that show, those listed under a row the page reports open
     // or at a tree's top. One listed only under a row since closed isn't asked, but stays listed, so an answer for it
     // still goes to the page, for its rows when that row opens again; one forgotten (its folder gone) isn't asked
     {
@@ -795,7 +795,7 @@ function fakeWatch() {
       await v._send({ type: 'move', id: rHubCopy.id, to: rAll.id });
       assert.strictEqual(rec.executed.length, ran2, 'not from the other place, and not by a drag');
     }
-    // the shield on the GitHub side (note 108): a copy's row opens its repo's tab on Permissions; a repo row has none
+    // the shield on the GitHub side (note 710): a copy's row opens its repo's tab on Permissions; a repo row has none
     {
       const acct = { login: 'lee' };
       const owner = { kind: 'owner', owner: 'acme', account: acct, own: false };
@@ -870,7 +870,7 @@ function fakeWatch() {
       assert.deepStrictEqual(v._posted.at(-1), { type: 'features', prs: true, agents: false, connections: false, git: { colors: true, badges: true } }, 'the Agents switch changed: posted again');
       await aw.update('agents.enabled', true);
       assert.deepStrictEqual(v._posted.at(-1), { type: 'features', prs: true, agents: true, connections: false, git: { colors: true, badges: true } });
-      // VS Code's own switches for the git colours (note 101), each on unless false: git's off, the page draws none;
+      // VS Code's own switches for the git colours (note 510), each on unless false: git's off, the page draws none;
       // the names' colours off, the letters and dots stay; the letters and dots off, the colours stay
       const gitSettings = vscode.workspace.getConfiguration('git'), explorer = vscode.workspace.getConfiguration('explorer');
       await gitSettings.update('decorations.enabled', false);
@@ -969,7 +969,7 @@ function fakeWatch() {
       assert.deepStrictEqual([last('branchList').remote, last('branchList').create], [['release'], 'rel']);
 
       // a switch: the rows that show the repo are drawn again with the new branch, and git is asked about the copy
-      // again (note 101)
+      // again (note 510)
       g2.answer(fx.perch, { count: 0, files: {}, under: {}, folders: {}, submodules: {} });
       const before = v._posted.length, asked = g2.calls.length;
       await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'topic' });

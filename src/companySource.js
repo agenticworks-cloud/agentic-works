@@ -1,5 +1,5 @@
 'use strict';
-// The company's file from a location (note 137): agenticWorks.companySource names the company's published file, a
+// The company's file from a location (note 822): agenticWorks.companySource names the company's published file, a
 // .agenticworks archive, by a local path or an https:// address. At start an install reads it and, when its company.json
 // is newer than the copy it has, unpacks it whole beside that copy and swaps it in:
 //

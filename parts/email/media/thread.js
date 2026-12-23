@@ -44,7 +44,7 @@
   const actions = el('div', 'reply-actions'); actions.append(sendBtn, retryBtn, status);
   const form = el('div', 'reply-form'); form.append(replyLine, switchLabel, text, actions);
   const replyBox = el('div', 'reply'); replyBox.append(noReply, form);
-  // Ask (note 117): the footer's, under the reply box, and each message's, shown only while the Agents part's command is
+  // Ask (note 320): the footer's, under the reply box, and each message's, shown only while the Agents part's command is
   // there (the host says so with `chat`)
   const askLink = el('a', 'link pill', 'Ask');   // a pill (Sean, 2026-12-10)
   askLink.setAttribute('role', 'button'); askLink.tabIndex = 0;
@@ -201,7 +201,7 @@
 
   // An email's text is laid out LINES lines to a block, and RUNS runs of right-to-left words: in Chromium, one block of
   // many lines with words of both directions takes time that grows with the square of its lines, and so does one with
-  // many stretches of right-to-left words between others (note 117). A block ends where a line does, or where such a
+  // many stretches of right-to-left words between others (note 320). A block ends where a line does, or where such a
   // run does, inside a line if it must. A mark that ends a paragraph is shown as the line break it is, so it ends a line
   // of its block where Chromium would end one.
   const LINES = 100;
@@ -214,7 +214,7 @@
 
   // A long text is laid out in pieces of at most PIECE characters, each a text node of its own, cut as emailHtml.js
   // cuts an email's (a test holds the two to each other): Chromium goes through a text's runs of one script or font
-  // again for each of its lines, and lays out adjacent text nodes as one text (note 117).
+  // again for each of its lines, and lays out adjacent text nodes as one text (note 320).
   const PIECE = 200;
   const SPACE = /[ \t\n\r\f]/;
   const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -243,7 +243,7 @@
   // to its line's top where a piece starts once the stretch has SHAPED_MOST characters, and a word that has gone
   // UNBROKEN_MOST characters with no space gets a <wbr> where a piece starts, at a seam, or at a joint once twice as
   // many have gone with none: Chromium's time for a stretch grows with the square of the places in it where its font
-  // lacks a character, and for a word with the square of its length (note 117).
+  // lacks a character, and for a word with the square of its length (note 320).
   const SHAPED_MOST = 1000;
   const UNBROKEN_MOST = 1000;
   const STUCK = /\p{Cf}/u;
@@ -267,7 +267,7 @@
   // laid out until it would cost TEXT_MOST: the rest is left out, and a line says it's in Outlook. What they cost here,
   // in a tab as narrow as VS Code makes one (220 px) and in the tab's font: Latin, Greek, Cyrillic and the like up to
   // 1.5 µs a letter, Chinese and Japanese 2, Thai with its marks up to 3.5, and Myanmar's letters, an Indian script's
-  // with a vowel sign before them, or those of a script whose letters join, up to 15 (note 117). The page shows the text
+  // with a vowel sign before them, or those of a script whose letters join, up to 15 (note 320). The page shows the text
   // whether emailHtml.js loaded or not, so it has its own copy of the kinds and the count, held to that one by a test.
   // And each link costs LINK_COST more, to make and lay out: links of a word each took the page 9 to 12 µs each, of
   // which the word 2.5.
@@ -296,7 +296,7 @@
   // A word that goes on past where the page would have put a <wbr> in it (at a joint, a piece late) is one it may put
   // none in: a format character (a word joiner, say) is next to each place a piece starts. Chromium looks for where a
   // line may break up to the word's end on each of its lines, so its time for one grows with the square of its length:
-  // 40,000 characters of "1" and a word joiner by turns, 1 px wide, took it 1.5 s, and 20,000 0.53 s (note 117). Each
+  // 40,000 characters of "1" and a word joiner by turns, 1 px wide, took it 1.5 s, and 20,000 0.53 s (note 320). Each
   // character past there costs STUCK_MORE more for each before it past there.
   const STUCK_FROM = 2 * UNBROKEN_MOST + PIECE, STUCK_MORE = 0.002;
   /** What a text costs to lay out, by the cost table given, its word going on from what `word` says (unbroken: its
@@ -397,7 +397,7 @@
     return { out, spent, full, words };
   }
 
-  // ---- an email as it's written (note 117, *As it's written*): the tree the host made of its HTML, built by
+  // ---- an email as it's written (note 320, *As it's written*): the tree the host made of its HTML, built by
   // emailHtml.js with only what can't run or load, in a box of its own (a shadow root, so its styles and the tab's stay
   // apart), kept for the next read of the same HTML (its key). Its pictures: those sent with it come from the host as it
   // scrolls into view; those on the web only after his Show pictures, for this page's life. The host gives no tree for
@@ -406,7 +406,7 @@
   // The box's stylesheet: one the page makes once of its text (the host puts it on the body), which each box takes as
   // it's made, so Chromium lays a box out once, styled. One linked in a box comes after the page has laid the box out,
   // and Chromium lays all of it out again when it comes, in the email's font: an email near its limits held the tab
-  // 2.5 s so, twice its time (note 117). Where the page can't make it (or makes it with no rules), a box links it.
+  // 2.5 s so, twice its time (note 320). Where the page can't make it (or makes it with no rules), a box links it.
   const EMAIL_CSS = d.body.dataset.emailCss || '';
   const EMAIL_SHEET = (() => {
     const text = d.body.dataset.emailStyle;
@@ -570,7 +570,7 @@
   // may cost, or having run that long, shows its text, and one stopped sooner is left out with the emails before it.
   // The next read, whose boxes built already cost no building, builds it again only if it can give it a quarter more
   // time (MORE), or all one email may have: else its text shows, as a box past what's left does, and the next read's
-  // are the same (note 117).
+  // are the same (note 320).
   const READ_LOAD = 1.25;
   const EMAIL_MS = TEXT_MOST / 1000;
   const MORE = 1.25;

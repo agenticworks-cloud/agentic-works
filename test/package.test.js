@@ -61,7 +61,7 @@ const unwanted = [
 const bad = files.filter((f) => unwanted.some((re) => re.test(f)));
 assert.deepStrictEqual(bad.slice(0, 20), [], 'files that stay out of the package');
 
-// git ignores some files a .vsix could hold; it may hold only tracked ones, their copies and npm packages (note 119)
+// git ignores some files a .vsix could hold; it may hold only tracked ones, their copies and npm packages (note 910)
 assert.deepStrictEqual(checkVsix(vsix, { root }).slice(0, 20), [],
   "files that are neither tracked by git, a copy of one, nor an npm package's");
 

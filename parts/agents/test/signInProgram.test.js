@@ -1,5 +1,5 @@
 'use strict';
-// The company's sign-in program (src/signInProgram.js, note 133): the callback prefix a sign-in page names, the
+// The company's sign-in program (src/signInProgram.js, note 821): the callback prefix a sign-in page names, the
 // callback line in the program's output, the program's run (a fake spawn for what it is given and how it ends; for
 // real, only this node in its place), and the callback's request (over a socket, to a server on 127.0.0.1 only). No
 // browser is ever started.

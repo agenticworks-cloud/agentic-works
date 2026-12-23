@@ -1,5 +1,5 @@
 'use strict';
-// Selecting rows on the Repos page (note 101, "Several rows…"; its Build rulings)
+// Selecting rows on the Repos page (note 510, "Several rows…"; its Build rulings)
 const assert = require('assert');
 const S = require('../media/select.js');
 const rows = new Map([['o', 'owner'], ['o/r1', 'repo-local'], ['o/r1/d:a.vsix', 'disk-file'], ['o/r1/d:b.vsix', 'disk-file'],
@@ -79,7 +79,7 @@ assert.ok(S.isUnder('o/r1/d:src/d:x', 'o/r1', parents) && !S.isUnder('o/r1', 'o/
 }
 // A1: a workspace's own line going is not a row of either tree
 assert.deepStrictEqual([S.onlyLines(['w:/ws'], ['w:/ws', 'w:/o']), S.onlyLines(['w:/ws', 'w:/ws/d:k'], ['w:/ws']), S.onlyLines([], ['w:/ws']), S.onlyLines(['w:/ws/d:k'], ['w:/ws'])], [true, false, false, false]);
-// Rename… (note 101)
+// Rename… (note 510)
 assert.deepStrictEqual([['agentic-works-1.1.35.vsix', false], ['a.tar.gz', false], ['.gitignore', false], ['README', false], ['src.d', true]]
   .map(([n, d]) => S.renameRange(n, d)), [[0, 20], [0, 5], [0, 10], [0, 6], [0, 5]]);
 const okName = (name) => ({ name, ok: true });

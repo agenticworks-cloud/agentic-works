@@ -1,5 +1,5 @@
 'use strict';
-// aw-mcp-filter's entry in Claude Code's config (src/mcpFiltered.js, note 124): the filter's entry around a server's
+// aw-mcp-filter's entry in Claude Code's config (src/mcpFiltered.js, note 722): the filter's entry around a server's
 // own, and which entries are the filter's. test/claudeMcp.test.js tests them further, with Connect your tools'
 // registration and the uninstall's.
 // a run that stops before it prints 'mcpFiltered tests passed' fails

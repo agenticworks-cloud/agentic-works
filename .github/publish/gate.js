@@ -1,7 +1,7 @@
 'use strict';
 // The gate a merge of the private main passes to go public: the review passed on the PR's own head, or Check main
 // passed on the merge, or the PR is on the allow list. Also the words of Check main's status, which Publish reads to
-// know a check covered every file. Why: docs/notes/119-going-public.md.
+// know a check covered every file. Why: docs/notes/910-repo.going-public.md.
 
 const REVIEW_CONTEXT = 'Security review';
 const CHECK_CONTEXT = 'Main check';

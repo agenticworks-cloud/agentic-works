@@ -1,5 +1,5 @@
 'use strict';
-// Row state (design 101, "States").
+// Row state (design 530, "States").
 const test = require('node:test'); const assert = require('node:assert');
 const { rowState, ACTIONABLE_RULES } = require('../src/model');
 
@@ -195,7 +195,7 @@ test('check runs still running spin even when the review bot may not approve', (
 });
 
 test('an older request for changes stands once only the held commit status is pending', () => {
-  // The bot has reviewed the head, so no re-review is under way to replace the request (design 101, "States", rule 5).
+  // The bot has reviewed the head, so no re-review is under way to replace the request (design 530, "States", rule 5).
   const stale = { body: 'x', state: 'CHANGES_REQUESTED', commitOid: 'old1', submittedAt: '2026-01-01T00:00:00Z' };
   const held = { name: 'sign-off', state: 'pending', commitStatus: true };
   const s = rowState(pr({ reviewDecision: 'CHANGES_REQUESTED', reviews: [stale, summary(1, 0)],

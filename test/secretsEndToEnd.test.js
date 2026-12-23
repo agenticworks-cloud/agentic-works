@@ -1,18 +1,19 @@
 'use strict';
-// Note 123's chain end to end, with no Claude in it. A chat message sends a key pair, as the one that started the note
+// Note 721's chain end to end, with no Claude in it. A chat message sends a key pair, as the one that started the note
 // did. The Teams part's mirror writes the chat's copy; a real window holds what the copy hid (startSecretValues, as
 // each VS Code window runs it); the agent's command runs in a real bash under a stand-in Claude Code
 // (fixtures/claude-code/cli.js), with aw-secret asking the window and a stand-in aws recording what it got. What the
 // agent is given back then goes through the tab's secret check (claudeAgent.js's hooks), on and off. The last test
 // reads the same message the other way, through the Microsoft 365 MCP server, which the copies do not cover: with the
-// check on, a tab's hooks and the terminal's hook program hide the answer as aw-mcp-filter hides one (note 126), each
+// check on, a tab's hooks and the terminal's hook program hide the answer as aw-mcp-filter hides one (note 723), each
 // value with the handle the window holds it by, and the turn goes on. With the check off, a value reaches the agent
 // in each test: a known gap. Those legs assert what should happen, the value kept from the agent, and are marked
 // todo: node:test runs them and reports them failing, without failing the run. When one passes, its gap is closed:
-// take its todo off. The last test's last leg reads the message through aw-mcp-filter (note 124), in front of a
+// take its todo off. The last test's last leg reads the message through aw-mcp-filter (note 722), in front of a
 // stand-in for the server: with the check off, the agent is given a handle, not the key; with it on, the agent is
 // given the filter's answer as it came, ids and handles as the filter gave them, in any session and from any Claude
 // Code.
+require('./ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -253,7 +254,7 @@ test('the shapes a copy keeps as written: the check on hides them where they sta
   const file = w.mirror.write(chat('shapes'), [msg('1', `The key id is ${K}`), msg('2', R), msg('3', `Secret key:\n${R}`)]);
   const copy = fs.readFileSync(file, 'utf8');
   assert.ok(!holds(copy, K), 'the id is hidden');
-  assert.strictEqual(copy.split(R).length - 1, 2, 'the secret stays as written, both times (note 123, Best effort)');
+  assert.strictEqual(copy.split(R).length - 1, 2, 'the secret stays as written, both times (note 721, Best effort)');
 
   const lines = copy.split('\n').length;
   const read = () => ({ type: 'text',
@@ -306,7 +307,7 @@ test('the same message read through the Microsoft 365 MCP server: the copies do 
   // each value hidden with a handle, as its rule and handle, in the order they stand
   const handled = (text) => [...text.matchAll(/\[secret hidden: ([^,\]]+), handle ([a-z2-7]{6})\]/g)].map((m) => [m[1], m[2]]);
 
-  // the check on, in a tab: hidden as aw-mcp-filter hides an answer (note 126), each value with the handle the window
+  // the check on, in a tab: hidden as aw-mcp-filter hides an answer (note 723), each value with the handle the window
   // holds it by, the notice first; the turn goes on
   let r = await tabCheck(ON, '2.1.333', 'tab-1', tabHide).check(LIST, input, answer(PAIR));
   assert.strictEqual(r.continue, undefined);
@@ -352,7 +353,7 @@ test('the same message read through the Microsoft 365 MCP server: the copies do 
   assert.match(r.systemMessage, /^The agent may have seen .+\. Treat it as exposed: rotate it\.$/);
 
   // the check off: the answer reaches the agent whole, in a tab and in a terminal. Known gaps: the server's weakness,
-  // accepted in note 123
+  // accepted in note 721
   await t.test('the check off, in a tab: the values are kept from the agent all the same',
     { todo: 'known gap: with the check off, the answer reaches the agent whole' }, async () => {
       const output = answer(PAIR);
@@ -365,7 +366,7 @@ test('the same message read through the Microsoft 365 MCP server: the copies do 
       assert.ok(!holds(agentGets(off, answer(PAIR)), K, S), 'the agent is given the values');
     });
 
-  // through aw-mcp-filter (note 124), in front of a stand-in for the server: the filter hides the values before the
+  // through aw-mcp-filter (note 722), in front of a stand-in for the server: the filter hides the values before the
   // client reads the answer, whatever the check's switch says, and the window holds them while the filter runs. The
   // chat's tab closed above: the window holds them for the filter, and for this process, the terminal's Claude Code
   // above. Claude Code is here a stand-in that stays the filter's parent; the answer's last line is an id the filter
@@ -392,7 +393,7 @@ test('the same message read through the Microsoft 365 MCP server: the copies do 
     assert.ok(holds(gets, R), 'the id kept');
 
     // the check on, in a tab: the agent gets this answer as the filter gave it, in any session: nothing in it is the
-    // check's to hide, as no rule matches a placeholder and the id is kept again (note 126)
+    // check's to hide, as no rule matches a placeholder and the id is kept again (note 723)
     for (const session of ['tab-1', 'tab-0']) {
       assert.deepStrictEqual(await tabCheck(ON, '2.1.333', session, tabHide).check(LIST, input, output), {}, `in a tab, session ${session}: nothing replaced`);
     }

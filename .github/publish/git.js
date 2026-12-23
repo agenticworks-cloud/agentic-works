@@ -2,7 +2,7 @@
 // Runs git for Publish, which copies each reviewed merge of the private main to the public repo. Same call shape as the
 // review's runner (.github/security-review/collect.js), plus env and input; a failure keeps git's own words on the
 // error's .stderr, off its message, so a push's refusal can be read without the log holding a path or a token.
-// Why: docs/notes/119-going-public.md.
+// Why: docs/notes/910-repo.going-public.md.
 const { execFileSync } = require('child_process');
 
 /** A failed git call: the message says only the subcommand and exit code; git's stderr is kept as text on .stderr. */

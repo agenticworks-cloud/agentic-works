@@ -1,5 +1,5 @@
 'use strict';
-// Sign-in through the editor's own Microsoft account provider (design 201, "1. Built-in Microsoft sign-in"), with chirp's
+// Sign-in through the editor's own Microsoft account provider (design 311, "1. Built-in Microsoft sign-in"), with chirp's
 // app id passed in the provider's special VSCODE_CLIENT_ID / VSCODE_TENANT scopes. The editor keeps and refreshes the tokens.
 const { GRANTED_SCOPE, DEFAULT_TENANT, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, claims, accountOf, SignInNeeded, SignInCancelled, SignInFailed } = require('./auth');
 
@@ -11,7 +11,7 @@ const CAL = 'chirp.editorAuth.calendar';
 // Microsoft's "the app needs approval" errors, if the editor passes them on (it may only show them in the browser)
 const CONSENT = /AADSTS65001|AADSTS90094/;
 
-// wantsMail(): whether a part (Email) wants mail now; wantsCalendar(): whether teams.calendar.show is on (note 128)
+// wantsMail(): whether a part (Email) wants mail now; wantsCalendar(): whether teams.calendar.show is on (note 313)
 function createEditorAuth({ authentication, clientId, tenant = DEFAULT_TENANT, state, granted = false,
   wantsMail = () => true, wantsCalendar = () => true }) {
   let token = null;
@@ -20,7 +20,7 @@ function createEditorAuth({ authentication, clientId, tenant = DEFAULT_TENANT, s
     ...(granted ? [GRANTED_SCOPE] : [...CHAT_SCOPES, ...(channels ? CHANNEL_SCOPES : []), ...(mail ? MAIL_SCOPES : []), ...(calendar ? CALENDAR_SCOPES : [])])];
   const channelsOn = () => granted || !!state.get(CHANNELS);
   // a mail grant is asked for, and counted as held, only while a part wants mail: with Email off, a grant taken back
-  // can't sign Teams out (note 117, R38); it is remembered for when a part wants mail again
+  // can't sign Teams out (note 320, R38); it is remembered for when a part wants mail again
   const mailOn = () => granted || (!!state.get(MAIL) && wantsMail());
   // the calendar likewise, while teams.calendar.show is on
   const calendarOn = () => granted || (!!state.get(CAL) && wantsCalendar());

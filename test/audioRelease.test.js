@@ -1,5 +1,5 @@
 'use strict';
-// scripts/audio-release.js, Agentic Works Audio's part of the release (note 115). Each case has a temp repo with a bare
+// scripts/audio-release.js, Agentic Works Audio's part of the release (note 260). Each case has a temp repo with a bare
 // origin of its own, and real git there, in a home of the test's own with no git config of this machine's. gh, make,
 // npm, npx and unzip are only recorded; the Marketplace and the sleeps are stand-ins. Nothing here reaches GitHub or
 // the Marketplace, and nothing is installed, built or published.
@@ -27,7 +27,7 @@ const CHANGED = 'Agentic Works Audio changed since 1.0.0; raise its version in p
 const LISTED_UNTAGGED = 'Agentic Works Audio 1.0.0 is on the Marketplace but has no tag; tag the commit it was '
   + 'published from, or raise its version';
 const UNCOMMITTED = 'Agentic Works Audio has uncommitted changes; commit them first';
-const PERCH = "Agentic Works Audio still has Perch Audio's icon; it needs its own before its first release (note 115)";
+const PERCH = "Agentic Works Audio still has Perch Audio's icon; it needs its own before its first release (note 260)";
 const NOT_LISTED_YET = "Agentic Works Audio 1.0.0 is published but the Marketplace doesn't list it yet; run make "
   + 'release-publish again in a few minutes';
 const NOT_BUILT = 'dist/ has no Agentic Works Audio 1.0.0 built from HEAD; run make release';

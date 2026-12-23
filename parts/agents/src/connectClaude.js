@@ -8,9 +8,9 @@
 // whether there is one. The terminal box asks for terminal claude's settings too.
 // Messages, page to host: ready; gateway; subscription {privateWindow?}; apiKey {key}; bedrockPick; bedrock {profile,
 // region, force}; terminal {on}; replace {keys}; keep; newTab. Host to page: state {state}; verdict {way, text, ok,
-// canForce, privateRetry?}: a refused Log In's offers Log In in a Private Window (note 205, "Where a sign-in opens");
+// canForce, privateRetry?}: a refused Log In's offers Log In in a Private Window (note 230, "Where a sign-in opens");
 // conflicts {way, list: [{key, from, to}]} (masked); saved {way, terminalNote}. No VS Code dependency. (Sean, 2026-11-24)
-// Add a Profile (note 205) is the same panel in add mode (state.add): a name first, then Claude's ways, then Codex's,
+// Add a Profile (note 230) is the same panel in add mode (state.add): a name first, then Claude's ways, then Codex's,
 // each with its form (a gateway's with today's optional model names); the host checks and saves. The page checks the
 // name against state.add.names, as profiles.js nameError does, and posts nothing for a name that is missing or taken.
 // ChatGPT's sign-in shows while no profile has it (add.chatgpt). The Claude sign-in offers ~/.claude's login while no
@@ -240,7 +240,7 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
   const KEY_SET = { gateway: 'addGatewayKeySet', apiKey: 'addApiKeySet', openaiKey: 'addOpenaiKeySet' };
   const ADD_ABOUT = 'A profile is one way to run Claude or Codex, under a name of yours. A tab is put on a profile in its footer.';
   let adding = false, editing = null, filledFor = '', picked = '', shownIcon = '', taken = [], addAws = [], addRegion = 'us-east-1';
-  // the profile whose refused sign-in Sign In in a Private Window would sign in again, as the host named it (note 205)
+  // the profile whose refused sign-in Sign In in a Private Window would sign in again, as the host named it (note 230)
   let privateFor = '';
   const post = (m) => vscode.postMessage(m);
   function clearVerdicts() { for (const w of WAYS) { $('verdict-' + w).textContent = ''; $('verdict-' + w).className = 'verdict'; } $('bedrockForce').hidden = true; $('subscriptionPrivate').hidden = true; }
@@ -278,7 +278,7 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     // ChatGPT's sign-in, while no profile has it: ~/.codex's login, or Log In
     $('addChatgptBtn').textContent = a.codexLogin ? 'Use This Login' : 'Log In…';
     $('addChatgptAbout').textContent = a.codexLogin ? 'Codex is logged in to ChatGPT on this machine (~/.codex): the profile uses that login.' : 'Your ChatGPT plan: Log In opens ChatGPT\\'s sign-in page in your browser.';
-    // Sign In in a Private Window, while the host still offers it: a panel turned to another form drops it (note 205)
+    // Sign In in a Private Window, while the host still offers it: a panel turned to another form drops it (note 230)
     privateFor = a.privateRetry ? String(a.privateRetry) : '';
     $('addPrivateSignIn').hidden = !privateFor;
     $('addBedrockForm').hidden = !st.bedrockOpen;

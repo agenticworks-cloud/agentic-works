@@ -2,8 +2,8 @@
 body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); }
 .account { margin: 6px 8px 2px; font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .account .mode-current { font-weight: 700; color: var(--vscode-foreground); }
-.account button.link { padding: 0; font-size: inherit; background: none; color: var(--vscode-textLink-foreground); text-decoration: underline; }
-.account button.link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
+.account button.link, .empty button.link { padding: 0; font-size: inherit; background: none; color: var(--vscode-textLink-foreground); text-decoration: underline; }
+.account button.link:hover, .empty button.link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
 .conn-link { display: block; margin: 4px 8px; padding: 0; font-size: 11px; background: none; border: none; color: var(--vscode-textLink-foreground); text-decoration: underline; cursor: pointer; }
 .conn-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
 .error { margin: 8px; padding: 4px 6px; font-size: 12px; border-left: 2px solid var(--vscode-errorForeground); background: var(--vscode-textBlockQuote-background); }
@@ -63,8 +63,9 @@ button.signin { margin: 8px; }
    2026-12-21): All or Mine and the keys above in VS Code's buttons' blue, with their words in the buttons' own colour,
    going back up (a theme with none, High Contrast, keeps the sidebar's); the key you're in grey, a fifth of the text's
    colour over the row's (rgb(60, 60, 60) in Dark Modern, whose secondary buttons are see-through), doing nothing. The
-   title after it is plain text in the theme's text colour. The first chip's words start at 8 px, where the keys below
-   start; its blue reaches 4 px past them. */
+   title after it is a button that opens that ticket (Sean, 2026-12-22): it takes the row's buttons' pointer, underline
+   on hover and focus ring, and no colour of its own, so its words stay in the theme's text colour; they are cut short
+   inside it. The first chip's words start at 8 px, where the keys below start; its blue reaches 4 px past them. */
 .crumbs { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; padding: 2px 8px 3px; font-size: 11px; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--vscode-sideBarSectionHeader-border, transparent); white-space: nowrap; }
 .crumbs button { flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .crumbs button:hover { text-decoration: underline; }
@@ -74,7 +75,8 @@ button.signin { margin: 8px; }
 .crumbs .here { background: color-mix(in srgb, currentColor 20%, transparent); cursor: default; }
 .crumbs > :first-child { margin-left: -4px; }
 .crumbs .sep { flex: none; margin: 0 4px; color: color-mix(in srgb, currentColor 70%, transparent); }
-.crumbs .title { flex: 1 1 0; min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
+.crumbs .name { flex: 1 1 0; min-width: 0; display: flex; margin-left: 6px; text-align: left; }
+.crumbs .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--vscode-font-size); }
 .row .path { flex: none; font-size: 11px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
 .row .path:hover { text-decoration: underline; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .33; } }

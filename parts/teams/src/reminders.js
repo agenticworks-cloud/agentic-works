@@ -1,5 +1,5 @@
 'use strict';
-// Which meeting reminders are due, from the meetings, the clock and what was answered (note 128). Pure: no vscode, no I/O.
+// Which meeting reminders are due, from the meetings, the clock and what was answered (note 313). Pure: no vscode, no I/O.
 
 /** How long before a meeting's start its "soon" reminder shows. */
 const LEAD_MS = 5 * 60000;

@@ -1,5 +1,5 @@
 'use strict';
-// The reply (note 117): which email it answers, who it goes to, the line that says so, and sending it so that it can
+// The reply (note 320): which email it answers, who it goes to, the line that says so, and sending it so that it can
 // never go out twice. No vscode here. Errors from Graph and from the sign-in are told apart by `name` (and `status`),
 // never by instanceof: Offline can come from Teams' own token store through the sign-in service.
 const { isAutomated, fromHim } = require('./rules');

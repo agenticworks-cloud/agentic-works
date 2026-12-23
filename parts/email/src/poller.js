@@ -1,7 +1,7 @@
 'use strict';
 // Runs a check again and again: never two at once, four times slower while the window is not focused, and backing off
 // when Microsoft throttles (429), fails (any 5xx), does not answer in time (nor the sign-in with a token) or the network
-// is down: Retry-After when given, else 5 s doubling to 5 min (note 117, "Checking").
+// is down: Retry-After when given, else 5 s doubling to 5 min (note 320, "Checking").
 const UNFOCUSED_FACTOR = 4;
 const BACKOFF_START_MS = 5000;
 const BACKOFF_MAX_MS = 300000;

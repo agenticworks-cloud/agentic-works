@@ -1,5 +1,5 @@
 'use strict';
-// The cube (note 205, "A profile's icon"): Agentic Works' own drawing, held to the drawing described, and the files in
+// The cube (note 230, "A profile's icon"): Agentic Works' own drawing, held to the drawing described, and the files in
 // media/ held to what scripts/cubeIcon.js makes.
 const assert = require('assert');
 const fs = require('fs');

@@ -1,5 +1,6 @@
 'use strict';
 // Needs you, ahead (parts/*/src/ahead.js, the same bytes in the Teams and Email parts): claims, the pass, the text.
+require('./ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

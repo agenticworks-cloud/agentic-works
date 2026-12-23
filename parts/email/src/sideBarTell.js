@@ -1,5 +1,5 @@
 'use strict';
-// The side bar's view at a start (Agentic Works' note 101, 2026-12-15): a part's side bar view tells Agentic Works when
+// The side bar's view at a start (note 101, 2026-12-15): a part's side bar view tells Agentic Works when
 // it shows or hides, through its sideBarViews service (src/sideBar.js), so a start that opens the Explorer can open it
 // again. The side bar dragged closed (note 101, 2026-12-20): the view's page says when it is at the side bar's minimum
 // width ({ type: 'sideBarNarrow', narrow }), which is passed on the same way, so a view hiding then can be opened again.

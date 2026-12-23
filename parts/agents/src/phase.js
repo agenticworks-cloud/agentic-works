@@ -168,7 +168,7 @@ async function gitRoot(fs, dir) {
 }
 async function exists(fs, p) { try { await fs.promises.stat(p); return true; } catch (_) { return false; } }
 
-// The skill a shell command opens, as Codex opens one, reading its SKILL.md (note 116, Codex): the last such file a read
+// The skill a shell command opens, as Codex opens one, reading its SKILL.md (note 251, Codex): the last such file a read
 // (cat, head, tail, less, more, bat, nl, sed -n) names, inside Codex's `bash -lc "..."` too. `<plugin>:<skill>` from a
 // plugin cache (.../plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md); the bare name from Codex's
 // own skill folders (~/.codex/skills, ~/.agents/skills, $CODEX_HOME/skills, or `homes`' skills). Null otherwise: a

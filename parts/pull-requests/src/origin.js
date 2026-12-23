@@ -1,5 +1,5 @@
 'use strict';
-// Where a PR was made (design 101, "Where a PR was made"): the hidden record the pr-origin hook adds to a PR's
+// Where a PR was made (design 530, "Where a PR was made"): the hidden record the pr-origin hook adds to a PR's
 // description, read back. Only well-formed string fields are kept; anything else in the record is ignored.
 const MARK = /<!--\s*pr-origin:\s*([A-Za-z0-9+/=]+)\s*-->/g;
 const FIELDS = ['host', 'session', 'cwd', 'transcript', 'at'];

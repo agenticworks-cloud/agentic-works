@@ -1,5 +1,5 @@
 'use strict';
-// Each VS Code window's secret values (note 123). The parts hide what the secret rules find in the copies they write
+// Each VS Code window's secret values (note 721). The parts hide what the secret rules find in the copies they write
 // for agents, and tell this service the values each copy hid; the window keeps them in memory only, and serves them on
 // window-<pid>.sock, in a folder only the user can open, one JSON line each way: `any`, `holds` and `look` (where held
 // values are in an output, never the values) for the output check and aw-secret, and `value` for aw-secret, which the
@@ -24,7 +24,7 @@ const MAX_HITS = 100;
 const MAX_REQUEST = 32 * 1024 * 1024;   // characters before a request's newline; a look's texts are 2,000,000 at most
 const MAX_HIDE_CHARS = 2000000;         // the texts of one hide request, in all
 const MAX_HOLDER_VALUES = 1000;         // the newest values an MCP answer's hide holds under one key (a process's, a tab's)
-const MAX_WINDOW_VALUES = 10000;        // the values a window holds under all its keys; past it, the oldest go (note 123)
+const MAX_WINDOW_VALUES = 10000;        // the values a window holds under all its keys; past it, the oldest go (note 721)
 const MAX_WINDOW_CHARS = 512 * 1024;    // their characters, 1 MiB at two bytes each, past which the oldest go: the look's
                                         // search is built from them, 0.35 s and 11 MB at this many (16 MB took 11 s)
 const SWEEP_MS = 60000;                 // how often the holders whose process has gone are dropped
@@ -79,7 +79,7 @@ const AS_HTML = /[&<>"']/;
 /**
  * s as a string of its own, the same code units; anything else as it is. V8 keeps a string cut from a longer one (a
  * value found in an answer of 2,000,000 characters) as a pointer into that one, so holding the cut keeps the whole
- * answer in memory: 50 such answers kept 101 MB of heap, against 6 MB held as copies (note 123). To UTF-16 and back
+ * answer in memory: 50 such answers kept 101 MB of heap, against 6 MB held as copies (note 721). To UTF-16 and back
  * keeps every code unit, a lone surrogate too.
  */
 const own = (s) => (typeof s === 'string' ? Buffer.from(s, 'utf16le').toString('utf16le') : s);
@@ -89,7 +89,7 @@ const charsIn = (list) => list.reduce((n, x) => n + x.value.length, 0);
 /**
  * The values this window's copies hid, by the key a part holds them under (a tab's copy, say): `hold` replaces what a key
  * held (an empty list leaves it holding nothing), so the same value held under two keys stays while either holds it.
- * What it keeps is bounded, for a window that stays open (note 123, How much a window holds): each string a copy of its
+ * What it keeps is bounded, for a window that stays open (note 721, How much a window holds): each string a copy of its
  * own, so a value cut from a long answer keeps none of the answer; no value over 4,096 characters; and at most
  * `maxValues` values, of `maxChars` characters in all, under all the keys, past which the oldest go, whatever their key.
  * A value's age is when its key first held it, kept while that key holds it again.
@@ -202,7 +202,7 @@ function whereOf(w) {
 }
 
 /**
- * The window's one hide of an MCP answer (note 126): the socket's `hide`, for a filter or a terminal's hook program,
+ * The window's one hide of an MCP answer (note 723): the socket's `hide`, for a filter or a terminal's hook program,
  * and `service.hideAnswer`, for a tab, in this process. The texts are hidden as one unit, ids kept, with the user's
  * exceptions and the handles (`hiding`), and what was hidden is held under `key`, with where it came from and when, the
  * newest 1,000; a value over 4,096 characters is hidden with no handle, and not held. A value known to be held is
@@ -247,7 +247,7 @@ function answerHider({ held, hiding, now = () => new Date() }) {
  * back: `any` → { any }, `holds` (a handle) → { holds }, `look` (texts) → { hits }, `value` → { value } or { refused },
  * `hide` (an MCP answer's texts, a filter's or a terminal's hook program's, with `hiding`) → { texts, notice } or
  * { refused }, anything else → {}. `ask({ values, command })` asks the user, true for Allow; `readProc` reads one
- * process (a hide's holder at its key's first hide only, note 126), and `readStarts` the starts of many at once, for
+ * process (a hide's holder at its key's first hide only, note 723), and `readStarts` the starts of many at once, for
  * the timer's sweep, as agentCommand's do.
  * @returns {Promise<{ path: string, close: () => Promise<void> }>}
  */
@@ -338,7 +338,7 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
     if (a && a.state === 'denied') return refused('no');
     return wait(a || newAsk(found, key), handle, c);        // a pending ask is shared
   }
-  // the holders' keys whose process a hide has read running: a holder is read at its key's first hide only (note 126),
+  // the holders' keys whose process a hide has read running: a holder is read at its key's first hide only (note 723),
   // and again once its key is dropped
   const read = new Set();
   const hideAnswer = answerHider({ held, hiding, now });
@@ -349,7 +349,7 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
   /**
    * The timer's sweep: drops what the holders that have gone held, and their reads, a holder that holds nothing among
    * them. The key is 'process:<pid>:<start>', its process no longer there; all the holders' starts are read at once
-   * (one ps on macOS). A hide reads its holder at the key's first hide only (note 126), so a gone holder's values stay
+   * (one ps on macOS). A hide reads its holder at the key's first hide only (note 723), so a gone holder's values stay
    * up to a sweep longer.
    */
   function sweepHolders() {
@@ -367,7 +367,7 @@ function startSecretServer({ dir, held, ask, readProc = procOf, readStarts = sta
    * { op: 'hide', texts, fields, holder: { pid, start }, where: { item }, hits }: the texts hidden by the window's one
    * hide (answerHider), given the first 100 hits (as many as a look gives), and held under the holder's key
    * 'process:<pid>:<start>' while its process runs: a filter's, or the Claude Code a terminal's hook program runs under.
-   * That process is read at the key's first hide only (note 126): one not running then is refused, and what was held
+   * That process is read at the key's first hide only (note 723): one not running then is refused, and what was held
    * under its key dropped; one that goes later is left to the sweep, and its hides are answered until then. Any other
    * member is not read.
    */
@@ -475,7 +475,7 @@ function askText({ values, command }) {
 /** s in single quotes for sh, a ' in it written '\''. */
 const shQuote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
-const SHIM_ABOUT = "Agentic Works' aw-secret (note 123): gives an agent's command a value hidden in a copy, once the user allows it.";
+const SHIM_ABOUT = "Agentic Works' aw-secret (note 721): gives an agent's command a value hidden in a copy, once the user allows it.";
 
 /**
  * Writes <dir>/<name> (0700), a command that is this VS Code's own Node running `script`, told the windows' socket
@@ -507,11 +507,11 @@ function writeShim({ dir, execPath, script, socketDir: sockets, name = 'aw-secre
 /**
  * The secretValues service the other parts use, and this window's server for it. service: the shim's path, the handle
  * function (under the user's key), the user's exceptions, hold/release for what a copy hid, and hideAnswer for a tab's
- * MCP answer (note 126): the window's one hide (answerHider), what it hid held under the key given until that key is
+ * MCP answer (note 723): the window's one hide (answerHider), what it hid held under the key given until that key is
  * released, null once the service is disposed. On Windows, or when the key or the shims cannot be written, no shim, no
  * handles and no hideAnswer, and nothing is held: the copies get the short placeholder. `ready` settles once the server
  * listens, and rejects, saying why, when there is no server. The server hides an MCP answer's texts with the same hide
- * for aw-mcp-filter (note 124), whose shim, beside aw-secret's, is `filterShim` (null when there is none), and for a
+ * for aw-mcp-filter (note 722), whose shim, beside aw-secret's, is `filterShim` (null when there is none), and for a
  * terminal's hook program.
  */
 function startSecretValues({ globalStorage, extensionPath, execPath, exceptions, ask, platform = process.platform, home = os.homedir() }) {
@@ -527,7 +527,7 @@ function startSecretValues({ globalStorage, extensionPath, execPath, exceptions,
     key = loadKey(windowsDir(home));
     shim = writeShim({ dir: globalStorage, execPath, script: path.join(extensionPath, 'bin', 'aw-secret.js'), socketDir: sockets });
     filterShim = writeShim({ dir: globalStorage, execPath, script: path.join(extensionPath, 'bin', `${FILTER_NAME}.js`), socketDir: sockets,
-      name: FILTER_NAME, about: `Agentic Works' ${FILTER_NAME} (note 124): an MCP server in front of another, hiding secrets in its answers.` });
+      name: FILTER_NAME, about: `Agentic Works' ${FILTER_NAME} (note 722): an MCP server in front of another, hiding secrets in its answers.` });
   } catch (e) {
     return { service: off, ready: Promise.reject(new Error(`no handles in this window's copies: ${(e && e.message) || e}`)), dispose() {}, filterShim: null };
   }

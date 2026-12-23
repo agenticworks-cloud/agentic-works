@@ -28,7 +28,7 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
   assert.deepStrictEqual(M.parseUsageResponse({ limits: [{ kind: 'session', percent: 9, resets_at: 'a' }, { kind: 'weekly_scoped', percent: 2, resets_at: 'b', scope: { model: { display_name: 'Fable' } } }] }),
     [{ kind: 'session', percent: 9, resetsAt: 'a', model: null }, { kind: 'weekly_scoped', percent: 2, resetsAt: 'b', model: 'Fable' }], 'legacy shape');
   for (const bad of [null, 'x', {}, { error: { type: 'authentication_error' } }]) assert.strictEqual(M.parseUsageResponse(bad), null);
-  // an Enterprise seat billed per use (note 205; seen 2026-12-05): every window null, the list empty, and the spend for
+  // an Enterprise seat billed per use (note 230; seen 2026-12-05): every window null, the list empty, and the spend for
   // the billing period in extra_usage, its amounts in minor units, as Claude Code reads it. With no window, the spend is
   // the reading: the share used rounded to a whole percent
   const SEAT = { five_hour: null, seven_day: null, seven_day_opus: null, seven_day_sonnet: null, limits: [],
@@ -93,7 +93,7 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     fs.rmSync(home, { recursive: true, force: true });
   }
 
-  // ---- a folder's meter reads that folder's login (note 205): a sign-in's folder of its own, its login what the usage
+  // ---- a folder's meter reads that folder's login (note 230): a sign-in's folder of its own, its login what the usage
   // endpoint is asked with
   {
     const home = mk(), folder = path.join(home, '.config', 'agentic-works', 'profiles', 'p-1', 'claude'), calls = [];
@@ -187,7 +187,7 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.strictEqual(on({}), false, 'nothing set: subscription');
     assert.strictEqual(on({ CLAUDE_CODE_USE_BEDROCK: '1' }), true, 'environment decides when settings are silent');
     for (const off of ['0', 'false', '']) assert.strictEqual(on({ CLAUDE_CODE_USE_BEDROCK: off }), false);
-    assert.strictEqual(M.createMeter({ home, env: { CLAUDE_CODE_USE_BEDROCK: '1' } }).envNote, undefined, 'no note of a switch: the footer has none (note 205)');
+    assert.strictEqual(M.createMeter({ home, env: { CLAUDE_CODE_USE_BEDROCK: '1' } }).envNote, undefined, 'no note of a switch: the footer has none (note 230)');
     write(home, '.claude/settings.json', { env: { CLAUDE_CODE_USE_BEDROCK: '0' } });
     assert.strictEqual(on({ CLAUDE_CODE_USE_BEDROCK: '1' }), false, 'settings win over the environment');
     write(home, '.claude/settings.json', { env: { CLAUDE_CODE_USE_BEDROCK: 1 } });
@@ -315,7 +315,7 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: 'token-expired' });
     assert.deepStrictEqual([s.action, s.lines], ['login', ['Claude usage unavailable: the Claude login has expired or was refused; sign in again.']]);
 
-    // a seat's spend this period (note 205; Sean, 2026-12-05: "read 97%"): the share left, as a percent, coloured as a
+    // a seat's spend this period (note 230; Sean, 2026-12-05: "read 97%"): the share left, as a percent, coloured as a
     // window is; no countdown, the answer giving no date. The money in the hover, the usage panel's row and the lines
     const SPEND = (o) => [Object.assign({ kind: 'spend', percent: 9, resetsAt: null, model: null, used: 4550, limit: 50000, decimals: 2, currency: 'USD', enabled: true }, o)];
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: SPEND() }, { now: NOW });
@@ -338,7 +338,7 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.deepStrictEqual([s.stale, s.lines], [true, ['Claude usage: the plan reports no limits.', 'Showing the last reading: could not reach api.anthropic.com.']]);
 
     s = M.summarize({ mode: 'cost', backend: 'api', apiCredentials: false, cost: null });
-    assert.deepStrictEqual([s.backendLabel, s.backendWarn, s.text, 'backendTitle' in s], ['API', true, '—', false], 'no title of a switch: the footer has none (note 205)');
+    assert.deepStrictEqual([s.backendLabel, s.backendWarn, s.text, 'backendTitle' in s], ['API', true, '—', false], 'no title of a switch: the footer has none (note 230)');
     const cost = { session: { tokens: 1.2e6, cost: 4.5 }, today: { tokens: 5.2e6, cost: 18.94 }, latestModel: 'us.anthropic.claude-opus-5', days: [], models: new Map([['a', { cost: 1 }], ['b', { cost: 9 }]]) };
     s = M.summarize({ mode: 'cost', backend: 'api', apiCredentials: true, cost });
     assert.deepStrictEqual([s.text, s.backendWarn, s.cost.models.map((m) => m.model)], ['opus-5 5.2M $18.9', false, ['b', 'a']]);

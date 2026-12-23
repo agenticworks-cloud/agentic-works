@@ -1,5 +1,5 @@
 'use strict';
-// Open chat (design note 111): what a Teams chat or channel tab sends to Perch's perch.openItemChat, and the line to
+// Open chat (design note 224): what a Teams chat or channel tab sends to Perch's perch.openItemChat, and the line to
 // show when the chat did not open in this window. Perch finds the chat and shows it, or makes it with its box empty
 // and this sentence naming the conversation kept for its first message; this file only words the conversation. A
 // message's Ask sends the same, with a line naming the message for the chat's box (messageLine).
@@ -12,8 +12,8 @@ const COMMAND = 'perch.openItemChat';
  * @param ref   the tab's { kind, id, teamId? }
  * @param conv  what Conversations.conv gives: { kind, id, name, members } or { kind, id, teamId, team, name }
  * @param chat  a chat's Graph record, if the chat list has it yet
- * @param o.hide  (text) → the text with its secrets hidden (note 123): the names in the spec go through it
- * @param o.tldr  the conversation's TL;DR made ahead (note 129), which Ask draws at the end of the chat; none, no key
+ * @param o.hide  (text) → the text with its secrets hidden (note 721): the names in the spec go through it
+ * @param o.tldr  the conversation's TL;DR made ahead (note 630), which Ask draws at the end of the chat; none, no key
  */
 function conversationSpec(ref, conv, chat, meId, { hide = (t) => t, tldr = null } = {}) {
   const isChannel = ref.kind === 'channel';
@@ -90,7 +90,7 @@ async function ask(vscode, spec) {
 
 /**
  * The spec for the conversation a copy of chirp's holds (mirror.js's head: its name and ids), as its Ask would send it;
- * null for any other text. For a tab whose first turn read the copy (note 111, *A tab that read an item*).
+ * null for any other text. For a tab whose first turn read the copy (note 224, *A tab that read an item*).
  * @param text  the file's text, or its start
  * @param o     { getChat(id), meId }
  */

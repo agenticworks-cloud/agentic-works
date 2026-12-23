@@ -1,5 +1,5 @@
 'use strict';
-// The company's own Claude Code hooks (note 131): the company file's `hooks` list (src/company.js) as settings for a Claude
+// The company's own Claude Code hooks (note 820): the company file's `hooks` list (src/company.js) as settings for a Claude
 // tab's launch, where they rank above the user's own settings. Each runs its program with this window's Node, so the
 // machine needs no node of its own; the program's output, exit code and stderr go back to Claude Code as they are (an
 // input rewritten, a call denied, a note). Without the program or the Node, the call goes on.

@@ -1,7 +1,7 @@
 'use strict';
 // jira.ticketView "atlassian": a click opens the ticket in the Atlassian extension's issue page (atlassian.atlascode), a soft
 // dependency with jay's own tab as the fallback. jay still mirrors the ticket for the agent, and follows that page's editor tab
-// to know when it is the ticket in front (design 101, "Which view opens a ticket").
+// to know when it is the ticket in front (design 410, "Which view opens a ticket").
 const { KEY_RE } = require('./ticket');
 const { createFrontSignal } = require('./front');
 
@@ -61,13 +61,13 @@ function createAtlassianView(o) {
   /**
    * Fetches and mirrors key; on a click (or in front, focused) marks it seen. In a focused window, the click's own load, or
    * a load of the ticket in the active editor, makes it current.jira: one only on screen in another group is fetched again
-   * but keeps its time (root note 113). Throws if it can't be read.
+   * but keeps its time (note 250). Throws if it can't be read.
    */
   async function load(key, clicked) {
     const g0 = gen;
     const { file } = await tickets.loadAndMirror(key);
     // switched off meanwhile: no copy, nothing seen, no word to Perch; the ticket's own file stays, as switching off keeps
-    // the items' own files (root note 113)
+    // the items' own files (note 250)
     if (disposed) return;
     if (g0 !== gen) { mirror.closed(key); return; }
     // closed while loading, with no jay tab for it: the file goes, as at the close

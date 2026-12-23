@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createNeedsStore } = require('../src/needsStore');
@@ -152,7 +153,7 @@ test('a write the folder refuses is logged and goes no further', { skip: process
   assert.strictEqual(t.logged.length, 1);
 });
 
-// ---- Needs you, ahead (note 129): which rows want a TL;DR, and keeping one
+// ---- Needs you, ahead (note 630): which rows want a TL;DR, and keeping one
 const TL = (to, lines = ['L1']) => ({ lines, count: 1, unit: 'message', to, at: '2026-11-17T12:00:00.000Z' });
 const fact = (id, time, o) => Object.assign({ id, time, from: 'Ben Carter', text: 'x', tip: 'x' }, o);
 const marked = (s) => s.split('SECRET').join('[secret hidden: x]');
@@ -230,7 +231,7 @@ test("render: a stored TL;DR of another shape (a window of another build wrote i
   assert.strictEqual(t.view().drawn[0].tldr, null);
 });
 
-test("render hands on the rows it drew, as made, for the list of what needs him (note 129); none while the folder isn't the account shown", () => {
+test("render hands on the rows it drew, as made, for the list of what needs him (note 630); none while the folder isn't the account shown", () => {
   const t = setup({ tldrOn: () => true });
   const tldr = TL(REC.theirs.time, ['Ben asks you to look.']);
   t.n.signedIn('me'); t.other.put(Object.assign({}, REC, { tldr }));
@@ -244,7 +245,7 @@ test("render hands on the rows it drew, as made, for the list of what needs him 
   assert.strictEqual(t.view().drawn, null, 'signed out');
 });
 
-// ---- Not for you (note 132): the fold, what is wanted and kept, Needs me, Clear all and the counts
+// ---- Not for you (note 610): the fold, what is wanted and kept, Needs me, Clear all and the counts
 const { createCounts, dayOf } = require('../src/counts');
 const KIM = { key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee', face: 'k', hidden: false,
   theirs: { id: 'k1', time: '2026-11-17T11:30:00Z', from: 'Kim Lee', text: 'Thanks!', tip: 'Thanks!' } };

@@ -3,7 +3,7 @@
 // object, the person's budget, on stdout; progress and errors on stderr; exit 0 with the object, 2 when the person
 // didn't finish signing in, anything else a failure. It is run by keyCommand's runner. Its stdout is parsed and dropped:
 // never logged, posted to a page or kept. A reason is the helper's last stderr line, masked, or one of the words below.
-// (Design: docs/notes/204-gateway-budget.md, "The company's budget command".)
+// (Design: docs/notes/231-profiles.gateway-budget.md, "The company's budget command".)
 const { runHelper, maskReason, unprefix } = require('./keyCommand');
 
 const READ_TIMEOUT_MS = 120000;
@@ -29,7 +29,7 @@ function parseExtra(x) {
   return { name: x.name, left: x.left, until, shared: x.shared === true };
 }
 
-/** The helper's text as a Reading, or null when it isn't a budget (204's table). Unknown keys are ignored. */
+/** The helper's text as a Reading, or null when it isn't a budget (231's table). Unknown keys are ignored. */
 function parseBudget(text) {
   let o;
   try { o = JSON.parse(String(text).trim()); } catch (_) { return null; }

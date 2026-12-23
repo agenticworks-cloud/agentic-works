@@ -2,7 +2,7 @@
 
 Each merge into main that the review passed (or that Sean allowed) becomes one commit of the public repo, under its
 PR's title, with the tags and releases. The design, and why it is as it is, is
-[note 119](../../docs/notes/119-going-public.md), "Publishing". The extension is Agentic Works; its public repo is
+[note 910](../../docs/notes/910-repo.going-public.md), "Publishing". The extension is Agentic Works; its public repo is
 `agenticworks-cloud/agentic-works`, and this one is the private repo that was renamed `awp`.
 
 ## What runs where
@@ -22,7 +22,7 @@ PR's title, with the tags and releases. The design, and why it is as it is, is
 - The job reads the private repo (contents, statuses, pull requests) with the workflow's own token. It reads nothing
   from the run that started it.
 - **The App's token**: a GitHub App of the organization, "Agentic Works Publisher", installed on the public repo
-  and, since note 138, the site repo (below). Its key is a secret and its id a variable of the environment `publish`.
+  and, since note 930, the site repo (below). Its key is a secret and its id a variable of the environment `publish`.
   A step of the job makes an installation token for the public repo alone (`actions/create-github-app-token`), good
   for an hour at most; the next step passes it to `publish.js` in its environment, and it is never printed. No other
   step has the key.
@@ -32,13 +32,13 @@ PR's title, with the tags and releases. The design, and why it is as it is, is
   the site repo too, and a second step of the job makes an installation token for it alone, contents write only, no
   workflows permission; neither token can write to the other repo. The site repo's ruleset lets only the App push.
   Why it is as it is, its summary words and its switch-over:
-  [note 138](../../docs/notes/138-the-site-through-review.md). `make release-site` makes the installer's branch of
+  [note 930](../../docs/notes/930-site.through-review.md). `make release-site` makes the installer's branch of
   awp for a PR.
 - It does not merge anything: that is the review's ([security review](../security-review/README.md)).
 
 ## The files
 
-[Which file does what](../../docs/notes/119-going-public.md#which-file-does-what), in note 119: the script
+[Which file does what](../../docs/notes/910-repo.going-public.md#which-file-does-what), in note 910: the script
 `publish.js` and its parts here, each with a test in `test/`; the workflow; the workflows' tests, which read
 `publish.yml` too (`.github/security-review/test/workflows.test.js`).
 
@@ -55,6 +55,6 @@ env -u AGENTIC_WORKS_TOPIC_RULE make test
 ## Setup
 
 The App, the environment `publish`, its key and id, and the order of the switch-over:
-[The App](../../docs/notes/119-going-public.md#the-app) and
-[The switch-over](../../docs/notes/119-going-public.md#the-switch-over), in note 119. The steps on GitHub and in the
-Console are Sean's.
+[The App](../../docs/notes/910-repo.going-public.md#the-app) and
+[The switch-over](../../docs/notes/910-repo.going-public.md#the-switch-over), in note 910. The steps on GitHub and in
+the Console are Sean's.

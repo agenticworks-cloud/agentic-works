@@ -3,6 +3,7 @@
 // are faked as in recorder.test.js. No microphone.
 // a run that stops before it prints 'AUDIO REPLACE OK' fails: with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 // a temp home: activating the extension makes the reminders' desk, which prunes ~/.config/agentic-works/notify
 process.env.HOME = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'aw-audio-home-'));
 const assert = require('assert');

@@ -1,5 +1,5 @@
 'use strict';
-// usageShare: one usage reading per sign-in, kept in a file every window reads (note 205, "One reading for every window").
+// usageShare: one usage reading per sign-in, kept in a file every window reads (note 230, "One reading for every window").
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

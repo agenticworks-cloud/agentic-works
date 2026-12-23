@@ -45,7 +45,7 @@ function createSavedTabs(o) {
     /** The tab's page has a typed, unsent draft (or no longer has): kept, so a tab brought back with no page is known to. */
     dirtied(id, on) { const e = find(id); if (e && !!e.dirty !== !!on) { e.dirty = !!on; save(); } },
     /**
-     * One thread tab at a time (note 117): the tabs of this type VS Code brought back after a reload but hasn't shown,
+     * One thread tab at a time (note 320): the tabs of this type VS Code brought back after a reload but hasn't shown,
      * which have no page to close, are closed in the editor, all but the tab in front in `column` (the one just opened).
      * None is when an entry with no page may hold a draft: which waiting tab is which can't be told, as all are labelled
      * alike. The caller closes its own pages first, and calls this only when none of them is left but the one kept.

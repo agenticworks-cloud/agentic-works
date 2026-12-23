@@ -1,5 +1,5 @@
 'use strict';
-// "Needs you" (design note 121): which chats are waiting on Sean. Pure functions only: the poller gathers the facts,
+// "Needs you" (design note 620): which chats are waiting on Sean. Pure functions only: the poller gathers the facts,
 // the store keeps the records, and these decide what is a fact, how records merge and which of them are rows.
 const { htmlToText } = require('./html');
 const { tipOf, tldrShape, VERDICT_KINDS, verdictShape, placeOf } = require('./ahead');
@@ -28,7 +28,7 @@ function fromPerson(m) {
 
 /** What the rows and the tooltip need of one message. `extra` adds keys such as `postId`. */
 function factOf(m, extra, hide = (t) => t) {
-  // hidden before either cut, so no piece of a secret is left at a cut's edge (note 123)
+  // hidden before either cut, so no piece of a secret is left at a cut's edge (note 721)
   const text = hide(htmlToText(m.body && m.body.content));
   return Object.assign({
     id: m.id,
@@ -132,7 +132,7 @@ function merge(stored, incoming) {
   const rank = (t) => (tldrShape(t) ? ms(t.to) : -Infinity);
   const tl = [s.tldr, incoming.tldr].filter(Boolean).reduce((a, t) => (!a || rank(t) >= rank(a) ? t : a), null);
   // the verdict on the later message wins, then the later made, a tie giving the incoming; one that fails verdictShape
-  // loses to any that passes (note 132)
+  // loses to any that passes (note 610)
   const vrank = (v) => (verdictShape(v) ? [ms(v.for), ms(v.at)] : [-Infinity, -Infinity]);
   const vnot = (a, b) => (a[0] !== b[0] ? a[0] < b[0] : a[1] < b[1]);   // a ranks below b
   const vd = [s.verdict, incoming.verdict].filter(Boolean)
@@ -252,7 +252,7 @@ function asksQuestion(text) {
 }
 
 /**
- * The ids of the people's messages by others that call him by his first name (note 132's count of what a looser rule
+ * The ids of the people's messages by others that call him by his first name (note 610's count of what a looser rule
  * would let in): made at or after `dayStart` and after his newest among them, with no @mention of him (that rule has it
  * already) and `firstName` as a word: any case, no letter or digit (of any script) on either side, its own characters
  * taken literally. A message missing a body or a time never throws; no first name finds none.
@@ -277,7 +277,7 @@ function nameCalls(messages, meId, firstName, dayStart) {
 }
 
 /**
- * The counts of one view (note 132), as [name, key] pairs: `teams.<rule>.in` for each row (counts.js keeps a key once a
+ * The counts of one view (note 610), as [name, key] pairs: `teams.<rule>.in` for each row (counts.js keeps a key once a
  * day, so a row counts `in` on each day it is drawn), with `on` (the filter) the verdict on the row's message as
  * `down.<kind>` (no, and no question) or `up`, only on the day it was made (`today`, as counts.js's dayOf), so once for
  * each verdict (Ruling 14); then, for each row of `before` (the rows drawn last time; null: none) whose key and `at` are

@@ -1,6 +1,6 @@
 'use strict';
 // One Claude usage reading per sign-in, kept in a file every window on the machine reads, so that the usage endpoint is
-// asked once for all of them and a refusal holds them all (note 205, "One reading for every window"). No VS Code
+// asked once for all of them and a refusal holds them all (note 230, "One reading for every window"). No VS Code
 // dependency: meterHost drives it.
 //
 // A file, ~/.config/agentic-works/usage/claude.json for ~/.claude and claude-<hash>.json for a folder of its own, holds

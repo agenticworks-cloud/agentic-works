@@ -157,7 +157,7 @@ CASK = r"""case " $* " in *" install "*" visual-studio-code "*)
 esac
 """
 
-# On Linux every `code` call starts with Agentic Works' own three folders (note 107); stub_log() drops them, so the
+# On Linux every `code` call starts with Agentic Works' own three folders (note 811); stub_log() drops them, so the
 # tests of what is called read as before, and TestOwnVSCode reads raw_log() to check they are there.
 OWN_FOLDERS = re.compile(r"^code --user-data-dir \S+/data --extensions-dir \S+/extensions --shared-data-dir \S+/shared( |$)")
 MARK_LINE = re.compile(r"^  [✓–✗] ")
@@ -1014,7 +1014,7 @@ class _Served(_Installer):
 
 
 class TestOwnVSCode(_Served):
-    """On Linux, Agentic Works' own VS Code (note 107): every `code` call carries its three folders, under
+    """On Linux, Agentic Works' own VS Code (note 811): every `code` call carries its three folders, under
     ${XDG_DATA_HOME:-~/.local/share}/agentic-works/<slug>; the user's own VS Code is never called."""
 
     def own_env(self, **extra: str) -> dict[str, str]:
@@ -1119,7 +1119,7 @@ class TestOwnVSCode(_Served):
     QUIT = f"Quit Acme Works and start it again, to use Agentic Works {VERSION} with its windows under its own icon in the dock."
 
     def test_quit_and_start_again_when_its_launcher_is_from_before_the_dock(self) -> None:
-        """The dock (note 107): a VS Code that a launcher from before it started keeps VS Code's window class until it
+        """The dock (note 811): a VS Code that a launcher from before it started keeps VS Code's window class until it
         is started again; a reload isn't enough. The line names the app to quit."""
         name = ("--name", "Acme Works")
         rc, out = self.run_pipe(self.own_env(), "--no-open", *name)
@@ -1156,7 +1156,7 @@ class TestOwnVSCode(_Served):
         self.assertIn(f"couldn't write {launcher}", out)
         self.assertNotIn(self.QUIT, out)
 
-    # ---- the launcher step (Task 3 of note 107's Linux build)
+    # ---- the launcher step (Task 3 of note 811's Linux build)
 
     PNG = b"\x89PNG\r\n\x1a\n fake"
 
@@ -1190,7 +1190,7 @@ class TestOwnVSCode(_Served):
         self.assertLess(_index(lines, "✓ Agentic Works"), _index(lines, "✓ Launcher"))
 
     def test_launcher_names_its_windows(self) -> None:
-        """The dock (note 107): the launcher starts VS Code with SNAP_INSTANCE_NAME, its slug, so VS Code names its
+        """The dock (note 811): the launcher starts VS Code with SNAP_INSTANCE_NAME, its slug, so VS Code names its
         windows' class <slug>_code; one already set (another launcher's, say) is replaced."""
         rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
         self.assertEqual(rc, 0, out)
@@ -1203,7 +1203,7 @@ class TestOwnVSCode(_Served):
         self.assertEqual(self.raw_log(), ["code acme-works", "code acme-works"])
 
     def test_desktop_entry_claims_its_windows(self) -> None:
-        """The dock (note 107): GNOME's dock shows a window under the desktop entry whose StartupWMClass is the window's
+        """The dock (note 811): GNOME's dock shows a window under the desktop entry whose StartupWMClass is the window's
         class, so its windows show under its icon, apart from the user's own VS Code's."""
         rc, out = self.run_pipe(self.own_env(), "--no-open", "--name", "Acme Works")
         self.assertEqual(rc, 0, out)
@@ -1285,7 +1285,7 @@ class TestOwnVSCode(_Served):
         self.assertIn(f"  ✗ Launcher: {other} is another command; run the installer with another --name", out)
         self.assertEqual(other.read_text(), mine)
 
-    # ---- the company's mark on the AI activity bar, put in by the launcher as it starts VS Code (note 107)
+    # ---- the company's mark on the AI activity bar, put in by the launcher as it starts VS Code (note 811)
 
     BIRD = "<svg>the bird, as shipped</svg>\n"
     MARK = "<svg>the company's mark</svg>\n"
@@ -1820,7 +1820,7 @@ class TestVSCodeOpen(_Served):
     """VS Code open while extensions change (2026-11-27): asked once to close its local windows when the standalone
     extensions go (they'd clash with Agentic Works); an update only says to reload the local windows; a Remote window
     (the same app here, so not told apart) is never waited for. VS Code is opened only by a first install."""
-    # (the standalone step is macOS's: on Linux, Agentic Works has a VS Code of its own; note 107)
+    # (the standalone step is macOS's: on Linux, Agentic Works has a VS Code of its own; note 811)
 
     def served_env(self, path: str = "good.vsix", **extra: str) -> dict[str, str]:
         return self.env("macos", self.STUBS, real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/{path}", **extra)
@@ -1885,7 +1885,7 @@ class TestVSCodeOpen(_Served):
 
 class TestStandalone(_Served):
     """check_standalone: the four standalone extensions go before Agentic Works comes, or Agentic Works doesn't come."""
-    # (the standalone step is macOS's: on Linux, Agentic Works has a VS Code of its own; note 107)
+    # (the standalone step is macOS's: on Linux, Agentic Works has a VS Code of its own; note 811)
 
     def served_env(self, path: str = "good.vsix", **extra: str) -> dict[str, str]:
         return self.env("macos", self.STUBS, real=("curl",), AGENTIC_WORKS_INSTALL_VSIX_URL=f"{self.url}/{path}", **extra)
@@ -2735,7 +2735,7 @@ class TestApplePython(_Installer):
 
     def test_a_python3_that_isnt_apples_placeholder_brings_nothing(self) -> None:
         # none at all (not on a Mac as Apple ships it, nor on Linux): as before, the step says to install one
-        # (macOS only: --profile is gone on Linux, note 107)
+        # (macOS only: --profile is gone on Linux, note 811)
         for os_name, how in (("macos", "install it (Homebrew: brew install python)"),):
             with self.subTest(os=os_name):
                 self.log.write_text("")
@@ -2977,7 +2977,7 @@ class TestLook(_Installer):
 
 
     def test_linux_leaves_the_users_vscode_as_it_is(self) -> None:
-        """The real helper on Linux (note 107): the user's own settings and state stay byte for byte; the look and the
+        """The real helper on Linux (note 811): the user's own settings and state stay byte for byte; the look and the
         icons go into Agentic Works' own VS Code."""
         user = self.home / ".config" / "Code" / "User"
         (user / "globalStorage").mkdir(parents=True)
@@ -3079,7 +3079,7 @@ class TestLook(_Installer):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.opens(), [])
         self.assertIn("--no-sandbox", out)  # how to start it
-        # The helper edits the user data dir the code calls use: Agentic Works' own (note 107).
+        # The helper edits the user data dir the code calls use: Agentic Works' own (note 811).
         self.assertEqual(self.logged("user-dir "), [f"user-dir {self.home}/.local/share/agentic-works/agentic-works/data/User"] * 2)
 
     def test_rerun_is_all_already(self) -> None:
@@ -3132,7 +3132,7 @@ CLAUDE_REPOS = ("agenticworks-cloud/trivialpowers", "anthropics/claude-plugins-o
 
 
 class TestSkillPacks(_Installer):
-    """ensure_skill_packs (note 116, Installing): the three packs installed for Claude Code and Codex, Trivialpowers alone on."""
+    """ensure_skill_packs (note 251, Installing): the three packs installed for Claude Code and Codex, Trivialpowers alone on."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -3393,7 +3393,7 @@ class TestSkillPacks(_Installer):
 
     def test_codex_list_is_read_for_the_packs_marketplaces_only(self) -> None:
         """Codex's whole list, signed in to ChatGPT, first downloads its remote plugin catalog wherever its copy is over 3
-        hours old: 165 MB, about 90 s, with nothing on the screen turning (Sean, upgrading to 1.1.40, 2026-12-12; note 116).
+        hours old: 165 MB, about 90 s, with nothing on the screen turning (Sean, upgrading to 1.1.40, 2026-12-12; note 251).
         One marketplace's list is read from what is on disk."""
         self.codex_ready(b'[plugins."pstack@open-pstack"]\nenabled = false\n')
         rc, out = self.run_pipe(self.make_env(claude=False, codex=True))

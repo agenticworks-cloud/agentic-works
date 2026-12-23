@@ -1,6 +1,6 @@
 'use strict';
 // The time line of a "current" copy: when its item was brought to the front, as the last of its leading '#' lines, so an
-// agent can tell which of several copies is the newest (design 113). One file, copied byte for byte into the Jira, Repos
+// agent can tell which of several copies is the newest (design 250). One file, copied byte for byte into the Jira, Repos
 // and Teams parts.
 const PREFIX = '# Brought to the front: ';
 

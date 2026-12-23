@@ -2,14 +2,14 @@
 // The thread tabs: one webview panel for each email thread, read from the mailbox when it opens and again after every
 // check, kept in workspaceState so that tabs come back (savedTabs.js). The page (media/thread.js) draws what is posted
 // here; bodies, names and subjects are other people's words, so nothing here turns them into markup, and a link opens
-// only when it is https. An email is shown as it's written (note 117): its HTML is made a tree here, in a worker
+// only when it is https. An email is shown as it's written (note 320): its HTML is made a tree here, in a worker
 // (htmlTreeWorker.js), and the page builds the email from that tree with only what can't run or load
 // (media/emailHtml.js), parsing nothing; its pictures come from here as data, those sent with it from the mailbox, those
 // on the web after his Show pictures (pictures.js); a junk email's never, and it shows as text. The reply
 // box under the messages sends through reply.js. Ask (ask.js) opens the thread's Claude chat through the Agents part,
 // from the footer and from a message.
 //
-// A reply is never posted twice, in one window or in several on one store folder (note 117). Each thread has one record
+// A reply is never posted twice, in one window or in several on one store folder (note 320). Each thread has one record
 // of its reply in the store, changed only under its lock (store.update): `pendingId` names the reply (the page's id for
 // its Send, kept across Retries), `attempt` counts its POSTs, `triedAt` is when the latest left or turned unclear, and
 // `settled` ('sent' | 'refused') says how it ended, for 10 minutes. Every POST follows a won update that made the record
@@ -32,7 +32,7 @@ const { htmlTreeOf, stopHtmlTrees, DEADLINE_MS } = require('./htmlTreeWorker');
 const ask = require('./ask');
 const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
 
-// the page's rules for a link to the Jira part (note 130), written into it before its own scripts
+// the page's rules for a link to the Jira part (note 411), written into it before its own scripts
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
 const VIEW_TYPE = 'pigeon.thread';
@@ -68,7 +68,7 @@ const STRING_COPY = 17;
 // a read goes through its emails' HTML for as long as the worker gives one tree at most, its first tree that long and
 // each after it what's left: the emails it hasn't reached by then, or whose tree that cut short (or the worker's wait
 // for other reads' trees), show as text till the next read; and a read that overtakes another has what's left of that
-// one's time. So a thread shows in 2 s whatever its emails' HTML, and whatever else is read (note 117)
+// one's time. So a thread shows in 2 s whatever its emails' HTML, and whatever else is read (note 320)
 const READ_MS = DEADLINE_MS;
 /** Why an email's HTML has no tree, as the log says it (htmlTree's `over`): the email shows as text. */
 const noTree = (over) => (over === 'time' ? `An email's HTML took too long to go through (over ${DEADLINE_MS / 1000} s): it shows as text`
@@ -128,7 +128,7 @@ class Threads {
    *                        Email's own
    * @param o.htmlTree(html) an email's tree, for tests; optional, made in the worker (htmlTreeWorker.js)
    * @param o.readClock()   the clock a read's time is told by, in ms, for tests; optional, performance.now
-   * @param o.tldrOf(conversationId) the thread's TL;DR made ahead (note 129), or null: Ask sends it; optional
+   * @param o.tldrOf(conversationId) the thread's TL;DR made ahead (note 630), or null: Ask sends it; optional
    * @param o.log(line)
    */
   constructor(o) {
@@ -266,7 +266,7 @@ class Threads {
   }
 
   /** Every thread read is written anew. Copies were switched on again: the one in front is current again. With
-   *  `front: false` (a TL;DR came, changed or went, note 129), no thread was brought to the front: current.email is
+   *  `front: false` (a TL;DR came, changed or went, note 630), no thread was brought to the front: current.email is
    *  written again only while it shows that thread, with its time line, as at any write. */
   recopy({ front = true } = {}) {
     for (const tab of this.tabs.values()) {
@@ -342,7 +342,7 @@ class Threads {
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'thread.js'));
     // an email's box: its cleaner, before the page, and its stylesheet, which the page puts inside the box: named, and
     // as its text, of which the page makes one stylesheet that is there before Chromium lays a box out (a stylesheet
-    // linked in the box comes after, and the box is all laid out again then: twice the time, note 117)
+    // linked in the box comes after, and the box is all laid out again then: twice the time, note 320)
     const emailJs = webview.asWebviewUri(vscode.Uri.joinPath(media, 'emailHtml.js'));
     const emailCss = webview.asWebviewUri(vscode.Uri.joinPath(media, 'emailHtml.css'));
     let emailStyle = '';
@@ -813,7 +813,7 @@ class Threads {
     return this._fromRecord(tab, { answers, looked });
   }
 
-  // ---- Ask: the thread's Claude chat, through the Agents part's perch.openItemChat (note 117) ----
+  // ---- Ask: the thread's Claude chat, through the Agents part's perch.openItemChat (note 320) ----
 
   /** Whether the command is there; once it is, it stays so. */
   async _checkChat(tab) {
@@ -842,7 +842,7 @@ class Threads {
     if (tab.chatTimer.unref) tab.chatTimer.unref();
   }
 
-  /** The thread's TL;DR (note 129) for Ask, asked at the click: none when it has none, or the TL;DRs are off. */
+  /** The thread's TL;DR (note 630) for Ask, asked at the click: none when it has none, or the TL;DRs are off. */
   _tldrFor(tab) { return this.tldrOf ? this.tldrOf(tab.id) : null; }
 
   /** The footer's Ask: opens the thread's chat, and says under the footer where it is when it is not here. */

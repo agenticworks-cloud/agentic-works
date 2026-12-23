@@ -156,7 +156,7 @@ test("Needs you's seen list holds under one look-back start; a new start (the fo
   assert.deepStrictEqual([gets(), heard], [2, ['a', 'a']], 'fetched once more under the new start, and heard, then never again');
 });
 
-// ---- the two searches, his own hits, and replies (design 101, "Polling and mentions", 2026-12-22)
+// ---- the two searches, his own hits, and replies (design 310, "Polling and mentions", 2026-12-22)
 const { nameQuery, MENTIONED_QUERY, parentFromLink } = require('../src/mentions');
 const T0 = () => Date.parse('2026-12-22T00:00:00Z');
 const at = (h) => `2026-12-22T${h}:00:00Z`;

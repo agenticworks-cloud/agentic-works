@@ -1,6 +1,7 @@
 'use strict';
 // Terminal `claude`'s settings (~/.claude/settings.json): what each way wants there, the plan against what is there and
 // what Agentic Works wrote before, the write, and the gateway address kept current. Throwaway home directories only.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

@@ -35,7 +35,7 @@ const stateOf = (over = {}) => ({
   title: 'Acme Works', checkedAt: NOW, checkedText: 'Checked 14:30', checking: false, rows: rowsOf(ANSWERS), pick: null,
   controls: CONTROLS, tools: [{ id: 'acme365', name: 'Acme 365', state: 'notConnected', canSignIn: true }], ...over,
 });
-// Agents' rows, one per profile (note 205), and the state with them in Claude's place and Add's place, as the host sends it
+// Agents' rows, one per profile (note 230), and the state with them in Claude's place and Add's place, as the host sends it
 const PROFILE_ROWS = [
   { id: 'profile:company', name: 'Acme', vendor: 'claude', way: 'gateway', company: true, walkthrough: false, removable: false, state: 'connected', who: 'Acme AI Gateway' },
   { id: 'profile:p-1', name: 'claude (personal)', vendor: 'claude', way: 'signIn', company: false, walkthrough: false, removable: true, state: 'signedOut', reason: 'Signed out.' },
@@ -188,6 +188,24 @@ test("What it stopped shows only for a row that isn't connected and isn't unchec
   assert.deepStrictEqual(labels(ANSWERS, 'tools'), ['Now', 'What it stopped', 'What Sign In does']);
 });
 
+test('Publish Company File… stands beside Check all, with and without a company file row, and posts publish', () => {
+  const p = page();
+  const top = p.d.getElementById('top');
+  const label = 'Publish Company File…';
+  assert.ok(p.button(top, label), 'there before the first state');
+  p.state(stateOf());   // no company file row: the one publishing for the first time has none
+  assert.strictEqual(p.row('companyFile'), null);
+  assert.deepStrictEqual([...top.querySelectorAll('button')].map((b) => b.textContent), ['Check all', label]);
+  const b = p.button(top, label);
+  assert.ok(b.classList.contains('secondary'));
+  assert.strictEqual(b.title, 'Makes one file of your setup, to give everyone at your company.');
+  p.out.length = 0;
+  b.click();
+  assert.deepStrictEqual(p.out, [{ type: 'publish' }]);
+  p.state(stateOf({ rows: [], checking: true }));
+  assert.ok(p.button(top, label) && !p.button(top, label).disabled, 'no row drawn, and a check out: still there');
+});
+
 test('Check all posts checkAll, and reads Checking all… until a state with checking false', () => {
   const p = page();
   p.state(stateOf());
@@ -325,7 +343,7 @@ test("a removable row has Rename and Remove; the company's has neither; Add come
     ...[['signIn', 'p-1'], ['signIn', 'p-c'], ['deviceCode', 'p-c'], ['change', 'p-k'], ['change', 'p-1'], ['rename', 'p-1'], ['remove', 'p-k']].map(([action, id]) => ({ type: 'profile', action, id })),
     { type: 'profile', action: 'add' },
   ]);
-  // the company's sign-in profile (note 133): Sign In alone, as it can't be changed, renamed or removed
+  // the company's sign-in profile (note 821): Sign In alone, as it can't be changed, renamed or removed
   p.state(profileState([{ id: 'profile:company-sign-in', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', company: true, walkthrough: false, removable: false, state: 'signedOut' }, ...PROFILE_ROWS]));
   assert.deepStrictEqual(labels('profile:company-sign-in'), ['Sign In']);
   p.out.length = 0;

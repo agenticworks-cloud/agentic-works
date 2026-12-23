@@ -1,5 +1,5 @@
 'use strict';
-// Row state (design 101, "States"): the first matching rule of the state table decides the row.
+// Row state (design 530, "States"): the first matching rule of the state table decides the row.
 const { summaryForHead } = require('./reviewSummary');
 
 // 4 (needs human review) waits on someone else, as 8 does: not in the badge.
@@ -41,12 +41,12 @@ function rowState(pr) {
       ask(`check the failing \`${failed[0].name}\` check on PR ${ref} (${pr.url})`));
   }
   // A review bot that may not approve can hold a commit status pending until a person approves: once its blockers
-  // are on the head, a pending commit status waits on that person, not on checks. Check runs still count (design 101,
+  // are on the head, a pending commit status waits on that person, not on checks. Check runs still count (design 530,
   // "States", rule 6).
   const waitsOnPerson = !!(summary && summary.blockers > 0);
   const running = checks.some((c) => c.state === 'pending' && !(waitsOnPerson && c.commitStatus));
   // A request for changes on an older commit is about to be replaced when checks (the reviewer among them) are still
-  // running on the head: show them running until the new review lands (design 101, "States", rule 5).
+  // running on the head: show them running until the new review lands (design 530, "States", rule 5).
   const requests = (pr.reviews || []).filter((r) => r.state === 'CHANGES_REQUESTED');
   const staleRequest = running && requests.length > 0 && !requests.some((r) => r.commitOid === pr.headOid);
   if (pr.reviewDecision === 'CHANGES_REQUESTED' && !staleRequest) {
@@ -72,7 +72,7 @@ function rowState(pr) {
   }
   if (!['CLEAN', 'UNSTABLE', 'HAS_HOOKS'].includes(pr.mergeState)) {
     if (pr.reviewDecision === 'REVIEW_REQUIRED') return out(8, '8', 'needs human review', 'dim', { kind: 'open' }, true, ['A review is required before merging.']);
-    // Blocked only by a rule on commit messages, which a squash merge meets: mergeable, that way alone (design 101,
+    // Blocked only by a rule on commit messages, which a squash merge meets: mergeable, that way alone (design 530,
     // "Why a PR is blocked"). `whyBlocked` is null when it wasn't read.
     const why = pr.mergeState === 'BLOCKED' ? pr.whyBlocked : null;
     if (why && why.squash) return out(9, '9', 'merge', 'green', { kind: 'merge', method: 'SQUASH' }, true, why.reasons);

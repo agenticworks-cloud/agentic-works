@@ -3,6 +3,7 @@
 // a run that stops before it prints 'SESSIONS OK' fails: on a wait that never ends, with nothing left to keep it
 // running, node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const S = require('../src/sessionStore');
@@ -134,7 +135,7 @@ function rollout(home, day, id, lines, mtime) {
   assert.deepStrictEqual(await S.forkSession('claude', 'c-2', { dir: '/w', sdk: fsdk, title: '  gate run  (fork) ' }), { id: 'c-9', title: 'gate run (fork)' });
   assert.deepStrictEqual(forks.pop(), ['c-2', { dir: '/w', title: 'gate run (fork)' }], 'the whole conversation, under the new name');
   assert.deepStrictEqual(await S.forkSession('claude', 'c-2', { dir: '/w', sdk: fsdk, title: 'gate run (fork)', upTo: 'a-7' }), { id: 'c-9', title: 'gate run (fork)' });
-  assert.deepStrictEqual(forks.pop(), ['c-2', { dir: '/w', title: 'gate run (fork)', upToMessageId: 'a-7' }], 'up to and including that message (note 208)');
+  assert.deepStrictEqual(forks.pop(), ['c-2', { dir: '/w', title: 'gate run (fork)', upToMessageId: 'a-7' }], 'up to and including that message (note 221)');
   await assert.rejects(S.forkSession('codex', 'x', { dir: '/w' }), /Codex sessions cannot be forked here/);
   await assert.rejects(S.forkSession('claude', '', { dir: '/w', sdk: fsdk }), /has not started yet/);
   await assert.rejects(S.forkSession('claude', 'c-2', { dir: '/w', sdk: {} }), /cannot fork a session/);
@@ -188,7 +189,7 @@ function rollout(home, day, id, lines, mtime) {
   assert.deepStrictEqual(S.codexEvents(roll.join('\n')), expected, 'each thing once: Codex records a message both as an item and as an event');
   assert.deepStrictEqual([S.codexEvents(''), S.codexEvents(null), S.claudeEvents(null)], [[], [], []]);
 
-// ---- note 208: each turn of a record ends with a line, which knows the turn's last message
+// ---- note 221: each turn of a record ends with a line, which knows the turn's last message
 const CM = (type, content, uuid, o) => Object.assign({ type, uuid, session_id: 's-1', parent_tool_use_id: null, message: { role: type, content } }, o);
 const turns = [
   CM('assistant', [{ type: 'text', text: 'the end of a turn cut short' }], 'a0'),
@@ -207,7 +208,7 @@ assert.deepStrictEqual(S.claudeEvents(turns, null, { turns: true }), [
   { kind: 'user', text: 'second', queued: false }, { kind: 'turnEnd', at: 'u2', session: 's-1' },
 ], "a turn ends before the next prompt, and at the end; never at a sub-agent's message");
 assert(!S.claudeEvents(turns).some((e) => e.kind === 'turnEnd'), 'only when asked');
-// ---- note 129: the TL;DR block sent ahead of his words is drawn again as the TL;DR it was
+// ---- note 630: the TL;DR block sent ahead of his words is drawn again as the TL;DR it was
 {
   const IL = require('../src/itemLines');
   const t = { lines: ['Ben Carter asks about the Acme invoice.', 'Ana Silva has not answered.'], count: 12, unit: 'message', to: '2026-12-17T14:01:00.000Z' };
@@ -243,7 +244,7 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
   assert.deepStrictEqual(await S.loadTranscript('codex', 'hhh', { home, limit: 3 }), { events: expected.slice(5), earlier: 5, phase: null }, 'the most recent, and how many came before');
   assert.deepStrictEqual(await S.loadTranscript('codex', 'hh', { home }), { events: [], earlier: 0, phase: null }, 'an id is matched whole');
   assert.deepStrictEqual(await S.loadTranscript('codex', 'gone', { home: path.join(home, 'nowhere') }), { events: [], earlier: 0, phase: null });
-  // a thread's whole record, read at once (a thread handed over whole, note 205): none for a thread with no file, or no
+  // a thread's whole record, read at once (a thread handed over whole, note 230): none for a thread with no file, or no
   // sessions folder at all. Asked to tell them apart (strict), a sessions folder that can't be listed is not "no record"
   assert.deepStrictEqual([S.codexTranscript('hhh', { home }), S.codexTranscript('hhh', { home, strict: true })], [expected, expected]);
   assert.deepStrictEqual([S.codexTranscript('gone', { home, strict: true }), S.codexTranscript('gone', { home: path.join(home, 'nowhere'), strict: true })], [[], []]);
@@ -444,10 +445,10 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
   assert.deepStrictEqual(S.splitIde('why?\n\n<ide_context>\nActive file: src/a.js (javascript)\nSelection: lines 3-4\n```javascript\nconst a = 1;\n```\n</ide_context>'), { text: 'why?', tag: 'a.js:3-4' });
   assert.deepStrictEqual(S.splitIde('one line\n\n<ide_context>\nActive file: /tmp/x.py\nSelection: lines 7-7 (first 12000 characters)\n</ide_context>'), { text: 'one line', tag: 'x.py:7' });
   assert.deepStrictEqual([S.splitIde('plain'), S.splitIde(''), S.splitIde(undefined)], [{ text: 'plain' }, { text: '' }, { text: '' }]);
-  // and so are the files added to a message (note 114), whichever vendor's form, ahead of the IDE context's tag
+  // and so are the files added to a message (note 223), whichever vendor's form, ahead of the IDE context's tag
   const FILES = '\n\n<attached_files>\nThe user attached these files and folders to this message; read any whose contents are not included.\n@/a/b.txt\n@"/x y/z"\n</attached_files>';
   assert.deepStrictEqual(S.splitIde('see' + FILES), { text: 'see', tag: 'b.txt, z' });
-  // the file list (note 206, step 4): a past message is shown without it
+  // the file list (note 241, step 4): a past message is shown without it
   const LIST = '\n\n<codebase_files>\nFiles that may be relevant, found by searching this message by meaning:\nsrc/a.js:10-40\n</codebase_files>';
   assert.deepStrictEqual(S.splitIde('where do retries back off?' + LIST), { text: 'where do retries back off?' });
   assert.deepStrictEqual(S.splitIde('why?\n\n<ide_context>\nActive file: src/a.js (javascript)\nCursor: line 2\n</ide_context>' + LIST), { text: 'why?', tag: 'a.js' });
@@ -458,7 +459,7 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
   assert.deepStrictEqual(S.codexEvents(JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: FILES }, { type: 'input_text', text: '<environment_context>x</environment_context>' }] } })), [{ kind: 'user', text: '', queued: false, tag: 'b.txt, z' }], 'and a Codex one, while Codex\'s own blocks stay out');
   assert.strictEqual(S.parseRolloutHead([JSON.stringify({ type: 'session_meta', payload: { id: 't9', cwd: '/w', source: 'cli' } }), JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'fix this' + FILES }] } })].join('\n')).first, 'fix this', 'nor part of a thread\'s name');
   assert.deepStrictEqual(S.claudeEvents([{ type: 'user', message: { role: 'user', content: 'hangs\n\n<ide_context>\nActive file: docs/notes/658.md (markdown)\nCursor: line 7\n</ide_context>' } }]), [{ kind: 'user', text: 'hangs', queued: false, tag: '658.md' }], 'a Claude record too');
-  // the agent told of a skill pack switch (note 116): words never read back as the user's, after the IDE context or alone
+  // the agent told of a skill pack switch (note 251): words never read back as the user's, after the IDE context or alone
   const PACK = '\n\n<skill_pack>\n[From the editor, not from the user: the skill pack pstack was switched on for this chat.]\n</skill_pack>';
   assert.deepStrictEqual(S.splitIde('go on' + PACK), { text: 'go on' });
   assert.deepStrictEqual(S.splitIde('/trivialpowers:brainstorming x' + PACK), { text: '/trivialpowers:brainstorming x' });

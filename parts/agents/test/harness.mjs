@@ -109,7 +109,7 @@ let failed = 0;
   a.dispose();
 }
 {
-  // The secret check on tool output (note 112), against the real Claude Code. AWS's published example key is in neither
+  // The secret check on tool output (note 720), against the real Claude Code. AWS's published example key is in neither
   // the source nor a prompt: the prompts carry its base64 and the commands decode it. Only OK or FAILED and a reason are
   // printed, never a value. Every check runs in its own temp folder; the program and its check.json live in temp folders,
   // and its entries reach Claude Code through the SDK's `settings`, never through the user's own file.

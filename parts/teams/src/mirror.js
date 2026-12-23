@@ -1,8 +1,8 @@
 'use strict';
 // Each open conversation as a plain-text file under ~/.cache/agentic-works/copies/teams, so the agent beside chirp can
 // read it; and at the top of ~/.cache/agentic-works, current.teams as a copy of the one most recently in front (design
-// 101, "How the agent knows the open conversation"), and needs-you.teams, the list of what needs him, with each
-// conversation's TL;DR (note 129).
+// 310, "How the agent knows the open conversation"), and needs-you.teams, the list of what needs him, with each
+// conversation's TL;DR (note 630).
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
 const { htmlToText } = require('./html');
 const { quoteOf } = require('./quotes');
@@ -52,7 +52,7 @@ function block(m, indent, hide = (t) => t) {
 }
 
 /**
- * The header lines of the conversation's TL;DR (note 129), after the five that name it: its lines are hidden already,
+ * The header lines of the conversation's TL;DR (note 630), after the five that name it: its lines are hidden already,
  * and each is kept to one line, as the names above are. None without one, or with lines that are no list (a record
  * another build wrote).
  */
@@ -84,7 +84,7 @@ function formatChannel(conv, posts, hide = (t) => t, tldr = null) {
  *  @param holder secretHide's holderFor(): what is hidden, and what the copies hold (none: the short placeholder)
  *  @param open copiesOpen's list of the copies this window shows (none: this window is the only one)
  *  @param log told what the list could not do
- *  @param tldrOf(key) the conversation's TL;DR (note 129) by its Needs you record's key (keyOf's, never an entry's
+ *  @param tldrOf(key) the conversation's TL;DR (note 630) by its Needs you record's key (keyOf's, never an entry's
  *         held key), or null: a copy's header carries it */
 function createMirror({ dir, currentFile = path.join(dir, 'current.teams'), listFile = path.join(path.dirname(currentFile), LIST), enabled = () => true, now = Date.now, holder = holderFor(undefined), open = null, log = () => {}, tldrOf = () => null }) {
   // conversation id -> { path, open, key: held under, record: Needs you's key, tldrAt: the `at` of the TL;DR written }
@@ -119,7 +119,7 @@ function createMirror({ dir, currentFile = path.join(dir, 'current.teams'), list
     if (!e) { e = { path: desired, open: true, key: 'teams:' + keyOf(conv), record: keyOf(conv), tldrAt: null }; entries.set(conv.id, e); }
     e.open = true;
     const header = conv.kind === 'channel' ? `${conv.team} › ${conv.name}` : String(conv.name || '');
-    // the TL;DR as it is now (note 129); one that can't be had is none, and the copy is written all the same. Its `at`
+    // the TL;DR as it is now (note 630); one that can't be had is none, and the copy is written all the same. Its `at`
     // is kept before the write: a copy that can't be written is tried again at its tab's next read, not at each render
     const tldr = trace(() => tldrOf(e.record)) || null;
     e.tldrAt = tldr ? tldr.at : null;
@@ -167,7 +167,7 @@ function createMirror({ dir, currentFile = path.join(dir, 'current.teams'), list
       }
       return false;
     },
-    /** Writes needs-you.teams, the list of what needs him (note 129), unless its text is the one last written and the
+    /** Writes needs-you.teams, the list of what needs him (note 630), unless its text is the one last written and the
      *  file is still there: one removed from outside (another window's Sign Out or switch, or by hand) comes back. A
      *  write that fails is tried again at the next call, and logged once: again only after one has worked, or the list
      *  was dropped. Never throws. */

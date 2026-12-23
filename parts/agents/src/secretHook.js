@@ -1,5 +1,5 @@
 'use strict';
-// The program Claude Code runs as a command hook on each tool call made outside the extension's tabs (note 112). It
+// The program Claude Code runs as a command hook on each tool call made outside the extension's tabs (note 720). It
 // reads the hook's JSON on stdin and prints an answer. Inside a tab the tab's own hooks do the work, so it steps aside;
 // they keep a session's mark (Sends) in the same files, through markOutside and outsideOf.
 // It requires ./toolSecrets and node's own modules, and ./secretWindows, ./mcpOutput and ./agentCommand when they load:
@@ -13,11 +13,11 @@ const { execFileSync } = require('child_process');
 // then can't run: everything passes, and an output is said not checked, in words of the program's own (main, below).
 let T = null;
 try { T = require('./toolSecrets'); } catch { /* it can't run */ }
-// the look for held values (note 123), and a window's hide of an MCP answer (note 126): a missing or broken module
+// the look for held values (note 721), and a window's hide of an MCP answer (note 723): a missing or broken module
 // leaves no look, and no window asked
 let W = null;
 try { W = require('./secretWindows'); } catch { /* no look, no window */ }
-// an MCP server's answer as the texts aw-mcp-filter would hide (note 126): a missing or broken module leaves an MCP
+// an MCP server's answer as the texts aw-mcp-filter would hide (note 723): a missing or broken module leaves an MCP
 // answer said not checked
 let M = null;
 try { M = require('./mcpOutput'); } catch { /* MCP answers not checked */ }
@@ -35,7 +35,7 @@ const DEFAULTS = () => ({ enabled: false, ignore: [], commands: [], allowed: [] 
 // classifier may, dontAsk refuses it, and plan may be auto mode's still (the input says plan while auto mode's classifier
 // settles asks). An ask made in one of them is not remembered, so the call's output, if it runs, is checked.
 const SKIPS_ASKS = new Set(['bypassPermissions', 'auto', 'dontAsk', 'plan']);
-// An MCP answer's look and a window's hide of it, in all (note 126), well inside the 10 s Claude Code waits for the hook;
+// An MCP answer's look and a window's hide of it, in all (note 723), well inside the 10 s Claude Code waits for the hook;
 // each look request at most LOOK_MS
 const WINDOWS_MS = 6000, LOOK_MS = 1500;
 
@@ -147,7 +147,7 @@ const markFile = (dir, session) => {
 };
 
 /**
- * Mark a session as having got text from outside (Sends, note 112): read/<session>.txt, mode 600, holding where it
+ * Mark a session as having got text from outside (Sends, note 720): read/<session>.txt, mode 600, holding where it
  * first came from. A later mark keeps that and renews the file's time; marks not renewed for 30 days are removed when a
  * new one is written. A session with no id is never marked. Throws when the file can't be written.
  * @param {string} dir  the program's folder
@@ -211,7 +211,7 @@ function post(input, cfg, event, held) {
  * The check's settings for this call, or null when there is nothing to do: a tab's own call (it steps aside), the
  * extension gone, or the check off for the call's folder. `respond`, `heldFor` and `mcpRespond` all ask this. With
  * them, `exceptions`: the user's own, check.json's top level (none without it), by which the program hides an MCP
- * answer itself (note 126), as a window would by the user's.
+ * answer itself (note 723), as a window would by the user's.
  */
 function gate(input, o) {
   const env = o.env || {};
@@ -293,7 +293,7 @@ async function heldFor(input, o) {
   } catch { return []; }
 }
 
-/** Whether a hook call brings an MCP server's answer (mcpAnswer, note 126): its output, or its error when it failed. */
+/** Whether a hook call brings an MCP server's answer (mcpAnswer, note 723): its output, or its error when it failed. */
 function mcpOutput(input) {
   try {
     const event = input.hook_event_name;
@@ -302,7 +302,7 @@ function mcpOutput(input) {
 }
 
 /**
- * Who an MCP answer's values are held for (note 126): the hook's parent, `o.ppid`, as { pid, start }, when it is Claude
+ * Who an MCP answer's values are held for (note 723): the hook's parent, `o.ppid`, as { pid, start }, when it is Claude
  * Code and its start is read (`o.readProc`, agentCommand's unless given); else null.
  */
 function holderOf(o) {
@@ -312,7 +312,7 @@ function holderOf(o) {
 }
 
 /**
- * The answer for an MCP server's answer (note 126), hidden as aw-mcp-filter hides one: as one unit, ids kept, the notice
+ * The answer for an MCP server's answer (note 723), hidden as aw-mcp-filter hides one: as one unit, ids kept, the notice
  * first, and the turn goes on. The session is marked, and an asked call's output passes, as in `respond`; one past
  * MAX_CHECK_CHARS in all is said not checked. A failed call's error, and any answer of a Claude Code too old to take a
  * replacement or whose version can't be read, can't be replaced: what the program would hide decides, and no window is

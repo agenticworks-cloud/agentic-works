@@ -1,5 +1,5 @@
 'use strict';
-// Credentials: an Atlassian API token, or a token file another tool keeps (design 101, "Signing in").
+// Credentials: an Atlassian API token, or a token file another tool keeps (design 410, "Signing in").
 // jay never writes the token file; a refresh is the user's command, serialised across windows by lockDir/refresh.lock
 // (~/.local/share/agentic-works/jira), and by the old version's lock too while that folder is there (oldLockDir).
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');

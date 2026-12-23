@@ -1,5 +1,6 @@
 'use strict';
 // The page tab's host side: panels from the vscode stub, a scripted fake Confluence and writer, a real page mirror in a temp dir.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install } = require('./vscodeStub');
@@ -86,7 +87,7 @@ test('the render message carries the owner\'s linkRules', async () => {
   assert.deepStrictEqual(r.linkRules, rules);
 });
 
-test('the page runs the link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', async () => {
+test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, before its own scripts', async () => {
   const html = (await opened(setup())).webview.html;
   const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
@@ -302,8 +303,8 @@ test('links: Confluence pages open in jay with their comment, other https links 
   assert.deepStrictEqual(posted(panel, 'scrollTo'), [{ type: 'scrollTo', commentId: 'c1' }]);
 });
 
-// ruling 7 (note 130): the browser is given the address the page sent, a string, which VS Code opens as it is; a Uri's
-// query VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+// ruling 7 (note 411): the browser is given the address the page sent, a string, which VS Code opens as it is; a Uri's
+// query VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 320)
 const wrapSafe = (u) => 'https://nam02.safelinks.protection.outlook.com/?url=' + encodeURIComponent(u) + '&data=05%7C01%7C';
 /** What vscode.env.openExternal is given while fn runs. */
 async function givenToBrowser(fn) {

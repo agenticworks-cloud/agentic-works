@@ -1,5 +1,5 @@
 'use strict';
-// The company's own Claude Code hooks (src/companyHooks.js, note 131): the company file's `hooks` list as a Claude tab's
+// The company's own Claude Code hooks (src/companyHooks.js, note 820): the company file's `hooks` list as a Claude tab's
 // launch settings, each a command that runs its program with this window's Node, its output going back as it is.
 const assert = require('node:assert');
 const fs = require('node:fs');

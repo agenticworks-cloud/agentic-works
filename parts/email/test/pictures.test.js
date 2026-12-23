@@ -1,5 +1,5 @@
 'use strict';
-// The pictures of an email's box (src/pictures.js; note 117, *As it's written*): what is a picture, which web addresses
+// The pictures of an email's box (src/pictures.js; note 320, *As it's written*): what is a picture, which web addresses
 // may be fetched, which are an email's own (those the page draws from the email's tree), and the fetch of one.
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');

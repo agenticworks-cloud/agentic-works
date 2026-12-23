@@ -16,7 +16,7 @@ const ATTACHMENT_FIELDS = 'name,size,isInline';
 const WELL_KNOWN = ['inbox', 'sentitems', 'drafts', 'archive', 'deleteditems', 'junkemail'];
 const THREAD_MAX = 300;
 const THREAD_PAGE = 100;
-// an email's HTML, as it's written (note 117): read for a thread's newest 100, 25 to a page, as a page of HTML bodies is
+// an email's HTML, as it's written (note 320): read for a thread's newest 100, 25 to a page, as a page of HTML bodies is
 // larger than one of text; the pictures sent with an email, each of at most 3 MB, 30 at most, those not marked inline
 // 5 MB in all
 const HTML_MOST = 100;
@@ -59,13 +59,13 @@ function createMail({ graph, now = Date.now }) {
     return (m && m.internetMessageHeaders) || [];
   }
 
-  /** One email, with what Add rule judges it by (note 139). */
+  /** One email, with what Add rule judges it by (note 611). */
   const message = (id) => graph.get(`/me/messages/${enc(id)}?$select=${DELTA_FIELDS},parentFolderId,isDraft,internetMessageHeaders`);
 
   const sentSince = (iso) => graph.getAll(`/me/mailFolders/sentitems/messages?$filter=${enc('sentDateTime ge ' + iso)}&$select=${SENT_FIELDS}`);
 
   /** The Inbox's messages received at or after `iso`, every page, 100 to a page: the daily CC count's read (note
-   *  132). */
+   *  610). */
   const inboxSince = (iso) => graph.getAll(
     `/me/mailFolders/inbox/messages?$filter=${enc('receivedDateTime ge ' + iso)}&$select=${CC_FIELDS}&$top=100`);
 

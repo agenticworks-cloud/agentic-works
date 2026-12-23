@@ -1,5 +1,5 @@
 'use strict';
-// The dock (docs/notes/107): the launcher's SNAP_INSTANCE_NAME, and the CHROME_DESKTOP VS Code made of it, are dropped
+// The dock (docs/notes/811): the launcher's SNAP_INSTANCE_NAME, and the CHROME_DESKTOP VS Code made of it, are dropped
 // from the extension host's environment, so what Agentic Works starts (the agents, the helpers, an Electron program)
 // does not carry the name of its windows.
 const assert = require('node:assert');

@@ -1,5 +1,5 @@
 'use strict';
-// The PRs part's answers for a repo's tab (note 106, "The list", "The PR page"): what the Repos part draws, read with
+// The PRs part's answers for a repo's tab (note 520, "The list", "The PR page"): what the Repos part draws, read with
 // the account it names, checked before anything is read, and never a throw.
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
@@ -282,7 +282,7 @@ test('pullAct runs a link only while the panel\'s row still shows what the tab d
   const drawn = (await view.pullPage({ repo: 'acme/widgets', number: 45, account: 'lee' })).page.tracked;
   assert.deepStrictEqual([drawn.actionKind, drawn.text, drawn.extraText], ['prompt', 'changes requested', '2 unresolved comments']);
   const expect = { kind: drawn.actionKind, text: drawn.text };
-  // the row moves on while the tab is not told (note 106, call 35): approved and ready, its link is merge now
+  // the row moves on while the tab is not told (note 520, call 35): approved and ready, its link is merge now
   tracker.apply('lee', [{ ...pr(45), account: 'lee' }]);
   assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'action', expect }), false, 'the tab drew changes requested');
   assert.strictEqual(await view.pullAct({ repo: 'acme/widgets', number: 45, which: 'extra', expect: { text: drawn.extraText } }), false, 'the tab drew a second link');

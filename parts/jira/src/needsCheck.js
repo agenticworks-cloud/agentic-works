@@ -1,5 +1,5 @@
 'use strict';
-// "Needs you" (design note 122): its own polls of Jira and Confluence, the shared folder of records (needsStore.js),
+// "Needs you" (design note 621): its own polls of Jira and Confluence, the shared folder of records (needsStore.js),
 // the rules that make rows of them (needsYou.js), and this window's view (the sidebar's section and the badge). Rows
 // show only for the account this window shows, and only while the folder is that account's; only then does it write.
 const { LOOK_BACK_MS, ticketFacts, pageFacts, rowsOf, countsOf, badgeOf, clearPartial, isPerson } = require('./needsYou');
@@ -286,7 +286,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   }
 
   /**
-   * Note 132's relaxation, counted and not acted on: tickets he watches but isn't assigned, updated in the last 20
+   * Note 610's relaxation, counted and not acted on: tickets he watches but isn't assigned, updated in the last 20
    * minutes; each comment there by a person who isn't him and doesn't mention him counts `jira.watched.comment`, and
    * its ticket `jira.watched.ticket`. Reads only; nothing it throws reaches the caller.
    */

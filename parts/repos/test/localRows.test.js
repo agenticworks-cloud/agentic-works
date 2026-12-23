@@ -1,5 +1,5 @@
 'use strict';
-// Which rows stand for a path on this machine, and their place (note 101, "Several rows…").
+// Which rows stand for a path on this machine, and their place (note 510, "Several rows…").
 const assert = require('assert');
 const { localOf, rowsOf } = require('../src/localRows.js');
 const nodes = new Map(Object.entries({

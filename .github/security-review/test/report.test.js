@@ -116,7 +116,7 @@ test("a PR of Dependabot's: the comment says to test it, then merge it by hand, 
   for (const w of ['Nobody has run the tests on it', 'npm view <package> time', 'a week old', 'wait, or merge knowing',
     '`make deps` and `make test`', '`make test-package` if the root\'s lockfile changed',
     "`make deps` doesn't install `.github/security-review`'s packages", '`npm ci --ignore-scripts` there',
-    'note 118']) assert.ok(body.includes(w), w);
+    'note 911']) assert.ok(body.includes(w), w);
   assert.ok(body.endsWith('Then merge it by hand.'), 'the merge by hand comes last');
   assert.ok(!body.includes('.github/` yourself'), 'no word of .github/ when it changes nothing there');
   const both = renderComment({ sha: '4d1e0f2aaaa', outcome: 'dependabot',

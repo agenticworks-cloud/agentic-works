@@ -1,5 +1,5 @@
 'use strict';
-// Confluence @mentions of Sean (design 102, "Mentions"). CQL returns the content that mentions him now, not mention events:
+// Confluence @mentions of Sean (design 420, "Mentions"). CQL returns the content that mentions him now, not mention events:
 // a mention is new when an id appears that wasn't there before. The first search ever is the baseline. Later edits to
 // known ids never light. Content he wrote or last edited is skipped. The state is seen.json's confluence section
 // (events.conf()), merged across windows; what each hit is (title, page, who) is kept in memory from the last search.

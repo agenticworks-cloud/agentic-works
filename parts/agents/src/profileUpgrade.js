@@ -1,7 +1,7 @@
 'use strict';
 // Today's ways as profiles: on an existing install, the way a tab connects by becomes a profile once, without
 // duplicates; and the way Connect Claude saves, the walkthrough's profile, each time. Pure: no VS Code, no files.
-// Every function returns a new list. (Note 205.)
+// Every function returns a new list. (Note 230.)
 const P = require('./profiles');
 const { ANTHROPIC_KEY_FILE, OPENAI_KEY_FILE } = require('./claudeConnections');
 
@@ -74,7 +74,7 @@ function profileForWay(list, way, ctx = {}) {
  * file, key file, or AWS profile and region), so none is made twice; else the walkthrough's own, when it is of that way
  * and not the company's, edited to the new target (`edited`); else a new one, named as the upgrade names it (`made`).
  * That profile alone is marked, and it is Claude's last used; one marked before stays as it is, unmarked. But a
- * gateway key saved while the company names a sign-in profile (`ctx.companySignIn`, note 133) leaves a last used that
+ * gateway key saved while the company names a sign-in profile (`ctx.companySignIn`, note 821) leaves a last used that
  * is listed as it is, so new tabs stay where a sign-in done first in Get started put them.
  * @returns {{ list: object, id: string, edited: boolean, made: boolean }}
  */

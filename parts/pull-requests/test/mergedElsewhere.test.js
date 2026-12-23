@@ -1,5 +1,5 @@
 'use strict';
-// PRs merged outside kestrel (design 101, "Merged elsewhere").
+// PRs merged outside kestrel (design 530, "Merged elsewhere").
 const test = require('node:test'); const assert = require('node:assert');
 const { createMergeWatch } = require('../src/mergedElsewhere');
 

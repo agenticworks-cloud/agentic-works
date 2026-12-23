@@ -1,5 +1,5 @@
 'use strict';
-// The jay sidebar: a webview view, because the built-in tree can't bold or pulse a row (design 101, "The sidebar").
+// The jay sidebar: a webview view, because the built-in tree can't bold or pulse a row (design 410, "The sidebar").
 const vscode = require('vscode');
 const crypto = require('crypto');
 

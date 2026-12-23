@@ -1,5 +1,5 @@
 'use strict';
-// Why GitHub blocks a PR that is approved with its checks passed (design 101, "Why a PR is blocked"). A rule on commit
+// Why GitHub blocks a PR that is approved with its checks passed (design 530, "Why a PR is blocked"). A rule on commit
 // messages counts every commit of the branch, the "Merge branch …" ones an update adds included, but a squash merge makes
 // one commit: when that one's message meets the rule, the PR can merge that way, though GitHub still says BLOCKED.
 //

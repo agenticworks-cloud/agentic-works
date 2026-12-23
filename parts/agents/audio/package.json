@@ -3,7 +3,7 @@
   "displayName": "Agentic Works Audio",
   "icon": "media/icon.png",
   "description": "Microphone capture and, on a machine with a GPU, speech-to-text for Agentic Works' dictation, and desktop notifications for Agentic Works' meeting reminders. Runs on your local machine, so it works when the workspace is remote.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "agenticWorksFolders": 2,
   "publisher": "agenticworks",
   "license": "MIT",

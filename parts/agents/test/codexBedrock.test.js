@@ -31,7 +31,7 @@ assert.deepStrictEqual(B.configArgs(B.bedrockConfig({ provider: 'amazon-bedrock-
 assert.deepStrictEqual(B.configArgs({ web_search: 'disabled', n: 2, skip: undefined, 'a.b': { 'x y': 'q"t' } }), ['-c', 'web_search="disabled"', '-c', 'n=2', '-c', '"a.b"."x y"="q\\"t"']);
 assert.deepStrictEqual(B.configArgs({}), []);
 
-// ---- a tab's skill pack (note 116): the Codex client is given it as a raw --config, never as nested `config`
+// ---- a tab's skill pack (note 251): the Codex client is given it as a raw --config, never as nested `config`
 {
   const { CodexAgent } = require('../src/codexAgent');
   const { codexOverride } = require('../src/skillPacks');
@@ -40,7 +40,7 @@ assert.deepStrictEqual(B.configArgs({}), []);
   const o = client({ pluginOverride: codexOverride('pstack', null), bedrock: { provider: 'amazon-bedrock', region: 'us-east-1', profile: '' } });
   assert.deepStrictEqual(o.configOverrides, [codexOverride('pstack', null)]);
   assert.ok(o.config && !('plugins' in o.config), 'the Bedrock settings stay in config; the plugins are not there');
-  assert.strictEqual(client({}).env.AW_SECRET_WINDOW, String(process.pid), 'note 124: the window the tab belongs to');
+  assert.strictEqual(client({}).env.AW_SECRET_WINDOW, String(process.pid), 'note 722: the window the tab belongs to');
   assert.strictEqual(client({}).configOverrides, undefined, 'no pack given: no override');
   assert.deepStrictEqual(client({ pluginOverride: 'p', skillOverride: 's' }).configOverrides, ['p', 's']);
   assert.deepStrictEqual(client({ pluginOverride: 'p' }).configOverrides, ['p']);

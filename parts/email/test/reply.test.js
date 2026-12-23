@@ -1,5 +1,5 @@
 'use strict';
-// The reply (note 117): who it answers and goes to, the line above the box, and a replier that never sends one twice.
+// The reply (note 320): who it answers and goes to, the line above the box, and a replier that never sends one twice.
 // createReplier runs against a fake mail with no waiting (sleep and now injected); the tab's side (the pending reply in
 // the real store, a window reloading, a Retry) runs through Threads on a temp folder. No network, no real home folder.
 const test = require('node:test'); const assert = require('node:assert');

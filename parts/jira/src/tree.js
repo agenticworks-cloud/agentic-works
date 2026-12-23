@@ -1,5 +1,5 @@
 'use strict';
-// The epic -> task -> sub-task tree behind the sidebar, and the chain of a ticket for the agent file (design 101, "The sidebar").
+// The epic -> task -> sub-task tree behind the sidebar, and the chain of a ticket for the agent file (design 410, "The sidebar").
 const keyParts = (k) => { const i = String(k).lastIndexOf('-'); return [String(k).slice(0, i), Number(String(k).slice(i + 1))]; };
 function cmpKey(a, b) {
   const [pa, na] = keyParts(a), [pb, nb] = keyParts(b);
@@ -38,22 +38,25 @@ function nodeOf(issue, kind, children, meId, placeholders) {
 }
 const hasMine = (n) => n.mine || n.children.some(hasMine);
 
-// In sprint and version modes, member tasks without an epic sit under this key in `children` (design 101, "Periods").
+// In sprint and version modes, member tasks without an epic sit under this key in `children` (design 410, "Periods").
 const NOEPIC = '__noepic__';
 
+/** { groups, others }: others is true when nothing here is mine, but others have tickets here. */
 function buildTree({ epics, children, meId, mode, placeholders }) {
   const sorted = epics.slice().sort(byDueThenKeyDesc);
   const claimed = new Map(sorted.map((e) => [e, !(!e.assignee || isPlaceholder(e.assignee, placeholders))]));
   const nodes = new Map(sorted.map((e) => [e, nodeOf(e, 'epic', children, meId, placeholders)]));
-  const loose = kids(children, NOEPIC).map((c) => nodeOf(c, c.isSubtask ? 'subtask' : 'task', children, meId, placeholders));
+  // the open ones first: a sprint can hold a hundred closed tickets with no epic
+  const loose = kids(children, NOEPIC).map((c) => nodeOf(c, c.isSubtask ? 'subtask' : 'task', children, meId, placeholders)).sort((a, b) => a.done - b.done);
   const noEpic = (list) => (list.length ? [{ id: 'noepic', title: 'No epic', nodes: list }] : []);
   if (mode !== 'all') {
     const mine = sorted.map((e) => nodes.get(e)).filter(hasMine);
-    return { groups: [...(mine.length ? [{ id: 'mine', title: null, nodes: mine }] : []), ...noEpic(loose.filter(hasMine))] };
+    const own = [...(mine.length ? [{ id: 'mine', title: null, nodes: mine }] : []), ...noEpic(loose.filter(hasMine))];
+    return { groups: own, others: !own.length && sorted.length + loose.length > 0 };
   }
   const pick = (c) => sorted.filter((e) => claimed.get(e) === c).map((e) => nodes.get(e));
   const groups = [{ id: 'unclaimed', title: 'Unclaimed', nodes: pick(false) }, { id: 'claimed', title: 'Claimed', nodes: pick(true) }];
-  return { groups: [...groups.filter((g) => g.nodes.length), ...noEpic(loose)] };
+  return { groups: [...groups.filter((g) => g.nodes.length), ...noEpic(loose)], others: false };
 }
 
 function chainOf(key, index) {

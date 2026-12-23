@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path'); const crypto = require('crypto');
 const { createFaces } = require('../src/faces');

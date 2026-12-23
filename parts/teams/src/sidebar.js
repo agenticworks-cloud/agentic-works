@@ -1,11 +1,11 @@
 'use strict';
-// The chirp sidebar: a webview view, because the built-in tree can't bold or animate a row (design 101, "The chirp sidebar").
+// The chirp sidebar: a webview view, because the built-in tree can't bold or animate a row (design 310, "The chirp sidebar").
 const vscode = require('vscode');
 const crypto = require('crypto');
 
 // the page's buttons, and the commands they run
 const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
-// the Today section's clicks (note 128): Allow calendar, a meeting row, its Join, Week ↗
+// the Today section's clicks (note 313): Allow calendar, a meeting row, its Join, Week ↗
 const CALENDAR = new Set(['allowCalendar', 'openMeeting', 'joinMeeting', 'openCalendar', 'bell']);
 
 class Sidebar {
@@ -39,7 +39,7 @@ class Sidebar {
     view.webview.html = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}" src="${bell}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
-    // the view coming into sight (its page loaded, or shown again): Today reads (note 128)
+    // the view coming into sight (its page loaded, or shown again): Today reads (note 313)
     if (view.onDidChangeVisibility) view.onDidChangeVisibility(() => { if (view.visible) for (const fn of this.showers) fn(); });
     view.webview.onDidReceiveMessage((m) => {
       if (m && m.type === 'ready') {
@@ -56,7 +56,7 @@ class Sidebar {
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
       // Clear on a Needs you row: its record's key
       else if (m && m.type === 'clear' && m.key) for (const fn of this.clearers) fn(String(m.key));
-      // Needs me on a Not for you row, and Clear all on the part's head (note 132): the keys and times the check needs
+      // Needs me on a Not for you row, and Clear all on the part's head (note 610): the keys and times the check needs
       else if (m && m.type === 'needsMe' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.needsMeHandlers) fn({ key: m.key, at: m.at });
       else if (m && m.type === 'clearAll' && Array.isArray(m.rows)) {
         const rows = m.rows.filter((r) => r && typeof r.key === 'string' && typeof r.at === 'string').slice(0, 200).map((r) => ({ key: r.key, at: r.at }));
@@ -96,7 +96,7 @@ class Sidebar {
       const uri = vscode.Uri.file(this.faces.uriFor(key, name));
       return String(webview.asWebviewUri(this.faceV ? uri.with({ query: `v=${this.faceV}` }) : uri));
     };
-    // a meeting chat shows the calendar, a group chat two of its others (note 120, *Group chats*)
+    // a meeting chat shows the calendar, a group chat two of its others (note 330, *Group chats*)
     const withFace = (r) => {
       if (r.meeting) return Object.assign({}, r, { faceSrc: String(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'meeting.svg'))) });
       if (!this.faces) return r;

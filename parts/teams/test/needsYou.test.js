@@ -284,7 +284,7 @@ test('tldrMessages: his newest among the people ends what a run reads; oldest fi
     .map((x) => !!x.reason), [true, false]);
 });
 
-// Note 132: a verdict and Needs me on the records, and the rows that are in the fold
+// Note 610: a verdict and Needs me on the records, and the rows that are in the fold
 const VD = (f, o) => Object.assign({ asks: false, kind: 'thanks', for: f, at: f }, o);
 const KIM = (o) => rec(Object.assign({ key: 'chat:k', kind: 'oneOnOne', id: 'k', name: 'Kim Lee',
   theirs: fact('k1', at('11:00'), { from: 'Kim Lee', text: 'thanks!' }) }, o));

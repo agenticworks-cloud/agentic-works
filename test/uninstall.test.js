@@ -197,7 +197,7 @@ for (const older of [false, true]) {
   for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
 }
 
-// aw-mcp-filter's entries (note 124) put back as the servers' own in <home>/.claude.json, which Connect your tools
+// aw-mcp-filter's entries (note 722) put back as the servers' own in <home>/.claude.json, which Connect your tools
 // writes, and in the one in CLAUDE_CONFIG_DIR, Claude Code's then; in process and spawned; the rest of the file kept
 {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-uninstall-'));

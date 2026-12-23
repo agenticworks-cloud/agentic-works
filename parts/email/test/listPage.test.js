@@ -267,7 +267,7 @@ test('a row with a tip has it as its title; one without has none', () => {
   assert.ok(!rows[1].hasAttribute('title'));
 });
 
-// ---- Not for you (note 132): the threads a model is sure ask nothing of him, folded at the bottom of Needs you, each
+// ---- Not for you (note 610): the threads a model is sure ask nothing of him, folded at the bottom of Needs you, each
 // with its kind in its preview's place, Needs me beside its Clear, and Clear all on the line while it is open
 const foldRows = [
   row({ id: 'f1', name: 'Kim Lee', subject: 'Acme weekly', preview: 'a newsletter', clearable: true, fold: true, kind: 'newsletter', emailId: 'e1' }),
@@ -353,7 +353,7 @@ test('Not for you: none folded, no line; Needs you folded, it goes with it', () 
   assert.strictEqual(shown(p, foldHead(p)), false, 'Needs you folded');
 });
 
-// the side bar dragged closed (Agentic Works' note 101, 2026-12-20): the host hears when the view is at the side bar's
+// the side bar dragged closed (note 101, 2026-12-20): the host hears when the view is at the side bar's
 // minimum width, so it can tell a drag that shut the side bar from Ctrl+B
 test('the host hears when the view is at the side bar\'s minimum width, and when it is wide again', () => {
   const p = page();
@@ -392,7 +392,7 @@ test('a state arriving between press and release waits, so the click still opens
   assert.ok(rows().some((x) => x.textContent.includes('Di Ng')));
 });
 
-// ---- your own rules (note 139): Needs me on an Inbox row, Add rule's line, "your rule" and the mark
+// ---- your own rules (note 611): Needs me on an Inbox row, Add rule's line, "your rule" and the mark
 const ADDRESS = 'notifications@acmecharge.example', SUBJECT = 'Rate change at your station';
 const ADD_LINE = `In Needs you from now on: from ${ADDRESS}, with the subject "${SUBJECT}"`;
 const RULE_LINE = `Your rule: from ${ADDRESS}, with the subject "${SUBJECT}"`;
@@ -569,7 +569,7 @@ test('Needs me on an Inbox row is hidden until hover, and always there where not
   assert.ok(touch.some((r) => r.selectorText.split(',').map((s) => s.trim()).includes('.row .needs-me') && r.style.visibility === 'visible'));
 });
 
-// ---- focus on the lines (note 139, the final review): where it goes as a line opens, is drawn again and closes
+// ---- focus on the lines (note 611, the final review): where it goes as a line opens, is drawn again and closes
 const buttonIn = (root, label) => [...root.querySelectorAll('button')].find((b) => b.textContent === label);
 const bothKinds = (o) => state(Object.assign({ rows: inboxRows, needs: { count: 1, line: '1', rows: [ruleRow()], note: null } }, o));
 
@@ -630,7 +630,7 @@ test("OK, Cancel or Escape on the extension's line gives the focus back to its r
   assert.deepStrictEqual(p.errors, []);
 });
 
-// ---- the pass over the conditions (note 139, the final review): what each of them is for
+// ---- the pass over the conditions (note 611, the final review): what each of them is for
 const FAILED = { emailId: 'e2', kind: 'failed', text: "Couldn't reach Microsoft: no rule was added.", retry: true };
 const ADDING = { emailId: 'e2', kind: 'adding', text: 'Adding the rule…', retry: false };
 

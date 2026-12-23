@@ -1,5 +1,5 @@
 'use strict';
-// Draws the cube for Agents' profile icon (note 205, "A profile's icon") and writes the four SVG files into media/.
+// Draws the cube for Agents' profile icon (note 230, "A profile's icon") and writes the four SVG files into media/.
 // Run by hand with `node scripts/cubeIcon.js` after a change here; it is not shipped in the extension.
 const fs = require('fs');
 const path = require('path');

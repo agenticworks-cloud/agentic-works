@@ -45,7 +45,7 @@ test("an answer keeps only Row's fields, cut to size", () => {
 
 test("the rows come in Get started's order", () => {
   const ids = (over) => rowsOf(over).map((r) => r.id);
-  // with a company file GitHub comes after Claude, as on Get started (note 133)
+  // with a company file GitHub comes after Claude, as on Get started (note 821)
   assert.deepStrictEqual(ids({ company: ACME }), ['claude', 'github', 'tools', 'teams', 'jira', 'codex']);
   assert.deepStrictEqual(ids({}), ['claude', 'teams', 'jira', 'github', 'codex']);
   assert.deepStrictEqual(ids({ company: ACME, shown: { ...ALL, tools: false, claude: false } }), ['github', 'teams', 'jira', 'codex']);
@@ -212,7 +212,7 @@ test('as of', () => {
   assert.strictEqual(one('teams', { answers: { teams: { rows: [ok('teams')] } } }).asOfText, '');
 });
 
-// ---- the profiles' rows (note 205): Agents answers a row per profile, `profile:<id>`, in the pill's order
+// ---- the profiles' rows (note 230): Agents answers a row per profile, `profile:<id>`, in the pill's order
 
 const profile = (id, extra = {}) => ({ id: `profile:${id}`, state: 'connected', ...extra });
 const COMPANY_P = profile('company', { name: 'Acme', vendor: 'claude', way: 'gateway', company: true, walkthrough: false, removable: false, who: 'Acme AI Gateway' });
@@ -295,7 +295,7 @@ test("a profile row's details: what it stopped, and what its button does", () =>
   // a walkthrough profile that isn't the company's has Change… beside Connect Claude's control
   assert.deepStrictEqual(details(profile('p-w', { vendor: 'claude', way: 'apiKey', walkthrough: true })),
     [{ stopped: '', does: "Connect Claude's ways in, as on Get started.", change: NAME_ICON }]);
-  // the company's sign-in profile (note 133): its Sign In, and no Change…, as it is locked
+  // the company's sign-in profile (note 821): its Sign In, and no Change…, as it is locked
   assert.deepStrictEqual(details(profile('company-sign-in', { vendor: 'claude', way: 'signIn', company: true, state: 'signedOut' })),
     [{ stopped: 'New messages in Claude tabs.', does: "Runs Claude Code's sign-in for this profile, in a terminal." }]);
 });
@@ -326,7 +326,7 @@ test("Add a profile… comes after the profile rows, or stands in Claude's place
   assert.strictEqual(place({ company: ACME, answers: profiles(HOME_P), shown: { ...ALL, claude: false, codex: false } }), null);
 });
 
-// the company's file (note 137): its version, why not, or that it is behind what the company asks for
+// the company's file (note 822): its version, why not, or that it is behind what the company asks for
 const SRC = 'https://files.example.com/acme.agenticworks?sig=abc#frag';
 const cf = (sync, source = SRC) => one('companyFile', { company: ACME, shown: { ...ALL, companyFile: true }, companyFile: { source, sync } });
 

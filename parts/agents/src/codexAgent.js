@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 const EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' };
 
-/** OpenAI keys a shell may export, which no Codex process is given: a key reaches Codex only as a key profile's (note 205). */
+/** OpenAI keys a shell may export, which no Codex process is given: a key reaches Codex only as a key profile's (note 230). */
 const SHELL_KEYS = ['CODEX_API_KEY', 'OPENAI_API_KEY'];
 /**
  * The environment a Codex process runs in: this one's, as it is now, without SHELL_KEYS, so that a ChatGPT or Bedrock
@@ -82,7 +82,7 @@ class CodexAgent {
    * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
    * @param {string} [opts.topicRule]  the tab's topic rule file, named to the process as AGENTIC_WORKS_TOPIC_RULE
    * @param {boolean} [opts.handOffOnCross]  a thread that can't cross providers is said as `{ kind: 'crossed' }`, and the
-   *   turn ends, for the tab to hand its conversation over as text (note 205); without, a new thread starts empty
+   *   turn ends, for the tab to hand its conversation over as text (note 230); without, a new thread starts empty
    */
   constructor(opts) {
     this.opts = opts;
@@ -115,7 +115,7 @@ class CodexAgent {
    * as --config overrides (src/codexBedrock.js). */
   _client() {
     const o = { env: codexEnv() };
-    o.env.AW_SECRET_WINDOW = String(process.pid);   // the window this tab belongs to, for aw-mcp-filter (note 124)
+    o.env.AW_SECRET_WINDOW = String(process.pid);   // the window this tab belongs to, for aw-mcp-filter (note 722)
     // the tab's own topic rule file (skills/agentic-works-topic); one the window was started with is another tab's
     delete o.env.AGENTIC_WORKS_TOPIC_RULE;
     if (this.opts.topicRule) o.env.AGENTIC_WORKS_TOPIC_RULE = this.opts.topicRule;
@@ -124,7 +124,7 @@ class CodexAgent {
     // codebase search (codeindex/server.py) as one more MCP server, given as --config overrides: ~/.codex/config.toml is not touched
     const config = Object.assign({}, this.opts.bedrock ? bedrockConfig(this.opts.bedrock) : {}, this.opts.search ? { mcp_servers: { codebase: this.opts.search } } : {});
     if (Object.keys(config).length) o.config = config;
-    // the tab's skill pack (note 116): a raw --config, since the SDK writes a nested `config` as dotted keys Codex ignores
+    // the tab's skill pack (note 251): a raw --config, since the SDK writes a nested `config` as dotted keys Codex ignores
     const overrides = [this.opts.pluginOverride, this.opts.skillOverride].filter(Boolean);
     if (overrides.length) o.configOverrides = overrides;
     return new this.sdk.Codex(o);

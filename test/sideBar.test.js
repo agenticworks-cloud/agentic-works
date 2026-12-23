@@ -125,8 +125,10 @@ test('at a start: a command that fails is logged, and nothing throws', async () 
 // minimum width was dragged shut, not hidden with Ctrl+B; with agenticWorks.sideBar.keep on it is opened again
 // VS Code 1.148 decides at each mouse move of a drag whether the side bar shows, so a reopen while the button is still
 // down is hidden again by the next move (Sean, 2026-12-22: still hidden after a slow drag). So the reopen waits
-// DRAG_MS, then closes the side bar first, which puts VS Code's record of it back in step with the screen
-const REOPEN = (c) => ['workbench.action.closeSidebar', `workbench.view.extension.${c}`];
+// DRAG_MS, then closes the side bar first, which puts VS Code's record of it back in step with the screen.
+// It opens with VS Code's "Focus into Primary Side Bar", which shows the side bar on its last view and never switches:
+// a view hides at that width for a click on the activity bar too, and opening the old one by name undid the click
+const REOPEN = ['workbench.action.closeSidebar', 'workbench.action.focusSideBar'];
 
 test('dragged closed: opened again once the drag is over, closed first; the focus goes back to an active editor', async () => {
   const s = make({ keep: true, editorActive: () => true });
@@ -140,14 +142,14 @@ test('dragged closed: opened again once the drag is over, closed first; the focu
   assert.ok(DRAG_MS >= 400 && DRAG_MS <= 1000, 'long enough for a drag to end, short enough to feel at once');
   assert.ok(!s.t.list.some((h) => h.live && h.ms === WAIT_MS), 'no none waits behind a reopen');
   s.t.run(); await tick(); await tick();
-  assert.deepStrictEqual(s.ran, [...REOPEN('gannet'), 'workbench.action.focusActiveEditorGroup']);
+  assert.deepStrictEqual(s.ran, [...REOPEN, 'workbench.action.focusActiveEditorGroup']);
   s.mem.shown('gannet.main', true);   // back: the record stays
   s.t.run();
   assert.strictEqual(last(s), 'gannet');
   const n = make({ keep: true });
   n.mem.shown('jay.sidebar', true); n.mem.narrowed('jay.sidebar', true); n.mem.shown('jay.sidebar', false);
   n.t.run(); await tick(); await tick();
-  assert.deepStrictEqual(n.ran, REOPEN('jay'), 'no editor active: the view keeps the focus');
+  assert.deepStrictEqual(n.ran, REOPEN, 'no editor active: the view keeps the focus');
 });
 
 test('dragged closed: hidden again during the wait waits once more, from then; one reopen in all', async () => {
@@ -158,7 +160,7 @@ test('dragged closed: hidden again during the wait waits once more, from then; o
   assert.strictEqual(first.live, false, 'the first wait is dropped');
   assert.strictEqual(s.t.list.filter((h) => h.live && h.ms === DRAG_MS).length, 1);
   s.t.run(); await tick(); await tick();
-  assert.deepStrictEqual(s.ran, REOPEN('pigeon'));
+  assert.deepStrictEqual(s.ran, REOPEN);
 });
 
 test('dragged closed: shown again during the wait (dragged back out) or the window closing: no reopen', async () => {
@@ -190,6 +192,41 @@ test('dragged closed: nothing with the setting off, a view never at the minimum,
     assert.deepStrictEqual(s.ran, [], why);
     assert.strictEqual(last(s), 'none', `${why}: hidden for good, so none is recorded`);
   }
+});
+
+test('narrow, and another view picked on the activity bar: one of ours is left alone, and so is its record', async () => {
+  // ours showing after the first hides (the usual order), and before it (no wait is started at all)
+  const s = make({ keep: true, editorActive: () => true });
+  s.mem.shown('gannet.main', true); s.mem.narrowed('gannet.main', true);
+  s.mem.shown('gannet.main', false); s.mem.shown('pigeon.list', true);
+  s.t.run(); await tick(); await tick();
+  assert.deepStrictEqual([s.ran, last(s)], [[], 'pigeon']);
+  const b = make({ keep: true });
+  b.mem.shown('gannet.main', true); b.mem.narrowed('gannet.main', true);
+  b.mem.shown('pigeon.list', true); b.mem.shown('gannet.main', false);
+  assert.ok(!b.t.list.some((h) => h.live), 'no wait: another of ours shows');
+  b.t.run(); await tick(); await tick();
+  assert.deepStrictEqual([b.ran, last(b)], [[], 'pigeon']);
+});
+
+test('narrow, and a view not ours picked: the side bar comes back on that view, never the old one, and none is recorded', async () => {
+  const s = make({ keep: true });
+  s.mem.shown('jay.sidebar', true); s.mem.narrowed('jay.sidebar', true); s.mem.shown('jay.sidebar', false);
+  s.t.run(); await tick(); await tick();
+  assert.ok(!s.ran.some((c) => c.startsWith('workbench.view.extension.')), `no view opened by name: ${s.ran}`);
+  assert.deepStrictEqual(s.ran, REOPEN);
+  assert.strictEqual(last(s), 'jay', 'not yet: ours may be about to show');
+  const wait = s.t.list.find((h) => h.live && h.ms === WAIT_MS);
+  assert.ok(wait, 'none waits a second after the reopen');
+  s.t.run();
+  assert.strictEqual(last(s), 'none', 'none of ours showed: he is on a view not ours');
+  const d = make({ keep: true });   // the drag: ours shows after the reopen, so the record stays
+  d.mem.shown('jay.sidebar', true); d.mem.narrowed('jay.sidebar', true); d.mem.shown('jay.sidebar', false);
+  d.t.run(); await tick(); await tick();
+  d.mem.shown('jay.sidebar', true);
+  assert.ok(!d.t.list.some((h) => h.live), 'the wait for none is dropped');
+  d.t.run();
+  assert.strictEqual(last(d), 'jay');
 });
 
 test('dragged closed: a command that fails is logged; disposed (a window closing), nothing runs', async () => {

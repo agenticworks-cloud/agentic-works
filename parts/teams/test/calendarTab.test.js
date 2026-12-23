@@ -1,6 +1,7 @@
 'use strict';
-// The Calendar tab's host side (note 128, "The Calendar tab"): createCalendarTab with a fake read and fake timers, and
+// The Calendar tab's host side (note 313, "The Calendar tab"): createCalendarTab with a fake read and fake timers, and
 // its wiring in the extension against a fake vscode and a small fake Graph. Made-up meetings; the machine's zone.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');

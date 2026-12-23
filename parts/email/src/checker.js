@@ -1,5 +1,5 @@
 'use strict';
-// One check (note 117, "Which emails count"): the Inbox's changes since the last one, judged, then Sent Items for the
+// One check (note 320, "Which emails count"): the Inbox's changes since the last one, judged, then Sent Items for the
 // answers. No timers here: the poller says when. Made anew for each sign-in, so it asks for his addresses once.
 const { toHim, fromHim, senderIsAutomated, isEvent, headersAutomated, ruleMatches, fromOutside,
   senderConfirmed } = require('./rules');
@@ -49,7 +49,7 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
     return !headersAutomated(await headersOf(m));
   }
 
-  /** How an email counts: null when it doesn't. His own rules are asked first (note 139), and a match counts whatever
+  /** How an email counts: null when it doesn't. His own rules are asked first (note 611), and a match counts whatever
    *  today's rules say of it; from outside, it is marked unless Exchange confirmed the sender. */
   async function judge(m, mine, rules) {
     const rule = !fromHim(m, mine) && !isEvent(m) && rules.find((r) => ruleMatches(r, m, hide));

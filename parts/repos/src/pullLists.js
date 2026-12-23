@@ -1,5 +1,5 @@
 'use strict';
-// The PR lists the repos' tabs read last (note 106, "The PR list"): one file per account and repo in the part's storage
+// The PR lists the repos' tabs read last (note 520, "The PR list"): one file per account and repo in the part's storage
 // folder, with the lists of the branches read last, the latest first, so a tab draws the list it had at once, closed or
 // reloaded, while it reads the list again. A list is checked as it is kept and as it is read back; a file that does not
 // check counts as none, and the next list kept replaces it. No method throws.

@@ -284,7 +284,7 @@ class ReleaseSiteTest(unittest.TestCase):
             self.assertEqual(list((repo / ".git").glob("*index*")), [repo / ".git" / "index"])
 
     def test_release_site_refuses_a_main_without_site(self):
-        # before the switch-over (note 138): main has no site/, so a branch adding site/install alone would be wrong
+        # before the switch-over (note 930): main has no site/, so a branch adding site/install alone would be wrong
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "awp"
             repo.mkdir()
@@ -301,7 +301,7 @@ class ReleaseSiteTest(unittest.TestCase):
             before = (self.git(repo, "for-each-ref"), self.git(repo, "count-objects", "-v"))
             out = self.run_site(repo, SCRIPT)
             self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)   # the recipe's exit 1; make's is 2
-            self.assertIn("main has no site/ yet: merge the site's files first (note 138).", out.stdout)
+            self.assertIn("main has no site/ yet: merge the site's files first (note 930).", out.stdout)
             self.assertEqual((self.git(repo, "for-each-ref"), self.git(repo, "count-objects", "-v")), before)
             self.assertEqual(list((repo / ".git").glob("*index*")), [repo / ".git" / "index"])
 

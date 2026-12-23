@@ -105,7 +105,7 @@ test('a row from Graph shows the hidden subject and preview', () => {
   assert.strictEqual(row.preview, 'use [secret ' + 'hidden: AWS access key]');
 });
 
-// ---- the tooltip (note 129)
+// ---- the tooltip (note 630)
 const { tipOf } = require('../src/ahead');
 const TL = { lines: ['Ben wants the job looked at.'], count: 1, unit: 'email', to: '2026-12-05T08:00:00.000Z', at: '2026-12-05T08:01:00.000Z' };
 
@@ -127,7 +127,7 @@ test('a stored tldr of another shape is no TL;DR and never throws', () => {
   }
 });
 
-// ---- the fold and the counts (note 132)
+// ---- the fold and the counts (note 610)
 const { foldOf, countsOf } = require('../src/list');
 const { dayOf } = require('../src/counts');
 const VER = (over) => Object.assign({ asks: false, kind: 'newsletter', for: local(5, 9, 0), at: local(5, 9, 1) }, over);
@@ -202,7 +202,7 @@ test('countsOf: a Codex verdict counts down and up under email.toYou.codex; no b
   assert.deepStrictEqual(names('claude'), plain);
 });
 
-// ---- rules of his own (note 139)
+// ---- rules of his own (note 611)
 const RULE = 'a'.repeat(40);
 const RULES = new Map([[RULE, { key: RULE, address: 'notifications@acmecharge.example', subject: 'Rate change at your station',
   start: local(1, 9, 0), made: local(1, 9, 0) }]]);

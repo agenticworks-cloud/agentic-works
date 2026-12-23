@@ -1,5 +1,5 @@
 'use strict';
-// A workspace's tab (note 108, "A workspace's tab"), which its line's gear opens: one per workspace, in the main editor
+// A workspace's tab (note 710, "A workspace's tab"), which its line's gear opens: one per workspace, in the main editor
 // area where a file would open and never among the chats. Under the workspace's name it shows and changes the
 // workspace's switches and its codebase search through src/switches.js (the Agents part's commands) while that part
 // is on, and last it has the workspace's Delete (Sean, 2026-12-13: "can we move the trash icon function into the

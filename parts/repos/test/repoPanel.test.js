@@ -1,5 +1,5 @@
 'use strict';
-// The repo tab's host (note 106, "The buttons and the panel"; note 109, "The tab's branch"): one tab per repo, where it
+// The repo tab's host (note 520, "The buttons and the panel"; note 521, "The tab's branch"): one tab per repo, where it
 // opens, the branch it is on, what it reads from the PRs part and draws, what the page's messages may make it do, and
 // what it takes back after a reload.
 const assert = require('assert');
@@ -156,7 +156,7 @@ async function until(what, ok) {
   assert.strictEqual(p.options.retainContextWhenHidden, true);
   assert.deepStrictEqual(p.options.localResourceRoots.map((u) => u.path), ['/ext/repos/media']);
 
-  // the page's policy: no inline script; the switches' page code, shared with a workspace's tab (note 108), then the
+  // the page's policy: no inline script; the switches' page code, shared with a workspace's tab (note 710), then the
   // tab's own, each with its styles, both scripts by one nonce
   const html = p.webview.html;
   const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
@@ -165,7 +165,7 @@ async function until(what, ok) {
   assert.strictEqual(csp[1], `default-src 'none'; style-src vscode-res:; img-src vscode-res: https://github.com https://*.githubusercontent.com; script-src 'nonce-${scripts[0][1]}'`);
   assert.strictEqual(scripts[1][1], scripts[0][1], 'one nonce');
   assert.ok(scripts[0][2].endsWith('/ext/repos/media/switches.js') && scripts[1][2].endsWith('/ext/repos/media/repo.js'), html);
-  // and, first, the Jira links' code written into the page under the same nonce (note 130)
+  // and, first, the Jira links' code written into the page under the same nonce (note 411)
   assert.strictEqual(html.match(/<script/g).length, 3);
   assert.ok(html.indexOf(`<script nonce="${scripts[0][1]}">`) > 0 && html.indexOf(`<script nonce="${scripts[0][1]}">`) < html.indexOf('/media/switches.js'), 'inline, before the others');
   const at = (s) => html.indexOf(s);
@@ -340,7 +340,7 @@ async function until(what, ok) {
   assert.ok(ghCalls.some(([m, , , , name]) => m === 'hasBranch' && name === 'main'), JSON.stringify(ghCalls));
   ghCalls.length = 0;
 
-  // the copy chooser, by path (note 108, "Settled while planning"): another copy's place, over what the tab shows. Only
+  // the copy chooser, by path (note 710, "Settled while planning"): another copy's place, over what the tab shows. Only
   // a copy of the repo's is taken
   n = posts(p).length;
   for (const m of [{ index: 1 }, { path: 5 }, { path: '/elsewhere' }]) await send(p, { type: 'copy', ...m });
@@ -515,7 +515,7 @@ async function until(what, ok) {
   }
 
   // after a reload a repo's tab VS Code has not shown yet has no page: opening the repo puts its one tab in that tab's
-  // group and closes the old one, rather than a second tab that would close itself once clicked (note 106: "One tab
+  // group and closes the old one, rather than a second tab that would close itself once clicked (note 520: "One tab
   // per repo"). The old tab is named as tabs are now, or with the owner, as they were before.
   for (const label of ['Widgets', 'Acme/Widgets']) {
     const workspaceState = makeMemento({ 'gannet.repoTabs.v1': { 'acme/widgets': 'mina' } });
@@ -729,7 +729,7 @@ async function until(what, ok) {
     fs.rmSync(BRANCHES, { force: true });   // nothing kept for the blocks below
   }
 
-  // ---- the tab's branch (note 109). BRANCHES is shared by every block, so a block that wants nothing kept for its repo
+  // ---- the tab's branch (note 521). BRANCHES is shared by every block, so a block that wants nothing kept for its repo
   // clears it first
 
   // none kept: on the branch most open PRs go into, its PRs listed; nothing written until a pick
@@ -978,7 +978,7 @@ async function until(what, ok) {
     inst.dispose(); panel.dispose();
   }
 
-  // ---- Commits (note 109, call 20): the branch's commits, read by this part, whatever the PRs part does
+  // ---- Commits (note 521, call 20): the branch's commits, read by this part, whatever the PRs part does
   // a tab on develop, settled there (where open PRs go: develop, 12), and what each view reads; with `pages`, the
   // pages' files for the chat
   const onDevelop = async (o = {}) => {
@@ -1043,7 +1043,7 @@ async function until(what, ok) {
     inst.dispose(); p.dispose();
   }
 
-  // an empty repo (note 109, call 39): GitHub reads it, its default branch main, but answers 404 for every branch and
+  // an empty repo (note 521, call 39): GitHub reads it, its default branch main, but answers 404 for every branch and
   // 409 "Git Repository is empty." for its commits. The tab says there are no open PRs into main and no commits yet, on
   // opening and again on a refresh or Try again, and never that main isn't on GitHub: with nothing kept, with main
   // kept, and after a reload on Commits
@@ -1146,7 +1146,7 @@ async function until(what, ok) {
     r.inst.dispose(); r.panel.dispose();
   }
 
-  // a commit's page (note 109, call 21): opened from Commits, ← Commits draws the cached list, #47 opens that PR
+  // a commit's page (note 521, call 21): opened from Commits, ← Commits draws the cached list, #47 opens that PR
   {
     const { inst, p } = await onDevelop();
     await send(p, { type: 'commits' });
@@ -1273,7 +1273,7 @@ async function until(what, ok) {
     } finally { await aw.update('pullRequests.enabled', true); prsPart(true); }
   }
 
-  // ---- the page in front, for the chat (note 109, calls 24 and 25): a PR's or a commit's page, written to a file that
+  // ---- the page in front, for the chat (note 521, calls 24 and 25): a PR's or a commit's page, written to a file that
   // is named while its tab is the one last in front, on screen and on that page; the Agents part told when that changes
   const PAGES = path.join(root, 'cache', 'copies', 'repos');
   const pages = createPageFiles({ dir: PAGES, currentDir: path.join(root, 'cache') });   // the current files at the top, as in the part
@@ -1343,7 +1343,7 @@ async function until(what, ok) {
   }
 
   // what the secret rules find is hidden in a page, held while its tab is open, and the page goes with its last panel
-  // (note 123); the commit Ask's first sentence hides it too, in the short form
+  // (note 721); the commit Ask's first sentence hides it too, in the short form
   {
     const { holderFor } = require('../src/secretHide.js');
     const j = (...a) => a.join('');
@@ -1533,7 +1533,7 @@ async function until(what, ok) {
     inst.dispose(); p.dispose();
   }
 
-  // ---- the two copies (note 113): current-pr.md and current-commit.md, the page in front, with when it was brought there
+  // ---- the two copies (note 250): current-pr.md and current-commit.md, the page in front, with when it was brought there
   {
     const PR_COPY = path.join(path.dirname(path.dirname(PAGES)), 'current-pr.md');
     const COMMIT_COPY = path.join(path.dirname(path.dirname(PAGES)), 'current-commit.md');
@@ -1813,7 +1813,7 @@ async function until(what, ok) {
     } finally { rec.commands.set('perch.frontChanged', was); }
   }
 
-  // ---- Permissions (note 108, "In the repo's tab"): a copy's switches, read and changed through the switches' host
+  // ---- Permissions (note 710, "In the repo's tab"): a copy's switches, read and changed through the switches' host
   // side (src/switches.js, faked here) with no GitHub account. acme/tools has two copies here; the second's folder has
   // a quote, an ampersand, angle brackets and spaces in its name, which messages carry as it is (Review Focus 3)
   {
@@ -2135,7 +2135,7 @@ async function until(what, ok) {
     assert.deepStrictEqual(calls.slice(0, 2), [['repoBases', { repo: 'acme/tools', account: 'mina' }], ['repoPulls', { repo: 'acme/tools', account: 'mina', base: 'main' }]]);
     panels.dispose(); p.dispose();
 
-    // a copy by its path alone (gannet.openPermissions; note 108, "Opened by a path"): its repo's tab on Permissions,
+    // a copy by its path alone (gannet.openPermissions; note 710, "Opened by a path"): its repo's tab on Permissions,
     // that copy chosen, and nothing asked of the PRs part. The account is the one kept for the repo's tab, else the one
     // the copy was checked out with, else none
     for (const [kept, login, account] of [[{ 'acme/tools': 'mina' }, 'lee', 'mina'], [{}, 'lee', 'lee'], [{}, undefined, null], [{}, '-lee', null]]) {
@@ -2252,9 +2252,9 @@ async function until(what, ok) {
     }
   }
 
-  // the PR list as last read, kept on disk for each account, repo and branch (note 106, "The PR list", 2026-12-15): a
+  // the PR list as last read, kept on disk for each account, repo and branch (note 520, "The PR list", 2026-12-15): a
   // tab with nothing it may show draws the list kept, with when it was read, and reads the list again, which replaces
-  // it. Kept per account, the PRs' titles with their secrets hidden (note 123)
+  // it. Kept per account, the PRs' titles with their secrets hidden (note 721)
   {
     reset();
     prsPart(true);
@@ -2448,7 +2448,7 @@ async function until(what, ok) {
     reset();
   }
 
-  // links to the Jira part's site (note 130): its rules are told to a tab on ready and to every tab on a change; what the
+  // links to the Jira part's site (note 411): its rules are told to a tab on ready and to every tab on a change; what the
   // page sends goes to the Jira part, or to the browser
   {
     reset();
@@ -2493,8 +2493,8 @@ async function until(what, ok) {
     for (const url of ['http://example.atlassian.net/browse/PLAT-3', 'javascript:alert(1)', 42, null]) send(p, { type: 'openTicket', key: 'PLAT-3', url });
     send(p, { type: 'openPage', url: 'file:///etc/passwd' }); await tick();
     assert.strictEqual(rec.opened.length, 1, 'not https: ignored');
-    // ruling 7 (note 130): the browser is given the address itself, a string, which VS Code opens as it is; a Uri's query
-    // VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+    // ruling 7 (note 411): the browser is given the address itself, a string, which VS Code opens as it is; a Uri's query
+    // VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 320)
     pageAnswer = false;
     const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
     send(p, { type: 'openPage', url: SAFE }); await until('the browser', () => rec.opened.length === 2);
@@ -2503,7 +2503,7 @@ async function until(what, ok) {
     for (const id of ['jay.linkRules', 'jay.openTicket', 'jay.openPage']) rec.commands.delete(id);
   }
 
-  // the Jira part's rules are asked again 2, 5, 15 and 45 s after the start (ruling 8, note 130: the parts start together,
+  // the Jira part's rules are asked again 2, 5, 15 and 45 s after the start (ruling 8, note 411: the parts start together,
   // and the Jira part has a site only once it has signed in, pages only once Confluence's check has passed), then every
   // ASK_EVERY_MS; each change is told to the tabs, and dispose clears every ask still to come. The timers are the test's,
   // run by hand: what a tab is told shows that each one asked
@@ -2569,6 +2569,79 @@ async function until(what, ok) {
     assert.strictEqual(rulesTold(p).length, before, 'an answer after the stop is told to no tab');
     p.dispose();
     rec.commands.delete('jay.linkRules');
+  }
+
+  // a copy's pin and Check Out Another Copy, which its row in the sidebar had until they hid its branch (Sean,
+  // 2026-12-22): the header says whether the chosen copy is in Recent for the tab's account, and a click acts for that
+  // account on this tab's repo, the pin on the copy its page was drawn for
+  {
+    reset();
+    const out = new Set(), did = [];   // the copies out of Recent, as `login repo path`; what was asked
+    const rowActions = {
+      pinned: (...k) => !out.has(k.join(' ')),
+      pin: async (login, repo, dir, on) => { did.push(['pin', login, repo, dir, on]); const k = [login, repo, dir].join(' '); if (on) out.delete(k); else out.add(k); },
+      checkOut: async (...a) => { did.push(['checkOut', ...a]); },
+    };
+    const make = (o = {}) => createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, rowActions, pollMs: 1e9, ...o });
+    const opened = async (inst, spec) => { await inst.open(spec); const p = rec.panels.at(-1); await until('its page', () => posts(p).length && body(p).kind !== 'reading'); return p; };
+    const head = (p) => { const h = lastView(p).header; return [h.copy, h.pinned]; };
+    const inst = make();
+    const p = await opened(inst, { repo: 'acme/widgets', account: 'lee', copy: WIDGETS2 });
+    assert.deepStrictEqual(lastView(p).header, { ...HEADER, place: `${WIDGETS2} · token-cache`, copy: WIDGETS2, pinned: true });
+    await send(p, { type: 'removeRecent', path: WIDGETS2, repo: 'acme/gears', account: 'mina' });
+    assert.deepStrictEqual(did.splice(0), [['pin', 'lee', 'acme/widgets', WIDGETS2, false]], 'this repo and account, whatever the message says');
+    inst.recheck();   // as when Repos' tree is drawn again, which a pin makes it do
+    assert.deepStrictEqual(head(p), [WIDGETS2, false]);
+    await send(p, { type: 'checkout' });
+    assert.deepStrictEqual(did.splice(0), [['checkOut', 'lee', 'acme/widgets']], 'from a copy out of Recent too');
+    // each copy has its own; a click on a page not drawn again since another copy was picked is still its own copy's
+    await send(p, { type: 'copy', path: WIDGETS });
+    assert.deepStrictEqual(head(p), [WIDGETS, true]);
+    await send(p, { type: 'addRecent', path: WIDGETS2 });
+    assert.deepStrictEqual(did.splice(0), [['pin', 'lee', 'acme/widgets', WIDGETS2, true]]);
+    await send(p, { type: 'checkout', path: WIDGETS, repo: 'acme/gears' });
+    assert.deepStrictEqual(did.splice(0), [['checkOut', 'lee', 'acme/widgets']]);
+    // on a PR's page the header has them too, and follows a pin made elsewhere (its row's menu, a drag)
+    await send(p, { type: 'pull', number: 45 });
+    await until('the PR', () => body(p).kind === 'pull');
+    out.add(['lee', 'acme/widgets', WIDGETS].join(' '));
+    inst.recheck();
+    assert.deepStrictEqual([body(p).kind, ...head(p)], ['pull', WIDGETS, false]);
+    // not one of the repo's copies: nothing
+    for (const m of [{ type: 'addRecent' }, { type: 'removeRecent', path: '/elsewhere' }, { type: 'addRecent', path: 5 }]) await send(p, m);
+    assert.deepStrictEqual(did, []);
+    // another account has its own Recent
+    await inst.open({ repo: 'acme/widgets', account: 'mina' });
+    await until('mina\'s', () => lastView(p).header.pinned === true);
+    await send(p, { type: 'removeRecent', path: WIDGETS });
+    assert.deepStrictEqual(did.splice(0), [['pin', 'mina', 'acme/widgets', WIDGETS, false]]);
+    p.dispose();
+    // neither for a repo with no copy here, whose row keeps its own, nor for a tab with no account, nor while the
+    // sidebar can't say (its tree not there yet, a repo the account's list doesn't have) or fails; nor does a click do
+    // anything there. The tab is drawn all the same, and has them once the sidebar can say
+    const clicks = [{ type: 'addRecent', path: WIDGETS }, { type: 'removeRecent', path: WIDGETS }, { type: 'checkout' }];
+    const bare = async (what, panel) => {
+      assert.ok(!('pinned' in lastView(panel).header), what);
+      for (const m of clicks) await send(panel, m);
+      assert.deepStrictEqual(did, [], what);
+    };
+    const none = await opened(inst, { repo: 'acme/gears', account: 'lee' });
+    await bare('no copy here', none);
+    none.dispose();
+    const noone = await opened(inst, { repo: 'acme/widgets', view: 'permissions' });
+    await bare('no account', noone);
+    noone.dispose();
+    inst.dispose();
+    for (const [what, unsaid] of [['unsaid', () => undefined], ['failing', () => { throw new Error('not yet'); }]]) {
+      let ready = false;
+      const early = make({ rowActions: { ...rowActions, pinned: (...k) => (ready ? rowActions.pinned(...k) : unsaid()) } });
+      const q = await opened(early, { repo: 'acme/widgets', account: 'mina', copy: WIDGETS2 });
+      await bare(what, q);
+      ready = true;
+      early.recheck();
+      assert.deepStrictEqual(head(q), [WIDGETS2, true], what);
+      early.dispose(); q.dispose();
+    }
   }
 
   fs.rmSync(root, { recursive: true, force: true });

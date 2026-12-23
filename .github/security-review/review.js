@@ -4,7 +4,7 @@
 // Dependabot's never may, as nobody has run its tests, and one that changes `.github/` never may. The run's log is
 // public once the repo is: it holds counts, sizes, times, token use, the outcome, the OIDC token's claims and an
 // error's status and type, never the PR's text, the rules or words, a token, the nonce or an error's message. Why:
-// docs/notes/118-security-review.md, "How it decides and reports", "Signing in" and "Decided for the build".
+// docs/notes/911-repo.security-review.md, "How it decides and reports", "Signing in" and "Decided for the build".
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');

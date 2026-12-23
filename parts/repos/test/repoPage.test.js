@@ -1,5 +1,5 @@
 'use strict';
-// The repo tab's page (note 106, "The PR list" and "The PR page"): what it draws and what a click on it means.
+// The repo tab's page (note 520, "The PR list" and "The PR page"): what it draws and what a click on it means.
 // Everything from GitHub is escaped, except PR text, which the host has cleaned and the page draws as given.
 const assert = require('assert');
 const fs = require('fs');
@@ -86,6 +86,38 @@ const badHead = R.headerHtml({ repo: 'acme/<b>', place: '<i>x</i>', copies: ['/a
 assert.ok(!/<b>|<i>/.test(badHead) && badHead.includes('acme/&lt;b&gt;') && badHead.includes('/b&quot;c'));
 assert.ok(R.headerHtml({ repo: 'a/b', place: 'p', copies: ['/git/a"b & <c>', '/x'], copy: '/x' }, false)
   .includes('value="/git/a&quot;b &amp; &lt;c&gt;"'), 'a path in a value is escaped');
+// the chosen copy's pin and Check Out Another Copy, which its row in the sidebar no longer has (Sean, 2026-12-22, of the
+// row's three buttons: "they hide the branch selection combo. do we want to combine the 3 and handle that in the main
+// window tab?"): first of the header's buttons, on a PR's or a commit's page too, drawn and named as the sidebar's
+{
+  const P = require('../media/page.js');
+  const here = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
+  const acts = (h, onPr = false) => [...R.headerHtml(h, onPr).matchAll(/data-act="(\w+)"/g)].map((m) => m[1]);
+  assert.deepStrictEqual(acts({ ...here, pinned: true }), ['removeRecent', 'checkout', 'refresh', 'github']);
+  assert.deepStrictEqual(acts({ ...here, pinned: false }), ['addRecent', 'checkout', 'refresh', 'github']);
+  assert.deepStrictEqual(acts({ ...here, pinned: true }, true), ['removeRecent', 'checkout', 'refresh'], 'on a PR');
+  // neither when the host doesn't say whether it is pinned: no copy here, or no row for the repo under an account
+  for (const pinned of [undefined, null, 'true', 1]) assert.deepStrictEqual(acts({ ...here, pinned }), ['refresh', 'github'], String(pinned));
+  const icon = (attrs, title, svg) => `<button type="button" class="link icon" ${attrs} title="${title}" aria-label="${title}">${svg}</button>`;
+  const inIt = R.headerHtml({ ...here, pinned: true }, false), out = R.headerHtml({ ...here, pinned: false }, false);
+  assert.ok(inIt.includes(icon('data-act="removeRecent" data-path="/git/widgets"', 'Remove from Recent', P.ICONS.unpin)), inIt);
+  assert.ok(out.includes(icon('data-act="addRecent" data-path="/git/widgets"', 'Add to Recent', P.ICONS.pin)), out);
+  for (const h of [inIt, out]) assert.ok(h.includes(icon('data-act="checkout"', 'Check Out Another Copy', P.ICONS.cloud)), h);
+  // of several copies, the pin is the chosen one's, its path escaped
+  const odd = '/git/a"b & <c>';
+  assert.ok(R.headerHtml({ repo: 'a/b', place: odd, copies: ['/x', odd], copy: odd, pinned: true }, false).includes('data-act="removeRecent" data-path="/git/a&quot;b &amp; &lt;c&gt;"'));
+  // the buttons are one group, which goes to a line of its own in a narrow tab, so they don't squeeze the repo's name
+  assert.ok(/<\/div><div class="acts"><button[^>]*data-act="removeRecent".*<\/button><\/div><\/header>$/.test(inIt), inIt);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.css'), 'utf8');
+  const rule = (sel) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`)) || [])[1] || '';
+  assert.match(rule('.head'), /display: flex; flex-wrap: wrap;/);
+  assert.match(rule('.head .name'), /flex: 1 1 14em;/, 'the room the name asks for before the buttons leave its line');
+  // narrower still, Open on GitHub ↗ goes whole to a line under the icons, and the chooser of copies, which says whose pin
+  // it is, is cut to the tab's width, its arrow in sight and off its text
+  assert.match(rule('.head .acts'), /display: flex; flex-wrap: wrap;/);
+  assert.match(rule('.head .acts .link'), /white-space: nowrap;/);
+  assert.match(rule('select.copy'), /max-width: 100%; text-overflow: ellipsis;/);
+}
 
 // ---- the list
 const list = R.listHtml({ kind: 'list', pulls: PULLS, total: 2, login: 'lee' }, NOW);
@@ -119,7 +151,7 @@ assert.ok(/data-act="github" data-what="pulls"[^>]*>1 more open PR on GitHub ↗
   .test(R.listHtml({ kind: 'list', pulls: thirty, total: 31, login: 'lee' }, NOW)));
 assert.ok(/data-act="github" data-what="pulls"[^>]*>2 more open PRs on GitHub ↗</
   .test(R.listHtml({ kind: 'list', pulls: thirty, total: 32, login: 'lee' }, NOW)));
-// a list kept from an earlier read (note 106, "The PR list", 2026-12-15): until the new one replaces it, a grey line
+// a list kept from an earlier read (note 520, "The PR list", 2026-12-15): until the new one replaces it, a grey line
 // over it says when it was read, in the machine's own zone, as the Email part says a time: the day too when not today's
 const keptList = (at, pulls = PULLS) => R.listHtml({ kind: 'list', pulls, total: pulls.length, login: 'lee', branch: 'main', kept: { at } }, NOW);
 const today = new Date(NOW);
@@ -260,11 +292,17 @@ assert.deepStrictEqual(R.clickMessage({ act: 'copy', path: '/git/widgets-2' }), 
 assert.strictEqual(R.clickMessage({ act: 'copy', path: '' }), null);
 assert.strictEqual(R.clickMessage({ act: 'copy', index: '1' }), null);
 for (const act of ['refresh', 'list', 'chat', 'commitChat']) assert.deepStrictEqual(R.clickMessage({ act }), { type: act });
+// the header's pin names the copy it was drawn for, as a switch does; Check Out Another Copy names nothing
+for (const act of ['addRecent', 'removeRecent']) {
+  assert.deepStrictEqual(R.clickMessage({ act, path: '/git/widgets' }), { type: act, path: '/git/widgets' });
+  for (const path of [undefined, '', 5]) assert.strictEqual(R.clickMessage({ act, path }), null, act + ' ' + path);
+}
+assert.deepStrictEqual(R.clickMessage({ act: 'checkout', path: '/git/widgets' }), { type: 'checkout' });
 assert.strictEqual(R.clickMessage({ act: 'nope' }), null);
 assert.strictEqual(R.clickMessage({}), null);
 assert.strictEqual(R.clickMessage({}, ''), null);
 
-// ---- the row of links under the header, and the branch the list is of (note 109, "The tab's branch", "The links")
+// ---- the row of links under the header, and the branch the list is of (note 521, "The tab's branch", "The links")
 const HEAD = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
 const links = { shown: 'prs', branch: 'develop', choices: [{ name: 'main', count: 1 }, { name: 'develop', count: 12 }, { name: 'fix/"q"&<x>', count: 0 }] };
 const l = R.linksHtml(links);
@@ -293,7 +331,7 @@ assert.ok(R.viewHtml({ ...v, body: { kind: 'missing', branch: 'develop' } }, NOW
 assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'pull', number: 45 }, body: { kind: 'reading' } }), { repo: 'acme/widgets', number: 45 });
 assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
 
-// ---- Commits (note 109, call 20)
+// ---- Commits (note 521, call 20)
 {
   const c = R.linksHtml({ ...links, shown: 'commits' });
   assert.ok(c.includes('<span class="on">Commits</span>'), c);
@@ -331,7 +369,7 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   assert.deepStrictEqual(R.clickMessage({ act: 'commits' }), { type: 'commits' });
   assert.deepStrictEqual(R.clickMessage({ act: 'github', what: 'commits' }), { type: 'github', what: 'commits' });
   assert.deepStrictEqual(R.stateOf({ ...v, want: { kind: 'commits' } }), { repo: 'acme/widgets', view: 'commits' });
-  // a commit's page (note 109, call 21)
+  // a commit's page (note 521, call 21)
   {
     const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
     const COMMIT_BODY = { kind: 'commit', login: 'mina', branch: 'develop', pr: { number: 47 }, commit: {
@@ -356,7 +394,7 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
     assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 62 } }, NOW).includes('>and 12 more files on GitHub ↗</div>'), 'one page of files: how many more, exactly');
     assert.ok(!c.includes('more file'), 'all drawn: no more line');
     assert.ok(R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, filesTotal: 300, filesMore: true } }, NOW).includes('in 300+ files'));
-    // more than one page of files on GitHub: the last line counts them as the size does, with a + (note 109, call 41)
+    // more than one page of files on GitHub: the last line counts them as the size does, with a + (note 521, call 41)
     const pages = R.commitHtml({ ...COMMIT_BODY, commit: { ...COMMIT_BODY.commit, files: fifty, filesTotal: 300, filesMore: true } }, NOW);
     assert.ok(pages.includes('in 300+ files') && pages.includes('>and 250+ more files on GitHub ↗</div>'), pages);
     assert.ok(R.errorHtml({ kind: 'other', message: 'x' }, undefined, SHA).includes('← Commits'));
@@ -376,7 +414,7 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   }
 }
 
-// ---- how a PR's or a commit's line looks, at every width (note 106, calls 57 and 59; note 109, "Commits"): a title or
+// ---- how a PR's or a commit's line looks, at every width (note 520, calls 57 and 59; note 521, "Commits"): a title or
 // a grey line too long for the tab wraps rather than being cut, so nothing runs off the right edge (Sean, 2026-12-16,
 // after the titles had no room in a narrow tab). Nothing lays the page out here, so this reads the rules in repo.css
 // that give the look: what the top-level rules naming a selector set, the later one winning.
@@ -417,7 +455,7 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
   assert.ok(/^1px solid /.test(on('.line + .line')['border-top'] || ''), 'a thin line between two lines');
 }
 
-// ---- Permissions (note 108): the third page, a copy's switches
+// ---- Permissions (note 710): the third page, a copy's switches
 const HEAD2 = { repo: 'acme/widgets', place: '/git/widgets-2 · main', copies: ['/git/widgets', '/git/widgets-2'], copy: '/git/widgets-2' };
 const swRow = (id, value, from, place) => ({ id, label: id, value, from, place });
 const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/git',
@@ -552,7 +590,7 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.deepStrictEqual(focused, ['[data-row="push"]'], 'the switch that had the focus has it again');
   doc.activeElement = null;
 
-  // Jira links (note 130): clicks on the site's links are asked for once, with the rules as they are; a key's click posts
+  // Jira links (note 411): clicks on the site's links are asked for once, with the rules as they are; a key's click posts
   // its key; with the projects known, a drawn page has its keys linked in its title, description, comments and a commit's
   // message, the message's own pre as the root
   assert.ok(taken && taken.d === doc, 'the clicks are taken once, on the document');

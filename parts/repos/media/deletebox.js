@@ -1,5 +1,5 @@
-// The Delete… box (note 101): drawn under the row it is about in the Repos view (media/page.js), and under Delete
-// Recursively… in a workspace's tab (media/permissions.js, note 108), which is where a workspace's own is. The host
+// The Delete… box (note 510): drawn under the row it is about in the Repos view (media/page.js), and under Delete
+// Recursively… in a workspace's tab (media/permissions.js, note 710), which is where a workspace's own is. The host
 // decides what it says (src/deleteBox.js); this draws what it is sent, everything escaped. Under Node (tests) it
 // exports its parts; in a page, `window.GannetDeleteBox`.
 (function () {

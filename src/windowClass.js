@@ -1,5 +1,5 @@
 'use strict';
-// The dock (docs/notes/107): on Linux the launcher of Agentic Works' own VS Code starts it with SNAP_INSTANCE_NAME set
+// The dock (docs/notes/811): on Linux the launcher of Agentic Works' own VS Code starts it with SNAP_INSTANCE_NAME set
 // to its name's slug, so VS Code names its windows' class <slug>_code and the dock shows them under the launcher's
 // icon. VS Code then sets CHROME_DESKTOP=<slug>_code.desktop, and everything it starts inherits both: an Electron
 // program started with that CHROME_DESKTOP, or a VS Code with that SNAP_INSTANCE_NAME, would put its windows under the

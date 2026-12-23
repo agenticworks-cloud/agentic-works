@@ -6,7 +6,7 @@ const { getGatewayFormHtml } = require('../src/gatewayForm');
 
 const virtualConsole = new VirtualConsole(); virtualConsole.on('jsdomError', (e) => { console.error('PAGE SCRIPT ERROR:', (e.detail && e.detail.message) || e.message); process.exitCode = 1; });
 const html = getGatewayFormHtml({ nonce: 'n', cspSource: 'x' }).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
-// with agenticWorks.agents.claudeTabButton off (note 137), no New Claude Tab on the Gateway button, and the page still runs
+// with agenticWorks.agents.claudeTabButton off (note 822), no New Claude Tab on the Gateway button, and the page still runs
 {
   const off = getGatewayFormHtml({ nonce: 'n', cspSource: 'x', newTab: false }).replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
   assert(!/id="newTab"/.test(off), 'no New Claude Tab on the Gateway button');

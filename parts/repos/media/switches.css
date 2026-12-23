@@ -1,4 +1,4 @@
-/* The switches of a workspace or a copy (note 108): a table, in the theme's colours. In a workspace's own tab they
+/* The switches of a workspace or a copy (note 710): a table, in the theme's colours. In a workspace's own tab they
    and its codebase search are sections under the workspace's name, each with its heading */
 .switches h2 { font-size: 1.1em; font-weight: 600; margin: 22px 0 8px; }
 .switches p { margin: 4px 0; overflow-wrap: anywhere; }

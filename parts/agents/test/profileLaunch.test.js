@@ -63,7 +63,7 @@ assert.deepStrictEqual(R({ vendor: 'claude', way: 'signIn', folder: '~/x' }, { r
 let seen;
 assert.deepStrictEqual(R({ vendor: 'claude', way: 'signIn', folder: '~/x' }, { readCredentials: (f) => { seen = f; return {}; } }), OK);
 assert.strictEqual(seen, '/h/x');
-// a login on another account than the profile's (note 205): it doesn't run, and the reason says whose login it is
+// a login on another account than the profile's (note 230): it doesn't run, and the reason says whose login it is
 const wrongSaid = 'Signed in as ops@acme.example, not dev@acme.example.';
 assert.deepStrictEqual(R({ vendor: 'claude', way: 'signIn', folder: '~/x' }, { readCredentials: () => ({}), wrongAccount: () => wrongSaid }), { ok: false, reason: wrongSaid });
 assert.deepStrictEqual(R({ vendor: 'claude', way: 'signIn', folder: '~/x' }, { readCredentials: () => ({}), wrongAccount: () => '' }), OK);

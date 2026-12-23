@@ -1,4 +1,5 @@
-// The company file as one file: pack, unpack, readCompanyJson (note 137).
+// The company file as one file: pack, unpack, readCompanyJson (note 822).
+require('./ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');

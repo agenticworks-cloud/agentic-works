@@ -1,5 +1,5 @@
 'use strict';
-// jay: Jira Cloud in VS Code. Wires sign-in, the three pollers, the sidebar and the ticket tabs (design 101, "Signing in",
+// jay: Jira Cloud in VS Code. Wires sign-in, the three pollers, the sidebar and the ticket tabs (design 410, "Signing in",
 // "Polling", "Settings", "What catches Sean's eye", "How the agent knows the ticket in front").
 const vscode = require('vscode');
 const fs = require('fs'); const os = require('os'); const path = require('path');
@@ -28,7 +28,7 @@ const { hideText, holderFor } = require('./secretHide');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen');
 const { hideRecord } = require('./needsYou');
 
-const NEEDS_MS = 2 * 60 * 1000;    // Needs you's poll (note 122)
+const NEEDS_MS = 2 * 60 * 1000;    // Needs you's poll (note 621)
 const SWEEP_MS = 15 * 60 * 1000;   // and its sweep, which re-reads every row's ticket or page
 const TREE_MS = 60000;
 const TAB_MS = 30000;
@@ -50,7 +50,7 @@ const LAST_SESSION = 'jay.lastSession';
 const LEGACY_PROJECTS = 'jay.lastProjects';   // the list as an older jay kept it, beside the session: ignored, deleted at Sign Out
 const PATTERNS = require('../package.json').contributes.configuration.properties['jira.quarter.patterns'].default;
 const WRITES = ['saveText', 'addComment', 'editComment', 'setField', 'transition'];
-const COMMENT_WRITES = new Set(['addComment']);   // the rest, a comment's edit too, are moves (note 122, rule 2)
+const COMMENT_WRITES = new Set(['addComment']);   // the rest, a comment's edit too, are moves (note 621, rule 2)
 const SEARCH_MAX = 20;
 const RECENT_MAX = 10;   // the drop-down under the search boxes
 const COLUMN_NAMES = ['key', 'summary', 'assignee', 'status', 'type', 'priority', 'due', 'labels', 'estimate'];
@@ -203,13 +203,13 @@ function activate(context, deps = {}) {
   const eventsRef = { seen: (k) => { if (s.events) s.events.seen(k); }, save: () => { if (s.events) { s.events.save(); render(); } } };
 
   const sidebar = new Sidebar(context.extensionUri);
-  sidebar.setBadge(0);   // the webview view carries no badge: Needs you's is the hidden view's (note 122)
-  // Needs you (note 122): what waits on him, in a folder of records every window shares. Its badge is a hidden, always
+  sidebar.setBadge(0);   // the webview view carries no badge: Needs you's is the hidden view's (note 621)
+  // Needs you (note 621): what waits on him, in a folder of records every window shares. Its badge is a hidden, always
   // empty tree view's, so it shows from the window's start, before the sidebar is ever opened; VS Code adds up the
   // badges of a container's views, so the sidebar's own view carries none.
   const badgeView = vscode.window.createTreeView('jay.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   context.subscriptions.push(badgeView);
-  // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 123). The service
+  // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 721). The service
   // is the Agents part's; a context without services (a test of its own) hides with the short placeholder.
   const secretUse = context.services ? context.services.use('secretValues') : undefined;
   if (secretUse) context.subscriptions.push(secretUse);
@@ -223,7 +223,7 @@ function activate(context, deps = {}) {
   let needsView = { rows: [], count: 0, checked: false };
   // signedIn: the window shows an account (the sidebar shows the section only then)
   const needsState = () => ({ ...needsView, signedIn: !!(s.running || s.starting) });
-  // Needs you's counts (note 132), by day: the rows its rules let in and how they leave, and the watched count
+  // Needs you's counts (note 610), by day: the rows its rules let in and how they leave, and the watched count
   const counts = createCounts({ dir: path.join(configDir, 'jira', 'counts'), now });
   const needs = createNeedsCheck({
     store: needsStore, now, log, counts, confluenceOn: () => cfg('confluence.enabled', true) !== false, hideSecrets: hideShort,
@@ -244,12 +244,12 @@ function activate(context, deps = {}) {
     getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, hide: hideShort, keepFile: (k) => atlassian.keeps(k),
     // a tab's read (its open, the tabs' 30-second poll) feeds Needs you as observe() does
     onComments: (issue, comments) => { if (me.accountId) needs.fromComments(issue, comments, me.accountId); },
-    // Confluence is created below; these reach it lazily (design 102, "In Jira tickets")
+    // Confluence is created below; these reach it lazily (design 420, "In Jira tickets")
     confluence: new Proxy({}, { get: (_, k) => (...a) => conf.confluence[k](...a) }), siteUrl: () => conf.siteUrl(), openPage: (u) => conf.openPage(u), linkRules: () => linkRules() });
-  // jira.ticketView: the one way a click in the sidebar opens a ticket (design 101, "Which view opens a ticket")
+  // jira.ticketView: the one way a click in the sidebar opens a ticket (design 410, "Which view opens a ticket")
   const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
-  // Confluence (design 102): the page tabs, tree, Mentions and My pages, with pollers of their own
+  // Confluence (design 420): the page tabs, tree, Mentions and My pages, with pollers of their own
   const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
@@ -271,7 +271,8 @@ function activate(context, deps = {}) {
   /** The 5 most recently picked project keys, newest first (globalState jay.recentProjects). */
   const recentProjects = () => { const r = store.get('jay.recentProjects'); return Array.isArray(r) ? r.filter((k) => typeof k === 'string').slice(0, 5) : []; };
   // ---- the view: project, period and mode as stored. The period is a quarter, sprint or fix version (jira.period, see
-  // periods.js); its default ('current') follows today's quarter or the active sprint. No key until a sprint/version list loads.
+  // periods.js; a current sprint can be picked among the quarters too); its default ('current') follows today's quarter or
+  // the active sprint. No key until a sprint/version list loads.
   function choice() {
     const project = store.get('jay.project') || null;
     const p = periods.select(project);
@@ -293,7 +294,7 @@ function activate(context, deps = {}) {
     const v = s.me && s.view && s.view.key === c.key ? s.view : null;
     // "Loading tickets…" on the page: no view for this key on screen yet, and the tree poll will load one
     const treeLoading = !!((s.running || s.starting) && c.key && !v);
-    const tree = v ? buildTree({ epics: v.epics, children: v.children, meId: me.accountId, mode: c.mode, placeholders: cfg('placeholderAssignees', []) }) : { groups: [] };
+    const tree = v ? buildTree({ epics: v.epics, children: v.children, meId: me.accountId, mode: c.mode, placeholders: cfg('placeholderAssignees', []) }) : { groups: [], others: false };
     const events = {};
     // "new epic" in quarter mode; "new in this period" for the members of a sprint or version view
     const members = v && v.members ? new Set(v.members) : null;
@@ -308,7 +309,7 @@ function activate(context, deps = {}) {
       signedIn: s.running || s.starting, error: s.error, note: note(), account,
       // quarters/quarter: the period picker's choices and value, whatever the period kind
       projects: s.projects, project: c.project, recentProjects: recentProjects(), quarters: c.choices, quarter: c.id, periodKind: c.kind, periodNote: c.note,
-      mode: c.mode, groups: tree.groups, events, columns: columns(), loading: !!(s.running && c.project && !c.period), treeLoading,
+      mode: c.mode, groups: tree.groups, others: tree.others, events, columns: columns(), loading: !!(s.running && c.project && !c.period), treeLoading,
       ...conf.state(account),
       // the sign-in form: with no token file; shown while signed out, or above the tree once Jira: Sign In asked for it
       signInForm: !userCfg('signIn.tokenFile', ''), formOpen: !!s.formOpen, site: userCfg('site', ''),
@@ -348,7 +349,7 @@ function activate(context, deps = {}) {
   const lastProjects = () => { const l = lastSession(); const r = l && l.projects; return Array.isArray(r) ? r.filter((p) => p && typeof p.key === 'string') : []; };
   /** The project keys jay.projectKeys gives: the loaded list, else the remembered one; none when signed out. */
   const projectKeys = () => (s.running ? (s.projectsLoaded ? s.projects : s.remembered ? lastProjects() : []).map((p) => p.key) : []);
-  /** What jay.linkRules answers, and the ticket and page tabs' render messages carry (note 130). */
+  /** What jay.linkRules answers, and the ticket and page tabs' render messages carry (note 411). */
   const linkRules = () => {
     const site = s.running ? siteOrigin(conf.siteUrl()) : null;
     return { site, pages: !!site && conf.canShowPages(), projects: projectKeys() };
@@ -412,6 +413,14 @@ function activate(context, deps = {}) {
     });
   }
 
+  /** The project's current sprints, which the picker lists after the quarters: in the background, as the tree needs none. A
+   *  failure tries again at the next tree poll; one for an older sign-in says nothing about this one. */
+  function listSprints(project) {
+    const g0 = s.gen;
+    periods.listSprints(project).then((fetched) => { if (fetched && g0 === s.gen) render(); },
+      (e) => { if (g0 === s.gen && !(e && (e.name === 'Offline' || e.name === 'Timeout'))) log(e); });
+  }
+
   function stopAll() { s.gen++; for (const p of [...pollers, ...needsPollers]) p.stop(); conf.stop(); stopFileCheck(); }
 
   /**
@@ -422,7 +431,7 @@ function activate(context, deps = {}) {
    */
   async function restart({ signIn = false } = {}) {
     stopAll();
-    periods.markStale();   // another sign-in may see other sprints, or be allowed what this one was refused
+    periods.signedInAgain();
     const g0 = s.gen;
     // nothing of the last sign-in shows until this one says who it is
     Object.assign(s, { running: false, starting: true, auth: null, api: null, writer: null, me: null, session: null, error: null, notes: {}, view: null, fresh: false,
@@ -634,6 +643,7 @@ function activate(context, deps = {}) {
       if (!live(g0)) return;
       if ((store.get('jay.project') || null) !== project) continue;
       if (fetched) render();
+      listSprints(project);
       const c = choice();
       if (!c.project || !c.key) { render(); return; }
       const patterns = cfg('quarter.patterns', PATTERNS);
@@ -701,7 +711,7 @@ function activate(context, deps = {}) {
   const treePoller = addPoller('tree', pollTree, TREE_MS);
   const pollers = [treePoller, addPoller('tab', pollTabs, TAB_MS), addPoller('mine', pollMine, MINE_MS)];
 
-  // Needs you's poll and sweep (note 122): started, stopped and refreshed with the three above. Each read checks that
+  // Needs you's poll and sweep (note 621): started, stopped and refreshed with the three above. Each read checks that
   // this sign-in is still the one it began under. Confluence is read once the probe says it is there; while it is still
   // probing (or off, or not there), the poll reads Jira alone, which moves only Jira's "since"; Confluence's waits for
   // a poll that reads it, which the probe's answer runs at once (onReady).
@@ -717,7 +727,7 @@ function activate(context, deps = {}) {
     await ensureSession();
     if (!live(g0)) return;
     await needs.sweep(needsArgs(g0));
-    // the watched count (note 132): once a 15-minute slot across windows, after a sweep that didn't throw
+    // the watched count (note 610): once a 15-minute slot across windows, after a sweep that didn't throw
     if (live(g0) && counts.once('jira.watched.' + Math.floor(now() / 900000))) await needs.watched(needsArgs(g0));
   }
   const needsPoller = addPoller('needs', pollNeeds, NEEDS_MS);
@@ -882,7 +892,7 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('jay.signInWith', (m) => signInFromForm(m || {})),
     vscode.commands.registerCommand('jay.signOut', () => signOut()),
     vscode.commands.registerCommand('jay.focusSearch', () => sidebar.focusSearch()),
-    // after jay saw the Atlassian page fail and routed clicks to its own view: Sean signed in again there (design 101)
+    // after jay saw the Atlassian page fail and routed clicks to its own view: Sean signed in again there (design 410)
     vscode.commands.registerCommand('jay.useAtlassianView', () => atlassian.useAgain()),
     vscode.commands.registerCommand('jay.activeIssueFile', () => (cfg('agentFiles', true) === false ? tickets.noFile('agent files off') : atlassian.frontFile() || tickets.frontFile())),
     // for other extensions (perch): open a ticket as a sidebar click does; the project keys loaded for this sign-in
@@ -893,13 +903,13 @@ function activate(context, deps = {}) {
       return true;
     }),
     vscode.commands.registerCommand('jay.projectKeys', projectKeys),
-    // for every part's links (note 130): the site's origin, whether page links open here, and the known projects
+    // for every part's links (note 411): the site's origin, whether page links open here, and the known projects
     vscode.commands.registerCommand('jay.linkRules', linkRules),
     // for perch: open a Confluence link in jay (false: open the browser), which links are jay's, and the page in front's file
     vscode.commands.registerCommand('jay.openPage', (url) => conf.openPage(url)),
     vscode.commands.registerCommand('jay.siteUrl', () => conf.siteUrl()),
     vscode.commands.registerCommand('jay.activePageFile', () => conf.activePageFile()),
-    // for perch (note 111, *A tab that read an item*): the Open chat spec of the ticket or page a copy of jay's holds, a
+    // for perch (note 224, *A tab that read an item*): the Open chat spec of the ticket or page a copy of jay's holds, a
     // .jira or .confluence file under ~/.cache/agentic-works/copies/jira, or current.jira or current.confluence at the top of
     // ~/.cache/agentic-works, as its Ask would send it; null for any other file. Only its head is read
     vscode.commands.registerCommand('jay.itemChatOfFile', (file) => {
@@ -936,7 +946,7 @@ async function confirmStop() {
   return true;
 }
 
-// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+// the side bar's view at a start (note 101): the view tells Agentic Works when it shows or hides
 const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop };

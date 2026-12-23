@@ -32,7 +32,7 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row .hide { opacity: 0; }
 .row:hover .hide, .row.selected .hide, .row .hide:focus-visible { opacity: 1; }
 /* a finger can't hover (Sean, 2026-12-13, on a tablet): faded out, the eye still took a tap there, unseen, so on a screen
-   that can't hover it is always there (Agentic Works note 101, Buttons a finger can reach) */
+   that can't hover it is always there (note 101, Buttons a finger can reach) */
 @media (hover: none) { .row .hide { opacity: 1; } }
 .toggle-hidden { display: block; margin: 4px 12px; font-size: 12px; }
 .conn-link { display: block; margin: 4px 8px; font-size: 11px; text-decoration: underline; }

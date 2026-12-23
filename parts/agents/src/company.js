@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// The copy Agentic Works unpacked from the company's location (agenticWorks.companySource, note 137) comes before the
+// The copy Agentic Works unpacked from the company's location (agenticWorks.companySource, note 822) comes before the
 // installer's company.json: ~/.config/agentic-works/company/company.json, when it is there.
 function companyFile({ env = process.env, home = os.homedir() } = {}) {
   if (env.AGENTIC_WORKS_COMPANY_FILE) return env.AGENTIC_WORKS_COMPANY_FILE;
@@ -87,7 +87,7 @@ function gateway(g, home) {
     return argv;
   };
   const keyCommand = command(g.keyCommand, 'gateway.keyCommand');
-  // a program that prints the person's budget (note 204), the same way; and the page the footer's budget reading links to
+  // a program that prints the person's budget (note 231), the same way; and the page the footer's budget reading links to
   const budgetCommand = command(g.budgetCommand, 'gateway.budgetCommand');
   if (g.usagePage !== undefined && !isHttp(g.usagePage)) throw new Invalid('gateway.usagePage', 'must be an http or https URL');
   return {
@@ -247,7 +247,7 @@ function server(s, i, seen, home, notes) {
   }
   const list = skillList(s.skillList, `${at}.skillList`, s.skillCatalog === true, reg);
   // secretFilter: Connect your tools gives Claude Code this server with aw-mcp-filter in front of it, which hides the
-  // secrets in its answers (note 124; src/tools.js). The filter starts the server's own command: a stdio server only
+  // secrets in its answers (note 722; src/tools.js). The filter starts the server's own command: a stdio server only
   if (s.secretFilter !== undefined && typeof s.secretFilter !== 'boolean') throw new Invalid(`${at}.secretFilter`, 'must be true or false');
   if (s.secretFilter === true && reg.type !== 'stdio') throw new Invalid(`${at}.secretFilter`, 'only a server started as a command (stdio) can have the filter');
   return { id: s.id, name: s.name, about: s.about, register: reg, connect: conn, install: install(s.install, `${at}.install`, home), skillCatalog: s.skillCatalog === true,
@@ -347,10 +347,10 @@ function teams(t, home, notes) {
   return { codeCommand: argv };
 }
 
-// signIn: the company's second Claude profile, a sign-in on the company email (note 133). name: the profile's name,
+// signIn: the company's second Claude profile, a sign-in on the company email (note 821). name: the profile's name,
 // which must differ from the gateway profile's (the company's name); browserCommand: the program its sign-in page opens
 // in, checked as teams.codeCommand is. It needs the email section, whose address it signs in as. A bad value is
-// dropped with a note: a bad name drops the profile, a bad program leaves it, its page opening as note 205 steers it.
+// dropped with a note: a bad name drops the profile, a bad program leaves it, its page opening as note 230 steers it.
 const SIGN_IN_NAME_MAX = 200;
 function signIn(s, home, notes, company) {
   if (s === undefined || s === null) return null;
@@ -396,7 +396,7 @@ function topic(t, notes) {
   return out.rule || out.words ? out : null;
 }
 
-// skillPack: the skill pack new chats start with until the user picks one (note 116), { default: <id> }. The ids are those of
+// skillPack: the skill pack new chats start with until the user picks one (note 251), { default: <id> }. The ids are those of
 // PACKS in parts/agents/src/skillPacks.js, then 'none' (a test keeps the two lists equal). A bad value is dropped with a note.
 const SKILL_PACK_IDS = ['tstack', 'pstack', 'superpowers', 'trivialpowers', 'none'];
 function skillPack(s, notes) {
@@ -461,7 +461,7 @@ function icons(v, home, dir, notes) {
   return out;
 }
 
-// The fields a published company file carries (note 137). A bad value is dropped with a note, as jira's is.
+// The fields a published company file carries (note 822). A bad value is dropped with a note, as jira's is.
 // version: a whole number, 0 or more; published: { at, by } (informational); parts: which parts are on (booleans);
 // statusBar: whether the status bar item shows; newTabs: whether a new-tab button shows, per agent; stepsOff: the steps
 // with Not Now that are left out (null: the file says nothing; []: every step shows);
@@ -555,7 +555,7 @@ function validate(data, home, notes = [], dir = home) {
   return company;
 }
 
-// hooks: the company's own Claude Code hooks (note 131), each a Node program that every Claude tab runs as a command hook
+// hooks: the company's own Claude Code hooks (note 820), each a Node program that every Claude tab runs as a command hook
 // in its launch settings (parts/agents/src/companyHooks.js), whose output goes back to Claude Code as it is: an input
 // rewritten, a call denied, a note. id: lowercase letters, digits and single hyphens; event: one of Claude Code's
 // (HOOK_EVENTS, as the Agent SDK has them); matcher: the tools it is for (Claude Code's matcher), all when absent; source:

@@ -1,6 +1,6 @@
 'use strict';
-// Codebase search for Perch's tabs (docs/notes/201-codebase-indexing.md): the MCP server in codeindex/, the Python it
-// runs on, and the private environment that adds search by meaning. No VS Code dependency.
+// Codebase search for Perch's tabs (docs/notes/240-search.codebase-indexing.md): the MCP server in codeindex/, the
+// Python it runs on, and the private environment that adds search by meaning. No VS Code dependency.
 //
 // Keyword search needs only Python's standard library, so the server runs on the machine's own python3 from the start.
 // Search by meaning needs fastembed and a model, installed once into a private environment the way dictation's is
@@ -164,7 +164,7 @@ class CodeIndex {
   check(roots) { return process.platform === 'win32' ? Promise.resolve(null) : this._ask({ op: 'check', roots }, 5000); }
 
   /**
-   * The file list for a message sent from `here` (note 206, step 4): the service's best files for the message, by
+   * The file list for a message sent from `here` (note 241, step 4): the service's best files for the message, by
    * meaning only, { files: [{ path, start, end, score }], why }; null when no service answers in `timeoutMs`, on
    * Windows, or for an answer not of that shape. A message never waits longer than that for it.
    */
@@ -177,7 +177,7 @@ class CodeIndex {
   }
 
   /**
-   * The index panel's totals (note 206): the service's count over every copy it keeps up to date, { meaning, totals:
+   * The index panel's totals (note 241): the service's count over every copy it keeps up to date, { meaning, totals:
    * { repositories: { copies, indexed, failed, files, sections, vectors, with_sections, by_meaning, off } } }, totals
    * null before the service has read the switches; null when no service answers in `timeoutMs`, on Windows, or for an
    * answer not of that shape (an older service's "no such op" among them).

@@ -6,7 +6,7 @@ EXT_ID = agenticworks.agentic-works-$(VERSION)
 EXT_DIRS ?= $(HOME)/.vscode/extensions $(HOME)/.local/share/code-server/extensions $(HOME)/.vscode-server/extensions
 PARTS = $(patsubst %/package-lock.json,%,$(wildcard parts/*/package-lock.json))
 
-.PHONY: manifest deps test test-live install package test-package audio-release-check release release-test release-publish-check release-publish release-site clean
+.PHONY: manifest deps test test-each test-live install package test-package audio-release-check release release-test release-publish-check release-publish release-site clean
 
 manifest: ; node scripts/build-manifest.js
 
@@ -18,9 +18,13 @@ deps: manifest
 	@# Agentic Works Audio is excluded from the .vsix; its tests (run by Perch's test-offline) need these
 	cd parts/agents/audio && npm ci --silent
 
-## Offline tests: Agentic Works' own, then each part's, then the manifest is checked against the parts
-test: export AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = 1
+## Offline tests: Agentic Works' own, then each part's, then the manifest is checked against the parts. They run in a
+## temp folder of the run's own, and one that leaves something in it fails the run (note 101)
 test:
+	@node test/ownTemp.js $(MAKE) --no-print-directory test-each
+
+test-each: export AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = 1
+test-each:
 	@for t in $(filter-out test/package.test.js,$(wildcard test/*.test.js)); do node $$t || exit 1; done
 	@for t in $(wildcard .github/security-review/test/*.test.js); do node $$t || exit 1; done
 	@for t in $(wildcard .github/dependency-audit/test/*.test.js); do node $$t || exit 1; done
@@ -51,13 +55,13 @@ package: manifest
 test-package: package
 	node test/package.test.js
 
-## Before make release builds anything: Agentic Works Audio is released, or a new version to build (note 115)
+## Before make release builds anything: Agentic Works Audio is released, or a new version to build (note 260)
 audio-release-check:
 	node scripts/audio-release.js check
 
 ## dist/: the .vsix and the stamped one-file installer (version and the .vsix's SHA-256 in, helper inlined), and
 ## Agentic Works Audio's .vsix when its version is a new one, with the commit it was built from. The .vsix may hold only
-## tracked files, their copies and npm packages (note 119)
+## tracked files, their copies and npm packages (note 910)
 release: audio-release-check package
 	node scripts/vsix-check.js $(VSIX)
 	rm -rf dist && mkdir dist
@@ -71,7 +75,7 @@ release-test: release
 
 ## Refuse to publish from a tree with uncommitted changes, a HEAD that origin's main doesn't have, or HEAD's files
 ## before Publish has made them public: the release's tag is made at HEAD, and what it holds is made from HEAD's files
-## (note 119). main takes changes only through PRs, so the branch pushed for one has HEAD before its scan passes.
+## (note 910). main takes changes only through PRs, so the branch pushed for one has HEAD before its scan passes.
 ## Public: a commit on the public repo's main has HEAD's files (AGENTIC_WORKS_PUBLIC_REPO: a local one, for the tests)
 PUBLIC_REPO = https://github.com/agenticworks-cloud/agentic-works.git
 release-publish-check:
@@ -86,7 +90,7 @@ release-publish-check:
 ## Publish Agentic Works Audio when dist/ has a new version of it, then dist/ as a GitHub release, tagged at HEAD.
 ## dist/'s .vsix may hold only HEAD's files and npm packages, and its installer must be the one HEAD's files make.
 ## The release and the tags are made in the private repo (awp); the Publish workflow, started last,
-## copies them to the public one (note 119). The owner's action: nothing in the build or the tests runs it
+## copies them to the public one (note 910). The owner's action: nothing in the build or the tests runs it
 release-publish: release-publish-check
 	@[ -f dist/agentic-works-install.sh ] && [ -f dist/$(VSIX) ] || { echo "dist/ is missing; run make release"; exit 1; }
 	@grep -q '^AGENTIC_WORKS_VERSION="$(VERSION)"$$' dist/agentic-works-install.sh || { echo "dist/ is stale (not $(VERSION)); run make release"; exit 1; }
@@ -106,14 +110,14 @@ release-publish: release-publish-check
 
 ## Make a branch site-install-$(VERSION) on main in REPO (an awp clone) whose one change is site/install, dist/'s
 ## installer, once it is byte for byte the published v$(VERSION) one (AGENTIC_WORKS_PUBLISHED_INSTALLER: a local copy,
-## for the tests). Git plumbing and a temp index: no checkout, index or working file of REPO is touched (note 138).
+## for the tests). Git plumbing and a temp index: no checkout, index or working file of REPO is touched (note 930).
 ## Pushing the branch and opening the PR are the owner's steps, after release-publish. Before the switch-over, while
 ## main has no site/, it refuses: a branch whose one file is site/install would start the site without its pages
 REPO ?= .
 PUBLISHED_INSTALLER = https://github.com/agenticworks-cloud/agentic-works/releases/download/v$(VERSION)/agentic-works-install.sh
 release-site:
 	@git -C "$(REPO)" rev-parse --git-dir > /dev/null 2>&1 || { echo "REPO= must name a clone of awp"; exit 1; }
-	@[ "$$(git -C "$(REPO)" cat-file -t main:site 2> /dev/null)" = tree ] || { echo "main has no site/ yet: merge the site's files first (note 138)."; exit 1; }
+	@[ "$$(git -C "$(REPO)" cat-file -t main:site 2> /dev/null)" = tree ] || { echo "main has no site/ yet: merge the site's files first (note 930)."; exit 1; }
 	@grep -q '^AGENTIC_WORKS_VERSION="$(VERSION)"$$' dist/agentic-works-install.sh || { echo "dist/ is stale (not $(VERSION)); run make release"; exit 1; }
 	@pub=$${AGENTIC_WORKS_PUBLISHED_INSTALLER:-}; tmp=""; \
 	  if [ -z "$$pub" ]; then \

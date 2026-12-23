@@ -35,7 +35,7 @@
     // VS Code draws them at 16 px, bigger than the panel's other icons, so here they are drawn at about 14 px, each
     // centred on its own middle: New Folder's plus reaches the glyph's bottom right corner, so centred it is level with
     // the gear beside it (Sean, 2026-11-29: "the icons look big on the workspace lines"). The gear opens a workspace's
-    // tab, the shield a copy's repo's tab on Permissions (note 108)
+    // tab, the shield a copy's repo's tab on Permissions (note 710)
     'new-folder': glyph('M2.03 4.48V5.97H5.6Q5.81 5.97 5.92 5.87L7.31 4.48L5.92 3.15Q5.81 2.99 5.6 2.99H3.52Q2.88 2.99 2.45 3.44Q2.03 3.89 2.03 4.48ZM1.01 4.48Q1.01 3.47 1.73 2.75Q2.45 2.03 3.52 2.03H5.6Q6.19 1.97 6.67 2.45L8.21 4H12.48Q13.55 4 14.27 4.72Q14.99 5.44 14.99 6.51V7.25Q14.56 6.88 13.97 6.61V6.51Q14.03 5.87 13.57 5.44Q13.12 5.01 12.48 5.01H8.21L6.67 6.56Q6.19 6.99 5.6 6.99H2.03V11.52Q2.03 12.11 2.45 12.56Q2.88 13.01 3.52 13.01H6.19Q6.35 13.49 6.61 13.97H3.52Q2.45 13.97 1.73 13.25Q1.01 12.53 1.01 11.52ZM16 11.52Q16 12.75 15.39 13.76Q14.77 14.77 13.76 15.39Q12.75 16 11.52 16Q10.29 16 9.25 15.39Q8.21 14.77 7.6 13.76Q6.99 12.75 6.99 11.52Q6.99 10.29 7.6 9.25Q8.21 8.21 9.25 7.6Q10.29 6.99 11.52 6.99Q12.75 6.99 13.76 7.6Q14.77 8.21 15.39 9.25Q16 10.29 16 11.52ZM12 9.01Q12 8.8 11.87 8.64Q11.73 8.48 11.52 8.48Q11.31 8.48 11.15 8.64Q10.99 8.8 10.99 9.01V10.99H9.01Q8.8 10.99 8.64 11.15Q8.48 11.31 8.48 11.52Q8.48 11.73 8.64 11.87Q8.8 12 9.01 12H10.99V13.97Q10.99 14.19 11.15 14.35Q11.31 14.51 11.52 14.51Q11.73 14.51 11.87 14.35Q12 14.19 12 14.03V12H14.03Q14.19 12 14.35 11.87Q14.51 11.73 14.51 11.52Q14.51 11.31 14.35 11.15Q14.19 10.99 13.97 10.99H12Z', 8.5, 9),
     folder: glyph('M2.03 4.48V5.97H5.6Q5.81 5.97 5.92 5.87L7.31 4.48L5.92 3.15Q5.81 2.99 5.6 2.99H3.52Q2.88 2.99 2.45 3.44Q2.03 3.89 2.03 4.48ZM1.01 4.48Q1.01 3.47 1.73 2.75Q2.45 2.03 3.52 2.03H5.6Q6.19 1.97 6.67 2.45L8.21 4H12.48Q13.55 4 14.27 4.72Q14.99 5.44 14.99 6.51V11.52Q14.99 12.53 14.27 13.25Q13.55 13.97 12.48 13.97H3.52Q2.45 13.97 1.73 13.25Q1.01 12.53 1.01 11.52ZM2.03 6.99V11.52Q2.03 12.11 2.45 12.56Q2.88 13.01 3.52 13.01H12.48Q13.12 13.01 13.57 12.56Q14.03 12.11 14.03 11.52V6.51Q14.03 5.87 13.57 5.44Q13.12 5.01 12.48 5.01H8.21L6.67 6.56Q6.19 6.99 5.6 6.99Z'),
     shield: glyph('M9.23 7.25Q9.23 7.63 9.04 7.95Q8.85 8.27 8.48 8.37V9.49Q8.48 9.71 8.35 9.87Q8.21 10.03 8 10.03Q7.79 10.03 7.65 9.87Q7.52 9.71 7.52 9.49V8.37Q7.15 8.27 6.96 7.95Q6.77 7.63 6.77 7.25Q6.77 6.72 7.12 6.35Q7.47 5.97 8 5.97Q8.53 5.97 8.88 6.35Q9.23 6.72 9.23 7.25ZM7.15 2.03Q6.4 2.56 5.41 2.93Q4.43 3.31 3.36 3.41L2.51 3.52Q2.29 3.52 2.16 3.65Q2.03 3.79 1.97 4V6.77Q2.03 8.75 2.99 10.48Q3.95 12.21 5.71 13.23L7.73 14.45Q8 14.56 8.27 14.45L10.29 13.23Q12.05 12.21 13.04 10.48Q14.03 8.75 14.03 6.77V4Q14.03 3.79 13.87 3.65Q13.71 3.52 13.49 3.52L12.64 3.41Q11.57 3.31 10.59 2.93Q9.6 2.56 8.85 2.03L8.37 1.65Q8.21 1.49 8 1.49Q7.79 1.49 7.63 1.65ZM2.99 6.77V4.48L3.52 4.43Q4.69 4.27 5.79 3.84Q6.88 3.41 7.68 2.88L8 2.67L8.32 2.88Q9.12 3.41 10.21 3.84Q11.31 4.27 12.53 4.43L13.01 4.48V6.77Q13.01 8.48 12.16 9.97Q11.31 11.47 9.81 12.37L8 13.44L6.19 12.37Q4.69 11.47 3.84 9.97Q2.99 8.48 2.99 6.77Z'),
@@ -102,7 +102,7 @@
   /**
    * features: what the host says the page may draw beyond the rows; `prs`, whether the PRs part is on, `agents`, whether
    * the Agents part is: the repo line's button is titled for the pages it opens, from PRs, Commits and Permissions
-   * (note 108 #repotab).
+   * (note 710 #repotab).
    */
   /** `base`: the indent before depth 0's arrow; a workspace's rows start under the workspace's own arrow. */
   function rowHtml(row, depth, { open = false, loading = false, focused = false, selected = false, many = false, base = 4, renaming = null, deco = null } = {}, features = {}) {
@@ -112,15 +112,21 @@
     const gitClass = git && git.colors ? ` git-${esc(deco.colour)}` : '';
     const gitBadge = git && git.badges && (deco.letter || deco.dot)
       ? `<span class="gbadge git-${esc(deco.colour)}${deco.dot ? ' dot' : ''}" title="${esc(deco.tip)}">${deco.dot ? ICONS.dot : esc(deco.letter)}</span>` : '';
-    // a repo row's one button opens its tab (note 108 #repotab); its title names the pages it opens: PRs, Commits, and
-    // Permissions on a row with a copy
-    const pages = [features.prs === false ? '' : 'PRs', 'Commits', features.agents === true && /^repo-(local|multi)/.test(row.contextValue || '') ? 'Permissions' : ''].filter(Boolean);
+    // a repo row's button opens its tab (note 710 #repotab); its title names the pages it opens: PRs, Commits, and
+    // Permissions on a row with a copy. It is the only one there (Sean, 2026-12-22: "those 3 icons they hide the branch
+    // selection combo"): the copy's pin and Check Out Another Copy are in the tab, and in the row's menu. A repo with no
+    // copy has its pin and Check Out too: it has no branch to hide
+    const here = /^repo-(local|multi)/.test(row.contextValue || '');
+    const pages = [features.prs === false ? '' : 'PRs', 'Commits', features.agents === true && here ? 'Permissions' : ''].filter(Boolean);
     const panelButton = `<button class="act" data-act="panel" title="${pages.length > 1 ? pages.slice(0, -1).join(', ') + ' and ' + pages.at(-1) : pages[0]}">${ICONS.panel}</button>`;
-    // a copy row's shield (note 108 #repotab): its repo's tab on Permissions, while the Agents part is on; a repo row
+    const repoActs = here ? panelButton : `${pinOf(row)}${panelButton}<button class="act" data-act="checkout" title="Check Out">${ICONS.cloud}</button>`;
+    // beside a branch, a long name is cut short before the branch, down to about its first eight letters (src/page.js)
+    const long = row.branch && String(row.label).length > 9 ? ' long' : '';
+    // a copy row's shield (note 710 #repotab): its repo's tab on Permissions, while the Agents part is on; a repo row
     // has none
     const shield = features.agents === true && /^checkout-local(-foreign)?$/.test(row.contextValue || '') ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : '';
     const copyPin = /^checkout-local/.test(row.contextValue || '') ? pinOf(row) + shield : '';   // a copy row's pin and shield, beside its bin
-    // the right-click menu (a long press, where the browser makes it one) has the row's pin too (Repos note 101)
+    // the right-click menu (a long press, where the browser makes it one) has the row's pin too (note 510)
     const pin = { all: 'add', recent: 'remove' }[pinPlaceOf(row)];
     const ctx = esc(JSON.stringify({ webviewSection: 'row', viewItem: row.contextValue || '', nodeId: row.id, ...(many ? { gannetMany: true } : {}), ...(pin ? { gannetPin: pin } : {}), preventDefaultContextMenuItems: true }));
     const twistie = loading ? `<span class="spin">${ICONS.loading}</span>`
@@ -133,16 +139,16 @@
       + ` style="padding-left: ${depth * 8 + base}px">`
       + `<span class="tw">${twistie}</span>${row.hasChildren ? iconHtml(row.icon) : ''}`
       + (renaming ? `<input class="rename" type="text" spellcheck="false" value="${esc(renaming.typed)}"${renaming.busy ? ' readonly' : ''} aria-label="New name for ${esc(row.label)}">`
-        : `<span class="label">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`)
-      // a repo checked out once: its branch, a label that opens the branch drop-down under the row
-      + (!renaming && row.branch ? `<span class="branch" data-act="branch" role="button" title="Switch branch">${esc(row.branch)} ▾</span>` : '')
-      + (renaming ? '' : /^repo-/.test(row.contextValue || '') ? `<span class="acts">${pinOf(row)}${panelButton}<button class="act" data-act="checkout" title="${row.contextValue === 'repo-remote' ? 'Check Out' : 'Check Out Another Copy'}">${ICONS.cloud}</button></span>` : '')
+        : `<span class="label${long}">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`)
+      // a repo checked out once: its branch, a label that opens the branch drop-down under the row; its ▾ is never cut off
+      + (!renaming && row.branch ? `<span class="branch" data-act="branch" role="button" title="Switch branch"><span class="brname">${esc(row.branch)}</span><span class="brarrow"> ▾</span></span>` : '')
+      + (!renaming && /^repo-/.test(row.contextValue || '') ? `<span class="acts">${repoActs}</span>` : '')
       // the pin matches a repo's (icon = the action, not the state): a shown owner's slashed pin hides it, a hidden
       // owner or account's plain pin brings it back (Sean, 2026-12-10: "use pin/unpin icons for everything")
       + (!renaming && /^hidden-/.test(row.contextValue || '') ? `<span class="acts"><button class="act" data-act="show" title="${row.contextValue === 'hidden-owner' ? 'Show Owner' : 'Show Account'}">${ICONS.pin}</button></span>` : '')
       + (!renaming && row.contextValue === 'owner' ? `<span class="acts"><button class="act" data-act="hideOwner" title="Hide Owner">${ICONS.unpin}</button></span>` : '')
       // a local folder or file, a local copy, a new folder: its bin, Delete… (Sean, 2026-12-01; "the tooltip for trash icon,
-      // say Delete recursively…", 2026-12-02); it acts on the selection when the row is in it (note 101). A copy's pin goes
+      // say Delete recursively…", 2026-12-02); it acts on the selection when the row is in it (note 510). A copy's pin goes
       // before its bin, in one group: two groups would share the row's free space, the first left partway (2026-12-05)
       + (!renaming && (BINS[row.contextValue] || copyPin) ? `<span class="acts">${copyPin}${BINS[row.contextValue] ? `<button class="act" data-act="delete" title="${BINS[row.contextValue]}">${ICONS.trash}</button>` : ''}</span>` : '')
       + gitBadge
@@ -174,7 +180,7 @@
   /**
    * The ids of the rows open and shown, sorted: those of the GitHub tree, and those of each of the workspaces `wsIds`
    * that is open. Null while an open row shown has no rows yet (being listed, as after a reset until each is in again),
-   * so the host keeps the open rows it was told of, and their checkouts' watch (note 101).
+   * so the host keeps the open rows it was told of, and their checkouts' watch (note 510).
    */
   function openIdsOf(roots, kids, open, wsIds) {
     const openShown = (rows) => visible(rows, kids, open).filter(({ row }) => open.has(row.id)).map(({ row }) => row);
@@ -195,7 +201,7 @@
   /**
    * A workspace's line missing in `now`, or listed in `before` and no longer, leaves each of `sets` (the rows asked
    * for, and those loading): asked for its rows, it was refused, so once its folder is back, opening it asks again, and
-   * the open rows are reported once they are in, not held back for ever (note 101).
+   * the open rows are reported once they are in, not held back for ever (note 510).
    */
   function dropGone(sets, before, now) {
     const live = new Set(now.filter((w) => !w.missing).map((w) => WS + w.path));
@@ -203,7 +209,7 @@
   }
 
   /**
-   * One draw for many asks (note 101): `ask()` puts `draw` off to the next frame, once however often it is asked
+   * One draw for many asks (note 510): `ask()` puts `draw` off to the next frame, once however often it is asked
    * meanwhile, and `drawn()`, said by a draw that runs first, drops it. `frame(fn)` asks for the next frame (null: the
    * page has none); `later(fn, ms)` draws too when no frame comes in `ms`, as in a hidden webview, so what was asked
    * for is still drawn. Whichever comes first draws, and the other is let go.
@@ -305,10 +311,10 @@
     // (Sean, 2026-12-02: "+ Add Workspace... line is indendated, alighn with the above lines >"). The gear opens the
     // workspace's tab: its Permissions and Codebase search while the Agents part is on, and its Delete, so with the
     // part off it is not on home, which can't be deleted (Sean, 2026-12-13: "can we move the trash icon function into
-    // the permissions panel? then, the shield icons can change to configuration or something"; note 108)
+    // the permissions panel? then, the shield icons can change to configuration or something"; note 710)
     return items.map((w) => {
       const open = !w.missing && t.open.has(WS + w.path);
-      // the right-click menu (a long press, where the browser makes it one): Remove from List, missing or not (Repos note 101)
+      // the right-click menu (a long press, where the browser makes it one): Remove from List, missing or not (note 510)
       const ctx = esc(JSON.stringify({ webviewSection: 'workspace', path: w.path, preventDefaultContextMenuItems: true }));
       return `<div class="ws${w.missing ? ' missing' : ''}" data-path="${esc(w.path)}" title="${esc(w.path)}"${w.missing ? '' : ` aria-expanded="${open}"`} data-vscode-context='${ctx}'>`
       + `<span class="lead"><button class="act" data-act="remove" title="Remove from List">${ICONS.unpin}</button></span>`
@@ -496,7 +502,7 @@
     return html;
   }
 
-  // the side bar dragged closed (Agentic Works' note 101, 2026-12-20): `post` hears when the view is at the side bar's
+  // the side bar dragged closed (note 101, 2026-12-20): `post` hears when the view is at the side bar's
   // minimum width (170 px in VS Code), where a drag of its edge hides the side bar, at load and as it changes; 0 is
   // hidden, not a width
   function narrowWatch(win, post) {

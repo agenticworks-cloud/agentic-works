@@ -19,7 +19,7 @@ function records(memento) {
     drop(key) { return memento.update(RECORD_PREFIX + key, undefined); },
     /**
      * Every record naming session `from` made to name `to`, the rest of it as it was: a chat that goes on in a copy of its
-     * session (note 205). Resolves to the keys of the items moved; none where the memento can't list its keys.
+     * session (note 230). Resolves to the keys of the items moved; none where the memento can't list its keys.
      */
     async moveSession(from, to) {
       const keys = typeof memento.keys === 'function' ? memento.keys().filter((k) => k.startsWith(RECORD_PREFIX)) : [];

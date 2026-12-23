@@ -37,7 +37,7 @@ function invalid(data, at) {
 
 assert.strictEqual(companyFile({ env: { AGENTIC_WORKS_COMPANY_FILE: '/x/c.json' }, home: '/h' }), '/x/c.json');
 assert.strictEqual(companyFile({ env: {}, home: '/h' }), '/h/.config/agentic-works/company.json');
-{ // the copy unpacked from the company's location (src/companySource.js, note 137), when there is one
+{ // the copy unpacked from the company's location (src/companySource.js, note 822), when there is one
   const h = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-company-file-'));
   fs.mkdirSync(path.join(h, '.config', 'agentic-works', 'company'), { recursive: true });
   assert.strictEqual(companyFile({ env: {}, home: h }), path.join(h, '.config', 'agentic-works', 'company.json'), 'a folder without company.json is no copy');
@@ -95,7 +95,7 @@ assert.deepStrictEqual(min.notes, []);
   }
   assert.deepStrictEqual(read({ name: 'T', topic: { rule: 'r'.repeat(500) } }).company.topic, { rule: 'r'.repeat(500), words: 0 }, '500 characters is not too many');
 }
-// skillPack: the pack new chats start with (note 116), one of SKILL_PACK_IDS. A bad value is dropped with a note.
+// skillPack: the pack new chats start with (note 251), one of SKILL_PACK_IDS. A bad value is dropped with a note.
 {
   assert.deepStrictEqual(require('../src/company').SKILL_PACK_IDS, [...require('../parts/agents/src/skillPacks').PACKS.map(p => p.id), 'none']);
   for (const id of ['tstack', 'pstack', 'superpowers', 'trivialpowers', 'none']) {
@@ -130,7 +130,7 @@ assert.deepStrictEqual(min.notes, []);
     assert.strictEqual(r.notes.length, 1, JSON.stringify(r.notes));
     assert.ok(r.notes[0].startsWith(note), r.notes[0]);
   }
-// signIn: the company's sign-in profile (note 133): its name, and the program its page opens in
+// signIn: the company's sign-in profile (note 821): its name, and the program its page opens in
 {
   const CO = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL' } };
   const r = read({ ...CO, signIn: { name: ' Claude Enterprise ', browserCommand: ['~/.local/bin/example-sign-in-browser', '--work'] },
@@ -151,7 +151,7 @@ assert.deepStrictEqual(min.notes, []);
     assert.deepStrictEqual([x.ok, x.company.signIn, !!x.company.gateway, x.notes.length], [true, null, true, 1], JSON.stringify(data.signIn));
     assert.ok(x.notes[0].startsWith(note), x.notes[0]);
   }
-  // a bad program alone is left out: the profile stays, its page steered as note 205 steers it
+  // a bad program alone is left out: the profile stays, its page steered as note 230 steers it
   for (const [browserCommand, note] of [[[], 'signIn.browserCommand:'], ['x', 'signIn.browserCommand:'], [['/bin/x', 7], 'signIn.browserCommand:'],
     [[''], 'signIn.browserCommand:'], [['relative/x'], 'signIn.browserCommand[0]:']]) {
     const x = read({ ...CO, signIn: { name: 'Claude Enterprise', browserCommand } });
@@ -333,7 +333,7 @@ for (const [jira, want, note] of [
     assert.ok(r.error.startsWith(at), r.error);
   }
 }
-// hooks: the company's own Claude Code hooks, a program each, run in every Claude tab (note 131). id, event, an optional
+// hooks: the company's own Claude Code hooks, a program each, run in every Claude tab (note 820). id, event, an optional
 // matcher and a .js source; ~ expands, a relative source is from the company file's folder; a bad one makes the file invalid
 {
   assert.deepStrictEqual(read(EXAMPLE).company.hooks, []);
@@ -391,7 +391,7 @@ const kc = (keyCommand) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['h
 assert.deepStrictEqual(kc(['~/.local/bin/get-key', '--gateway', 'g']).company.gateway.keyCommand, ['/h/.local/bin/get-key', '--gateway', 'g']);
 assert.deepStrictEqual(kc(['/usr/local/bin/get-key']).company.gateway.keyCommand, ['/usr/local/bin/get-key']);
 assert.strictEqual(kc(null).company.gateway.keyCommand, null);
-// a budget command: argv, as the key command (note 204)
+// a budget command: argv, as the key command (note 231)
 const bc = (budgetCommand) => read({ name: 'G', gateway: { name: 'g', baseUrls: ['http://a.example.com'], keyPage: 'https://a.example.com/k', budgetCommand } });
 assert.deepStrictEqual(bc(['~/.local/bin/get-budget', '--json']).company.gateway.budgetCommand, ['/h/.local/bin/get-budget', '--json']);
 assert.strictEqual(bc(null).company.gateway.budgetCommand, null);
@@ -443,7 +443,7 @@ invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillL
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/list?t=${token}' }; }), 'mcpServers[0].skillList.url');
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = 'https://mcp.example.com/skills/list'; }), 'mcpServers[0].skillList');
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list', open: 'platform' }; }), 'mcpServers[0].skillList.open');
-// secretFilter: Connect your tools puts aw-mcp-filter in front of the server (note 124); a boolean, and true only on a
+// secretFilter: Connect your tools puts aw-mcp-filter in front of the server (note 722); a boolean, and true only on a
 // server started as a command
 assert.strictEqual(c.mcpServers[1].secretFilter, false, 'off unless true');
 assert.strictEqual(read(mut((d) => { d.mcpServers[1].secretFilter = true; })).company.mcpServers[1].secretFilter, true);
@@ -527,7 +527,7 @@ invalid({ ...clone(EXAMPLE), steps: { tools: 5 } }, 'steps.tools');
   assert.deepStrictEqual(OWN_SKILL_IDS, shipped);
 }
 
-// the fields for publishing the company file (note 137)
+// the fields for publishing the company file (note 822)
 {
   const r = read({ name: 'Acme', version: 3, parts: { repos: false }, statusBar: true,
     newTabs: { claude: false }, stepsOff: ['secrets'], activityBar: ['search', 'ai'] });

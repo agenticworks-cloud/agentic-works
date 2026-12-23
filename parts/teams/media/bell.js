@@ -1,4 +1,4 @@
-// The reminder bell (note 128), shared by the sidebar's Today rows and the Calendar tab's card: loaded before their scripts.
+// The reminder bell (note 313), shared by the sidebar's Today rows and the Calendar tab's card: loaded before their scripts.
 // The pages load no icon font, so the bell is drawn as an inline SVG; the class names are the codicons'.
 (function () {
   'use strict';

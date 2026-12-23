@@ -1,6 +1,6 @@
 'use strict';
 // Sending a message, with its mentions and its quote, so that nothing goes out twice; and deleting or restoring one
-// (design 101, "Sending" and "More options on a message"). A 429 or a 503 is tried once more after Retry-After. A
+// (design 310, "Sending" and "More options on a message"). A 429 or a 503 is tried once more after Retry-After. A
 // clear refusal fails, a send with Retry. When the outcome is unknown (timeout, network, another 5xx), a send checks
 // the latest messages for this one before Retry is offered, and a delete or restore reports it as unknown.
 const { GraphError, GraphTimeout } = require('./graph');

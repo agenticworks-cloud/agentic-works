@@ -1,5 +1,5 @@
 'use strict';
-// The company's program for its Claude sign-in (company.json's signIn.browserCommand, note 133). It opens Claude Code's
+// The company's program for its Claude sign-in (company.json's signIn.browserCommand, note 821). It opens Claude Code's
 // sign-in page in its own browser, where the company's single sign-on is kept, and catches that browser's request to
 // the sign-in's callback. It gets the page's address and the callback prefix as its last two arguments, the email
 // step's address in its environment. It is run with no shell, stdin closed, its output read (OUT_MAX at most), in a

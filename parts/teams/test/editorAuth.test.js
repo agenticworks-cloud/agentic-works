@@ -179,7 +179,7 @@ test('the silent request asks for mail only while a part wants it: with none, a 
   await assert.rejects(a.accessToken(), SignInNeeded, 'wanted again, mail is asked as before');
 });
 
-// ---- the calendar permission (note 128): asked as mail is
+// ---- the calendar permission (note 313): asked as mail is
 test('with calendar, the session is asked for Calendars.Read, kept beside mail, and remembered', async () => {
   const state = memento();
   const authentication = fakeAuthentication(() => session(MINE));

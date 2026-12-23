@@ -1,5 +1,5 @@
 'use strict';
-// The rules for what a workspace's switches allow, against a throwaway tree (note 108).
+// The rules for what a workspace's switches allow, against a throwaway tree (note 710).
 // a run that stops before it prints 'PERMISSIONS OK' fails: on a wait that never ends, with nothing left to keep it
 // running, node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
@@ -36,7 +36,7 @@ assert.strictEqual(P.ROWS[7].label, 'Read from Jira, Confluence, Teams, …');
 assert.strictEqual(P.ROWS[8].label, 'Send, post or change in Jira, Confluence, Teams, …', 'named, not "them" (Sean, 2026-12-03)');
 assert.deepStrictEqual(Object.keys(P.DEFAULTS).filter(k => !P.DEFAULTS[k]), [], 'a fresh install: every switch on (Sean, 2026-12-03)');
 
-// which folders a workspace covers (note 108): its dot folders too (Sean, 2026-12-01: "do not exclude dot folders"),
+// which folders a workspace covers (note 710): its dot folders too (Sean, 2026-12-01: "do not exclude dot folders"),
 // but for home's own
 assert.strictEqual(P.coverOf(`${H}/code/widgets/a.js`, WS), `${H}/code`, 'the deepest workspace');
 assert.strictEqual(P.coverOf(`${H}/code/widgets/.git/HEAD`, WS), `${H}/code`, 'dot names inside a covered folder');
@@ -114,7 +114,7 @@ const ctx = { workspaces: WS, valuesOf: on, centralValues: cn };
 assert.deepStrictEqual(P.decide({ tool: 'Edit', input: { file_path: `${H}/code/widgets/a.js` }, mode: 'default', workdir: `${H}/works` }, ctx), { from: `${H}/code`, rows: ['edit'] });
 assert.strictEqual(P.decide({ tool: 'Edit', input: { file_path: `${H}/.ssh/id` }, mode: 'default', workdir: H }, { ...ctx, home: H }), null);
 assert.strictEqual(P.decide({ tool: 'Edit', input: { file_path: `${H}/code/widgets/a.js` }, mode: 'plan', workdir: H }, ctx), null, 'Plan: nothing');
-assert.deepStrictEqual(P.decide({ tool: 'mcp__ms365__send-email', input: {}, mode: 'default', workdir: `${H}/code/widgets` }, ctx), { from: 'everywhere', rows: ['mcpChange'] }, 'changing in MCP: on with the defaults; a central row, so no folder decides (note 108, split)');
+assert.deepStrictEqual(P.decide({ tool: 'mcp__ms365__send-email', input: {}, mode: 'default', workdir: `${H}/code/widgets` }, ctx), { from: 'everywhere', rows: ['mcpChange'] }, 'changing in MCP: on with the defaults; a central row, so no folder decides (note 710, split)');
 assert.strictEqual(P.decide({ tool: 'mcp__ms365__send-email', input: {}, mode: 'default', workdir: `${H}/code/widgets` },
   { workspaces: WS, valuesOf: on, centralValues: () => ({ ...cn(), mcpChange: false }) }), null, 'off (the central switch): asks');
 assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'git commit -m x && git push' }, mode: 'default', workdir: `${H}/code/widgets` },
@@ -140,7 +140,7 @@ assert.strictEqual(held(H), null, 'held up on a workspace folder as a whole: a n
 assert.strictEqual(heldBy('cat x', `${H}/code/widgets/a.js`, on, () => ({ ...cn(), shell: false })), null, 'Run shell commands off: asks');
 // a command held up on a path under home's own is never covered, with Run shell commands on
 assert.strictEqual(P.decide({ tool: 'Bash', input: { command: 'cat ~/.ssh/id_rsa' }, mode: 'default', workdir: '/scratch', blockedPath: '~/.ssh/id_rsa' }, { workspaces: WS, valuesOf: on, centralValues: cn, home: H }), null, 'cat ~/.ssh/id_rsa still asks');
-// the five central rows are decided by the central switches, whatever the tab's folder (note 108, "Per copy, central, and this tab")
+// the five central rows are decided by the central switches, whatever the tab's folder (note 710, "Per copy, central, and this tab")
 {
   const dec = (tool, input, { workdir = '/scratch', valuesOf = on, centralValues = cn, blockedPath } = {}) =>
     P.decide({ tool, input, mode: 'default', workdir, blockedPath }, { workspaces: ['/git'], valuesOf, centralValues, home: H });
@@ -302,7 +302,7 @@ assert.strictEqual(writes('Write', { file_path: `${H}/code/widgets/a.js` }, `${H
     assert.strictEqual((stow(path.join(D, rel)) || {}).from, SH, `dotfiles/${rel}: the rest of the repository, covered`);
   }
   assert.strictEqual((stow(path.join(D, 'plain/shared/x')) || {}).from, SH, 'where a link of home\'s not its own leads: covered');
-  // left as before 1.1.25 (note 108, Still open): a link deeper in to plain names, named by the repository's path
+  // left as before 1.1.25 (note 710, Still open): a link deeper in to plain names, named by the repository's path
   assert.strictEqual((stow(path.join(D, 'plain/tool/x.toml')) || {}).from, SH, 'a link deeper in to plain names: not looked for');
   assert.strictEqual(stow(path.join(D, 'claude/.claude/settings.json'), [path.dirname(SH)]), null, 'with a folder holding home listed');
   assert.strictEqual(P.coverOf(`${D}/plain`, [SH], { search: true, home: SH }), null, 'a search reaching where home\'s own leads');
@@ -377,7 +377,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /home/leeann && cat 
 assert.strictEqual(P.describeAllowed('Read', { file_path: '/home/leeann/a.txt' }, '/home/leeann', '/home/lee'), 'Read /home/leeann/a.txt — allowed (/home/leeann)');
 assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'Bash ls /a — allowed (/a)', 'no home: nothing replaced');
 
-// Agentic Works' copies (note 108; Sean, 2026-12-03: "chat, jira, github, etc with the pattern should all allow by
+// Agentic Works' copies (note 710; Sean, 2026-12-03: "chat, jira, github, etc with the pattern should all allow by
 // default"): what its parts write under home for a Claude tab to read, read without asking by "Read from Jira,
 // Confluence, Teams, …" of the tab's workspace, and in a tab no workspace holds. Only reading, only those files
 {
@@ -388,7 +388,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
     '.cache/agentic-works/repo-pages/current-pr.md', '.cache/agentic-works/repo-pages/current-commit.md',
     '.cache/agentic-works/repo-pages/acme/widgets/pr-12.md', '.cache/agentic-works/repo-pages/acme/.github/commit-0123456789ab.md',
     '.cache/agentic-works/email/current.email', '.cache/agentic-works/email/threads/Nightly job failed 0a1b2c.email',
-    // the new places (note 131), the lists of what needs him (note 129) at the top beside the current files
+    // the new places (note 131), the lists of what needs him (note 630) at the top beside the current files
     ...['teams', 'jira', 'confluence', 'email'].map((k) => `.cache/agentic-works/current.${k}`),
     '.cache/agentic-works/current-pr.md', '.cache/agentic-works/current-commit.md',
     '.cache/agentic-works/needs-you.teams', '.cache/agentic-works/needs-you.email',
@@ -498,7 +498,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   assert.deepStrictEqual(copy(path.join(tmp, 'aw4/dangling'), [GIT], on), yes, 'a tab folder that does not resolve: the central switch decides, no folder');
 }
 
-// a copy's own values over its workspace's (note 108, "Per copy, central, and this tab")
+// a copy's own values over its workspace's (note 710, "Per copy, central, and this tab")
 {
   const HC = path.join(tmp, 'pc/home');
   fs.mkdirSync(HC, { recursive: true });
@@ -557,7 +557,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   assert.deepStrictEqual(hc, { copies: ['/git/widgets/sub', '/git/widgets'], workspace: '/git' }, 'deepest first');
 }
 
-// a command's delete, commit and push are judged in the folder it works in (note 108, "Per copy, central, and this tab")
+// a command's delete, commit and push are judged in the folder it works in (note 710, "Per copy, central, and this tab")
 {
   const HF = path.join(tmp, 'cf/home');
   fs.mkdirSync(HF, { recursive: true });
@@ -642,7 +642,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'git push' }, 'this copy
 assert.strictEqual(P.describeAllowed('WebFetch', { url: 'https://acme.example' }, 'everywhere'), 'WebFetch https://acme.example — allowed (everywhere)');
 assert.strictEqual(P.describeAllowed('Bash', { command: 'git push' }, 'this copy', '/home/lee'), 'Bash git push — allowed (this copy)');
 
-// the host: the switches and the workspaces (note 108)
+// the host: the switches and the workspaces (note 710)
 (async () => {
   const memOf = (init = {}) => { const d = { ...init }; return { get: k => d[k], update: async (k, v) => { d[k] = v; } }; };
   let t = 1000, asked = 0;
@@ -805,7 +805,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'git push' }, 'this copy
       assert.deepStrictEqual(tmpNoRead.decide({ tool: 'Read', input: { file_path: '~/.jay/current.jira' }, mode: 'default', workdir: path.join(inTmp, 'drafts') }), { from: 'everywhere', rows: ['mcpRead'] }, 'a tab in /tmp, listed with its own old mcpRead off: the central switch decides');
     } finally { if (was === undefined) delete process.env.HOME; else process.env.HOME = was; }
   }
-  // the views of a copy, the central switches and a tab (note 108, "Per copy, central, and this tab")
+  // the views of a copy, the central switches and a tab (note 710, "Per copy, central, and this tab")
   {
     const mem2 = memOf({ 'perch.permissions.copies': { '/git/widgets': { push: false } } });
     const v = P.createPermissionsHost({ memento: mem2, run: async () => ['/git'], title: () => 'Claude' });

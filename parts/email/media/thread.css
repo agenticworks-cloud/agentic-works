@@ -19,7 +19,7 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .msg .body.empty { font-style: italic; color: var(--vscode-descriptionForeground); white-space: normal; }
 /* where an email's text is cut (it would take too long to lay out): the tab's note that the rest is in Outlook */
 .msg .body .rest { margin-top: 6px; font-style: italic; color: var(--vscode-descriptionForeground); white-space: normal; }
-/* an email as it's written (note 117): a light box whatever the theme, as a mail reader shows one. The email is in its
+/* an email as it's written (note 320): a light box whatever the theme, as a mail reader shows one. The email is in its
    shadow root, with its own styles (media/emailHtml.css, and the email's); of the tab's, only what is inherited reaches
    in, so the text bodies' line breaks and line height stop here; a long address breaks, as a mail reader breaks it,
    without changing how wide a table is laid out. A wide email scrolls in its box. */

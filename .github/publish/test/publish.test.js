@@ -1,6 +1,6 @@
 'use strict';
 // Publish's run, on real local repos: a private clone, a bare public repo and an empty working folder; the APIs are
-// stand-ins that answer from what each test sets. Why: docs/notes/119-going-public.md, "Publishing".
+// stand-ins that answer from what each test sets. Why: docs/notes/910-repo.going-public.md, "Publishing".
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 const test = require('node:test');

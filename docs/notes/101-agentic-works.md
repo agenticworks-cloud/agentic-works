@@ -24,7 +24,9 @@ seeing it work. The extension comes first either way: a fork would ship Agentic 
 - A part whose service the user does not use simply does not work for them (Teams with no Microsoft sign-in
   only offers the sign-in) and never gets in the way of the others. *(Sean)*
 - Still separate icons: Perch, Teams and Jira & Confluence in the activity bar, PRs as a panel tab. *(Sean)*
-- A public product, on the Marketplace in time; a company can layer its own installer on top. *(Sean)*
+- A public product, on the Marketplace in time; a company can layer its own installer on top. *(Sean)* It was on the
+  Marketplace from 1.1.18 to 1.1.37, unpublished on 2026-12-11 (*Its own icon, and on the Marketplace*, in the
+  follow-ups); it is installed with the installer's one line, or a release's `.vsix`.
 
 ### Non-goals
 
@@ -46,7 +48,9 @@ seeing it work. The extension comes first either way: a fork would ship Agentic 
 ## Identity and distribution (2026-11-27)
 
 The extension is **Agentic Works**. *(Sean, 2026-11-27)* The parts keep their names (Perch, chirp, jay, kestrel)
-and their settings, commands and views; they are retired once Agentic Works is complete. *(Sean)*
+and their settings, commands and views; they are retired once Agentic Works is complete. *(Sean)* *(Since 2026-11-23
+the settings and the Command Palette's titles are named for what each part does, `agents.*` and "Agents: …"; the ids of
+commands and views stay: see* Renamed parts and settings *below.)*
 
 | what | value |
 |---|---|
@@ -54,10 +58,10 @@ and their settings, commands and views; they are retired once Agentic Works is c
 | extension id | `agenticworks.agentic-works` (`name` `agentic-works`, `publisher` `agenticworks`) *(my call)* |
 | settings, commands, walkthrough, context keys, stored state | prefix `agenticWorks.` (e.g. `agenticWorks.agents.enabled`, `agenticWorks.getStarted`) *(my call)* |
 | environment variables | `AGENTIC_WORKS_*` (e.g. `AGENTIC_WORKS_COMPANY_FILE`) *(my call)* |
-| config folder | `~/.config/agentic-works/`: `company.json`, `skills.json`, `tokens/`, `anthropic-key`, `gateway-key` *(my call)* |
+| config folder | `~/.config/agentic-works/`: `company.json`, `skills.json`, `tokens/`, `anthropic-key`, `gateway-key`, and more since (`own-skills-2.json`, `skill-choices.json`, `profiles/` among them) *(my call)* |
 | installer | `installer/agentic-works-install.sh` with `installer/agentic-works-install-helper` inlined; release asset `agentic-works-install.sh`; `.vsix` `agentic-works-<version>.vsix` *(my call)* |
-| repo | `agenticworks-cloud/agentic-works`, transferred from Sean's own account so history, releases and redirects stay; local `/git/agentic-works` *(Sean)* |
-| install | `curl -fsSL https://agenticworks.cloud/install | bash` *(Sean)*, served by the org Pages repo `agenticworks-cloud/agenticworks-cloud.github.io` with the custom domain `agenticworks.cloud` (registered at GoDaddy); each release copies its installer there as `install` |
+| repo | `agenticworks-cloud/agentic-works`, transferred from Sean's own account so history, releases and redirects stay; local `/git/agentic-works` *(Sean)*. Since 2026-12-10 that repo is the private `agenticworks-cloud/awp`, where work is pushed, and `agenticworks-cloud/agentic-works` is a new public one, which gets each merge once its review has passed ([note 910](910-repo.going-public.md#repos)) |
+| install | `curl -fsSL https://agenticworks.cloud/install | bash` *(Sean)*, served by the org Pages repo `agenticworks-cloud/agenticworks-cloud.github.io` with the custom domain `agenticworks.cloud` (registered at GoDaddy); each release copies its installer there as `install`, since 2026-12-21 through a PR that changes `site/install` in this repo, which Publish then copies there ([note 930](930-site.through-review.md#the-shape)) |
 | first version | 1.0.1 *(Sean, 2026-11-27)* |
 
 **Nothing moves from an earlier install.** No settings, state, config folder or extension carry over: Sean is
@@ -79,37 +83,47 @@ release and each deploy of a company's installer wait for Sean's go-ahead.
 | Stored state | globalState, files | SecretStorage, `~/.jay` | SecretStorage, `~/.chirp` | globalState `kestrel.hidden` |
 
 All four are plain JavaScript with no build step, target VS Code `^1.90`, and prefix every setting, command,
-view and file with their own name, so **nothing collides**. They talk today through commands (kestrel →
+view and file with their own name, so **nothing collides**. They talk today through commands (among them kestrel →
 `perch.openPrSession`, `perch.findPrSession`, `perch.notePrMerged`, `perch.insertText`; Perch → `jay.activeIssueFile`,
 `jay.activePageFile` and jay's page types; Perch, chirp and the Email and Repos parts → `jay.linkRules`, then
-`jay.openTicket` and `jay.openPage` for a link to Jira) and through files in `~/.chirp` and `~/.jay`.
+`jay.openTicket` and `jay.openPage` for a link to Jira) and through files, in `~/.chirp` and `~/.jay` until 1.1.47 and
+in `~/.cache/agentic-works` since ([note 131](131-folders-under-one-name.md)).
 
 ## How it is made
 
 ### The repo
 
-`/git/agentic-works`, pushed to `github.com/agenticworks-cloud/agentic-works` (public, like Perch). Each repo is imported once with
+`/git/agentic-works`, pushed to `github.com/agenticworks-cloud/awp` (private), whose reviewed merges Publish copies to
+`github.com/agenticworks-cloud/agentic-works` (public, like Perch; the pushes went there until 2026-12-10:
+[note 910](910-repo.going-public.md#repos)). Each repo is imported once with
 a temporary clone of its `main` (kestrel's `master`) rewritten with `git filter-repo --to-subdirectory-filter
 parts/<name>` and merged with `--allow-unrelated-histories`, keeping full history, under `parts/<name>/`, so `git
 log` and `git blame` work on the `parts/` paths (a first import that left each file with a one-commit log under its
 new path was redone this way). Commit
 SHAs inside Agentic Works differ from the originals'; messages, authors and dates are kept. The layout
-is built so that **a future part is one more folder** under `parts/`, with nothing else edited by hand *(Sean)*:
+is built so that **a future part is one more folder** under `parts/`, with nothing else edited by hand *(Sean)*. Today
+a new part also needs its suite's line in the Makefile's `test-each` and, for a side bar view, its container in
+`src/sideBar.js` (`CONTAINERS`) and `src/extension.js` (`SIDE_BAR_PARTS`):
 
 ```
 agentic-works/
   package.json            GENERATED from the parts (checked in); never edited by hand
+  agentic-works.json      what it starts from: the name, the version, the icon
+  agentic-works.contributes.json   Agentic Works' own commands, menus and walkthrough, merged into it
   src/                    Agentic Works itself: the part loader, the on/off switches, shared services between parts
   parts/
-    agents/         part.json  package.json  src/  media/  test/  docs/   (imported as parts/perch, plus part.json)
+    agents/         part.json  package.json  src/  media/  test/          (imported as parts/perch, plus part.json)
     email/          part.json  …                                        (new, never a standalone extension)
     jira/           part.json  …                                        (parts/jay)
     pull-requests/  part.json  …                                        (parts/kestrel)
     repos/          part.json  …                                        (Gannet, added 1.1.0)
     teams/          part.json  …                                        (parts/chirp)
-  scripts/build-manifest.js
-  docs/notes/             Agentic Works' own notes (this is 101); each part's notes stay in parts/<name>/docs
-  Makefile                manifest, test (Agentic Works + every part), install / package / publish for agenticworks.agentic-works
+  scripts/                build-manifest.js; the checks of a release, and Agentic Works Audio's own release
+  installer/, site/       the installer (note 810), and the files of agenticworks.cloud (note 930)
+  skills/, media/, test/  Agentic Works' own skills (note 250), its icons and step texts, its tests
+  .github/                the pull requests' review and scans, and Publish (notes 910 and 911)
+  docs/notes/             the notes, a part's too, by area; 000-notes.md is their index (this is 101)
+  Makefile                manifest, test (Agentic Works + every part), install / package / release
 ```
 
 **`parts/<name>/part.json`** describes a part to Agentic Works:
@@ -121,8 +135,8 @@ agentic-works/
 `id` names its switch (`agenticWorks.<id>.enabled`) and the context key `agenticWorks.<id>.failed` Agentic Works sets when it fails to start; `title` is what settings and messages call it;
 `entry` exports the part's `activate` (and `deactivate`); `needs` lists parts it cannot work without, and
 `make manifest` checks that each names a part. Only Email has one, `["teams"]`, as it signs in with Teams' sign-in
-([note 117](117-email.md)); every other link tolerates the other part being absent. The part keeps its own
-`package.json` for its `contributes` block (and, for Perch, its npm dependencies), as today.
+([note 320](320-email.design.md)); every other link tolerates the other part being absent. The part keeps its own
+`package.json` for its `contributes` block (and, for Perch and Email, their npm dependencies), as today.
 
 After the import, development happens in Agentic Works; nothing is synced back. *(Sean: the four are retired eventually.)*
 **Before the import:** Perch's `feat/phase-green` and chirp's `attachment-note` land on their `main`. *(Sean)*
@@ -134,16 +148,23 @@ VS Code reads only a static root `package.json`, so `scripts/build-manifest.js` 
 the parts: it reads every `parts/*/part.json` and that part's `package.json`, and writes the root manifest with
 
 - the union of the parts' `contributes` blocks, with **every id kept**: `perch.*`, `chirp.*`, `jay.*`,
-  `kestrel.*` commands (the settings were renamed later: *Renamed parts and settings*), the `perch`, `chirp` and `jay` activity-bar containers and the `kestrel`
-  panel container, the webview types (`perch.session`, `chirp.conversation`, `jay.ticket`, `jay.page`). So the
+  `kestrel.*` commands (the settings were renamed later: *Renamed parts and settings*), the `perch`, `chirp` and
+  `jay` activity-bar containers and the `kestrel` panel container, the webview types (`perch.session`,
+  `chirp.conversation`, `jay.ticket`, `jay.page`); since then Repos' `gannet.*` and Email's `pigeon.*` too. So the
   user's settings keep working and an installer's activity-bar layout (which hides and orders containers by id) does not
-  change, plus Agentic Works' own `agenticWorks.openSettings` from `agentic-works.contributes.json`;
+  change, plus Agentic Works' own from `agentic-works.contributes.json`: `agenticWorks.openSettings` at first, now its
+  other commands, the walkthrough and two default settings ([note 105](105-markdown.md)) as well;
 - `when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed` added to each part's views, menu entries (the Command
   Palette's included) and keybindings, combined with any `when` the part already has (view containers take no
   `when`: VS Code hides one whose views are all hidden);
-- one `agenticWorks.<id>.enabled` setting per part, `true` by default, titled from `part.json`, collected in a first settings section titled Agentic Works (switches in part order, so they list before everything else), followed by one settings section per part titled from `part.json`, holding that part's own settings;
-- the union of activation events and of npm dependencies (Perch's Claude Agent SDK and Codex SDK), which move
-  into Agentic Works' `package.json` and `.vsix`; Perch's code finds them through Node's normal lookup from `parts/agents/`;
+- one `agenticWorks.<id>.enabled` setting per part, `true` by default, titled from `part.json`, collected in a first
+  settings section titled Agentic Works (switches in part order, so they list before everything else, then, since
+  1.1.51, Agentic Works' own settings: `OWN_SETTINGS` in the script,
+  [note 822](822-company.publishing-the-file.md)), followed by one settings section per part titled from `part.json`,
+  holding that part's own settings;
+- the union of activation events and of npm dependencies (Perch's Claude Agent SDK and Codex SDK, Email's parse5),
+  which move into Agentic Works' `package.json` and `.vsix`; a part's code finds them through Node's normal lookup from
+  its own folder (`parts/agents/`);
 - Perch's `extensionPack` (Agentic Works Audio, Claude Code, ChatGPT). Agentic Works Audio stays a separate companion,
   since it must run on the user's own machine when VS Code is attached to a remote. *(my call)*
 
@@ -155,8 +176,9 @@ lives in a small `agentic-works.json` the script starts from. *(my call; extensi
 
 ### Parts, and switching them
 
-One setting per part, all `true` by default: today `agenticWorks.agents.enabled`, `agenticWorks.jira.enabled`,
-`agenticWorks.pullRequests.enabled`, `agenticWorks.teams.enabled` *(ids: my call; `agents`: Sean)*. Agentic Works' loader finds the parts by reading the
+One setting per part, all `true` by default: today `agenticWorks.agents.enabled`, `agenticWorks.email.enabled`,
+`agenticWorks.jira.enabled`, `agenticWorks.pullRequests.enabled`, `agenticWorks.repos.enabled`,
+`agenticWorks.teams.enabled` *(ids: my call; `agents`: Sean)*. Agentic Works' loader finds the parts by reading the
 same `part.json` files at runtime, so it has no list of parts to edit either.
 
 - Agentic Works' `activate` starts each enabled part by calling that part's own `activate` with a **context of its own**:
@@ -169,9 +191,9 @@ same `part.json` files at runtime, so it has no list of parts to edit either.
   Agentic Works sets only `agenticWorks.<id>.failed`. A part that is on but still starting shows its icon a moment before its
   views work, as a standalone extension does.
 - **Isolation:** each part's `activate` runs in its own try/catch; a part that throws is reported once (a
-  notification with "Show log", and Agentic Works' output channel) and left off for this window; the others run.
+  notification with "Show Log", and Agentic Works' output channel) and left off for this window; the others run.
 - A part's own background work (chirp's and kestrel's pollers, jay's mirror, Perch's timers) must stop with the
-  part. Where a part keeps a timer outside its subscriptions today (Perch's `ticketTimer`, `firstStartTimer`,
+  part. Where a part keeps a timer outside its subscriptions today (Perch's `linkTimer`, `firstStartTimer`,
   cleared only by its own `dispose`), Agentic Works' tests check that stopping the part leaves no timer running.
 - **Parts start side by side** (`Promise.allSettled`), and Agentic Works' `activate` does not wait for them, so one part
   that hangs holds up neither the others nor Agentic Works. A start or stop that fails is logged and that part's later
@@ -202,19 +224,29 @@ same `part.json` files at runtime, so it has no list of parts to edit either.
 ### First start
 
 On its very first activation Agentic Works opens, once: the PRs tab (`workbench.view.extension.kestrel`, kestrel's panel
-container), so the bottom panel, closed on a fresh profile, shows it; the walkthrough (below); and last the side bar
+container), so the bottom panel, closed on a fresh profile, shows it, then a terminal beside it (since 1.1.1: *A
+terminal on first start*, in the follow-ups); the Get started page (below); and last the side bar
 on Perch's view (`workbench.view.extension.perch`, while Agents is on), since a fresh window can start with the side
 bar closed and, with the activity bar on top, the part icons are then hidden with it *(Sean, after the first
-installer run, 2026-11-24)*. Opened first, the Perch view gave way to Explorer in that run, so it goes last. It runs after the parts have started, is not
-awaited by `activate`, and has no setting. Whatever happens (PRs off or failed, the command failing, which is
-logged to the Agentic Works output channel) `agenticWorks.firstStart.done` is then recorded in the base context's `globalState`,
-so it never happens again. The Agents part's own `agents.firstStart.openClaudeTab` (was `perch.…`) stays separate, for installers. It opens the one tab of the agent that can answer *(Sean, 2026-11-24)*: a Claude tab on the gateway when the gateway file is usable (a base URL and a token), else a Claude tab when Claude is signed in (a login or an API key), else a Codex tab when Codex is (its `auth.json`, or an API key), else a Claude tab, which offers the sign-in; placed as before, beside the walkthrough, 70/30. The setting keeps its name (Agents' note 203).
+installer run, 2026-11-24)*. Opened first, the Perch view gave way to Explorer in that run, so it goes last. It runs
+after the parts have started, is not awaited by `activate`, and has no setting. Whatever happens (PRs off or failed,
+the command failing, which is logged to the Agentic Works output channel) `agenticWorks.firstStart.done` is then
+recorded in the base context's `globalState`, so it never happens again, but for two cases in the follow-ups: while a
+Get started step is left, each start opens the page and the Perch view (*Get started comes back until it's finished*),
+and an installer can ask for them and a terminal once (*A request file opens Get started once*). The Agents part's own
+`agents.firstStart.openClaudeTab` (was `perch.…`) stays separate, for installers. It opens the one tab of the agent
+that can answer *(Sean, 2026-11-24)*: since 1.1.34 a Claude tab on the Claude profile last used when that is ready, else
+a Codex tab on the Codex profile last used when that is, else a Claude tab with no profile, which offers to add one
+(`chooseFirstTab`, [note 230](230-profiles.how-a-tab-connects.md#new-tabs)); placed as before, beside the page, 70/30.
+The setting keeps its name (note 252).
 
 After the PRs tab, the same first start opens Agentic Works' **Get started** page *(0.5.0; it replaced opening the
-walkthrough)*, a webview editor tab (`agenticWorks.getStarted`) in `src/getStarted.js`; a failure is logged like the PRs tab's.
-**Agentic Works: Get Started** opens it again. Each step's controls are in the page, and no step opens another panel. A step shows
-while its part is on and not failed; the first not-done step is open, the others closed with their tick, and a step once
-done stays done (globalState `agenticWorks.getStarted.done`). The order and each step's signal:
+walkthrough)*, a webview editor tab (`agenticWorks.getStarted`) in `src/getStarted.js`; a failure is logged like the
+PRs tab's. **Agentic Works: Get Started** opens it again. Each step's controls are in the page, and no step opens
+another panel. A step shows while its part is on and not failed, unless `agenticWorks.getStarted.stepsOff` leaves it out
+(since 1.1.51, [note 822](822-company.publishing-the-file.md)); the first not-done step is open, the others closed with
+their tick, and a step once done stays done (globalState `agenticWorks.getStarted.done`), but for Connect Claude's with
+a company gateway, which a refused key undoes. The order and each step's signal:
 
 | Step | Shown | Done when |
 |---|---|---|
@@ -224,7 +256,7 @@ done stays done (globalState `agenticWorks.getStarted.done`). The order and each
 | Connect your tools (`steps.tools`) | company file lists `mcpServers` | `agenticWorks.toolsConnected`, or Not Now |
 | Sign in to Teams | Teams on | `chirp.signedIn` |
 | Connect Jira and Confluence | Jira on | `jay.signedIn` |
-| Search your code (optional) | Agents on | the codebase search choice, or Not Now |
+| Search your code by meaning | Agents on | the codebase search choice, or Not Now |
 | Choose your parts | always | a switch, Done or All settings |
 
 *Since 2026-12-13, finished once, finished for good:* once every step the user's parts call for has been done or Not
@@ -237,22 +269,25 @@ page or in VS Code's walkthrough: No talk step, in the follow-ups.* *Since 2026-
 either: A step for the secret check, in the follow-ups.* The email and skill pack steps came later (in the follow-ups
 too). With a company file the order is email, the company's sign-in, Claude, GitHub, skill pack, tools, Teams, Jira,
 code, parts, the sign-in only when the file names its profile (`signIn`); GitHub was first, before the email, until
-2026-12-19 ([note 133](133-two-claude-profiles-from-the-company.md)). Without one it is Claude, skill pack, Teams, Jira,
+2026-12-19 ([note 821](821-company.two-claude-profiles.md)). Without one it is Claude, skill pack, Teams, Jira,
 GitHub, code, parts.
-VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only
-Agentic Works may use), so it also sits on VS Code's Welcome page, and **Agentic Works: Get Started** opens it again. Its steps, each
-shown only while its part is switched on and started (`when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed`; Connect
+VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own
+(`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only Agentic Works may use),
+so it also sits on VS Code's Welcome page; **Agentic Works: Get Started** opened it until 0.5.0, and opens the page
+above since. Its steps, each shown only while its part is switched on and started
+(`when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed`; Connect
 your tools only with a company file that lists MCP servers, `when: agenticWorks.companyTools`), have a button and a short
 page (media/walkthrough/*.md). Their text is static: whatever depends on the company file is in a panel, not a step.
 In order (the walkthrough's steps, which the page above replaces at first start):
 
 | Step | Button | Done when |
 |---|---|---|
-| Sign in to your company's Claude (only with `agenticWorks.companySignIn`, a company file's `signIn`; step `companySignIn`) *(note 133)* | Sign In (`agenticWorks.companySignIn`, hidden: the Agents part's `perch.companySignIn`), or Not Now (`agenticWorks.companySignInNotNow`, hidden) | the company's sign-in profile is signed in (`perch.companySignedIn`), or Not Now runs |
+| Sign in to your company's Claude (only with `agenticWorks.companySignIn`, a company file's `signIn`; step `companySignIn`) *(note 821)* | Sign In (`agenticWorks.companySignIn`, hidden: the Agents part's `perch.companySignIn`), or Not Now (`agenticWorks.companySignInNotNow`, hidden) | the company's sign-in profile is signed in (`perch.companySignedIn`), or Not Now runs |
 | Connect Claude | Connect Claude (Agents: Connect Claude…, a panel of the ways Claude can run: the company's gateway only, else an LLM gateway, a Claude subscription, an Anthropic API key or AWS Bedrock; no Codex only since 0.4.3), or Not Now (`agenticWorks.connectClaudeNotNow`, hidden from the palette) | Claude is connected (`perch.claudeConnected`), or Not Now runs. It replaced 0.3's Use an LLM gateway (optional) step and its `agenticWorks.gatewayNotNow` *(0.4)* |
-| Sign in to GitHub, after Connect Claude (only with `agenticWorks.company`; step `githubFirst`) *(0.4.3; first until 2026-12-19, note 133)* | Agentic Works: Sign In to GitHub | as the later Sign in to GitHub step, which a company file hides (`!agenticWorks.company`): a server's `install` downloads through this sign-in |
+| Sign in to GitHub, after Connect Claude (only with `agenticWorks.company`; step `githubFirst`) *(0.4.3; first until 2026-12-19, note 821)* | Agentic Works: Sign In to GitHub | as the later Sign in to GitHub step, which a company file hides (`!agenticWorks.company`): a server's `install` downloads through this sign-in |
+| Agentic Development Skill Pack (step `skillPack`) *(1.1.38, [note 251](251-skills.packs.md#the-walkthrough))* | Choose a skill pack (Agents: Agentic Development Skill Pack…, `perch.chooseSkillPack`) | a pack was picked for new chats (`perch.skillPackChosen`) |
 | Connect your tools (only with `agenticWorks.companyTools`) | Agentic Works: Connect Your Tools (a panel, `agenticWorks.tools`, one row per MCP server in the company file, each signed in its own way and checked, then registered with Claude Code at user scope; with no servers the command says "Your company file lists no tools."), or Not Now (`agenticWorks.toolsNotNow`, hidden) | every row is connected (`agenticWorks.toolsConnected`, which Agentic Works sets after each change of a row: its check passed and Claude Code was given it), or Not Now runs *(0.4)* |
-| Search your code (optional) | Agentic Works: Turn On Codebase Search, or Not Now | either runs; on goes through Agents: Toggle Codebase Search (which checks for a Python) and never turns it off; the installer leaves it off *(Sean, 2026-11-24)* |
+| Search your code by meaning | Agentic Works: Turn On Codebase Search, or Not Now | either runs; on goes through Agents: Toggle Codebase Search (which checks for a Python) and never turns it off; the installer leaves it off *(Sean, 2026-11-24)* |
 | Sign in to Teams | Sign In to Teams (`agenticWorks.teamsSignIn`, hidden): with a company file and a tools row whose `doneWhen.file` is the expanded `teams.signIn.tokenFile`, the Connect Your Tools panel opens and runs that row's sign-in (unless it is connected already); else Teams: Sign In (`chirp.signIn`) | Teams is signed in (`chirp.signedIn`): chirp watches its token file, so a tools row's sign-in ticks it by itself |
 | Connect Jira and Confluence | Connect Jira (`agenticWorks.jiraSignIn`, hidden: the matching tools row for `jira.signIn.tokenFile` as Teams does, else Jira: Sign In, `jay.signIn`, which opens the Jira view, whose sign-in form asks for the site URL, email and API token, with a Create one link to Atlassian's API tokens page) | Jira is signed in (`jay.signedIn`) *(Sean, 2026-11-24: no input box at the top)* |
 | Sign in to GitHub (without a company file) | Agentic Works: Sign In to GitHub | gh has a login (`kestrel.signedIn`). Since 0.5.18 no terminal: the button runs `gh auth login --hostname github.com --git-protocol https --web` with no terminal and no input (`src/githubSignIn.js`), shows gh's one-time code on the step with Copy code & open and Cancel (from the Command Palette or Connect Your Tools, in a notification), then runs `gh auth setup-git`; once it ends Agentic Works runs `kestrel.refresh` (a failure, the PRs part being off, is ignored), so the PRs tab and the step pick up the login at once, not at kestrel's 30 s retry |
@@ -299,7 +334,7 @@ half a second after the window's first log line.
 **How** *(my calls, unless marked)*:
 
 - **Telling which view shows.** Each of the five views is a webview view its part registers. The root offers its
-  parts a service, `sideBarViews` (the Services registry, note 117), with one call, `shown(viewId, visible)`. Each
+  parts a service, `sideBarViews` (the Services registry, note 320), with one call, `shown(viewId, visible)`. Each
   part's view calls it when it is resolved, on each change of its visibility, and (hidden) when it is disposed. A
   part on its own, without the service, calls nothing. Each part registers its view through `toldSideBar(context,
   viewId, provider)` (`src/sideBarTell.js`, the same file in each part, as `company.js` is): `perch.main` (Agents),
@@ -344,7 +379,7 @@ possible not allowing remove?"; of the two ways offered, "make it optional in ag
 window on […], do option 1" (the elision is the company's build), option 1 being that the side bar comes back when it
 was dragged closed, and only then; "yes" to the description the same day. Built on works6c, from local main at
 `ca7f938f`, and replayed onto local main as `2bcb7f00`, `d1c15664` and `68bbb690` and included in 1.1.51, where the
-setting is the last of Agentic Works' own settings (`OWN_SETTINGS` in `scripts/build-manifest.js`, note 137).
+setting is the last of Agentic Works' own settings (`OWN_SETTINGS` in `scripts/build-manifest.js`, note 822).
 
 **Why it happens** (VS Code 1.148): the Primary Side Bar is a view of the workbench's grid with `snap` set and a
 minimum width of 170 px, and the grid hides a view with `snap` when its sash is dragged under the minimum
@@ -380,7 +415,9 @@ Primary Side Bar.
 - **Opened again by the side bar memory.** `SideBarMemory.shown(viewId, false)` with that container in `narrow` and
   `keep()` true runs `workbench.view.extension.<container>` and, if an editor tab was active, gives the focus back
   (`workbench.action.focusActiveEditorGroup`): the two commands the start-up restore uses, now in `reopen()`, which
-  restore shares. Shown again within the second, no `none` is recorded. The setting is read as the view hides, so a
+  restore shares. *(Since 1.1.54 it waits for the drag to end; since 1.1.55 it no longer opens the view by name either:
+  `afterDrag()`, both below. `reopen()` is the start's alone again.)* Shown again within the second, no `none` is
+  recorded. The setting is read as the view hides, so a
   change takes effect at once. The Repos page's watcher is a pure function, `narrowWatch(win, post)`, as its page
   tests work; the other four pages have the same lines inline.
 - **It comes back at the minimum width**: VS Code remembers the width at the moment of hiding. Widening it by command
@@ -402,7 +439,8 @@ known edge). That the 180 px line is right on this VS Code: if a drag shut keeps
 never reached ≤ 180 px, and the line needs raising.
 
 **Reopened once the drag is over (2026-12-22)** *(Sean, with the setting on in a company's build: a side bar dragged shut
-stayed shut, slowly too; "yes" to the fix)*. The live check above failed, and not at the 180 px line: the
+stayed shut, slowly too; "yes" to the fix)*. Merged locally into main in `bcb634f6` and included in 1.1.54. The live
+check above failed, and not at the 180 px line: the
 window's record of its last view still said Email (`pigeon`), not `none`, so the reopen had run and Agentic Works
 counted the view as shown while the screen had it hidden.
 
@@ -425,25 +463,51 @@ counted the view as shown while the screen had it hidden.
   it comes back about 0.7 s after the button goes up at the latest, on the same view, with no second Ctrl+B needed
   after.
 
+**A click on the activity bar at that width (2026-12-22)** *(Sean, the side bar very narrow: "clicking the icons like
+mail or others do not switch. it refreshes to the old content")*. Merged locally into main in `c4eccb73` and included
+in 1.1.55. A view hides at the minimum width for a click on the activity bar too, not only for a drag, and the reopen
+opened the old view by name, which undid the click.
+
+- **Two cases.** Before the wait above (a build up to 1.1.53), every such click was undone at once. With the wait, a
+  click on another of ours was already safe (its show drops the wait), but a click on a view not ours (the Explorer,
+  Search) was undone 0.7 s later, and so was a switch whose show is told before the first view's hide.
+- **Now** *(my calls)*: after the close, the side bar is opened with `workbench.action.focusSideBar` ("Focus into
+  Primary Side Bar"), not with the old view's name. In VS Code 1.148 it shows the side bar when hidden, on its last
+  view, and focuses it; it never switches views. After a drag that view is ours; after a click it is the one he
+  picked. No wait is started while another of ours shows. After the reopen `none` waits its second as after any hide:
+  one of ours showing drops it, and on a view not ours `none` is recorded, as it should have been.
+- **The cost:** at that width, a click on a view not ours blinks 0.7 s later (closed, opened on the same view), and
+  the focus goes back to an editor that had it. A hide while narrow can't be told from a drag any other way: only
+  our own views report.
+- **Tests** (`test/sideBar.test.js`): the commands after the wait are the close, the focus and the editor's, and no
+  view by name; another of ours picked, shown after the hide or before it, runs nothing and keeps its record; a view
+  not ours ends recorded as `none`, a drag keeps its record. Break check: dropping the close, the focus, the editor's
+  focus, the test for another of ours showing, the `none` wait after the reopen or its guard each fails a test.
+- **For Sean to check, live** (a build with this in): the side bar at its narrowest, then each activity bar icon in
+  turn, ours and the Explorer: each switches and stays. Then a drag shut: it still comes back on the same view.
+
 ### Links between parts, for now
 
-The existing links keep working unchanged, because the commands and files keep their names. Where a part calls
+The existing links keep working unchanged, because the commands keep their names (as the files did until 1.1.47,
+[note 131](131-folders-under-one-name.md)). Where a part calls
 another's command and that part is off, the call already fails softly today (the other extension may not be
 installed); that behaviour is kept. Turning those calls into direct in-process calls is the first follow-up,
 not part of this project: **shared services** in Agentic Works' `src/` ("the ticket or page in front", "open or find a
 PR session", "insert text into an agent's message box"), which a part provides and others use through Agentic Works
 rather than by another part's command names. That is where the stronger links grow. *(Sean: stronger links
-later; the place for them: my call)*
+later; the place for them: my call)* Three other services are built since (*Stronger links*, in the follow-ups); the
+three named here still go by command.
 
 ### Settings, from the explorer
 
-The Perch view is an explorer (Sessions, Skills, MCP, Agents, Commands). Agentic Works adds a way to its settings
+The Perch view is an explorer (Sessions, Skills, Rules, MCP, Agents, Commands). Agentic Works adds a way to its settings
 there *(Sean)*:
 
 - a **gear** in the view's title bar, and a **Settings** row at the end of the explorer's sections;
-- both run `agenticWorks.openSettings`, which opens VS Code's Settings filtered to Agentic Works (`@ext:agenticworks.agentic-works`): the
-  parts' on/off switches first, then every part's own settings (`agents.*`, `jira.*`, `pullRequests.*`, `teams.*`).
-  *(the filter and placement: my call)*
+- both run `agenticWorks.openSettings`, which opens VS Code's Settings filtered to Agentic Works
+  (`@ext:agenticworks.agentic-works`): the
+  parts' on/off switches first, then every part's own settings (`agents.*`, `email.*`, `jira.*`, `pullRequests.*`,
+  `repos.*`, `teams.*`). *(the filter and placement: my call)*
 
 The gear and the row belong to Agentic Works, not to the Perch part, so they stay even if Perch's tabs are the only
 part switched on; if the Perch part is off, the same command is in the Command Palette as **Agentic Works: Settings**.
@@ -453,17 +517,19 @@ part switched on; if the Perch part is off, the same command is in the Command P
 An installer that installs the four standalone extensions today must switch to Agentic Works. Installing Agentic Works beside them
 would make Agentic Works' parts fail to start (the same command ids registered twice). So such an installer switches from
 the four to `agenticworks.agentic-works`, and uninstalls the four, when Agentic Works' first GitHub release exists — not before (Agentic Works
-ships through GitHub releases for now; note [102](102-agentic-works-installer.md)). *(my call: release order)*
+ships through GitHub releases for now; note [810](810-install.installer.md)). *(my call: release order)*
 
 ### State that does not carry over
 
 VS Code keeps an extension's SecretStorage and globalState per extension id, so Agentic Works starts without the
 standalone extensions' stored state: **the user signs in to Teams and Jira once more**, and kestrel's hidden-PR
-list, Perch's remembered tab state and Gannet's Recent list start empty. Files in `~/.chirp`, `~/.jay` and the agents' own session
-records are shared and carry over. No migration of that state. (Settings are shared by every extension, so the
-standalone ones' `perch.*`, `chirp.*`, `jay.*`, `kestrel.*` values are there for Agentic Works; since the rename each part
-copies them to its new keys once: *Renamed parts and settings*.) *(my call: one sign-in, for one user, is cheaper than
-migration code.)*
+list, Perch's remembered tab state and Gannet's Recent list start empty. Files in `~/.chirp`, `~/.jay` and the agents'
+own session records are shared and carry over (since 1.1.47 the parts' files are kept under Agentic Works' own name, and
+only the few that can't be fetched again are copied there, once: [note 131](131-folders-under-one-name.md)). No
+migration of that state. (Settings are shared by every extension, so the
+standalone ones' `perch.*`, `chirp.*`, `jay.*`, `kestrel.*` values are there for Agentic Works; since the rename each
+part copies them to its new keys once: *Renamed parts and settings*.) *(my call: one sign-in, for one user, is cheaper
+than migration code.)*
 
 ### Keybindings
 
@@ -472,11 +538,13 @@ off. *(build)*
 
 ### Tests and packaging
 
-`make test` runs each part's existing suite from its folder (Perch's `make test-offline` and `make test`,
-the others' `make test`), plus Agentic Works' own tests: the manifest (a fresh build equals the checked-in one; no
-duplicate ids; every view and menu of a part carries its `when`), starting and stopping parts, and isolation.
-Adding a part: its folder with `part.json` under `parts/`, then `make manifest` and `make test`. `make package` builds one
-`.vsix`; `make install` symlinks Agentic Works into the extension folders as `agenticworks.agentic-works-<version>`, the pattern
+`make test` runs each part's existing suite from its folder (Perch's and Repos' `make test-offline`, the others'
+`make test`; Perch's `make test`, with one tiny live turn through each agent, is `make test-live` here), plus Agentic
+Works' own tests: the manifest (a fresh build equals the checked-in one; no duplicate ids; every view and menu of a part
+carries its `when`), starting and stopping parts, and isolation; and since then the tests of the scripts in `.github/`.
+Adding a part: its folder with `part.json` under `parts/` and its suite's line in the Makefile's `test-each`, then
+`make manifest` and `make test`. `make package` builds one `.vsix`; `make install` symlinks Agentic Works into the
+extension folders as `agenticworks.agentic-works-<version>`, the pattern
 Perch uses. Agentic Works starts at version 0.1.0. `make deps` runs `npm ci` against the checked-in root lockfile, then in
 each part. The package test (`make test-package`, which packages first) is outside `make test`, which must not need
 a built artifact.
@@ -497,6 +565,29 @@ test script is `node --test`, a test file that stops the runner (SIGSTOP), fills
 the runner must hear of all 12. It skips on Windows. Checked on Linux with Node v23.6.1. Done on works2b (`9072e573`),
 merged locally into main in `9954d4c3` and included in 1.1.45.
 
+**A test run leaves nothing in the temp folder (2026-12-23)** *(Sean, to the works session's offer to have the tests
+remove their own folders and to delete the old ones: "yes clean up"; how is my call)*. The tests had left 1.39 million
+folders in one machine's `/tmp`, 42 GB in 5.6 million files and folders. One run left 2,138 more, from 42 of the 309
+commands `make test` runs.
+
+- **A test file that makes folders in the temp folder loads `test/ownTemp.js` first.** That makes one folder of the
+  process's own (`awt-…`) and points `TMPDIR` at it, for the file and for the programs it starts, and removes it as the
+  process ends, however it ends. What the file makes there it can leave there.
+- **`make test` finds the one that doesn't.** Its recipe (`test-each`) runs through the same file, in a temp folder of
+  the run's own. A run that passes but leaves something there fails and says what: `Left in the temp folder by the
+  tests: perch-voice-* (27).` The folder goes all the same. Node's compile cache, which npm turns on, doesn't count.
+- **Sockets.** A socket's path has some 100 characters at most, so where the temp folder is as long as macOS's, the
+  process's own is made in `/tmp`, as the Agents part's `test/shortTmp.js` does.
+- **Left out.** A run that is killed leaves its one folder. On Windows nothing changes, as `os.tmpdir()` reads another
+  variable there. The installer's tests needed nothing: they remove their own.
+- **Checked** with a `make test` that had an empty `/tmp` of its own, and left it empty. Built on tests-clean-up, merged
+  locally into main in `52543ab2` and included in 1.1.55.
+
+**A test that starts Agentic Works has a home of its own (2026-12-23).** Agentic Works writes in the home as it starts.
+One test of its own started it in the home of whoever ran `make test`, and what that test turned off was recorded there
+as the person's choice ([note 822](822-company.publishing-the-file.md#a-record-for-each-install-2026-12-23)). So
+`test/vscodeStub.js` refuses to start it in a home outside the temp folder. *(my call)*
+
 vsce reads only the root `.vscodeignore`, so Perch's exclusions moved there: the agents' platform programs (the
 Claude Agent SDK's and Codex's per-platform packages, hundreds of megabytes; Perch runs the ones inside the
 vendors' own extensions), source maps, Markdown, lockfiles, tests, docs, `__pycache__`, the Agentic Works Audio
@@ -505,7 +596,7 @@ companion, and the files only the manifest build reads (`agentic-works.json`, `a
 `node_modules/**/*.md` also dropped licence files (the Claude Agent SDK's licence is its README), so scoped `!`
 lines bring every dependency's `LICENSE*`/`LICENCE*` back without re-including the agents' programs. The `.vsix`
 went from 495 MB to 10 MB; the package test checks the exclusions, the licence files and a size under 20 MB.
-The root `LICENSE` is MIT (Sean Ahn, 2026), as each part's is.
+The root `LICENSE` is MIT (Sean Ahn, 2026), as each imported part's is (Email, made here, has no file of its own).
 
 ### Renamed parts and settings (2026-11-23)
 
@@ -520,9 +611,10 @@ Built as 0.1.0, the parts kept their standalone names. Then *(Sean, 2026-11-23)*
 | `parts/repos` (added 1.1.0, from Gannet) | `repos` | `gannet.*` → `repos.*` | "Gannet: …" → "Repos: …" |
 
 The folders moved with `git mv`, so `git log --follow` and `git blame` reach back through the import. Part titles
-stay, but for Agents: "Agents (Claude Code and Codex)". Folder order is now agents, jira, pull-requests, teams, so
-the switches and settings sections list in that order. **Unchanged:** command ids, view and container ids, webview
-types, context keys, globalState and secret keys, `~/.chirp` and `~/.jay`: users never see them, and the links
+stay, but for Agents: "Agents (Claude Code and Codex)". Folder order is now agents, email, jira, pull-requests, repos,
+teams, so the switches and settings sections list in that order. **Unchanged:** command ids, view and container ids,
+webview types, context keys, globalState and secret keys, `~/.chirp` and `~/.jay` (until 1.1.47:
+[note 131](131-folders-under-one-name.md)): users never see them, and the links
 between the parts and the installers' layout depend on them.
 
 **Carry-over.** Each part, at activation, copies the user's values from the old keys to the new: for each of its
@@ -531,8 +623,9 @@ the old key has one, the old value is written to the new key at that scope; the 
 records `<new prefix>.settingsCarriedOver` in globalState, so it runs once; a write that fails is logged in the
 part's output channel and skipped. It is not awaited: a value carried over reaches the part through its
 configuration-change handlers, or at its next start. The code is `src/settingsCarryOver.js`, the same file in each
-part (a part does not require Agentic Works' `src/`, so it still runs on its own); Agentic Works' tests check the four copies
-match and that each part calls it with its own prefixes. *(the copy per part: my call)*
+part (a part does not require Agentic Works' `src/`, so it still runs on its own); Agentic Works' tests check the
+copies (five, with Repos'; Email, never renamed, has none) match and that each part calls it with its own prefixes.
+*(the copy per part: my call)*
 
 Not carried over: language-specific values (`"[python]": { "perch.…" }`), and a workspace first opened after the
 part's first start (the record is per user, not per workspace).
@@ -606,7 +699,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 
 ## Follow-ups (after this project)
 
-- **An Agentic Works installer** *(Sean, 2026-11-23)*. Built: note [102](102-agentic-works-installer.md). One command for people anywhere that installs VS Code first (the
+- **An Agentic Works installer** *(Sean, 2026-11-23)*. Built: note [810](810-install.installer.md). One command for people anywhere that installs VS Code first (the
   OS's package manager or the official download), then the Agentic Works extension, so someone who has never set up an
   editor gets Agentic Works in one step. It turns VS Code's built-in Copilot off (`"chat.disableAIFeatures": true`),
   since Agentic Works' Claude and Codex tabs take its place, skips the Welcome page, and keeps the secondary sidebar
@@ -620,8 +713,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   before VS Code first starts, hidden rather than removed. The panel's Debug Console tab is hidden the same way, in
   the same write *(Sean, 2026-11-29)*. Public, so nothing company-specific; a company's installer stays a separate
   layer on top. A company file's `activityBar` names other icons in their place, such as Repos first with Explorer
-  and Search hidden; the installer reads it, Agentic Works doesn't (note 102, step 6, *A company's own icons*;
-  2026-12-05).
+  and Search hidden; the installer reads it (note 810, step 6, *A company's own icons*; 2026-12-05), and since 1.1.51
+  Agentic Works does too, putting a new one in for VS Code's next start unless the person has changed theirs
+  ([note 822](822-company.publishing-the-file.md)).
 
   Those icons sit far apart since VS Code 1.148, which is VS Code's look, not Agentic Works' *(Sean, 2026-11-29: "the
   icons in activity bar, why are they so spaced between them?")*. Its Modern UI (`workbench.experimental.modernUI`,
@@ -635,8 +729,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   false` (the classic look throughout; an experimental setting, which a later VS Code may drop).
 
 - **Stronger links** through shared services in `src/` (see *Links between parts, for now*). The first, built on
-  works5 for the Email part, is the Teams part's Microsoft sign-in (`src/services.js`; [note 117](117-email.md),
-  *Signing in*).
+  works5 for the Email part and included in 1.1.38, is the Teams part's Microsoft sign-in (`src/services.js`;
+  [note 320](320-email.design.md), *Signing in*). Two more since: the Agents part's `secretValues` (1.1.42,
+  [note 721](721-secrets.copies.md)) and Agentic Works' own `sideBarViews` (1.1.45, *The side bar's view at a start*,
+  above). The other links still go by command.
 - **Teams: a company's own Microsoft app — Built (0.3.0)** *(Sean, 2026-11-24; design below, then what was built)*. Both of chirp's sign-ins, the
   editor's and the sign-in code, use chirp's own app (`5d0faf94…`, "chirp, unverified"; the editor sign-in passes it
   in VS Code's `VSCODE_CLIENT_ID` scope, so it is not VS Code's app). A company that lets only admins approve apps,
@@ -668,7 +764,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     A change to either restarts sign-in, like `teams.signIn.method`. Sign-in-code tokens now record their
     `client_id` (older ones are read from the token's `appid`) and are ignored, not deleted, under another app.
     **Teams: Use a Company Microsoft App…** asks for both IDs (checked as typed), writes both at the user level and
-    signs in once. The installer's `--teams-app <clientId>:<tenant>` (note 102). The walkthrough's Teams page names
+    signs in once. The installer's `--teams-app <clientId>:<tenant>` (note 810). The walkthrough's Teams page names
     the command. Differs from the design:
     - **The wall is not detected; it is explained after the fact.** Neither path reliably hands chirp Microsoft's
       consent error, so after any sign-in that ends cancelled, declined, expired, or with `AADSTS65001` /
@@ -801,7 +897,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     company file, their buttons run the matching tools row instead of the part's own sign-in.
   - **A company installer layered on Agentic Works'** must never pass `--yes` (it would answer "uninstall the standalone
     four?" for the user), and should refuse a machine it wasn't meant for rather than migrate it.
-  - Also: the installer installs `git` explicitly, when `git --version` doesn't run (note 102, step 4a).
+  - Also: the installer installs `git` explicitly, when `git --version` doesn't run (note 810, step 4a).
   - Also found: the installer adds Homebrew's `brew shellenv` to the login profile only when VS Code came from
     Homebrew; it should whenever Homebrew was used (`gh` from Homebrew is otherwise not on new terminals' PATH, nor
     VS Code's, on a Mac whose profile lacks it).
@@ -827,7 +923,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     - *Connect Claude* is an Agents panel (`perch.connectClaude`); its gateway way opens the gateway form. The choice is
       recorded (`perch.claude.connection`) and new Claude tabs follow it until a tab's footer picks a backend: the
       gateway picked there is recorded as the choice, another backend lets the choice go, except a company gateway's
-      (the company's only way in), which stays, the pick then that tab's alone (Sean, 2026-12-01; in 1.1.28). The
+      (the company's only way in), which stays, the pick then that tab's alone (Sean, 2026-12-01; in 1.1.28). *(Since
+      1.1.34 a tab connects by its profile, and a new one starts on the Claude profile last used:
+      [note 230](230-profiles.how-a-tab-connects.md#new-tabs).)* The
       Anthropic API key lives in `~/.config/agentic-works/anthropic-key` and reaches a tab as `ANTHROPIC_API_KEY` (a third
       tab backend, `apiKey`; the footer's menu is unchanged). Bedrock is checked with the AWS CLI
       (`aws bedrock list-foundation-models --by-provider anthropic`); without the CLI it offers **Save anyway**; an
@@ -861,18 +959,19 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       Code closed, terminal `claude` points at the last address until VS Code starts.
     - *R2, the installer installs the Claude Code CLI.* Step `claude` (after companions) downloads Anthropic's
       official installer and runs it (as Homebrew's is), when `claude` isn't on the PATH; `~/.local/bin` joins Agentic Works'
-      PATH block when it isn't on the original PATH. Note 102 has the step; a company installer need not install it.
+      PATH block when it isn't on the original PATH. Note 810 has the step; a company installer need not install it.
       Sean's call. If wrong: an extra download of about 100 MB for users who never use a terminal. The up-front
       list of system-wide changes counts the curl and ca-certificates this step may need.
-    - *R3, never `--yes` for company layers.* An earlier line of note 102 said a company installer passes `--yes`;
-      this note's rule wins (it would answer "uninstall the standalone four?" for the user), and 102 was fixed.
+    - *R3, never `--yes` for company layers.* An earlier line of note 810 said a company installer passes `--yes`;
+      this note's rule wins (it would answer "uninstall the standalone four?" for the user), and 810 was fixed.
     - *R4, the final review ran before closing.* The whole-branch review needed the plan, so the plan was deleted
       only afterwards, with the final fixes folded in here.
     - *R5, company mentions removed.* Pre-existing company mentions were removed from the current files in one
       separate commit, with no history rewrite (the repo is public, nothing secret, the history already public, and
       SHAs are referenced elsewhere). The gateway menu's Routers grouping, once a fixed prefix, now follows the company
       file's `gateway.routerPrefixes` (default none). A guard test, `test/noCompanyNames.test.js`, run by `make
-      test`, scans the tracked files for company names (stored encoded, so it doesn't name them) and fails on a
+      test`, scans the tracked files for company names (stored encoded, so it doesn't name them; since 1.1.38 in a
+      file git doesn't track, without which the test skips: [note 910](910-repo.going-public.md)) and fails on a
       hit. If wrong: a user with no company file loses the Routers grouping, and the company's own file
       must add `routerPrefixes` (until it does its routers show under Other).
     - *Task 3, whose address is probed.* The company's addresses are probed, and the gateway file's key sent to them,
@@ -915,7 +1014,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       too. Why: each tab's footer already switches backend, *Agents: Log in to Claude (subscription)* exists, and so
       does the window switch, so a company user can still use a subscription without the walkthrough offering it.
       Codex only stays (my call): it is not another Claude backend, and it lets a user with no Claude yet tick the
-      step. If wrong: drop `codex` from `COMPANY_WAYS` in `claudeConnections.js` and from the page's list.
+      step. If wrong: drop `codex` from `COMPANY_WAYS` in `claudeConnections.js` and from the page's list. *(Dropped in
+      0.4.3, with a company gateway or without: No Codex only at all, below.)*
     - *Without one, Bedrock is checked only once picked.* The five ways stay, but Bedrock's section shows only
       **Use Bedrock…** until pressed; its form, its AWS text and the reading of `~/.aws` (`awsProfiles`) come after
       (`bedrockPick`, `state.bedrockOpen`; open at once when Bedrock is the way in use). Before, `connectState` read
@@ -942,7 +1042,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     **Connect Claude** then offers the company's gateway only: **Codex only** goes too, since a Codex tab's footer
     already offers ChatGPT login, an OpenAI API key or Bedrock; the footer line names both. *Since 2026-12-19 GitHub's
     step comes just after Connect Claude, on the page and in the walkthrough, and the email step is the company order's
-    first: [note 133](133-two-claude-profiles-from-the-company.md).*
+    first: [note 821](821-company.two-claude-profiles.md).*
   - **Tools installed from the panel:** a server's optional `install` in the company file:
     `{ "github": { "repo": "owner/name", "tag": "latest" | "<tag>", "assets": { "darwin-arm64": "<asset>",
     "darwin-x64": …, "linux-x64": …, "linux-arm64": … } }, "to": "~/.local/bin/<name>" }`. When `register.command`
@@ -953,7 +1053,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **Built (0.4.3)**, with what differs from the design above *(my calls unless marked)*:
     - *Installer.* `ensure_github` installs gh and asks nothing; `on_terminal` went with the question. Signed in, the
       line under ✓ GitHub says `signed in as <login>`; not signed in, `sign in from Agentic Works' walkthrough in VS Code
-      (Sign in to GitHub)`. `--yes` no longer mentions GitHub. Note 102, step 4b, has it.
+      (Sign in to GitHub)`. `--yes` no longer mentions GitHub. Note 810, step 4b, has it.
     - *Walkthrough.* The first copy is step `githubFirst`, `when` `agenticWorks.company && config.agenticWorks.pullRequests.enabled
       && !agenticWorks.pullRequests.failed` (it needs the PRs part, as the other copy does); its text says the company's
       tools may download through it. Both copies share `media/walkthrough/github.md`.
@@ -965,7 +1065,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       can run). With a company gateway the footer line reads: "Using your own Claude subscription, an API key or
       Bedrock, or Codex? Switch any tab's backend in its footer whenever you like; a Codex tab's footer offers ChatGPT
       login, an OpenAI API key or Bedrock."
-      Since profiles (note 205) both lines name the profile pill instead: "Only using Codex? Click Not Now, then open a
+      Since profiles (note 230) both lines name the profile pill instead: "Only using Codex? Click Not Now, then open a
       Codex tab: its profile pill adds a ChatGPT sign-in, an OpenAI API key or Bedrock." and "Using your own Claude
       subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add your own…; a
       Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock."
@@ -1003,14 +1103,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **Words from the company file:** optional `title` ("Get started with <title>", default "Agentic Works"), and optional
     step names: `steps.gateway` (e.g. "Connect <the gateway's name>"; default "Connect Claude"), `steps.tools`
     (default "Connect your tools"), and, since 0.5.1, `steps.talk` (e.g. "Talk to <the gateway's name>"; default
-    "Talk to Claude or Codex") *(Sean, 2026-11-24)*. Without a company file: "Get started with Agentic Works" and Agentic Works' own step names. The
+    "Talk to Claude or Codex") *(Sean, 2026-11-24)*, still read but shown nowhere since 2026-12-18 (*No talk step*,
+    below). Without a company file: "Get started with Agentic Works" and Agentic Works' own step names. The
     repo names no company; the guard test still applies.
   - **Steps and order:** with a company file: GitHub, the gateway (the company's only: key field in place), Talk to
     Claude or Codex, Connect your tools (when it lists servers), Teams, Jira, Search your code, Choose your parts.
     Without one: Connect Claude (subscription, gateway, API key, Bedrock inline), Talk to Claude or Codex, Teams, Jira,
     GitHub, Search your code, Choose your parts. Steps of a part that is off are hidden, as today. *Since 2026-12-19
     GitHub's step comes just after the gateway's, and the company order starts with the email step and the company's
-    sign-in: [note 133](133-two-claude-profiles-from-the-company.md); today's order is under First start, above.*
+    sign-in: [note 821](821-company.two-claude-profiles.md); today's order is under First start, above.*
   - **The pieces it reuses:** the logic behind today's panels (the gateway check and save, Connect Claude's ways, the
     Tools rows, Jira's sign-in) is moved behind one host that the page talks to; the separate panels stay reachable
     from their commands for later use, but the page never opens them.
@@ -1114,10 +1215,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the gateway unreachable.
   - **Budget — Built (1.1.27)** *(2026-12-01)*: `gateway.budgetCommand` (optional, argv as `keyCommand`) names a program
     that prints the person's gateway budget as one JSON object, which a gateway tab's footer shows
-    ([note 204](../../parts/agents/docs/notes/204-gateway-budget.md)).
+    ([note 231](231-profiles.gateway-budget.md)).
   - **Usage page — Built (1.1.27)** *(2026-12-01)*: `gateway.usagePage` (optional, an http or https URL, as `keyPage`)
     is the page the budget reading opened when clicked; since 2026-12-05 the reading opens the usage panel, whose
-    Budget row links to it ([note 204](../../parts/agents/docs/notes/204-gateway-budget.md)).
+    Budget row links to it ([note 231](231-profiles.gateway-budget.md)).
   - **Built (0.5.1), and where it differs** *(my calls unless marked)*:
     - *Where it runs: the Agents part.* `getKey` (the panel's and `perch.connectClaude.request`'s) runs the helper
       when the company gateway has a `keyCommand` (`parts/agents/src/keyCommand.js`, spawn with no shell, stdin
@@ -1145,7 +1246,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   detailed information to the right?")*. The walkthrough showed longer text beside the selected step; the page, one
   column, had lost it. Now a details column shows the step last opened or clicked (before any click, the one opened
   for being the first not done): its name, then its text. Wide, the steps keep 680px and the details take the rest,
-  up to 560px, sticky; at 1000px or narrower they go under the steps.
+  up to 560px, sticky; at 1000px or narrower they go under the steps. *(Since 1.1.6 the steps take 300 to 440px, the
+  details up to 640px, and they go under at 760px or narrower.)*
   - *The texts:* new, 80–200 words, `media/getstarted/<step id>.md`; the gateway step has `claude-company-gateway.md`
     and `claude-every-way.md`, picked as its controls are. `{{gateway}}` and `{{title}}` are the company file's words.
   - *Rendered in the host by Agentic Works' own small renderer* (`src/stepDetails.js`), not `markdown.api.render`, whose HTML
@@ -1189,7 +1291,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     With no Perch tab open (`perch.sessionOpen`) and the gateway ready, the step offers **Open Claude Tab**.
     *Since 2026-12-18 there is no talk step, and the tab opens by itself only on a company installer's first run,
     empty: No talk step, below. Since 2026-12-19 it opens on the profile new tabs start on, once that can run
-    (`perch.newTabReady`), through `agenticWorks.openFirstTab` and the Agents part's `perch.openFirstTab`: note 133.*
+    (`perch.newTabReady`), through `agenticWorks.openFirstTab` and the Agents part's `perch.openFirstTab`: note 821.*
   - *The Teams code:* the page's Sign In to Teams calls `chirp.signIn` with `{ inPlace: true }`, so the code opens
     neither the Teams view nor a notification. The Teams part sets `chirp.signInCodeWaiting` while a code waits and
     answers `chirp.signInCode`; the step shows the code large, its address as text, **Copy code & open**
@@ -1218,8 +1320,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agentic Works', record or not, so a pass cut short or another window's loses nothing; the record is saved after each
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
-  - *Agentic Works' own skills* ([note 113](113-agent-instructions.md)): the same pass copies each folder of the
-    extension's own `skills/` (`ownSkills`, today `agentic-works-items`) to the same two places, at every start, with a
+  - *Agentic Works' own skills* ([note 250](250-skills.agent-instructions.md)): the same pass copies each folder of the
+    extension's own `skills/` (`ownSkills`, today `agentic-works-items`, `agentic-works-search` and
+    `agentic-works-topic`) to the same two places, at every start, with a
     company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
     record is `~/.config/agentic-works/own-skills-2.json` (begun as a copy of an older version's `own-skills.json`,
     which it leaves as it was), with a lock of its own beside it, so the two kinds never touch each other's copies. An
@@ -1328,12 +1431,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   window asked for the address; "can we have email entry box in the walk through?", the domain prefilled, and "as a
   separate step, in case, someone opts out from" the gateway)*.
   - *The file:* `email: { domain, env }` and `steps.email` (`src/company.js`; a bad section is dropped with a note).
-  - *The step* (company order, after GitHub, and first since 2026-12-19, note 133; only with the section): a box
+  - *The step* (company order, after GitHub, and first since 2026-12-19, note 821; only with the section): a box
     ending in `@<domain>` with the cursor before the `@` (since 0.5.15: an empty box showing `your.name@<domain>` in
     grey, focused when the step opens; a bare name gets `@<domain>` on Save), **Save** (an address on the domain, kept
     lowercase) and **Not Now**; still editable once ticked.
   - *Where it goes:* globalState `agenticWorks.email`, which the parts share (a part's context is made from Agentic Works'); never
-    logged. A setting was the other choice, but Agentic Works contributes none of its own today. The Jira form's email starts
+    logged. A setting was the other choice, but Agentic Works contributed none of its own then (it does since 1.1.51:
+    [note 822](822-company.publishing-the-file.md)). The Jira form's email starts
     with it. The gateway's `keyCommand` (the Agents part, page and panel alike) and each `command` sign-in's terminal
     get it in the environment variable `env`; a helper may use it to fill in the sign-in page.
   - *Later:* on a managed Mac the address may be known already (Intune or Platform SSO): to look at when the company
@@ -1438,7 +1542,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     Agents part copies the light file over `media/ai.svg`, or the bird back when the company names none or the
     company file is gone. VS Code shows it from its next start (`parts/agents/src/barIcon.js`). Before the first
     start, Agentic Works' installer does the same for each installed Agentic Works when the company file is already
-    there (note [102](102-agentic-works-installer.md), step 6). *(the approach Sean approved, 2026-11-29)*
+    there (note [810](810-install.installer.md), step 6). *(the approach Sean approved, 2026-11-29)*
   - *Updates:* an update comes in a new folder beside the old one, with the bird in it, and VS Code restarts the
     extension host within seconds, so its first window read the bird before the new version could copy the mark in.
     So while the Agents part runs (Production only), it watches the extensions folder (or, where that can't be
@@ -1450,12 +1554,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Its own VS Code's launcher (Linux):* a `.vsix` installed by hand (`<command> --install-extension … --force`) while
     that VS Code is closed brings the bird back, and nothing puts the mark in before its next start reads it: that
     window showed the bird and offered the reload (seen 2026-12-06, twice). So the launcher (note
-    [107](107-own-vscode.md)) runs the installer's own `ai-icon` (note 102, step 6) on its extensions folder before it
-    starts VS Code, whenever the company file is there, from a copy of the helper that the installer's launcher step
-    keeps in its folder (`<root>/agentic-works-install-helper`). It prints nothing and never keeps VS Code from
-    starting; without the company file, the copy or a python3 it runs nothing, and the Agents part's start does it, as
-    before. A Reload Window doesn't go through the launcher. *(Sean, 2026-12-06: "the [company's] launcher copy the icon
-    in before it starts VS Code"; built on `works5` from local `main` at `2684f71`, merged locally into main in
+    [811](811-install.own-vscode.md)) runs the installer's own `ai-icon` (note 810, step 6) on its extensions folder
+    before it starts VS Code, whenever the company file is there, from a copy of the helper that the installer's
+    launcher step keeps in its folder (`<root>/agentic-works-install-helper`). It prints nothing and never keeps VS Code
+    from starting; without the company file, the copy or a python3 it runs nothing, and the Agents part's start does it,
+    as before. A Reload Window doesn't go through the launcher. *(Sean, 2026-12-06: "the [company's] launcher copy the
+    icon in before it starts VS Code"; built on `works5` from local `main` at `2684f71`, merged locally into main in
     `c248b34` and included in 1.1.38)*
     - *Claude's calls:* the helper's own step, not a second copy of its rule in the launcher, so the installer and
       the launcher can't differ; run at every launcher call, not only one that starts VS Code (about 30 ms, and
@@ -1465,7 +1569,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     stopped earlier (Ctrl-C at a step that hung) left the new version's bird in, and the window a company's setup
     opened after it, with `code` rather than the launcher, read the bird; the Agents part's start put the mark in for
     the next start and offered the reload. So the installer's step now runs right after its Agentic Works step (note
-    [102](102-agentic-works-installer.md), step 6). *(Sean, 2026-12-12: "in the activity bar, why is the sessions icon
+    [810](810-install.installer.md), step 6). *(Sean, 2026-12-12: "in the activity bar, why is the sessions icon
     go back to the old perch icon? we just restarted after installing from the local server", then yes to that; built
     on `works2` from local `main` at `ca5fc66`, merged locally into main in `60b9a013` and included in 1.1.41)*
   - *How it looks:* VS Code draws the shape in the bar's own colour, so the light and dark files would show alike:
@@ -1494,7 +1598,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   dot folders (until 1.1.25: *Dot folders without asking*, below), and commands in a tab working there still ask,
   and a link in it counts where it leads. A setting, `agents.permissions.tmp`, on by default, turns it off. No
   installer writes anything for it: Claude Code's own settings are left as they are, so a `claude` in a terminal
-  goes on as before ([note 108](108-permissions.md#tmp)).
+  goes on as before ([note 710](710-permissions.per-folder.md#tmp)).
 - **Dot folders without asking — Built (1.1.25)** *(Sean, 2026-12-01, of the Permissions page's "Covers every folder
   in /git whose name does not start with a dot …": "can we change the rule? do not exclude dot folders", then "but we
   have our own permission configuration screen and there we already disabled ask")*. A workspace's dot folders are
@@ -1507,20 +1611,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   still ask *(my call, said to Sean before he chose)*, also where a link among them leads (a dotfiles repository's
   `ssh/.ssh`) and in any case, as does Claude Code's folder where the tab's `CLAUDE_CONFIG_DIR` puts it; the page of a
   workspace that is home, or holds it, says so. A hook or a task written there can run later with no card, which Sean
-  was told ([note 108](108-permissions.md#cover)).
+  was told ([note 710](710-permissions.per-folder.md#cover)).
 - **A working tab's icon spins — Built (1.1.22)** *(Sean, 2026-11-29: "does vscode have a way to
   indicate a tab is busy?", then "if spinning icon works, let's remove the ...")*. While a Claude or Codex tab's agent
   works, its icon is VS Code's own spinner (the theme icon `loading~spin`), and its vendor's or the company's icon
   comes back when the turn ends. The title no longer ends in `…`; the `●` of a tab waiting for the user stays. VS Code
   has no busy state for a tab, so the icon is the way: a throwaway VS Code 1.148 showed the spinner turning on a
-  webview tab, and the icon switching back and forth.
+  webview tab, and the icon switching back and forth. *(Since then most tabs move in their own icon instead, and spin
+  only where it can't: the company's mark drawn, 1.1.23; Claude's splash breathing, 1.1.32; Codex's knot drawn, 1.1.37,
+  all below.)*
   - *While its background tasks run — Built (1.1.38)* *(Sean, 2026-12-06: "when there are only subagent works
     with no main work, the busy animation on the tab icon goes away. is that the desirable behavior?", then "ok" to
     "While any of a tab's background tasks run, including subagents, keep its icon showing the same busy animation as
     during a turn"; built on `works8` from local `main` at `dc13c41`, merged locally into main in `802653e` and
     included in 1.1.38)*. The
     icon followed the turn alone. Between turns the working line said what ran in the background, in grey, since
-    2026-11-19 ([the Agents part's architecture note](../../parts/agents/docs/notes/104-architecture.md)), but the
+    2026-11-19 ([the Agents part's architecture note](211-agents.architecture.md)), but the
     editor tab went still while its subagents worked, and moved again when they reported back. Now it works on, as in
     a turn, while Claude Code lists a task of the tab's running in the background, a subagent or a command, its
     housekeeping left out as Claude Code asks; it is still again once the last ends, and a task started between turns
@@ -1535,7 +1641,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     opens their list under it, each with how long it has run and a Stop of its own, which asks Claude Code to stop
     that one (`stop_task`); the turn and the other tasks go on. It reads Stopping… until Claude Code lists the task
     no more, and one Claude Code doesn't stop is said in its words. A dev server left running can be stopped from its
-    tab now ([note 103](103-perch.md#one-task)).
+    tab now ([note 215](215-agents.changes.md#one-task)).
 - **A working tab draws the company's mark — Built (1.1.23)** *(Sean, 2026-11-30: "the chat tab, when a chat tab is
   busy, atm, we show a spinner, can we show more advanced icon, maybe an effect of drawing the [company's] icon?",
   then "the [company's] icon gets written, slowly [its first letter] then [its second], animated gif/svg or something
@@ -1575,7 +1681,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   claude icon animated as well")*. A Claude tab shows the company's mark (`icons.claude`), and its drawing while it
   works, only while the tab is on the gateway. On its subscription, on API / Bedrock, or following the window's setting
   (never the gateway), it shows Claude's own icon: still while it waits *(Sean: "for a tab that's not busy and on sub
-  or api mode, it should show s[t]atic claude icon")*, breathing while it works. Codex tabs are as they were.
+  or api mode, it should show s[t]atic claude icon")*, breathing while it works. Codex tabs are as they were. *(Since
+  1.1.38 a tab shows its profile's icon: the company's mark on the company's profile and on any it is picked for, and a
+  cube on Bedrock. A profile's own icon, and a cube for Bedrock, below.)*
   - *Where:* the editor tab's icon, and the tab's badge in the sidebar's tab strip, which follows the route but doesn't
     move. Every other Claude badge keeps the company's mark: the New Claude Tab buttons, the + menu, the footer and the
     past-sessions list *(my call: they stand for Claude in the window, not for one tab's route)*.
@@ -1728,7 +1836,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Merged locally into main in 83e4da3 (2026-12-05) and included in 1.1.35.
   - *Those already kept:* the 388 on the machine where this was seen, files whose only message was a topic question,
     were deleted *(Sean, 2026-12-05: "can you just delete the sessions")*; Claude Code had kept nothing else of those
-    runs. Until a release has the fix, each such message still leaves one. Anywhere else they stay, and Sessions lists
+    runs. Before 1.1.35 each such message left one. Anywhere else they stay, and Sessions lists
     them; passing over a session whose only message is a topic question is not built.
   - *A Claude Code without the option* (it was missing from the CLI for a while in early 2026) refuses the question:
     its tab names no topic, and the output channel says why. The Claude Code bundled today (2.1.336, 2.1.337) has it.
@@ -1788,7 +1896,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     changes nothing. Kept with the tab, as Haiku's is. Both kinds of tab *(my call)*.
   - *Haiku goes on:* it is given the user's topic as the current one; its SAME keeps it, and a new topic of its own
     replaces it. A question already out about an earlier message is dropped when the user sets one.
-  - *Checked:* the host and page tests and the part's offline suite. Not yet seen in VS Code.
+  - *Checked:* the host and page tests and the part's offline suite. Not seen in VS Code then; Sean used it there by
+    2026-12-07 (*The topic changed where it is*, below).
 - **A Claude tab on a profile without Haiku names its topic with its own model — Built (1.1.38)** *(Sean,
   2026-12-06: "to determine topic like "worker session setup", we use haiku, right? and haiku is anthropic model?
   what's the fallback for openai, then?", then "what do you suggest?", and "yes" to that profile's tabs using their
@@ -1907,11 +2016,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     what the message replies to: SAME when the two go on with the current topic, else a new one. A short message with
     no answer before it (a tab's first) still asks nothing, and so does a slash command (*/compact*), which replies
     to nothing *(my call)*. Agentic Works' own rule, the Rules tab's read-only document, shows both questions.
-  - *Every answer said:* each answer goes to the Agents output channel now, one line: SAME and the topic it keeps, the
-    new topic and the one it replaces, an answer that is no topic (its first 120 characters, or that it was empty),
-    and one a later question or the user's own topic overtook. A reply's line says it was asked with the answer.
-    Before, only failures were written, which is why works8's other miss can't be explained: its 24-word message was
-    asked and the topic stayed, so the answer was SAME or one thrown away, and nothing recorded which.
+  - *Every answer said:* each answer goes to the Agents part's output channel (*Perch*) now, one line: SAME and the
+    topic it keeps, the new topic and the one it replaces, an answer that is no topic (its first 120 characters, or that
+    it was empty), and one a later question or the user's own topic overtook. A reply's line says it was asked with the
+    answer. Before, only failures were written, which is why works8's other miss can't be explained: its 24-word message
+    was asked and the topic stayed, so the answer was SAME or one thrown away, and nothing recorded which.
   - *What it costs (2026-12-06; estimated, no question measured):* little. A question is a `claude -p` of its own with
     no tools, MCP servers or hooks: its input is mostly Claude Code's own instructions and the CLAUDE.md files, a few
     thousand tokens, and its output a few words. At Haiku 5.5's API price ($0.10 a million input tokens, $0.50 a
@@ -1924,7 +2033,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     gateway's settings name for it; the machine where this was asked pins every model name, haiku's too, to a GPT
     Luna model, which LiteLLM's table prices as Haiku 5.5 (gpt-6-luna) or at twice that (gpt-5.6-luna).
   - *Checked:* the topic and host tests, the part's offline suite and `make test`. No question was put to Haiku
-    itself; not yet seen in VS Code.
+    itself; not seen in VS Code then (works5's "continue", in the next entry, was asked about there).
 - **The topic names one piece of work, and every message is asked with the answer before it — Built on
   topic-new-work** *(Sean, 2026-12-22, at works5's working line: "works5 is sitll working on vulnerabilities task? why
   does the topic says pr 622 merge safety?", then "yes" to changing how the topic is asked, tried on Haiku with that
@@ -2026,8 +2135,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     working line, with a small model in the background." A VS Code setting, as the part's other on and off choices
     are (`agents.ideContext`, `agents.secretCheck.enabled`): each person's, in user settings for every window, and a
     workspace can set its own. The company file has no say.
-  - *Off:* no tab asks for a topic: no headless run, and no line about one in the Agents output channel. None shows,
-    on the working line, in a turn's summary line or under the last answer, and none can be typed: Topic… isn't
+  - *Off:* no tab asks for a topic: no headless run, and no line about one in the Agents part's output channel. None
+    shows, on the working line, in a turn's summary line or under the last answer, and none can be typed: Topic… isn't
     offered (its menu rows and the command palette have `config.agents.topic.enabled` in their `when`), and does
     nothing if run anyway; a topic saved from a box left open isn't kept, and the page is told the tab again. The
     company's rule and a tab's own aren't used, and the Rules tab shows one row instead, *Off: no tab names or shows
@@ -2047,43 +2156,43 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   while its tab works. The company's mark is one of the icons where the company file has it. The marks above, the
   company's, Claude's splash and Codex's knot, become icons a profile can show, on the editor tab, the tab strip, the
   footer, the working line and the pill's list; while its tab works, it moves on the editor tab, the working line and
-  the footer, as it does here. The design, and what was built, is note 205's
-  [A profile's icon](../../parts/agents/docs/notes/205-profiles.md#a-profiles-icon). Built on works6 from main at
-  `1a9191d`; merged locally into main in `760da70` (2026-12-06) and included in 1.1.38.
+  the footer, as it does here *(the footer's stays still since 2026-12-09, in 1.1.38 too)*. The design, and what was
+  built, is note 230's [A profile's icon](230-profiles.how-a-tab-connects.md#a-profiles-icon). Built on works6 from main
+  at `1a9191d`; merged locally into main in `760da70` (2026-12-06) and included in 1.1.38.
 - **A copy's switches in its repo's tab, one button on a repo row, and row buttons that fit — Built (1.1.38)**
   *(Sean, 2026-12-06: "when there's permission and PRs and commits, can we combine them into one icon? the
   panel will combine as well", then "approve" to the design; and, for the row buttons, "the branch it's on is very
-  long", then "looks good"; [note 108](108-permissions.md#repotab) and Repos note
-  [101](../../parts/repos/docs/notes/101-gannet.md))*. In the Repos sidebar, a repo row's shield and panel button are
+  long", then "looks good"; [note 710](710-permissions.per-folder.md#repotab) and note
+  [510](510-repos.design.md))*. In the Repos sidebar, a repo row's shield and panel button are
   one button, titled for what its tab holds: **PRs, Commits and Permissions**, or fewer where the PRs part or the
-  Agents part is off or no copy is here. The repo's tab links **PRs · Commits · Permissions**; Permissions shows the
-  chosen copy's switches, with a chooser when the repo has several copies, and a copy row's shield opens it on that
-  copy. A copy's own Permissions tab is gone; a workspace keeps its own. A row's hover buttons keep their width: when
-  the row is too narrow, the branch gives way first, then the name (Repos note 101, *A long name or branch*). Built on
-  feat/repos-row-buttons and merged locally into main in `4b9472e` (2026-12-06) and included in 1.1.38; not yet tried in
-  a real window.
+  Agents part is off or no copy is here. The repo's tab links **PRs · Commits · Permissions** *(and **Search** since
+  2026-12-09, in 1.1.38 too)*; Permissions shows the chosen copy's switches, with a chooser when the repo has several
+  copies, and a copy row's shield opens it on that copy. A copy's own Permissions tab is gone; a workspace keeps its
+  own. A row's hover buttons keep their width: when the row is too narrow, the branch gives way first, then the name
+  (note 510, *A long name or branch*). Built on feat/repos-row-buttons and merged locally into main in `4b9472e`
+  (2026-12-06) and included in 1.1.38; not yet tried in a real window.
 - **The Permissions tab opens among the files, not in a new split — Built (1.1.38)** *(Sean, 2026-12-06,
   after a click on Permissions at the foot of a repo's tab: "when i click permissions, it splits the middle window and
   opens up. can we not split the window?")*. The central Permissions tab always opened beside the group in front, so a
   click in a repo's tab split that group. It opens now where a workspace's or a copy's tab does, by the Repos part's
-  rule (note 106): in the group in front unless that holds only chats, else in the lowest group that doesn't, and
+  rule (note 520): in the group in front unless that holds only chats, else in the lowest group that doesn't, and
   beside only when every group holds chats; open already, it is shown where it is. The rule moved from `repoPanel.js`
   into `column.js`, copied byte for byte into the Agents part, and a root test keeps the two the same
-  (`test/column.test.js`), as `frontTime.js` is kept *(my call)*. Notes 106 and 108 say so. Checked: the Permissions
+  (`test/column.test.js`), as `frontTime.js` is kept *(my call)*. Notes 520 and 710 say so. Checked: the Permissions
   tab's tests (four layouts of groups; each of five changes undoing it made one fail), the Repos part's tests and
   `make test`. Built on works6 from main at `f07c5ff`; merged locally into main in `7be36f4` (2026-12-06) and included
   in 1.1.38; not yet tried in a real window.
 - **A row's arrow, icon and name closer together — Built (1.1.38)** *(Sean, 2026-12-06: "there's bigger
-  spaces between the collapse/expand icons and the node icon and the node name, compact them"; Repos note
-  [101](../../parts/repos/docs/notes/101-gannet.md))*. In the Repos sidebar's trees, a row's icon sits right against
+  spaces between the collapse/expand icons and the node icon and the node name, compact them"; note
+  [510](510-repos.design.md))*. In the Repos sidebar's trees, a row's icon sits right against
   its arrow and its name 4 px after the icon; folder and file names still line up, and the boxes under a row move with
   it. Built on feat/repos-compact-rows and merged locally into main in `03a6b67` (2026-12-06) and included in 1.1.38;
   not yet tried in a real window.
 - **A workspace's gear, and its Delete in its tab — Built (1.1.42)** *(Sean, 2026-12-13, at the Repos sidebar's
   Workspaces: "i realize the folders for workspaces, ppl will rarely delete a folder recursively right there. can we
   move the trash icon function into the permissions panel? then, the shield icons can change to configuration or
-  something, right?"; then "yes" to doing it on the workspace lines only, and "looks good" to a mockup; Repos note
-  [101](../../parts/repos/docs/notes/101-gannet.md#ws-delete-tab) and [note 108](108-permissions.md#ui))*. In the Repos
+  something, right?"; then "yes" to doing it on the workspace lines only, and "looks good" to a mockup; note
+  [510](510-repos.design.md#ws-delete-tab) and [note 710](710-permissions.per-folder.md#ui))*. In the Repos
   sidebar, a workspace line (`/git`, `~/code`, `~`) has no bin, and its shield is a gear, **Settings**, which opens the
   workspace's tab. The tab is headed with the workspace's name; after Permissions and Codebase search, while the Agents
   part is on, it ends with **Delete**: a line on what it does and **Delete Recursively…**, which opens the Delete… box
@@ -2093,18 +2202,19 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   `6a0090c1` (2026-12-13) and included in 1.1.42.
 - **Agentic Development Skill Pack, chosen for each chat — Built (1.1.38)** *(Sean, 2026-12-06: "now
   trivialpowers, can we allow user to choose between trivialpowers, superpowers and pstack, during walkthrough and per
-  session ... and allow not using at all", then "codex as well"; [note 116](116-skill-packs.md))*. A chat works with
+  session ... and allow not using at all", then "codex as well"; [note 251](251-skills.packs.md))*. A chat works with
   tstack, pstack (open-pstack), Superpowers, Trivialpowers or no pack, in that order, picked on the workflow pill's
   card, now titled Agentic Development Skill Pack, and first in the walkthrough or on Get started. Each chat keeps its
   own, and a new chat starts with the one picked last, else the company file's, else Trivialpowers; a pick made before
   the company file named a pack gives way to it once. Claude and Codex tabs both have it (Superpowers not on Codex until
   its Codex plugin is known). A pack that is not installed shows dimmed, with Install. The installer installs the three
-  and leaves only Trivialpowers on. It replaces note 106's workflow choice per checkout. Built on works2 from main at
-  `c4ce4737`; merged locally into main in `eea680d` (2026-12-06) and included in 1.1.38; not yet tried in a real window.
+  and leaves only Trivialpowers on. It replaces note 520's workflow choice per checkout. Built on works2 from main at
+  `c4ce4737`; merged locally into main in `eea680d` (2026-12-06) and included in 1.1.38; not tried in a real window at
+  the merge (Sean had picked a pack on a chat's card by 2026-12-12: Talk stays done, below).
   tstack, pstack with no spec and no test written first, was built afterwards on works7 (2026-12-07), merged locally
-  into main in `4ccbf3d` and included in 1.1.38 ([note 116, tstack](116-skill-packs.md#tstack)).
+  into main in `4ccbf3d` and included in 1.1.38 ([note 251, tstack](251-skills.packs.md#tstack)).
   - *The company's default:* `skillPack` in the company file, `{ "default": "<id>" }`: the pack new chats start with
-    until the user picks one (note 116). The id is one of `tstack`, `pstack`, `superpowers`, `trivialpowers` or `none`.
+    until the user picks one (note 251). The id is one of `tstack`, `pstack`, `superpowers`, `trivialpowers` or `none`.
     A bad value is dropped with a note, and the rest of the file loads.
 - **A way back to the end of the transcript — Built (1.1.38)** *(Sean, 2026-12-07: "today, if i scroll up to
   check the chat history in the chat tab, there's no way to come down to the bottm without scrolling all the way down.
@@ -2165,7 +2275,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Folder's plus reaches its glyph's bottom right corner, which drew it a pixel lower than the shield beside it; each
   icon is now centred on its own middle, so the two are level. The shield is now VS Code 1.148's too, so the two are
   drawn alike. In a throwaway VS Code 1.148 the folder went from 14×12 px to 12×10, the size of the GitHub rows'
-  icons, and New Folder and the shield had the same middle.
+  icons, and New Folder and the shield had the same middle. *Since 1.1.42 the shield is a gear: A workspace's gear, and
+  its Delete in its tab, above.*
 - **Confluence's section heads clear of their arrows — Built (1.1.22)** *(Sean, 2026-11-29:
   "the confluence page list, the first 2 nodes are cut from left side")*. On the Confluence side of the Jira and
   Confluence view, My pages and the space's page tree each have a head with an expand arrow, as a row has. When jay
@@ -2179,15 +2290,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   working, how to get it back by hand, and forty gaps. In short: Jira, Confluence, Teams and Pull Requests try again
   by themselves once the network is back, and Repos doesn't; each view's ⟳ is its own way back; nothing shows every
   service's state at once. The worst gaps: a Claude tab whose process has ended stays at Working… for good, and a
-  Claude turn that failed says done. The same note holds a design, agreed from two mockups: one page for every
-  connection, in Get started's look, that a view or a Claude tab links to when a connection has dropped *(Sean,
-  2026-11-29: "do we want to have a single centralized page like the walk through page?
-  for reconnecting/troubleshooting?")*. Stage 1 is built (works3): **Agentic Works: Connections** shows a row for
-  each connection, with its state, why, what it stopped and what Sign In does, and **Check all**; the Teams, Jira,
-  Pull Requests and Repos views link to it with **All connections…** while a connection is lost; each part answers
+  Claude turn that failed says done *(both fixed since: the first in 1.1.32, the second in 1.1.34)*. The same note holds
+  a design, agreed from two mockups: one page for every connection, in Get started's look, that a view or a Claude tab
+  links to when a connection has dropped *(Sean, 2026-11-29: "do we want to have a single centralized page like the walk
+  through page? for reconnecting/troubleshooting?")*. Stage 1 is built (works3): **Agentic Works: Connections** shows a
+  row for each connection, with its state, why, what it stopped and what Sign In does, and **Check all**; the Teams,
+  Jira, Pull Requests and Repos views link to it with **All connections…** while a connection is lost; each part answers
   the page's questions and signals a change. Gap 31 is fixed with it: a GitHub sign-in refreshes Repos. Stage 2, the
   Claude tabs' notes and link, and a tab picking a connection up again, is as designed and not built. The other gaps
-  are as surveyed.
+  were as surveyed then; the note marks those fixed since.
 - **Its own icon in the dock — Built (1.1.22)** *(Sean, 2026-11-29: "is it possible to show AW
   icon on the dock, on linux?", "or [the company's] icon"; then "yes" to building it)*. On Linux, Agentic Works' own
   VS Code's windows showed under VS Code's icon in Ubuntu's dock. The launcher now starts VS Code with
@@ -2196,7 +2307,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   variable, and the `CHROME_DESKTOP` VS Code makes of it, from what it starts (its extension host; its terminals
   through VS Code and the installer's setting). An installer that replaces an older launcher while its VS Code runs
   says to quit it and start it again, as a reload isn't enough. `--icon` takes an SVG too, for a company's mark.
-  Checked on Sean's screen with a trial entry; [note 107](107-own-vscode.md#the-dock-linux).
+  Checked on Sean's screen with a trial entry; [note 811](811-install.own-vscode.md#the-dock-linux).
 - **Get started comes back until it's finished — Built (0.5.8)** *(Sean, 2026-11-25: closing VS Code mid-walkthrough
   relaunched an empty window, "it becomes like this on next launch?"; and in a folder window too)*. The page isn't
   restored when VS Code restarts, the installer sets `workbench.startupEditor` to none, and an empty window starts with
@@ -2204,20 +2315,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   the Perch view as the first start does (not the PRs tab, which stays first-start only). *Since 2026-12-13, only until
   the walkthrough has been finished once on the machine: Get started, finished once, finished for good, below.*
 - **The prompt an answer is for, pinned — Built (0.5.9)** *(Sean, 2026-11-25: in the Perch tab "it's hard to see
-  what the response is for"; "follow your scrolling")*. Ported from Perch 0.7.49 (its note 401): a strip above the
+  what the response is for"; "follow your scrolling")*. Ported from Perch 0.7.49 (note 220): a strip above the
   transcript shows the prompt whose answer is at the top of the view, once its bubble has scrolled off; a long one
-  shows its last two lines; a click goes to it.
+  shows its last two lines; a click goes to it. *Since 1.0.2 the strip is a copy of the prompt's own bubble, from its
+  start: The pinned prompt looks like the prompt, below.*
 - **Clearer pinned prompt; jay's own ticket tab; tabs kept off a gateway pinned later — Built (0.5.10)**
   *(Sean, 2026-11-25: the pinned prompt was "hard to notice" and "flickering"; "switch back to our own editor for jay
-  by default, the one from confluence is ugly"; a subscription tab was answered by the gateway's model)*. The pinned strip is
-  brighter with a focus-coloured edge and is only redrawn when its prompt changes (Perch 0.7.50). `jira.ticketView`
-  defaults to `"jay"`. A subscription or API tab restarts on its own backend when `~/.claude/settings.json` gains or
-  loses a gateway pin while it runs, since a running Claude Code takes up the file's new gateway (Perch 0.7.51).
+  by default, the one from confluence is ugly"; a subscription tab was answered by the gateway's model)*. The pinned
+  strip is brighter with a focus-coloured edge and is only redrawn when its prompt changes (Perch 0.7.50; a copy of the
+  bubble since 1.0.2, below). `jira.ticketView` defaults to `"jay"`. A subscription or API tab restarts on its own
+  backend when `~/.claude/settings.json` gains or loses a gateway pin while it runs, since a running Claude Code takes
+  up the file's new gateway (Perch 0.7.51).
 - **Reactions in Teams — Built (0.5.11)** *(Sean, 2026-11-25: "the chirp does not have a way to tag with reaction";
   "full emoji pickers")*. A click on a reaction adds Sean's or takes it back; hovering a message shows six quick
-  reactions and a picker with every emoji, a search, recent ones and a skin tone (parts/teams note 101, "Reacting").
+  reactions and a picker with every emoji, a search, recent ones and a skin tone (note 310, "Reacting").
   jay's ticket keys: someone else's in purple, unassigned ones plain, and closer to the expand arrow (jay 0.2.9).
-- **Build's task count on the phase pill — Built (0.5.12)** *(ported from Perch 0.7.48, its note 203)*. In Build the
+- **Build's task count on the phase pill — Built (0.5.12)** *(ported from Perch 0.7.48, note 252)*. In Build the
   pill reads "Build 5/9" and the card's Build row "Build — 5 of 9 tasks done", from the SDD ledger the session last
   named. Agentic Works' Get started tests no longer add "hello" sessions to the real session list: the test home keeps its own
   (`aw-test-reset`, outside this repo).
@@ -2225,7 +2338,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   together no longer flicker (ported from Perch 0.7.52).
 - **Vendor buttons off the editor title bar — Built (0.5.13).** Claude Code and Codex each put an "open" button on
   every editor's title bar, Get started included. On a VS Code that has never been started, the installer's Icons step
-  now hides them too, the way a right-click in the title bar does (note 102, step 6).
+  now hides them too, the way a right-click in the title bar does (note 810, step 6).
 - **Send "Hello" — Built (0.5.14).** The Get started step that talks to Claude says to send "Hello" rather than "a message".
   *Gone with the step since 2026-12-18: No talk step, below.*
 - **The email box: focused, with an example — Built (0.5.15).** *(Sean, 2026-11-25: "set focus to the email entry",
@@ -2246,7 +2359,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   it as the new tab's prefill, which the page types in the box with the focus there, so Enter sends it. A tab already
   open is only shown, nothing typed; any other argument (a menu's URI) opens an empty tab. *Since 2026-12-18 Get
   started types "Hello" in no tab: No talk step, below. Since 2026-12-19 `perch.openGatewayTab` is
-  `perch.openFirstTab`: note 133.*
+  `perch.openFirstTab`: note 821.*
 - **GitHub's sign-in without a terminal — Built (0.5.18).** *(Sean, 2026-11-25, at the terminal's "Authenticate Git
   with your GitHub credentials? (Y/n)": "do we have to use the terminal? no way to make it easier?")* gh run with no
   terminal and no input asks nothing (checked with gh 2.45): it prints a one-time code and GitHub's device page and
@@ -2316,7 +2429,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   the one opened before it, unless that one was edited. The second is VS Code closing a group once its last tab
   closes, so the Claude tab's group took the whole editor area.
   - **Now** the installer writes `"workbench.editor.enablePreview": false` and `"workbench.editor.closeEmptyGroups":
-    false` into the profile's settings, each only when it isn't set (note 102), so a rerun brings them to a profile
+    false` into the profile's settings, each only when it isn't set (note 810), so a rerun brings them to a profile
     made before. VS Code reads them without a restart.
   - **A new Claude tab with none open** goes into the right-most group when that group is empty and isn't the only one
     (Agents' `column()`); otherwise beside, as before. With empty groups kept, the group the last Claude tab left
@@ -2350,86 +2463,91 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **A VS Code of its own, on Linux — Built (1.1.19)** *(Sean, 2026-11-29: "i don't want ppl to lose vscode";
   "forget about mac for now, let's build it to run enough on ubuntu")*. The website's installer on Linux puts Agentic
   Works into a VS Code of its own (own settings, extensions and shared-data folders), with a command and an app-launcher
-  icon; the user's own VS Code is not touched. Design: note 107; installer steps: note 102. macOS stays as 1.1.18.
+  icon; the user's own VS Code is not touched. Design: note 811; installer steps: note 810. On macOS it still goes into
+  the user's own, as in 1.1.18.
 - **A Claude tab locks only its own group, and a renamed chat keeps its name — Built (1.1.20).**
   - **The lock** *(Sean, 2026-11-29: "clicked a teams chat, why did it open in a new window?"; "stop it coming
     back")*. A Teams chat opened into a third column because the empty middle group was locked. A Claude tab, as
     it was made, locked the group VS Code had active when the command ran, which could be Get started's: the tab is
     active before VS Code has put it in a group and told the tab API. Get started closed, its group stayed, empty and
     locked. Now the host locks only when the active group's active tab is the panel's own, in its column (the Agents
-    part's note 104, "Locking the editor group").
+    part's note 211, "Locking the editor group").
   - **The name** *(Sean, 2026-11-29: a fork renamed `works2` had its old name a turn later)*. A tab with a running
     process names its session through that process (the SDK's `rename_session`), and a named tab gives its record
-    the name again at the end of a turn if the record has lost it (the Agents part's note 104).
+    the name again at the end of a turn if the record has lost it (the Agents part's note 211).
   - **Checked.** The host test watched failing first for the lock: a new tab locks nothing while the tab API shows
     another tab active, and does once its own is; the existing lock test's groups name their active tab, as VS Code's
     do. `make test` passes. Both changes ran in Sean's own window before the release, put in by hand.
-  - **Also in this release:** note 108, a design for what agent tabs may do without asking, per folder (not built).
+  - **Also in this release:** note 710, a design for what agent tabs may do without asking, per folder (not built then;
+    stage 1 came with 1.1.21, next).
 - **Per-folder permissions for Claude tabs, and works2's side bar and tabs — Built (1.1.21).** *(Sean, 2026-11-29:
   "can we rather release works and start from installing new version?")*
-  - **Permissions** ([note 108](108-permissions.md), stage 1, PR #4). A shield on each workspace line in the Repos side
-    bar opens that workspace's Permissions tab, one switch per kind of action; what the switches allow, a Claude tab
-    does without asking, and writes a line in the chat in place of a card. Since PR #4: a search of home asks, and a
-    search naming no folder is judged as one of the tab's own folder; a file tool's write in a repository's dot
-    folders asks; and /tmp's folders (*/tmp without asking*, above).
+  - **Permissions** ([note 710](710-permissions.per-folder.md), stage 1, PR #4). A shield on each workspace line in the
+    Repos side bar opens that workspace's Permissions tab, one switch per kind of action; what the switches allow, a
+    Claude tab does without asking, and writes a line in the chat in place of a card. Since PR #4: a search of home
+    asks, and a search naming no folder is judged as one of the tab's own folder; a file tool's write in a repository's
+    dot folders asks; and /tmp's folders (*/tmp without asking*, above). *(Since 1.1.38 the switches for commands, the
+    web, MCP tools and sub-agents are one central set, for every Claude tab:
+    [note 710](710-permissions.per-folder.md#split). Since 1.1.42 the shield is a gear, **Settings**.)*
   - **The side bar and tabs** (works2). The Agents side bar is titled AI, with no Stop or Sessions… on its title bar,
     and each Claude backend keeps its own model and effort. Repos uses VS Code's own folder icons, a workspace's
     Remove leads its row, and Hide Owner shows an open eye. A repo's tab is named for the repo alone, with its path and
     branch on a line under the name, and reads again what it shows once that is over a minute old. The PRs part says
-    "waiting for GitHub" while GitHub works out a PR's merge state.
+    "waiting for GitHub" while GitHub works out a PR's merge state. *(Since 1.1.34 each Claude profile keeps its own
+    model and effort. Remove and Hide Owner are both a crossed-out pin now, since 1.1.33 and 1.1.38.)*
   - **Also in this release:** the company's mark on the AI activity bar, Teams and Jira in outline, and /tmp without
-    asking (their entries, above); the installer hides the panel's Debug Console tab with the icons; note 109, a
-    design for a repo tab's branch and its commits (not built).
+    asking (their entries, above); the installer hides the panel's Debug Console tab with the icons; note 521, a
+    design for a repo tab's branch and its commits (not built then; it is in 1.1.22, next).
   - **Checked.** `make test` and the installer's tests pass on the release commit. The code ran in Sean's own window
     before the release, put in by hand.
 - **A repo tab's branch and its commits, and its own icon in the dock — Built (1.1.22).** *(Sean, 2026-11-29: "merge
   all to main, push, release")*
-  - **A repo tab's branch and its commits** ([note 109](109-repo-branch-and-commits.md), works2). A branch on a repo
+  - **A repo tab's branch and its commits** ([note 521](521-repo-tab.branch-and-commits.md), works2). A branch on a repo
     tab's row of links, kept per repo, decides which PRs the tab lists (those into it) and which commits; a second
     link, Commits, lists the branch's commits, each with a page like a PR's. The PR's or commit's page in front is
     what a chat is told you are looking at. The repo line's button reads "PRs and Commits" ("Commits" with the PRs
-    part off).
+    part off). *(Since 1.1.38 it can read "PRs, Commits and Permissions": A copy's switches in its repo's tab, above.)*
   - **Its own icon in the dock** (Linux; its entry, above). A VS Code of its own started by an older launcher shows
     under VS Code's icon until it is quit and started again, and this release's installer says so.
   - **Also in this release:** a working tab's icon spins, a workspace line's icons are smaller and level, and
-    Confluence's section heads stand clear of their arrows (their entries, above); note 107's design for its own
+    Confluence's section heads stand clear of their arrows (their entries, above); note 811's design for its own
     picture, a copy of the program (parked, not built).
   - **Checked.** `make test`, the installer's tests and `make release-test` pass on the release commit.
-- **Open chat — Built (1.1.31)** *(Sean, 2026-12-01; [note 111](111-open-chat.md), stage 1, works4)*. A
-  footer with **Open chat** on a Teams chat or channel, a Jira ticket, a Confluence page, a PR and a commit opens the
-  item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item, through the Agents
-  part's `perch.openItemChat`. Since 2026-12-05 (works7, merged locally into main in 0d2f2ea and included in 1.1.38)
-  a click sends nothing:
-  the chat is shown, or made with TL;DR in its box, unsent ([note 111](111-open-chat.md)). Since 2026-12-22
+- **Open chat — Built (1.1.31)** *(Sean, 2026-12-01; [note 224](224-tab.open-chat.md), stage 1, works4)*. A
+  footer with **Open chat** (**Ask** since 1.1.32) on a Teams chat or channel, a Jira ticket, a Confluence page, a PR
+  and a commit opens the item's one Claude chat, or makes it, and sends it a prompt for the newest thing on the item,
+  through the Agents part's `perch.openItemChat`. Since 2026-12-05 (works7, merged locally into main in 0d2f2ea and
+  included in 1.1.38) a click sends nothing:
+  the chat is shown, or made with TL;DR in its box, unsent ([note 224](224-tab.open-chat.md)). Since 2026-12-22
   (empty-ask-box, merged locally into main in 55488667 and included in 1.1.54) a new chat's box is empty. Since
   2026-12-06 (works7, merged locally into main in db09725 and included in 1.1.38) each Teams message has its own
   **Ask**: the conversation's chat, with a line naming the message in its box, or on the clipboard when the chat is
   open in another window *(Sean)*.
 - **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
-  *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note 113](113-agent-instructions.md)
-  lists what Claude and Codex read on Sean's desktop, who put each one there, and whether Agentic Works, the company
-  layer or the user should ship it. In short: the Jira and Confluence lines in `~/.claude/CLAUDE.md` and the
-  PR-origin hook are Agentic Works' and were added by hand; the Teams line was missing, and was added by hand the same
-  day; Codex reads none of the lines; the company's Teams skill already comes through the company file. The
-  recommendation: Agentic Works ships the three lines as a skill of its own, through its skills pass, so Claude and
-  Codex both get them. Its design, with PRs and commits too, is agreed with Sean in what it's for, what it covers, how
-  the agent behaves and what switching a part off does (it deletes the part's copies). Sean approved it, with
-  uninstalling removing the skill and the copies too. It is built (PR #5) and released in 1.1.33, with its
-  acceptance round still to run; see [note 113](113-agent-instructions.md#built).
-- **Adding files to a chat — Built (1.1.34)** *(2026-12-03; [note 114](114-adding-files-to-chat.md),
+  *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note
+  250](250-skills.agent-instructions.md) lists what Claude and Codex read on Sean's desktop, who put each one there, and
+  whether Agentic Works, the company layer or the user should ship it. In short: the Jira and Confluence lines in
+  `~/.claude/CLAUDE.md` and the PR-origin hook are Agentic Works' and were added by hand; the Teams line was missing,
+  and was added by hand the same day; Codex reads none of the lines; the company's Teams skill already comes through the
+  company file. The recommendation: Agentic Works ships the three lines as a skill of its own, through its skills pass,
+  so Claude and Codex both get them. Its design, with PRs and commits too, is agreed with Sean in what it's for, what it
+  covers, how the agent behaves and what switching a part off does (it deletes the part's copies). Sean approved it,
+  with uninstalling removing the skill and the copies too. It is built (PR #5) and released in 1.1.33, with its
+  acceptance round still to run; see [note 250](250-skills.agent-instructions.md#built).
+- **Adding files to a chat — Built (1.1.34)** *(2026-12-03; [note 223](223-tab.adding-files.md),
   works4)*. Files and folders from anywhere on the machine travel with a chat message as chips above the message box,
   from **+**, an **Add file…** link, `@` typed in the box, a drop from VS Code's Explorer, and **Add to Chat** in the
   Repos sidebar (`perch.addToChat`). Claude Code expands the `@`-mentions Perch sends; Codex is given the paths to read.
   Merged locally into main in 4854e05 (2026-12-04). Since 2026-12-05 the **+** is a paperclip and the link is gone
   *(Sean: the two did the same)*.
 - **Agentic Works Audio — Built (1.1.38)** *(Sean, 2026-12-05: "i want to move perch-audio to
-  agenticworks-cloud repo"; [note 115](115-agentic-works-audio.md), approved the same day)*. Dictation's recording
+  agenticworks-cloud repo"; [note 260](260-audio.md), approved the same day)*. Dictation's recording
   companion, Perch Audio, renamed and moved to the `agenticworks` publisher as `agenticworks.agentic-works-audio`, its
   code staying in `parts/agents/audio`. A machine with the old `seanahn.perch-audio` moves over by itself, the new one
   answers the old one's commands once it is gone, and the release publishes the new one only when it has changed.
   Built on feat/agentic-works-audio and merged locally into main in b9faf88 (2026-12-06) and included in 1.1.38 as
   Audio 1.0.0; not yet tried in a real window. Its icon, since 2026-12-06, is a white microphone in a light-blue
-  ring on a dark circle *(Sean, of four drafts: "D")*.
+  ring on a dark circle *(Sean, of four drafts: "D")*. Audio 1.0.1 came with 1.1.47, and 1.1.0 with 1.1.48.
 - **Agentic Works' exports hold nothing — Built (1.1.38)** *(2026-12-06, works5; Sean said "continue" to
   closing it now, on its own)*. Found while designing an Email part that would share Teams' sign-in: `activate`
   returned Agentic Works' whole object, which VS Code hands to any extension that asks
@@ -2439,73 +2557,77 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   which all extensions share, can still find its way in; this shuts the way open to any extension that asks. Built on
   works5 and merged locally into main in `6380b31` (2026-12-06) and included in 1.1.38.
 - **Email — Built (1.1.38)** *(Sean, 2026-12-06: "once in a while i miss emails that i need to act on";
-  [note 117](117-email.md), approved the same day, works5)*. An Email part: an Activity Bar icon whose badge counts
-  the emails that need him (in the Inbox, to him in To, from a person, not yet answered or cleared), a list of them,
-  and a tab per thread with a reply box and the Teams tab's **Ask**. It signs in with the Teams part's Microsoft
+  [note 320](320-email.design.md), approved the same day, works5)*. An Email part: an Activity Bar icon whose badge
+  counts the emails that need him (in the Inbox, to him in To, from a person, not yet answered or cleared), a list of
+  them, and a tab per thread with a reply box and the Teams tab's **Ask**. It signs in with the Teams part's Microsoft
   sign-in, which gains a mail step, through the first of the shared services between parts (*Stronger links*,
   above). Built on works5 from main at `ffcab478`, merged locally into main in `872a1bf` (2026-12-07) and included in
-  1.1.38; not yet tried in
-  a real window, and the live checks against his mailbox wait on him (note 117, *Checked against his Inbox*). Its
-  second version, folders and search *(Sean, 2026-12-08: "can we have inbox, sent, etc?" and "have a search entry")*:
-  Needs you stays as the first folder, below a search, above his Outlook folders; merged locally into main in
-  `19d97a6` and included in 1.1.38 (note 117, *Folders and search (the second version)*). Then its Inbox split into
-  Focused and Other, as Outlook splits it *(Sean, 2026-12-09: "yes")*: merged locally into main in `349af22` and
-  included in 1.1.38 (note 117, *Focused and Other (2026-12-09)*).
+  1.1.38; not tried in a real window then (Sean has used it since: its entries below), and the live checks against his
+  mailbox wait on him (note 320, *Checked against his Inbox*). Its second version, folders and search *(Sean,
+  2026-12-08: "can we have inbox, sent, etc?" and "have a search entry")*: Needs you stays as the first folder, below a
+  search, above his Outlook folders; merged locally into main in `19d97a6` and included in 1.1.38 (note 320, *Folders
+  and search (the second version)*). Then its Inbox split into Focused and Other, as Outlook splits it *(Sean,
+  2026-12-09: "yes")*: merged locally into main in `349af22` and included in 1.1.38 (note 320, *Focused and Other
+  (2026-12-09)*). *The folders' tree became a flat list, in 1.1.38 too: Email: a flat list under a folder picker,
+  below.*
 - **The security review of PRs — Merged locally into main in `288ee99`, set up on 2026-12-10** *(Sean,
-  2026-12-07: "i just need the security part"; [note 118](118-security-review.md), approved the same day)*. A model
+  2026-12-07: "i just need the security part"; [note 911](911-repo.security-review.md), approved the same day)*. A model
   reads every PR into main for credentials TruffleHog may miss and for anything the private rules name, in everything
   a merge makes public; a PR merges by itself only when the review and the secret scan both pass. Signs in to the
   Claude API with GitHub's own token, no stored key. Built on works6; the Console, GitHub settings and the private
-  rules were set up on 2026-12-10 ([note 118, Setting it up](118-security-review.md#setup)).
+  rules were set up on 2026-12-10 ([note 911, Setting it up](911-repo.security-review.md#setup)).
 - **Going public — Built, set up on 2026-12-10 and first published on 2026-12-11** *(Sean, 2026-12-08:
   "i'm plannnig to move it to public soon";
-  [note 119](119-going-public.md), approved the same day)*. This repo stays private, where work is pushed and
+  [note 910](910-repo.going-public.md), approved the same day)*. This repo stays private, where work is pushed and
   reviewed, and a public repo gets each merge into main that the review passed, one commit with its PR's title, from a
   workflow (`Publish`) whose GitHub App is the only thing allowed to write there. A mode of the security review, Check
   main, reads every file of main once before the first publish. Built on works5. The rename to `awp`, the public repo
   and the App were set up on 2026-12-10, and Sean ran the first publish on 2026-12-11
-  ([note 119](119-going-public.md)).
+  ([note 910](910-repo.going-public.md)).
 - **People photos — Built (1.1.38)** *(Sean, 2026-12-09: "can we have the ppl photos like how outlook client
-  does?"; [note 120](120-people-photos.md), approved the same day)*. Each person in the email list, the open email, the
+  does?"; [note 330](330-people.photos.md), approved the same day)*. Each person in the email list, the open email, the
   Teams chat list and a Teams conversation gets their round photo, fetched from the user's own Microsoft sign-in
   (`/users/{id}/photo/$value`) and cached on disk, with the Outlook colored-initials disc when there is no photo. One
-  SVG per person serves the native tree icon and the webviews, so no webview is opened to a remote host. Built on
-  `people-photos`; not yet tried in a real window — whether coworkers' photos resolve against the tenant waits on Sean
-  (note 120, *Known limits*).
+  SVG per person serves the native tree icon (gone with the email list's tree, the next entry) and the webviews, so no
+  webview is opened to a remote host. Built on `people-photos`; not tried in a real window at the merge, and used by
+  Sean since. Whether coworkers' photos resolve against the tenant still waits on him (note 330, *Known limits*).
 - **Email: a flat list under a folder picker — Built (1.1.38)** *(Sean, 2026-12-10: "each mail thread is not
   aligned properly … can we show the first line of the message as second line just like how outlook client does? can we
   also not have it in a tree structure, but, show selector on top of the sidebar, then, just plain list of email
-  threads?"; [note 117](117-email.md), *A flat list under a folder picker (the third version)*, approved the same day)*.
-  The Email view leaves the native tree for a webview: most-used folders (Needs you, Inbox, Sent Items) as quick links
-  on top, an **All folders** dropdown and a Focused/Other toggle under them, and a flat, three-line Outlook-style list
-  (avatar, sender + time, subject, greyed preview). The activity-bar badge stays from start-up through a hidden
-  `pigeon.badge` view. Built on `email-flat-list`; the live checks — that the hidden-view badge shows, and the look at
-  real sizes — wait on Sean (note 117, *Decided in the build (2026-12-10)*).
+  threads?"; [note 320](320-email.design.md), *A flat list under a folder picker (the third version)*, approved the same
+  day)*. The Email view leaves the native tree for a webview: most-used folders (Needs you, Inbox, Sent Items) as quick
+  links on top, an **All folders** dropdown and a Focused/Other toggle under them, and a flat, three-line Outlook-style
+  list (avatar, sender + time, subject, greyed preview). *(Since 1.1.44 Needs you is a section above the quick links,
+  its emails under it, as in Teams.)* The activity-bar badge stays from start-up through a hidden `pigeon.badge` view.
+  Built on `email-flat-list`; the live checks — that the hidden-view badge shows, and the look at real sizes — wait on
+  Sean (note 320, *Decided in the build (2026-12-10)*).
 - **Teams: the chats that need you — Built (1.1.39)** *(Sean, 2026-12-11: "can we make it
   configurable? count metions only versus any new message? and does it make sense to have Needs you for chat as welll?",
-  then "i want to implement needs you folder together"; [note 121](121-teams-needs-you.md), approved the same day,
-  works7)*. A Needs you section first in the Teams sidebar, which the Teams icon's badge counts: one-to-ones where the
-  other person spoke last, and group chats' @mentions, until he answers or clears them; with mentions only switched off
-  from the sidebar's … menu, a group chat's new messages too, until he reads them; and channel posts that @mention him.
+  then "i want to implement needs you folder together"; [note 620](620-needs-you.teams.md), approved the same day,
+  works7)*. A Needs you section first in the Teams sidebar (under Today since 1.1.46), which the Teams icon's badge
+  counts: one-to-ones where the other person spoke last, and group chats' @mentions, until he answers or clears them;
+  with mentions only switched off from the sidebar's … menu, a group chat's new messages too, until he reads them; and
+  channel posts that @mention him.
 - **Jira and Confluence: what needs you — Built (1.1.41)** *(Sean, 2026-12-12: "both email and teams chat have
   "Need you" folder in the sidebar, do we want the same for jira or confluence?", then "both" and "sit above";
-  [note 122](122-jira-needs-you.md), approved the same day; built on works7, merged locally into main in `e03b9547`
+  [note 621](621-needs-you.jira.md), approved the same day; built on works7, merged locally into main in `e03b9547`
   and included in 1.1.41)*. A Needs you section above the Jira part's Jira | Confluence switch, which the Jira icon's
   badge counts: mentions of him anywhere on the site, tickets newly assigned to him by someone else, and comments from
-  others on his tickets and pages, until he answers or clears them, kept in a folder every window shares.
+  others on his tickets and pages, until he answers or clears them, kept in a folder every window shares. *Since 1.1.54
+  it also counts a ticket he reported that someone else comments on or closes (note 621).*
 - **Buttons a finger can reach — Built (1.1.42)** *(Sean, 2026-12-13, in VS Code for the web on his tablet: "the unpin
   icon on the workspaces repo in the repos sidebar cannot work on a tablet as they show up only when the mouse is
   hovered over, right?", then "yes" to the change, starting with Repos and checking the other sidebars)*. On a screen
   that can't hover (CSS `@media (hover: none)`: a tablet's), whatever a hover alone shows is always there. In Repos: a
   workspace line's Remove from List, and each row's buttons; the selected row shows its buttons with a mouse too, as VS
   Code's own trees do; and the right-click menu (a long press, where the browser makes it one) has Remove from List on a
-  workspace's line and Add to Recent or Remove from Recent on a row with a pin (Repos note
-  [101](../../parts/repos/docs/notes/101-gannet.md), *Buttons a finger can reach*). In the AI sidebar: a past chat's ✎
-  and ⑂, Copy on a code block or a command, and a profile's ✎ (Agents note
-  [401](../../parts/agents/docs/notes/401-perch-tab-ui.md), *Interaction and accessibility*). In Email and Jira, a Needs
-  you row's Clear ([117](117-email.md), [122](122-jira-needs-you.md)): it showed on hover or with the row focused, but
-  the tap that focuses a row opens its thread, ticket or page, which takes the focus. In Pull Requests, a row's eye
-  ([its design](../../parts/pull-requests/docs/notes/101-design.md)): the selected row showed it, but faded out on the
+  workspace's line and Add to Recent or Remove from Recent on a row with a pin (note
+  [510](510-repos.design.md), *Buttons a finger can reach*). In the AI sidebar: a past chat's ✎
+  and ⑂, Copy on a code block or a command, and a profile's ✎ (note
+  [220](220-tab.ui.md), *Interaction and accessibility*). In Email and Jira, a Needs
+  you row's Clear ([320](320-email.design.md), [621](621-needs-you.jira.md)): it showed on hover or with the row
+  focused, but the tap that focuses a row opens its thread, ticket or page, which takes the focus. In Pull Requests, a
+  row's eye ([its design](530-prs.design.md)): the selected row showed it, but faded out on the
   others it still took a tap, unseen. Teams is unchanged: the selected row shows its Clear, a row stays selected while
   its chat opens, and hidden on the others the Clear takes no tap. Built on touch-buttons, from local main at
   `df640d08`; merged locally into main in `61d32b07` (2026-12-13) and included in 1.1.42.
@@ -2519,11 +2641,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     pixels where nothing scrolls. In a channel, a reply is tapped on its own, not with its post.
   - **Kept so:** `test/touchButtons.test.js` reads every part's stylesheets and the two pages with their CSS in their
     code, and fails on a rule that shows something only on hover with no twin in an `@media (hover: none)` after it,
-    unless the test lists it, with why: shown on the selected row too, dimmed rather than hidden, or shown on a tapped
-    message too (the page's tests tap it). One it lists that stays hidden where nothing hovers must be hidden with
-    visibility or display, since a tap still hits a button hidden by its opacity alone. It also fails on a rule that
-    shows something on hover inside another at-rule (`@supports`, another `@media`). It reads CSS only: a button a
-    script shows on hover would get past it, and none does today.
+    unless the test lists it, with why: shown on the selected row too, dimmed rather than hidden, shown on a tapped
+    message too (the page's tests tap it), or, since 2026-12-22, one that only hides (a repo row's dot, which makes way
+    for the row's button), which the block must then show. One it lists that stays hidden where nothing hovers must be
+    hidden with visibility or display, since a tap still hits a button hidden by its opacity alone. It also fails on a
+    rule that shows something on hover inside another at-rule (`@supports`, another `@media`). It reads CSS only: a
+    button a script shows on hover would get past it, and none does today.
   - **Not tried on a device.** The rules were checked in headless Chrome, with a mouse and with touch emulated, not on
     a tablet. So was the tap on a message (2026-12-14): on main, a tap showed neither page's buttons, and a tap where
     the Ask would be did nothing; with the change, a tap showed that message's and its Ask asked, a finger's scroll
@@ -2570,7 +2693,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     counts but can't be recorded yet, its company file not valid or the write refused, is looked at again at the next
     start. Sean's record in his VS Code of its own is one; his own VS Code's (the skill pack left as well) isn't, and
     shares the machine's record once the other has written it. A record started on this build is finished only by
-    finishing: its first start never has Choose your parts done, which only the page marks.
+    finishing: its first start never has Choose your parts done, which only the page marks. *(Since then: there is no
+    Talk, 1.1.47, and the company's sign-in step counts as done here too, 1.1.50,
+    [note 821](821-company.two-claude-profiles.md).)*
   - *Not done:* in a remote window (SSH, WSL, a container) Agentic Works runs on the remote, so its record is the
     remote's, while the step marks and the look at an earlier record are the app's, kept locally: the look can be spent
     there, leaving this machine on the rule of 0.5.8 until its last steps are done.
@@ -2589,53 +2714,53 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   included in 1.1.42.
 - **Secrets in the copies: hidden when written, used by handle — Built (1.1.42)** *(Sean, 2026-12-13, that a hidden
   value must still be usable: "there's no point of doing all these, if we cannot use claude to do the work";
-  [note 123](123-secrets-in-copies.md), approved the same day, works4, from local main at `df640d08`; merged locally
+  [note 721](721-secrets.copies.md), approved the same day, works4, from local main at `df640d08`; merged locally
   into main in `49d0731e` (2026-12-14) and included in 1.1.42)*. The copies agents read (Teams chats and channels,
   email threads, Jira tickets, Confluence pages, PR and commit pages), and the records the sidebars keep on disk, hide
   what the secret check's rules find; the tabs show the real text. A copy is deleted when the last tab showing its item
   closes, in any window. An agent uses a hidden value by its handle, fetching it with `aw-secret` in its own command: a
-  modal shows him the whole command, and only Allow gives the value to it. While the check is on, a hidden value found
-  in later tool output is withheld there.
+  modal shows him the whole command, and only Allow gives the value to it. While the check is on (off by default since
+  1.1.52), a hidden value found in later tool output is withheld there.
 - **Secrets in an MCP server's answers: a filter in front of it — Built on mcp-filter, merged locally into main in
   `88c1c754` and included in 1.1.44** *(Sean, 2026-12-14, after an agent with the check off read a chat's key through
   the Microsoft 365 MCP server: one that "wraps the ms365 mcp server and does the secret splitting out into files by
-  default"; [note 124](124-secrets-in-mcp-answers.md), approved the same day; built on works4's branch mcp-filter,
+  default"; [note 722](722-secrets.mcp-answers.md), approved the same day; built on works4's branch mcp-filter,
   from local main at `12137309`)*. A small MCP server of Agentic Works' stands in front of the Microsoft 365 one under
-  its name, passes every call through, and hides what note 123's rules find in each answer before the agent's client
+  its name, passes every call through, and hides what note 721's rules find in each answer before the agent's client
   reads it, whatever the check's switch says. A hidden value gets a handle, held by a window while the agent's session
   runs, and is used through `aw-secret` as a copy's is. A flag in the company file puts it in front of a server. With
-  the check on, an MCP answer is now hidden as the filter hides one ([note 126](126-one-way-to-hide-mcp-answers.md)), so
+  the check on, an MCP answer is now hidden as the filter hides one ([note 723](723-secrets.one-way-to-hide.md)), so
   the filter's answer comes out of the check unchanged.
-- **Email: a Gmail beside Outlook — Designed, not yet approved** *(Sean, 2026-12-12: "i want to support adding a
-  personal gmail to works", then, 2026-12-13: "i just want to provide it for people who wishes to use it in works";
-  [note 125](125-gmail.md), works2)*. Anyone who wants it adds their personal Gmail to the Email part, as a second
-  mailbox beside Outlook, with what Outlook has there: the badge, the list, a tab per thread with **Ask**, and the
-  reply box. Each person makes their own Google app in Google's Personal mode, which Email opens filled in and takes
-  the downloaded file from; every Gmail read and reply goes through Google's Gmail MCP server, as Google's new AI terms
-  ask of a tool that runs AI agents.
+- **Email: a Gmail beside Outlook — Designed, not yet approved; on hold since 2026-12-15, nothing built** *(Sean,
+  2026-12-12: "i want to support adding a personal gmail to works", then, 2026-12-13: "i just want to provide it for
+  people who wishes to use it in works"; [note 321](321-email.gmail.md), works2)*. Anyone who wants it adds their
+  personal Gmail to the Email part, as a second mailbox beside Outlook, with what Outlook has there: the badge, the
+  list, a tab per thread with **Ask**, and the reply box. Each person makes their own Google app in Google's Personal
+  mode, which Email opens filled in and takes the downloaded file from; every Gmail read and reply goes through Google's
+  Gmail MCP server, as Google's new AI terms ask of a tool that runs AI agents.
 - **Secrets in MCP answers: one way to hide them — Built on check-hides-like-filter, merged locally into main in
   `5cf65adc` and included in 1.1.45** *(Sean, 2026-12-15, asking whether the MCP filter and Agentic Works now do the
   same work twice, then "yes" to writing up how to stop it, and "yes" to the design;
-  [note 126](126-one-way-to-hide-mcp-answers.md); built on works4's branch check-hides-like-filter, from local main at
-  `001c4bf2`)*. With the check on, an MCP tool's output is hidden as note 124's filter hides an answer: the same rules,
+  [note 723](723-secrets.one-way-to-hide.md); built on works4's branch check-hides-like-filter, from local main at
+  `001c4bf2`)*. With the check on, an MCP tool's output is hidden as note 722's filter hides an answer: the same rules,
   ids kept, a handle for each value, and the turn going on. An answer the filter has hidden then comes out of the check
   unchanged, so the check's proof that a filter is in front, and all that served only it, is taken out.
 - **Email: each email as it's written — Built on email-as-written, merged locally into main in `e791e154` and included
   in 1.1.45** *(Sean, 2026-12-14, with screenshots of one Teams notification email in Outlook and in the thread tab: "in
   outlook, it looks like the first one. however, in works email, it looks like the second one. can we make it look
-  better?", then "suggest" and "yes"; [note 117](117-email.md), *As it's written (2026-12-14)*)*. A thread tab shows
-  each email as it's written, in a light box of its own: its HTML, made a tree by the host, rebuilt with nothing that
-  runs or loads, the pictures sent with it, and its links by their words. Its pictures on the web load only after its
-  **Show pictures**, for that time only, fetched by Agentic Works from public https addresses. An email in Junk, and one
-  too big, too long to build or lay out, an older one when its thread's HTML is too much to send the tab at once, or
+  better?", then "suggest" and "yes"; [note 320](320-email.design.md), *As it's written (2026-12-14)*)*. A thread tab
+  shows each email as it's written, in a light box of its own: its HTML, made a tree by the host, rebuilt with nothing
+  that runs or loads, the pictures sent with it, and its links by their words. Its pictures on the web load only after
+  its **Show pictures**, for that time only, fetched by Agentic Works from public https addresses. An email in Junk, and
+  one too big, too long to build or lay out, an older one when its thread's HTML is too much to send the tab at once, or
   past its thread's newest 100, still shows as text; a text too long to lay out in time is cut, its rest in Outlook; and
   the copies agents read stay text. Built on email-as-written, from local main at `30e8e214`; merged locally into main
   in `e791e154` and included in 1.1.45.
 - **Using a key sent in a chat: what happens, step by step — Written on key-from-chat-steps, merged locally into main in
   `ff7c4b6e` and included in 1.1.46** *(Sean, 2026-12-16, asking to be shown step by step what happens when he asks an
   agent to use a colleague's keys and configure the cluster, then "document this in its entirety";
-  [note 127](127-key-from-a-chat-step-by-step.md); works4, from local main at `7465eb29`)*. One ask followed through
-  notes 112, 123, 124 and 126: which chat the agent reads, how the keys reach it as placeholders with handles, from the
+  [note 724](724-secrets.key-from-a-chat.md); works4, from local main at `7465eb29`)*. One ask followed through
+  notes 720, 721, 722 and 723: which chat the agent reads, how the keys reach it as placeholders with handles, from the
   copy or through the ms365 server, the command it writes, `aw-secret`'s ask, and what is looked for after; then a
   terminal, the check off, Codex and Windows. Its flows are nine numbered UML sequence diagrams, each followed by a
   numbered line for every step *(Sean, 2026-12-16: "each flow, number them, and, after the diagram, have numbered lines
@@ -2643,11 +2768,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   2026-12-17: "in a single diagram, tldr style, not verbose")*: a warm-up, with the filter, the window and `aw-secret`
   drawn as one lifeline *(Sean: "as a warm up diagram")*, then the same at a glance *(both written on flows-at-a-glance,
   merged locally into main in `fc5018be` and included in 1.1.46)*. It found three gaps: a key pair split across messages
-  can't be used from a copy, the items skill has no step for a person's name, and note 123 still called the MCP path
+  can't be used from a copy, the items skill has no step for a person's name, and note 721 still called the MCP path
   raw, which this branch corrects there.
 - **Teams: today's calendar in the sidebar, the week and month in a tab — Built on works2** *(Sean, 2026-12-17: "put
   in the teams sidebar. as the sidebar is narrow, maybe today's calendar, and a way to show week or month calendar in
-  the main window?"; [note 128](128-teams-calendar.md), approved the same day; built on works2, from local main at
+  the main window?"; [note 313](313-teams.calendar.md), approved the same day; built on works2, from local main at
   `c26f2735`, merged locally into main in `32d0d1ff` and included in 1.1.46)*. A Today section at the top of the Teams
   sidebar lists today's meetings with Join, and folded, its tooltip lists those still to come; a click on a meeting
   opens its meeting chat, else the meeting in Outlook on the web. Week ↗ and "Teams: Open Calendar" open a Calendar
@@ -2655,7 +2780,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   mail permission is, and the setting `teams.calendar.show` turns it all off.
 - **A link to Jira opens in the Jira part, wherever it's clicked — Built on links-to-jira** *(Sean, 2026-12-17: "when
   i click a jira link on teams chat, it opens up in an external brower, it should show up in the jira tab instead,
-  right?", then "every place"; [note 130](130-links-to-jira-open-in-jira.md), approved the same day; built on works5's
+  right?", then "every place"; [note 411](411-jira.links.md), approved the same day; built on works5's
   branch links-to-jira, from local main at `cb8c14a7`, merged locally into main in `94d6b754` and included in 1.1.46)*.
   A plain click on a link to a ticket or a Confluence page of the Jira part's site opens it in the Jira part, in every
   tab that shows someone's words: the Claude and Codex tabs, Teams, Email, the Jira part's ticket and page tabs, and the
@@ -2666,7 +2791,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **Secrets in memory: what a window holds is bounded — Built on held-values-bounded** *(Sean, 2026-12-17: "let's
   discuss on secrets in memory. do we do upper cap?", then "how many pile up, oom, as we now would support always-on",
   and "yes" to the three bounds and to building them, then "1 MiB of values" for the budget;
-  [note 123](123-secrets-in-copies.md#memory); built on works4's branch held-values-bounded, from local main at
+  [note 721](721-secrets.copies.md#memory); built on works4's branch held-values-bounded, from local main at
   `f560b0b4`, merged locally into main in `816f720b` and included in 1.1.46)*. A held value was a pointer into the
   answer it was found in, so 50 answers of 2 MB with a key each kept 101 MB; each value is now a copy of its own, and
   the same 50 keep 5.8 MB. A window holds at most 10,000 values, of 1 MiB in all, under all its tabs, filters,
@@ -2675,7 +2800,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **Needs you, ready ahead: a TL;DR of each chat and email before you ask — Built on works3** *(Sean,
   2026-12-17: "i want to use LLM to do the "what's the ask or latest in tldr style" for "needs you" emails or chats
   automatically and ready for the user when user clicks the "ask" button or uses ms365 mcp server and ask about a
-  chat"; [note 129](129-needs-you-ready-ahead.md), approved the same day; built on works3, from local main at
+  chat"; [note 630](630-needs-you.ready-ahead.md), approved the same day; built on works3, from local main at
   `c26f2735`, merged locally into main in `c43e7a24` and included in 1.1.47)*. For each chat, channel and email
   thread in Needs you, a run on Haiku with no tools reads the newest part, its secrets hidden, and writes one or two
   very short lines, anything that waits on him first. They show as the row's tooltip, and the chat Ask opens already
@@ -2683,7 +2808,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **The company's own hooks: `hooks` in company.json — Built on works8** *(Sean, 2026-12-18, of a mail tool whose
   reply text is read as HTML, so its paragraphs ran together: the fix is the company's, by a hook, not a server he
   doesn't own; "company.json hooks", "additive for now", and the plan "as described";
-  [note 131](131-company-hooks.md); built on works8, from local main at `75090ec0`, merged locally into main in
+  [note 820](820-company.hooks.md); built on works8, from local main at `75090ec0`, merged locally into main in
   `cd43f0ec` and included in 1.1.47)*. Each entry is `{ id, event, matcher?, source, timeout? }`; each Claude
   tab's process runs each `source` as a command hook with VS Code's own Node, after its skill pack's hooks. What a
   hook prints goes to Claude Code as it is, so it can rewrite a call's input or refuse the call. The terminal
@@ -2704,7 +2829,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     stays, my call: tries are spent only while the gateway is ready, so four failures mean the Agents part couldn't
     open a tab, which a new key is unlikely to fix)*. The field keeps its name *(my call)*. *Since 2026-12-19 the tab
     opens on the profile new tabs start on, once that can run (`perch.newTabReady`), not on the gateway once
-    `perch.gatewayReady`: [note 133](133-two-claude-profiles-from-the-company.md).*
+    `perch.gatewayReady`: [note 821](821-company.two-claude-profiles.md).*
   - *Gone with the step (my calls):* the rest of its tab: the tab that opened by itself once ever outside a first run
     (its record, `agenticWorks.getStarted.autoTabOpened`), Open Claude Tab, New Claude Tab and New Codex Tab on the
     page, and the refused key's clearing of that record. A refused key still undoes Connect Claude.
@@ -2714,7 +2839,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     globalState, unread. The Agents part's `perch.sessionCount`, `perch.sessionOpen`, `perch.messageSent` and
     `perch.gatewayAnswered`, and `agenticWorks.newCodexTab` (hidden from the palette), have no caller now.
     `agenticWorks.newClaudeTab` stays for the Connect Claude form's New tab, `agenticWorks.newClaudeGatewayTab` for
-    the first run's tab (`agenticWorks.openFirstTab` since 2026-12-19, note 133). The walkthrough's page for the step
+    the first run's tab (`agenticWorks.openFirstTab` since 2026-12-19, note 821). The walkthrough's page for the step
     also said how a tab's profile and sign-in work (more tabs, the footer's pill, *Signing in*); no step says it now.
   - *Checked:* the root tests and the Agents part's offline tests. The Get started, page, step details, manifest and
     loader tests were changed first and failed on the old code. In a copy, each put back was caught: "Hello" in the
@@ -2735,19 +2860,19 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   second change.
 - **Needs you's rules, in one place, and a model after them — Built on works3** *(Sean, 2026-12-18: "atm needs you
   folders for email chat, they have programmatic rule and llm rules right?", then "what about jira and confluence? let's
-  document all the code-based rules. then, think about model-based filters"; [note 132](132-needs-you-rules.md), its
+  document all the code-based rules. then, think about model-based filters"; [note 610](610-needs-you.rules.md), its
   model approved by him the same day ("looks good"); built on works3, from local main at `9d5d96c3`, merged locally into
   main in `de77fd98` and included in 1.1.50)*. Before it, what landed in Needs you, stayed and left, in Email, Teams,
-  Jira and Confluence, was decided by code alone; the one model, note 129's, wrote a TL;DR for a row already there. The
+  Jira and Confluence, was decided by code alone; the one model, note 630's, wrote a TL;DR for a row already there. The
   note lists each part's rules and checks as they were, what they let through and miss, and fourteen places where the
-  code differs from notes 117, 121 and 122. Then its design, *Not for you*, now built: in Email and Teams, the TL;DR's
+  code differs from notes 320, 620 and 621. Then its design, *Not for you*, now built: in Email and Teams, the TL;DR's
   run also says whether a row asks something of him, and one it is sure doesn't moves to a folded line under Needs you
   that the badge doesn't count, with Needs me to bring it back and Clear all; no new model call, at most 100 runs a day,
   talk's runs 15 minutes apart, and daily counts in each part of its rows, and of what each relaxed rule would let in,
   before any is relaxed. No rule is relaxed. Its live checks are Sean's.
 - **Two Claude profiles from the company: its gateway and a sign-in — Built on works3** *(Sean, 2026-12-19: "i
   realize the ai gateway maybe down sometimes, however, the claude enterprise is always available, … so maybe we setup
-  both ai gateway claude enterprise profiles as default?"; [note 133](133-two-claude-profiles-from-the-company.md),
+  both ai gateway claude enterprise profiles as default?"; [note 821](821-company.two-claude-profiles.md),
   approved the same day, "yes"; built on works3, from local main at `bf991dc5`, merged locally into main in `3f40cea9`
   and included in 1.1.50)*. A company file's `signIn` names a second Claude profile, a sign-in on the company email
   through the company's single sign-on, beside its gateway's. Everyone with the file gets both, the sign-in profile just
@@ -2762,7 +2887,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   someone outside engineering asking a tab about a project's name: "it may not show up from a repo as you have no
   access to any repo. however, in some emails or jira ticket or teams chat it may show up", and "it seems we want to
   extend the search by meaning to everywhere, right?"; then "yes" to searching each place live, the tab trying the
-  ways people write the name, and an index by meaning later; [note 134](134-search-everywhere.md), approved the same
+  ways people write the name, and an index by meaning later; [note 242](242-search.everywhere.md), approved the same
   day ("looks good"); built on works5's branch search-everywhere, from local main at `bf991dc5`, merged locally into
   main in `2d51f9da` and included in 1.1.50)*. A Claude tab asked about a name it can't place looks it up on its own,
   with the person's own access, in their mail, Teams chats and chat names, files, Jira and Confluence, and in the code
@@ -2775,14 +2900,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   with ten real names, it found nine, against two without it, at a median of 61 seconds a name against 9. Codex tabs
   come later: they have none of these tools today.
 - **Needs you on Codex — Built on works6b** *(Sean, 2026-12-19: "what if a company uses only codex?", then "yes" to a
-  design; [note 135](135-needs-you-on-codex.md), approved by him the same day ("approve"); built on works6b, from local
+  design; [note 631](631-needs-you.on-codex.md), approved by him the same day ("approve"); built on works6b, from local
   main at `3e467a91`, merged locally into main in `66db606b` and included in 1.1.50)*. A machine with no Claude, but
   with Codex, gets the TL;DRs and Not for you on a small GPT model, run as tab topics run on Codex but with every tool
   off and the prompt on stdin. A machine with Claude runs on Claude, as today, and never on Codex. One cap of 100 runs a
   day for both, and the counts say which model judged.
 - **Checking a release, and what leaves the machine — Built on security-md** *(Sean, 2026-12-19: "is there a tool or
   scanner that can help people to determin the state of the project? like no malice code inside", then "do your
-  suggestions first"; [note 136](136-checking-a-release.md); works4, from local main at `65359e6b`, merged locally into
+  suggestions first"; [note 920](920-release.checking.md); works4, from local main at `65359e6b`, merged locally into
   main in `56a0d378` and included in 1.1.50)*. Anyone can check a release from a clone:
   `node scripts/verify-release.js [<version>]` checks that the release can't be changed and its files are the ones it
   recorded, GitHub's attestations, that the installer installs its .vsix and is the one the tag makes, that every file
@@ -2795,7 +2920,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **A reply that quotes you is a mention in Teams — Built on quoted-reply-is-mention** *(Sean, 2026-12-20, of a
   colleague's reply in a group chat: "[a colleague] sent me a message yesterday, even mentioned me. why did n't the
   need you folder have that and the chat was not blinking?", then "yes" to counting it as an @mention;
-  [note 121](121-teams-needs-you.md), *A reply that quotes him*; works4, from local main at `9e60bd6b`, merged locally
+  [note 620](620-needs-you.teams.md), *A reply that quotes him*; works4, from local main at `9e60bd6b`, merged locally
   into main in `6817cae8` and included in 1.1.50)*. The message was Teams' Reply with quote of one of his messages,
   with no @mention: Teams keeps a quote with no mention, and the part counted only mentions. Now someone else's reply
   that quotes one of his messages is a mention of him: its chat's row pulses with the red @, and a group chat lands in
@@ -2803,7 +2928,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   else's, and Teams' older form of a quote aren't.
 - **A PR that waits on a person stops spinning — Built on waits-on-person** *(Sean, 2026-12-20, of a PR its review
   bot may not approve: "security review is done as human review needed right? but the PR in the PRs window is forever
-  spinning", then "yes" to the fix; [the PRs part's design](../../parts/pull-requests/docs/notes/101-design.md),
+  spinning", then "yes" to the fix; [the PRs part's design](530-prs.design.md),
   *States*; works4, from local main at `5de81730`, merged locally into main in `8c061d29` and included in 1.1.50)*. The
   bot had posted its summary on the head, with a reason it may not approve, and held a commit status pending until a
   person approves. The row counted that status as a check still running, and running checks come before "needs human
@@ -2813,22 +2938,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   spin.
 - **The site through review and Publish — Built on works7** *(Sean, 2026-12-20: "don't we want to make it
   go through the same way that awp -> agentic-works repos do?", then "yes" to a design;
-  [note 138](138-the-site-through-review.md); works7, from local main at `df64e26b`, merged locally into main in
+  [note 930](930-site.through-review.md); works7, from local main at `df64e26b`, merged locally into main in
   `3a282400` and included in 1.1.51)*. The Pages site's files move into awp's `site/`, so a post is a PR read by the
   Security review; Publish then puts each passed merge's `site/` into the site repo with the App's token, never ahead
   of the public code repo, and only the App may push there.
 - **A question that waits leaves the transcript where you are — Built on transcript-stays-put** *(Sean, 2026-12-20:
   "atm, when shown the question answer dialog, the chat window still flows to the end. we fixed this in the past. can
-  you check?", then "yes" to the fix; [note 103](103-perch.md#dock), *A prompt that waits is docked*; works4, from
-  local main at `ca7f938f`, replayed onto local main as `cdfaf687` and included in 1.1.51)*. A question or a permission
-  card that came took the transcript to its end and kept it there, past the rule that a transcript scrolled away from
-  its end stays put (*A way back to the end of the transcript*, above). The jump was left from before the dock, when the
-  card was the transcript's last row; in the dock the card shows wherever the transcript is. Now a card that comes
-  leaves the transcript where it is: scrolled up to read, the reader stays there, and the ↓ at its foot gets its dot; at
-  its end, it keeps to its end as before. A note with buttons, such as the secret check's, still takes the transcript to
-  its end: it isn't docked.
+  you check?", then "yes" to the fix; [note 215](215-agents.changes.md#dock), *A prompt that waits is docked*; works4,
+  from local main at `ca7f938f`, replayed onto local main as `cdfaf687` and included in 1.1.51)*. A question or a
+  permission card that came took the transcript to its end and kept it there, past the rule that a transcript scrolled
+  away from its end stays put (*A way back to the end of the transcript*, above). The jump was left from before the
+  dock, when the card was the transcript's last row; in the dock the card shows wherever the transcript is. Now a card
+  that comes leaves the transcript where it is: scrolled up to read, the reader stays there, and the ↓ at its foot gets
+  its dot; at its end, it keeps to its end as before. A note with buttons, such as the secret check's, still takes the
+  transcript to its end: it isn't docked.
 - **Publishing the company file from your own setup — Built on works2** *(Sean, 2026-12-20: "can we have an admin
-  mode with it?", then "looks good" to [note 137](137-publishing-the-company-file.md); works2, from local main at
+  mode with it?", then "looks good" to [note 822](822-company.publishing-the-file.md); works2, from local main at
   `9e60bd6b`, merged locally into main in `cf09ef6b` and included in 1.1.51)*. Anyone's install keeps track, from its
   first start, of what they change on a short list (parts, the activity bar, the status bar, the walkthrough's optional
   steps, the icons that open a Claude tab), and Publish makes one file of the company file they started from, its files
@@ -2873,16 +2998,16 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   secondary one, has none *(my call: left)*.
 - **Clear is a ✓ in every Needs you — Built on clear-is-a-check** *(Sean, 2026-12-21: "at the moment, needs you
   folders across email, chat and jira, dismissing one line sometimes is x mark, other times check mark. can we
-  unify?", then "yes" to ✓; [note 117](117-email.md), *Clear* under the list page; works4, from local main at
+  unify?", then "yes" to ✓; [note 320](320-email.design.md), *Clear* under the list page; works4, from local main at
   release 1.1.52, merged locally into main in `c8b5a016` and included in 1.1.54)*. Email's list page drew a ✕ on a Needs
   you or Not for you row, with "Clear" alone for its tooltip, where Teams' and Jira's rows and Email's own thread tab
-  show a ✓ with "Clear: done, or not for me", as note 117 had it. It shows that ✓ and that tooltip now, as do the list's
-  mockups in notes 117 and 125. The ✕ that closes Email's search, and Jira's × that closes a Recent item, aren't a Clear
+  show a ✓ with "Clear: done, or not for me", as note 320 had it. It shows that ✓ and that tooltip now, as do the list's
+  mockups in notes 320 and 321. The ✕ that closes Email's search, and Jira's × that closes a Recent item, aren't a Clear
   and stay.
 - **Needs you by your rule: emails like this one, from the sidebar — Built on needs-you-by-rule** *(Sean, 2026-12-22,
   of an email in front of him: "this mail matters to me. first, how can we get this in needs you folder, second, can
   we allow setting a rule, like put mails like this one to needs you folder in the future from the sidebar";
-  [note 139](139-needs-you-by-your-rule.md); works4, from local main at `87e98ffe`, merged locally into main in
+  [note 611](611-needs-you.your-own-rule.md); works4, from local main at `87e98ffe`, merged locally into main in
   `78fb98df` and included in 1.1.54)*. An email Email's rules leave out, such as a service's notice To you, gets
   **Needs me** on its row in the Inbox. A click shows what a rule would match, the sender's address and the subject,
   and **Add rule** puts the email in Needs you, with each new one like it, marked "your rule", until you take the rule
@@ -2905,13 +3030,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 - **Its own icon, and on the Marketplace — Built (1.1.18).** *(Sean, 2026-11-29: "publish it"; of four drafts, "B")*
   The Marketplace refused 1.1.17: "The extension icon is too similar to an existing icon". Agentic Works used the
   Agents part's icon, which is Perch's, and Perch is listed there already.
-  - **Now** the extension's icon is `media/icon.png`, a white centre joined to five coloured dots, one per part, on a
-    dark square; the parts keep theirs. The publisher `agenticworks` was made on the Marketplace for it.
-  - **Also in this release**, merged before it: a repo's tab with its open PRs and a PR's page (stage 1 of note 106);
+  - **Now** the extension's icon is `media/icon.png`, a white centre joined to five coloured dots, one per part then, on
+    a dark square; the parts keep theirs. The publisher `agenticworks` was made on the Marketplace for it.
+  - **Also in this release**, merged before it: a repo's tab with its open PRs and a PR's page (stage 1 of note 520);
     Markdown files open rendered, with Edit and Preview on the tab row (note 105); a "no" stops the session and a
-    waiting card is docked over the message box (note 103); the Repos panel's sections and sticky scroll (note 104).
+    waiting card is docked over the message box (note 215); the Repos panel's sections and sticky scroll (note 511).
   - **Checked.** The manifest test watched failing first: the icon is not a part's, and is a 128×128 PNG.
-  - **Unpublished on 2026-12-11** *(Sean)*, with 1.1.18 to 1.1.37 on it ([note 119](119-going-public.md#releases)).
+  - **Unpublished on 2026-12-11** *(Sean)*, with 1.1.18 to 1.1.37 on it ([note 910](910-repo.going-public.md#releases)).
 - **The pinned prompt looks like the prompt — Built (1.0.2)** *(Sean, 2026-11-27, on the strip over an answer: "the
   following user prompt is still not quite obvious"; "check how claude code cli in vscode or cursor do")*. Claude Code
   (2.1.332) pins the turn's own prompt bubble, unchanged, at the top while its answer scrolls, over a band that fades
@@ -2932,14 +3057,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   `claude.keyRunning` tells a page opened or reloaded mid-run that a key is being fetched; the page only takes
   *running* from it, so a state sent before a run's answer can't end that run early *(my call)*. The gateway panel
   keeps its own waiting text, without Cancel *(my call: Get started is where the wait was missed)*.
-- **A step for the secret check — Built (1.0.4)** *(Sean, 2026-11-27: "agenticworks support secret checks on user
-  prompts, right? can we have a step before [the code search] step?"; "by default it should be turned on")*. The Agents
-  part's check (note 110 in parts/agents) runs before every message and is on by default, but no one heard of it until
-  it fired. **Check messages for secrets** comes just before **Search your code by meaning**, in both orders, while the
-  Agents part is on. It says whether the check is on (`agents.secretCheck.enabled`, unset is off since 2026-12-20), and its details list
-  what it catches and the four ways through for a value that only looks like a key: Send anyway, Not a secret (its hash
-  kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole format. The same check also covers what
-  agents' tools return, [note 112](112-secret-check-tool-output.md).
+- **A step for the secret check — Built (1.0.4), removed in 1.1.53** *(Sean, 2026-11-27: "agenticworks support secret
+  checks on user prompts, right? can we have a step before [the code search] step?"; "by default it should be turned
+  on")*. The Agents part's check (note 212) runs before every message and was on by default then, but no one heard of it
+  until it fired. **Check messages for secrets** comes just before **Search your code by meaning**, in both orders,
+  while the Agents part is on. It says whether the check is on (`agents.secretCheck.enabled`, unset is off since
+  2026-12-20), and its details list what it catches and the four ways through for a value that only looks like a key:
+  Send anyway, Not a secret (its hash kept for good), Off for this repo, and `agents.secretCheck.ignore` for a whole
+  format. The same check also covers what agents' tools return, [note 720](720-secrets.tool-output.md).
   - On: **Keep it on**. Off: **Turn it on** and **Not Now**; when this workspace's settings turned it off (Off for this
     repo), the step says so. No off button.
   - **Turn it on** writes `true` in user settings and removes a `false` at the workspace level. A folder's own `false`
@@ -2967,8 +3092,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   `parts/repos`, as the others did. The part is **Repos** rather than GitHub so a Bitbucket host can join it later
   without a rename *(my call)*. As for the others: settings `gannet.*` → `repos.*`, carried over once; commands
   "Gannet: …" → "Repos: …" and its messages say Repos; command, view, container (`gannet`, titled GitHub) and
-  globalState ids, the `gannet:` file scheme and the `gannet-credential` helper keep their names. The installer
-  uninstalls a standalone Gannet with the other four. Agentic Works' VS Code floor rose to 1.94, Gannet's.
+  globalState ids, the `gannet:` file scheme and the `gannet-credential` helper keep their names *(since then the
+  container is titled Repos, 1.1.2, and the shim git runs is `agentic-works-credential`, 1.1.47,
+  [note 131](131-folders-under-one-name.md))*. The installer uninstalls a standalone Gannet with the other four. Agentic
+  Works' VS Code floor rose to 1.94, Gannet's.
   - Gannet keeps its per-machine state in files in its global storage, not globalState: `machine.json` (the
     directories, the checkouts it knows, new folders), the `gannet-credential` shim and the token sockets. The part
     uses Agentic Works' own global storage, directly (no subfolder), since the part's code and tests assume a store
@@ -2998,10 +3125,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Repos adds the directories that hold git repos (a folder with at least one child that has `.git`): `/git` on Linux,
   then the folders one level under home, by name, skipping hidden ones and `~/Library`; then home itself if a repo
   sits directly in it. When none hold repos, home alone. `repos.directoriesDefaulted` in `machine.json` records it,
-  so a directory removed from the list (its ×, **Remove from List**) stays removed. *(my calls: one level deep; /git
-  built in on Linux rather than in the company file, since Sean's rule is for Linux generally; the first-checkout
-  question, asked only when the list is empty, still offers `~/github`.)* `defaultDirectories` in
-  `parts/repos/src/workspaces.js`.
+  so a directory removed from the list (its ×, a crossed-out pin since 1.1.33, **Remove from List**) stays removed.
+  *(my calls: one level deep; /git built in on Linux rather than in the company file, since Sean's rule is for Linux
+  generally; the first-checkout question, asked only when the list is empty, still offers `~/github`.)*
+  `defaultDirectories` in `parts/repos/src/workspaces.js`.
 - **On macOS, Repos doesn't look into the folders macOS guards — Built (1.1.13)** *(Sean, 2026-11-28: "yes fix and do
   all", after a first run on a Mac that showed no terminal and no Get started)*. The listing above reads each folder
   under home with `fs.readdirSync`, on the extension host's main thread, and macOS holds a read of some of them.
@@ -3058,17 +3185,18 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   walkthrough is finished (every shown step done or Not Now'd) the side bar shows Repos instead. Then the page is
   revealed again with focus, so the keyboard stays in it. *(my calls: only a step really done (its signal), not
   Not Now; nothing for steps done before the page first showed its state, so opening the page or restarting VS Code
-  never moves the side bar; nothing for a part that is off.)*
-- **A refused gateway key is said — Built** *(Sean, 2026-11-27: "Hello" in the first Claude tab only showed Working…;
-  the gateway had answered every request 401 "Key is blocked", and Claude Code retried for three minutes)*. The relay
-  reads the body of a 401 or 403 as it passes (the response still reaches Claude Code unchanged) and gives the tab the
-  gateway's reason, to its first sentence, with token-like words hidden. The first refusal of a turn stops the turn,
-  puts the message back in the box, and leaves a note: "The gateway refused this tab's key (401: …). Get a new key,
-  then send the message again.", with **Get a Key** (the gateway panel, until 2026-12-21: *A Claude tab's Get a Key
-  goes straight to the key*, above) and **Leave the Gateway**. *(my calls: once a
-  turn; 429 and 5xx are not refusals and keep Claude Code's own retrying.)*
-- **The side bar says Repos — Built** *(Sean, 2026-11-27, "yes, do that")*. The Repos part's view container was still
-  titled GitHub, from the standalone Gannet; it shows repos, GitHub's now and other hosts' later.
+  never moves the side bar; nothing for a part that is off.)* *(Since then the skill pack step, 1.1.38, and the
+  company's sign-in step, 1.1.50, show Perch too; Talk is gone, 1.1.47.)*
+- **A refused gateway key is said — Built (1.1.2)** *(Sean, 2026-11-27: "Hello" in the first Claude tab only showed
+  Working…; the gateway had answered every request 401 "Key is blocked", and Claude Code retried for three minutes)*.
+  The relay reads the body of a 401 or 403 as it passes (the response still reaches Claude Code unchanged) and gives the
+  tab the gateway's reason, to its first sentence, with token-like words hidden. The first refusal of a turn stops the
+  turn, puts the message back in the box, and leaves a note: "The gateway refused this tab's key (401: …). Get a new
+  key, then send the message again.", with **Get a Key** (the gateway panel, until 2026-12-21: *A Claude tab's Get a Key
+  goes straight to the key*, above) and **Leave the Gateway**. *(my calls: once a turn; 429 and 5xx are not refusals and
+  keep Claude Code's own retrying.)*
+- **The side bar says Repos — Built (1.1.2)** *(Sean, 2026-11-27, "yes, do that")*. The Repos part's view container was
+  still titled GitHub, from the standalone Gannet; it shows repos, GitHub's now and other hosts' later.
 - **The installer opens VS Code only on a first install — Built (1.1.3)** *(Sean, 2026-11-27: "when i close the works
   and starts again, it does not remember the layout anymore"; "i don't want my remote ssh one to devbox affected")*.
   Causes: the installer opened `code --new-window`, an empty window whose layout VS Code doesn't keep, and a VS Code
@@ -3082,11 +3210,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     asks once to close the local windows (a Remote window can stay) and press Enter, then goes on.
   *(1.1.2 waited up to three times and said Remote windows could stay, but a Remote window is the same app here
   (`pgrep -x code`; on macOS the app bundle's path) and can't be told apart, so it asked again while one was open.)*
+  *(Since 1.1.19 this holds for macOS alone. On Linux it is Agentic Works' own VS Code that opens, the summary says
+  "Reload Agentic Works' windows to use Agentic Works X.", and there are no standalone extensions to ask about.)*
 - **The installer's `--profile <name>` — Built (1.1.9)** *(Sean, 2026-11-27: "can we hide it? show only what we
   agreed on")*. A company's installer can put Agentic Works in a VS Code profile of its own, beside the
   user's: the extensions (`code --profile`), the settings and the icon layout go into that profile, and the user's own
   profile is left as it is. The Profile step runs before any extension goes in, and a failure stops the run, so nothing
-  lands in the user's profile.
+  lands in the user's profile. *(Since 1.1.19 on macOS alone: on Linux Agentic Works has a VS Code of its own, and
+  `--profile` is refused, [note 811](811-install.own-vscode.md).)*
   - VS Code closed: the helper (`vscode-profile <name>`) adds the profile to `storage.json` and makes its folder, with
     the user's settings, keybindings, tasks and snippets copied in.
   - VS Code open: it rewrites `storage.json` from memory, losing a profile written beside it (tried), so a window is
@@ -3105,7 +3236,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - when Homebrew can't be installed the step fails with Homebrew's reason, and no Apple window follows.
   *(my calls: those three; without `--profile` the git step still asks Apple and the GitHub step installs Homebrew
   after; Settings and Icons still skip when python3 doesn't run.)* Checked with stand-ins only: taking the tools off
-  a real Mac needs its password. Note 102, step 2a.
+  a real Mac needs its password. Note 810, step 2a.
 - **The window that makes the profile opens trusted, with Get started — Built (1.1.12)** *(Sean, 2026-11-28: "still
   2 new vscode instances", the new one in Restricted Mode showing VS Code's own walkthrough)*. With VS Code open, the
   window opened on `--folder` came up in Restricted Mode: a running VS Code reads its trusted folders only when it
@@ -3118,7 +3249,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     for the window it opens and no other; one being started would take them for its own window and every window opened
     from inside it until it quits. *(Corrected 2026-11-28, after the release, which said "for every window until it
     quits": a window that a later `code` call opens gets that call's options, whatever VS Code was started with. Note
-    102, *Which options a window gets*. The installer's and the tests' comments say it right from 1.1.13.)*
+    810, *Which options a window gets*. The installer's and the tests' comments say it right from 1.1.13.)*
   - VS Code's own test for that is a socket. Its main process listens on one named after the user data folder and the
     first four characters of its version: `$XDG_RUNTIME_DIR/vscode-<sha256 of the folder, 8 hex>-1.12-main.sock` on
     Linux for 1.129, `<folder>/1.12-main.sock` on macOS or with no `XDG_RUNTIME_DIR`. `code` connects to it, and starts
@@ -3160,7 +3291,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - Left: the Icons step is still skipped while VS Code runs. The user's snippets aren't copied where VS Code made the
     profile's snippets folder first.
   - How VS Code's instances, windows, profiles and trusted folders work, with sequence diagrams, and what each
-    release from 1.1.9 changed: note 102, *A profile of its own, and how VS Code's instances work* *(added
+    release from 1.1.9 changed: note 810, *A profile of its own, and how VS Code's instances work* *(added
     2026-11-28)*.
 - **No VS Code welcome in the window that makes the profile — Built (1.1.11)** *(Sean, 2026-11-28: two "Welcome to
   VS Code" Copilot sign-ins; "we already turned offf the copilot. check how it came back")*. With VS Code open, the
@@ -3334,7 +3465,7 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   right + icon allows you to choose model, but no new tab name. can we allow editing the tab name? does vscode allow you
   to change tab name in place?"; to a name box in the list, Enter opening the first profile, and Rename… in the tab's
   right-click menu, "yes"; built on works8, merged locally into main in `19c7fb8d` and included in 1.1.54)*:
-  - *The name box* is at the top of the "+" list: note 208 of the Agents part, "The list".
+  - *The name box* is at the top of the "+" list: note 221 of the Agents part, "The list".
   - *VS Code has no in-place rename for editor tabs* (1.148 has one for terminals only), so Rename… opens the input box
     Agents: Rename Active Tab… does.
   - *Which tab was clicked:* it need not be the one in front. VS Code gives the command the tab's address, which holds
@@ -3356,12 +3487,53 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     takes no place (`titleOnly`, `listClaude`). When one is among the newest 200, all are asked for, once: 0.1 to 0.25 s
     with 1,655 of them.
   - *Known limit:* the list and its search still reach the newest 200 of each agent's sessions, no further.
+- **A new gateway key reaches the tabs already open** *(Sean, 2026-12-22, at a tab whose key the gateway had refused:
+  "is [his company's] ai gateway down again??"; to saving a key restarting the tabs on that gateway, after their
+  current turn if they're busy, "do as you suggest"; built on works8, merged locally into main in `06c87483` and
+  included in 1.1.55)*:
+  - *What happened:* the gateway was up, and refused the key: blocked. He saved a new one and sent the message again,
+    and it was refused again. A tab's process keeps the key it started with, and nothing restarted it ([note
+    110](110-connections.md#gaps-agents), gap 3).
+  - *Now:* as a message is sent, a tab between turns whose gateway file has a key, an address or a model name its
+    process was not started with starts a new one, on the same conversation, and says so: "The gateway's key changed,
+    so this tab restarts on the new one; the conversation continues, the prompt cache starts over."
+    (`gatewayChanged`). It is the file that is looked at, so a key saved in the gateway's form, with Change… in
+    another window, or by hand counts the same.
+  - *As the message is sent, not as the key is saved (my call):* so what a tab left running in the background goes on
+    until the tab is used. The restart ends it, which is said. A file no process could start on, half edited or gone,
+    restarts nothing *(my call)*; nor does one with the same lines in another order.
+  - *A key refused while a newer one is saved:* the note says to send the message again, and asks for no key *(my
+    call)*.
+  - *Messages queued behind a refused turn* kept the tab on the refused key: Claude Code ran them next, in the same
+    process, and retried for minutes behind Working…, with nothing said. They now go back in the box with the turn's
+    own (`keyRefused`), taken out of Claude Code's queue before the stop. One it can't be asked for is refused in its
+    own turn, which is said then *(my call: found while checking the above with the real Claude Code)*.
+  - *A key refused in a turn during which another profile was picked:* the turn stops too, so the tab moves at once,
+    and no key is asked for. Before, a tab leaving the gateway said nothing, and moved only once Claude Code had given
+    up *(my call)*.
+  - *The box gets the words of the turn that was refused.* When that turn's message had been queued, it got those of
+    the message before it, already answered; a refused sign-in did the same.
+  - *A headless run beside a tab (its topic) no longer sends one gateway's key to another's address:* the address a
+    company's gateway had answered on was kept when the tab moved to another gateway's profile (`restart`).
+  - *Checked* with a stand-in gateway and the real Claude Code, the one his tabs run (2.1.351, the Claude Code
+    extension's) among them: [note
+    213](213-agents.quality-and-open-work.md#verified-against-real-services-on-the-development-machine).
+  - *Known limits:* a message queued during a turn whose key still works runs in the same process, on that key. An
+    Anthropic API key or Bedrock settings changed with Change… reach the tabs of that window only. A company's address
+    is still chosen once per process, so a tab doesn't follow a VPN.
+- **A Publish Company File… button on the Connections page** *(Sean, 2026-12-23: "will we have a ui button or something
+  that a user can publish?"; built on works8, merged locally into main in `0c2e09c7` and included in 1.1.55)*.
+  Publishing ([note 822](822-company.publishing-the-file.md)) was in the Command Palette and behind a link in a
+  setting's description. The button is at the top of the page, beside Check all, with or without a company file. Publish
+  also asks for the company's icon when the file names none *("what do we do with company icon?")*.
 
 ## Left to the builder
 
 - Where each part's media lives and how its asset paths are resolved under `<part>/` (29 uses of
-  `extensionUri`/`asAbsolutePath` across chirp, jay and kestrel).
-- Whether each part's `vscodeStub.js` / `test/stubs.js` stays separate or is shared.
+  `extensionUri`/`asAbsolutePath` across chirp, jay and kestrel). *(Settled: each part keeps its own `media/`, and its
+  `extensionUri`, `extensionPath` and `asAbsolutePath` are its own folder's: `partContext` in `src/parts.js`.)*
+- Whether each part's `vscodeStub.js` / `test/stubs.js` stays separate or is shared. *(Settled: separate, each part its
+  own; Agentic Works' own tests have `test/vscodeStub.js`.)*
 
 ## Verification
 
@@ -3398,18 +3570,21 @@ What was found (2026-11-23):
   opened Settings filtered to Agentic Works with the four switches first; Teams switched off and on again, its icon back;
   first start opened the PRs panel, which listed a real open PR; Agentic Works' output log stayed empty (no part failure,
   no serializer warning). The settings sections and the first-start PRs tab were added during this run.
-- **Not checked live:** the Teams and Jira & Confluence views' content, the PRs and Jira switches, a part made to
-  throw (covered by the loader's tests only), and tabs restored across a part that is off at startup (covered by
-  the loader's and the parts' tests only).
+- **Not checked live:** the Teams and Jira & Confluence views' content *(used by Sean since: what he asked for there
+  is in the follow-ups)*, the PRs and Jira switches, a part made to throw (covered by the loader's tests only), and tabs
+  restored across a part that is off at startup (covered by the loader's and the parts' tests only).
 
 ## Parked
 
 - Perch's `host.test.js` fails now and then in a full `make test` (a background session reported as `duplicate`, not
   `background`); it passes on its own and on a rerun (seen twice, 2026-11-24).
-- The loader ignores `needs` at runtime: the manifest build checks that it names parts, and no part uses it.
+- The loader ignores `needs` at runtime: the manifest build checks that it names parts. *(Email's names Teams, since
+  1.1.38; with Teams off, Email's own view says that it needs Teams turned on.)*
 - chirp and jay reopen their saved tabs after 4 seconds even where VS Code chose not to restore them (the cost
   of their tab lists, accepted).
 - While Perch's stop question is open the setting already reads off, so Perch's sidebar hides; on Cancel the icon
   returns but the sidebar does not refocus Perch. One click; no data lost.
 - chirp's and jay's tab lists match unrevived tabs by title: two tabs with one title (chirp's "Teams chat" before
   its list loads) can drop the wrong entry, and an unrevived tab moved between groups goes to the end of the list.
+  *(Rarer since 1.1.47: opening a chat, ticket or page closes the unrevived tabs of its kind, unless one may hold
+  unsent text or an open editor.)*

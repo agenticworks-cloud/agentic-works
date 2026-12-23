@@ -5,7 +5,7 @@
 // key; with a window ('signIn') only when the person clicks sign in. One run at a time and none while Get a key runs;
 // unattended runs at least 30 seconds apart, 1, 2, 5, then 10 minutes after failures, and, while a sign-in is needed,
 // only when a tab comes into view, 5 minutes apart. The last reading is kept in global state, so a new window shows it
-// at once. (Design: docs/notes/204-gateway-budget.md, "When it reads".)
+// at once. (Design: docs/notes/231-profiles.gateway-budget.md, "When it reads".)
 const { maskReason } = require('./keyCommand');
 
 const FRESH_MS = 60000;                              // a tab coming into view reads when the reading is older than this
@@ -130,7 +130,7 @@ class BudgetReader {
 
   /**
    * Get a key ended: a read at once, as a refresh, if it got a key or stopped a read (a refresh meanwhile is one). The
-   * line saying it runs goes: 204 gives it only while Get a key runs.
+   * line saying it runs goes: 231 gives it only while Get a key runs.
    */
   keyRunEnded(ok) {
     if (this.disposed) return;

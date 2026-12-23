@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const A = require('../src/auth');
@@ -52,7 +53,7 @@ test('token-file auth reads the account from the token', async () => {
   assert.strictEqual(a.tenantId(), 'tid');
 });
 
-// ---- the calendar permission (note 128, "Permission")
+// ---- the calendar permission (note 313, "Permission")
 test('claims lists the scopes the token carries; calendarIn reads calendar access from them', () => {
   assert.deepStrictEqual(A.CALENDAR_SCOPES, ['Calendars.Read']);
   assert.deepStrictEqual(A.claims(jwt({ oid: 'o', scp: 'Chat.ReadWrite Calendars.Read  User.Read' })).scopes, ['Chat.ReadWrite', 'Calendars.Read', 'User.Read']);

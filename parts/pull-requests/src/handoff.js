@@ -1,9 +1,9 @@
 'use strict';
-// Hand-off to the agent (design 101, "Handing a prompt to the agent"): put the prompt into the perch agent tab's
+// Hand-off to the agent (design 530, "Handing a prompt to the agent"): put the prompt into the perch agent tab's
 // input via the optional perch.insertText command, else on the clipboard. It never sends the prompt.
 // After a merge, perch.notePrMerged (if present) records the merge in the session that created the PR
-// (design 101, "Telling the session a PR merged"). perch.findPrSession and perch.openPrSession find and open the
-// chat that made a PR (design 101, "Where a PR was made").
+// (design 530, "Telling the session a PR merged"). perch.findPrSession and perch.openPrSession find and open the
+// chat that made a PR (design 530, "Where a PR was made").
 function createHandoff(vscode) {
   let commands = null;
   const has = async (id) => {
@@ -51,7 +51,7 @@ function createHandoff(vscode) {
   const canOpenSessions = () => has('perch.openPrSession');
 
   /**
-   * Open the item's one chat in the Agents part, sending nothing (note 111). Its answer ({ result, window? }),
+   * Open the item's one chat in the Agents part, sending nothing (note 224). Its answer ({ result, window? }),
    * `{ result: 'none' }` when the command is missing or fails, never a throw.
    */
   async function openItemChat(spec) {
@@ -69,14 +69,14 @@ function createHandoff(vscode) {
 }
 
 /**
- * What the Agents part is asked for a PR's chat (note 111, "The sentence naming the item"). The Agents part does the
+ * What the Agents part is asked for a PR's chat (note 224, "The sentence naming the item"). The Agents part does the
  * search for the chat that made the PR, from `origin` (the PR's own record) first.
  */
 function prChatSpec({ repo, number, title, url, origin, dir, hide = (t) => t }) {
   const ref = `${repo}#${number}`;
   const pr = { url };
   if (origin) for (const k of ['session', 'cwd', 'transcript']) if (origin[k]) pr[k] = origin[k];
-  // the title as the rules leave it, in the short form (note 123): the chat's words are a record
+  // the title as the rules leave it, in the short form (note 721): the chat's words are a record
   const named = title ? `${ref} ${hide(String(title))}` : ref;
   const spec = {
     // GitHub and the Repos tab may spell the repo differently, and the Agents part compares keys exactly

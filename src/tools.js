@@ -16,7 +16,7 @@
 // A server with `install` (company.js) whose program isn't there yet is first downloaded, when Connect is pressed (never
 // by a check): gh release download, the asset for this platform, argv with no shell, to a temporary file that is then
 // moved to `to`, mode 0755. gh not signed in: the row says so, with `action: 'githubSignIn'` for the page's button.
-// A server the company file flags (secretFilter) is registered with aw-mcp-filter in front of it (note 124) when this
+// A server the company file flags (secretFilter) is registered with aw-mcp-filter in front of it (note 722) when this
 // window has the filter's shim (`filterShim`); its sign-in and check still run the server itself. With the shim's file
 // not there (the Agents part off), the entry is written all the same, and the row is left notConnected, saying why
 // (FILTER_OFF): Claude Code can't start the server until the Agents part writes the shim. The filter's entry counts as

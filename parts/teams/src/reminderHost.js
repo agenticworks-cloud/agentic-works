@@ -1,5 +1,5 @@
 'use strict';
-// The meeting reminders' host (note 128): a tick each minute (and on a change in the shared state, a calendar read, a
+// The meeting reminders' host (note 313): a tick each minute (and on a change in the shared state, a calendar read, a
 // window coming forward) compares the clock with the meetings held, hands each due reminder to the companion (Agentic
 // Works Audio, on the laptop's side) or, without it, shows the start-time dialog itself, applies the answers, and sets
 // the badge's share. No VS Code API here: the window, the companion and the dialog come in as functions.

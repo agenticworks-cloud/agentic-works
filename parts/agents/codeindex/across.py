@@ -1,4 +1,4 @@
-"""Codebase search across repositories (note 206, What a search returns): a tab's own repository answers first, then
+"""Codebase search across repositories (note 241, What a search returns): a tab's own repository answers first, then
 the best of the others, each by name. Standard library only; the service's texts and indexes come in by arguments."""
 import os
 from collections import namedtuple
@@ -177,7 +177,7 @@ def _named(world, repo):
 
 
 def search_across(here, query, k, repo, world, index, ready, keywords):
-    """codebase_search's answer for a tab in `here`: its own repository first, then the best of the others (note 206).
+    """codebase_search's answer for a tab in `here`: its own repository first, then the best of the others (note 241).
     `index(path)` is a copy's Index or None; `ready(paths)` marks the copies it is given searched, checks them, and
     gives the indexer's state; only the tab's own copy and the one `repo` names are given it."""
     own = world.own(here)
@@ -225,7 +225,7 @@ def search_across(here, query, k, repo, world, index, ready, keywords):
     return '\n'.join(first + [head] + [_line(e, h, world) for e, h in rows])
 
 
-# ---- the file list with a message (note 206, step 4)
+# ---- the file list with a message (note 241, step 4)
 
 
 def files_across(here, query, k, world, index):
@@ -292,7 +292,7 @@ def _own_status(here, world, own, index, state):
 
 def status_across(here, world, index, state, said):
     """codebase_status's answer for a tab in `here`: its own line, then every repository's state, the tab's own first
-    (note 206). `index(path)` is a copy's Index or None; `state` the indexer's progress(); `said` comes after the
+    (note 241). `index(path)` is a copy's Index or None; `state` the indexer's progress(); `said` comes after the
     queue's pause, before what is left out."""
     own = world.own(here)
     repos = world.repos()

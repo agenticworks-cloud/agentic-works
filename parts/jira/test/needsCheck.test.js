@@ -1,4 +1,5 @@
 'use strict';
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createNeedsStore } = require('../src/needsStore');
@@ -573,7 +574,7 @@ test('signedIn: a sign-in made in this window owns the folder: another account\'
   assert.strictEqual(s.last().count, 1, 'his own folder: kept as it is');
 });
 
-// ---- the counts (note 132)
+// ---- the counts (note 610)
 const fakeCounts = () => { const list = []; return { list, add: (n, k) => { list.push([n, k]); return true; }, once: () => true }; };
 
 test('the rows drawn are counted in, and a row cleared or answered afterwards is counted as it left', async () => {

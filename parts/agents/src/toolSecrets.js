@@ -1,12 +1,12 @@
 'use strict';
-// The secret check on what tools return (note 112). This module decides everything; two thin users act on it: a tab's
+// The secret check on what tools return (note 720). This module decides everything; two thin users act on it: a tab's
 // own hooks (claudeAgent.js) and the program Claude Code runs outside the tabs (secretHook.js). Before a tool runs,
 // `askFor` says whether it asks first (it reads a secret store or a credential file, or matches one of the user's own
 // expressions) or is refused (it would write back a placeholder). After it runs, `checkOutput` runs the composer's check
-// (note 110) over every string in its output: a named find withholds all of it, in the tool's own shape, and
+// (note 212) over every string in its output: a named find withholds all of it, in the tool's own shape, and
 // random-looking strings alone are hidden where they are; an MCP server's answer (`mcpAnswer` says which) is hidden as
-// aw-mcp-filter hides one instead (note 126, mcpOutput.js). Before an MCP tool that changes something, it asks when the
-// input holds a secret or the session has read someone else's text (`outsideSource` says where; Sends, note 112). The
+// aw-mcp-filter hides one instead (note 723, mcpOutput.js). Before an MCP tool that changes something, it asks when the
+// input holds a secret or the session has read someone else's text (`outsideSource` says where; Sends, note 720). The
 // texts each side is told are here too, and name rules, never values. Pure functions, no I/O. It requires only
 // ./secretCheck and node's path, and is one of the files copied beside the program (secretHookInstall.js's FILES).
 
@@ -73,7 +73,7 @@ const reasons = {
 
 // ---- MCP tools, and where someone else's text came in (Sends)
 
-// note 108's split, which permissions.js takes from here. Not query (SQL changes too) nor download (it writes a file):
+// note 710's split, which permissions.js takes from here. Not query (SQL changes too) nor download (it writes a file):
 // what cannot be taken back keeps its card
 const MCP_READ_WORDS = new Set(['get', 'list', 'search', 'read', 'find', 'fetch', 'view', 'show']);
 // a reading name holding one of these later is a change: get_or_create_user, find_and_replace, fetch_and_delete
@@ -111,7 +111,7 @@ const mcpLabel = (tool) => { const m = MCP_NAME.exec(tool); return m ? `${m[1]}:
  */
 const COPY_DIRS = ['.cache/agentic-works/copies', '.chirp', '.jay', '.cache/agentic-works/repo-pages', '.cache/agentic-works/email'];
 const COPY_SEGS = COPY_DIRS.map((d) => d.split('/'));
-/** The current item of each part and the lists of what needs him (note 129), now at the top of ~/.cache/agentic-works:
+/** The current item of each part and the lists of what needs him (note 630), now at the top of ~/.cache/agentic-works:
  *  a Read of one counts as someone else's text. */
 const COPY_FILES = ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md',
   'needs-you.teams', 'needs-you.email'].map((f) => '.cache/agentic-works/' + f);
@@ -273,7 +273,7 @@ const ASK_MATCHER = '^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$';
 /**
  * Why a tool is refused for writing a placeholder, or null: the stand-in would go where the value it stands for was, in
  * a file or a command (`placeholderDeny`), or through an MCP change (`placeholderSendDeny`). No switch counts here:
- * aw-mcp-filter asks it of each call before sending it on (note 124). An MCP tool's input is read whatever it is.
+ * aw-mcp-filter asks it of each call before sending it on (note 722). An MCP tool's input is read whatever it is.
  * @param {string} tool
  * @param {object} input  the tool's input
  * @returns {string|null}
@@ -607,7 +607,7 @@ function allowMarks(found) {
 
 /**
  * Each distinct value with its rule, in the order found, for a tab's Show; none past MAX_ALLOW, as for the hashes. A tab
- * keeps these in memory only (note 112): never in a note, the history, a file or a log. Each is at most MAX_SHOW
+ * keeps these in memory only (note 720): never in a note, the history, a file or a log. Each is at most MAX_SHOW
  * characters, with `more` saying how many were left off, and a copy of its own: a value found is a slice of the output,
  * and a slice kept would keep the whole output alive.
  */
@@ -675,7 +675,7 @@ const text = {
   record: ({ found, tool } = {}) => `For the record: the secret check stopped your last ${tool} call because its output held ${phrases(found)}; you were not given that output. Do not print secrets; if you need one, ask the user.`,
   placeholderDeny: () => `This would write a ${HIDDEN}…] placeholder, which stands for a value the secret check kept from you. Write around it: change only the lines you need, or ask the user.`,
   placeholderSendDeny: () => `This would send a ${HIDDEN}…] placeholder, which stands for a value the secret check kept from you, and an update would put it where the value was. Leave it out of what you send, or ask the user.`,
-  // a tab's note (note 123): its look for the values the copies hid did not load (claudeAgent.js), and why
+  // a tab's note (note 721): its look for the values the copies hid did not load (claudeAgent.js), and why
   lookMissing: ({ why } = {}) => `The secret check could not load its look for the values hidden in copies (${why || 'no reason given'}), so this tab's tool outputs are checked by its rules alone.`,
   // a tab's note (2026-12-03). Why?, opened under the note: each rule's name and description
   why: ({ rules } = {}) => {

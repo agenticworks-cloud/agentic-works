@@ -1,5 +1,5 @@
 'use strict';
-// Where a Claude sign-in's page opens (note 205, "Where a sign-in opens"): the system's browser for https pages, the
+// Where a Claude sign-in's page opens (note 230, "Where a sign-in opens"): the system's browser for https pages, the
 // browser profile signed in to the account, else a private window; the script Claude Code hands the page to; the
 // browser's start. The machine's files and programs are faked for the choice; the script and the start run for real,
 // against throwaway folders and harmless programs. No browser is ever started.

@@ -30,7 +30,7 @@ const DEAD = 999999999;
   await w1.put('jira:A', { session: 'sa' }); await w2.put('jira:B', { session: 'sb' });
   assert.deepStrictEqual([C.records(win()).get('jira:A').session, C.records(win()).get('jira:B').session], ['sa', 'sb']);
   assert.deepStrictEqual([...shared.keys()].sort(), [C.RECORD_PREFIX + 'jira:A', C.RECORD_PREFIX + 'jira:B']);
-  // a session continued as a copy (note 205): every record naming it names the copy, the rest of each as it was; other
+  // a session continued as a copy (note 230): every record naming it names the copy, the rest of each as it was; other
   // records and other keys are left alone
   {
     const kept = new Map([[C.RECORD_PREFIX + 'jira:A', { session: 'x', dir: '/w', title: 'A', at: 1 }], [C.RECORD_PREFIX + 'github:acme/web#7', { session: 'x', dir: '/w', title: 'PR', at: 2 }],

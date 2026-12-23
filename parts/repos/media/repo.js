@@ -1,4 +1,4 @@
-// The repo tab's page (note 106, "The buttons and the panel", "The PR list", "The PR page"; note 109, "The links"): a
+// The repo tab's page (note 520, "The buttons and the panel", "The PR list", "The PR page"; note 521, "The links"): a
 // header, the row of links and under it the tab's branch, then the open PRs into it or one PR's page. The host sends
 // what to draw; the page says what was clicked, never which PR to act on. Everything from GitHub is escaped here
 // except PR text, which the host has cleaned (src/clean.js) and which is drawn as given. Under Node (tests) it only
@@ -18,6 +18,13 @@
   const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
   const text = (h) => (typeof h === 'string' && h.trim() ? h : '');   // PR text, cleaned by the host
   const button = (attrs, label) => `<button type="button" class="link" ${attrs}>${label}</button>`;
+  // a button of the header drawn as an icon, named by its tooltip; the pins and Check Out's cloud as the sidebar draws
+  // them (media/page.js, which this page doesn't load: test/repoPage.test.js keeps the two alike)
+  const icon = (attrs, title, drawn) => `<button type="button" class="link icon" ${attrs} title="${title}" aria-label="${title}">${drawn}</button>`;
+  const svg = (body) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  const PIN = svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>');
+  const UNPIN = svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>');
+  const CLOUD = svg('<path d="M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6-.4 2.8 2.8 0 01.2 5.6"/><path d="M8 8v6M5.8 11.8L8 14l2.2-2.2"/>');
 
   /** When, as GitHub says it: "3 hours ago", "yesterday", "last week", then the date, with the year when not this one. */
   function ago(iso, now) {
@@ -40,7 +47,11 @@
   // after a verb: "commented 3 hours ago", "commented on Oct 19"
   const when = (iso, now) => { const a = ago(iso, now); return /^[A-Z]/.test(a) ? `on ${a}` : a; };
 
-  /** The repo, where it is checked out, and at the right the refresh button and the repo on GitHub (not on a PR). */
+  /**
+   * The repo, where it is checked out, and at the right its buttons: the chosen copy's pin and Check Out Another Copy,
+   * which its row in the sidebar had until they hid its branch (Sean, 2026-12-22), when the host says whether that copy
+   * is in Recent; then the refresh button and the repo on GitHub (not on a PR).
+   */
   function headerHtml(header, onPr) {
     const h = header || {};
     const copies = Array.isArray(h.copies) ? h.copies : [];
@@ -53,10 +64,14 @@
       where = typeof chosen === 'string' && chosen && place.startsWith(chosen)
         ? `<span class="place">${select}${esc(place.slice(chosen.length))}</span>` : where + select;
     }
+    // the pin names its copy, as a switch does: a click on a page not drawn again yet is still that copy's
+    const pin = h.pinned === true ? icon(`data-act="removeRecent" data-path="${esc(h.copy)}"`, 'Remove from Recent', UNPIN)
+      : icon(`data-act="addRecent" data-path="${esc(h.copy)}"`, 'Add to Recent', PIN);
     // the path and branch on a line of their own, under the name (Sean, 2026-11-29: side by side "looks very cramped")
-    return `<header class="head"><div class="name"><span class="repo">${esc(h.repo)}</span>${where}</div><span class="fill"></span>`
-      + `<button type="button" class="link icon" data-act="refresh" title="Read again" aria-label="Read again">⟳</button>`
-      + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</header>';
+    return `<header class="head"><div class="name"><span class="repo">${esc(h.repo)}</span>${where}</div><div class="acts">`
+      + (typeof h.pinned === 'boolean' ? pin + icon('data-act="checkout"', 'Check Out Another Copy', CLOUD) : '')
+      + icon('data-act="refresh"', 'Read again', '⟳')
+      + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</div></header>';
   }
 
   /**
@@ -271,7 +286,7 @@
 
   const WHICH = ['action', 'extra'];
   const WHAT = ['repo', 'pull', 'pulls', 'commits', 'commit'];
-  const PLAIN = ['refresh', 'list', 'commits', 'chat', 'commitChat', 'permissions', 'search', 'central'];
+  const PLAIN = ['refresh', 'list', 'commits', 'chat', 'commitChat', 'permissions', 'search', 'central', 'checkout'];
   const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
@@ -284,7 +299,7 @@
     const act = d.act;
     if (act === 'pull') { const n = whole(d.number); return n >= 1 ? { type: 'pull', number: n } : null; }
     if (act === 'commit') return typeof d.sha === 'string' && SHA.test(d.sha) ? { type: 'commit', sha: d.sha } : null;
-    if (act === 'copy') return typeof d.path === 'string' && d.path ? { type: 'copy', path: d.path } : null;
+    if (act === 'copy' || act === 'addRecent' || act === 'removeRecent') return typeof d.path === 'string' && d.path ? { type: act, path: d.path } : null;
     if (act === 'branch') return typeof d.name !== 'string' ? null : d.name ? { type: 'branch', name: d.name } : { type: 'otherBranch' };
     if (act === 'act') return WHICH.includes(d.which) ? { type: 'act', which: d.which } : null;
     if (act === 'github') return WHAT.includes(d.what) ? { type: 'github', what: d.what } : null;
@@ -330,7 +345,7 @@
   }
 
   /**
-   * A copy's Search view (note 206): its switch with where the value comes from, the index line with Build again, and
+   * A copy's Search view (note 241): its switch with where the value comes from, the index line with Build again, and
    * what .codebaseignore leaves out. The Agents part not answering draws what Permissions does, with Retry.
    */
   function searchHtml(b) {
@@ -391,7 +406,7 @@
   let last = null;
   let note = '';   // what the host said of the chat, under the footer, until the next draw
 
-  // The Jira part's link rules, from the host (note 130): its projects' ticket keys in what GitHub's people wrote open the
+  // The Jira part's link rules, from the host (note 411): its projects' ticket keys in what GitHub's people wrote open the
   // ticket there, and a plain click on a link to its site's tickets (and pages, while it shows them) opens it there too,
   // going no further than the document. The helpers are the host's jiraLinks.js, written into the page.
   const jiraLinks = window.jiraLinks;

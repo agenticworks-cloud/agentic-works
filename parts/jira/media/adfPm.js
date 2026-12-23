@@ -62,7 +62,7 @@
     const mark = (name, spec) => ({ ...spec, attrs: attrSpec(MARK_ATTRS[name]) });
 
     // ---- the clipboard: toDOM writes what a node or mark is into data-* attributes, parseDOM reads it back, so copy
-    // and paste inside the editor keep atoms, mentions, marks and `extra` (design 101, "The ticket tab"). Values go
+    // and paste inside the editor keep atoms, mentions, marks and `extra` (design 410, "The ticket tab"). Values go
     // through ProseMirror's DOM spec as attributes, never as HTML. Anything unreadable is not matched.
     const readJson = (v) => { if (typeof v !== 'string') return undefined; try { return JSON.parse(v); } catch (_) { return undefined; } };
     const adfOf = (dom) => { const v = readJson(dom.getAttribute('data-adf')); return isObj(v) && typeof v.type === 'string' ? v : null; };

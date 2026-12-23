@@ -1,5 +1,5 @@
 'use strict';
-// Row tracker (design 101, "Events" and the throttling/partial-results bullets under "Polling").
+// Row tracker (design 530, "Events" and the throttling/partial-results bullets under "Polling").
 const test = require('node:test'); const assert = require('node:assert');
 const { createTracker } = require('../src/tracker');
 

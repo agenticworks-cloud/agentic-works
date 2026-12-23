@@ -26,6 +26,8 @@ const commentOf = (c) => ({ id: c.id, author: person(c.author), created: c.creat
 
 const AGILE = '/rest/agile/1.0';
 const NOT_A_SIGN_IN = { refresh: false };   // the Agile API: a refusal means "no Jira Software scopes", never "sign in again"
+const SPRINT_FIELD = 'com.pyxis.greenhopper.jira:gh-sprint';   // Jira Software's Sprint field; others may have its name
+const SPRINT_SEARCHES = 10;   // at most, for one project's open sprints
 
 function createApi(http, auth) {
   const issuePath = (key) => `${R}/issue/${encodeURIComponent(key)}`;
@@ -40,6 +42,15 @@ function createApi(http, auth) {
       if (page.isLast || !values.length || (Number.isFinite(page.total) && at >= page.total)) return { out, page };
     }
   }
+  // the Sprint field's id, null on a site without Jira Software: looked up once per sign-in
+  let sprintField = null;
+  const sprintFieldId = () => {
+    if (!sprintField) {
+      sprintField = http.get(`${R}/field`).then((all) => ((all || []).find((f) => f.schema && f.schema.custom === SPRINT_FIELD) || { id: null }).id);
+      sprintField.catch(() => { sprintField = null; });
+    }
+    return sprintField;
+  };
   return {
     myself: async () => { const u = await http.get(`${R}/myself`); return { ...person(u), emailAddress: u.emailAddress || null }; },
     async projects() {
@@ -131,6 +142,25 @@ function createApi(http, auth) {
         closed.push(...(await agilePages(path, { state: 'closed' }, closed.length)).out);   // no total given: read on
       }
       return [...open, ...closed].map((x) => ({ id: x.id, name: x.name, state: x.state, startDate: x.startDate || null, endDate: x.endDate || null }));
+    },
+    // The open sprints a project's tickets are in, read from the tickets' Sprint field: a sign-in without Jira Software's
+    // scopes can't read boards, but can read that. Each search leaves out the sprints found, so that one with hundreds of
+    // tickets hides no other. null on a site without Jira Software.
+    async ticketSprints(projectKey) {
+      const field = await sprintFieldId();
+      if (!field) return null;
+      const found = new Map();
+      for (let n = 0; n < SPRINT_SEARCHES; n++) {
+        const others = found.size ? ` AND sprint not in (${[...found.keys()].join(', ')})` : '';
+        const jql = `project = ${JSON.stringify(String(projectKey))} AND sprint in openSprints()${others}`;
+        const page = await http.send('POST', `${R}/search/jql`, { jql, fields: [field], maxResults: 50 }, { read: true }) || {};
+        const before = found.size;
+        for (const i of page.issues || []) {
+          for (const x of (i.fields || {})[field] || []) if (x.state === 'active' && Number.isInteger(x.id)) found.set(x.id, x);
+        }
+        if (!page.nextPageToken || found.size === before) break;
+      }
+      return [...found.values()].map((x) => ({ id: x.id, name: x.name, state: x.state, boardId: x.boardId || null, startDate: x.startDate || null, endDate: x.endDate || null }));
     },
     async versions(projectKey) {
       return ((await http.get(`${R}/project/${encodeURIComponent(projectKey)}/versions`)) || [])

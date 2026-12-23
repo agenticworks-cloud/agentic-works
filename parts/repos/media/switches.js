@@ -1,4 +1,4 @@
-// The switches of a workspace or a copy (note 108, "A workspace's tab", "In the repo's tab"): a table of what Agentic
+// The switches of a workspace or a copy (note 710, "A workspace's tab", "In the repo's tab"): a table of what Agentic
 // Works' Claude tabs may do in the workspace's folders without asking. Drawn in a workspace's own tab and in the
 // repo's tab. The page says which switch was clicked and what it should become; everything drawn from a view
 // (labels, title, path) is escaped. Under Node (tests) it exports its pure parts; in a page, `window.gannetSwitches`.
@@ -27,7 +27,7 @@
   /** The line that ends a workspace's tab and a copy's: the central switches are set in one place. */
   const CENTRAL = '<p class="central">Commands, the web, Jira, Confluence, Teams, … and sub-agents are set for every tab in one place: <a href="#" role="link" data-act="central">Permissions</a></p>';
 
-  /** Where a copy's row gets its value (note 108): `from <place>` when borrowed, `this copy` with Back to the place it
+  /** Where a copy's row gets its value (note 710): `from <place>` when borrowed, `this copy` with Back to the place it
    *  would borrow when the copy's own, `no workspace` when nothing holds the copy. */
   function fromHtml(r, view) {
     if (r.from === 'copy') {

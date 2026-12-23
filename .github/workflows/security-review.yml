@@ -4,12 +4,12 @@
 # This runs main's copy of the workflow and of the review's code (pull_request_target), never anything from the PR: the
 # PR's commits are fetched as git objects to be read, never checked out or run. A draft isn't reviewed. A PR from a
 # fork is read by the checks alone, with no model and no secrets. The Merge job waits for the TruffleHog check from
-# secret-scan.yml. How it works and why: docs/notes/118-security-review.md.
+# secret-scan.yml. How it works and why: docs/notes/911-repo.security-review.md.
 #
 # Check main is the same workflow run by hand (Run workflow, on main): it reads what Publish would put out next, every
 # file before the first publish, else the merges after the public head that no review or check has passed, with
 # TruffleHog, the private words and the model, and sets the status "Main check". How and why:
-# docs/notes/119-going-public.md, "Checking main".
+# docs/notes/910-repo.going-public.md, "Checking main".
 name: Security review
 
 on:

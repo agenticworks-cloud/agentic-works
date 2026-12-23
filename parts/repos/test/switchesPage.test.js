@@ -1,5 +1,5 @@
 'use strict';
-// The switches' page code (note 108): a workspace's switches and a copy's, drawn in a tab of their own or in the
+// The switches' page code (note 710): a workspace's switches and a copy's, drawn in a tab of their own or in the
 // repo's tab, and what a click on them means.
 const assert = require('assert');
 const fs = require('fs');

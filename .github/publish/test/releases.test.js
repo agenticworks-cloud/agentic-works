@@ -1,6 +1,6 @@
 'use strict';
 // Publish's tags and releases, on real local repos (a private clone, a bare public repo, an empty working folder) with
-// stand-in APIs that record their calls. Why: docs/notes/119-going-public.md, "Releases and tags".
+// stand-in APIs that record their calls. Why: docs/notes/910-repo.going-public.md, "Releases and tags".
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 const test = require('node:test');

@@ -14,7 +14,7 @@ agent's message box. It never sends it: you press Enter.
 - **Rows:** a status dot, `owner/repo #number`, the title, an action link,
   and `↗` to open the PR on github.com. Clicking anywhere else on the line
   opens the PR's page in its repo's tab in the main window, which the Repos
-  part draws ([note 106](../../docs/notes/106-repo-panel.md)); **Open its
+  part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); **Open its
   chat** there opens the Claude chat that made the PR (see "Where a PR was
   made"). With the Repos part off, the click opens that chat, or the PR on
   github.com when perch can't find one. A row that can
@@ -219,12 +219,12 @@ make package     # a .vsix
 ## Design
 
 What kestrel is for and the decisions behind it:
-[docs/notes/101-design.md](docs/notes/101-design.md), and how it was built
-in [docs/notes/201-build.md](docs/notes/201-build.md). The PR's page that a
+[docs/notes/530-prs.design.md](../../docs/notes/530-prs.design.md), and how it was built
+in [docs/notes/531-prs.build-record.md](../../docs/notes/531-prs.build-record.md). The PR's page that a
 click on a row opens, in its repo's tab, and the commands kestrel answers
-for it: [note 106](../../docs/notes/106-repo-panel.md). Of those, `kestrel.repoPulls` takes a `base` branch
+for it: [note 520](../../docs/notes/520-repo-tab.panel.md). Of those, `kestrel.repoPulls` takes a `base` branch
 to list the open PRs into, and `kestrel.repoBases` counts where a repo's open PRs go, for the tab's branch:
-[note 109](../../docs/notes/109-repo-branch-and-commits.md).
+[note 521](../../docs/notes/521-repo-tab.branch-and-commits.md).
 
 ## License
 

@@ -1,7 +1,7 @@
 'use strict';
-// The client side of the windows' secret sockets (note 123): each VS Code window's Agents part serves the values its
+// The client side of the windows' secret sockets (note 721): each VS Code window's Agents part serves the values its
 // copies hid on window-<pid>.sock; aw-secret and the output check ask here, and the filter and the output check have
-// a window hide an MCP answer (note 126). One request and one reply per connection, each one line of JSON. This file is
+// a window hide an MCP answer (note 723). One request and one reply per connection, each one line of JSON. This file is
 // also copied to the terminal program's folder, so it needs only Node built-ins.
 const fs = require('fs');
 const net = require('net');
@@ -94,7 +94,7 @@ const hideReply = (r, n) => r !== null && typeof r === 'object' && !Array.isArra
   && Array.from(r.texts).every((t) => typeof t === 'string') && (r.notice === null || typeof r.notice === 'string');
 
 /**
- * An MCP answer's texts hidden by a window (note 126): its `hide` request, with each text's field, the holder whose
+ * An MCP answer's texts hidden by a window (note 723): its `hide` request, with each text's field, the holder whose
  * values they become, where they came from, and the look's hits when given. The window AW_SECRET_WINDOW names is asked
  * first, when its socket is listed in any of the folders, then the others listed, in the folders' order (socketDirs), one
  * at a time, until one gives a reply that is one: as many strings as were sent, and a notice that is null or a string.

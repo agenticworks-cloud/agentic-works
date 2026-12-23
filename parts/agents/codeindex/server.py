@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """codebase_search for Claude Code and Codex, over stdio MCP: a tab's server, which passes each call to the machine's
-search service (design: docs/notes/201-codebase-indexing.md; the service: note 206, Building it).
+search service (design: docs/notes/240-search.codebase-indexing.md; the service: note 241, Building it).
 
 usage: server.py [root ...]     the trees to search, each with an index of its own; the current directory if none
        server.py --index [root ...] build or bring the indexes up to date once, and say what is there

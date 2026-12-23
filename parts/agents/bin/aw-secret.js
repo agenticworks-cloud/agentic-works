@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// aw-secret <handle> (note 123): prints a value a copy hid, after the window it belongs to has asked the user. It runs
+// aw-secret <handle> (note 721): prints a value a copy hid, after the window it belongs to has asked the user. It runs
 // under VS Code's Electron as plain Node, so it uses only Node built-ins and this part's own modules. Whatever ends
 // without a value says why on stderr and stops the agent's command (its shell, or the shell's process group), so the
 // command never goes on with an empty value.

@@ -4,9 +4,9 @@
 // whose files the public head holds, stops at the first merge that may not go out, and pushes each commit alone, never
 // forced. A token reaches git only in one call's environment (authEnv). The log holds counts and short ids; the
 // summary, which Sean reads, holds PR numbers, short ids and fixed words, never a title, a file's content or a key.
-// Why: docs/notes/119-going-public.md, "Publishing" and "Decided for the build".
+// Why: docs/notes/910-repo.going-public.md, "Publishing" and "Decided for the build".
 // Given the site repo, the run then puts each merge's site/ there as one commit, up to the commit of main the public
-// head stands at and no further, with the site's own token: docs/notes/138-the-site-through-review.md, "The shape".
+// head stands at and no further, with the site's own token: docs/notes/930-site.through-review.md, "The shape".
 const fs = require('fs');
 const { makeGit, authEnv, GitError } = require('./git');
 const { treeOf, firstParents, findPlace, titleOf, subtreeOf, findSubtreePlace } = require('./history');
@@ -33,7 +33,7 @@ function envFrom(e) {
     privateToken: e.GITHUB_TOKEN, publicToken: e.PUBLIC_TOKEN, appSlug: e.APP_SLUG,
     byHand: e.GITHUB_EVENT_NAME === 'workflow_dispatch', allow: parseAllow(e.ALLOW),
     first: e.FIRST === 'true', checked: e.CHECKED === 'true', asOneCommit: e.AS_ONE_COMMIT === 'true',
-    // only when given: a run without SITE_REPO is the code target alone (note 138, "Decided for the build")
+    // only when given: a run without SITE_REPO is the code target alone (note 930, "Decided for the build")
     ...(e.SITE_REPO ? { siteUrl: `${e.GITHUB_SERVER_URL}/${e.SITE_REPO}.git`, siteToken: e.SITE_TOKEN } : {}),
   };
 }
@@ -263,7 +263,7 @@ async function publish(run, target, commits) {
  * Whether the site's files `headTree` are a site/ of main past this run's end: another run (the by-hand queue and the
  * automatic one can run at once) pushed code and site further while this one was between its two targets. Main is
  * fetched again, into a ref of its own, since that run's merge may be newer than this run's fetch; the releases still
- * read the main the code target saw. Note 138, "Built".
+ * read the main the code target saw. Note 930, "Built".
  */
 function furtherOnMain(run, headTree) {
   const { env, deps: { git } } = run;
@@ -272,7 +272,7 @@ function furtherOnMain(run, headTree) {
 }
 
 /**
- * One pass of the site target, from its fetch. It follows the code repo (note 138, "The shape"): its end is the commit
+ * One pass of the site target, from its fetch. It follows the code repo (note 930, "The shape"): its end is the commit
  * of main whose files the public head holds after the code target's pushes, everything up to which already passed the
  * gate; its place is the newest commit at or before the end whose site/ is the site head's files. Each first-parent
  * merge between them whose site/ differs from the last becomes one commit. Sets run.site; returns 'again' to start it
@@ -386,7 +386,7 @@ async function runPublish(env, deps) {
   } catch (err) {
     run.stop = `Publish stopped early: ${describe(err)}.`;
   }
-  // after the code target, also after its stop: the site goes as far as the public head got (note 138)
+  // after the code target, also after its stop: the site goes as far as the public head got (note 930)
   if (env.siteUrl && !env.first) {
     try {
       for (;;) {

@@ -1,5 +1,5 @@
 'use strict';
-// Hand-off to the agent (design 101, "Handing a prompt to the agent").
+// Hand-off to the agent (design 530, "Handing a prompt to the agent").
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
 const { createHandoff, prChatSpec } = require('../src/handoff');

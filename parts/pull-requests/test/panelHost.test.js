@@ -1,5 +1,5 @@
 'use strict';
-// The panel host (design 101, "The panel tab"): rows to the page, clicks to hand-off and merger.
+// The panel host (design 530, "The panel tab"): rows to the page, clicks to hand-off and merger.
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
 const { createTracker } = require('../src/tracker');

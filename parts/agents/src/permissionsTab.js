@@ -1,5 +1,5 @@
 'use strict';
-// The central Permissions tab (note 108, "The central tab"): one tab for the whole window, in the main editor area. Its
+// The central Permissions tab (note 710, "The central tab"): one tab for the whole window, in the main editor area. Its
 // top section, This tab, says for one Claude tab what each of the ten switches decides and where; its bottom section,
 // For every tab, has the five central switches. The page (media/permissionsTab.js) only draws the HTML this file makes
 // and says which switch was clicked, or which place; the Agents part's permissions host answers and changes them. The

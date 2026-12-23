@@ -37,9 +37,9 @@ const DAY_MS = 86400000;
 const OPEN_TABS_KEY = 'pigeon.openTabs.v1';   // workspaceState: the thread tabs open in this workspace (savedTabs.js)
 const AGENT_FILES = 'agentFiles';   // email.agentFiles: whether the copies are written
 const TEAMS_SWITCH = 'teams.enabled';   // agenticWorks.teams.enabled, the setting that switches the Teams part
-// the first line of needs-you.email, the list of what needs him, at the top of ~/.cache/agentic-works (note 129)
+// the first line of needs-you.email, the list of what needs him, at the top of ~/.cache/agentic-works (note 630)
 const LIST_TITLE = "Needs you in Email: the email threads waiting on you now, newest first. Written by Agentic Works' Email part.";
-// Add rule's line in the sidebar (note 139): why an email stays out of Needs you, and why no rule was made
+// Add rule's line in the sidebar (note 611): why an email stays out of Needs you, and why no rule was made
 const RULE_STAYS_OUT = { left: 'it has left the Inbox', before: 'it came before Needs you started', answered: 'you answered it', cleared: 'you cleared it' };
 const RULE_FAILED = {
   gone: { text: 'This email is gone: no rule was added.', retry: false },
@@ -48,7 +48,7 @@ const RULE_FAILED = {
   // the sign-in over meanwhile (a lost one, say): Add rule stops before it writes anything
   stale: { text: "Couldn't reach Microsoft: no rule was added.", retry: true },
 };
-// Email: Needs You Rules (note 139), with no rule to list: how to add one, or how many rules' files can't be read
+// Email: Needs You Rules (note 611), with no rule to list: how to add one, or how many rules' files can't be read
 const NO_RULES = 'No Needs you rules yet. Add one with Needs me on an email in the Inbox.';
 const NO_RULES_READ = (n) => `No Needs you rules can be shown: ${n === 1 ? 'a rule' : `${n} rules`} can't be read.`;
 
@@ -65,14 +65,14 @@ function activate(context, deps = {}) {
   const cacheDir = deps.cacheDir || path.join(os.homedir(), '.cache', 'agentic-works');
   const agentFiles = () => vscode.workspace.getConfiguration('email').get(AGENT_FILES, true) !== false;
   const teamsOn = () => vscode.workspace.getConfiguration('agenticWorks').get(TEAMS_SWITCH, true) !== false;
-  // Needs you's TL;DRs (note 129) are made and shown only while the Agents part is on, and its switch is too
+  // Needs you's TL;DRs (note 630) are made and shown only while the Agents part is on, and its switch is too
   const tldrOn = () => vscode.workspace.getConfiguration('agenticWorks').get('agents.enabled', true) !== false
     && vscode.workspace.getConfiguration('agents').get('needsYouTldr.enabled', true) !== false;
-  // Not for you (note 132): a thread the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is
+  // Not for you (note 610): a thread the TL;DR's run is sure asks nothing of him is in the fold only while the TL;DR is
   // on and the filter's own switch is too. Off, no verdict is asked, and every thread is in Needs you, as before
   const foldOn = () => tldrOn()
     && vscode.workspace.getConfiguration('agents').get('needsYouFilter.enabled', true) !== false;
-  // Needs you's counts (note 132), by day, keyed by the email's id: the threads its rule let in, what the model moved,
+  // Needs you's counts (note 610), by day, keyed by the email's id: the threads its rule let in, what the model moved,
   // and what it left unjudged. Beside the records, not among them: a Sign Out empties those and leaves these, which
   // hold no text. A count with no id would count again each time: none is made
   const counts = createCounts({ dir: path.join(configDir, 'email', 'counts'), now });
@@ -99,7 +99,7 @@ function activate(context, deps = {}) {
   let switchingOff = false;
   let disposed = false;   // Email stopped: an answer that comes later starts nothing again
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
-  // What the secret rules find is hidden in the copies agents read and in what the list keeps (note 123). The service is
+  // What the secret rules find is hidden in the copies agents read and in what the list keeps (note 721). The service is
   // the Agents part's; a context without services (a test of its own) hides with the short placeholder.
   const secretUse = context.services ? context.services.use('secretValues') : undefined;
   if (secretUse) subs.push(secretUse);
@@ -124,7 +124,7 @@ function activate(context, deps = {}) {
     account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
     tldrOf,
   });
-  // which links are the Jira part's (note 130): asked now; again 2, 5, 15 and 45 s on, as the Jira part, starting with this
+  // which links are the Jira part's (note 411): asked now; again 2, 5, 15 and 45 s on, as the Jira part, starting with this
   // window, signs in and checks Confluence; then every few minutes (a tab asks too, as it comes to the front)
   const askLinkRules = () => threads.refreshLinkRules().catch((e) => log(e));
   askLinkRules();
@@ -139,7 +139,7 @@ function activate(context, deps = {}) {
     let names = []; try { names = fs.readdirSync(path.join(copiesDir, 'threads')); } catch (_) { /* none */ }
     copiesOpen.sweep(names.filter((n) => n.endsWith('.email')).map((n) => path.join(copiesDir, 'threads', n)));
   } catch (e) { log(e); }
-  // the list of what needs him (note 129) is kept only while the copies and the TL;DR switch are on: one left from
+  // the list of what needs him (note 630) is kept only while the copies and the TL;DR switch are on: one left from
   // before either went off while no window ran (another machine's settings, say) goes now
   if (!agentFiles() || !tldrOn()) copies.dropList();
 
@@ -158,7 +158,7 @@ function activate(context, deps = {}) {
   // the page's search box (Sean, 2026-12-15): 🔍 opens it, and adds one to `focus`, which puts the cursor in it; it
   // stays open while a search shows, and closes with the search, at his next pick, and at Sign Out
   const box = { open: false, focus: 0 };
-  let ruleLine = null;        // Add rule's line (note 139): { emailId, kind: 'adding' | 'out' | 'failed', text, retry }
+  let ruleLine = null;        // Add rule's line (note 611): { emailId, kind: 'adding' | 'out' | 'failed', text, retry }
   let ruleLineBy = null;      // the sign-in whose Add rule set the line; not in the state posted, as it holds functions
   let sentId = null;          // the id of Sent Items, once asked: the quick link names it by its Outlook name
 
@@ -198,11 +198,11 @@ function activate(context, deps = {}) {
     closeSearch: () => { box.open = false; if (sel.key === 'search') select(beforeSearch); else refresh(); },
     cmd: (id) => runCommand(id),
     shown: () => { if (shown === 'ready') folders.round().catch(log); },
-    // Not for you (note 132): Needs me brings a thread of the fold back up, and Clear all clears the fold's threads,
+    // Not for you (note 610): Needs me brings a thread of the fold back up, and Clear all clears the fold's threads,
     // each only while its row is still the email the page showed it for
     needsMe: ({ id, emailId }) => needsMe(id, emailId),
     clearAll: (rows) => clearAll(rows),
-    // Add rule on an Inbox row, and OK on its line (note 139)
+    // Add rule on an Inbox row, and OK on its line (note 611)
     addRule: (emailId) => { addRuleFor(emailId).catch(log); },
     closeRuleLine: () => { ruleLine = null; refresh(); },
     // Remove rule on a row's your rule, and from Email: Needs You Rules
@@ -285,7 +285,7 @@ function activate(context, deps = {}) {
   }
 
   /**
-   * Needs me (note 132): a thread of the fold, while its row is still the email `emailId` the page showed it for, is
+   * Needs me (note 610): a thread of the fold, while its row is still the email `emailId` the page showed it for, is
    * held for that email, so the fold gives it back up in every window, until a newer email of it counts; `back` is
    * counted. Only while the folder is this window's account's.
    */
@@ -297,7 +297,7 @@ function activate(context, deps = {}) {
   }
 
   /**
-   * Clear all (note 132): each of `rows` ({ id, emailId }, as the page showed the fold) whose row is still that email,
+   * Clear all (note 610): each of `rows` ({ id, emailId }, as the page showed the fold) whose row is still that email,
    * and in the fold now, is cleared through that email's time, so an email that came since stays; then one refresh.
    */
   function clearAll(rows) {
@@ -315,7 +315,7 @@ function activate(context, deps = {}) {
   const adding = new Map();   // email id → the sign-in whose Add rule of it is out: a second click reads nothing more
 
   /**
-   * Add rule (note 139) from an Inbox row's email, only while signed in with the folder this window's account's. The
+   * Add rule (note 611) from an Inbox row's email, only while signed in with the folder this window's account's. The
    * line says it is being added, then how it went: none when the email is in Needs you, and Microsoft out of reach
    * when the sign-in of the click is over, as nothing was written. Only the result of the email and the sign-in that
    * set the line changes it: one of another email, or of an earlier sign-in, leaves it alone.
@@ -355,7 +355,7 @@ function activate(context, deps = {}) {
     threads.recount();
   }
 
-  /** A rule goes (note 139), only while the folder is this window's account's: its rows stay up, without your rule. */
+  /** A rule goes (note 611), only while the folder is this window's account's: its rows stay up, without your rule. */
   function removeRule(key) {
     if (ownFolder()) store.removeRule(key);
     refresh();
@@ -409,7 +409,7 @@ function activate(context, deps = {}) {
     if (node.error === 'read') return { ...none, note: { text: kind === 'search' ? "Couldn't search." : NOTE_READ, retry: true } };
     if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
     if (node.rows == null) return loading(kind === 'search' ? 'Searching…' : 'Loading emails…');
-    // Needs me (note 139): on the Inbox's rows, Focused or Other, whose thread isn't in Needs you or the fold
+    // Needs me (note 611): on the Inbox's rows, Focused or Other, whose thread isn't in Needs you or the fold
     const ruleable = (m) => sel.key === 'inbox' && !inNeeds.has(m.conversationId);
     const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort, ruleable: ruleable(m) }));
     if (!rows.length && node.done) return { ...none, note: { text: kind === 'search' ? 'No emails found.' : 'Nothing here.', retry: false } };
@@ -421,7 +421,7 @@ function activate(context, deps = {}) {
     const lastChecked = checked ? checked.lastChecked : null;
     const ready = shown === 'ready';
     const all = ready && store ? store.emails() : [];
-    // Not for you (note 132): a thread whose newest email that counts the run judged to ask nothing of him is in the
+    // Not for you (note 610): a thread whose newest email that counts the run judged to ask nothing of him is in the
     // fold, out of Needs you's count and the badge
     const on = foldOn();
     const records = rowsOf(all).map((r) => Object.assign({}, r, { fold: foldOf(r, on) }));
@@ -435,12 +435,12 @@ function activate(context, deps = {}) {
     const inbox = node && (node.other || node.kind === 'other');
     const pickInfo = sel.key === 'search' ? { key: 'search', kind: 'search', name: node ? node.words : folders.lastWords }
       : { key: sel.key, kind: node && node.kind === 'other' ? 'other' : 'folder', name: sel.name || (node && node.name) || '' };
-    // note 117's badge paragraph: if a live check shows VS Code does not surface a hidden view's badge, set it in EmailSidebar.post() instead (shows on first open)
+    // note 320's badge paragraph: if a live check shows VS Code does not surface a hidden view's badge, set it in EmailSidebar.post() instead (shows on first open)
     badgeView.badge = badgeOf(up);
     // Needs you's section: its emails, or one line, "Checking…" (pulsing) until a check has worked, then "Nothing needs you."
     const needsNote = !ready || up.length ? null
       : lastChecked != null ? { text: 'Nothing needs you.', retry: false } : { text: 'Checking…', retry: false, loading: true };
-    // his rules (note 139): a row a rule let in says which, and the line says when a rule's file can't be read
+    // his rules (note 611): a row a rule let in says which, and the line says when a rule's file can't be read
     const { list, unreadable } = ownFolder() ? store.rules() : { list: [], unreadable: 0 };
     const rules = new Map(list.map((r) => [r.key, r]));
     const rowOf = (r) => recordRow(r, now(), { tldr: tldrOn(), fold: r.fold, rules });
@@ -456,7 +456,7 @@ function activate(context, deps = {}) {
       ...place,
       ruleLine,
     });
-    // Needs you's counts (note 132), while the folder is this window's account's: each thread drawn, judged up or moved
+    // Needs you's counts (note 610), while the folder is this window's account's: each thread drawn, judged up or moved
     // down (on the day the verdict was made, on the counts' clock: Ruling 14), and each that left, cleared or answered,
     // from Needs you or the fold; else what was drawn is forgotten
     const drawing = ready && ownFolder(), today = dayOf(now());
@@ -548,9 +548,9 @@ function activate(context, deps = {}) {
       if (result === 'stale') return;   // its sign-in is over: the next one says what is shown
       retrying = false;
       refresh();
-      tldrAfterCheck();   // the rows' TL;DRs (note 129), after every check that ends, checked or skipped
+      tldrAfterCheck();   // the rows' TL;DRs (note 630), after every check that ends, checked or skipped
       threads.refresh().catch(log);
-      ccRead(mine, signIn).catch(tldrLog);   // the day's CC count (note 132): never holds up a check
+      ccRead(mine, signIn).catch(tldrLog);   // the day's CC count (note 610): never holds up a check
       // then his folders, while the view is on screen: queued after the tabs' reads, and never holding up a check
       if (sidebar.visible) folders.round().catch(log);
       return;
@@ -558,7 +558,7 @@ function activate(context, deps = {}) {
   }
 
   /**
-   * The daily CC count (note 132): once a day, across windows, after a check that worked, with no model run: the
+   * The daily CC count (note 610): once a day, across windows, after a check that worked, with no model run: the
    * Inbox's mail since the last read (the start of that read, kept in email/counts/cc-read.json as `{ until }`; 24
    * hours back when it is older, unreadable, not a time or later than now, or missing) that is from people and has him
    * on CC and not in To is counted, by email and by thread. It reads and writes only while `mine`, the check's
@@ -596,7 +596,7 @@ function activate(context, deps = {}) {
     onThrottle: (note) => { retrying = !!note; refresh(); }, onError: onCheckError,
   });
 
-  // Needs you, ahead (note 129): after each check that ends, one window (the claims in files decide which) makes the
+  // Needs you, ahead (note 630): after each check that ends, one window (the claims in files decide which) makes the
   // TL;DR of each thread in Needs you whose newest email has none, newest first, one at a time.
   // A run's read that ends a round as the folders' reads do (Microsoft busy, offline, no answer in time, a sign-in that
   // needs him) holds the pass: the round's other runs would each read into it, so none goes until a check ends
@@ -625,7 +625,7 @@ function activate(context, deps = {}) {
   /** The threads a TL;DR is wanted for: Needs you's rows while they show and are this sign-in's account's, newest
    *  first, whose newest email has none, or one of another shape (a window of another build may have written it). Each
    *  has that email's id (`through`) and time (`at`: the email that put the thread there, which a verdict judges, note
-   *  132) and, as its name, the subject as its record keeps it, hidden. */
+   *  610) and, as its name, the subject as its record keeps it, hidden. */
   function tldrWanted() {
     if (shown !== 'ready' || !store || store.accountId() !== knownAccount) return [];
     return rowsOf(store.emails()).filter((r) => !tldrShape(r.tldr)).map((r) => ({
@@ -634,7 +634,7 @@ function activate(context, deps = {}) {
     }));
   }
 
-  /** A thread left unjudged (note 132), counted by why: `email.toYou.unjudged.<why>`, keyed by its email's id. */
+  /** A thread left unjudged (note 610), counted by why: `email.toYou.unjudged.<why>`, keyed by its email's id. */
   const countUnjudged = (item, why) => addCount(`email.toYou.unjudged.${why}`, item.through);
 
   // A TL;DR run could go now: the switch on, the view ready and signed in, Teams still signed in as this sign-in's
@@ -645,7 +645,7 @@ function activate(context, deps = {}) {
     if (!can()) return false;
     try {
       const r = await vscode.commands.executeCommand('perch.itemLinesReady');
-      // the day's runs used (note 132): with the filter on, each thread waiting on a run stays in Needs you unjudged,
+      // the day's runs used (note 610): with the filter on, each thread waiting on a run stays in Needs you unjudged,
       // and is counted so (once a day, as every count)
       if (r && r.ok !== true && r.cap === true && foldOn()) for (const item of tldrWanted()) countUnjudged(item, 'cap');
       // looked at again: a claim makes the claims folder, which a Sign Out while the answer came has just removed
@@ -659,7 +659,7 @@ function activate(context, deps = {}) {
    * lines, hidden, are kept on the thread's newest email in Needs you, unless the account signed out or changed, the
    * switch went off, or Email stopped, meanwhile, and only if the answer is of the shape this build keeps.
    *
-   * Not for you (note 132): with the filter on (foldOn) the run is asked to judge the thread's newest email that counts
+   * Not for you (note 610): with the filter on (foldOn) the run is asked to judge the thread's newest email that counts
    * (`through`, marked), with his name beside his address when Microsoft gives one, and its verdict on that email is
    * kept with the lines (verdictOf). A run left unjudged is then counted by why: that email not read whole, no verdict
    * this build keeps, or no run made (no address of his, no lines, not kept, or thrown). One stopped by a Sign Out or a
@@ -723,7 +723,7 @@ function activate(context, deps = {}) {
   }
 
   /**
-   * A run's verdict as the record keeps it (note 132): `asks` and `kind` as the Agents part answered them, `for` the
+   * A run's verdict as the record keeps it (note 610): `asks` and `kind` as the Agents part answered them, `for` the
    * time of the email it judged (the item's `at`), and `at` when the answer was made. Null for an answer with no
    * verdict, or one not of the shape this build keeps.
    */
@@ -735,7 +735,7 @@ function activate(context, deps = {}) {
   }
 
   /**
-   * The TL;DRs (note 129) of the threads in Needs you, by conversation id: a thread's is its row's, while the switch is
+   * The TL;DRs (note 630) of the threads in Needs you, by conversation id: a thread's is its row's, while the switch is
    * on and the folder is this window's account's; else none. It is kept on the thread's newest email, so a newer one
    * leaves the thread with none until its own run. `rows`: Needs you's rows as a refresh has just read them; without
    * them the folder is read once, when the first thread is asked. Ask, a copy's write and the copies' check at each
@@ -761,12 +761,12 @@ function activate(context, deps = {}) {
   function ownFolder() { return knownAccount !== null && !!store && store.accountId() === knownAccount; }
 
   /**
-   * The TL;DRs in the files an agent reads (note 129), at each refresh: after a change of the folder (this window's or
+   * The TL;DRs in the files an agent reads (note 630), at each refresh: after a change of the folder (this window's or
    * another's), a check, a TL;DR kept, or a switch. An open copy is written again when its TL;DR came, changed or went,
    * as the rows the refresh read have it (while the view isn't ready, as one read of the folder has it, made only for
    * an open copy); and the list of what needs him, once a check has worked, while the view is ready, the copies and
    * the switch are on and the folder is this window's account's, is made, and written when its text changed or its
-   * file is gone: Needs you's threads, then the fold's (note 132), each with its kind's words. Neither stops the
+   * file is gone: Needs you's threads, then the fold's (note 610), each with its kind's words. Neither stops the
    * refresh: a write that fails is logged. Once Email has stopped, neither. `records`: the rows the refresh drew, each
    * with its `fold`.
    */
@@ -824,7 +824,7 @@ function activate(context, deps = {}) {
       photoGraph = graph;
       const graphMail = createMail({ graph, now });
       // who he is is asked of Graph once for this sign-in, whether a check, a thread tab or a TL;DR's run asks first:
-      // his addresses (me), and his name (note 132), from one /me
+      // his addresses (me), and his name (note 610), from one /me
       let asked = null;
       const whoAmI = () => asked || (asked = graphMail.whoAmI().catch((e) => { asked = null; throw e; }));
       const mail = Object.assign({}, graphMail, { whoAmI, me: () => whoAmI().then((who) => who.addresses) });
@@ -928,8 +928,8 @@ function activate(context, deps = {}) {
     if (e.affectsConfiguration(`agenticWorks.${TEAMS_SWITCH}`)) recompute();
     // off means the copies go, and the list of what needs him; on again, the open tabs write theirs, and the list too
     if (e.affectsConfiguration(`email.${AGENT_FILES}`)) { if (agentFiles()) { threads.recopy(); refresh(); } else copies.clearAll(); }
-    // the TL;DR switch (note 129), at once: on, the rows, the copies and the list show the TL;DRs kept, and the missing
-    // ones are made; off, none, and the list goes. Not for you's filter (note 132) likewise: the threads fold, or come
+    // the TL;DR switch (note 630), at once: on, the rows, the copies and the list show the TL;DRs kept, and the missing
+    // ones are made; off, none, and the list goes. Not for you's filter (note 610) likewise: the threads fold, or come
     // back up, by the verdicts kept, with no run for a verdict alone
     if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter') || e.affectsConfiguration('agenticWorks.agents')) {
       if (!tldrOn()) copies.dropList();
@@ -1021,7 +1021,7 @@ function activate(context, deps = {}) {
   current = {
     switchOff: () => { switchingOff = true; },
     dispose() {
-      disposed = true;   // first: a refresh after this writes neither the list nor a copy (note 129)
+      disposed = true;   // first: a refresh after this writes neither the list nor a copy (note 630)
       // switched off, nothing keeps the copies, current.email or the list of what needs him up to date: all go
       if (switchingOff) { saved.switchOff(() => threads.closeAll()); copies.clearAll(); } else saved.windowClosing();
       saved.dispose();
@@ -1046,7 +1046,7 @@ function deactivate() { if (current) current.dispose(); current = null; }
 // the stop then closes its tabs, keeping them to open again.
 async function confirmStop() { if (current) current.switchOff(); return true; }
 
-// the side bar's view at a start (Agentic Works' note 101): the view tells Agentic Works when it shows or hides
+// the side bar's view at a start (note 101): the view tells Agentic Works when it shows or hides
 const { toldSideBar } = require('./sideBarTell');
 
 module.exports = { activate, deactivate, confirmStop };

@@ -159,6 +159,62 @@ test('sprints: a board with hundreds of closed sprints costs a bounded number of
   const { sprintChoices } = require('../src/periods');
   assert.deepStrictEqual(sprintChoices(got).map((c) => c.id), ['730', '729', '728', 'any']);
 });
+
+// ---- the open sprints, read from a project's tickets
+// Jira Software's Sprint field, which a site can have beside others of the same name
+const FIELD_LIST = [
+  { id: 'summary', name: 'Summary', schema: { type: 'string', system: 'summary' } }, { id: 'parent', name: 'Parent' },
+  { id: 'customfield_1', name: 'Sprint', schema: { type: 'string', custom: 'com.atlassian.jira.plugin.system.customfieldtypes:textfield' } },
+  { id: 'customfield_2', name: 'Iteration', schema: { type: 'array', items: 'json', custom: 'com.pyxis.greenhopper.jira:gh-sprint' } },
+];
+const inSprint = (id, state = 'active', o = {}) => ({ id, name: `Sprint ${id}`, state, boardId: 5, goal: '', startDate: '2027-01-04T10:00:00.000Z', endDate: '2027-01-18T10:00:00.000Z', ...o });
+const SEARCH = '/rest/api/3/search/jql';
+/** A project whose tickets are in these sprints: `tickets` holds each one's Sprint field; a search leaves out what it says to. */
+function sprintJira(tickets, fields = FIELD_LIST) {
+  const calls = [];
+  const http = {
+    get: async (p) => { calls.push({ p }); return typeof fields === 'function' ? fields() : fields; },
+    send: async (m, p, b, o) => {
+      calls.push({ m, p, jql: b.jql, fields: b.fields, max: b.maxResults, o });
+      const not = /sprint not in \(([^)]*)\)/.exec(b.jql); const but = new Set(not ? not[1].split(', ').map(Number) : []);
+      const open = tickets.filter((ss) => ss.some((x) => x.state === 'active') && !ss.some((x) => but.has(x.id)));
+      return { issues: open.slice(0, b.maxResults).map((ss, i) => ({ key: `DEMO-${i + 1}`, fields: { customfield_1: 'x', customfield_2: ss } })), ...(open.length > b.maxResults ? { nextPageToken: 't' } : {}) };
+    },
+  };
+  return { api: createApi(http, {}), calls, searches: () => calls.filter((c) => c.p === SEARCH) };
+}
+test("ticketSprints: the open sprints the project's tickets are in, from Jira Software's own Sprint field", async () => {
+  // a ticket names the sprints it was in before too, and two teams' tickets can be in the same answer
+  const { api, calls } = sprintJira([[inSprint(40, 'closed'), inSprint(42)], [inSprint(44)], [inSprint(44)], [inSprint(43, 'future')]]);
+  assert.deepStrictEqual(await api.ticketSprints('DEMO'), [42, 44].map((id) => (
+    { id, name: `Sprint ${id}`, state: 'active', boardId: 5, startDate: '2027-01-04T10:00:00.000Z', endDate: '2027-01-18T10:00:00.000Z' })));
+  assert.deepStrictEqual(calls, [{ p: '/rest/api/3/field' },
+    { m: 'POST', p: SEARCH, jql: 'project = "DEMO" AND sprint in openSprints()', fields: ['customfield_2'], max: 50, o: { read: true } }], 'one search when every ticket fits');
+  assert.deepStrictEqual(await sprintJira([]).api.ticketSprints('DEMO'), []);
+});
+test('ticketSprints: a sprint with hundreds of tickets hides no other: each search leaves out the sprints found', async () => {
+  const many = (id, n) => Array.from({ length: n }, () => [inSprint(id)]);
+  const { api, searches } = sprintJira([...many(42, 300), ...many(44, 60), [inSprint(43)]]);
+  assert.deepStrictEqual((await api.ticketSprints('DEMO')).map((x) => x.id), [42, 44, 43]);
+  assert.deepStrictEqual(searches().map((c) => c.jql.replace('project = "DEMO" AND sprint in openSprints()', '')), ['', ' AND sprint not in (42)', ' AND sprint not in (42, 44)']);
+  // never without end: a page that names no new sprint is the last, and so is the tenth; what names no sprint is passed over
+  const noSprint = [{ key: 'DEMO-1' }, { fields: { customfield_2: null } }, { fields: { customfield_2: [{ state: 'active', name: 'No id' }] } }];
+  const odd = []; const same = createApi({ get: async () => FIELD_LIST, send: async (m, p, b) => { odd.push(b.jql); return { issues: [...noSprint, { fields: { customfield_2: [inSprint(42)] } }], nextPageToken: 't' }; } }, {});
+  assert.deepStrictEqual((await same.ticketSprints('DEMO')).map((x) => x.id), [42]); assert.strictEqual(odd.length, 2);
+  let n = 0; const endless = createApi({ get: async () => FIELD_LIST, send: async () => ({ issues: [{ fields: { customfield_2: [inSprint(++n)] } }], nextPageToken: 't' }) }, {});
+  assert.strictEqual((await endless.ticketSprints('DEMO')).length, 10);
+});
+test('ticketSprints: null without Jira Software (no Sprint field), and nothing searched; the field is looked up once, again after a failure', async () => {
+  const none = sprintJira([[inSprint(42)]], FIELD_LIST.slice(0, 3));
+  assert.strictEqual(await none.api.ticketSprints('DEMO'), null); assert.deepStrictEqual(none.searches(), []);
+  let fail = true;
+  const r = sprintJira([[inSprint(42)]], () => { if (fail) throw new Error('offline'); return FIELD_LIST; });
+  await assert.rejects(r.api.ticketSprints('DEMO'), /offline/);
+  fail = false;
+  await r.api.ticketSprints('DEMO'); await r.api.ticketSprints('OTH');
+  assert.strictEqual(r.calls.filter((c) => c.p === '/rest/api/3/field').length, 2);
+  assert.deepStrictEqual(r.searches().map((c) => c.jql.slice(0, 16)), ['project = "DEMO"', 'project = "OTH" ']);
+});
 test('versions of a project, read like any other call', async () => {
   const { api, calls } = mk([[
     { id: '10001', name: 'v1.0', released: true, archived: false, releaseDate: '2026-10-01', self: 'x' },

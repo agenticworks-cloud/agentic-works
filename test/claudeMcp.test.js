@@ -92,7 +92,7 @@ assert.strictEqual(unregister(path.join(dir, 'none.json'), 'docs', d), 'absent')
 assert.ok(!fs.existsSync(path.join(dir, 'none.json')), 'no file is made to remove nothing');
 assert.throws(() => unregister(m, 'docs', d), /mcpServers/);
 
-// ---- aw-mcp-filter in front of a server (note 124): its entry, the server's own command and args after `--`
+// ---- aw-mcp-filter in front of a server (note 722): its entry, the server's own command and args after `--`
 const SHIM = '/g/aw-mcp-filter', OTHER_SHIM = '/other/aw-mcp-filter';
 const own = { type: 'stdio', command: '/opt/m/mcp', args: ['--stdio', '-v'], env: { M_ID: 'a1' } };
 const wrapped = { type: 'stdio', command: SHIM, args: ['--name', 'mail', '--', '/opt/m/mcp', '--stdio', '-v'], env: { M_ID: 'a1' } };

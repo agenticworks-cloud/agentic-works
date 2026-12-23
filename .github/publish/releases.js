@@ -3,7 +3,7 @@
 // the merge that brought them, then each public `v*` tag's release is mirrored from the private repo (a draft, its
 // files put in, then published). A published public release is never touched. A token reaches git only in one call's
 // environment (authEnv); a failure is described by git's refusal kind or GitHub's status, never by a message that could
-// hold a token. Why: docs/notes/119-going-public.md, "Releases and tags" and "Decided for the build".
+// hold a token. Why: docs/notes/910-repo.going-public.md, "Releases and tags" and "Decided for the build".
 const { authEnv, GitError } = require('./git');
 const { firstParents } = require('./history');
 

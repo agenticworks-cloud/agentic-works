@@ -1,5 +1,5 @@
 'use strict';
-// Images and files in a message (design 101, "Images and files"): which pasted images and attached files a message
+// Images and files in a message (design 310, "Images and files"): which pasted images and attached files a message
 // has, their previews for the page (data URIs, fetched with the Graph token here, never in the page), their content for
 // Download and Open (written to disk as it arrives, under a .part name until it is whole), which of them Open shows, and
 // safe names on disk. Previews are kept for the session and fetched a few at a time.
@@ -26,7 +26,7 @@ const typeByName = (name) => EXT_TYPES[String(extOf(name) || '').toLowerCase()] 
 const isImageName = (name) => !!typeByName(name);
 
 /**
- * What Open shows, by a file's extension on disk (design 101, "Images and files"):
+ * What Open shows, by a file's extension on disk (design 310, "Images and files"):
  * - 'image', in VS Code's own image preview: the types it shows.
  * - 'text', in VS Code's own text editor. Nothing in either runs, whatever app the system would pick (a .csv would go
  *   to Excel, which evaluates formulas) or editor the user or an extension has set for the type.

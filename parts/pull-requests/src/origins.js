@@ -1,5 +1,5 @@
 'use strict';
-// This machine's answer to "which Claude chat made this PR?" (design 101, "Where a PR was made"), asked of perch
+// This machine's answer to "which Claude chat made this PR?" (design 530, "Where a PR was made"), asked of perch
 // in the background as PRs appear, one at a time, for PRs whose description has no pr-origin record. A miss is
 // asked again after 10 minutes; a hit is kept for the window's life.
 const RETRY_MISS_MS = 10 * 60 * 1000;

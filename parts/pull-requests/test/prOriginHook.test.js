@@ -1,5 +1,5 @@
 'use strict';
-// The pr-origin hook (design 101, "Where a PR was made").
+// The pr-origin hook (design 530, "Where a PR was made").
 const test = require('node:test'); const assert = require('node:assert');
 const { createdPrUrl, originMarker, withMarker, LOG } = require('../hooks/pr-origin');
 const nodePath = require('node:path'); const nodeOs = require('node:os');

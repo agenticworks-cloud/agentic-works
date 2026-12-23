@@ -1,5 +1,5 @@
 'use strict';
-// Needs you's counts (note 132, "A model after the rules: Not for you"): how many rows Needs you let in and what a
+// Needs you's counts (note 610, "A model after the rules: Not for you"): how many rows Needs you let in and what a
 // model moved, by day, kept 90 days. One file, copied byte for byte into the Teams, Email, Jira and Agents parts (edit
 // parts/teams/src, then copy); test/counts.test.js checks the copies are the same. No text is kept: a key is hashed
 // into a file name and never written, and a count is the number of files in a folder, so windows count together.

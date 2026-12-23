@@ -24,7 +24,7 @@ function machineFor(state) {
 }
 // The profiles a new machine has unless its test says otherwise (install's `profiles`): a Claude sign-in on ~/.claude
 // and Codex's ChatGPT login, named as the upgrade names them, so that a new tab has a profile to run on, as a tab with
-// none holds its message (note 205). `profiles: null` gives the machine no list at all; [] an empty one. A reload keeps
+// none holds its message (note 230). `profiles: null` gives the machine no list at all; [] an empty one. A reload keeps
 // the list it had.
 const DEFAULT_PROFILES = [
   { id: 'p-home', name: 'claude (personal)', vendor: 'claude', way: 'signIn', folder: '~/.claude' },
@@ -90,7 +90,7 @@ class FakeAgent {
     this.sent.push(t); (this.images = this.images || []).push(images);
     const n = images.length ? { images: images.length } : {};
     if (shown) { this.shownAs = this.shownAs || []; this.shownAs.push(shown); t = Object.assign(new String(t), { shown }); }
-    if (this.running) { const qid = 'fq-' + (++fakeQueued); this.emit(Object.assign({ kind: 'user', text: t, queued: true, qid }, n)); this.waiting.push(t); this.waitingIds.push(qid); return; }   // only Claude is ever sent a message mid-turn
+    if (this.running) { const qid = 'fq-' + (++fakeQueued); this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: true, qid }, n)); this.waiting.push(t); this.waitingIds.push(qid); return; }   // only Claude is ever sent a message mid-turn
     this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: false }, n, t.shown && t.shown.tag ? { tag: t.shown.tag } : {}, t.shown && t.shown.files ? { files: t.shown.files } : {}));
     this.begin(String(t));
   }
@@ -124,7 +124,17 @@ class FakeAgent {
     this.emit({ kind: 'busy', busy: false });
   }
   finish() { if (this.held) this.answer(this.held); }
-  interrupt() { this.interrupted++; this.waiting = []; this.waitingIds = []; if (this.running) { this.running = false; this.held = null; this.emit({ kind: 'busy', busy: false }); } }
+  /** The turn stops. What is queued is not dropped with it: Claude Code's next turn takes all of it up at once (seen 2026-12-23) */
+  interrupt() {
+    this.interrupted++;
+    if (!this.running) return;
+    this.held = null;
+    if (this.claude && this.o.gateway) this.emit({ kind: 'result', ok: false, duration_ms: 1200 });   // only on a gateway, as in answer()
+    const next = this.waiting.splice(0).map(String).join('\n\n');
+    for (const qid of this.waitingIds.splice(0)) this.emit({ kind: 'dequeued', qid });
+    if (next) { this.begin(next); return; }
+    this.running = false; this.emit({ kind: 'busy', busy: false });
+  }
   /** Claude: take a queued message back, as Claude Code would; `knobs.unqueue` says how a Claude Code that cannot be asked answers */
   async unqueue(qid) {
     if (knobs.unqueue === 'unsupported') return { ok: false, why: 'unsupported' };
@@ -176,7 +186,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     listSessions: async (o) => { store.lists.push(o); return { sessions: store.sessions.map((x) => Object.assign({}, x)), failed: store.failed.slice() }; },
     claudeSessionUsage: async (id) => { const u = store.claudeUsage[id]; if (u instanceof Error) throw u; return u ? JSON.parse(JSON.stringify(u)) : null; },
     // store.hold: a promise every read waits for, as a read from disk takes a while; the test lets them finish. A turn's
-    // end (`turnEnd`, note 208) is read only when asked for (`turns`), as the real records give it
+    // end (`turnEnd`, note 221) is read only when asked for (`turns`), as the real records give it
     loadTranscript: async (kind, id, o) => {
       store.loads.push([kind, id, o]); if (store.hold) await store.hold;
       const t = store.transcripts[id]; if (t instanceof Error) throw t;
@@ -190,7 +200,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   });
   const cfgBox = Object.assign({}, config);
   // codebase search: whether this machine's Python can run it (usable; a promise holds the answer until it settles),
-  // search by meaning installed, the installs run. The machine's search service (note 206): its starts and stops, the
+  // search by meaning installed, the installs run. The machine's search service (note 241): its starts and stops, the
   // window's file as each write gave it ([id, value], null for its removal; failScope makes a write throw), and what a
   // ping answers (pong: null for none; a promise holds the answer)
   const ibox = Object.assign({ usable: false, installed: false, installs: 0, made: [], failInstall: null, starts: 0, stops: 0, scopes: [], pong: null, failScope: null }, codeIndex);
@@ -391,14 +401,14 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     if (req === './voice') return { VoiceEngine: FakeEngine, DEFAULT_HOME: '/home/u/.local/share/agentic-works/voice' };
     // the pure helpers are real
     if (req === './codeIndex') return Object.assign({}, realCodeIndex, { CodeIndex: FakeCodeIndex });
-    // where a sign-in's page opens (note 205): the machine's browser as box.browser says, a plan or a function of what
+    // where a sign-in's page opens (note 230): the machine's browser as box.browser says, a plan or a function of what
     // was asked (none by default, so that a sign-in opens as before), each ask kept in box.browserAsks; a browser's
     // start kept in box.launches, starting unless box.launchFails. No browser is ever started
     if (req === './signInBrowser') return Object.assign({}, realSignInBrowser, {
       planOpening: async (o) => { box.browserAsks.push({ email: o.email, privateWindow: !!o.privateWindow }); return (typeof box.browser === 'function' ? box.browser(o) : box.browser) || null; },
       launch: async (argv) => { box.launches.push(argv); return !box.launchFails; },
     });
-    // the company's sign-in program (note 133), never run: each start kept in box.programs ({ argv, env, timeoutMs }),
+    // the company's sign-in program (note 821), never run: each start kept in box.programs ({ argv, env, timeoutMs }),
     // its end box.program's (a value, a function of its argv, or a promise; null, as by default: one that runs until
     // the sign-in is over), each stop counted in box.programStops. It has started unless its end is a value with an
     // error (one that isn't there, say); one that ends later, by a promise, has; box.programStarted, when set, is its
@@ -440,7 +450,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // the machine's search switches (CODEINDEX_SWITCHES): a test's own file when it set one, else a throwaway that no test shares,
   // so the developer's own file is never read or written
   const ownSwitches = !process.env.CODEINDEX_SWITCHES;
-  if (ownSwitches) process.env.CODEINDEX_SWITCHES = require('path').join(require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-switches-')), 'codebase-search.json');
+  if (ownSwitches) process.env.CODEINDEX_SWITCHES = require('path').join(tempDir('perch-switches-'), 'codebase-search.json');
   const ext = require('../src/extension.js');
   const memento = makeMemento(state);
   // a dump of the window's saved state carries this machine, for a reload; not enumerable, so no comparison sees it
@@ -452,14 +462,14 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const context = { subscriptions: [], workspaceState: memento, globalState, secrets, extensionUri: { path: '/ext/fennets.perch' }, globalStorageUri: { fsPath: storageDir() }, ...contextFields };
   const perch = ext.activate(context);
   if (ownSwitches) delete process.env.CODEINDEX_SWITCHES;
-  // Agentic Works Audio is brought in a while after the window starts (note 115): that it was asked for is kept, and
+  // Agentic Works Audio is brought in a while after the window starts (note 260): that it was asked for is kept, and
   // its timer cleared, so no test is reached by it. A test that wants it calls perch.voice.bringIn
   const bringInScheduled = !!perch.voice.bringInTimer;
   clearTimeout(perch.voice.bringInTimer); perch.voice.bringInTimer = null;
   // headless runs of claude (a tab's topic, a merge noted) never reach a real program: this one ends at once, saying
   // nothing, so a topic is left as it was. A test that wants to see them puts its own in its place.
   perch.spawnClaude = () => { const { EventEmitter } = require('events'); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setImmediate(() => c.emit('close', 0, null)); return c; };
-  // so is a program's plugin list (note 116): nothing known, until a test of it takes this away (delete perch.readInstalled)
+  // so is a program's plugin list (note 251): nothing known, until a test of it takes this away (delete perch.readInstalled)
   perch.readInstalled = async () => null;
   const changeConfig = (patch) => { Object.assign(cfgBox, patch); for (const f of ui.listeners.config) f({ affectsConfiguration: (sec) => Object.keys(patch).some((k) => ('agents.' + k).startsWith(sec)) }); };
   const waitingTab = (label) => { const t = { label, input: { viewType: 'mainThreadWebview-perch.session' } }; ui.waiting.push(t); return t; };

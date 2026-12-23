@@ -1,5 +1,5 @@
 'use strict';
-// The PRs panel (design 101, "The panel tab"): a webview view that draws the tracker's rows and routes the page's
+// The PRs panel (design 530, "The panel tab"): a webview view that draws the tracker's rows and routes the page's
 // clicks to the hand-off, the merger and the browser. The page never sends prompt text; prompts are looked up here by url.
 const crypto = require('crypto');
 const { originLines } = require('./origin');
@@ -12,8 +12,8 @@ class PanelProvider {
     this.tracker = tracker;
     this.handoff = handoff;
     this.merger = merger;
-    this.hide = hide;   // the PR's title as the chat's first sentence has it (note 123)
-    this.origins = origins;   // this machine's chat per PR, looked up in the background (design 101, "Where a PR was made")
+    this.hide = hide;   // the PR's title as the chat's first sentence has it (note 721)
+    this.origins = origins;   // this machine's chat per PR, looked up in the background (design 530, "Where a PR was made")
     this.view = null;
     this.connections = false;   // the root has the Connections page, so the note may link to it
     tracker.onChange(() => this.render());
@@ -61,7 +61,7 @@ class PanelProvider {
   }
 
   /**
-   * A click on a row's link, from this page or a repo's tab (note 106, "The PR page"): `action` is the reason link,
+   * A click on a row's link, from this page or a repo's tab (note 520, "The PR page"): `action` is the reason link,
    * `extra` the second one. Resolves once what it started is over: true when there was something to do.
    */
   async act(url, which) {
@@ -89,7 +89,7 @@ class PanelProvider {
 
   /**
    * A reason link's prompt, for the chat that made the PR: shown or resumed with the prompt in its box, unsent. Not on
-   * this machine: the last tab, as before, with a note in front saying where the chat is (design 101, "Reason links").
+   * this machine: the last tab, as before, with a note in front saying where the chat is (design 530, "Reason links").
    */
   async toChat(pr, prompt) {
     if (!(this.handoff.canOpenSessions && (await this.handoff.canOpenSessions()))) return this.handoff.send(prompt);
@@ -106,7 +106,7 @@ class PanelProvider {
   }
 
   /**
-   * A click on a line: the PR's page in its repo's tab (note 106, "The PRs panel at the bottom"). The Repos part is
+   * A click on a line: the PR's page in its repo's tab (note 520, "The PRs panel at the bottom"). The Repos part is
    * asked at the click, since it may start late or be switched off; anything but 'shown', a failure included, does
    * what the click did before.
    */

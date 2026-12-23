@@ -3,7 +3,7 @@
 // different emails never touch the same file, plus account.json and check.json. Every write goes to a temp file in
 // the same folder and is renamed over the target, so a reader sees the old file or the new one, never half of one.
 // A reply's record changes only under its own lock file, so two windows can never both take the same step with it.
-// His rules (note 139) are one file each in rules/, named by account: a wipe leaves them.
+// His rules (note 611) are one file each in rules/, named by account: a wipe leaves them.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -67,7 +67,7 @@ function createStore({ dir, now, watch = fs.watch }) {
     // a check's record has no TL;DR, verdict or held of its own: the ones stored stay, so the next check doesn't drop them
     const kept = {};
     for (const k of ['tldr', 'verdict', 'held']) if (record[k] === undefined && stored && stored[k] !== undefined) kept[k] = stored[k];
-    // nor a rule, from a check that read the rules before Add rule wrote (note 139): the stored one stays, with its mark
+    // nor a rule, from a check that read the rules before Add rule wrote (note 611): the stored one stays, with its mark
     // as stored, never the mark alone. A record with a rule of its own has its own mark, or none
     if (record.rule === undefined && stored && typeof stored.rule === 'string') {
       kept.rule = stored.rule;

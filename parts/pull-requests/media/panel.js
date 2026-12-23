@@ -1,4 +1,4 @@
-// The PRs panel page (design 101, "A row"): notes, then one line per PR. Everything is built with textContent.
+// The PRs panel page (design 530, "A row"): notes, then one line per PR. Everything is built with textContent.
 (function () {
   'use strict';
   const vscode = acquireVsCodeApi();

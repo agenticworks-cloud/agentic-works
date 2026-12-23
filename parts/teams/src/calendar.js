@@ -1,5 +1,5 @@
 'use strict';
-// Meetings from Graph's calendarView, shaped for the Today section and the Calendar tab (note 128). Pure: no vscode.
+// Meetings from Graph's calendarView, shaped for the Today section and the Calendar tab (note 313). Pure: no vscode.
 // Graph answers in UTC (no Prefer header is sent): a timed event's times are UTC; an all-day event's date is taken as
 // written, never shifted by a zone.
 

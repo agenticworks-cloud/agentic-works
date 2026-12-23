@@ -1,5 +1,5 @@
 'use strict';
-// Add rule (note 139, "Adding one"): the email read from Microsoft by its id, judged, then the rule written and, when
+// Add rule (note 611, "Adding one"): the email read from Microsoft by its id, judged, then the rule written and, when
 // nothing keeps the email out, its record, as a check would have. Every read comes before any write.
 const { ruleSubject, fromOutside, senderConfirmed, fromHim, isEvent } = require('./rules');
 const { recordOf, SENT_OVERLAP_MS, LOOK_BACK_MS } = require('./checker');

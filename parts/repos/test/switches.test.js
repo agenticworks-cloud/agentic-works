@@ -1,5 +1,5 @@
 'use strict';
-// The switches' host side (note 108, "In the repo's tab"): what is asked of the Agents part for a workspace or a copy,
+// The switches' host side (note 710, "In the repo's tab"): what is asked of the Agents part for a workspace or a copy,
 // and how its answer is shaped for a page.
 const assert = require('assert');
 const { createSwitches } = require('../src/switches.js');

@@ -1,5 +1,5 @@
 'use strict';
-// Merging (design 101, "Merging").
+// Merging (design 530, "Merging").
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
 const { createMerger, pickMethod, METHOD_LABEL } = require('../src/merge');
@@ -153,7 +153,7 @@ test('a PR that changed while the confirm was open is not merged', async () => {
   assert.strictEqual(calls.merge.length, 0);
 });
 
-// ---- blocked by a commit message rule a squash merge meets (design 101, "Why a PR is blocked")
+// ---- blocked by a commit message rule a squash merge meets (design 530, "Why a PR is blocked")
 const ruled = { mergeState: 'BLOCKED', reviewDecision: 'APPROVED', whyBlocked: { squash: true, reasons: ['1 of 2 commits', 'A squash meets it'] } };
 
 test('such a PR merges with squash whatever the setting, says why, and is read again first', async () => {

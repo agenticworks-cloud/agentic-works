@@ -1,5 +1,5 @@
 'use strict';
-// A profile's icon (note 205, "A profile's icon"): the icons, each way's own, the one a profile shows, and the file
+// A profile's icon (note 230, "A profile's icon"): the icons, each way's own, the one a profile shows, and the file
 // beside the profiles list that keeps the icons picked. Pure: it reads and writes only the files it is given.
 const fs = require('fs');
 const path = require('path');

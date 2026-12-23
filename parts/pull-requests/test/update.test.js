@@ -1,5 +1,5 @@
 'use strict';
-// Updating a PR branch from its base in place (design 101, "Updating a branch").
+// Updating a PR branch from its base in place (design 530, "Updating a branch").
 const test = require('node:test'); const assert = require('node:assert');
 const { install } = require('./vscodeStub');
 const { createMerger } = require('../src/merge');

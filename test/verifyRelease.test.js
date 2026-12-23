@@ -1,5 +1,5 @@
 'use strict';
-// scripts/verify-release.js: checks a release of Agentic Works against the public source (SECURITY.md, note 136). Each
+// scripts/verify-release.js: checks a release of Agentic Works against the public source (SECURITY.md, note 920). Each
 // case serves a made-up release from a local HTTP server, clones a scratch repo with real git, packs a .vsix with zip,
 // and runs npm and gh as stubs on PATH: nothing here touches the network or the real home.
 const test = require('node:test');

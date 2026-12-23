@@ -1,5 +1,5 @@
 'use strict';
-// An email's HTML as the thread tab's page is given it (note 117, *As it's written*): parsed here, by parse5, as the HTML
+// An email's HTML as the thread tab's page is given it (note 320, *As it's written*): parsed here, by parse5, as the HTML
 // standard parses it, with scripts off as in a document the page would have parsed, into the tree the page builds the
 // email's box from with createElement. The page never parses an email. Chromium's parser has steps that take far longer
 // than an email's size (a direction decided over thousands of children, formatting tags rebuilt in each paragraph, a deep

@@ -13,7 +13,7 @@ const { EDIT_TOOLS } = require('./permissions');
 const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, mcpAnswer, named, ASK_MATCHER, MAX_CHECK_CHARS, text: secretText } = require('./toolSecrets');
 const { answerParts, hideHere, foundOf, answerWhere, itemOf } = require('./mcpOutput');
 const { markOutside, outsideOf } = require('./secretHook');
-// the look for held values (note 123), in the windows' sockets. A module that fails to load, or has no look, leaves the
+// the look for held values (note 721), in the windows' sockets. A module that fails to load, or has no look, leaves the
 // check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
 let lookForHeld = null, lookMissing = '';
 try {
@@ -62,8 +62,8 @@ class AsyncQueue {
  * @param {boolean} [opts.apiKey]                     an Anthropic API key's process (its key in `env`): its settings clear whatever
  *   would send the key elsewhere, or another credential in its place (gateway.apiKeySettings)
  * @param {boolean} [opts.signIn]                     a sign-in's process: its settings let nothing outrank its login (gateway.signInSettings)
- * @param {{enabledPlugins: object, permissions?: object, hooks?: object}} [opts.pluginSettings]  the tab's skill pack (note 116): its plugins on, the others off, and for tstack its deny and its hooks, merged into the settings above (mergeSettings)
- * @param {{hooks: object}} [opts.companySettings]  the company's own hooks from company.json (note 131, companyHooks.js), merged after the skill pack's
+ * @param {{enabledPlugins: object, permissions?: object, hooks?: object}} [opts.pluginSettings]  the tab's skill pack (note 251): its plugins on, the others off, and for tstack its deny and its hooks, merged into the settings above (mergeSettings)
+ * @param {{hooks: object}} [opts.companySettings]  the company's own hooks from company.json (note 820, companyHooks.js), merged after the skill pack's
  * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
  * @param {(tool: string, input: object, o: {blockedPath?: string, claudeDir?: string}) => ({from: string, rows: string[]} | null)} [opts.autoAllow]
  *   the tab's permission switches: a non-null answer allows the tool without a card (an event of kind `allowed` says so); null, or a
@@ -71,11 +71,11 @@ class AsyncQueue {
  *   puts Claude Code's own folder (CLAUDE_CONFIG_DIR, as set: unset, empty or relative included). Never asked of a question, nor of an
  *   ask Claude Code routes to a person (personOnly), nor while Claude Code says it is in plan.
  * @param {{config: () => import('./toolSecrets').CheckConfig, dir?: string, hide?: (texts: string[], o: object) => object|null,
- *   exceptions?: () => {ignore: string[], allowed: string[]}}} [opts.toolCheck]  the secret check on tools (note 112), as
+ *   exceptions?: () => {ignore: string[], allowed: string[]}}} [opts.toolCheck]  the secret check on tools (note 720), as
  *   this tab's own hooks (secretHooks), with the settings `config()` gives on each call: events of kind `secretFound` say what it found,
  *   by rule, never a value. `dir`, the program's folder, keeps the session's mark (Sends); with none, nothing is marked. `hide`, the
  *   window's hide of an MCP answer's texts (`{ fields, where: { item }, hits }`), which holds what it hid under this tab and replies
- *   `{ texts, notice, held }`, or a promise of that; null, or none, when it can't (note 126). `exceptions`, the user's Not a secret
+ *   `{ texts, notice, held }`, or a promise of that; null, or none, when it can't (note 723). `exceptions`, the user's Not a secret
  *   and ignore, by which the tab hides an MCP answer itself; with none, the config's own
  * @param {boolean} [opts.fast]                       fast mode from the start: `fastMode` in this process's own settings (never a
  *   headless run's), without which Claude Code refuses it to a session of the Agent SDK; setFast changes it since
@@ -119,7 +119,7 @@ class ClaudeAgent {
     const env = Object.assign(processEnv(this.opts), { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' });
     // the secret check runs here, as the tab's own hooks: the program the user's settings run on each tool call steps aside
     // for a Claude Code whose parent is this process (secretHook.js)
-    // the window this tab belongs to: the aw-mcp-filter its agent runs asks it first (note 124). Set whether the check is
+    // the window this tab belongs to: the aw-mcp-filter its agent runs asks it first (note 722). Set whether the check is
     // on or not, as the filter runs either way
     env.AW_SECRET_WINDOW = String(process.pid);
     if (this.opts.toolCheck) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
@@ -145,7 +145,7 @@ class ClaudeAgent {
       stderr: (d) => this.emit({ kind: 'stderr', text: String(d) }),
       canUseTool: (toolName, input, o) => this._ask(toolName, input, o || {}),
     };
-    // codebase search (codeindex/server.py, docs/notes/201): a tool the agent calls, never retrieval into the prompt.
+    // codebase search (codeindex/server.py, docs/notes/240): a tool the agent calls, never retrieval into the prompt.
     // Always loaded, so it is in the first request's tool list and stays there: the prefix the cache keeps does not move.
     if (this.opts.search) {
       options.mcpServers = { codebase: Object.assign({ type: 'stdio' }, this.opts.search, { alwaysLoad: true }) };
@@ -190,7 +190,7 @@ class ClaudeAgent {
    * open) is reported as `taken_back`, and the tab settles it with a refusal of its own; a "no" that reaches it first
    * stops nothing, since whatever runs by then is not what it asked about.
    *
-   * The tab's switches answer first (note 108), but never a question, nor while Claude Code says it is in plan (whatever
+   * The tab's switches answer first (note 710), but never a question, nor while Claude Code says it is in plan (whatever
    * the tab's own mode says), nor an ask Claude Code routes to a person.
    */
   async _ask(toolName, input, o) {
@@ -603,7 +603,7 @@ function permissionResult(toolName, input, ans, suggestions) {
 }
 
 /**
- * Whether Claude Code routes this ask to a person, so that no switch may answer it (note 108), from canUseTool's options:
+ * Whether Claude Code routes this ask to a person, so that no switch may answer it (note 710), from canUseTool's options:
  * an ask rule of the user's (`matchedAskRule`, or reason `rule`), a hook's ask, a safety check, a sandbox override, the
  * classifier's hand-off, or an ask that needs the user or opens on No. A compound command's reason has text only when a
  * safety check is nested in it. A reason not known to be answerable asks too: a wrong ask only shows the card.
@@ -618,7 +618,7 @@ const ANSWERABLE = new Set(['mode', 'workingDir', 'asyncAgent', 'other']);
 /**
  * The asks whose reason the card shows, in its own words: a hook's (the secret check's: what the call would show the
  * agent), and Claude Code's safety check, alone or nested in a compound command, whose reason has text only then (note
- * 108, "A safety check's card"). These are a person's to judge (personOnly), and only the reason says what to judge.
+ * 710, "A safety check's card"). These are a person's to judge (personOnly), and only the reason says what to judge.
  */
 const SAYS_WHY = new Set(['hook', 'safetyCheck', 'subcommandResults']);
 
@@ -693,7 +693,7 @@ async function resolveGatewayTarget(gateway, { fetch, onProbed } = {}) {
 }
 
 /**
- * The secret check's event (note 112): what it found in a tool's output, and what became of it. It names rules, never
+ * The secret check's event (note 720): what it found in a tool's output, and what became of it. It names rules, never
  * values: `rules` the ids, each once, in the order found, and `names` the same rules' names; `where` the lines saying
  * where the values were, each shown as its rule and length; `allow` each value's SHA-256 with its rule and length, to
  * offer Not a secret. `why` for an output not checked (size or error), and for one the agent may have seen (time: Claude
@@ -737,7 +737,7 @@ function hideReply(r, count) {
 }
 
 /**
- * The secret check in a tab's own Claude Code (note 112): hooks the Agent SDK calls in this process. Each call reads the
+ * The secret check in a tab's own Claude Code (note 720): hooks the Agent SDK calls in this process. Each call reads the
  * tab's settings (`opts.toolCheck.config()`).
  * - Before Bash, Read and the write tools: a call that reads a secret store or a credential file, or that matches one of
  *   the user's expressions, asks (`pendingAsks`). Its output passes only once the user says yes on the card (`_ask` moves
@@ -753,7 +753,7 @@ function hideReply(r, count) {
  *   be replaced, nor can any output of a Claude Code too old to take a replacement (`ccVersion`, from its start
  *   message): a named value interrupts the turn instead (`heldBack`), and random-looking strings pass, said so
  *   (`unhidden`).
- * - After an MCP server's answer (mcpAnswer, note 126): hidden as aw-mcp-filter hides one, and the turn goes on. Its
+ * - After an MCP server's answer (mcpAnswer, note 723): hidden as aw-mcp-filter hides one, and the turn goes on. Its
  *   strings (answerParts) go to the look, then to the window's hide (`opts.toolCheck.hide`), with each string's field,
  *   the item they came from and the look's finds: the window hides them as one unit, ids kept, each value with its
  *   handle, and holds what it hid under this tab. Its reply goes back in the output's own shape, its notice first.
@@ -841,7 +841,7 @@ function secretHooks(agent) {
     if (typeof hide !== 'function') return null;
     try { const r = await hide(texts, o); return hideReply(r, texts.length) ? r : null; } catch (_) { return null; }
   };
-  // an MCP server's answer (note 126), hidden as aw-mcp-filter hides one: by the window, else by the tab itself
+  // an MCP server's answer (note 723), hidden as aw-mcp-filter hides one: by the window, else by the tab itself
   const answered = async (event, tool, toolInput, id, response, cfg, late) => {
     const parts = answerParts(response), texts = parts.texts, fields = parts.fields;
     if (texts.reduce((n, t) => n + t.length, 0) > MAX_CHECK_CHARS) { say('unchecked', tool, [], [], 'size'); return {}; }
@@ -908,7 +908,7 @@ function secretHooks(agent) {
 
 /**
  * A copy of a session (a fork) holds the original's conversation, and with it what the original read: the original's
- * mark (Sends, note 112) is the copy's from its start. Never throws.
+ * mark (Sends, note 720) is the copy's from its start. Never throws.
  * @param {ClaudeAgent} agent  the copy, its own id just said
  */
 function carryMark(agent) {
@@ -930,8 +930,8 @@ function carryMark(agent) {
  */
 function launchSettings(opts, baseUrl, inherited = process.env) {
   const base = backendSettings(opts, baseUrl, inherited);
-  // the tab's skill pack (note 116): its plugins on or off, its deny and its hooks, beside the backend's settings
-  // then the company's own hooks (note 131), after the pack's, so both run
+  // the tab's skill pack (note 251): its plugins on or off, its deny and its hooks, beside the backend's settings
+  // then the company's own hooks (note 820), after the pack's, so both run
   return mergeSettings(mergeSettings(base, opts.pluginSettings), opts.companySettings);
 }
 

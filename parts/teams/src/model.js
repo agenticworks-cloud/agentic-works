@@ -1,5 +1,5 @@
 'use strict';
-// What a chat row shows: its name, preview, unread state and count, and whether it mentions Sean (design 101, "Row states";
+// What a chat row shows: its name, preview, unread state and count, and whether it mentions Sean (design 310, "Row states";
 // the rules are in "Builder's decisions from the plan").
 const { htmlToText } = require('./html');
 const { quoteOf } = require('./quotes');
@@ -31,7 +31,7 @@ function shortName(text, max = 24) {
   return cut.trimEnd() + '…';
 }
 
-/** The short name of a chat for its Claude tab (design note 111): the topic shortened, or the first names, `Ana +2`. */
+/** The short name of a chat for its Claude tab (design note 224): the topic shortened, or the first names, `Ana +2`. */
 function chatTabName(chat, meId) {
   if (chat.topic) return shortName(chat.topic);
   const o = others(chat, meId);
@@ -80,7 +80,7 @@ function tooltipText(chat, meId, hide = (t) => t) {
 
 /**
  * Whether a message calls on Sean: it @mentions him, or it is someone else's reply that quotes one of his messages,
- * which Teams keeps with no mention (note 121, "A reply that quotes him").
+ * which Teams keeps with no mention (note 620, "A reply that quotes him").
  */
 function mentionsUser(message, meId) {
   const him = (m) => m && m.mentioned && m.mentioned.user && m.mentioned.user.id === meId;
@@ -93,7 +93,7 @@ const isMeeting = (chat) => chat.chatType === 'meeting';
 const withId = (chat, meId) => others(chat, meId).filter((m) => m.userId);
 
 /**
- * Whose photo a row shows (design 120): a 1:1's other member, or a group's only other member. A group of more has its
+ * Whose photo a row shows (design 330): a 1:1's other member, or a group's only other member. A group of more has its
  * pair (facesOf), and a meeting chat its calendar.
  */
 function faceOf(chat, meId) {
@@ -102,7 +102,7 @@ function faceOf(chat, meId) {
   return o.length === 1 && o[0].userId ? o[0].userId : null;
 }
 
-/** A group chat's two photos (note 120, *Group chats*): the first two others in its name's order; null for any other chat. */
+/** A group chat's two photos (note 330, *Group chats*): the first two others in its name's order; null for any other chat. */
 function facesOf(chat, meId) {
   if (isMeeting(chat) || chat.chatType === 'oneOnOne' || others(chat, meId).length < 2) return null;
   const o = withId(chat, meId);
@@ -115,7 +115,7 @@ function chatRow(chat, meId, { mention = false, unreadCount: count = null, hide 
   return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId, hide), tooltip: tooltipText(chat, meId, hide), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId), faces: facesOf(chat, meId), meeting: isMeeting(chat) };
 }
 
-/** The chat's last message is a system event (a chat made, people added, a call): it may be one nobody wrote in (note 101). */
+/** The chat's last message is a system event (a chat made, people added, a call): it may be one nobody wrote in (note 310). */
 function lastIsEvent(chat) {
   const p = chat.lastMessagePreview;
   if (!p) return false;

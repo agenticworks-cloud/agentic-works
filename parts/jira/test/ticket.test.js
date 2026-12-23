@@ -1,5 +1,6 @@
 'use strict';
 // The ticket tab's host side: panels from the vscode stub, a scripted fake api and writer, a real mirror in a temp dir.
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install } = require('./vscodeStub');
@@ -83,7 +84,7 @@ test('the render message carries the owner\'s linkRules', async () => {
   assert.deepStrictEqual(r.linkRules, rules);
 });
 
-test('the page runs the link rules (jiraLinks.js, note 130) under its nonce, before its own scripts', async () => {
+test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, before its own scripts', async () => {
   const html = (await opened(setup())).webview.html;
   const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
@@ -446,7 +447,7 @@ test('one ticket key pattern: exported by ticket.js, used by the host, copied in
   assert.strictEqual(ui.panels.length, n);
 });
 
-// ---- Confluence pages (design 102, "In Jira tickets") ----
+// ---- Confluence pages (design 420, "In Jira tickets") ----
 const SITE = 'https://example.atlassian.net';
 const pageUrl = (id, space = 'DEMO') => `${SITE}/wiki/spaces/${space}/pages/${id}/Title`;
 const card = (url) => ({ type: 'inlineCard', attrs: { url } });
@@ -529,8 +530,8 @@ test('openPage: the host opens the page through openPage, and falls back to the 
   assert.deepStrictEqual(ui.opened, [pageUrl('1002')], 'only https, and only after openPage said false');
 });
 
-// ruling 7 (note 130): the browser is given the address the page sent, a string, which VS Code opens as it is; a Uri's
-// query VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 117)
+// ruling 7 (note 411): the browser is given the address the page sent, a string, which VS Code opens as it is; a Uri's
+// query VS Code decodes and encodes again, and Safe Links' inner "?" comes out "%253F" (note 320)
 const SAFE = 'https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.atlassian.net%2Fwiki%2Fpages%2Fviewpage.action%3FpageId%3D123&data=05%7C01%7C';
 /** What vscode.env.openExternal is given while fn runs. */
 async function givenToBrowser(fn) {

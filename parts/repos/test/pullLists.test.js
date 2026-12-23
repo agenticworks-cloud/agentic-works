@@ -1,5 +1,5 @@
 'use strict';
-// The PR lists a repo's tab read last, kept on disk (note 106, "The PR list", 2026-12-15): one file per account and
+// The PR lists a repo's tab read last, kept on disk (note 520, "The PR list", 2026-12-15): one file per account and
 // repo, with the lists of the branches read last, the latest first. What is kept is checked as it is read.
 const assert = require('assert');
 const fs = require('fs');

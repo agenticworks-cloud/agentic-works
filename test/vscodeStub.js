@@ -7,6 +7,7 @@
 // page, resolving once the host's listeners have; made in front, active and visible, and .setActive(on) puts it in front
 // or behind another tab, firing onDidChangeViewState); env.openExternal goes to ui.opened, the clipboard to ui.clipboard.
 const Module = require('module');
+const os = require('os');
 const path = require('path');
 const origLoad = Module._load;
 
@@ -16,6 +17,9 @@ class Emitter {
 }
 
 function install() {
+  // Never the engineer's own home: Agentic Works writes there as it starts, and a test without a home of its own left
+  // "Teams off" and "Jira off" among their choices (2026-12-23)
+  if (!os.homedir().startsWith(os.tmpdir() + path.sep)) throw new Error('a test that starts Agentic Works needs a home of its own: set process.env.HOME to a new temp folder first');
   process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';   // Agentic Works then refuses to start without a stubbed ghLogins (never this machine's gh)
   const ui = { config: {}, contexts: {}, errors: [], out: [], shown: 0, commands: {}, errorChoice: undefined, failSetContext: 0, serializers: {}, inspect: {}, updates: [], reads: [], failUpdate: null, sent: [], asyncSetContext: false, applied: Promise.resolve(), panels: [], opened: [], clipboard: [] };
   const configChange = new Emitter();

@@ -5,7 +5,7 @@
 // on a name opens or closes it; what was toggled by hand stands across states. An open row shows its reason and notes
 // as text, and its controls: GitHub, Claude, Teams and Jira build the sign-in controls of src/signInControls.js, the tools
 // row its list (src/toolsRows.js), Codex its Log In and Device Code, and GitHub its accounts, a line each with its Sign In.
-// A profile's row (note 205) has its way's own buttons, and Rename and Remove when the user added it; the one row marked
+// A profile's row (note 230) has its way's own buttons, and Rename and Remove when the user added it; the one row marked
 // connectClaude (the walkthrough's profile, or today's claude row) has Connect Claude's control in place of its way's
 // buttons; ＋ Add a profile… follows the profile rows. A row for a part that isn't running has no buttons. This page
 // draws only the page; the host (Task 11) sends the state, answers the messages and holds no page code. Every word of
@@ -18,11 +18,12 @@
 //   whatever the user did before), controls: { claude, github, teams, jira } (what src/signInActions.js shows), tools:
 //   [tools rows] }; agents {replies, of} or agents {error} and jira {error}, handed to the Claude and Jira controls as
 //   Get started hands them.
-// Page to host: ready; checkAll; select {row}; codexLogin {device}; profile {action, id} (a profile row's button, id the
-//   profile's own; Add's with no id); githubAccount {login, via}; the sign-in controls' messages
-//   (src/signInControls.js); tool {message} (a tools row's). No VS Code dependency. Its one link, the Jira form's
-//   Create one, VS Code opens itself, as it does any link clicked in a webview, and in a trusted workspace without
-//   asking; the host opening it too, with openExternal, opened it twice and asked first (2026-12-05).
+// Page to host: ready; checkAll; publish (Publish Company File…, note 822); select {row}; codexLogin {device};
+//   profile {action, id} (a profile row's button, id the profile's own; Add's with no id); githubAccount {login,
+//   via}; the sign-in controls' messages (src/signInControls.js); tool {message} (a tools row's). No VS Code
+//   dependency. Its one link, the Jira form's Create one, VS Code opens itself, as it does any link clicked in a
+//   webview, and in a trusted workspace without asking; the host opening it too, with openExternal, opened it twice
+//   and asked first (2026-12-05).
 
 const { TOOLS_ROWS_CSS, toolsRowsScript } = require('./toolsRows');
 const { STEP_PAGE_CSS, pageHelpersScript, signInControlsScript, JIRA_TOKEN_PAGE } = require('./signInControls');
@@ -70,7 +71,10 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   const title = document.querySelector('h1');
   const checked = document.getElementById('checked');
   const checkAll = button('Check all', '', () => { checking = true; paintCheck(); post({ type: 'checkAll' }); });
-  document.getElementById('top').appendChild(checkAll);
+  // always there, not on the Company file row: that row needs a location set, and who publishes first has none (note 822)
+  const publish = button('Publish Company File…', 'secondary', () => post({ type: 'publish' }));
+  publish.title = 'Makes one file of your setup, to give everyone at your company.';
+  document.getElementById('top').append(checkAll, publish);
   function paintCheck() { checkAll.textContent = checking ? 'Checking all…' : 'Check all'; checkAll.disabled = checking; }
 
   // ---- the rows
@@ -116,7 +120,7 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   // The controls of today's claude row and of a profile's row, made again only when what they show changes: Connect
   // Claude's control on the row that has it; a profile's way's own on the others (Sign In for a Claude sign-in, Log
   // In and Device Code for ChatGPT, Change… for the rest, and after those and Connect Claude's control, but the
-  // company's: its sign-in profile, locked, has Sign In alone, note 133); and Rename and Remove on a profile the user
+  // company's: its sign-in profile, locked, has Sign In alone, note 821); and Rename and Remove on a profile the user
   // added (removable). A profile's buttons post { type: 'profile', action, id }, with its own id.
   function rowControl(v, r, withClaude) {
     const profile = isProfile(r.id), removable = profile && r.removable === true;
