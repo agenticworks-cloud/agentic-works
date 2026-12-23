@@ -35,8 +35,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.51"
-AGENTIC_WORKS_SHA256="0fd0a5218f854c0f315a2b40d658b1be89090a9ee7c950895f4a415bc5ed73af"
+AGENTIC_WORKS_VERSION="1.1.54"
+AGENTIC_WORKS_SHA256="00bfa6fc3b375cba7ca0d919165b81f3c2fb8127b4dea649a152fcc23b4f568e"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -1791,6 +1791,7 @@ WANTED_SETTINGS = {
     "workbench.editor.enablePreview": False,
     "workbench.editor.closeEmptyGroups": False,
     "workbench.statusBar.visible": False,  # no status bar (Sean, 2026-12-19; note 102)
+    "workbench.layoutControl.enabled": False,  # no layout icons at the title bar's right (Sean, 2026-12-22; note 102)
 }
 # --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
