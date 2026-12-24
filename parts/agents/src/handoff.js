@@ -11,6 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readSession } = require('./trimTranscripts');
 
 const BUDGET = 40000;             // tokens inline
 const CHARS_PER_TOKEN = 4;        // an estimate, as the meters make it for text with no tokenizer to hand
@@ -225,25 +226,33 @@ function textOf(turns, { agent, model, cwd, budget, file }) {
 
 /**
  * A Claude session's main thread across all its compactions, as the Agent SDK's messages. The SDK's reader starts at the
- * latest compaction (seen 2026-10-27: 102 of a session's 448 messages); the file keeps everything, and the thread is
- * followed back from its last message, `parentUuid` by `parentUuid`, through each compaction's `logicalParentUuid`, so
- * branches left by a rewind are not part of it. Null when there is no file.
+ * latest compaction (seen 2026-10-27: 102 of a session's 448 messages); the file, with what was trimmed off it (note 280),
+ * keeps everything, and the thread is followed back from its last message, `parentUuid` by `parentUuid`, through each
+ * compaction's `logicalParentUuid`, so branches left by a rewind are not part of it. In a copy of a trimmed session the
+ * copy's own lines hang on none of the older ones, which are the first session's: one that is in both goes on as it does
+ * there, and the compaction it was cut at follows what was said last. Null when there is no file.
  */
 async function claudeThread(id, { claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
   if (!/^[A-Za-z0-9_-]+$/.test(String(id || ''))) return null;
   const root = path.join(claudeDir, 'projects');
   let projects; try { projects = await fs.promises.readdir(root); } catch (_) { return null; }
-  let text = null;
-  for (const p of projects) { try { text = await fs.promises.readFile(path.join(root, p, id + '.jsonl'), 'utf8'); break; } catch (_) { /* not this project */ } }
-  if (text === null) return null;
+  const file = projects.map((p) => path.join(root, p, id + '.jsonl')).find((f) => fs.existsSync(f));
+  if (!file) return null;
   const by = new Map(); let last = null;
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    let o; try { o = JSON.parse(line); } catch (_) { continue; }
-    if (!o || typeof o.uuid !== 'string') continue;
-    by.set(o.uuid, o);
-    if ((o.type === 'user' || o.type === 'assistant') && !o.isSidechain) last = o.uuid;
-  }
+  try {
+    for await (const line of readSession(file)) {
+      if (!line) continue;
+      let o; try { o = JSON.parse(line); } catch (_) { continue; }
+      if (!o || typeof o.uuid !== 'string') continue;
+      if (o.forkedFrom && !o.parentUuid && !o.isSidechain) {
+        const words = JSON.stringify(o.message), same = [...by.values()].reverse().find((x) => x.timestamp === o.timestamp && x.subtype === o.subtype && JSON.stringify(x.message) === words);
+        if (same) o.parentUuid = same.parentUuid || same.logicalParentUuid;
+        else if (o.subtype === 'compact_boundary') o.logicalParentUuid = o.logicalParentUuid || last;
+      }
+      by.set(o.uuid, o);
+      if ((o.type === 'user' || o.type === 'assistant') && !o.isSidechain) last = o.uuid;
+    }
+  } catch (_) { return null; }   // unreadable: as if there were none
   const chain = []; const seen = new Set();
   for (let u = last; u && !seen.has(u);) {
     seen.add(u); const o = by.get(u); if (!o) break;

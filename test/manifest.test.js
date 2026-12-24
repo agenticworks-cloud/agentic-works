@@ -502,6 +502,15 @@ test('the agents sidebar is titled AI, with no Stop or Sessions… on its title 
   assert.ok(commands.includes('perch.stop') && commands.includes('perch.sessions'), 'the commands stay');
 });
 
+// An agent tab's title bar has one icon for a new tab and for the sessions to go back to, the + (Sean, 2026-12-23, of the +
+// and the clock: "can we merge into one icon?"); Sessions… is in its … menu, and in the Command Palette
+test("an agent tab's title bar has the + and no Sessions… icon, which is in its … menu", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const at = (command) => pkg.contributes.menus['editor/title'].filter((m) => m.command === command).map((m) => m.group);
+  assert.deepStrictEqual([at('perch.new'), at('perch.sessions')], [['navigation@1'], ['1_new@4']]);
+  assert.ok(!(pkg.contributes.menus.commandPalette || []).some((m) => m.command === 'perch.sessions' && m.when === 'false'));
+});
+
 // The Sessions view's Connections button (note 110): the Agents part's own command, which opens Agentic Works' page at
 // the Claude row; shown only while the part has found Agentic Works' command, just before Settings, never in the palette
 test('the agents sidebar links to the Connections page while Agentic Works is there', () => {

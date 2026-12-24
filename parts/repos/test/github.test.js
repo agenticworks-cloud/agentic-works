@@ -80,8 +80,8 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
   }
   // errors are told apart, and never carry the token
   {
-    const kindOf = async (status, headers = {}) => {
-      const gh = createClient({ fetch: fakeFetch(() => response(status, { message: 'Bad credentials ' + TOKEN }, headers)), token: async () => TOKEN });
+    const kindOf = async (status, headers = {}, message = 'Bad credentials ' + TOKEN) => {
+      const gh = createClient({ fetch: fakeFetch(() => response(status, { message }, headers)), token: async () => TOKEN });
       const e = await rejects(gh.listDir('o', 'r', ''));
       assert.ok(e instanceof GitHubError, String(e));
       assert.ok(!e.message.includes(TOKEN), 'no token in ' + e.message);
@@ -101,6 +101,22 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual((await kindOf(500)).kind, 'other');
     const both = await kindOf(403, { 'X-GitHub-SSO': 'required; url=https://github.com/orgs/y/sso', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' });
     assert.strictEqual(both.kind, 'sso', 'SSO wins over rate');
+    // the secondary limit (too much at once) may be a 403 too, with calls left in the hour: its words, or a time to come
+    // back, tell it from a refusal, and the hour's reset is not that time
+    const left = { 'x-ratelimit-remaining': '4990', 'x-ratelimit-reset': '1700000000' };
+    for (const status of [403, 429]) {
+      const soon = await kindOf(status, { ...left, 'retry-after': '90' });
+      assert.strictEqual(soon.kind, 'rate');
+      assert.ok(Math.abs(soon.retryAt - Date.now() - 90e3) < 10e3, `${status}: in 90 seconds, not ${soon.retryAt}`);
+      for (const words of ['You have exceeded a secondary rate limit. Please wait a few minutes before you try again.', 'Secondary rate limit exceeded']) {
+        const some = await kindOf(status, left, words);
+        assert.deepStrictEqual([some.kind, some.retryAt], ['rate', undefined], `${status}: no time given, none said`);
+      }
+      const spent = await kindOf(status, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000', 'retry-after': '90' });
+      assert.strictEqual(spent.retryAt.getTime(), 1700000000 * 1000, `${status}: no calls left, so not before the hour's reset`);
+    }
+    const refused = await kindOf(403, left, 'You need at least read:org scope or user scope to list your organizations.');
+    assert.deepStrictEqual([refused.kind, refused.status], ['other', 403], 'a scope the token lacks is no limit');
   }
   // review fixes: an empty repo's root is a 404 "This repository is empty."; a submodule is listed as a file
   {

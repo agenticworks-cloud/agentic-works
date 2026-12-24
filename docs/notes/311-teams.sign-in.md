@@ -77,13 +77,15 @@ then `…/token`, with chirp's app id and no secret (a public client).
   opens `https://microsoft.com/devicelogin`. The code and link are also in
   a notification *(builder's call)*, unless a page of Agentic Works shows
   them instead (Get started, or Connections).
-- chirp polls the token endpoint at the interval Microsoft returns,
-  until the code expires.
+- chirp polls the token endpoint at the interval Microsoft returns, or
+  after the longer wait a 429 asks for, until the code expires.
 - Tokens go in the editor's secret storage (`context.secrets`, key
   `chirp.deviceCode.tokens`): access token, refresh token, expiry, tenant
   id, and since then the app's id and what was granted. chirp refreshes
   them itself with the same rules as the token file in 310: a minute
-  before expiry, one in-flight refresh, a 401 refreshes once.
+  before expiry, one in-flight refresh, a 401 refreshes once. Told that
+  it asks too often, it waits
+  ([below](#an-answer-that-isnt-about-the-sign-in-keeps-it-2026-12-23)).
 - Secret storage is shared by all windows of the editor. When one window
   refreshes, the others reread it (`context.secrets.onDidChange`).
 
@@ -259,12 +261,40 @@ Each case gets a message in the sidebar, with the next step
 | Personal Microsoft account | device code (the editor's error isn't told apart: `auto` moves on to a sign-in code) | "chirp needs a work or school Microsoft 365 account." |
 | App misconfigured (`AADSTS7000218` / `invalid_client`: public client flows off) | device code | "The app's registration doesn't allow sign-in codes (AADSTS7000218): it needs "Allow public client flows"." Logged in full. A setup mistake on the app's side, chirp's or a company's own, fixed in Entra. |
 | Network down while polling or refreshing | editor, device code, token file | keep the tokens; "Offline, retrying", with backoff as in 310. With the editor's sign-in, once its session has run out too, chirp may show as signed out until the network is back ([note 110](110-connections.md#teams)) |
-| Refresh token refused (`invalid_grant`, or any other refusal but a 5xx) | device code | tokens deleted; "Signed out: sign in again", with the **Sign in** button |
+| Microsoft answers a refresh with a 429, "too many requests" (since 2026-12-23) | device code | keep the tokens; "Teams is throttling, retrying", and no refresh before the time it gives has passed ([below](#an-answer-that-isnt-about-the-sign-in-keeps-it-2026-12-23)) |
+| Another answer that says nothing about the sign-in: a 5xx, a 408, a proxy's or a captive portal's page, one without a token (since 2026-12-23, but for the 5xx) | device code | as with the network down |
+| Refresh token refused (`invalid_grant`, or another error code of Microsoft's own in a 4xx) | device code | tokens deleted; "Signed out: sign in again", with the **Sign in** button |
 | Graph returns 401 | editor | ask for the session again without prompting (`getSession` with `silent: true`), retry once; if no session comes back: **Sign in** button |
 | Graph returns 401 | device code, token file | refresh once, retry once, as in 310 |
 | Window reloads mid sign-in | device code | the flow is dropped; the sidebar shows **Sign in** |
 | Secret storage unavailable (on Linux, no keyring) | device code | "chirp couldn't save your sign-in: the editor's secret storage isn't available. On Linux, install a keyring such as gnome-keyring." |
 | Token file's login lacks channel permissions (403 on teams) | token file | Teams section: "Channels need permissions this login doesn't have." |
+
+### An answer that isn't about the sign-in keeps it (2026-12-23)
+
+Until then every answer to a device-code refresh but a 5xx was read as a refusal, so Microsoft's "too many requests" (a
+429) deleted the tokens and signed people out of Teams and Email, in every window. So did a 408 and a proxy's page.
+
+- **Only an error code of Microsoft's own, in a 4xx, is a refusal**, but for a 408, a 429 and `temporarily_unavailable`.
+  `invalid_grant` always is one.
+- **After a 429, nothing in the window asks for a refresh until its `Retry-After` has passed**: neither the pollers, nor
+  Send, nor a 401, nor Email. With none given, it is 5 s, doubling to 5 minutes until a refresh works. Microsoft
+  [asks for both](https://learn.microsoft.com/en-us/entra/architecture/resilience-daemon-app): no request before that
+  time, and at least 5 s without one. The caller gets what Graph's own 429 gives, with the time left, so each waits by
+  the rules it already had, but for Send in Teams, which now waits a minute at most, as Email's does
+  ([note 310](310-teams.design.md#sending)). A sign-in or a refresh made in another window ends the wait: its token
+  needs no refresh.
+- **The last 50 ms of a wait count as passed.** A timer can end a millisecond before the clock's time, and a message
+  that had waited it out, and tries only once more, was then refused about one time in six.
+- **A window that starts then is signed in**, as one that starts offline is. It says "Teams is throttling, retrying",
+  and the first poll that gets through learns who is signed in.
+- **While the code waits to be entered**, a 429 keeps it waiting, for as long as Microsoft asks. A wait past the code's
+  life ends it at once, with "Sign-in code expired."
+- **Each window hears its own 429** *(builder's call)*: the wait isn't shared, so with four windows open Microsoft gets
+  four requests, one from each, before they all wait.
+
+The token file was right already: there a 429 is "Offline, retrying". Built on the branch `four-fixes`, from local main
+at `0d8532a0`, merged locally into main in `99206757` and included in 1.1.56.
 
 ## Registering chirp's app (Sean, once)
 

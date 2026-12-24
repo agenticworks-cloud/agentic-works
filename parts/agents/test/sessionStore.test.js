@@ -5,7 +5,7 @@
 process.exitCode = 1;
 require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
-const fs = require('fs'); const os = require('os'); const path = require('path');
+const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib');
 const S = require('../src/sessionStore');
 
 const NOW = Date.parse('2026-09-29T19:40:00Z');
@@ -52,6 +52,7 @@ function rollout(home, day, id, lines, mtime) {
   assert.deepStrictEqual(got.map((s) => [s.kind, s.id, s.title, s.named, s.updatedAt]), [['codex', 'bbb', 'newest one', false, NOW - M], ['codex', 'fff', 'x'.repeat(S.MAX_TITLE), false, NOW - 3 * H], ['codex', 'aaa', 'oldest one', false, NOW - 2 * D]], 'this directory\'s own threads, newest first');
   assert.deepStrictEqual(S.listCodex({ dir: '/w', home, limit: 2 }).map((s) => s.id), ['bbb', 'fff']);
   assert.deepStrictEqual(got.map((s) => path.relative(home, s.file)), ['sessions/2026/09/29/rollout-2026-09-29T12-00-00-bbb.jsonl', 'sessions/2026/09/28/rollout-2026-09-28T12-00-00-fff.jsonl', 'sessions/2026/09/27/rollout-2026-09-27T12-00-00-aaa.jsonl'], 'each with the file it is read from');
+  assert.deepStrictEqual(got.map((s) => s.size), got.map((s) => fs.statSync(s.file).size), 'and how big that is (note 280)');
   assert.deepStrictEqual(S.listCodex({ home }).map((s) => s.id), ['bbb', 'fff', 'ccc', 'aaa'], 'every directory, when none is given');
 
   // a first message further in than the instructions are long is still found
@@ -78,8 +79,8 @@ function rollout(home, day, id, lines, mtime) {
   const calls = [];
   const sdk = {
     listSessions: async (o) => { calls.push(['list', o]); return [
-      { sessionId: 'c-1', summary: 'Perch session name and loading', customTitle: 'Perch session name and loading', lastModified: NOW - 2 * M, firstPrompt: 'how do i change the session name' },
-      { sessionId: 'c-2', summary: 'continue', lastModified: NOW - 4 * H },
+      { sessionId: 'c-1', summary: 'Perch session name and loading', customTitle: 'Perch session name and loading', lastModified: NOW - 2 * M, firstPrompt: 'how do i change the session name', fileSize: 90000000 },
+      { sessionId: 'c-2', summary: 'continue', lastModified: NOW - 4 * H, fileSize: 70000 },
       { sessionId: 'c-3', summary: '', firstPrompt: ' only a \n first prompt ', lastModified: NOW - 9 * D },
       { sessionId: 'c-4', summary: '', lastModified: NOW },
       { summary: 'no id', lastModified: NOW },
@@ -92,10 +93,10 @@ function rollout(home, day, id, lines, mtime) {
   const proj = (name, id) => { const d = path.join(claudeHome, 'projects', name); fs.mkdirSync(d, { recursive: true }); const f = path.join(d, id + '.jsonl'); fs.writeFileSync(f, '{}\n'); return f; };
   const f1 = proj('-w', 'c-1'), f2 = proj('-w-shortened-abc123', 'c-2');
   assert.deepStrictEqual(await S.listClaude({ dir: '/w', limit: 7, sdk, claudeHome }), [
-    { kind: 'claude', id: 'c-1', title: 'Perch session name and loading', named: true, updatedAt: NOW - 2 * M, file: f1 },
-    { kind: 'claude', id: 'c-2', title: 'continue', named: false, updatedAt: NOW - 4 * H, file: f2 },
-    { kind: 'claude', id: 'c-3', title: 'only a first prompt', named: false, updatedAt: NOW - 9 * D, file: '' },
-  ], 'a session with nothing to call it is left out');
+    { kind: 'claude', id: 'c-1', title: 'Perch session name and loading', named: true, updatedAt: NOW - 2 * M, file: f1, size: 90000000 },
+    { kind: 'claude', id: 'c-2', title: 'continue', named: false, updatedAt: NOW - 4 * H, file: f2, size: 70000 },
+    { kind: 'claude', id: 'c-3', title: 'only a first prompt', named: false, updatedAt: NOW - 9 * D, file: '', size: undefined },
+  ], 'a session with nothing to call it is left out; each with its size, where the SDK says it');
   // a file holding a title and no conversation, which `claude -p` told to keep no session has left,
   // is no session, and takes no place among the newest asked for (Sean, 2026-12-22: 1,655 of them hid a day's sessions)
   {
@@ -131,10 +132,10 @@ function rollout(home, day, id, lines, mtime) {
 
   // ---- forking: a Claude session copied into a new one, through the Agent SDK; Codex's SDK has no way to
   const forks = [];
-  const fsdk = { forkSession: async (id, o) => { forks.push([id, o]); return { sessionId: 'c-9' }; } };
-  assert.deepStrictEqual(await S.forkSession('claude', 'c-2', { dir: '/w', sdk: fsdk, title: '  gate run  (fork) ' }), { id: 'c-9', title: 'gate run (fork)' });
+  const fsdk = { forkSession: async (id, o) => { forks.push([id, o]); return { sessionId: 'c-9' }; } }, claudeDir = path.join(home, 'no-claude');
+  assert.deepStrictEqual(await S.forkSession('claude', 'c-2', { dir: '/w', sdk: fsdk, claudeDir, title: '  gate run  (fork) ' }), { id: 'c-9', title: 'gate run (fork)' });
   assert.deepStrictEqual(forks.pop(), ['c-2', { dir: '/w', title: 'gate run (fork)' }], 'the whole conversation, under the new name');
-  assert.deepStrictEqual(await S.forkSession('claude', 'c-2', { dir: '/w', sdk: fsdk, title: 'gate run (fork)', upTo: 'a-7' }), { id: 'c-9', title: 'gate run (fork)' });
+  assert.deepStrictEqual(await S.forkSession('claude', 'c-2', { dir: '/w', sdk: fsdk, claudeDir, title: 'gate run (fork)', upTo: 'a-7' }), { id: 'c-9', title: 'gate run (fork)' });
   assert.deepStrictEqual(forks.pop(), ['c-2', { dir: '/w', title: 'gate run (fork)', upToMessageId: 'a-7' }], 'up to and including that message (note 221)');
   await assert.rejects(S.forkSession('codex', 'x', { dir: '/w' }), /Codex sessions cannot be forked here/);
   await assert.rejects(S.forkSession('claude', '', { dir: '/w', sdk: fsdk }), /has not started yet/);
@@ -285,8 +286,8 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
       assert.deepStrictEqual((await S.loadTranscript('claude', id, { dir: '/u', sdk: moved, claudeDir: noClaude })).events, [{ kind: 'user', text: 'hi ' + id, queued: false }, { kind: 'text', text: 'hello' }], id + ': its transcript, asked from the tab\'s folder');
       assert.deepStrictEqual(await S.titleOf('claude', id, { dir: '/u', sdk: moved }), { title: 'log/telemetry', named: true }, id + ': its title');
       assert.strictEqual(await S.renameSession('claude', id, 'telemetry', { dir: '/u', sdk: moved }), 'telemetry', id + ': renamed');
-      assert.deepStrictEqual(await S.forkSession('claude', id, { dir: '/u', sdk: moved }), { id: 'c-fork', title: '' }, id + ': forked');
-      await S.deleteSession('claude', id, { dir: '/u', sdk: moved });
+      assert.deepStrictEqual(await S.forkSession('claude', id, { dir: '/u', sdk: moved, claudeDir: noClaude }), { id: 'c-fork', title: '' }, id + ': forked');
+      await S.deleteSession('claude', id, { dir: '/u', sdk: moved, claudeDir: noClaude });
     }
     const asks = (verb, id) => said.filter((c) => c[0] === verb && c[1] === id).map((c) => c[2] && c[2].dir);
     assert.deepStrictEqual(['messages', 'rename', 'fork', 'delete'].map((v) => asks(v, 'c-home')), [['/u'], ['/u'], ['/u'], ['/u']], 'found from the tab\'s folder: asked from there, once');
@@ -406,7 +407,27 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
       ], 'named by the meta file, finished when the parent has its result, the rest at it');
       assert.deepStrictEqual([u.subagents[0].first, u.subagents[0].last], [Date.parse('2026-10-27T09:30:00Z'), Date.parse('2026-10-27T09:31:00Z')]);
       assert.deepStrictEqual([await S.claudeSessionUsage('c-none', { claudeDir }), await S.claudeSessionUsage('../x', { claudeDir }), await S.claudeSessionUsage('c-u', { claudeDir: path.join(claudeDir, 'nowhere') })], [null, null, null]);
-      assert.deepStrictEqual(S.claudeThreadUsage('').summary, { model: '', effort: '', turns: 0, tokens: { input: 0, cached: 0, output: 0 } });
+      assert.deepStrictEqual((await S.claudeThreadUsage([])).summary, { model: '', effort: '', turns: 0, tokens: { input: 0, cached: 0, output: 0 } });
+      // a prompt that comes twice counts once, by its time and words: a copy has another uuid for it than what was trimmed off the first session
+      const said = (uuid, at, text) => rec({ type: 'user', uuid, timestamp: `2026-10-27T09:0${at}:00Z`, message: { role: 'user', content: text } }), turns = async (...l) => (await S.claudeThreadUsage(l)).summary.turns;
+      assert.deepStrictEqual([await turns(said('a', 1, 'go on'), said('b', 1, 'go on')), await turns(said('a', 1, 'go on'), said('b', 2, 'go on'), said('c', 2, 'and then?'))], [1, 3]);
+      // the same session trimmed (note 280): its older parts in dated files beside it, the first zipped, a response across the
+      // two, and the first prompt in the session's own file too, as a compaction may keep it
+      const ID = 'aaaaaaaa-1111-4222-8333-444444444444', ID2 = 'bbbbbbbb-1111-4222-8333-444444444444', live = path.join(proj, ID + '.jsonl'), text = (...l) => l.join('\n') + '\n';
+      for (const end of ['', '.jsonl']) fs.renameSync(path.join(proj, 'c-u' + end), path.join(proj, ID + end)); const all = fs.readFileSync(live, 'utf8').split('\n');
+      const first = live + '.until-2026-10-26.gz', second = live + '.until-2026-10-27', others = path.join(proj, ID2 + '.jsonl.until-2026-10-26');
+      fs.writeFileSync(first, zlib.gzipSync(text(...all.slice(0, 2)))); fs.writeFileSync(second, text(...all.slice(2, 6))); fs.writeFileSync(others, text(all[5]));
+      fs.writeFileSync(live, [all[0], ...all.slice(6)].join('\n'));
+      assert.deepStrictEqual(await S.claudeSessionUsage(ID, { claudeDir }), { ...u, main: { ...u.main, thread: ID } }, 'what it was before');
+      fs.writeFileSync(first, 'no zip');
+      assert.deepStrictEqual((await S.claudeSessionUsage(ID, { claudeDir })).main.turns, 2, 'a part that can\'t be read: what the rest says');
+      // deleting the session deletes its parts, and no other's; one that isn't deleted keeps them
+      const sdk = (deleteSession) => ({ deleteSession });
+      await assert.rejects(S.deleteSession('claude', ID, { claudeDir, sdk: sdk(async () => { throw new Error('no'); }) }), /no/); assert.ok(fs.existsSync(second));
+      await S.deleteSession('claude', ID, { claudeDir, sdk: sdk(async () => fs.rmSync(live)) }); assert.deepStrictEqual(fs.readdirSync(proj).sort(), [ID, ID2 + '.jsonl.until-2026-10-26']);
+      // and one that Claude Code has still, wherever it keeps it, is asked of the SDK; one that can't say is an error, not a no
+      const info = { getSessionInfo: async (id) => (id === 'c-v' ? { sessionId: id } : undefined) };
+      assert.deepStrictEqual([await S.claudeKnows('c-v', { sdk: info }), await S.claudeKnows('c-u', { sdk: info })], [true, false]); await assert.rejects(S.claudeKnows('c-v', { sdk: {} }));
     } finally { fs.rmSync(claudeDir, { recursive: true, force: true }); }
   }
 

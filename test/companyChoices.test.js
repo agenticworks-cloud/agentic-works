@@ -15,6 +15,7 @@ const memento = (init = {}) => { const m = new Map(Object.entries(init)); return
 const company = {
   parts: { agents: true, email: true, jira: true, pullRequests: true, repos: false, teams: true },
   statusBar: false, newTabs: { claude: true, codex: false }, stepsOff: ['a', 'b'],
+  trimTranscripts: { enabled: true, days: 14, megabytes: 50 },
 };
 const empty = () => ({ chosen: {}, written: {} });
 // a record; one of an install names the User folder of its VS Code, the one all shared before names none
@@ -28,7 +29,8 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   assert.deepStrictEqual(Object.keys(TRACKED).sort(), ['activityBar',
     'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.agents.enabled',
     'agenticWorks.email.enabled', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.jira.enabled',
-    'agenticWorks.pullRequests.enabled', REPOS, 'agenticWorks.teams.enabled', 'workbench.statusBar.visible']);
+    'agenticWorks.pullRequests.enabled', REPOS, 'agenticWorks.teams.enabled',
+    'agents.trimTranscripts.days', 'agents.trimTranscripts.enabled', 'agents.trimTranscripts.megabytes', 'workbench.statusBar.visible']);
   assert.strictEqual(companyValue(company, REPOS), false);
   assert.strictEqual(companyValue(company, 'workbench.statusBar.visible'), false);
   assert.strictEqual(companyValue(company, 'agenticWorks.agents.codexTabButton'), false);
@@ -38,6 +40,13 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   assert.strictEqual(companyValue({ ...company, stepsOff: null }, 'agenticWorks.getStarted.stepsOff'), undefined);
   assert.strictEqual(companyValue({}, REPOS), undefined);
   assert.strictEqual(companyValue(company, 'editor.fontSize'), undefined);
+  // old transcripts trimmed (note 280): the switch and each limit on its own; a limit under its least is no value
+  const trims = (trimTranscripts) => ['enabled', 'days', 'megabytes'].map((k) => companyValue({ trimTranscripts }, 'agents.trimTranscripts.' + k));
+  assert.deepStrictEqual(trims({ enabled: false, days: 14, megabytes: 50 }), [false, 14, 50]);
+  assert.deepStrictEqual(trims({ enabled: true, days: 7, megabytes: 5 }), [true, 7, 5]);
+  assert.deepStrictEqual(trims({ enabled: 1, days: 6, megabytes: 4 }), [undefined, undefined, undefined]);
+  assert.deepStrictEqual(trims({ days: '14', megabytes: null }), [undefined, undefined, undefined]);
+  assert.deepStrictEqual(trims(undefined), [undefined, undefined, undefined]);
 
   // companyField, the other way: each tracked setting's place in the company file, read back by companyValue
   assert.deepStrictEqual(companyField(REPOS), ['parts', 'repos']);
@@ -56,7 +65,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   for (const key of Object.keys(TRACKED)) {
     const at = companyField(key);
     assert.ok(at, `${key} has a field`);
-    const value = key.endsWith('stepsOff') ? ['codebase'] : key === 'activityBar' ? ['explorer', 'ai'] : true;
+    const value = key.endsWith('stepsOff') ? ['codebase'] : key === 'activityBar' ? ['explorer', 'ai'] : /days|megabytes/.test(key) ? 30 : true;
     const c = {};
     let o = c;
     at.slice(0, -1).forEach((k) => { o = o[k] = {}; });
@@ -288,6 +297,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   calls.length = 0;
   const values = { [REPOS]: true, 'workbench.statusBar.visible': true, 'agenticWorks.agents.codexTabButton': false,
     'agenticWorks.agents.claudeTabButton': true, 'agenticWorks.agents.enabled': true, 'agenticWorks.email.enabled': true,
+    'agents.trimTranscripts.enabled': true, 'agents.trimTranscripts.days': 14, 'agents.trimTranscripts.megabytes': 50,
     'agenticWorks.jira.enabled': true, 'agenticWorks.pullRequests.enabled': true, 'agenticWorks.teams.enabled': true,
     'agenticWorks.getStarted.stepsOff': [] };
   d = await apply(empty(), company, {
@@ -628,6 +638,26 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
       await stopSharedHelper({ home, mainPid, command, kill: (p) => stopped.push([p, mainPid]) });
     }
     assert.deepStrictEqual(stopped, [[77, 4321]]);
+  }
+
+  // The installer reads these records too: a status bar the person turned back on is out of settings.json, and one that
+  // was never written looks the same (note 810, Put back to VS Code's default). Its helper run on a record as it is
+  // written here: the choice counts for this VS Code's settings, and for no other's
+  if (process.platform !== 'win32' && !spawnSync('python3', ['--version']).error) {
+    const home = path.join(dir, 'home-installer'), BAR = 'workbench.statusBar.visible';
+    const afterInstaller = (user) => {
+      fs.mkdirSync(user, { recursive: true });
+      fs.writeFileSync(path.join(user, 'settings.json'), '{"editor.fontSize": 15}');
+      const r = spawnSync('python3', ['-I', path.join(__dirname, '..', 'installer', 'agentic-works-install-helper'), 'vscode-settings'],
+        { encoding: 'utf8', env: { ...process.env, HOME: home, AGENTIC_WORKS_VSCODE_USER_DIR: user } });
+      assert.strictEqual(r.status, 0, r.stderr);
+      return JSON.parse(fs.readFileSync(path.join(user, 'settings.json'), 'utf8'))[BAR];
+    };
+    const [mine, other] = ['mine', 'other'].map((n) => path.join(home, n, 'User'));
+    const install = installOf({ globalState: memento(), globalStorageUri: { fsPath: path.join(mine, 'globalStorage', 'agenticworks.agentic-works') } }, { home });
+    changeChoices(install, (data) => noteChange(data, BAR, true, {}, defaultFor(BAR, true)));
+    assert.strictEqual(afterInstaller(mine), undefined, 'left on, as the person turned it');
+    assert.strictEqual(afterInstaller(other), false);
   }
 
   console.log('companyChoices tests passed');

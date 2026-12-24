@@ -12,8 +12,9 @@ it or change it with a Jira MCP server.
 jay is not made by or affiliated with Atlassian.
 
 - **Sidebar:** jay's icon in the Activity Bar. Needs you on top, then a
-  search box, a project picker and a period picker, then the tree. The
-  badge counts what needs you (see "Needs you").
+  search box, two folders (the open tickets assigned to you, and the
+  ones you filed), a project picker and a period picker, then the tree.
+  The badge counts what needs you (see "Needs you").
 - **Ticket tabs:** the path, title, fields, description and comments,
   all editable in place, and the ticket's sub-tasks (an epic's child
   issues) to open. Nothing is sent to Jira until you act.
@@ -76,17 +77,26 @@ jay works with Jira Cloud only. There are three ways to sign in:
   so (for pages, nothing: jay records no page views). The Confluence
   list has no times, because its search doesn't give when a page was
   viewed.
+- **Assigned to me** and **Filed by me:** two folders of open tickets,
+  from every project, whatever the pickers below them say. Filed by me
+  has the ones you filed that someone else has, or nobody yet. Click a
+  folder to open or shut it. Both start shut, and one you open stays
+  open, after a reload too; a shut one asks Jira nothing. The newest
+  change comes first, 25 tickets at a time, with **More**. They are away
+  while you search. A project Jira doesn't let you see is missing, even
+  if you filed there.
 - **Project picker:** type to filter by key or name. Your 5 most
   recent projects come first.
 - **Period picker:** a quarter or a current sprint; with `jira.period`,
   any sprint or a fix version instead (see "Periods").
-- **Mine | All**, at the end of the account line. Mine shows every
-  epic that holds something of yours, with its whole tree; other
-  people's tickets show in grey. Where only other people have tickets,
-  it says "Nothing of yours here", with a "Show all" link. All shows
-  every epic, Unclaimed first, then Claimed.
+- **Mine | All**, beside the period picker. Mine shows every epic that
+  holds something of yours, with its whole tree. Where only other people
+  have tickets, it says "Nothing of yours here", with a "Show all" link.
+  All shows every epic, Unclaimed first, then Claimed.
+- **Whose a ticket is** shows in its number: green for yours, purple for
+  someone else's, no colour for one nobody has.
 - **Columns:** each row shows the columns in `jira.columns`. The
-  default is key, summary, assignee and status; you can add type,
+  default is key, summary and status; you can add assignee, type,
   priority, due, labels and estimate.
 
 The tree is cached, so it shows at once when the window opens, then
@@ -163,12 +173,13 @@ each one under its epic, with "No epic" last, its open tickets first.
 
 ## Which view opens a ticket
 
-`jira.ticketView` decides what a click opens, in the tree, in "Jira
-results" and on "Open KEY".
+`jira.ticketView` decides what a click opens, in the tree, in the two
+folders, in "Jira results" and on "Open KEY".
 
-- **`atlassian` (the default):** the issue page of Atlassian's own
-  extension, "Atlassian: Jira, Rovo Dev, Bitbucket"
-  (`atlassian.atlascode`). jay keeps its sidebar.
+- **`jay` (the default):** jay's own ticket tab, described below.
+- **`atlassian`:** the issue page of Atlassian's own extension,
+  "Atlassian: Jira, Rovo Dev, Bitbucket" (`atlassian.atlascode`). jay
+  keeps its sidebar.
 - **A soft dependency:** jay doesn't require that extension. If it
   isn't installed, or its command fails, jay opens its own tab instead
   and says "Opened in jay's view: <reason>" once per window.
@@ -183,9 +194,6 @@ results" and on "Open KEY".
   for its own tab. While the Atlassian page of a ticket jay opened is the
   active tab, it is the ticket in front; closing that page removes its
   file.
-- **`jay`:** jay's own ticket tab, described below. Set
-  `"jira.ticketView": "jay"` in your settings to always use it, for
-  example if the Atlassian extension changes.
 
 ## Editing in the tab
 
@@ -290,8 +298,9 @@ A ticket lights up until you open it:
 
 jay sees these only on the tickets it polls: the tree, your open tabs,
 and tickets assigned to you anywhere on the site. A mention on a ticket
-outside those isn't seen. These don't add to the badge; Needs you's
-rows do, and they see the whole site.
+outside those, such as one in Filed by me from another project, isn't
+seen. These don't add to the badge; Needs you's rows do, and they see
+the whole site.
 
 ## The agent hook
 
@@ -364,8 +373,8 @@ the copies, the cache, the current files and `seen.json`, and empties Needs you'
 | `jira.quarter.fiscalYearStart` | `1` | The month the fiscal year starts, 1 to 12 |
 | `jira.quarter.patterns` | `["label:FY{YYYY}Q{Q}", "label:FY{YY}-Q{Q}", "summary:[Q{Q}FY{YY}]"]` | How epics mark their quarter |
 | `jira.placeholderAssignees` | `[]` | Display names or account ids that count as unclaimed, for example `["Team Queue"]` |
-| `jira.columns` | `["key", "summary", "assignee", "status"]` | Row columns, in order; also `type`, `priority`, `due`, `labels`, `estimate` |
-| `jira.ticketView` | `atlassian` | What a click opens: `atlassian`, the Atlassian extension's issue page (jay's tab if it isn't installed or fails), or `jay`, jay's own tab |
+| `jira.columns` | `["key", "summary", "status"]` | Row columns, in order; also `assignee`, `type`, `priority`, `due`, `labels`, `estimate` |
+| `jira.ticketView` | `jay` | What a click opens: `jay`, jay's own tab, or `atlassian`, the Atlassian extension's issue page (jay's tab if it isn't installed or fails) |
 | `jira.agentFiles` | `true` | Write each open ticket to `~/.cache/agentic-works/copies/jira` for an agent |
 | `jira.confluence.enabled` | `true` | Show the Jira \| Confluence switch and poll Confluence mentions |
 

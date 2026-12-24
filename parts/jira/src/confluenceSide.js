@@ -44,7 +44,7 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
 
 /**
  * @param o.s, o.me          extension.js's state and its `me` object
- * @param o.needSignIn(reason), o.signedOutElsewhere(), o.ensureSession()   extension.js's
+ * @param o.needSignIn(reason), o.signedOutElsewhere(), o.ensureSession(), o.replaced(auth)   extension.js's
  * @param o.searchUsers(q)   the Jira api's users(q), for @-mentions in page comments
  * @param o.onWrote(pageId)  optional: a comment or reply was saved on the page (Needs you's answer)
  * @param o.onReady()        optional: the probe said whether Confluence is there for this sign-in
@@ -77,6 +77,7 @@ function createConfluenceSide(o) {
   const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
     isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
+    noConfluence: () => (s.running && s.conf ? s.conf.note : null),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
   const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId });
 
@@ -105,6 +106,7 @@ function createConfluenceSide(o) {
       await fn(c, g);
       setNote(name, 'offline', null);
     } catch (e) {
+      if (!live(c, g)) return;
       if (e instanceof SignInNeeded) { if (e.reason !== WAIT) o.needSignIn(e.reason); return; }
       if (isUnavailable(e)) { unavailable(c); return; }
       if (e && e.name === 'Offline') setNote(name, 'offline', OFFLINE);
@@ -178,7 +180,7 @@ function createConfluenceSide(o) {
       loading: { spaces: false, tree: false, mine: false }, treeSeq: 0, busy: new Set() };
     s.conf = c;
     if (access === 'none') { c.available = false; c.note = NOT_YET; return; }
-    c.api = createConfluence(createHttp({ auth, fetch: o.fetch, base: () => auth.wikiBaseUrl(), product: 'Confluence', unavailableOn401: true }), auth);
+    c.api = createConfluence(createHttp({ auth, fetch: o.fetch, base: () => auth.wikiBaseUrl(), product: 'Confluence', unavailableOn401: true, replaced: o.replaced(auth) }), auth);
   }
   /** Starts the probe; the other pollers start once it says Confluence is there. */
   function start() { if (s.conf && s.conf.api && s.conf.available === null) probePoller.start(); }

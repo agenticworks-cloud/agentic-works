@@ -182,7 +182,9 @@ GANNET
 - Order: by owner name, then by account (`contoso`, `contoso-sean`, `contoso-team`, `seanahn`), as Sean listed them.
   Owner names are compared ignoring case, as GitHub does. *(builder's call)*
 - If `/user/orgs` fails for an account (a token without `read:org`, say), its owners still come from its repos;
-  none of them starts expanded as an organization. *(builder's call)*
+  none of them starts expanded as an organization. *(builder's call)* *(Since 2026-12-23 only when GitHub refuses: after
+  any other failure the organizations last read stand,
+  [below](#organizations-github-cant-be-asked-for-stay-2026-12-23).)*
 - Repo names drop the owner: `reliability-kit`, not `contoso/reliability-kit`. *(Sean)*
 - **Each owner node lists its recent repos, then an All repos link** that expands to every repo of that owner the
   account can reach. *(Sean: "per owner")* Recent per owner works as before (repos used in Gannet first, then
@@ -376,7 +378,8 @@ and workspaces stays as 0.3.0 describes.
 **Add folder…**. *(Sean: "no indication of the trees are being loaded up")* *(2026-12-02, in 1.1.33: only a first start
 and ⟳ wait for GitHub. The accounts, and each one's organizations and recently pushed repos, are kept on disk
 (`accounts.json`, `owners-<login>.json`), so a later start draws the owners at once from the last fetch, fetches them
-again behind, and draws them again only if something changed; an account that fetch fails for keeps its rows)*
+again behind, and draws them again only if something changed; an account that fetch fails for keeps its rows, and since
+2026-12-23 [its organizations](#organizations-github-cant-be-asked-for-stay-2026-12-23) when only they can't be read)*
 
 An early look (as it is now: [README.md](../../parts/repos/README.md#what-you-see)):
 
@@ -1661,7 +1664,9 @@ the partial folders removed on start; the setting is retired, and a folder alrea
 
 - A gh account whose `gh auth token` fails, or any account whose token GitHub refuses (401): the account node
   shows **signed out**, with **Sign in** (VS Code accounts) or a note to run `gh auth login` (gh accounts).
-- Rate limit (403/429 with the rate-limit headers): the node shows the error and when to try again.
+- Rate limit (403/429 with the rate-limit headers): the node shows the error and when to try again. *(Since 2026-12-23
+  the secondary limit too, for too much at once. It may be a 403 with calls left in the hour, told from a refusal by its
+  words or its `Retry-After`; the time shown is that one, or none, not the hour's reset.)*
 - An org that enforces SAML SSO and has not authorized the token: GitHub answers 403 with an `X-GitHub-SSO`
   header. The node says the org needs authorizing, with **Authorize** opening the URL from that header. In All
   repos, such orgs' repos are simply missing (GitHub leaves them out); a 403 with the SSO header on any call is
@@ -1675,6 +1680,34 @@ the partial folders removed on start; the setting is retired, and a folder alrea
   ("Loading", above). While an account is in error, the GitHub section starts with **All connections…**, which opens
   the Connections page (since 1.1.23). The rest: [note 110](110-connections.md#repos).
 - Clone failure: git's last error line in the notification; the partial folder is removed.
+
+### Organizations GitHub can't be asked for stay (2026-12-23)
+
+An account's recently pushed repos and its organizations are read together. Until then any failure of the second read, a
+rate limit or an outage say, was taken for "in none", in the sidebar and on disk. So an organization with no repo pushed
+lately went from the sidebar, and was missing at the next start too, until a later read worked.
+
+- **Only a refusal means none:** a 403 that is neither a limit nor SSO. By
+  [GitHub's documentation](https://docs.github.com/en/rest/orgs/orgs#list-organizations-for-the-authenticated-user)
+  that is the answer to a token without `read:org`, such as those of VS Code's own sign-in, which Repos asks for `repo`
+  alone. For these "none" is kept, as before, so that a start draws at once.
+- **After any other failure the organizations known so far stand:** those this window has read, else those kept on disk.
+  The repos read beside them are drawn all the same.
+- **Nothing is saved then,** so a failure is never kept as an answer. With none kept yet, the next time the rows are
+  drawn afresh they wait for GitHub, as at a first start.
+
+*(The rules are my calls.)* **Known limits:**
+
+- When a first start can't read the organizations, one with no repo pushed lately is missing, and nothing says so,
+  until ⟳, a new window, or the next thing that draws the rows afresh, such as a checkout or a pin.
+- An organization missing from an answer that did come still goes. By
+  [GitHub's documentation](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api) a list can
+  leave out an organization that requires SSO the token isn't authorized for, and give its id only in a header
+  (`X-GitHub-SSO: partial-results`). It doesn't say whether the list of organizations does so, and Repos reads that
+  header on a refusal (403) only, not on a list that came.
+
+Built on the branch `four-fixes`, from local main at `0d8532a0`, merged locally into main in `99206757` and included
+in 1.1.56.
 
 ## Build details
 

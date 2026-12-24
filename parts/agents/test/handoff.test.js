@@ -5,7 +5,7 @@
 process.exitCode = 1;
 require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
-const fs = require('fs'); const os = require('os'); const path = require('path');
+const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib');
 const H = require('../src/handoff');
 
 const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perch-handoff-'));
@@ -78,7 +78,7 @@ const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perch-handoff-'));
   assert.strictEqual(big.inlineTurns, 1);
 
   // ---- a Claude session across its compactions, without a rewound branch
-  const dir = mk(), proj = path.join(dir, 'projects', '-w'); fs.mkdirSync(proj, { recursive: true });
+  const dir = mk(), proj = path.join(dir, 'projects', '-w'); fs.mkdirSync(proj, { recursive: true }); fs.mkdirSync(path.join(dir, 'projects', '-a'));
   const line = (o) => JSON.stringify(o);
   const u = (uuid, parent, text, o) => line(Object.assign({ type: 'user', uuid, parentUuid: parent, isSidechain: false, message: { role: 'user', content: [{ type: 'text', text }] } }, o));
   const a = (uuid, parent, text) => line({ type: 'assistant', uuid, parentUuid: parent, isSidechain: false, message: { role: 'assistant', content: [{ type: 'text', text }] } });
@@ -101,6 +101,29 @@ const mk = () => fs.mkdtempSync(path.join(os.tmpdir(), 'perch-handoff-'));
   assert.ok(!t.includes('abandoned') && !t.includes('sub-agent'));
   assert.strictEqual(await H.claudeThread('../etc', { claudeDir: dir }), null);
   assert.strictEqual(await H.claudeThread('nope', { claudeDir: dir }), null);
+  fs.mkdirSync(path.join(proj, 'sess-2.jsonl')); assert.strictEqual(await H.claudeThread('sess-2', { claudeDir: dir }), null, 'one that can\'t be read');
+  // the same session trimmed (note 280): its older parts are in dated files, one zipped; a message the rest needs is in both
+  const ONE = 'aaaaaaaa-1111-4222-8333-444444444444', TWO = 'bbbbbbbb-1111-4222-8333-444444444444', live = path.join(proj, ONE + '.jsonl'), rows = fs.readFileSync(path.join(proj, 'sess-1.jsonl'), 'utf8').split('\n');
+  fs.writeFileSync(live + '.until-2026-12-01.gz', zlib.gzipSync(rows.slice(0, 3).join('\n') + '\n')); fs.writeFileSync(live + '.until-2026-12-02', rows.slice(3, 6).join('\n') + '\n');
+  fs.writeFileSync(live, [rows[5], ...rows.slice(6)].join('\n'));
+  assert.deepStrictEqual(await H.claudeThread(ONE, { claudeDir: dir }), thread);
+  fs.writeFileSync(live + '.until-2026-12-01.gz', 'no zip');
+  assert.deepStrictEqual((await H.claudeThread(ONE, { claudeDir: dir })).map((m) => m.uuid), ['u2b', 'a2b', 's1', 'u3', 'a3'], 'a part that can\'t be read: from there on');
+  // a copy of a trimmed session: a message its compaction kept hangs on nothing in the copy's own file, as the Agent SDK
+  // leaves it, and goes on as its twin in the older part does, by its time and its words; the compaction says what it follows
+  const at = (t) => ({ timestamp: `2026-12-01T10:0${t}:00Z` });
+  const copied = path.join(proj, TWO + '.jsonl'); fs.writeFileSync(copied + '.until-2026-12-01', [u('o1', null, 'first', at(1)), a('o2', 'o1', 'one'), u('o3', 'o2', 'yes', at(3)), u('o4', 'o3', 'no', at(3)), u('o5', 'o4', 'yes', at(5))].join('\n') + '\n');
+  const copy = (of) => fs.writeFileSync(copied, [u('k1', null, 'yes', { ...at(3), ...of }), u('k2', 'k1', 'left by a rewind', of),
+    line({ type: 'system', subtype: 'compact_boundary', uuid: 'cb', parentUuid: null, logicalParentUuid: 'k1', ...of }), u('k3', 'cb', 'SUM', of), u('k4', 'k3', 'on', of)].join('\n') + '\n');
+  const ids = async () => (await H.claudeThread(TWO, { claudeDir: dir })).map((m) => m.uuid);
+  copy({ forkedFrom: { sessionId: ONE } }); assert.deepStrictEqual(await ids(), ['o1', 'o2', 'k1', 'k3', 'k4']);
+  copy({}); assert.deepStrictEqual(await ids(), ['k1', 'k3', 'k4'], 'a session that is no copy begins where it says it does');
+  // an earlier compaction that the cut's kept ("Summarize from here") goes on as its twin does too, not after what was read
+  // last, which would say again what came since; a message of the same moment is none of its kind
+  const bound = (uuid, on, t, o) => line({ type: 'system', subtype: 'compact_boundary', uuid, parentUuid: null, logicalParentUuid: on, ...at(t), ...o }), forkedFrom = { sessionId: ONE };
+  fs.writeFileSync(copied + '.until-2026-12-01', [u('o1', null, 'first', at(1)), bound('o2', 'o1', 2), line({ type: 'system', subtype: 'informational', uuid: 'ox', parentUuid: 'o4', ...at(2) }), u('o3', 'o2', 'SUM one', at(3)), u('o4', 'o3', 'in the summary', at(4))].join('\n') + '\n');
+  fs.writeFileSync(copied, [bound('k2', null, 2, { forkedFrom }), u('k3', 'k2', 'SUM one', { ...at(3), forkedFrom }), bound('cb', 'k3', 5, { forkedFrom }), u('k6', 'cb', 'SUM two', { forkedFrom })].join('\n') + '\n');
+  assert.deepStrictEqual(await ids(), ['o1', 'k3', 'k6']);
 
   // ---- a record the tab came back to: cut at each handoff, which is never said again
   const ho = H.handoffText([{ kind: 'user', text: 'q1' }, { kind: 'text', text: 'a1' }], { agent: 'Codex' }).text;

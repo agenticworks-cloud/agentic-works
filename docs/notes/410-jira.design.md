@@ -65,9 +65,10 @@ about it on the right.
 - Creating, deleting, cloning or moving tickets.
 - Boards, backlogs, saved filters, a free JQL box, or a "recent
   tickets" list *(builder's call; Sean asked for none of them)*.
-  Sprints came back as a period choice (see "Periods"), and the tickets
+  Sprints came back as a period choice (see "Periods"), the tickets
   viewed last as the Recent list under the search box (since 1.1.32;
-  see "Closing the Recent list").
+  see "Closing the Recent list"), and the open tickets Sean has or filed
+  as two folders (2026-12-23; see "Two folders above the pickers").
 - Worklogs, attachments upload, watchers, links between tickets.
 - Jira Server / Data Center. Jira Cloud only *(builder's call)*.
 - More than one Jira site at a time *(builder's call)*.
@@ -99,13 +100,15 @@ The mockups used real data and stay out of git.
 
 ```
 | Activity | jay sidebar          | ticket tab (editor)        | Claude      |
-|   bar    | [search…]  [DEMO▾]  [Q3 FY27▾]                    | chat        |
-|   ◆ jay  | alex@example.com · Mine | All                     |             |
-|          | Mine › 12 › 14 Title | ◆ DEMO-12 › DEMO-14 › DEMO-31            |
-|          | 31 Sub-task ◀ open   | Title                      |             |
-|          | 30 Sub-task (grey)   | Status ▾ Assignee ▾ …      |             |
-|          |                      | Description (editable)     |             |
-|          |                      | Comments + [new comment]   |             |
+|   bar    | alex@example.com     |                            | chat        |
+|   ◆ jay  | [search…]            | ◆ DEMO-12 › DEMO-14 › DEMO-31            |
+|          | › ASSIGNED TO ME     | Title                      |             |
+|          | › FILED BY ME        | Status ▾ Assignee ▾ …      |             |
+|          | [DEMO▾]              | Description (editable)     |             |
+|          | [Q3▾]     Mine | All | Comments + [new comment]   |             |
+|          | Mine › 12 › 14 Title |                            |             |
+|          | 31 Sub-task ◀ open   |                            |             |
+|          | 30 Sub-task          |                            |             |
 ```
 
 ### The sidebar
@@ -114,17 +117,19 @@ A webview view in jay's own Activity Bar container, built with
 `textContent` only, like chirp's.
 
 **The controls at the top**, in this order below the account line: the
-search box, the project picker, then the period picker (Sean put search
+search box, the folders Assigned to me and Filed by me (since
+2026-12-23, see "Two folders above the pickers"), the project picker,
+then the period picker with Mine | All beside it (Sean put search
 first, 2026-11-19; above the account line are the Jira | Confluence
 switch, [420](420-confluence.design.md), and, first of all since
 1.1.41, Needs you, [note 621](621-needs-you.jira.md)):
 
-- **Mine / All**, at the end of the account line: "Signed in as
-  alex@example.com (token file) · **Mine** | All" (Sean, 2026-11-19,
-  during the live check). The current mode is bold. The other is a link
-  that switches to it, and it can also be reached by Tab and switched
-  with Enter. The separate switch row is gone. The default is Mine.
-  While signed out, nothing is shown.
+- **Mine / All**, beside the period picker: "**Mine** | All". From
+  2026-11-19 until 2026-12-23 it was at the end of the account line
+  (Sean, during the live check; see "Mine | All beside the period
+  picker"). The current mode is bold. The other is a link that switches
+  to it, and it can also be reached by Tab and switched with Enter or
+  Space. The default is Mine. While signed out, nothing is shown.
 - **Project picker.** It lists the projects Sean can browse, with the
   last one used preselected *(builder's call)*. It starts empty, with a
   prompt to pick one, until Sean has picked a project.
@@ -188,6 +193,64 @@ switch, [420](420-confluence.design.md), and, first of all since
   `dd4968c3` and included in 1.1.45.
 
 The choices are remembered across reloads *(builder's call)*.
+
+**Two folders above the pickers (2026-12-23).** *("can we have 2 new
+folders? like ones that i filed and ones that i'm assigned to? before
+the … dropdown? does that make sense considering the ui below is about
+sprint or quarter", then, shown what it would be, "by default they will
+be collapse, right?")* The sidebar showed one project and one period at
+a time, so a ticket of Sean's in another project, or one he had filed
+for someone else, had to be searched for. Now, between the search box
+and the project picker, with headings like the Confluence side's My
+pages:
+
+- **Assigned to me:** Sean's open tickets, in every project.
+- **Filed by me:** the open tickets he filed (he is Jira's Reporter)
+  that someone else has, or nobody yet. The ones assigned to him are in
+  the first folder only *(builder's call)*.
+- **Open** means not in a Done status. The newest change comes first, 25
+  at a time, with More for 25 more *(builder's calls)*. A reload goes
+  back to 25.
+- **Both start shut** (Sean). One he opens stays open, after a reload
+  too, until he shuts it. A shut folder asks Jira nothing. Opened again,
+  it shows the tickets it had at once, while it asks anew. What he opens
+  or shuts in one window, another window takes over at its next reload
+  *(builder's calls)*.
+- **The pickers don't change them,** so they stand above them. They are
+  away while Sean searches, so the results stay at the top *(builder's
+  call)*.
+- **A row** is as in "Jira results": the tree's columns, colours and
+  tooltip, and a click opens the ticket. The list is flat, with no ›,
+  and starts where the folder's name does. A ticket jay has seen a
+  mention or a new comment on (see "What catches Sean's eye") pulses or
+  is bold here too; the folders' own searches look for neither.
+- **While it loads, or can't:** "Loading…" stands where the tickets, or
+  the next 25, will be. A refresh that fails leaves the rows as they
+  are. A first load that fails says "Couldn't load, retrying", and a
+  More that fails can be clicked again *(builder's calls)*.
+- **What Jira hides is missing:** a project Sean's account can't see,
+  such as a help desk's, isn't in Filed by me, though he filed there.
+
+**Mine | All beside the period picker (2026-12-23).** It changes only the
+list below the pickers, and at the end of the account line a narrow
+sidebar cut it off ("Min…"). In the period picker's row the picker gives
+way to it, so it is whole in VS Code's narrowest sidebar (170 px) too.
+The link itself stays when the two words change places, so a key press
+on it leaves the focus there. Like the pickers, it now shows while jay
+is signing in *(builder's calls)*.
+
+**Titles in the text's own colour (2026-12-23).** *("no grey out for
+subjects")* A ticket that wasn't Sean's had its title in grey, in the
+tree and in "Jira results". Every title is now in the theme's text
+colour. The key's colour still says whose the ticket is, the other
+columns stay grey, and a done ticket stays struck through and faded.
+
+All three checked in headless Chrome with a pointer and a keyboard, at
+170, 230 and 330 px, and in a throwaway VS Code 1.148 against a made-up
+Jira, its reloads included. The folders' two searches were tried,
+read-only, on a real site. Built on jira-folders, from local main at
+`c614f72b`, merged locally into main in `2c53ae77` and included
+in 1.1.56.
 
 **The tree** has three levels: epic → task (any standard issue type:
 Task, Story, Bug) → sub-task. Jira Cloud's standard hierarchy ends
@@ -397,7 +460,7 @@ in 1.1.55.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
-sub-task, and others' items show in grey.
+sub-task, others' too.
 
 Each row shows the columns in `jira.columns` (Sean, 2026-11-19, during
 the live check). The default is `["key", "summary", "status"]`. The
@@ -425,8 +488,8 @@ ignored, and `summary` is always shown.
   shows only the rest. The comparison ignores case and the spaces after
   the colon. This applies only to tree rows. The tooltip, the ticket tab
   and the agent file keep the full title.
-- **The tooltip** on every row (tree and Jira results) shows, one per
-  line: the full key and type, the full title, the assignee (or
+- **The tooltip** on every row (tree, folders and Jira results) shows,
+  one per line: the full key and type, the full title, the assignee (or
   "Unassigned"), the status, and then the priority, due date, original
   estimate and labels when they're set (Sean, 2026-11-19).
 - **The key's color shows who has the ticket** (Sean, 2026-11-19;
@@ -453,9 +516,9 @@ selected project and quarter:
   epic belong to someone else.
 
 An epic of his brings its whole tree along. Within every chain shown,
-tickets that aren't his (someone else's or unassigned) still appear,
-in grey, so he can see how his tickets relate to the others (Sean).
-Sean's own items are shown at normal weight.
+tickets that aren't his (someone else's or unassigned) still appear, so
+he can see how his tickets relate to the others (Sean). The key's colour
+tells them apart; until 2026-12-23 their titles were grey too.
 
 **All** shows every epic in the project and quarter, in two groups
 *(builder's call, from the mockup)*:
@@ -464,8 +527,7 @@ Sean's own items are shown at normal weight.
   (see "Settings"). This group comes first.
 - **Claimed:** everything else.
 
-Going into an epic shows its tasks, and into a task its sub-tasks, with
-Sean's in normal weight and others' in grey.
+Going into an epic shows its tasks, and into a task its sub-tasks.
 
 **Caching.** The tree for each project and period is cached as files
 under `~/.cache/agentic-works/copies/jira/cache/`. When the sidebar opens, it shows the cached tree
@@ -511,8 +573,9 @@ Atlassian's own extension ("Atlassian: Jira, Rovo Dev, Bitbucket",
 `atlassian.atlascode`) for the middle pane. jay keeps its sidebar.
 
 - **`jira.ticketView`** is either `"jay"` (the default since Agentic Works
-  0.5.10: the Atlassian page proved hard to read and use) or `"atlassian"`. It decides what a click opens, in the tree, in Jira results,
-  and on "Open <KEY>".
+  0.5.10: the Atlassian page proved hard to read and use) or
+  `"atlassian"`. It decides what a click opens, in the tree, in the two
+  folders, in Jira results, and on "Open <KEY>".
 - **`"atlassian"`:** jay runs `atlascode.jira.showIssueForKey` with the
   key, which opens the Atlassian extension's issue page. jay's own tab
   isn't opened.
@@ -596,19 +659,48 @@ but the new one in front, and forgets them, as Email's thread tab does
 420), and neither touches the other's. Each tab's saved entry keeps
 whether its page has an editor open, and while an entry with no page may
 have had one, or an open tab has one, no waiting tab is closed, since
-all are labelled alike *(as Email's)*. Built on works7 (2026-12-17),
+all are labelled alike *(as Email's, until 2026-12-23)*. What is typed in
+an editor doesn't outlast a reload, so a tab shown again after one has no
+editor open, whatever its entry kept. Built on works7 (2026-12-17),
 merged locally into main in `5cdf8e9d` and included in 1.1.47. A mutation
 check at the merge found three of its rules untested, and their tests were
 added on main the same day: the new tab in front is not closed; an open
 page with an editor keeps the waiting page tabs; and a tab opened within
 the restore's wait forgets the saved tabs VS Code didn't bring back, so
 none opens again beside it after the wait. The first and last hold in
-Teams too. Its icon is the Activity Bar's two chevrons (Sean, 2026-12-01;
+Teams too.
+
+**A click that opened nothing (2026-12-23).** Found while the sidebar's
+folders were checked in a real VS Code: with no Jira tab open, about one
+click in seven on a ticket opened nothing. The clean-up above closed the
+new tab. It ran just after the tab was made, and VS Code tells an
+extension of a new tab in several messages: the tab, then that it is in
+front, then its column. Between the first two the new tab looks like one
+left waiting. The tabs to close are now listed before the new one is
+made, or an open one shown again. An open one keeps its own tab, the one
+in front in its column. When it is behind another tab, its own can't be
+told from those waiting, so they stay until the next ticket opens
+*(builder's call)*. None is closed either while the ticket clicked has an
+editor open. The page tab, Teams' chat tab and Email's thread tab had the
+same fault and have the same fix; an email's draft outlasts a reload, so
+there a waiting tab with one now stays too (note 320, "The thread tab").
+The four share the tests (`test/oneTabPerKind.js`), which let VS Code's
+messages in one at a time. In a real VS Code, with made-up tickets,
+pages, chats and emails, every click opened its tab: 142, 60, 60 and 40
+clicks. On the code before, 19 of 40 on a chat opened nothing, and 19 of
+40 on an email. One order of the messages is left, a known limit: he
+shows a waiting tab and clicks the open one's row before VS Code has
+told that the open one is now behind. Its tab is then taken for one that
+waits, and closes. The two clicks have to come within a few milliseconds
+of each other, or in a remote window within a message's trip over the
+network. Built on jira-folders, with the folders.
+
+The tab's icon is the Activity Bar's two chevrons (Sean, 2026-12-01;
 before, VS Code's own). VS Code doesn't recolor tab icons for the theme,
 so there are two files, in VS Code's own icon grey for light and dark
 themes (`media/ticket-tab-light.svg`, `media/ticket-tab-dark.svg`). A
 Confluence page's tab keeps VS Code's icon (Sean: "leave confluence page's
-icon as it is"). It shows:
+icon as it is"). The tab shows:
 
 - **Header:** the path (epic › task › sub-task), each part clickable;
   then the key, type and title; and an "Open in Jira" link.
@@ -920,10 +1012,9 @@ carry the period, so jay builds the tree upward from them:
   2026-12-23).
 - **Epics as members:** an epic that is itself in the period (a version
   can include epics) is shown with its whole tree, as in quarter mode.
-- **Mine, All and grey:** these work as in quarter mode. Mine keeps the
-  chains that hold something of Sean's, and other people's tickets
-  stay grey. All groups epics into Unclaimed and Claimed, with "No
-  epic" last.
+- **Mine and All** work as in quarter mode. Mine keeps the chains that
+  hold something of Sean's. All groups epics into Unclaimed and Claimed,
+  with "No epic" last.
 - **New epics:** the "new epic" event applies only in quarter mode. In
   the other modes it becomes "new in this period": a ticket that wasn't
   in the period at the first load and is now. It is shown bold with a
@@ -972,8 +1063,8 @@ sign-in without them got a note and the quarters. Now:
   by key *(builder's call)*. Most of a sprint's tickets may have no
   epic; by key alone, a hundred closed ones stood above the open ones.
 - **Mine, where only others have tickets,** says "Nothing of yours here"
-  with a "Show all" link, which switches to All as the account line's
-  does *(builder's call)*. In another team's sprint, "Nothing here" would
+  with a "Show all" link, which switches to All as the one beside the
+  picker does *(builder's call)*. In another team's sprint, "Nothing here" would
   read as an empty sprint. It holds for every period.
 
 Checked in a throwaway VS Code 1.148, against a made-up Jira that
@@ -1237,6 +1328,20 @@ the window isn't focused, and back off on 429 and 503, honoring
 doubling to 5 minutes), so a `Retry-After` of 0 doesn't poll at once.
 They back off the same way while Jira can't be reached.
 
+How a poll ends counts only for the sign-in it began under, on
+Confluence's side too (since 2026-12-23). What an older sign-in is
+refused late, or fails to read, whoever asked (a poll, an open tab, Needs
+you, the Connections page), says nothing about the new one. Before, it
+could sign Sean out of that one as well. A ticket or page that was still
+loading then loads again by itself, with the new sign-in, while its tab
+is open; a page says so when that sign-in has no Confluence, and only
+waits while there is none. A change the older one is refused fails with
+"You signed in again meanwhile; try again", and Retry sends it with the
+new sign-in; one that got no answer says that instead, since it may have
+been saved. The new sign-in's own poll starts as soon as the older one
+ends (a request gives up after 30 seconds); before, it waited its whole
+interval more, so the tree could say "Loading…" for a minute.
+
 Intervals *(builder's call)*:
 
 - **Tree changes:** every 60 seconds while focused. It runs one JQL
@@ -1247,6 +1352,9 @@ Intervals *(builder's call)*:
   ticket changed in Jira since it was loaded. Your edits are kept.",
   with Reload, instead.
 - **Sean's tickets anywhere,** for new comments: every 5 minutes.
+- **Assigned to me and Filed by me** (since 2026-12-23): an open one
+  every 60 seconds, as the tree, and at once when he opens it, clicks
+  More or Refresh, or comes back to the window. A shut one never.
 - **Needs you** (since 1.1.41, [note 621](621-needs-you.jira.md)): every
   2 minutes, and every 15 minutes a sweep of its rows.
 
@@ -1267,7 +1375,7 @@ They were `jay.*` until 2026-11-23 ([note 101](101-agentic-works.md),
 | `jira.quarter.fiscalYearStart` | 1 | Fiscal year start month |
 | `jira.quarter.patterns` | the three templates above | How epics mark their quarter |
 | `jira.placeholderAssignees` | `[]` | Display names or account ids that count as unclaimed |
-| `jira.columns` | `["key","summary","status"]` | Tree and search-result columns, in order: key, summary, assignee, status, type, priority, due, labels, estimate |
+| `jira.columns` | `["key","summary","status"]` | Tree, folder and search-result columns, in order: key, summary, assignee, status, type, priority, due, labels, estimate |
 | `jira.ticketView` | `"jay"` | `"atlassian"`: open tickets in the Atlassian extension's page, falling back to jay's own tab; `"jay"`: jay's own tab |
 | `jira.agentFiles` | true | Write `~/.cache/agentic-works/copies/jira/issues/*.jira` and `current.jira` |
 
@@ -1404,8 +1512,8 @@ and its failure handling), `events.js` (seen and events), `mirror.js`
 (agent files), `ticket.js` and `sidebar.js` (the two webviews' hosts),
 and `extension.js` (wiring and polling). Page scripts are
 `media/sidebar.js`, `media/ticket.js`, `media/ticketEditor.js` and
-`media/adfPm.js`. Added since: `atlassian.js` (the Atlassian
-extension's view), `savedTabs.js` (the open tabs, kept), `front.js` and
+`media/adfPm.js`. Added since: `folders.js` (Assigned to me and Filed by
+me), `atlassian.js` (the Atlassian extension's view), `savedTabs.js` (the open tabs, kept), `front.js` and
 `frontTime.js` (the ticket in front, and since when), `openChat.js`
 ([224](224-tab.open-chat.md)), `jiraLinks.js`
 ([411](411-jira.links.md)), `needsYou.js`, `needsCheck.js` and
@@ -1430,8 +1538,8 @@ and `sideBarTell.js` ([101](101-agentic-works.md)), and Confluence's
 Made while writing the plan:
 
 - **The tree in Mine:** an epic that's included always shows its whole
-  tree. That includes others' tasks under it, in grey, not only the
-  chain down to Sean's item.
+  tree. That includes others' tasks under it, not only the chain down to
+  Sean's item.
 - **Tickets with no epic** in the quarter aren't shown, in Mine or All.
   (In sprint and version modes they go under "No epic".)
 - **One load serves both modes.** jay loads the project and period

@@ -369,7 +369,8 @@ reads, commands it runs), in Claude tabs and in Claude Code anywhere on the mach
 settings, and asks before a secret store is read: see [note 720](720-secrets.tool-output.md).
 Outside the tabs there are exceptions: a failed command's output, and output in a session that keeps no session file,
 are warned about, not kept from the agent; and on Windows nothing is installed, so only the tabs are checked there.
-Uninstalling the extension removes the hooks it keeps in `~/.claude/settings.json`.
+The hooks it keeps in `~/.claude/settings.json` for that are there only while the check is on for the user or for some
+folder (since 2026-12-23; until then, whether it was on or not), and uninstalling the extension removes them.
 
 ---
 
@@ -736,7 +737,8 @@ files.
 ### A session's usage, thread by thread
 
 Built for Codex first (below), and given to Claude tabs on 2026-10-27, from Claude Code's own
-records: the session's file for the main thread, and for each sub-agent the file Claude Code 2.1
+records: the session's file for the main thread (its dated files too, once it is trimmed:
+[note 280](280-sessions.trim-transcripts.md)), and for each sub-agent the file Claude Code 2.1
 keeps under `<session>/subagents/` (`agent-<id>.jsonl`, with `agent-<id>.meta.json` naming it and
 the Agent call that started it; the call's result in the parent's file says it finished). A response
 comes as one record per block, each with the response's usage so far, so it is counted once, at its
@@ -1054,7 +1056,7 @@ so a provider would not have reached it either.
 | File | When | Safeguards |
 | --- | --- | --- |
 | `~/.claude/settings.json` | The backend switch, until profiles (2026-12-04, [note 230](230-profiles.how-a-tab-connects.md)) | One key. Atomic. Refuses unparseable files |
-| `~/.claude/settings.json` | The secret check's hooks ([note 720](720-secrets.tool-output.md)) | Three hook entries (PreToolUse, PostToolUse, PostToolUseFailure), our own only: the user's are never changed or reordered. Atomic. A file that is not plain JSON, can't be read, or is a link or read-only is left alone, with a message saying why; once nothing older is installed or running, though, the clean-up takes an older version's entries out of a link's target and keeps the link ([note 131](131-folders-under-one-name.md)). Removed on uninstall. Not on Windows |
+| `~/.claude/settings.json` | The secret check's hooks ([note 720](720-secrets.tool-output.md)) | Three hook entries (PreToolUse, PostToolUse, PostToolUseFailure), our own only: the user's are never changed or reordered. Atomic. A file that is not plain JSON, can't be read, or is a link or read-only is left alone, with a message saying why; once nothing older is installed or running, though, the clean-up takes an older version's entries out of a link's target and keeps the link ([note 131](131-folders-under-one-name.md)). There only while the check is on somewhere (since 2026-12-23). Removed on uninstall. Not on Windows |
 | `~/.claude.json` | The terminal login fallback, until 0.6.55 (2026-10-23), when Log In became Claude Code's own `claude auth login` | Marked onboarding complete. Kept an existing theme |
 | The gateway file, `~/.config/gateway-claude/env` by default | "Open the File", when there is none | From a template with empty values. Mode 600. Never over an existing file |
 | The gateway file | Saving a gateway in Agents: Set Up a Gateway… or Connect Claude | Only the lines of what was saved change. Through a temp file, mode 600 from the start, renamed over the file; a link keeps pointing where it did |
@@ -1092,7 +1094,8 @@ is declared in no package.json and is not in the palette.
 `perch.notePrMerged(url)` tells the Claude Code session that made a GitHub PR that it was merged,
 and asks it for nothing; kestrel calls it after a merge. It takes only
 `https://github.com/{owner}/{repo}/pull/{n}` and finds the session in `~/.claude/projects/*/*.jsonl`
-written in the last 30 days (src/prSessions.js): the one where the URL came back from a Bash
+written in the last 30 days, each with its dated files if it was trimmed
+([note 280](280-sessions.trim-transcripts.md); src/prSessions.js): the one where the URL came back from a Bash
 `gh pr create`, else the one that mentioned it first. Open in a tab (its session, or one of its
 periods): a note `{owner}/{repo}#{n} was merged (HH:MM)`, and
 `For the record: PR … was merged at HH:MM.` goes ahead of the next message the user sends there,

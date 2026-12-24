@@ -73,7 +73,7 @@ The anti-goals of 410 hold here too:
 
 The Jira side is unchanged. The Confluence side has, top to bottom:
 
-- **The account line,** as on the Jira side, without Mine | All.
+- **The account line,** as on the Jira side.
 - **A search box:**
   - It filters the loaded page tree by title as Sean types.
   - After 3 characters and a 400 ms pause, it also searches all of
@@ -126,7 +126,9 @@ before, the tab carried the page's title)*. Built on works7, merged
 locally into main in `b4e58fa0` and included in 1.1.42. **After a
 reload** (2026-12-17), opening a page also closes the Confluence tabs VS
 Code brought back but hasn't shown, as the ticket tab does with Jira's
-(note 410, "The ticket tab", where the rule and its exceptions are).
+(note 410, "The ticket tab", where the rule and its exceptions are, and
+the fix of 2026-12-23: at times the clean-up closed the new tab itself,
+so that a click on a page opened nothing).
 
 - **Header:** the space › parent path, the title, the author, and when
   it was last updated, by whom. An "Open in Confluence" link.

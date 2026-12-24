@@ -162,30 +162,26 @@ class Conversations {
 
   // One conversation tab at a time: opening another closes the ones with no unsent text, so tabs don't pile up. A tab
   // whose page has typed, unsent text (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with unsent text stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 320).
-  closeOthers(keep) {
-    const gone = new Set();
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, unless a tab has unsent text,
+  // maybe one of them: `others`, listed before the new tab opens (savedTabs.js; as Email's, note 320).
+  closeOthers(keep, others) {
     for (const tab of [...this.tabs.values()]) {
-      if (tab.key !== keep && !tab.dirty && this.tabs.get(tab.key) === tab) { gone.add(tab); tab.panel.dispose(); }
+      if (tab.key !== keep && !tab.dirty && this.tabs.get(tab.key) === tab) tab.panel.dispose();
     }
-    if (!this.saved || !this.saved.closeWaiting || [...this.tabs.values()].some((t) => t.key !== keep && !gone.has(t))) return;
-    setTimeout(() => {
-      const kept = this.tabs.get(keep);
-      if (kept) this.saved.closeWaiting((id) => this.tabs.has(id), kept.panel.viewColumn);
-    }, 0);
+    if (this.saved) this.saved.closeWaiting((id) => this.tabs.has(id), others);
   }
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
   open(ref, { preserveFocus = false } = {}) {
     const key = keyOf(ref);
     const tab = this.tabs.get(key);
-    if (tab) { tab.panel.reveal(); if (!preserveFocus) this.closeOthers(key); if (tab.loaded) this.onOpened(key); return tab; }
+    const others = this.saved && this.saved.others(tab && tab.panel);
+    if (tab) { tab.panel.reveal(); if (!preserveFocus) this.closeOthers(key, others); if (tab.loaded) this.onOpened(key); return tab; }
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, this.tabLabel(ref), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this.roots() });
     const made = this.attach(panel, ref);
     made.picked = !preserveFocus;
-    if (!preserveFocus) this.closeOthers(key);
+    if (!preserveFocus) this.closeOthers(key, others);
     return made;
   }
 
@@ -608,13 +604,14 @@ class Conversations {
       }
       quote = at.target;
     }
-    // a Retry carries the first attempt's time, so the sender looks for that attempt before posting again
+    // a Retry carries when the first attempt began, so the sender looks for that attempt before posting again, and
+    // whether Microsoft refused every one so far
     tab.attempts = tab.attempts || new Map();
-    const since = tab.attempts.get(m.pendingId);
-    if (since == null) tab.attempts.set(m.pendingId, Date.now());
+    const tried = tab.attempts.get(m.pendingId) || null, began = Date.now();
     const picks = Array.isArray(m.mentions) ? m.mentions.filter((x) => x && typeof x.name === 'string' && typeof x.userId === 'string') : [];
-    const r = await sender.send(target, text, Object.assign(since == null ? {} : { since }, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}));
+    const r = await sender.send(target, text, Object.assign({}, tried, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}));
     if (r.ok) tab.attempts.delete(m.pendingId);
+    else tab.attempts.set(m.pendingId, { since: tried ? tried.since : began, refused: r.refused });
     if (!r.ok) {
       if (r.forbidden && tab.ref.kind === 'channel') tab.readOnly = true;
       tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: r.forbidden && tab.ref.kind === 'channel' ? 'Teams refused posting here (403).' : r.error, retryable: !(r.forbidden && tab.ref.kind === 'channel') && r.retryable, forbidden: r.forbidden });

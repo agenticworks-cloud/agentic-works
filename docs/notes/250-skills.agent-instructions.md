@@ -93,10 +93,10 @@ the IDE context and the Ask chats' sentence naming the item. Everything else in 
 ([note 210](210-agents.purpose.md)). Since the survey it also writes its own skills there ([Built](#built)) and, for a
 Claude chat handed pstack or tstack, a model sheet, with the line in `~/.claude/CLAUDE.md` that imports it (1.1.38,
 [note 251](251-skills.packs.md#models)). It adds hooks too: the secret check's, in `~/.claude/settings.json` (1.1.33,
-[note 720](720-secrets.tool-output.md)), and, for a Claude tab's process alone, tstack's rules (1.1.38,
-[note 251](251-skills.packs.md#tstack-rules)) and the company file's own hooks (1.1.47,
-[note 820](820-company.hooks.md)). A message can also carry what the chat is told when its skill pack is switched
-([note 251](251-skills.packs.md#switch)), the files a search found for it (1.1.42,
+[note 720](720-secrets.tool-output.md); since 2026-12-23 only while the check is on somewhere), and, for a Claude tab's
+process alone, tstack's rules (1.1.38, [note 251](251-skills.packs.md#tstack-rules)) and the company file's own hooks
+(1.1.47, [note 820](820-company.hooks.md)). A message can also carry what the chat is told when its skill pack is
+switched ([note 251](251-skills.packs.md#switch)), the files a search found for it (1.1.42,
 [note 241](241-search.across-repos.md#step-4-the-file-list-with-each-message)) and, in an Ask chat, the item's TL;DR
 (1.1.47, [note 630](630-needs-you.ready-ahead.md)).
 

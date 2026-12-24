@@ -1886,7 +1886,7 @@ look_step() {  # $1 = step name, $2 = label, $3 = helper subcommand (and options
     return 0
   fi
   case $rc in
-    0) if [ "$HELPER_OUT" = "already set" ]; then step_end already; else step_end done "$4"; fi ;;
+    0) case $HELPER_OUT in "already set"*) step_end already ;; *) step_end done "$4" ;; esac ;;
     2)  # the reason is the first line; the lines after it (settings to add by hand) go under the step
       first=${HELPER_OUT%%$'\n'*}
       rest=""
@@ -1899,7 +1899,8 @@ look_step() {  # $1 = step name, $2 = label, $3 = helper subcommand (and options
   esac
 }
 
-apply_settings() {  # the look's keys, and codebase search when asked for, each only when absent; JSONC is left as it is
+apply_settings() {  # the look's keys, and codebase search when asked for, each once and only when absent; JSONC is left
+  # as it is
   local sub=vscode-settings settle=${AGENTIC_WORKS_INSTALL_SETTLE:-10} left
   [ "$CODEBASE_SEARCH" = 1 ] && sub="$sub --codebase-search"
   [ -n "$TEAMS_APP" ] && sub="$sub --teams-app $TEAMS_APP"  # checked by parse_args: no spaces in it
@@ -1913,9 +1914,12 @@ apply_settings() {  # the look's keys, and codebase search when asked for, each 
     sub="$sub --rewrite $left"
   fi
   look_step settings "Settings" "$sub" "added to settings.json" "couldn't write VS Code's settings; see $LOG"
-  if [ "$STEP_RESULT" = done ] && [ "$HELPER_OUT" = "codebase search added" ]; then
-    step_say "codebase search is on; to search by meaning too, run Agents: Install Codebase Search by Meaning in VS Code"
-  fi
+  case $STEP_RESULT:$HELPER_OUT in
+    done:"codebase search added")
+      step_say "codebase search is on; to search by meaning too, run Agents: Install Codebase Search by Meaning in VS Code" ;;
+    done:"codebase search left off"|already:*"; codebase search left off")
+      step_say "codebase search stays off, as it was turned off in VS Code; to turn it on, run Agents: Toggle Codebase Search there" ;;
+  esac
 }
 
 apply_icons() {  # the activity bar's icons, the editor title bar's buttons but Agents' two and the panel's Debug Console, only on a VS Code never started (its state.vscdb has no layout yet)

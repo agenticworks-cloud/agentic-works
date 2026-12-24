@@ -54,6 +54,11 @@ A company's own two Claude profiles are [821](821-company.two-claude-profiles.md
 - [260](260-audio.md) — Agentic Works Audio, the extension that records on the machine you sit at, and shows Teams'
   meeting reminders there
 
+## Sessions kept on disk
+
+- [280](280-sessions.trim-transcripts.md) — a big old Claude transcript, trimmed to its last days, and the dated files
+  that keep the rest
+
 ## A third agent
 
 - [270](270-third-agent.md) — an idea, not designed: an agent beside Claude's and Codex's, one day our own

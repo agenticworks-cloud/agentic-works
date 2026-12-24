@@ -10,6 +10,8 @@ class JiraError extends Error {
 }
 // This sign-in cannot use Confluence (a 401 that a refresh did not fix); never a Jira sign-in problem.
 class ConfluenceUnavailable extends Error { constructor(status = 401) { super("Confluence isn't available with this sign-in"); this.name = 'ConfluenceUnavailable'; this.status = status; } }
+// Another sign-in has taken the place of the one that is refused: signing in again wouldn't help, asking again does.
+class Replaced extends Error { constructor() { super('You signed in again meanwhile; try again'); this.name = 'Replaced'; } }
 class Offline extends Error { constructor(msg = 'offline') { super(msg); this.name = 'Offline'; } }
 class Timeout extends Error { constructor(msg = 'request timed out') { super(msg); this.name = 'Timeout'; } }
 
@@ -36,7 +38,12 @@ function retryAfter(res) {
   return res.headers.get('retry-after') !== null && Number.isFinite(s) ? s * 1000 : null;
 }
 
-function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(), product = 'Jira', unavailableOn401 = false }) {
+/**
+ * @param o.replaced () → whether another sign-in has taken this one's place. What this one is refused from then on is Replaced:
+ *                   a SignInNeeded would sign him out of the new one (design 410, "Polling"). So is whatever else a read
+ *                   fails with; a change tells how it ended, since it may have been saved
+ */
+function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(), product = 'Jira', unavailableOn401 = false, replaced = () => false }) {
   async function once(method, path, query, body) {
     const headers = { Authorization: await auth.header(), Accept: 'application/json' };
     const init = { method, headers };
@@ -70,17 +77,22 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
     return result(r);
   }
 
+  const told = (ask, reads = () => true) => async (...a) => {
+    try { return await ask(...a); } catch (e) {
+      throw (reads(...a) || e instanceof SignInNeeded || e.status === 401) && replaced() ? new Replaced() : e;
+    }
+  };
   return {
     // refresh: false for calls whose refusal only means "not available" (the Agile API without its scopes): a 401 is then a
     // plain JiraError, with no refresh, no retry and no SignInNeeded
-    get: (path, query, { refresh = true } = {}) => (refresh ? read('GET', path, query) : once('GET', path, query).then(result)),
-    async send(method, path, body, { read: isRead = false } = {}) {
+    get: told((path, query, { refresh = true } = {}) => (refresh ? read('GET', path, query) : once('GET', path, query).then(result))),
+    send: told(async (method, path, body, { read: isRead = false } = {}) => {
       if (isRead) return read(method, path, undefined, body);
       const r = await once(method, path, undefined, body);
       if (r.res.status === 401) await auth.onUnauthorized();
       return result(r);
-    },
+    }, (method, path, body, o) => !!(o && o.read)),
   };
 }
 
-module.exports = { JiraError, ConfluenceUnavailable, Offline, Timeout, createHttp };
+module.exports = { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, createHttp };

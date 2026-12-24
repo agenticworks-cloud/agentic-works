@@ -119,9 +119,13 @@ while building 2)*.
      made himself doesn't count.
 2. **A ticket newly assigned to him by someone else** *(Sean)*.
    - The row says who assigned it, and shows their comment if they left one at the same time *(Sean)*: a comment by
-     the assigner within 5 minutes of the assignment *(my call)*. That comment is the assignment's text, never a
-     comment row of its own, whether or not the assignment is still open: once a move answers the assignment, the
-     ticket shows no row *(my call, Settled while building 1)*.
+     the assigner within 5 minutes of the assignment *(my call)*, the newest since his own last comment *(2026-12-23,
+     my call: it was the first, and what they said last could show nowhere)*. That comment is the assignment's text,
+     not a comment row of its own: a move of his after both answers them, and the ticket shows no row *(my call,
+     Settled while building 1)*. When no row shows it (another reason's row is in front, he answered or cleared the
+     assignment before the comment came, or someone else assigned the ticket away), the comment counts as any other
+     does, by rules 3 and 4 *(2026-12-23, my call: it used to show nowhere; built on the branch `four-fixes`, from
+     local main at `0d8532a0`, merged locally into main in `99206757` and included in 1.1.56)*.
    - It leaves at any move of his on that ticket after the assignment *(Sean)*: a comment, a status change, or a
      reassignment, or when he clears it. Any other change of his in the ticket's history (a field, a link, a
      worklog) counts as a move too *(my call)*, and so does editing a comment from the ticket's tab *(my call,
@@ -150,7 +154,12 @@ while building 2)*.
      alone may not mean done; Jira sets a resolution when a ticket is closed or resolved)*. A close by automation
      counts too *(my call: a request closed unactioned, say for not using the team's form, is his to see, and a
      close is rare, so it isn't noise)*. The row says who closed it, to what status and resolution, and shows the
-     comment the closer left within 5 minutes of it, which is then no comment row of its own *(my call, as rule 2)*.
+     comment the closer left within 5 minutes of it, the newest since his own last comment *(2026-12-23, as rule 2)*.
+     Of an automation's since then, it shows the one nearest to the close *(2026-12-23, my call: it may say the same
+     thing after every close, and its comments are never rows of their own)*. A person's comment is no comment row of
+     its own while the close's row is in front, nor once a move of his after both has answered them *(my call, as
+     rule 2)*. When no row shows it (another reason's row is in front, he answered or cleared the close before the
+     comment came, or someone else reopened the ticket), it is one *(2026-12-23, as rule 2)*.
    - A close leaves at any move of his after it (a reopen, a comment, any change), when anyone takes the resolution
      away (a reopen), or when he clears it. Closed again later, it is a row again.
    - Found by its own search, `reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY)`,
@@ -317,7 +326,11 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   own, as in 620.
 - **Long histories are read far enough.** A ticket's changelog and comments are read newest first, page by page,
   until they are older than the read's start: the span's, or, when it is older, the time of the record's stored
-  mention, comment or assignment, so the read covers every fact it may take out (Settled while building 14).
+  mention, comment or assignment, so the read covers every fact it may take out (Settled while building 14), or of
+  its stored close, so the close's row gains what the closer wrote after the poll that found it *(2026-12-23: until
+  then such a comment could be hidden as the close's text and not be in it)*. The comments are read from 5 minutes
+  before that start, only for the text of an assignment or a close: one from those minutes is no row of its own
+  *(2026-12-23: until then, what was said just before a ticket was assigned to him could show nowhere)*.
 - **A sign-in lost during a poll** stops its reads, and the window signs out once the poll ends, as in 620. The same
   holds when the folder names another account: that window shows nothing in Needs you until it signs in again.
 - **Whose the folder is** (Settled while building 12). A sign-in made in this window (Sign In, the sign-in form, a
@@ -447,6 +460,10 @@ Expected from the design:
   was closed for more than 7 days is not seen.
 - **An answer made elsewhere on a ticket that doesn't move again** is seen at the 15-minute sweep, not at once.
 - **Any comment after a mention answers it**, even one about something else, as in 620.
+- **Of several comments made with a close or an assignment**, within its 5 minutes, the row shows one: a person's
+  newest, as a comment's row does, or an automation's nearest to the close. The others are seen on opening the ticket.
+- **Words he cleared, or answered with a move, can come back as such a row's text**: when the same person closes the
+  ticket, or assigns it to him, within 5 minutes of saying them. Only a comment of his answers a comment.
 - **Comments on pages he edits but didn't create** don't count.
 - **Whether VS Code shows a hidden view's badge** before the sidebar opens is still Email's live check.
 - **The folder has no lock**, as in 620.
@@ -535,7 +552,8 @@ My calls, made while building, including those made in the review of the whole b
 
 1. **The assigner's comment made with an assignment is the assignment's text**, never a comment row of its own,
    whether or not the assignment is still open: answered by a move, the ticket shows no row (rule 2, the second
-   flow).
+   flow). *(Since 2026-12-23, only while the assignment's row is in front, or once a move of his after both answered
+   them: rule 2.)*
 2. **Apps change whose ticket it is.** Becoming his and going away follow any author's assignment change, an
    automation's included; only the "assigned" row itself needs a person to have assigned it (*What counts*).
 3. **A read that finds the ticket no longer his takes it as gone away** within or before the read's span, and the
@@ -569,7 +587,8 @@ My calls, made while building, including those made in the review of the whole b
     (`id = <pageId> AND mention = currentUser()`), since otherwise a mention taken out of a body never leaves: one
     search per such row every 15 minutes (*Checking*).
 14. **A ticket's read goes back to its oldest stored mention, comment or assignment** when that is older than the
-    span, so it covers what it may take out, though reads lengthen as records age (*Checking*).
+    span, so it covers what it may take out, though reads lengthen as records age (*Checking*). *(Since 2026-12-23
+    to its stored close too, and 5 minutes further for its comments.)*
 15. **"Checking…" ends with a poll that ended**, though some of its reads failed; only a poll stopped by a throttle,
     being offline or a lost sign-in leaves it (*What it looks like*).
 16. **A page with no title** is named "Confluence page" in the badge's tooltip (*The badge*).

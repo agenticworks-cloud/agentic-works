@@ -36,7 +36,7 @@ function newestRollouts(root, limit, { strict = false } = {}) {
     const dir = path.join(root, y, m, d), day = [];
     for (const n of ls(dir)) {
       if (!/^rollout-.*\.jsonl$/.test(n)) continue;
-      try { day.push({ file: path.join(dir, n), mtime: fs.statSync(path.join(dir, n)).mtimeMs }); } catch (_) { /* gone */ }
+      try { const file = path.join(dir, n), { mtimeMs: mtime, size } = fs.statSync(file); day.push({ file, mtime, size }); } catch (_) { /* gone */ }
     }
     day.sort((a, b) => b.mtime - a.mtime);
     out.push(...day);

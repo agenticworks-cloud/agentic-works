@@ -5,7 +5,7 @@
 process.exitCode = 1;
 require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
-const fs = require('fs'); const os = require('os'); const path = require('path');
+const fs = require('fs'); const os = require('os'); const path = require('path'); const zlib = require('zlib');
 const P = require('../src/prSessions');
 
 const URL = 'https://github.com/seanahn/kestrel/pull/12';
@@ -108,6 +108,26 @@ const result = (m, id, content, cwd = '/w/kestrel') => ({ type: 'user', timestam
     assert.strictEqual(await P.recordedCwd(file), '/w/origin');
     assert.strictEqual(await P.recordedCwd(record(root, '-w', 'nocwd', [{ type: 'summary', summary: 'x' }])), '');
     assert.strictEqual(await P.recordedCwd(path.join(root, 'missing.jsonl')), '', 'unreadable: no folder');
+  }
+
+  // ---- a trimmed record (note 280): its older parts, in dated files in whichever project's folder, are read with it, and the
+  // answer is the record itself
+  {
+    const root = path.join(mk(), 'projects'), older = path.join(root, '-w-kestrel'), moved = path.join(root, '-w-before'); fs.mkdirSync(moved, { recursive: true });
+    const ID = 'eeeeeeee-5555-4222-8333-444444444444', gone = 'dddddddd-7777-4222-8333-444444444444';
+    const part = (name, entries) => { const text = entries.map((e) => JSON.stringify(e)).join('\n') + '\n', f = path.join(name.includes('-17') ? moved : older, name); fs.writeFileSync(f, name.endsWith('.gz') ? zlib.gzipSync(text) : text); return f; };
+    const file = record(root, '-w-kestrel', ID, [say(30, 'was ' + URL + ' merged?', '/w/kestrel/sub')], 1);
+    record(root, '-w-other', 'ffff6666-early', [say(3, 'look at ' + URL)]);
+    const zipped = [part(ID + '.jsonl.until-2026-11-17.gz', [{ type: 'summary', summary: 'x' }, say(1, 'open a PR', '/w/began')]), part(ID + '.jsonl.until-2026-11-18.gz', [call(4, 't', 'gh pr create'), result(5, 't', URL)])];
+    part(ID + '.jsonl.until-2026-11-19', [say(10, 'and then', '/w/later')]);
+    part(gone + '.jsonl.until-2026-11-19', [call(0, 't', 'gh pr create'), result(0, 't', URL)]);   // of a session that has no record any more
+    assert.deepStrictEqual(await P.findPrSession(URL, { root }), { id: ID, cwd: '/w/kestrel', file, created: true });
+    assert.strictEqual(await P.recordedCwd(file), '/w/began', 'where it began is in its oldest part');
+    for (const f of zipped) fs.writeFileSync(f, zlib.gzipSync('x'.repeat(100000)).subarray(0, 60));   // a zip cut short
+    assert.strictEqual((await P.findPrSession(URL, { root })).id, 'ffff6666-early', 'a part that can\'t be read is as if it said nothing');
+    assert.strictEqual(await P.recordedCwd(file), '/w/later');
+    fs.utimesSync(file, (Date.now() - 31 * DAY) / 1000, (Date.now() - 31 * DAY) / 1000); fs.rmSync(path.join(root, '-w-other'), { recursive: true }); part(ID + '.jsonl.until-2026-11-20', [call(4, 't', 'gh pr create'), result(5, 't', URL)]);
+    assert.strictEqual(await P.findPrSession(URL, { root }), null, 'a record passed over is passed over whole');
   }
 
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared

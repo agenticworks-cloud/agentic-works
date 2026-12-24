@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
 const { SignInNeeded } = require('../src/auth');
-const { JiraError, ConfluenceUnavailable, Offline, Timeout, createHttp } = require('../src/http');
+const { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, createHttp } = require('../src/http');
 
 const json = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers });
 function fake(responses) {
@@ -128,6 +128,38 @@ test('base and product: the wiki base is used and the empty-body message names C
   const h = createHttp({ auth: mkAuth(), fetch: f.fetch, base: () => WIKI, product: 'Confluence' });
   await assert.rejects(() => h.get('/api/v2/spaces', { limit: 1 }), (e) => e instanceof JiraError && e.message === 'Confluence returned 500');
   assert.strictEqual(f.calls[0].url, WIKI + '/api/v2/spaces?limit=1');
+});
+// Signing in again wouldn't help it, and would sign him out of the sign-in that took its place
+test("a refusal that comes once the sign-in was replaced is Replaced; until then it asks for a sign-in, says there is no Confluence, or is a change's 401", async () => {
+  const boom = () => { throw new SignInNeeded('refreshFailed'); }, no = async () => false, its401 = (e) => e instanceof JiraError && e.status === 401;
+  const get = (h) => h.get('/x'), search = (h) => h.send('POST', '/x', {}, { read: true }), write = (h) => h.send('PUT', '/x', {});
+  for (const [ask, auth, until, unavailableOn401 = false] of [
+    [get, { onUnauthorized: no }, SignInNeeded], [search, { onUnauthorized: no }, SignInNeeded], [get, { header: boom }, SignInNeeded], [write, { onUnauthorized: boom }, SignInNeeded],
+    [write, { onUnauthorized: no }, its401], [write, {}, its401], [write, { onUnauthorized: no }, its401, true],
+    [get, { onUnauthorized: boom }, SignInNeeded, true], [get, { onUnauthorized: no }, ConfluenceUnavailable, true]]) {
+    let gone = false;
+    const http = () => createHttp({ auth: mkAuth(auth), fetch: fake([json(401, {})]).fetch, unavailableOn401, replaced: () => gone });
+    await assert.rejects(ask(http()), until);
+    const asked = ask(http()); gone = true;
+    await assert.rejects(asked, (e) => e instanceof Replaced && !(e instanceof SignInNeeded) && e.name === 'Replaced' && e.message === 'You signed in again meanwhile; try again');
+  }
+});
+test('once the sign-in was replaced, a good answer still comes as it is', async () => {
+  const http = createHttp({ auth: mkAuth(), fetch: fake([() => json(200, { ok: 1 })]).fetch, replaced: () => true });
+  for (const asked of [http.get('/x'), http.send('PUT', '/x', {})]) assert.deepStrictEqual(await asked, { ok: 1 });
+});
+test('whatever a read fails with is Replaced once the sign-in was; a change still tells how it ended, since it may have been saved', async () => {
+  const get = (h) => h.get('/x'), search = (h) => h.send('POST', '/x', {}, { read: true }), write = (h) => h.send('PUT', '/x', {});
+  const hangs = (init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+  const says = (status) => [() => json(status, {}), (e) => e instanceof JiraError && e.status === status];
+  for (const [answer, until] of [[new TypeError('fetch failed'), Offline], [hangs, Timeout], says(404), says(500)]) {
+    let gone = false;
+    const http = () => createHttp({ auth: mkAuth(), fetch: fake([answer]).fetch, timeoutMs: 20, replaced: () => gone });
+    for (const ask of [get, search, write]) await assert.rejects(ask(http()), until);
+    gone = true;
+    for (const ask of [get, search]) await assert.rejects(ask(http()), Replaced);
+    await assert.rejects(write(http()), until);
+  }
 });
 test("ConfluenceUnavailable's message is the spec's copy", () => {
   assert.strictEqual(new ConfluenceUnavailable().message, "Confluence isn't available with this sign-in");

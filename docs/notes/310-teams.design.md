@@ -174,10 +174,15 @@ and forgets them, as Email's thread tab does (note 320). Unsent text
 must not go: each tab's saved entry keeps whether its box has typed,
 unsent text, and while an entry with no page may hold some, or an open
 tab with unsent text stays, no waiting tab is closed, since all are
-labelled **Teams** and which is which can't be told *(as Email's)*. A
-tab opened again from the saved list closes nothing, as before. Built
-on works7 (2026-12-17), merged locally into main in `5cdf8e9d` and
-included in 1.1.47. Every chirp tab, chat or channel, carries the
+labelled **Teams** and which is which can't be told *(as Email's, until
+2026-12-23)*. What is typed in a box doesn't outlast a reload here, as an
+email's draft does, so a tab shown again after one has no unsent text,
+whatever its entry kept. A tab opened again from the saved list closes
+nothing, as before. Built on works7 (2026-12-17), merged locally into main
+in `5cdf8e9d` and included in 1.1.47. At times the clean-up closed the new
+tab itself, so that a click on a chat opened nothing: fixed on 2026-12-23,
+on jira-folders, by listing the tabs to close before the new one opens
+(note 410, "The ticket tab"). Every chirp tab, chat or channel, carries the
 Activity Bar's two people (Sean, 2026-12-01; before, a Teams-like icon in
 Teams purple). VS Code doesn't recolor tab icons for the theme, so there
 are two files, in VS Code's own icon grey for light and dark themes
@@ -600,11 +605,24 @@ On failure *(builder's call)*:
 
 - **A clear refusal** (4xx other than 429): the message stays with the
   error and a Retry button.
-- **429 or 503**: chirp waits `Retry-After` and resends by itself, once.
+- **429 or 503**: chirp waits `Retry-After` and resends by itself, once,
+  as [Microsoft says to](https://learn.microsoft.com/en-us/graph/errors).
+  Since 2026-12-23, only when that is a minute or less, as in Email. Asked
+  for longer, the message says so at once, with Retry: "Not sent: Microsoft
+  is busy. Try again in 5 minutes." Pressed too early, Retry says the
+  minutes left; pressed in the last one, it waits and sends. "Not sent" is
+  for a message that Microsoft refused at every try (a 4xx). One that may
+  have gone out, after a 503 or a try without an answer, says "May not have
+  gone out: Microsoft is busy. Try again in 5 minutes." *(My calls: it sat
+  pending for as long as Microsoft asked, and a reload lost it. The
+  sign-in's own 429 can ask for minutes, and is waited out here too since
+  then:
+  [note 311](311-teams.sign-in.md#an-answer-that-isnt-about-the-sign-in-keeps-it-2026-12-23).)*
 - **A timeout or network error**: whether it posted is unknown, so before
   offering Retry, chirp fetches the latest messages and looks for one from
   Sean with the same text sent after the attempt. If found, it uses that
-  and does not resend.
+  and does not resend. Since 2026-12-23 that look waits out a 429 or 503 of
+  a minute or less too.
 
 ## More options on a message
 
@@ -790,7 +808,8 @@ Failures *(builder's call)*:
   and tries once more, as sending does. Deleting or restoring twice is
   harmless. If the second try fails too, a 4xx is a refusal as above (two
   429s read "Teams refused the delete (429).") and anything else is an
-  unknown outcome *(planning call)*.
+  unknown outcome *(planning call)*. Since 2026-12-23 a wait of over a
+  minute isn't made: the first answer decides *(my call, as sending)*.
 - **A timeout, a network error or another 5xx:** the outcome is unknown.
   The deleted look stays, with the note "Teams didn't answer. The next
   check will show whether it went through." *(planning call: the words)*.
@@ -1290,7 +1309,8 @@ These were made while writing the v1 plan (2026-11-18). They all count as
   - After a timeout or network error, chirp checks the 20 latest messages
     for one from Sean with the same text (whitespace-insensitive) sent no
     earlier than 5 s before the attempt.
-  - A 429 is resent once, after `Retry-After` (5 s if Graph doesn't say).
+  - A 429 is resent once, after `Retry-After` (5 s if Graph doesn't say;
+    since 2026-12-23 not after one of over a minute: *Sending*).
   - A 403 when posting in a channel makes that tab read-only until it's
     closed, with the reason "Teams refused posting here (403)."
 - **Token file:**

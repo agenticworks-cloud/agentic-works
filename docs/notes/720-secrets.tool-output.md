@@ -14,7 +14,9 @@ MCP tool sends what looks like a secret, or sends after the agent has read someo
 **Off by default since 1.1.52** *(Sean, 2026-12-20: "can we make it turn off by default")*; it was on before.
 `agents.secretCheck.enabled` ([Settings](#settings)) or **Agents: Turn the Secret Check On for This Folder** turns it
 on; since 1.1.53 Get started has no step for it
-([note 101](101-agentic-works.md#follow-ups-after-this-project)). Below, the check is on unless a line says otherwise.
+([note 101](101-agentic-works.md#follow-ups-after-this-project)). While it is on nowhere, its entries are not in
+`~/.claude/settings.json` either (since 2026-12-23: **Off**, in [Where it runs](#where-it-runs)). Below, the check is on
+unless a line says otherwise.
 
 ## Why
 
@@ -212,22 +214,39 @@ process from theirs).
   folder, or its workspace, sets. They are rewritten when any of them changes. For a call, the program looks up from
   Claude Code's working directory for the innermost folder with a file, takes what that file sets, and the rest from
   `check.json`; with no `check.json`, from the defaults (off since 1.1.52, on before; no exceptions).
-- **Install and update**, at each start of the extension: its entries are added if missing, and rewritten if they name
-  an old place or an old `node`. It knows its own entries by the program's path and never changes another; the user's
-  own hooks for the same events stay beside them. The safeguards are the ones the Agents part's backend switch had
-  until profiles replaced it on 2026-12-04 ([Security and privacy](212-agents.features.md#security-and-privacy)):
-  an atomic write, and a file that is not plain JSON is left alone, with one note saying so. So is a file that is a
-  link (a dotfile manager's, which the atomic write would cut) or read-only, and one that can't be read; the note says
-  which. Since 1.1.47 an open window also looks at the file every 5 seconds, and installs again when its entries are
-  gone or an older version's are back ([note 131](131-folders-under-one-name.md#settled-for-the-build)).
+- **Install and update**, at each start of the extension while the check is on somewhere (**Off**, below): its entries
+  are added if missing, and rewritten if they name an old place or an old `node`. It knows its own entries by the
+  program's path and never changes another; the user's own hooks for the same events stay beside them. The safeguards
+  are the ones the Agents part's backend switch had until profiles replaced it on 2026-12-04
+  ([Security and privacy](212-agents.features.md#security-and-privacy)): an atomic write, and a file that is not plain
+  JSON is left alone, with one note saying so. So is a file that is a link (a dotfile manager's, which the atomic write
+  would cut) or read-only, and one that can't be read; the note says which. Since 1.1.47 an open window also looks at
+  the file every 5 seconds, and installs again when its entries are gone or an older version's are back
+  ([note 131](131-folders-under-one-name.md#settled-for-the-build)).
 - **Which `node`.** The one the extension itself runs in, written into the entry; a VS Code update moves it, and the
   extension rewrites the entry at its next start.
 - **When it cannot run**, it lets everything through *(my call: never block work for a missing program)*: the entry is
   a shell line that runs the program only if it and its `node` exist, and the program does nothing once the extension
   folder named in its settings is gone. On uninstall the extension removes its entries and the folder, where VS Code
   lets it (`vscode:uninstall`).
-- **Off.** With `agents.secretCheck.enabled` false, for a folder or everywhere, the hooks do nothing; the entries stay
-  *(my call: no churn in the user's file)*.
+- **Off.** With `agents.secretCheck.enabled` false for a folder, the hooks do nothing there. While the check is on
+  nowhere, as by default, the entries are not in the file at all *(2026-12-23. They stayed until then, my call: "no
+  churn in the user's file". But every tool call outside the tabs then started `node` for nothing, about 20 ms each;
+  found while the notes were moved, and Sean: "fix". Built on the branch `four-fixes`, from local main at
+  `0d8532a0`, merged locally into main in `99206757` and included in 1.1.56)*.
+  - On *somewhere* is read from the files the program reads: `check.json` says so, or any folder's own file does. A
+    folder whose window is closed counts, as Claude Code may still run there. So does one that isn't there now: its disk
+    may only be unmounted, and the check has to be there when it is back *(my call)*.
+  - A window puts the entries in, or takes them out, when it starts and when the setting changes, the user's, a
+    workspace's or a folder's. A Claude Code that is running takes the change up by itself, by
+    [its documentation](https://code.claude.com/docs/en/settings) (not tried): it watches its settings files, hooks
+    included, and only a change its watcher missed waits for the session's next start.
+  - The look at the file every 5 seconds puts them back only while the check is on somewhere. With it off, it leaves
+    this version's in when they are back: a window still on 1.1.47 to 1.1.55 puts them back whenever they go, and the
+    two would take turns. They are out for good at the first start after the last such window *(my call)*.
+  - The program and its settings are kept current all the same, so turning the check on needs only the entries *(my
+    call)*. With the check off, a file that can't be changed (a link, read-only, not plain JSON) keeps the entries it
+    has, and only the trace says so *(my call: they find the check off, and let every call through)*.
 - **Disabled.** Disabling the extension, or turning the Agents part off, leaves the entries and the program in place:
   Claude Code outside the tabs goes on being checked with the last settings written. That is the safe direction.
   Uninstalling the extension removes them.
@@ -517,7 +536,8 @@ reviews found what the plan had not settled. Each answers an item above or narro
   - PreToolUse for `Bash|Read|Write|Edit|MultiEdit|NotebookEdit`, and the MCP tools since 2026-12-12, as
     `^(?:Bash|Read|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$` ([Sends](#sends)); PostToolUse and PostToolUseFailure
     for `*`; timeout 10 s.
-  - They are added only when Claude Code's settings folder exists: a user with only Codex gets no `~/.claude/`.
+  - They are added only when Claude Code's settings folder exists: a user with only Codex gets no `~/.claude/`. Since
+    2026-12-23 they are there only while the check is on somewhere (**Off**, in [Where it runs](#where-it-runs)).
   - A settings file that is not plain JSON, not an object or unreadable is left untouched, and so is one that would
     need a change but is a symbolic link (a dotfile manager's: writing beside it and renaming would cut the link) or
     read-only (no write permission, or no write bit at all: the user's no). An information message names why, once per
@@ -563,6 +583,8 @@ The proposal's acceptance, adjusted for what the tests found:
   slash command goes as typed, the lines for the record waiting for the message after it (After use, below).
 - Installing twice, updating, and a moved `node` leave exactly one set of Agentic Works entries; a user's own hooks for
   the same events are kept; a file that is not plain JSON is left alone, and so is a link or a read-only one.
+- With the check on nowhere there are none, and a file that has none is not written; on for the user or for one folder
+  alone, there is the one set (since 2026-12-23).
 - No test and no live check writes the real `~/.claude/settings.json` or `~/.local/share/agentic-works/secret-check/`
   *(my call: activation now writes them)*. A test that activates the extension sets `HOME` to a temporary folder and
   unsets `CLAUDE_CONFIG_DIR` before the first activation, for its whole run; the live checks pass the hooks through the
@@ -926,14 +948,19 @@ The output check still withholds what they print.
   where nobody may answer.
 - A Flatpak VS Code writes a `node` path that exists only inside its sandbox, so terminals on the host go unchecked. A
   Snap's path changes with each revision.
-- The entries are installed even when the check is off at user level, the default since 1.1.52, so every tool call
-  outside the tabs starts `node` for nothing (about 20 ms).
+- A folder deleted while its own settings had the check on keeps its file under `folders/`, so the entries stay in with
+  the check off everywhere else (**Off**, in [Where it runs](#where-it-runs)), and every tool call outside the tabs
+  starts `node` for nothing. Deleting that file, then a window's start, takes them out.
+- `check.json` has the user's level as the last window to write it has it. Two VS Code profiles, or two kinds of VS
+  Code, that set the check differently take turns at it, and so at the entries: the last one started decides for Claude
+  Code outside the tabs.
 - A user's own PostToolUse hook that rewrites the output can run after ours, and the last write wins.
 - What a tab shows of a tool's output is cut at 4,000 characters before it is masked, so a value the cut splits has its
   first characters shown, on the user's own screen. Masking in `claudeAgent.js` and `sessionStore.js` before they cut
   would fix it.
 - In the user's settings, a `hooks` value that is not an object, or an event value that is not an array, is replaced by
-  ours. Uninstall also removes the user's own empty event arrays and an empty `hooks` object.
+  ours. An empty event array or `hooks` object of the user's goes with our entries, at an uninstall or once the check is
+  off.
 - A folder's file under `folders/` records its path as VS Code gives it, while the program compares resolved paths. A
   folder whose path ends in a separator (a raw path in a workspace file) is never found, and terminals there use the
   user-level settings. Resolving the path when writing would fix it.

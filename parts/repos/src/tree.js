@@ -125,13 +125,17 @@ class GannetTree {
   /** An account's recently pushed repos and organizations from GitHub, both at once; kept in memory and on disk. */
   async fetchAccount(login, gen = this.gen) {
     const client = this.clientFor(login);
-    const [pushed, orgs] = await Promise.all([
+    const [pushed, answer] = await Promise.all([
       client.listRepos({ sort: 'pushed', max: PUSHED_PAGE }),
-      Promise.resolve().then(() => client.listOrgs()).catch(() => []),   // no read:org: owners come from the repos
+      // a refusal (a token without read:org) is an answer too: none, and the owners come from the repos
+      Promise.resolve().then(() => client.listOrgs()).catch((e) => (e.kind === 'other' && e.status === 403 ? [] : null)),
     ]);
+    // any other error (a limit, an outage) is no answer: the ones this session or an earlier one read stand, and nothing
+    // is saved, so that a start with none kept asks before it draws
+    const orgs = answer || this.orgs.get(login) || (this.keptOwners(login) || { orgs: [] }).orgs;
     if (gen !== this.gen) return { pushed, orgs };   // fetched before ⟳: not kept
     this.pushed.set(login, pushed); this.orgs.set(login, orgs);
-    this.keep(() => this.cache.setOwners(login, { pushed, orgs }));
+    if (answer) this.keep(() => this.cache.setOwners(login, { pushed, orgs }));
     return { pushed, orgs };
   }
 

@@ -23,47 +23,54 @@ function createSavedTabs(o) {
 
   const ours = (t) => !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(o.viewType));
 
-  /** Tabs of this type in the editor groups that have no page yet: the ones VS Code will restore when shown. */
+  /** The tabs of this type in every editor group. */
+  const inEditor = () => ((o.tabGroups && o.tabGroups.all) || []).flatMap((g) => (g.tabs || []).filter(ours));
+
+  /** The titles of those that have no page yet: the ones VS Code will restore when shown. */
   function waitingTitles(openTitles) {
-    const all = [];
-    for (const g of (o.tabGroups && o.tabGroups.all) || []) {
-      for (const t of g.tabs || []) if (ours(t)) all.push(t.label);
-    }
     const open = openTitles.slice();
-    return all.filter((label) => { const i = open.indexOf(label); if (i < 0) return true; open.splice(i, 1); return false; });
+    return inEditor().map((t) => t.label).filter((label) => { const i = open.indexOf(label); if (i < 0) return true; open.splice(i, 1); return false; });
   }
 
   return {
     entries: () => entries.map((e) => Object.assign({}, e)),
-    /** A tab has a page: kept, with what reopens it and the title it shows. */
+    /** A tab has a page: kept, with what reopens it and the title it shows. A page keeps nothing typed over a reload, so
+     *  one brought back has no editor open, whatever was told of it before. */
     opened(id, data, title) {
       const e = find(id);
-      if (e) Object.assign(e, { data, title, paneled: true }); else entries.push({ id, data, title, paneled: true });
+      if (e) Object.assign(e, { data, title, paneled: true, dirty: false }); else entries.push({ id, data, title, paneled: true });
       save();
     },
     retitled(id, title) { const e = find(id); if (e && e.title !== title) { e.title = title; save(); } },
     /** The tab's page has an editor open (or no longer has): kept, so a tab brought back with no page is known to. */
     dirtied(id, on) { const e = find(id); if (e && !!e.dirty !== !!on) { e.dirty = !!on; save(); } },
     /**
-     * One ticket tab, and one page tab, at a time (note 410, "One tab per kind"; as Email's, note 320): the tabs of
-     * this type VS Code brought back after a reload but hasn't shown, which have no page to close, are closed in the
-     * editor, all but the tab in front in `column` (the one just opened). None is when an entry with no page may have
-     * had an editor open: which waiting tab is which can't be told, as all are labelled alike. The caller closes its
-     * own pages first, and calls this only when none of them is left but the one kept.
+     * The tabs of this type in the editor that closeWaiting may close. Ask before opening a tab or showing one again,
+     * not after: VS Code reports a new tab in several messages (the tab, then that it is in front, then its panel's
+     * column), and until the second it looks like one left waiting. A panel about to be shown again (`shown`) keeps its
+     * own tab, the one in front in its column. When it is behind another tab, or its column isn't known yet, its own
+     * can't be told from the others, as all are labelled alike: then none may be closed, and those that wait go when
+     * the next one opens.
      */
-    closeWaiting(isOpen, column) {
-      if (entries.some((e) => e.dirty && !isOpen(e.id))) return;
-      // the entries with no page go too: their tabs close here, and none is opened again after the wait
+    others(shown) {
+      const all = inEditor();
+      if (!shown) return all;
+      const own = shown.visible && all.find((t) => t.isActive && t.group.viewColumn === shown.viewColumn);
+      return own ? all.filter((t) => t !== own) : [];
+    },
+    /**
+     * One ticket tab, and one page tab, at a time (note 410, "The ticket tab"; as Email's, note 320): the tabs of this
+     * type VS Code brought back after a reload but hasn't shown, which have no page to close, are closed in the editor:
+     * `tabs`, what others() gave before the one kept was opened or shown. None is while an entry, with a page or
+     * without, may have an editor open: which tab is which is a guess, and a wrong one would cost what was typed. The
+     * caller closes its own pages with none first.
+     */
+    closeWaiting(isOpen, tabs) {
+      if (entries.some((e) => e.dirty)) return;
+      // the entries with no page go too, so that none is opened again after the wait
       const left = entries.filter((e) => isOpen(e.id));
       if (left.length !== entries.length) { entries = left; save(); }
-      if (!(o.tabGroups && o.tabGroups.close)) return;
-      for (const g of o.tabGroups.all || []) {
-        const front = column === undefined ? g === o.tabGroups.activeTabGroup : g.viewColumn === column;
-        for (const t of g.tabs || []) {
-          if (!ours(t) || (front && t.isActive)) continue;
-          Promise.resolve().then(() => o.tabGroups.close(t)).catch(() => { /* already closed */ });
-        }
-      }
+      for (const t of tabs) Promise.resolve().then(() => o.tabGroups.close(t)).catch(() => { /* already closed */ });
     },
     /** The user closed the tab (not the window, nor a switch-off): it is forgotten. */
     closed(id) {

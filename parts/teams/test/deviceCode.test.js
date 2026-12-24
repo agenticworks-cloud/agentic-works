@@ -3,6 +3,9 @@
 const test = require('node:test'); const assert = require('node:assert');
 const { createDeviceCodeAuth, KEY } = require('../src/deviceCode');
 const { SignInFailed, SignInCancelled, SignInNeeded, Offline, CHAT_SCOPES, CHANNEL_SCOPES, MAIL_SCOPES, CALENDAR_SCOPES, graphScope } = require('../src/auth');
+const { createGraph } = require('../src/graph');
+const { createSender } = require('../src/sender');
+const api = require('../src/api');
 
 const NOW = Date.parse('2026-11-18T16:00:00Z');
 const jwt = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
@@ -189,7 +192,7 @@ test('Cancel ends the wait at once, and a late token is not kept', async () => {
 });
 
 test('a server error or garbage while polling keeps polling', async () => {
-  const { auth } = make({ fetch: fakeFetch([new Response('oops', { status: 502 }), json(500, { error: 'server_error' }), tokens()]) });
+  const { auth } = make({ fetch: fakeFetch([new Response('oops', { status: 502 }), json(500, { error: 'server_error' }), new Response('<html>Blocked</html>', { status: 403 }), tokens()]) });
   await auth.signIn({});
   assert.strictEqual(await auth.accessToken(), TOKEN);
 });
@@ -199,6 +202,101 @@ test('a refused refresh signs out, so windows stop retrying it', async () => {
   const { auth } = make({ secrets, fetch: fakeFetch([json(400, { error: 'invalid_request' })]) });
   await assert.rejects(auth.accessToken(), SignInNeeded);
   assert.strictEqual(secrets.m.has(KEY), false);
+});
+
+// ---- an answer that isn't about the sign-in keeps it: Microsoft asking to wait (a 429), busy, or something between
+const busy = (retryAfter, body = { error: 'temporarily_unavailable' }) => new Response(JSON.stringify(body), {
+  status: 429, headers: Object.assign({ 'content-type': 'application/json' }, retryAfter ? { 'retry-after': retryAfter } : {}) });
+const asksToWait = (ms) => (e) => e.name === 'GraphError' && e.status === 429 && e.retryAfterMs === ms;
+
+test('a refresh answered 429 keeps the sign-in, and nothing is asked again until the time Microsoft gave has passed', async () => {
+  let t = NOW;
+  const secrets = fakeSecrets({ [KEY]: stored() });
+  // whatever the answer's body says, even what would be a refusal under another status
+  const fetch = fakeFetch([busy('30', { error: 'invalid_request' }), tokens({ refresh_token: 'r2' })]);
+  const { auth } = make({ secrets, fetch, now: () => t });
+  await assert.rejects(auth.accessToken(), asksToWait(30000));
+  assert.ok(secrets.m.has(KEY), 'the tokens stay');
+  t += 10000;
+  await assert.rejects(auth.accessToken(), asksToWait(20000), 'the rest of the wait');
+  await assert.rejects(auth.refresh(), asksToWait(20000), "a 401's refresh too");
+  t += 19900;
+  await assert.rejects(auth.accessToken(), asksToWait(100));
+  assert.strictEqual(fetch.calls.length, 1, 'asked once');
+  t += 100;
+  assert.strictEqual(await auth.accessToken(), TOKEN);
+  assert.strictEqual(fetch.calls.length, 2);
+  assert.strictEqual(JSON.parse(secrets.m.get(KEY)).refresh_token, 'r2');
+});
+
+test("a message sent during a wait goes after it, though the timer that waited ends a moment before the clock's time", async () => {
+  let t = NOW;
+  const secrets = fakeSecrets({ [KEY]: stored() });
+  const { auth } = make({ secrets, fetch: fakeFetch([busy('30'), tokens()]), now: () => t });
+  await assert.rejects(auth.accessToken(), asksToWait(30000));   // a poll's
+  const posts = [];
+  const graph = createGraph({ tokens: auth, fetch: async (url) => { posts.push(url); return json(201, { id: 'n1' }); } });
+  const slept = [];
+  const sleep = async (ms) => { slept.push(ms); t += ms - 1; };   // as Node's own does, about one time in six
+  t += 10000;
+  const r = await createSender({ api, g: graph, meId: 'u1', now: () => t, sleep }).send({ kind: 'chat', chatId: 'c1' }, 'hi');
+  assert.deepStrictEqual([r, slept, posts.length], [{ ok: true, message: { id: 'n1' } }, [20000], 1]);
+});
+
+test('a 429 that says no time waits 5 s, then twice as long each time up to 5 minutes; a refresh that works starts over', async () => {
+  let t = NOW;
+  const secrets = fakeSecrets({ [KEY]: stored() });
+  const waits = [5, 10, 20, 40, 80, 160, 300, 300];
+  const fetch = fakeFetch(waits.map(() => busy()).concat(tokens({ expires_in: 30 }), busy('soon', {}), busy('0'), busy('-5')));
+  const { auth } = make({ secrets, fetch, now: () => t });
+  for (const s of waits) { await assert.rejects(auth.accessToken(), asksToWait(s * 1000), `${s} s`); t += s * 1000; }
+  assert.strictEqual(await auth.accessToken(), TOKEN);
+  await assert.rejects(auth.accessToken(), asksToWait(5000), 'a time that is no number of seconds is none'); t += 5000;
+  await assert.rejects(auth.accessToken(), asksToWait(10000), 'and so is 0, which would have the pollers ask without a pause'); t += 10000;
+  await assert.rejects(auth.accessToken(), asksToWait(20000), 'and one below it');
+  assert.strictEqual(fetch.calls.length, waits.length + 4);
+});
+
+test("a wait doesn't outlive a sign-in made in another window", async () => {
+  const secrets = fakeSecrets({ [KEY]: stored() });
+  const { auth } = make({ secrets, fetch: fakeFetch([busy('600')]) });
+  await assert.rejects(auth.accessToken(), asksToWait(600000));
+  const other = jwt({ oid: 'u1', tid: 'tenant1', appid: 'cid', n: 2 });
+  secrets.m.set(KEY, stored({ access_token: other, expires_at: NOW / 1000 + 3600 })); secrets.fire(KEY);
+  assert.strictEqual(await auth.accessToken(), other);
+  await auth.signOut();
+  await assert.rejects(auth.refresh(), SignInNeeded, 'signed out: that, not a wait');
+});
+
+test('an answer that says nothing about the sign-in is Offline, and keeps it', async () => {
+  const answers = {
+    'a 503': json(503, { error: 'temporarily_unavailable' }), 'a 500': json(500, { error: 'server_error' }), 'a 408': json(408, { error: 'request_timeout' }),
+    'busy, as a 400': json(400, { error: 'temporarily_unavailable' }),
+    "a proxy's page": new Response('<html>Blocked</html>', { status: 403 }), "a proxy's JSON": json(403, { error: { code: 403 } }),
+    "a captive portal's page": new Response('<html>Welcome</html>', { status: 200 }), 'a 200 without a token': json(200, {}), 'null': json(200, null),
+  };
+  for (const [what, answer] of Object.entries(answers)) {
+    const secrets = fakeSecrets({ [KEY]: stored() });
+    const fetch = fakeFetch([answer, tokens({ refresh_token: 'r2' })]);
+    const { auth } = make({ secrets, fetch });
+    await assert.rejects(auth.accessToken(), Offline, what);
+    assert.ok(secrets.m.has(KEY), what);
+    assert.strictEqual(await auth.accessToken(), TOKEN, `${what}: the next try is made, and works`);
+  }
+});
+
+test('a 429 while the code waits keeps waiting, for as long as Microsoft asks', async () => {
+  const fetch = fakeFetch([busy('20'), pending(), busy('2'), tokens()]);
+  const { auth, slept } = make({ fetch });
+  await auth.signIn({});
+  assert.deepStrictEqual(slept, [5000, 20000, 5000, 5000], 'the time asked for, for the next try only, and never less than the code says');
+  assert.strictEqual(await auth.accessToken(), TOKEN);
+});
+
+test("a 429 while the code waits, asking for longer than the code lives: the code is no use any more, and it says so at once", async () => {
+  const { auth, slept } = make({ fetch: fakeFetch([busy('900'), tokens()]) });
+  await assert.rejects(auth.signIn({}), (e) => e instanceof SignInFailed && e.message === 'Sign-in code expired.');
+  assert.deepStrictEqual(slept, [5000]);
 });
 
 // ---- a company app: its tenant and client id, and tokens kept to the app that got them

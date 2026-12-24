@@ -183,7 +183,8 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     titleOf: async (kind, id) => { const x = store.sessions.find((r) => r.kind === kind && r.id === id); return x && kind === 'claude' ? { title: x.title, named: !!x.named } : null; },
     forkSession: async (kind, id, o) => { if (kind !== 'claude') throw new Error('Codex sessions cannot be forked here'); if (store.failFork) throw new Error(store.failFork); (store.forked = store.forked || []).push([kind, id, o]); const nid = id + '-fork'; store.sessions.unshift({ kind, id: nid, title: o.title, named: true, updatedAt: Date.now() }); return { id: nid, title: o.title }; },
     deleteSession: async (kind, id, o) => { if (store.failDelete) throw new Error(store.failDelete); store.deleted.push([kind, id, o]); store.sessions = store.sessions.filter((x) => !(x.kind === kind && x.id === id)); },
-    listSessions: async (o) => { store.lists.push(o); return { sessions: store.sessions.map((x) => Object.assign({}, x)), failed: store.failed.slice() }; },
+    listSessions: async (o) => { store.lists.push(o); if (store.holdList) await store.holdList; if (store.failList) throw new Error(store.failList); return { sessions: store.sessions.map((x) => Object.assign({}, x)), failed: store.failed.slice() }; },
+    claudeKnows: async (id) => { (store.asked = store.asked || []).push(id); return !!store.knows; },
     claudeSessionUsage: async (id) => { const u = store.claudeUsage[id]; if (u instanceof Error) throw u; return u ? JSON.parse(JSON.stringify(u)) : null; },
     // store.hold: a promise every read waits for, as a read from disk takes a while; the test lets them finish. A turn's
     // end (`turnEnd`, note 221) is read only when asked for (`turns`), as the real records give it
@@ -461,6 +462,11 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   if (meter && meter.secrets) for (const [k, v] of Object.entries(meter.secrets)) Map.prototype.set.call(secrets, k, v);
   const context = { subscriptions: [], workspaceState: memento, globalState, secrets, extensionUri: { path: '/ext/fennets.perch' }, globalStorageUri: { fsPath: storageDir() }, ...contextFields };
   const perch = ext.activate(context);
+  // the Sessions list is read from disk, which no number of ticks waits for: `listed` waits until each one asked for was
+  // sent, or left for a later one, and so are those that its own reading asks for
+  const lists = new Set(), { sendPast } = perch;
+  perch.sendPast = (...a) => { const p = sendPast.apply(perch, a), done = () => lists.delete(p); lists.add(p); p.then(done, done); return p; };
+  const listed = async () => { do { await flush(); await flush(); await Promise.all(lists); await flush(); await flush(); } while (lists.size); };
   if (ownSwitches) delete process.env.CODEINDEX_SWITCHES;
   // Agentic Works Audio is brought in a while after the window starts (note 260): that it was asked for is kept, and
   // its timer cleared, so no test is reached by it. A test that wants it calls perch.voice.bringIn
@@ -478,7 +484,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   const tabsChanged = (e) => { for (const f of ui.listeners.tabs) f(Object.assign({ opened: [], closed: [], changed: [] }, e)); };
   // the machine's profile list as its file holds it, or null when there is none
   const profilesNow = () => { try { return JSON.parse(require('fs').readFileSync(machine.profilesFile, 'utf8')); } catch (_) { return null; } };
-  return { ext, context, perch, registered, commands, memento, globalState, secrets, picks, cats, loads, box, ui, ibox, changeConfig, changeExtensions, restorePanel, waitingTab, tabsChanged, vbox, abox, store, vscode: vscodeStub, home: machine.home, profilesFile: machine.profilesFile, profiles: profilesNow, bringInScheduled };
+  return { ext, context, perch, listed, registered, commands, memento, globalState, secrets, picks, cats, loads, box, ui, ibox, changeConfig, changeExtensions, restorePanel, waitingTab, tabsChanged, vbox, abox, store, vscode: vscodeStub, home: machine.home, profilesFile: machine.profilesFile, profiles: profilesNow, bringInScheduled };
 }
 
 function fakeView() {

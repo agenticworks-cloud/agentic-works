@@ -305,6 +305,10 @@ ${glyphCss}
   #past .none { padding: 4px; }
   #past .settings { margin-top: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer; color: var(--vscode-descriptionForeground); }
   #past .settings:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+  #past .trim { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 4px; border-radius: 3px; color: var(--vscode-descriptionForeground); }
+  #past .trim:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+  #past .trim .t { flex: 1; cursor: pointer; }
+  #past .trim + .settings { margin-top: 0; }
   #past .row.cgroup { padding-left: 16px; }
   #past .row.cleaf, #past .row.cnote { padding-left: 28px; cursor: default; }
   #past .row.cnote .t { color: var(--vscode-descriptionForeground); }
@@ -633,6 +637,9 @@ ${glyphCss}
   // the models the host has loaded for each profile, of either vendor, for the "+" list (note 221), and the profiles it was drawn from;
   // and what had the focus before the editor title bar's "+" opened the list at #nt-anchor (openNewTab), for Escape to give it back
   let newTab = {}, newTabDrawn = '', ntBefore = null;
+  // the "+" list's "Go back to", in an editor tab: { rows, failed } as the host's recent gives them, rows null until then;
+  // null in the sidebar, whose sessions are listed under its +
+  let recent = null;
   // a row of it pressed, and dragged once the pointer has moved (pressRow); the moves sent that the host hasn't answered
   // yet, and the last of them it could not save (profileMoved), the list not drawn over them; and whether Agentic Works'
   // Connections page is there, for the plug on Add's row
@@ -786,7 +793,7 @@ ${glyphCss}
   const groupOpen = new Map();   // the skill catalog's groups, open or closed, by name (note 101)
   let pastShow = null;           // the lists' search, run again as a catalog group is opened or closed
   function drawExplorer(m) {
-    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [] };
+    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim };
     if (m.tab && ETABS.some((t) => t[0] === m.tab)) etabOn = m.tab;
     drawPast();
   }
@@ -839,7 +846,7 @@ ${glyphCss}
     // last, whatever tab shows: Agentic Works' settings (the host runs agenticWorks.openSettings where Agentic Works is there to answer)
     const settings = el('div', 'settings', 'Settings'); settings.title = 'Open the settings of this extension';
     settings.addEventListener('click', () => vscode.postMessage({ type: 'openSettings' }));
-    box.append(hd, find, rows, settings); show();
+    box.append(...[hd, find, rows, trimRow(), settings].filter(Boolean)); show();
     pastFind = find;
     if (had) { find.focus(); find.setSelectionRange(had[0], had[1]); }
     else if (focus || (bare() && document.hasFocus() && idle())) find.focus();
@@ -848,7 +855,7 @@ ${glyphCss}
   function sessionRows(rows) {
     const list = explorer.sessions, failed = explorer.failed;
     for (const p of list) {
-      const r = el('div', 'row'); r.dataset.t = String(p.title || '').toLowerCase(); r.title = p.title + (p.file ? '\\n' + p.file : '');   // on hover, the file the transcript is in
+      const r = el('div', 'row'); r.dataset.t = String(p.title || '').toLowerCase(); r.title = [p.title, p.file, p.size].filter(Boolean).join('\\n');   // on hover, the file the transcript is in and how big it is
       r.append(badge(p.kind), el('span', 't', p.title || '(untitled)'), el('span', 'w', (p.open ? 'open · ' : '') + (p.when || '')));
       const rn = el('button', 'rename', '✎'); rn.title = 'Rename this session';
       rn.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'renamePast', key: p.key }); });
@@ -863,20 +870,37 @@ ${glyphCss}
     }
     if (!list.length) rows.append(el('div', 'none', failed.length ? 'The sessions of ' + failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.' : 'No past sessions in this folder.'));
   }
+  // an on/off switch at a row's right edge (not a left checkbox), so every switch lines up in one column: Agentic Works' one
+  // switch, a knob and no word (note 101, One switch for every tab); its tooltip says what a click does. flip is called with
+  // the new value.
+  function mkSwitch(on, name, flip) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (on ? ' on' : ''); b.append(el('span', 'knob'));
+    b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(!!on)); b.setAttribute('aria-label', name);
+    b.title = on ? 'On: click to turn off' : 'Off: click to turn on';
+    b.addEventListener('click', (e) => { e.stopPropagation(); flip(!on); });
+    return b;
+  }
+  // under the sessions, above Settings: the switch that trims big old transcripts (note 280), said with the size and the days
+  // it goes by; its words open those settings. None on another tab
+  function trimRow() {
+    const t = explorer.trim; if (!t || etabOn !== 'sessions') return null;
+    const r = el('div', 'trim'), text = 'Trim transcripts over ' + t.megabytes + ' MB to ' + t.days + ' days', words = el('span', 't', text);
+    words.title = "A Claude session's transcript over " + t.megabytes + ' MB is trimmed to its last ' + t.days + ' days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files: nothing is lost. Click to change the days or the size.';
+    words.addEventListener('click', () => vscode.postMessage({ type: 'trimSettings' }));
+    r.append(words, mkSwitch(t.enabled, text, (on) => vscode.postMessage({ type: 'trimChoice', on })));
+    return r;
+  }
+  // its settings changed: that row alone is drawn again, and the keyboard stays where it was
+  function trimChanged(trim) {
+    explorer.trim = trim;
+    const was = $('past').querySelector('.trim'); if (!was) return;
+    const row = trimRow(), had = was.contains(document.activeElement);
+    was.replaceWith(row); if (had) row.querySelector('.sw').focus();
+  }
   // skills, MCP servers, agents, commands: by name and where each comes from (an MCP server also how it is, where a running
   // Claude tab can say); what it is and its file on hover; a click opens the file, at the line its entry starts on where known
   function itemRows(rows, k) {
     const list = explorer[k] || [];
-    // a skill's on/off switch at the row's right edge (not a left checkbox), so every switch lines up in one column:
-    // Agentic Works' one switch, a knob and no word (note 101, One switch for every tab); its tooltip says what a click
-    // does. flip is called with the new value.
-    const mkSwitch = (on, name, flip) => {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'sw' + (on ? ' on' : ''); b.append(el('span', 'knob'));
-      b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(!!on)); b.setAttribute('aria-label', name);
-      b.title = on ? 'On: click to turn off' : 'Off: click to turn on';
-      b.addEventListener('click', (e) => { e.stopPropagation(); flip(!on); });
-      return b;
-    };
     // the company's skill catalog (note 101): first, a node with one switch for the whole set; Agentic Works registers its MCP
     // server for Claude, or takes it out; a chat sees it from its next start. On, with a list, its skills under it by group.
     for (const x of k === 'skills' ? list.filter((y) => y.catalog) : []) {
@@ -3310,10 +3334,36 @@ ${glyphCss}
       for (const kind of ['claude', 'codex']) if (!has[kind]) m.append(item(VNAME[kind] + ' tab', { mark: badge(kind), hint: 'no profile', pick: () => open({ type: 'new', kind }) }));
       const add = item('＋ Add your own…', { mark: null, pick: () => open({ type: 'addProfile', open: true }) });
       add.classList.add('add'); m.append(add);
+      if (!recent) return;
+      const all = item('All sessions…', { mark: el('span', '', '🔍'), title: 'Search, rename or delete any session of this folder', pick: () => vscode.postMessage({ type: 'history' }) });
+      all.dataset.id = '+all'; m.append(el('div', 'msep'), el('div', 'h', 'Go back to'), all);
+      recentRows(m, all);
     });
   }
-  /** The "+" list, opened by the user: its name box has the focus. */
-  function openNewTabMenu(anchor) { const m = newTabMenu(anchor); if (m) m.querySelector('.newname').focus(); return m; }
+  /** The sessions to go back to in the "+" list m, before its row all: what recent has now, in place of what was drawn. */
+  function recentRows(m, all) {
+    for (const n of m.querySelectorAll(':scope > .past')) n.remove();
+    const put = (n) => { n.classList.add('past'); m.insertBefore(n, all); }, note = (text) => put(el('div', 'note', text));
+    if (!recent.rows) { note('Reading…'); return; }
+    for (const p of recent.rows) {
+      const title = p.title || '(untitled)', row = item(title, { mark: badge(p.kind), hint: p.when || '', title, pick: () => vscode.postMessage({ type: 'openRecent', key: p.key }) });
+      row.dataset.id = 'past:' + p.key; put(row);
+    }
+    if (recent.failed.length) note('The sessions of ' + recent.failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.');
+    else if (!recent.rows.length) note('No closed sessions in this folder.');
+  }
+  /** The host has read them: into the list, if it is still open. Nothing else in it is drawn again, so a name being typed stays. */
+  function gotRecent(m) {
+    if (!recent) return;
+    recent = { rows: m.rows || [], failed: m.failed || [] };
+    if (menuOwner !== 'newtab') return;
+    // as wide as it opened, where it was placed: a long name is cut, and doesn't push it past the window's edge
+    // (rounded up: a fraction less would cut the profile's name that made it so wide)
+    menu.style.boxSizing = 'border-box'; menu.style.width = Math.ceil(menu.getBoundingClientRect().width) + 'px';
+    recentRows(menu, menu.querySelector('[data-id="+all"]'));
+  }
+  /** The "+" list, opened by the user: its name box has the focus. back: with the sessions to go back to. */
+  function openNewTabMenu(anchor, back) { recent = back ? { rows: null, failed: [] } : null; const m = newTabMenu(anchor); if (m) m.querySelector('.newname').focus(); return m; }
   /**
    * An open "+" list follows the host's tabs message: drawn again when the profiles changed (one removed in another window
    * is no longer there to pick), the name typed kept, and the focus on the same row or in the name's box; else its open submenu, when the host has sent that
@@ -3381,10 +3431,12 @@ ${glyphCss}
   window.addEventListener('message', (e) => {
     const m = e.data; if (!m) return;
     if (m.type === 'tabs') { if (Array.isArray(m.profiles)) profiles = m.profiles; if (m.newTab && typeof m.newTab === 'object' && !Array.isArray(m.newTab)) newTab = m.newTab; applyTabs(m.tabs, m.active, m.single); forgetClosed(); followList(); followNewTab(); }
-    if (m.type === 'openNewTab') { const was = document.activeElement; if (openNewTabMenu($('nt-anchor'))) ntBefore = was; }   // the editor title bar's "+": the page has no tab strip
+    if (m.type === 'openNewTab') { const was = document.activeElement; if (openNewTabMenu($('nt-anchor'), m.recent === true)) ntBefore = was; }   // the editor title bar's "+": the page has no tab strip
+    if (m.type === 'recent') gotRecent(m);
     if (m.type === 'forkDone') { const p = panes.get(m.sid); if (p) for (const b of p.log.querySelectorAll('.acts .fork')) if (b.forkAt === m.at) b.disabled = false; }
     if (m.type === 'past') drawExplorer(m);
     else if (m.type === 'rules') { explorer.rules = m.rules || []; if (!$('past').hidden) drawPast(); }
+    else if (m.type === 'trim') trimChanged(m.trim);
     else if (m.type === 'event') onEvent(m.sid, m.ev);
     else if (m.type === 'sent') taken(m.sid);
     else if (m.type === 'profileRenamed') { if (m.error) renameFailed(m); }   // how a rename in the list went (renamable); saved, its tabs message has the name

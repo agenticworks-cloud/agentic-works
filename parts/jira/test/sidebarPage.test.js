@@ -74,7 +74,6 @@ test('state renders groups with mine and other classes', () => {
   assert.ok(!by('DEMO-2').querySelector('.col-assignee').classList.contains('me'));
   assert.strictEqual(by('DEMO-2').querySelector('.col-status').textContent, '', 'To Do shows no status');
   assert.strictEqual(by('DEMO-4').querySelector('.col-status').textContent, 'Done');
-  assert.ok(/descriptionForeground/.test(CSS));
 });
 
 test('controls: mode, project and quarter post messages', () => {
@@ -82,41 +81,65 @@ test('controls: mode, project and quarter post messages', () => {
   const sel = (c) => p.d.querySelector('select.' + c);
   assert.strictEqual(p.d.querySelector('input.project').value, 'DEMO — Demo'); assert.strictEqual(sel('quarter').value, 'FY2027Q1');
   sel('quarter').value = 'any'; sel('quarter').dispatchEvent(new p.w.Event('change'));
-  p.d.querySelector('.account .mode-other').click();
+  p.d.querySelector('.controls .mode-other').click();
   assert.deepStrictEqual(p.posted.slice(1), [{ type: 'setPeriod', id: 'any' }, { type: 'setMode', mode: 'all' }]);
 });
 
 const acct = (p) => p.d.querySelector('.account');
-test('account line: current mode bold, the other a link, no old switch row', () => {
+const mode = (p) => p.d.querySelector('.controls .mode');
+// Sean, 2026-12-23: it changes only the list below, so it sits beside the period picker; at the end of the account line a
+// narrow sidebar cut it off
+test('Mine | All: beside the period picker, the current one bold, the other a link; the account line is the account alone', () => {
   const p = page(); p.send(state({ account: 'Signed in as ann@example.com (API token)' }));
-  const a = acct(p);
-  assert.strictEqual(a.textContent, 'Signed in as ann@example.com (API token) · Mine | All');
-  const cur = a.querySelector('.mode-current'), other = a.querySelector('.mode-other');
-  assert.strictEqual(cur.tagName, 'SPAN'); assert.strictEqual(cur.textContent, 'Mine'); assert.notStrictEqual(cur.tagName, 'BUTTON');
-  assert.strictEqual(other.textContent, 'All'); assert.ok(other.tagName === 'BUTTON' || other.getAttribute('role') === 'button');
-  assert.strictEqual(p.d.querySelector('.modes'), null); assert.strictEqual(p.d.querySelector('button.mode-mine'), null); assert.strictEqual(p.d.querySelector('button.mode-all'), null);
-  assert.ok(/textLink-foreground/.test(CSS)); assert.strictEqual(a.querySelector('[style]'), null);
+  assert.strictEqual(acct(p).textContent, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(mode(p).textContent, 'Mine | All');
+  assert.strictEqual(mode(p).previousElementSibling, p.d.querySelector('select.quarter'), 'in the picker\'s own row, after it');
+  const cur = mode(p).querySelector('.mode-current'), other = mode(p).querySelector('.mode-other');
+  assert.deepStrictEqual([cur.tagName, cur.textContent, other.tagName, other.type, other.textContent], ['SPAN', 'Mine', 'BUTTON', 'button', 'All']);
   p.send(state({ mode: 'all' }));
-  assert.strictEqual(acct(p).textContent, 'Signed in as Ann · All | Mine');
-  assert.strictEqual(acct(p).querySelector('.mode-current').textContent, 'All'); assert.strictEqual(acct(p).querySelector('.mode-other').textContent, 'Mine');
+  assert.strictEqual(mode(p).textContent, 'All | Mine');
+  assert.strictEqual(mode(p).querySelector('.mode-current').textContent, 'All'); assert.strictEqual(mode(p).querySelector('.mode-other').textContent, 'Mine');
+  assert.strictEqual(acct(p).textContent, 'Signed in as Ann');
 });
 
-test('account line: clicking the link posts setMode once; Enter on it posts too', () => {
+// it is a button that stays the same one, so the browser makes one click of a press of Enter or Space on it
+test('Mine | All: the link posts setMode, and has the keyboard\'s focus still when the other list shows', () => {
   const p = page(); p.send(state());
-  p.d.querySelector('.account .mode-other').click();
+  const link = mode(p).querySelector('.mode-other');
+  link.focus(); link.click();
   assert.deepStrictEqual(p.posted.slice(1), [{ type: 'setMode', mode: 'all' }]);
   p.send(state({ mode: 'all' }));
-  const l = p.d.querySelector('.account .mode-other'); l.focus();
-  assert.strictEqual(p.d.activeElement, l);
-  l.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.strictEqual(p.d.activeElement, link); assert.strictEqual(link.textContent, 'Mine');
+  link.click();
   assert.deepStrictEqual(p.posted.slice(2), [{ type: 'setMode', mode: 'mine' }]);
 });
 
-test('account line: signed out or Signing in shows no Mine/All', () => {
-  const p = page();
-  p.send(state({ signedIn: false })); assert.ok(!/Mine|All(?! connections)/.test(p.d.body.textContent.replace('Sign In', '')));
+test('Mine | All: gone with the pickers while signed out', () => {
+  const p = page(); p.send(state());
+  const hiddenBy = () => mode(p).closest('[hidden]');
+  assert.strictEqual(hiddenBy(), null);
+  p.send(state({ signedIn: false }));
+  assert.strictEqual(hiddenBy(), p.d.querySelector('.controls')); assert.strictEqual(acct(p).hidden, true);
   p.send(state({ account: 'Signing in…' }));
-  assert.strictEqual(acct(p).textContent, 'Signing in…'); assert.strictEqual(acct(p).querySelector('.mode-other'), null);
+  assert.strictEqual(acct(p).textContent, 'Signing in…'); assert.strictEqual(hiddenBy(), null);
+});
+
+test('with the style sheet, a narrow sidebar takes the room from the period picker, never from Mine | All', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(state());
+  const of = (e) => { const s = p.w.getComputedStyle(e); return [s.flexGrow, s.flexShrink, s.minWidth]; };
+  assert.strictEqual(p.w.getComputedStyle(mode(p).parentElement).display, 'flex');
+  assert.deepStrictEqual(of(p.d.querySelector('select.quarter')), ['1', '1', '0px']);
+  assert.deepStrictEqual(of(mode(p)).slice(0, 2), ['0', '0']); assert.strictEqual(p.w.getComputedStyle(mode(p)).whiteSpace, 'nowrap');
+});
+
+test('with the style sheet, the current of Mine | All is bold, and the other looks like a link, not a button', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(state());
+  const [cur, other] = ['current', 'other'].map((c) => p.w.getComputedStyle(mode(p).querySelector('.mode-' + c)));
+  assert.deepStrictEqual([cur.fontWeight, cur.textDecoration], ['700', '']);
+  assert.notStrictEqual(other.fontWeight, '700');
+  assert.deepStrictEqual([other.color.toLowerCase(), other.textDecoration, other.paddingLeft, other.background], ['var(--vscode-textlink-foreground)', 'underline', '0px', 'rgba(0, 0, 0, 0)']);
 });
 
 test('clicking a row opens its key; clicking its chip goes down into it instead', () => {
@@ -761,6 +784,26 @@ test('css colors the key by owner: mine green, someone else\'s purple, unassigne
   assert.doesNotMatch(CSS, /\.col-key\.owner-none/, 'no rule: an unassigned key keeps the row\'s colour');
 });
 
+// Sean, 2026-12-23: "no grey out for subjects": the titles of tickets someone else had, or nobody, were grey. The
+// colours each part of a row gets from the whole style sheet.
+test('with the style sheet, a ticket\'s title is in the text\'s own colour whoever has it; the key says whose it is, and the status is grey', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  const style = (r, c) => p.w.getComputedStyle(r.querySelector('.col-' + c)), colour = (r, c) => style(r, c).color.toLowerCase();
+  const look = (r) => ['summary', 'key', 'status'].map((c) => colour(r, c).replace(/^var\(--vscode-(.*)\)$/, '$1'));
+  const own = { status: 'In Progress' };
+  p.send(state({ groups: [{ id: 'g', title: null, nodes: [node('DEMO-1', 'His', { ...own, mine: true, owner: 'me' }), node('DEMO-2', 'Bo\'s', { ...own, owner: 'other' }),
+    node('DEMO-3', 'Nobody\'s', { ...own, owner: 'none' }), node('DEMO-4', 'Finished', { owner: 'other', status: 'Done', done: true })] }] }));
+  assert.deepStrictEqual(rows(p).map(look), [['foreground', 'charts-green', 'descriptionforeground'], ['foreground', 'charts-purple', 'descriptionforeground'],
+    ['foreground', 'foreground', 'descriptionforeground'], ['foreground', 'charts-purple', 'descriptionforeground']]);
+  // a done one is still crossed out and faded, and no other is
+  assert.deepStrictEqual(rows(p).map((r) => [style(r, 'summary').textDecoration, Number(style(r, 'summary').opacity || 1)]), [['', 1], ['', 1], ['', 1], ['line-through', 0.6]]);
+  search(p, 'widget'); p.advance(400);
+  results(p, 1, [item('OTH-7', 'Bo\'s, elsewhere', { ...own, owner: 'other' })]);
+  assert.deepStrictEqual(look(jiraRows(p)[0]), ['foreground', 'charts-purple', 'descriptionforeground'], 'Jira\'s results too');
+  p.send(fstate({ filed: fopen([fitem('OTH-8', own)]) }));
+  assert.deepStrictEqual(look(flist(p, 'filed').firstElementChild), ['foreground', 'charts-purple', 'descriptionforeground'], 'and a folder\'s');
+});
+
 test('clicking a row with a short key still posts the full key', () => {
   const p = page(); p.send(state()); drill(p, 'DEMO-1');
   p.d.querySelector('.row[data-key="DEMO-2"] .col-summary').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
@@ -1053,11 +1096,11 @@ test('regression: the Jira side DOM is unchanged by the Confluence keys', () => 
   assert.strictEqual(e.d.body.innerHTML, a.d.body.innerHTML);
 });
 
-test('Confluence side: account line without Mine | All, search, space box, then the sections in order', () => {
+test('Confluence side: the account line, search, space box, then the sections in order; no Mine | All', () => {
   const p = page(); p.send(cstate({ account: 'Signed in as ann@example.com (API token)', mentions: [{ id: 'm1', pageId: '1001', title: 'Handbook', byName: 'Bo Sample', at: null, lit: true }] }));
   assert.strictEqual(acct(p).textContent, 'Signed in as ann@example.com (API token)');
-  assert.strictEqual(acct(p).querySelector('.mode-other'), null);
   assert.ok(p.d.querySelector('.tree:not(.conf-tree)').hidden); assert.ok(p.d.querySelector('.controls:not(.conf-controls)').hidden);
+  assert.strictEqual(mode(p).closest('[hidden]'), p.d.querySelector('.controls:not(.conf-controls)'));
   const s = p.d.querySelector('input.conf-search'), sp = p.d.querySelector('input.space');
   assert.strictEqual(s.placeholder, 'Search pages'); assert.strictEqual(sp.placeholder, 'Pick a space');
   assert.strictEqual(s.compareDocumentPosition(sp) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, p.w.Node.DOCUMENT_POSITION_FOLLOWING);
@@ -1685,4 +1728,137 @@ test('a right-button press does not hold states', () => {
   p.d.querySelector('.row[data-key="DEMO-5"]').dispatchEvent(new p.w.MouseEvent('pointerdown', { bubbles: true, button: 2 }));
   p.send(state({ groups: [{ id: 'g', title: 'Epics', nodes: [node('DEMO-8', 'Delta epic', { kind: 'epic' })] }] }));
   assert.deepStrictEqual(keys(p), ['DEMO-8']);
+});
+
+// ---- the folders above the project picker (Sean, 2026-12-23): "can we have 2 new folders? like ones that i filed and
+// ones that i'm assigned to? before the … dropdown?"
+const FOLDERS = ['assigned', 'filed'];
+const fhead = (p, name) => p.d.querySelector(`.folders .section[data-section="${name}"]`);
+const flist = (p, name) => fhead(p, name).nextElementSibling;
+const frows = (p, name) => [...flist(p, name).querySelectorAll('.row:not(.more)')].map((r) => r.dataset.key);
+const fnotes = (p, name) => [...flist(p, name).querySelectorAll('.empty')].map((e) => e.textContent);
+const fmore = (p, name) => flist(p, name).querySelector('.row.more');
+// a folder's ticket as the host sends it, assigned to someone else unless told
+const fitem = (key, o) => ({ key, summary: key + ' title', who: 'Bo', assignee: 'Bo Sample', owner: 'other', status: null, statusName: 'To Do', mine: false, type: 'Task', labels: [], ...o });
+const fopen = (items, o) => ({ open: true, items, more: false, loading: false, failed: false, ...o });
+const fstate = (folders, o) => state({ folders: { assigned: { open: false }, filed: { open: false }, ...folders }, ...o });
+
+test('two folders between the search box and the project box, both shut until opened', () => {
+  // the first state is a host's that hasn't said anything of them
+  for (const st of [state(), fstate({})]) {
+    const p = page(); p.send(st);
+    assert.deepStrictEqual([...p.d.querySelector('.controls').children].map((e) => e.className), ['search-wrap', 'folders', 'picker', 'period', 'period-note']);
+    assert.deepStrictEqual([...p.d.querySelectorAll('.folders .section')].map((h) => [h.dataset.section, h.textContent]), [['assigned', '›Assigned to me'], ['filed', '›Filed by me']]);
+    for (const f of FOLDERS) {
+      assert.deepStrictEqual([fhead(p, f).getAttribute('role'), fhead(p, f).tabIndex, fhead(p, f).getAttribute('aria-expanded')], ['button', 0, 'false']);
+      assert.ok(!fhead(p, f).querySelector('.twisty').classList.contains('open'));
+      assert.deepStrictEqual([flist(p, f).hidden, flist(p, f).children.length], [true, 0]);
+      assert.deepStrictEqual([flist(p, f).getAttribute('role'), '›' + flist(p, f).getAttribute('aria-label')], ['tree', fhead(p, f).textContent]);
+    }
+  }
+});
+
+test('a folder opens and shuts by a click on its heading, or Enter or Space', () => {
+  for (const f of FOLDERS) {
+    const p = page(); p.send(fstate({}));
+    const press = (key) => { const e = new p.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); fhead(p, f).dispatchEvent(e); return e.defaultPrevented; };
+    fhead(p, f).click();
+    assert.strictEqual(press('Enter'), true); assert.strictEqual(press(' '), true, 'Space would scroll the page'); assert.strictEqual(press('a'), false);
+    assert.deepStrictEqual(p.posted.slice(1), Array(3).fill({ type: 'setFolder', name: f, open: true }));
+    p.send(fstate({ [f]: fopen([fitem('DEMO-7')]) }));
+    assert.strictEqual(fhead(p, f).getAttribute('aria-expanded'), 'true'); assert.ok(fhead(p, f).querySelector('.twisty').classList.contains('open'));
+    assert.strictEqual(flist(p, f).hidden, false); assert.deepStrictEqual(frows(p, f), ['DEMO-7']);
+    assert.strictEqual(flist(p, FOLDERS.find((x) => x !== f)).hidden, true, 'the other stays shut');
+    fhead(p, f).click();
+    assert.deepStrictEqual(p.posted.pop(), { type: 'setFolder', name: f, open: false });
+    p.send(fstate({}));
+    assert.strictEqual(fhead(p, f).getAttribute('aria-expanded'), 'false'); assert.ok(!fhead(p, f).querySelector('.twisty').classList.contains('open'));
+    assert.deepStrictEqual([flist(p, f).hidden, flist(p, f).children.length], [true, 0]);
+  }
+});
+
+test('a folder\'s rows are the tree\'s: its columns, the number alone in the chosen project, the key\'s colour, the marks; a click opens the ticket', () => {
+  const p = page();
+  const his = [fitem('OTH-12', { mine: true, owner: 'me', who: 'Ann', assignee: 'Ann Example', status: 'In Progress' }), fitem('DEMO-7', { mine: true, owner: 'me' })];
+  const filed = [fitem('DEMO-8'), fitem('OTH-3', { owner: 'none', who: '-', assignee: null })];
+  p.send(fstate({ assigned: fopen(his), filed: fopen(filed) }, { events: { 'DEMO-8': { mention: true, bold: true, newEpic: false } } }));
+  const cells = (f) => [...flist(p, f).children].map((r) => [...r.children].map((c) => c.textContent));
+  assert.deepStrictEqual(cells('assigned'), [['OTH-12', 'OTH-12 title', 'In Progress'], ['7', 'DEMO-7 title', '']]);
+  assert.deepStrictEqual(cells('filed'), [['8', 'DEMO-8 title', ''], ['OTH-3', 'OTH-3 title', '']]);
+  assert.deepStrictEqual([...p.d.querySelectorAll('.folders .col-key')].map((c) => c.className), ['me', 'me', 'other', 'none'].map((o) => 'col-key owner-' + o));
+  assert.deepStrictEqual([...flist(p, 'filed').children].map((r) => r.className), ['row other bold pulse', 'row other']);
+  assert.strictEqual(flist(p, 'filed').children[1].title, 'OTH-3 · Task\nOTH-3 title\nAssignee: Unassigned\nStatus: To Do');
+  const n = p.posted.length;
+  flist(p, 'assigned').children[0].querySelector('.col-summary').click(); flist(p, 'filed').children[1].click();
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'open', key: 'OTH-12' }, { type: 'open', key: 'OTH-3' }]);
+  p.send(fstate({ assigned: fopen(his) }, { project: null, columns: ['summary', 'key'] }));
+  assert.deepStrictEqual(cells('assigned'), [['OTH-12 title', 'OTH-12'], ['DEMO-7 title', 'DEMO-7']], 'with no project picked, every key is whole');
+  assert.strictEqual(p.d.querySelector('.tree .empty').textContent, 'Pick a project');
+});
+
+test('a folder with more has a More row, which asks for its own folder\'s next ones and opens nothing', () => {
+  for (const f of FOLDERS) {
+    const p = page(); p.send(fstate({ assigned: fopen([fitem('DEMO-7')]), filed: fopen([fitem('DEMO-8')]), [f]: fopen([fitem('DEMO-9')], { more: true }) }));
+    assert.strictEqual(p.d.querySelectorAll('.folders .row.more').length, 1);
+    assert.strictEqual(flist(p, f).lastElementChild, fmore(p, f)); assert.strictEqual(fmore(p, f).textContent, 'More');
+    fmore(p, f).click();
+    assert.deepStrictEqual(p.posted.slice(1), [{ type: 'moreFolder', name: f }]);
+    // on their way: the row he pressed says so, and can't be pressed again
+    p.send(fstate({ [f]: fopen([fitem('DEMO-9')], { more: true, loading: true }) }));
+    assert.deepStrictEqual([frows(p, f), fnotes(p, f), fmore(p, f)], [['DEMO-9'], ['Loading…'], null]);
+    p.send(fstate({ [f]: fopen([fitem('DEMO-9')], { more: true }) }));
+    assert.deepStrictEqual([frows(p, f), fnotes(p, f)], [['DEMO-9'], []]); assert.ok(fmore(p, f), 'they didn\'t come: he can ask again');
+  }
+});
+
+test('an open folder with no rows says why: still loading, nothing there, or it couldn\'t load', () => {
+  const p = page();
+  const says = (o) => { p.send(fstate({ filed: fopen([], o) })); return fnotes(p, 'filed'); };
+  assert.deepStrictEqual(says({ loading: true }), ['Loading…']);
+  assert.deepStrictEqual(says({}), ['Nothing here']);
+  assert.deepStrictEqual(says({ failed: true }), ['Couldn\'t load, retrying']);
+  assert.deepStrictEqual(fnotes(p, 'assigned'), []);
+  // a click on the words does nothing
+  const errors = [], n = p.posted.length; p.w.addEventListener('error', (e) => { e.preventDefault(); errors.push(e.message); });
+  flist(p, 'filed').querySelector('.empty').click();
+  assert.deepStrictEqual([p.posted.length, errors], [n, []]);
+});
+
+test('the folders are away while the search box has text, so the results stay at the top, and back when it is emptied', () => {
+  const p = page(); p.send(fstate({ filed: fopen([fitem('DEMO-8')]) }));
+  const away = () => p.d.querySelector('.folders').hidden;
+  assert.strictEqual(away(), false);
+  search(p, ' '); assert.strictEqual(away(), false, 'a space alone looks for nothing');
+  search(p, 'w'); assert.strictEqual(away(), true, 'from the first letter');
+  p.send(fstate({ filed: fopen([fitem('DEMO-8')]) })); assert.strictEqual(away(), true, 'a new state doesn\'t bring them back');
+  search(p, ''); assert.strictEqual(away(), false); assert.deepStrictEqual(frows(p, 'filed'), ['DEMO-8']);
+  search(p, 'w'); p.d.querySelector('input.search').dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.strictEqual(away(), false, 'Esc empties the box');
+});
+
+test('a state update keeps the keyboard\'s focus on a folder\'s heading', () => {
+  const p = page(); p.send(fstate({}));
+  fhead(p, 'filed').focus();
+  p.send(fstate({ filed: fopen([], { loading: true }) })); p.send(fstate({ filed: fopen([fitem('DEMO-8')]) }));
+  assert.strictEqual(p.d.activeElement, fhead(p, 'filed')); assert.strictEqual(p.d.activeElement.isConnected, true);
+});
+
+test('with the style sheet, a folder reaches the sidebar\'s edges, its arrow at the sidebar\'s 8 px and its rows under its name', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(fstate({ assigned: fopen([]), filed: fopen([fitem('DEMO-8')], { more: true }) }));
+  const px = (e, prop) => parseFloat(p.w.getComputedStyle(e)[prop]);
+  const box = p.d.querySelector('.folders'), edge = px(p.d.querySelector('.controls'), 'paddingLeft') + px(box, 'marginLeft');
+  assert.deepStrictEqual([edge, px(box.parentNode, 'paddingRight') + px(box, 'marginRight')], [0, 0], 'the hover colour goes from side to side');
+  for (const f of FOLDERS) {
+    const tw = fhead(p, f).querySelector('.twisty'), arrow = edge + px(fhead(p, f), 'paddingLeft');
+    const name = arrow + px(tw, 'width') + px(tw, 'marginRight') + px(fhead(p, f), 'gap');
+    assert.strictEqual(arrow, 8);
+    for (const r of flist(p, f).children) assert.strictEqual(edge + px(r, 'paddingLeft'), name, r.className);
+  }
+});
+
+test('signed out, nothing of the folders is left in the page', () => {
+  const p = page(); p.send(fstate({ assigned: fopen([fitem('DEMO-7')]), filed: fopen([fitem('DEMO-8')], { more: true }) }));
+  p.send(fstate({ assigned: fopen([], { loading: true }), filed: { open: false } }, { signedIn: false }));
+  for (const f of FOLDERS) assert.strictEqual(flist(p, f).children.length, 0);
 });

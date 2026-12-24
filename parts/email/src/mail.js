@@ -1,6 +1,6 @@
 'use strict';
 // What Email asks of the mailbox, through graph.js: the Inbox's changes, Sent Items, a thread, who he is, a reply.
-// Errors from the sign-in (SignInNeeded, Offline) pass through unchanged; they are told apart by `name`.
+// Errors from the sign-in (SignInNeeded, Offline, a GraphError 429) pass through unchanged; they are told apart by `name`.
 
 /** The delta link is no longer accepted: start again from a time. */
 class DeltaExpired extends Error { constructor() { super('The delta link has expired'); this.name = 'DeltaExpired'; } }

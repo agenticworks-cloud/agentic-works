@@ -2900,6 +2900,19 @@ class TestLook(_Installer):
                 self.assertNotIn(question, out)
                 self.assertEqual(hint in out, on, out)
 
+    def test_codebase_search_asked_for_and_left_off_says_so(self) -> None:
+        """It was turned off in VS Code, which a run keeps: said under the step, not that it is there or was added."""
+        why = "      codebase search stays off, as it was turned off in VS Code; to turn it on, run Agents: Toggle Codebase Search there\n"
+        for said, step in [
+            ("already set; codebase search left off", "  ✓ Settings (already)\n"),
+            ("codebase search left off", "  ✓ Settings (added to settings.json)\n"),
+        ]:
+            with self.subTest(said):
+                rc, out = self.run_pipe(self.env("ubuntu", ALL_PRESENT, PY_SETTINGS_OUT=said), "--codebase-search")
+                self.assertEqual(rc, 0, out)
+                self.assertIn(step + why, out)
+                self.assertNotIn("codebase search is on", out)
+
     def test_teams_app_reaches_the_settings_step(self) -> None:
         """--teams-app goes to the helper as given; without it, no --teams-app."""
         app = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d:contoso.onmicrosoft.com"
@@ -2961,6 +2974,14 @@ class TestLook(_Installer):
         # A second run: nothing to add.
         rc, out = self.run_pipe(env)
         self.assertIn("  ✓ Settings (already)", out)
+
+        # The status bar turned back on: VS Code takes its key out of the file, and the next update leaves it so.
+        self.assertIs(data.pop("workbench.statusBar.visible"), False)
+        settings.write_text(json.dumps(data))
+        rc, out = self.run_pipe(env)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Settings (already)", out)
+        self.assertEqual(json.loads(settings.read_text()), data)
 
         # A settings file with comments: not rewritten; the lines to add are printed under the step.
         text = '{\n  // mine\n  "editor.fontSize": 15\n}\n'

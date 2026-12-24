@@ -4,6 +4,7 @@ require('../../../test/ownTemp');   // what this file makes in the temp folder g
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
+const { oneTabPerKind } = require('../../../test/oneTabPerKind');
 const { shortId, stamp } = require('../src/mirror');
 const { ui } = install();
 const ext = require('../src/extension');
@@ -20,10 +21,11 @@ const MY_TOKEN = JWT({ appid: 'cid', oid: 'me', tid: 'tid', upn: 'sean@example.c
 function login(world, url, init, calls) {
   const body = new URLSearchParams(String(init.body));
   calls.push({ method: 'POST', path: 'login:' + url.split('/').pop(), url, body: init.body, scope: body.get('scope'), clientId: body.get('client_id') });
-  const ok = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  const ok = (b, status = 200, headers) => new Response(JSON.stringify(b), { status, headers: Object.assign({ 'content-type': 'application/json' }, headers) });
   if (url.endsWith('/devicecode')) return ok({ device_code: 'dc', user_code: world.userCode || 'ABCD-1234', verification_uri: 'https://microsoft.com/devicelogin', expires_in: 900, interval: 1 });
   const a = (world.loginAnswers || []).shift();
-  if (a) return ok(a.body, a.status || 400);
+  if (a && a.never) return new Promise(() => {});   // still out when the test ends
+  if (a) return ok(a.body, a.status || 400, a.headers);
   return ok({ access_token: world.loginToken || MY_TOKEN, refresh_token: 'r', expires_in: 3600, scope: body.get('scope') || '' });
 }
 
@@ -587,6 +589,65 @@ test('a start whose /me is answered 503 polls on its own, as when offline', asyn
   assert.deepStrictEqual([needsOf(view).rows.map((r) => r.key), badge()], [['chat:d1'], { value: 1, tooltip: '1 chat needs you: Ben Carter' }]);
 });
 
+const TOKENS_KEY = 'chirp.deviceCode.tokens', THROTTLED = { kind: 'throttle', text: 'Teams is throttling, retrying' };
+/** The stored tokens of a sign-in by code, run out: the next request refreshes them. */
+const runOut = (sec, old) => sec.store(TOKENS_KEY, JSON.stringify(Object.assign({ access_token: MY_TOKEN, refresh_token: 'r', tenant_id: 'tid', scope: 'User.Read', client_id: 'cid' }, old, { expires_at: Date.now() / 1000 - 60 })));
+const tooManyFor = (seconds) => ({ status: 429, body: { error: 'temporarily_unavailable' }, headers: { 'retry-after': String(seconds) } });
+const refreshes = (h) => h.fetch.calls.filter((c) => c.path === 'login:token').length;
+
+test('a start whose refresh Microsoft answers 429 is no sign-out: it says so, and polls on its own once the wait is over', async () => {
+  ui.focused = true;
+  const sec = secrets(); await runOut(sec);
+  const world = chatWorld(); world.loginAnswers = [tooManyFor(1)];
+  const h = start(world, { method: 'deviceCode', secrets: sec, configDir: folderWith([BEN_REC]) }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, lastState(view).signIn, lastState(view).status], [false, null, THROTTLED]);
+  assert.strictEqual(refreshes(h), 1, 'the pollers that started since asked nothing');
+  await until(() => !lastState(view).status);
+  assert.deepStrictEqual([refreshes(h), lastState(view).status, lastState(view).chats.map((r) => r.id)], [2, null, [PLAT]]);
+  assert.ok(keys(view).includes('chat:d1'), 'and Needs you is shown, now that it knows whose it is');
+});
+
+test('a start whose refresh finds Microsoft out of reach says so at once, before the pollers hear anything', async () => {
+  ui.focused = true;
+  const sec = secrets(); await runOut(sec);
+  const world = chatWorld(); world.loginAnswers = [{ status: 503, body: {} }, { never: true }];
+  const h = start(world, { method: 'deviceCode', secrets: sec }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([h.api.state.signedOut, lastState(view).status, refreshes(h)], [false, { kind: 'offline', text: 'Offline, retrying' }, 2]);
+});
+
+test('a poll whose refresh Microsoft answers 429 is no sign-out, in Teams or for the parts that use its sign-in', async () => {
+  ui.focused = true;
+  const sec = secrets(), services = fakeServices(), world = chatWorld();
+  const h = start(world, { method: 'deviceCode', secrets: sec, services }); const view = ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  const svc = services.offered.microsoftSignIn, heard = hear(svc);
+  await runOut(sec, JSON.parse(sec.m.get(TOKENS_KEY)));
+  world.loginAnswers = [tooManyFor(60)];
+  const before = refreshes(h);
+  ui.setFocus(true); await settle(60);   // kicks every poller
+  assert.deepStrictEqual([h.api.state.signedOut, lastState(view).status, sec.m.has(TOKENS_KEY)], [false, THROTTLED, true]);
+  assert.deepStrictEqual([svc.state().signedIn, heard], [true, []]);
+  await assert.rejects(svc.accessToken(), (e) => e.name === 'GraphError' && e.status === 429 && e.retryAfterMs > 50000, 'Email hears how long to wait');
+  assert.strictEqual(refreshes(h) - before, 1, 'however many asked');
+});
+
+test('a message sent while Microsoft wants no refresh for five minutes says so in the tab at once, with Retry', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const sec = secrets(), world = chatWorld();
+  const h = start(world, { method: 'deviceCode', secrets: sec }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.signIn'](); await settle();
+  const panel = await openTab(h, PLAT);
+  await runOut(sec, JSON.parse(sec.m.get(TOKENS_KEY)));
+  world.loginAnswers = [tooManyFor(300)];
+  const said = () => panel.webview.posted.filter((x) => x.pendingId === 'p1').map((x) => [x.type, x.error, x.retryable]);
+  const busy = ['failed', 'Not sent: Microsoft is busy. Try again in 5 minutes.', true];
+  panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
+  assert.deepStrictEqual(said(), [busy]);
+  // Retry pressed too early says the same, not that the first try couldn't be looked for
+  panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
+  assert.deepStrictEqual(said(), [busy, busy]);
+});
+
 test('after a lost sign-in, a settings change that signs in while Microsoft is unreachable shows Needs you once it answers', async () => {
   ui.focused = true;
   const world = chatWorld();
@@ -1032,6 +1093,25 @@ test("a chat opened within the restore's wait: a saved tab VS Code didn't bring 
   assert.strictEqual(ui.panels.filter((p) => !p.disposed).length, 1, 'one Teams tab after the wait: the saved one is forgotten');
   h2.api.dispose(); ext.deactivate(); ui.resetTabs();
 });
+
+{
+  let h, ws;
+  const ref = (n) => ({ kind: 'chat', id: [PLAT, OTHER][n - 1] });
+  async function begin(restoreGraceMs) {
+    ui.focused = true; ui.panels.length = 0;
+    h = start(twoChats(), { workspaceState: ws, restoreGraceMs }); ui.resolveSidebar(); await settle();
+  }
+  const windowCloses = () => { ext.deactivate(); for (const p of ui.panels) p.dispose(); };
+  oneTabPerKind(test, {
+    what: 'a chat', label: 'Teams', viewType: 'chirp.conversation', vscode: require('vscode'), ui,
+    start: async (wait) => { ws = memento(); await begin(wait); },
+    stop: async () => { h.api.dispose(); windowCloses(); },
+    reload: async (wait) => { windowCloses(); await begin(wait); },
+    open: async (n) => { ui.view.webview._receive({ type: 'open', ref: ref(n) }); },
+    restore: (n, panel) => ui.serializer.deserializeWebviewPanel(panel, { ref: ref(n) }),
+    unsent: (n, on) => { ui.panels.filter((p) => !p.disposed)[n - 1].webview._receive({ type: 'dirty', on }); },
+  });
+}
 
 test('a closed tab does not poll again after sign-in comes back', async () => {
   ui.focused = true; ui.panels.length = 0;
@@ -2015,6 +2095,52 @@ test('Retry after an unknown outcome does not post twice', async () => {
   panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
   assert.strictEqual(posts, 1, 'the Retry found the first attempt and did not post again');
   assert.strictEqual(panel.webview.posted.find((x) => x.type === 'sent').message.id, 'posted');
+});
+
+test('a first try that may have gone out is looked for until it is found, also after Retries that Microsoft refused', async (tt) => {
+  const c = clock(tt), first = new Date(c.t).toISOString();
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  // Teams takes the first post, but doesn't say so, and shows it late; it refuses any other. Each Retry is a minute later
+  let posts = 0, look = { status: 500 };
+  h.world.fail = (p, init) => {
+    if (init.method === 'POST' && p.endsWith('/messages')) return new Response('{}', { status: posts++ ? 403 : 500 });
+    return look && p.startsWith(`/chats/${PLAT}/messages?`) ? new Response('{}', look) : undefined;
+  };
+  const press = async () => { panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle(); c.t += 60000; return panel.webview.posted.at(-1); };
+  await press();
+  look = { status: 429, headers: { 'retry-after': '300' } };
+  assert.strictEqual((await press()).error, 'May not have gone out: Microsoft is busy. Try again in 5 minutes.', 'it may be in the chat');
+  look = null;
+  assert.deepStrictEqual([(await press()).type, posts], ['failed', 2], 'not there yet, and the second post was refused');
+  h.world.messages[PLAT].unshift(msg('posted', 'me', first, 'hello'));
+  const last = await press();
+  assert.deepStrictEqual([last.type, last.message && last.message.id, posts], ['sent', 'posted', 2]);
+});
+
+test('Retry of a refused message posts it, but not when he has sent the same words again since', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const posting = (p, init) => init.method === 'POST' && p.endsWith('/messages');
+  const busy = () => new Response('{}', { status: 429, headers: { 'retry-after': '300' } });
+  const send = async (pendingId, text) => { panel.webview._receive({ type: 'send', text, pendingId }); await settle(); return panel.webview.posted.at(-1); };
+  const inChat = (text) => h.world.messages[PLAT].filter((x) => x.body.content === text).map((x) => x.id);
+  h.world.fail = (p, init) => (posting(p, init) ? busy() : undefined);
+  assert.strictEqual((await send('p1', 'hello')).type, 'failed');
+  assert.strictEqual((await send('p2', 'lunch?')).type, 'failed');
+  delete h.world.fail;
+  const typed = await send('p3', 'hello');
+  assert.deepStrictEqual([typed.type, inChat('hello')], ['sent', [typed.message.id]]);
+  const retried = await send('p1', 'hello');
+  assert.deepStrictEqual([retried.type, retried.pendingId, retried.message.id, inChat('hello').length], ['sent', 'p1', typed.message.id, 1]);
+  // one he hasn't goes, once the chat can be read
+  h.world.fail = (p, init) => (!posting(p, init) && p.startsWith(`/chats/${PLAT}/messages?`) ? busy() : undefined);
+  assert.strictEqual((await send('p2', 'lunch?')).error, 'Not sent: Microsoft is busy. Try again in 5 minutes.');
+  assert.strictEqual(inChat('lunch?').length, 0);
+  delete h.world.fail;
+  assert.deepStrictEqual([(await send('p2', 'lunch?')).type, inChat('lunch?').length], ['sent', 1]);
 });
 
 test('opening an already open channel clears its new mention', async () => {

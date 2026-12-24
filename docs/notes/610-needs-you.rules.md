@@ -155,17 +155,21 @@ first counts, until a read of Needs you's own drops it.
      mention edited out.
    - A status change or reassignment of his doesn't answer it.
 2. **A ticket assigned to him by someone else,** or created already his.
-   - In: when the assignment happens. The row shows the assigner's comment, if they left one within 5 minutes.
+   - In: when the assignment happens. The row shows the newest comment the assigner left within 5 minutes of it and
+     after his own last comment, if any.
    - Out: at any later change of his to the ticket (a comment, a status, any field, any entry in its history, or a
      write from its tab); at a clear or a 403/404; or when the ticket goes to someone else.
    - Assigning himself never counts.
 3. **A comment by someone else on a ticket assigned to him.**
-   - In: when it is made after the ticket became his. The assigner's comment within 5 minutes doesn't count.
+   - In: when it is made after the ticket became his. The assigner's comment within 5 minutes doesn't count while the
+     assignment's row is in front, nor once a change of his after both has answered them *(before 2026-12-23, never)*.
    - Out: when he comments, clears it or loses access, or when the ticket goes to someone else.
 4. **A ticket he reported, in any project** (since 1.1.54: [note 621](621-needs-you.jira.md), rule 4 under Jira).
    - In: a comment by someone else, whoever the ticket is assigned to; or its close by anyone else, an app or an
-     automation rule too. A close is an entry in its history that sets a resolution. Its row shows the closer's
-     comment, if they left one within 5 minutes, and that comment is no row of its own.
+     automation rule too. A close is an entry in its history that sets a resolution. Its row shows a comment the closer
+     left within 5 minutes of it and after his own last comment, if any: a person's newest, an app's nearest to the
+     close. A person's is a row of its own only as the assigner's is in rule 3: with the close's row not in front, and
+     no change of his after both.
    - Out: a comment, when he comments; a close, at any later change of his, or when anyone takes the resolution away.
      Either goes when he clears it or loses access.
 

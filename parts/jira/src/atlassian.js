@@ -155,7 +155,7 @@ function createAtlassianView(o) {
     for (const key of [...watches.keys()]) if (titled(key)) unwatch(key);
   }
 
-  /** A click in the tree, in Jira results or on "Open KEY". */
+  /** A click in the tree, in the two folders, in Jira results or on "Open KEY". */
   function open(key) {
     if (o.view() !== 'atlassian' || broken) { tickets.open(key); return Promise.resolve(); }
     const ext = vscode.extensions && vscode.extensions.getExtension(EXTENSION);

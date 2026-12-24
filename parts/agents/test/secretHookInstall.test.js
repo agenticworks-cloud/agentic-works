@@ -7,7 +7,8 @@ const os = require('os');
 const path = require('path');
 const child_process = require('child_process');
 const crypto = require('crypto');
-const { FILES, paths, entryCommand, entries, installProgram, installEntries, uninstall, writeCheck } = require('../src/secretHookInstall');
+const { FILES, paths, entryCommand, entries, installProgram, installEntries, removeEntries, onSomewhere, uninstall, writeCheck } = require('../src/secretHookInstall');
+const { configFor } = require('../src/secretHook');
 const { answerNotice } = require('../src/mcpAnswers');
 const { shortTmp } = require('./shortTmp');
 
@@ -125,6 +126,62 @@ const bad = uninstall({ file, dir });
 assert.deepStrictEqual(refused(bad), [false, 'notPlain', 'string']);
 assert.strictEqual(fs.readFileSync(file, 'utf8'), '{ // mine\n}', 'not plain JSON: byte for byte');
 assert.ok(!fs.existsSync(dir), 'the folder goes even then');
+{
+  // a write that fails (a full disk): said, never thrown, as VS Code runs this with nobody to catch it
+  fs.writeFileSync(file, '{}'); installEntries({ file, node: '/n1', dir }); fs.mkdirSync(dir);
+  const rename0 = fs.renameSync; fs.renameSync = () => { throw new Error('no space left'); };
+  try { assert.deepStrictEqual(uninstall({ file, dir }), { ok: false, reason: 'error', error: 'no space left' }); } finally { fs.renameSync = rename0; }
+  assert.ok(!fs.existsSync(dir), 'nor does the folder stay');
+}
+
+// removeEntries: ours out, an older version's too, and the user's kept; a file with none of ours is not written, and one
+// that can't safely be changed is left, with installEntries' reasons
+{
+  const f = path.join(tmp, 'remove', 'settings.json'), text = () => fs.readFileSync(f, 'utf8'); fs.mkdirSync(path.dirname(f));
+  assert.deepStrictEqual(removeEntries(f), { ok: true, changed: false }, 'no file'); assert.ok(!fs.existsSync(f), 'none made');
+  const theirs = '{"model":"opus",\n "hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine.sh"}]}]}}';
+  fs.writeFileSync(f, theirs);
+  assert.deepStrictEqual(removeEntries(f), { ok: true, changed: false }); assert.strictEqual(text(), theirs, 'none of ours: byte for byte');
+  installEntries({ file: f, node: '/n1', dir });
+  const old = JSON.parse(text()), older = { type: 'command', command: entryCommand('/n0', '/h/.local/share/perch/secret-check'), timeout: 10 };
+  old.hooks.PostToolUse.push({ matcher: '*', hooks: [older] }); fs.writeFileSync(f, JSON.stringify(old));
+  assert.deepStrictEqual(removeEntries(f), { ok: true, changed: true });
+  assert.deepStrictEqual(JSON.parse(text()), JSON.parse(theirs), 'ours and the older version\'s out, the user\'s as they were');
+  installEntries({ file: f, node: '/n1', dir }); const withOurs = text();
+  const link = path.join(tmp, 'remove', 'link.json'); fs.symlinkSync(f, link);
+  assert.deepStrictEqual(refused(removeEntries(link)), [false, 'link', 'string']);
+  assert.ok(fs.lstatSync(link).isSymbolicLink()); assert.strictEqual(text(), withOurs, 'a link: left, and its target');
+  fs.chmodSync(f, 0o444);
+  assert.deepStrictEqual(refused(removeEntries(f)), [false, 'readOnly', 'string']); assert.strictEqual(text(), withOurs, 'read-only: left');
+  fs.chmodSync(f, 0o644); fs.writeFileSync(f, '{ // mine\n}');
+  assert.deepStrictEqual(refused(removeEntries(f)), [false, 'notPlain', 'string']); assert.strictEqual(text(), '{ // mine\n}', 'not plain JSON: left');
+}
+
+// onSomewhere: whether the check is on for any call outside the tabs, as the program itself would find it: at the user's
+// level, or in a folder's own file, a window open on it or not
+{
+  const d = path.join(tmp, 'somewhere', 'secret-check'), readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+  const said = (enabled, ...folders) => {
+    fs.rmSync(d, { recursive: true, force: true });
+    writeCheck(d, { extension: '/e', enabled, ignore: [], commands: [], allowed: [] }, folders);
+    const program = ['/elsewhere', ...folders.map((x) => x.path + '/deep')].some((cwd) => configFor(readJson(path.join(d, 'check.json')), cwd, d).enabled);
+    assert.strictEqual(onSomewhere(d), program, 'the program says so too');
+    return program;
+  };
+  assert.strictEqual(onSomewhere(d), false, 'nothing written yet: off, the default');
+  assert.strictEqual(said(false), false);
+  assert.strictEqual(said(undefined), false, 'not said');
+  assert.strictEqual(said('yes'), false, 'only true is on');
+  assert.strictEqual(said(true), true);
+  assert.strictEqual(said(true, { path: '/w/a', enabled: false }), true, 'off for one folder alone');
+  assert.strictEqual(said(false, { path: '/w/a' }, { path: '/w/b', enabled: false }), false);
+  assert.strictEqual(said(false, { path: '/w/a' }, { path: '/w/b', enabled: true }, { path: '/w/c' }), true, 'on for one folder alone');
+  // files cut short or not ours say nothing, and hide nothing
+  fs.writeFileSync(path.join(d, 'check.json'), '{"enabled": tr'); assert.strictEqual(onSomewhere(d), true, 'the folder still does');
+  for (const f of fs.readdirSync(path.join(d, 'folders'))) fs.writeFileSync(path.join(d, 'folders', f), 'null');
+  fs.writeFileSync(path.join(d, 'folders', 'x.json.12.tmp'), '{"path":"/w/x","enabled":true}');   // writeBeside's, of a write cut off
+  assert.strictEqual(onSomewhere(d), false);
+}
 
 // writeCheck: check.json holds the user's level and the hashes, the same from every window, and no folders; each folder a
 // window has open gets a file of its own, folders/<SHA-256 of its path>.json, with only the keys the folder or its

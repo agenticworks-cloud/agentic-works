@@ -2,7 +2,7 @@
 // "Needs you" (design note 621): its own polls of Jira and Confluence, the shared folder of records (needsStore.js),
 // the rules that make rows of them (needsYou.js), and this window's view (the sidebar's section and the badge). Rows
 // show only for the account this window shows, and only while the folder is that account's; only then does it write.
-const { LOOK_BACK_MS, ticketFacts, pageFacts, rowsOf, countsOf, badgeOf, clearPartial, isPerson } = require('./needsYou');
+const { LOOK_BACK_MS, ASSIGN_COMMENT_MS, ticketFacts, pageFacts, rowsOf, countsOf, badgeOf, clearPartial, isPerson } = require('./needsYou');
 const { mentionsOf } = require('./adf');
 
 const OVERLAP_MS = 60 * 1000;   // each poll reads a minute back past the last good one
@@ -80,10 +80,14 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   }
 
   // One poll's or sweep's reads: each await and each write first checks that the sign-in and the folder are still his.
+  // A read that fails once they aren't ends the poll as an answer does: not logged, and nothing more asked.
   function session({ api, conf, meId, alive }) {
     const live = () => alive() && store.accountId() === meId;
     const s = { api, conf, meId };
-    s.wait = async (p) => { const v = await p; if (!live()) throw STOPPED; return v; };
+    s.wait = async (p) => {
+      try { const v = await p; if (live()) return v; } catch (e) { if (live()) throw e; }
+      throw STOPPED;
+    };
     s.put = (partial) => { if (!live()) throw STOPPED; write(() => store.put(partial)); };
     s.live = live;
     // whether every search and read finished: only then may polled move, else the next poll reads this span again
@@ -112,13 +116,15 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     const rkey = 'jira:' + key;
     const stored = store.get(rkey);   // before the read: a fact another window stores later isn't this read's to drop
     const begun = now();
-    // back to the stored assignment too, so a reassignment away after it is in the history read
-    const kept = stored ? [stored.mention, stored.comment, stored.assigned].map((f) => f && ms(f.time)).filter(Number.isFinite) : [];
+    // back to the stored assignment too, so a reassignment away after it is in the history read, and to the stored
+    // close, so it is read again with what its closer has said since
+    const kept = stored ? [stored.mention, stored.comment, stored.assigned, stored.closed].map((f) => f && ms(f.time)).filter(Number.isFinite) : [];
     const sinceMs = Math.min(from, ...kept);
     const since = iso(sinceMs);
     try {
       const issue = await s.wait(s.api.issueForNeeds(key));
-      const comments = await s.wait(s.api.commentsSince(key, since));
+      // from a little before the history: what was said just before a close or an assignment is that row's text
+      const comments = await s.wait(s.api.commentsSince(key, iso(sinceMs - ASSIGN_COMMENT_MS)));
       const changelog = await s.wait(s.api.changelog(key, since));
       const p = ticketFacts({ issue, comments, changelog, meId: s.meId, since, dropped: stored && stored.dropped, hide: hideSecrets });
       // kind-qualified: a mention edited out of a comment still there drops the mention; a deleted comment drops both

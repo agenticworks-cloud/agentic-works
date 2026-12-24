@@ -20,6 +20,9 @@ function describe({ key, value }) {
   if (key === 'agenticWorks.agents.claudeTabButton') return `New Claude tab button: ${value ? 'shown' : 'hidden'}`;
   if (key === 'agenticWorks.agents.codexTabButton') return `New Codex tab button: ${value ? 'shown' : 'hidden'}`;
   if (key === 'agenticWorks.getStarted.stepsOff') return `Get started steps left out: ${value.length ? value.join(', ') : 'none'}`;
+  if (key === 'agents.trimTranscripts.enabled') return `Trim old transcripts: ${value ? 'on' : 'off'}`;
+  if (key === 'agents.trimTranscripts.days') return `Trim old transcripts to: ${value} days`;
+  if (key === 'agents.trimTranscripts.megabytes') return `Trim old transcripts over: ${value} MB`;
   if (key === ACTIVITY_BAR_KEY) return `Activity bar: ${value.join(', ')}`;
   return `${key}: ${JSON.stringify(value)}`;
 }

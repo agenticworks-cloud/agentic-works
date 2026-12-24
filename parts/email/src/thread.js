@@ -109,6 +109,9 @@ function outOf(o) {
   return { pendingId: o.pendingId, text: o.text, at: o.at };
 }
 
+/** Whether what a page kept across a reload has an unsent draft in it, as the page will say once it has loaded. */
+const draftIn = (state) => !outOf(state.out) && typeof state.draft === 'string' && state.draft.trim() !== '';
+
 class Threads {
   /**
    * @param o.extensionUri  the part's folder: the page is in its media folder
@@ -194,42 +197,53 @@ class Threads {
 
   // One thread tab at a time: opening another closes the ones with no unsent work, so tabs don't pile up. A tab whose
   // page has a typed, unsent draft (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with a draft stays, open or maybe among them (savedTabs.closeWaiting).
-  _closeOthers(keep) {
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, but those with a draft, and
+  // none while an open tab has one: `others`, listed before the new tab opens (savedTabs.js).
+  _closeOthers(keep, others) {
     for (const tab of [...this.tabs.values()]) if (tab.id !== keep && !tab.dirty && !tab.closed) tab.panel.dispose();
-    if (!this.saved || !this.saved.closeWaiting || [...this.tabs.values()].some((t) => t.id !== keep && !t.closed)) return;
-    setTimeout(() => {
-      const kept = this.tabs.get(keep);
-      if (kept && !kept.closed) this.saved.closeWaiting((id) => this.tabs.has(id), kept.panel.viewColumn);
-    }, 0);
+    if (this.saved) this.saved.closeWaiting((id) => this.tabs.has(id), others);
+  }
+
+  /** The tab's page has a typed, unsent draft, or no longer has one: its label tells, for after a reload. */
+  _drafted(tab, on) {
+    tab.dirty = on;
+    tab.panel.title = this.saved ? this.saved.label(TAB_TITLE, on) : TAB_TITLE;
+    if (this.saved) this.saved.dirtied(tab.id, on);
   }
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
   open(conversationId, { preserveFocus = false } = {}) {
     const tab = this.tabs.get(conversationId);
-    if (tab) { tab.panel.reveal(); if (!preserveFocus) this._closeOthers(conversationId); return tab; }
+    const others = this.saved && this.saved.others(tab && tab.panel);
+    if (tab) { tab.panel.reveal(); if (!preserveFocus) this._closeOthers(conversationId, others); return tab; }
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, TAB_TITLE, where,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this._roots() });
     const attached = this._attach(panel, conversationId);
-    if (!preserveFocus) this._closeOthers(conversationId);
+    if (!preserveFocus) this._closeOthers(conversationId, others);
     return attached;
   }
 
-  /** VS Code brings back a tab after a reload: the page kept which thread it was, and in whose mailbox. */
+  /** VS Code brings back a tab after a reload, as it is shown: the page kept which thread it was, in whose mailbox, and
+   *  what he had typed. */
   restore(panel, state) {
     const id = state && state.conversationId;
-    if (typeof id !== 'string' || !id || this.tabs.has(id)) { panel.dispose(); return; }
+    if (typeof id !== 'string' || !id) { panel.dispose(); return; }
+    // he may have opened the thread again from the list before he showed this tab: one tab stays, the one with a draft;
+    // the other when neither has one, or both (what he typed last is there)
+    const open = this.tabs.get(id), drafted = draftIn(state);
+    if (drafted && this.saved) this.saved.draftBack(id, panel.title);
+    if (open && (open.dirty || !drafted)) { panel.dispose(); return; }
     // a page of a mailbox the folder no longer keeps (signed out, or another account, since; or saved before pages kept
     // theirs) would show that mailbox's mail: it closes and is forgotten
     const now = this._account();
     if (!now || state.account !== now) {
       panel.dispose();
-      if (this.saved) this.saved.closed(id);
+      if (this.saved && !open) this.saved.closed(id);
       return;
     }
-    this._attach(panel, id);
+    if (open) open.panel.dispose();
+    this._attach(panel, id, drafted);
   }
 
   /** After each check: every open tab reads its thread again (a tab that never read it tries again). */
@@ -291,7 +305,9 @@ class Threads {
 
   _account() { return (this.account && this.account()) || null; }
 
-  _attach(panel, id) {
+  /** A panel becomes the thread's tab; `drafted`: its page, back after a reload, kept a draft, and has yet to load and
+   *  say so. */
+  _attach(panel, id, drafted = false) {
     // headers: read once for each message; noBaseline: a reply was just sent, so the next read doesn't call its target
     // newer. The reply: `reply` is the one this tab's box is about (its own, or one it follows), `status` the last word
     // its page had about it, `asks` the page's Sends and Retries not yet posted or on record, `look` and `posting` the
@@ -308,8 +324,8 @@ class Threads {
       leftOut: 0,   // the emails whose trees the last read's view couldn't carry, as the log last said (_postable)
     };
     this.tabs.set(id, tab);
-    panel.title = TAB_TITLE;   // restore brings the panel back with its last label (a subject, from before this): reset it
-    if (this.saved) this.saved.opened(id, { conversationId: id }, panel.title);
+    if (this.saved) this.saved.opened(id, { conversationId: id }, TAB_TITLE);
+    this._drafted(tab, drafted);   // the label too: VS Code brings a panel back with its last one, once a subject
     panel.webview.options = { enableScripts: true, localResourceRoots: this._roots() };
     panel.webview.html = this._html(panel.webview);
     panel.webview.onDidReceiveMessage((m) => this._receive(tab, m));
@@ -366,7 +382,7 @@ class Threads {
       if (this.linkRules !== NO_RULES) this._post(tab, { type: 'linkRules', rules: this.linkRules });   // none to tell before
       return;
     }
-    if (m.type === 'dirty') { tab.dirty = !!m.on; if (this.saved && this.saved.dirtied) this.saved.dirtied(tab.id, tab.dirty); return; }
+    if (m.type === 'dirty') { this._drafted(tab, !!m.on); return; }
     if (m.type === 'openChat') { this._bg(this._openChat(tab)); return; }
     if (m.type === 'askMessage') { this._bg(this._askMessage(tab, m)); return; }
     if (m.type === 'send') { this._bg(this._send(tab, m)); return; }

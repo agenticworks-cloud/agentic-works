@@ -13,6 +13,8 @@ const { EDIT_TOOLS } = require('./permissions');
 const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, mcpAnswer, named, ASK_MATCHER, MAX_CHECK_CHARS, text: secretText } = require('./toolSecrets');
 const { answerParts, hideHere, foundOf, answerWhere, itemOf } = require('./mcpOutput');
 const { markOutside, outsideOf } = require('./secretHook');
+const { claudeFiles } = require('./sessionStore');
+const { trim, keptOf, told, MB } = require('./trimTranscripts');
 // the look for held values (note 721), in the windows' sockets. A module that fails to load, or has no look, leaves the
 // check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
 let lookForHeld = null, lookMissing = '';
@@ -79,6 +81,8 @@ class AsyncQueue {
  *   and ignore, by which the tab hides an MCP answer itself; with none, the config's own
  * @param {boolean} [opts.fast]                       fast mode from the start: `fastMode` in this process's own settings (never a
  *   headless run's), without which Claude Code refuses it to a session of the Agent SDK; setFast changes it since
+ * @param {{config: () => {enabled: boolean, days: number, megabytes: number}}} [opts.trim]  a big old session's transcript is
+ *   trimmed before the process starts on it (note 280, trimFirst), by the settings `config()` gives then
  * @param {object} [opts.sdk]                         stands in for the Agent SDK (the tests', which start no claude)
  */
 class ClaudeAgent {
@@ -123,6 +127,8 @@ class ClaudeAgent {
     // on or not, as the filter runs either way
     env.AW_SECRET_WINDOW = String(process.pid);
     if (this.opts.toolCheck) env.PERCH_SECRET_CHECK_HOST = String(process.pid);
+    const older = this.opts.trim ? await trimFirst(this, env) : {};
+    if (this.abort.signal.aborted) { this.emit({ kind: 'busy', busy: false }); return; }   // the tab closed while its transcript was trimmed
     if (this.opts.gateway) {
       // through the relay, which forwards to the gateway and reads which model each response came from
       // a company's gateway can have more than one address (one on the VPN, one off it): the first that answers now
@@ -151,7 +157,8 @@ class ClaudeAgent {
       options.mcpServers = { codebase: Object.assign({ type: 'stdio' }, this.opts.search, { alwaysLoad: true }) };
       options.allowedTools = ['mcp__codebase__codebase_search', 'mcp__codebase__codebase_status'];   // read-only: no permission card per search
     }
-    if (this.opts.toolCheck) options.hooks = secretHooks(this);
+    const { hooks } = mergeSettings({ hooks: this.opts.toolCheck ? secretHooks(this) : {} }, { hooks: older });
+    if (Object.keys(hooks).length) options.hooks = hooks;
     if (this.opts.model) options.model = this.opts.model;
     if (this.opts.effort) options.effort = this.opts.effort;
     // a copy of the session, under an id of its own, where the original can't be continued (isOwnerRefusal); the original
@@ -244,6 +251,7 @@ class ClaudeAgent {
     this.said = state;                        // its latest word: while it says running, a result does not end the work
     if (state === 'idle') { this._settle(); if (this.running || this.pending) { this.running = false; this.pending = 0; this.emit({ kind: 'busy', busy: false }); } }
     else if (state === 'running' && !this.running) { this.running = true; this.pending = Math.max(1, this.pending); this.emit({ kind: 'busy', busy: true }); }
+    if (state === 'running' && this.stopAsked) { this.stopAsked = false; this.interrupt(); }
   }
 
   /** How full the context window is. Asked after every turn; a failure just leaves the last figure in place. */
@@ -477,9 +485,14 @@ class ClaudeAgent {
 
   /**
    * Stops the current turn, and the tasks running in the background with it. A message queued in Claude Code is not
-   * dropped: it runs next (the answer to the stop lists it, `still_queued`).
+   * dropped: it runs next (the answer to the stop lists it, `still_queued`). Asked before the process is there, the turn
+   * is stopped as it starts (_state).
    */
-  async interrupt() { if (this.query && this.running) { try { await this.query.interrupt(); } catch (_) { /* older CLI */ } } }
+  async interrupt() {
+    if (!this.running) return;
+    if (!this.query) { this.stopAsked = true; return; }
+    try { await this.query.interrupt(); } catch (_) { /* older CLI */ }
+  }
   /**
    * Stops one task running in the background (Sean, 2026-12-18: "do we have no way to stop background work?"), by the id
    * Claude Code listed it with (_tasks): its stop_task. The task leaves the next list Claude Code sends; the turn and the
@@ -491,10 +504,17 @@ class ClaudeAgent {
     if (!this.alive) return { ok: false, why: 'ended' };
     try { await this.query.stopTask(String(id)); return { ok: true }; } catch (err) { return { ok: false, why: String((err && err.message) || err) }; }
   }
-  // The selectors in the panel already show mode, effort, and model, so a successful change is silent.
-  async setPermissionMode(mode) { if (this.query) { try { await this.query.setPermissionMode(mode); } catch (err) { this.emit({ kind: 'error', text: 'could not set mode: ' + String(err.message || err) }); } } }
+  // The selectors in the panel already show mode, effort, and model, so a successful change is silent. One made before the
+  // process is there (its session's transcript is being trimmed, or a gateway's addresses asked) is how it starts.
+  async setPermissionMode(mode) {
+    if (!this.query) { this.opts.permissionMode = mode; return; }
+    try { await this.query.setPermissionMode(mode); } catch (err) { this.emit({ kind: 'error', text: 'could not set mode: ' + String(err.message || err) }); }
+  }
   /** Live, session-scoped: the same layer /effort uses. An empty value returns to the model's default. */
-  async setEffort(level) { if (this.query) { try { await this.query.applyFlagSettings({ effortLevel: level || null }); } catch (err) { this.emit({ kind: 'error', text: 'could not set effort: ' + String(err.message || err) }); } } }
+  async setEffort(level) {
+    if (!this.query) { this.opts.effort = level; return; }
+    try { await this.query.applyFlagSettings({ effortLevel: level || null }); } catch (err) { this.emit({ kind: 'error', text: 'could not set effort: ' + String(err.message || err) }); }
+  }
   /**
    * Fast mode on or off for this session (the footer's toggle): Claude Code's own switch, in the session's flag
    * settings, as effort is. Claude Code takes the change at once, while a turn runs too, and a turn runs at the speed
@@ -531,7 +551,7 @@ class ClaudeAgent {
    * ANTHROPIC_MODEL or the settings' model, which only decide what a session starts on.
    */
   async setModel(model) {
-    if (!this.query) return;
+    if (!this.query) { this.opts.model = model; return; }
     try { await this.query.setModel(model || undefined); } catch (err) { this.emit({ kind: 'error', text: 'could not set model: ' + String(err.message || err) }); return; }
     this._context();
   }
@@ -556,6 +576,33 @@ class ClaudeAgent {
   }
 
   dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } }
+}
+
+/**
+ * The transcript of the session a tab goes on with, trimmed before the tab's process starts on it if it is big and old
+ * (opts.trim, trimTranscripts.js). A trim is said in the tab, and one that can't be done, which stops nothing.
+ * @returns {Promise<object>} the hooks that tell the agent where the older parts of its session are, when it has some: after a
+ *   compaction, whose summary names the session's own file as the whole of it, and, after a trim now, with the first message.
+ *   (Claude Code runs a SessionStart hook of the Agent SDK's after a compaction, and none as a session goes on: seen in 2.1.321.)
+ */
+async function trimFirst(agent, env) {
+  const { cwd, resume, fork, trim: { config } } = agent.opts, on = config();
+  // Claude Code has a cut of its own, at every compaction, and it keeps nothing of what it cuts off
+  if (on.enabled) env.CLAUDE_CODE_TRANSCRIPT_LOCAL_GC = '0';
+  if (!resume || fork) return {};
+  const home = typeof env.CLAUDE_CONFIG_DIR === 'string' ? path.resolve(cwd, env.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude');
+  const file = claudeFiles(home)(resume, cwd); if (!file) return {};
+  const say = (text, more) => agent.emit({ kind: 'note', text, ...more });
+  let cut = null;
+  try { cut = await trim(file, on); } catch (err) { say(`This session's transcript could not be trimmed: ${err.message}. Nothing in it is lost.`, { level: 'warn' }); }
+  if (cut) say(`This session's transcript was ${Math.round(cut.was / MB)} MB and is now ${Math.round(cut.is / MB)} MB. What was said up to ${cut.day} is in ${cut.part}`);
+  if (!(await keptOf(file)).length) return {};
+  const tell = async (hookEventName, input) => { const text = await told(input); return text ? { hookSpecificOutput: { hookEventName, additionalContext: text } } : {}; };
+  let first = !!cut;
+  return {
+    SessionStart: [{ matcher: 'compact', hooks: [async (input) => tell('SessionStart', input)] }],
+    ...(cut ? { UserPromptSubmit: [{ hooks: [async (input) => { if (!first) return {}; first = false; return tell('UserPromptSubmit', input); }] }] } : {}),
+  };
 }
 
 /**

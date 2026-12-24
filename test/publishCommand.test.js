@@ -137,6 +137,18 @@ test('No icon: the file is written with none', async () => {
   assert.deepStrictEqual(p.files, ['company.json']);
 });
 
+test('old transcripts trimmed: each choice in plain words, and in the file (note 280)', async () => {
+  const s = setup({ company: { name: 'Acme', trimTranscripts: { enabled: false } },
+    chosen: { 'agents.trimTranscripts.enabled': true, 'agents.trimTranscripts.days': 14, 'agents.trimTranscripts.megabytes': 50 } });
+  await s.run();
+  assert.deepStrictEqual(s.picks[CHANGES].items.map((i) => i.label), ['Trim old transcripts: on', 'Trim old transcripts to: 14 days', 'Trim old transcripts over: 50 MB']);
+  assert.deepStrictEqual(s.published().company.trimTranscripts, { enabled: true, days: 14, megabytes: 50 });
+  const off = setup({ company: { name: 'Acme', trimTranscripts: { enabled: true } }, chosen: { 'agents.trimTranscripts.enabled': false } });
+  await off.run();
+  assert.deepStrictEqual(off.picks[CHANGES].items.map((i) => i.label), ['Trim old transcripts: off']);
+  assert.deepStrictEqual(off.published().json.trimTranscripts, { enabled: false });
+});
+
 test('Escape at any question writes nothing, and asks nothing more', async () => {
   const chosen = { [JIRA]: false };
   const full = (s) => {

@@ -6,7 +6,7 @@ const { sameAdf } = require('./adf');
 const OWN_COMMENT_WINDOW_MS = 5 * 60 * 1000;
 const fail = (kind, message, extra) => ({ ok: false, kind, message, ...extra });
 const sameLabels = (a, b) => Array.isArray(a) && new Set(a).size === new Set(b).size && a.every((x) => b.includes(x));
-const KNOWN = new Set(['JiraError', 'Offline', 'SignInNeeded', 'ConfluenceUnavailable']);
+const KNOWN = new Set(['JiraError', 'Offline', 'SignInNeeded', 'ConfluenceUnavailable', 'Replaced']);
 
 // Maps a thrown error to a Result. `phase` is 'read' (pre-save, nothing sent) or 'write'.
 function mapError(e, phase, product = 'Jira') {

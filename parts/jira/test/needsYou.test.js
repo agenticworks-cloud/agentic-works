@@ -545,6 +545,7 @@ test('a ticket he reported, closed by another person with a comment: one row, th
   // another person's comment just after the close isn't its text: a row of its own, and the newer one
   const others = read({ issue: reported(), comments: [comment('c1', ben, 1.1)], changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))] });
   assert.deepStrictEqual(rowsOf([others], { confluenceOn: true }).map((x) => [x.why, x.time]), [['comment', at(1.1)]]);
+  assert.strictEqual(others.closed.text, '');
 });
 
 test('a close by automation counts; its comment alone does not', () => {
@@ -587,6 +588,130 @@ test('Clear covers a close; a later read that finds him no longer the reporter t
   const r = read({ issue: reported(), comments: [comment('c1', ben, 2)], changelog: [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))] });
   assert.strictEqual(why(merge(r, clearPartial(r))), null);
   assert.strictEqual(why(merge(r, ticketFacts({ issue: reported({ reporter: ben }), comments: [], changelog: [], meId: ME, since: SINCE }))), null);
+});
+
+// a comment made with a close or an assignment is that row's text: with the row over, nothing else would show it
+const shown = (r) => { const w = reasonOf(r); return w && [w.why, w.fact.text]; };
+
+test("the closer's comment made once the close's row is over is a row of its own", () => {
+  const close = entry('h1', ana, 1, ...closeTo('Closed', 'Done'));
+  const said = comment('c1', ana, 3, doc(para(text('role created, try it now'))));
+  const then = (r, changelog = [close]) => merge(r, ticketFacts({ issue: reported(), comments: [said], changelog, meId: ME, since: SINCE }));
+  // the close's row still open: one row, the close, with her words
+  assert.deepStrictEqual(shown(then(null)), ['closed', 'role created, try it now']);
+  // cleared before she wrote it; a read without the history (the tree's) says the same
+  const first = read({ issue: reported(), changelog: [close] });
+  const cleared = merge(first, clearPartial(first));
+  assert.strictEqual(shown(cleared), null);
+  assert.deepStrictEqual(shown(then(cleared)), ['comment', 'role created, try it now']);
+  assert.deepStrictEqual(shown(then(cleared, null)), ['comment', 'role created, try it now']);
+  // a move of his (no comment) before she wrote it answered the close alone; one after it answers both
+  assert.deepStrictEqual(shown(then(null, [close, entry('h2', me, 2, status)])), ['comment', 'role created, try it now']);
+  assert.strictEqual(shown(then(null, [close, entry('h2', me, 4, status)])), null);
+  // cleared once she had written it: covered
+  assert.strictEqual(shown(merge(then(null), clearPartial(then(null)))), null);
+  // the ticket is his now and another's report: the close counts no more, and only a comment of his answers hers
+  const his = merge(then(null), ticketFacts({ issue: issue({ reporter: ben, assignee: me }), comments: [said],
+    changelog: [entry('h0', ben, 0, assign('acc-ana', ME)), close, entry('h2', me, 4, status)], meId: ME, since: SINCE }));
+  assert.deepStrictEqual(shown(his), ['comment', 'role created, try it now']);
+});
+
+test('a reopen by someone else takes the close out, not what the closer said with it', () => {
+  const close = entry('h1', ana, 1, ...closeTo('Closed', 'Done'));
+  // she wrote it after the reopen, or before: he has answered neither
+  for (const [said, opened] of [[3, 2], [2, 3]]) {
+    const r = read({ issue: reported(), comments: [comment('c1', ana, said)], changelog: [close, entry('h2', ben, opened, ...reopen)] });
+    assert.strictEqual(why(r), 'comment', `said at ${said}, reopened at ${opened}`);
+  }
+  // his own reopen after it is his answer to both
+  assert.strictEqual(why(read({ issue: reported(), comments: [comment('c1', ana, 2)], changelog: [close, entry('h2', me, 3, ...reopen)] })), null);
+});
+
+test("the assigner's comment made once the assignment's row is over is a row of its own", () => {
+  const given = entry('h1', ana, 1, assign(null, ME));
+  const comments = [comment('c1', ana, 3, doc(para(text('by Friday, please'))))];
+  const his = issue({ assignee: me });
+  // cleared before she wrote it
+  const first = read({ issue: his, changelog: [given] });
+  const later = merge(merge(first, clearPartial(first)), ticketFacts({ issue: his, comments, changelog: [given], meId: ME, since: SINCE }));
+  assert.deepStrictEqual(shown(later), ['comment', 'by Friday, please']);
+  // moved before she wrote it
+  assert.deepStrictEqual(shown(read({ issue: his, comments, changelog: [given, entry('h2', me, 2, status)] })), ['comment', 'by Friday, please']);
+  // assigned away since: no row on a ticket that isn't his, one on a ticket he reported
+  const away = [given, entry('h2', ana, 2, assign(ME, 'acc-ben'))];
+  assert.strictEqual(shown(read({ issue: issue({ assignee: ben }), comments, changelog: away })), null);
+  assert.deepStrictEqual(shown(read({ issue: reported({ assignee: ben }), comments, changelog: away })), ['comment', 'by Friday, please']);
+});
+
+test('a move of his between the comment and the close, or the assignment, answers neither', () => {
+  const comments = [comment('c1', ana, 1, doc(para(text('which account?'))))];
+  const moved = entry('h1', me, 2, status);   // no comment: it answers no question
+  const close = entry('h2', ana, 3, ...closeTo('Closed', 'Done'));
+  assert.deepStrictEqual(shown(read({ issue: reported(), comments, changelog: [moved] })), ['comment', 'which account?']);
+  assert.deepStrictEqual(shown(read({ issue: reported(), comments, changelog: [moved, close] })), ['closed', 'which account?']);
+  // reopened by someone else: her question is still there to answer, until a move of his after both
+  const opened = [moved, close, entry('h3', ben, 4, ...reopen)];
+  assert.deepStrictEqual(shown(read({ issue: reported(), comments, changelog: opened })), ['comment', 'which account?']);
+  assert.strictEqual(shown(read({ issue: reported(), comments, changelog: [...opened, entry('h4', me, 5, status)] })), null);
+  // given to him, then to someone else
+  const given = [moved, entry('h2', ana, 3, assign('acc-ana', ME)), entry('h3', ana, 4, assign(ME, 'acc-ben'))];
+  assert.deepStrictEqual(shown(read({ issue: reported({ assignee: me }), comments, changelog: given.slice(0, 2) })), ['assigned', 'which account?']);
+  assert.deepStrictEqual(shown(read({ issue: reported({ assignee: ben }), comments, changelog: given })), ['comment', 'which account?']);
+  assert.strictEqual(shown(read({ issue: reported({ assignee: ben }), comments, changelog: [...given, entry('h4', me, 5, status)] })), null);
+});
+
+test('of several comments made with an assignment or a close, the row shows the newest, as a comment row does', () => {
+  const said = (id, m, words) => comment(id, ana, m, doc(para(text(words))));
+  // minutes before it and with it; with it and minutes after
+  for (const [first, second] of [[1, 5], [5, 8]]) {
+    const comments = [said('c1', first, 'any news on this?'), said('c2', second, 'by Friday, please')];
+    const given = read({ issue: issue({ assignee: me }), comments, changelog: [entry('h1', ana, 5, assign(null, ME))] });
+    assert.deepStrictEqual(shown(given), ['assigned', 'by Friday, please'], `assigned, said at ${first} and ${second}`);
+    const closed = read({ issue: reported(), comments, changelog: [entry('h1', ana, 5, ...closeTo('Closed', 'Done'))] });
+    assert.deepStrictEqual(shown(closed), ['closed', 'by Friday, please'], `closed, said at ${first} and ${second}`);
+  }
+});
+
+test("of an automation's comments around its close, the row shows the one nearest to it", () => {
+  // it may greet at every start and thank at every close; the reason comes with the close, a second or so before or after
+  const [before, after] = [5 - 1 / 60, 5 + 1 / 60];
+  const textOf = (...said) => read({ issue: reported({ assignee: null }), changelog: [entry('h1', bot, 5, ...closeTo('Closed', 'Done'))],
+    comments: said.map(([m, words], i) => comment('c' + i, bot, m, doc(para(text(words))))) }).closed.text;
+  assert.strictEqual(textOf([before, 'please use the request form'], [5.05, 'how did we do?']), 'please use the request form');
+  assert.strictEqual(textOf([2, 'thanks, we are on it'], [after, 'please use the request form'], [8, 'how did we do?']), 'please use the request form');
+  assert.strictEqual(textOf([after, 'please use the request form']), 'please use the request form');
+});
+
+test('what he had answered before an assignment or a close is not said with it', () => {
+  const asked = comment('c1', ana, 1, doc(para(text('which account?')))), answer = comment('c2', me, 2);
+  const added = comment('c4', ana, 2.5, doc(para(text('done, thanks'))));
+  for (const [reason, i, change] of [['assigned', issue({ assignee: me }), [assign(null, ME)]], ['closed', reported(), closeTo('Closed', 'Done')]]) {
+    const row = (...comments) => shown(read({ issue: i, comments, changelog: [entry('h1', ana, 3, ...change)] }));
+    assert.deepStrictEqual(row(asked, answer), [reason, '']);
+    assert.deepStrictEqual(row(asked, answer, added), [reason, 'done, thanks']);
+    assert.deepStrictEqual(row(asked, comment('c2', ben, 2)), [reason, 'which account?'], 'only an answer of his');
+    assert.deepStrictEqual(row(asked, comment('c2', me, 0.5)), [reason, 'which account?'], 'said before she asked');
+  }
+});
+
+test('what the assigner or the closer says once another row is in front is a row of its own', () => {
+  const given = entry('h1', ana, 1, assign(null, ME));
+  const asks = (m) => comment('c1', ana, m, doc(para(mention(ME), text(' by Friday?'))));
+  const adds = (m) => comment('c2', ana, m, doc(para(text('use the new account'))));
+  const both = (...comments) => shown(read({ issue: issue({ assignee: me }), comments, changelog: [given] }));
+  // she assigns it, mentions him, then adds to it
+  assert.deepStrictEqual(both(asks(1.3), adds(1.8)), ['comment', 'use the new account']);
+  assert.deepStrictEqual(both(adds(1.3), asks(1.8)), ['mention', '@x by Friday?']);
+  // she assigns it, someone else closes it, she adds to it; or she closes it, someone else assigns it to him
+  const close = (who) => entry('h2', who, 1.5, ...closeTo('Closed', 'Done'));
+  const his = reported({ assignee: me });
+  assert.deepStrictEqual(shown(read({ issue: his, comments: [adds(2)], changelog: [given, close(ben)] })), ['comment', 'use the new account']);
+  const byBen = entry('h3', ben, 1.7, assign(null, ME));
+  assert.deepStrictEqual(shown(read({ issue: his, comments: [adds(2)], changelog: [close(ana), byBen] })), ['comment', 'use the new account']);
+  // said before the row in front: that row stays
+  assert.deepStrictEqual(shown(read({ issue: his, comments: [adds(1.2)], changelog: [given, close(ben)] })), ['closed', '']);
+  // a move of his after it all has answered the assignment and what was said with it
+  assert.strictEqual(shown(read({ issue: his, comments: [adds(2)], changelog: [given, close(ben), entry('h4', me, 3, status)] })), null);
 });
 
 test('ruleOf names a close jira.closed', () => {

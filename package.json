@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.55",
+  "version": "1.1.56",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -1451,7 +1451,7 @@
         {
           "command": "perch.sessions",
           "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
-          "group": "navigation@3"
+          "group": "1_new@4"
         },
         {
           "command": "perch.renameTab",
@@ -1991,6 +1991,26 @@
             "maximum": 8,
             "description": "The threads codebase search makes vectors with, 1 to 8: more makes them sooner, and takes more of the machine while it does. One indexer serves the machine, at the lowest priority: the highest number among the windows with search on counts."
           },
+          "agents.trimTranscripts.enabled": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "Trim big old Claude transcripts. When a tab goes on with a session whose transcript is over `#agents.trimTranscripts.megabytes#` MB, what came before its newest compaction older than `#agents.trimTranscripts.days#` days moves to a dated file beside it. Nothing is lost: the token table, the PR finder and a move to Codex read the dated files too, and the agent is told where they are. Codex's sessions are left as they are. A company file can set this.",
+            "scope": "application"
+          },
+          "agents.trimTranscripts.days": {
+            "type": "number",
+            "default": 7,
+            "minimum": 7,
+            "markdownDescription": "The days of a transcript that stay when it is trimmed (`#agents.trimTranscripts.enabled#`), 7 or more. It is cut at a compaction, so a little more than that stays.",
+            "scope": "application"
+          },
+          "agents.trimTranscripts.megabytes": {
+            "type": "number",
+            "default": 20,
+            "minimum": 5,
+            "markdownDescription": "Only a transcript over this many MB is trimmed (`#agents.trimTranscripts.enabled#`), 5 or more. A smaller one stays whole, however old it is.",
+            "scope": "application"
+          },
           "agents.codex.approvalPolicy": {
             "type": "string",
             "enum": [
@@ -2250,7 +2270,7 @@
               "jay's own ticket tab"
             ],
             "default": "jay",
-            "description": "Which view a click on a ticket opens, in the tree, in Jira results and on \"Open KEY\"."
+            "description": "Which view a click on a ticket opens, in the tree, in the two folders, in Jira results and on \"Open KEY\"."
           },
           "jira.agentFiles": {
             "type": "boolean",

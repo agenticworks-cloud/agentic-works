@@ -105,8 +105,16 @@ class PageTab {
   async show() {
     this.waiting = false;
     try { await this.load(); } catch (e) {
+      // he signed in again while it loaded: it loads again, with the new sign-in, unless he has closed it
+      if (e && e.name === 'Replaced') return this.disposed ? undefined : this.show();
       this.owner.log(e);
-      if (e && e.name === 'SignInNeeded') { this.waiting = true; this.post({ type: 'waiting', message: WAITING }); return; }
+      if (e && e.name === 'SignInNeeded') {
+        // it loads by itself once there is a sign-in for it; one that has no Confluence says so meanwhile
+        this.waiting = true;
+        const none = this.owner.noConfluence();
+        this.post(none ? { type: 'loadError', message: none } : { type: 'waiting', message: WAITING });
+        return;
+      }
       this.post({ type: 'loadError', message: messageOf(e) });
     }
   }
@@ -209,6 +217,7 @@ class PageTab {
  * @param o.searchUsers(query) → Promise<[{ accountId, displayName }]>   for @-mentions
  * @param o.me           { accountId, displayName }
  * @param o.access()     'full' | 'read' | 'none': what this sign-in may do in Confluence
+ * @param o.noConfluence()  optional: why this sign-in has no Confluence, or null
  * @param o.isFocused()  whether this window has focus
  * @param o.siteUrl()    the site, for telling Confluence links from others
  * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
@@ -220,7 +229,7 @@ function createPages(o) {
   const tabs = new Map();
   const owner = {
     vscode, confluence: o.confluence, writer: o.writer, mirror: o.mirror, me: o.me, front: null,
-    access: () => o.access(), siteUrl: () => o.siteUrl(), linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS), searchUsers: (q) => o.searchUsers(q),
+    access: () => o.access(), noConfluence: () => (o.noConfluence ? o.noConfluence() : null), siteUrl: () => o.siteUrl(), linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS), searchUsers: (q) => o.searchUsers(q),
     isFocused: () => (o.isFocused ? o.isFocused() : vscode.window.state.focused),
     log: o.log || (() => {}),
     hide: o.hide || ((t) => t),
@@ -305,16 +314,11 @@ function createPages(o) {
 
   // One page tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
   // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 320).
-  function closeOthers(keep) {
-    const gone = new Set();
-    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) { gone.add(tab); tab.shell.dispose(); }
-    if ([...tabs].some(([k, t]) => k !== keep && !gone.has(t) && !t.disposed)) return;
-    setTimeout(() => {
-      const kept = tabs.get(keep);
-      if (kept && !kept.disposed) saved.closeWaiting((id) => tabs.has(id), kept.shell.column && kept.shell.column());
-    }, 0);
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, unless a tab has an editor
+  // open, maybe one of them: `others`, listed before the new tab opens (savedTabs.js; as Email's, note 320).
+  function closeOthers(keep, others) {
+    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) tab.shell.dispose();
+    saved.closeWaiting((id) => tabs.has(id), others);
   }
 
   /** Opens (or focuses) the page's tab, scrolled to commentId when given. False when jay can't: no Confluence, or not a page id. */
@@ -323,8 +327,9 @@ function createPages(o) {
     if (!ID_RE.test(id) || o.access() === 'none') return false;
     const have = tabs.get(id);
     if (have) {
+      const others = saved.others({ visible: have.shell.isVisible(), viewColumn: have.shell.column() });
       have.shell.reveal();
-      closeOthers(id);
+      closeOthers(id, others);
       if (commentId) { if (have.loaded) have.post({ type: 'scrollTo', commentId: String(commentId) }); else have.scrollTo = String(commentId); }
       return true;
     }
@@ -335,12 +340,13 @@ function createPages(o) {
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
   function openPanel(id, { preserveFocus = false } = {}) {
+    const others = saved.others();
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Confluence page', where,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] });
     const tab = attach(panel, id);
     tab.picked = !preserveFocus;
-    if (!preserveFocus) closeOthers(id);
+    if (!preserveFocus) closeOthers(id, others);
     return tab;
   }
 

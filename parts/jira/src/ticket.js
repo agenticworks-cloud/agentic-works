@@ -115,6 +115,8 @@ class TicketTab {
   async show() {
     this.waiting = false;
     try { await this.load(); } catch (e) {
+      // he signed in again while it loaded: it loads again, with the new sign-in, unless he has closed it
+      if (e && e.name === 'Replaced') return this.disposed ? undefined : this.show();
       this.owner.log(e);
       // no sign-in yet (a tab restored at startup) or not any more: the tab loads by itself once there is one
       if (e && e.name === 'SignInNeeded') { this.waiting = true; this.post({ type: 'waiting', message: WAITING }); return; }
@@ -384,28 +386,24 @@ function createTickets(o) {
 
   // One ticket tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
   // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, once the new tab is in front:
-  // unless a tab with an editor open stays, open or maybe among them (savedTabs.closeWaiting; as Email's, note 320).
-  function closeOthers(keep) {
-    const gone = new Set();
-    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) { gone.add(tab); tab.shell.dispose(); }
-    if ([...tabs.values()].some((t) => t.key !== keep && !gone.has(t) && !t.disposed)) return;
-    setTimeout(() => {
-      const kept = tabs.get(keep);
-      if (kept && !kept.disposed) saved.closeWaiting((id) => tabs.has(id), kept.shell.column && kept.shell.column());
-    }, 0);
+  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, unless a tab has an editor
+  // open, maybe one of them: `others`, listed before the new tab opens (savedTabs.js; as Email's, note 320).
+  function closeOthers(keep, others) {
+    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) tab.shell.dispose();
+    saved.closeWaiting((id) => tabs.has(id), others);
   }
 
   /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
   function open(key, { preserveFocus = false } = {}) {
     const have = tabs.get(key);
-    if (have) { have.shell.reveal(); if (!preserveFocus) closeOthers(key); return have; }
+    const others = saved.others(have && { visible: have.shell.isVisible(), viewColumn: have.shell.column() });
+    if (have) { have.shell.reveal(); if (!preserveFocus) closeOthers(key, others); return have; }
     const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
     const panel = vscode.window.createWebviewPanel(VIEW_TYPE, key, where,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] });
     const tab = attach(panel, key);
     tab.picked = !preserveFocus;
-    if (!preserveFocus) closeOthers(key);
+    if (!preserveFocus) closeOthers(key, others);
     return tab;
   }
 

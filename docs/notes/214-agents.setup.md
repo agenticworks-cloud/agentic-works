@@ -92,8 +92,8 @@ terminal panel below.
    `Agents: New Tab…`, lists the profiles (section 4): the one picked
    starts the next session in that group. Tabs can be dragged, split and
    reordered like files; closing the editor tab closes the session (its
-   record stays; `Agents: Sessions…`, the clock icon, reopens any past
-   session of this folder).
+   record stays; the **+** lists the last five closed under **Go back
+   to**, and its **All sessions…** has the rest).
 5. **Widths.** Drag the sash between the groups; a Perch tab is happy at
    a third of the window. Toggle the terminal with Ctrl+` (the panel sits
    under both groups).
@@ -114,7 +114,7 @@ Perch's; 1–3, 26 and 27 are VS Code's.
 | 2 | The editor group in the middle | Files. The group Explorer opens land in. |
 | 3 | The lock on the Perch group's title bar | VS Code's mark of a locked group, set by Perch for a group that holds only its tabs (`agents.lockGroup`). The files group (2) carries no lock: that is what sends Explorer clicks to it. |
 | 4 | The Perch group's tab row | One tab per session, each with its profile's icon: Claude's, Codex's, a cube for Bedrock, or the company's mark (**Change…** on the Connections page picks another). It moves while the tab works; a company's mark, as its company file's `icons.working` draws it, else as VS Code's spinner. Drag, split and reorder like files; closing the tab closes the session. |
-| 5 | The Perch group's title-bar icons | **+** lists the profiles, to start a new tab here; the clock is `Agents: Sessions…`, this folder's past sessions; the `…` menu has *Continue This Tab in …* and *Hand Off Last Answer to Another Tab…*. |
+| 5 | The Perch group's title-bar icons | **+** lists the profiles, to start a new tab here, and under them this folder's last sessions, to go back to one (the clock beside it in the picture is gone: `Agents: Sessions…` is in the `…` menu); the `…` menu has also *Continue This Tab in …* and *Hand Off Last Answer to Another Tab…*. |
 | 6 | The transcript | The conversation, read back from the vendor's own record after a reload. Code blocks and commands have a copy button. |
 | 7 | A message of yours | On the right, with the IDE-context tag when one was sent. |
 | 8 | A tool call | One card per call (`Bash · …`), its command and its output; a failed one says so. Sub-agents show as lines and a count. |

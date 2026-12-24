@@ -123,6 +123,83 @@ test('a ticket he reported, closed by someone else, is found by the reporter sea
   assert.strictEqual(s.last().badge.tooltip, '3 need you: OPS-9; OPS-8; OPS-7');
 });
 
+test("the closer's comment, made after a poll that saw the close: its text while the row is open, else a row of its own", async () => {
+  const his = { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me };
+  for (const clears of [false, true]) {
+    const s = setup();
+    const closed = ticket('OPS-7', { issue: his, changelog: [{ id: 'h1', author: ana, created: at(-2), items: [
+      { field: 'resolution', from: null, to: '10', toName: 'Done' }, { field: 'status', from: '1', to: '5', toName: 'Closed' }] }] });
+    const api = jira({ 'OPS-7': closed }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) });
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [['closed', '']]);
+    if (clears) s.check.clear('jira:OPS-7');
+    // three minutes after the close; the next poll's own span starts a minute before the last one, after the close
+    closed.comments.push(comment('c1', ana, 1, doc(para(text('role created, try it now')))));
+    NOW = T0 + 2 * MIN;
+    api.sinces.length = 0;
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.deepStrictEqual(api.sinces, [['OPS-7', at(-2)]], 'the history is read back to the stored close');
+    assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [[clears ? 'comment' : 'closed', 'role created, try it now']]);
+    // and what she adds then, still within the close's five minutes
+    closed.comments.push(comment('c2', ana, 2.5, doc(para(text('you may have to sign in again')))));
+    NOW = T0 + 4 * MIN;
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [[clears ? 'comment' : 'closed', 'you may have to sign in again']]);
+  }
+});
+
+test('what an automation says a second before it closes his ticket stays the text of the close', async () => {
+  const s = setup();
+  const bot = person('acc-bot', 'Automation', 'app');
+  // no person's comment, so the record keeps the close alone: later reads start at the close, a second after the words
+  const closed = ticket('OPS-7', {
+    issue: { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me },
+    comments: [comment('c1', bot, -2 - 1 / 60, doc(para(text('please use the request form'))))],
+    changelog: [{ id: 'h1', author: bot, created: at(-2), items: [{ field: 'resolution', from: null, to: '7', toName: 'No longer applicable' }] }],
+  });
+  const api = jira({ 'OPS-7': closed }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) });
+  const rows = () => s.last().rows.map((r) => [r.why, r.text]);
+  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(rows(), [['closed', 'please use the request form']], 'at the poll that finds it');
+  NOW = T0 + 2 * MIN;
+  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(rows(), [['closed', 'please use the request form']], 'at the next poll');
+  NOW = T0 + 15 * MIN;
+  await s.check.sweep({ api, conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(rows(), [['closed', 'please use the request form']], 'at the sweep');
+});
+
+test("the assigner's comment from before the poll's own span is the assignment's text, unless one came with it", async () => {
+  for (const withIt of [null, 'take this one, please']) {
+    const s = setup();
+    const given = ticket('ACME-1');
+    let his = false;   // neither his nor his report until it is assigned to him: no search finds it before
+    const api = jira({ 'ACME-1': given }, { hits: (q) => (his && q.startsWith('assignee =') ? ['ACME-1'] : []) });
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    given.comments.push(comment('c1', ben, 1, doc(para(text('by Friday, please')))));
+    NOW = T0 + 4 * MIN;
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.strictEqual(s.last().count, 0);
+    his = true;
+    given.issue = Object.assign({}, given.issue, { assignee: me });
+    given.changelog.push({ id: 'h1', author: ben, created: at(5), items: [{ field: 'assignee', from: null, to: ME }] });
+    if (withIt) given.comments.push(comment('c2', ben, 5, doc(para(text(withIt)))));
+    NOW = T0 + 6 * MIN;
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.deepStrictEqual(api.sinces, [['ACME-1', at(3)]], 'the history is read for the span alone');
+    assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [['assigned', withIt || 'by Friday, please']]);
+  }
+});
+
+test('a comment read only for what may have been said with a close or an assignment is no row', async () => {
+  const s = setup();
+  const issue = { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me };
+  const start = -LOOK_BACK_MS / MIN;   // where Needs you starts: what was said before doesn't count
+  const api = jira({ 'OPS-7': ticket('OPS-7', { issue, comments: [comment('c1', ana, start - 3)] }) }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) });
+  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+  assert.strictEqual(s.last().count, 0);
+});
+
 test('the description search refused with 400 is skipped and the rest still run', async () => {
   const s = setup();
   const api = jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }, { error: (q) => (q.startsWith('description') ? fail(400) : null) });
@@ -452,6 +529,24 @@ test('alive() false stops a poll quietly: nothing more is written and polled sta
   assert.strictEqual(s.store.get('jira:ACME-1'), null);
   assert.deepStrictEqual(s.store.polled(), { at: null, confAt: null });
   assert.strictEqual(s.last().checked, false);
+});
+
+test('a read that ends once alive() is false, well or badly, is the last one: nothing more is asked, logged or thrown', async () => {
+  const s = setup({ counts: fakeCounts() });
+  const two = Object.fromEntries(['ACME-1', 'ACME-2'].map((key, i) => [key, ticket(key, { comments: [mentioning('c' + i, ben, -10)] })]));
+  await s.check.poll({ api: jira(two), conf: confluence(), meId: ME, alive });   // two rows, for the sweep to read again
+  const polled = s.store.polled();
+  NOW += MIN;
+  for (const fails of [true, false]) {
+    for (const [how, inConfluence] of [['poll'], ['sweep'], ['watched'], ['poll', true], ['sweep', true]]) {
+      let live = true, asked = 0;
+      const late = async () => { asked++; live = false; if (fails) throw fail(500); return inConfluence ? { items: [{}], total: 2 } : [{ key: 'ACME-1' }]; };
+      const [api, conf] = inConfluence ? [jira({}), { search: late }] : [{ search: late, issueForNeeds: late, commentsSince: late, changelog: late }, null];
+      await s.check[how]({ api, conf, meId: ME, alive: () => live });
+      assert.deepStrictEqual([how, fails, asked, s.logs.map(String)], [how, fails, 1, []]);
+    }
+  }
+  assert.deepStrictEqual([s.last().count, s.store.polled()], [2, polled]);
 });
 
 test('no Confluence for this sign-in (conf null): Jira alone is read, and a page row is left as it is', async () => {

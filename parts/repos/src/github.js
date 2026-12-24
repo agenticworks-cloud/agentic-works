@@ -34,9 +34,12 @@ async function toError(res, token) {
     const m = /url=(\S+)/.exec(sso);
     return new GitHubError('sso', 403, message, m ? { ssoUrl: m[1] } : {});
   }
-  if (res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0')) {
-    const reset = Number(res.headers.get('x-ratelimit-reset'));
-    return new GitHubError('rate', res.status, message, reset ? { retryAt: new Date(reset * 1000) } : {});
+  // the hour's calls used up; or too much at once (the secondary limit), a 403 or a 429 with calls left, which its words
+  // or a time to come back tell from a refusal
+  const used = res.headers.get('x-ratelimit-remaining') === '0', after = res.headers.get('retry-after');
+  if (res.status === 429 || (res.status === 403 && (used || after || /secondary rate limit/i.test(message)))) {
+    const at = used ? Number(res.headers.get('x-ratelimit-reset')) * 1000 : after ? Date.now() + Number(after) * 1000 : 0;
+    return new GitHubError('rate', res.status, message, at ? { retryAt: new Date(at) } : {});
   }
   const kind = { 401: 'auth', 404: 'notFound', 409: 'empty' }[res.status] || 'other';
   return new GitHubError(kind, res.status, message);

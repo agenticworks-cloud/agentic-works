@@ -10,7 +10,7 @@ const realTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTi
 
 function createPoller({ run, everyMs, isFocused, onThrottle = () => {}, onError = () => {}, timers = realTimers }) {
   let timer = null, running = false, stopped = true, backoff = 0, throttled = false;
-  let again = false;   // kickAfter() came during a run: run once more as soon as it ends
+  let again = false;   // kickAfter(), or a stop() and a start(), came during a run: run once more as soon as it ends
 
   function schedule(ms) { if (!stopped) timer = timers.set(tick, ms); }
 
@@ -29,7 +29,8 @@ function createPoller({ run, everyMs, isFocused, onThrottle = () => {}, onError 
         backoff = backoff ? Math.min(backoff * 2, BACKOFF_MAX_MS) : BACKOFF_START_MS;
         // the longer of Retry-After and the backoff: a Retry-After of 0 (or empty) never means "at once"
         wait = throttle && Number.isFinite(e.retryAfterMs) ? Math.max(e.retryAfterMs, backoff) : backoff;
-        if (throttle && !throttled) { throttled = true; onThrottle(THROTTLE_NOTE); }
+        // said at every throttled run: what shows it may have been cleared since the last one, as signing in again does
+        if (throttle) { throttled = true; onThrottle(THROTTLE_NOTE); }
       } else onError(e);
     } finally { running = false; }
     if (again && !stopped && !backoff) { again = false; tick(); return; }
@@ -38,7 +39,8 @@ function createPoller({ run, everyMs, isFocused, onThrottle = () => {}, onError 
   }
 
   return {
-    start() { if (!stopped) return; stopped = false; tick(); },
+    /** Runs at once, or, while a run from before stop() is still going, as soon as that one ends. */
+    start() { if (!stopped) return; stopped = false; if (running) again = true; else tick(); },
     stop() { stopped = true; again = false; if (timer !== null) { timers.clear(timer); timer = null; } },
     /** Run now, unless a run is in flight. */
     kick() { if (stopped || running) return; if (timer !== null) { timers.clear(timer); timer = null; } tick(); },

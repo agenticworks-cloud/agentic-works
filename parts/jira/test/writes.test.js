@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
 const { createWriter } = require('../src/writes');
-const { JiraError, Offline, Timeout } = require('../src/http');
+const { JiraError, Offline, Replaced, Timeout } = require('../src/http');
 
 const doc = (t) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
 const NOW = Date.parse('2026-01-01T12:00:00.000Z');
@@ -138,6 +138,13 @@ test('a 401 on a write is failed, with Retry (design: refresh once, then failed)
     assert.deepStrictEqual([r.ok, r.kind, r.message], [false, 'failed', 'Jira refused the sign-in (401); not saved'], name);
     assert.strictEqual(f.count(name), 1, name);
   }
+});
+// it was refused, so nothing was saved; a read-back would ask with the sign-in that was replaced once more
+test('a write refused late, for a sign-in that was replaced, is failed, with Retry: neither resent nor read back', async () => {
+  const f = fake({ field: ['Old'], setFields: [new Replaced()] });
+  const r = await w(f).saveText('DEMO-1', 'summary', 'New', 'Old');
+  assert.deepStrictEqual([r.ok, r.kind, r.message], [false, 'failed', 'You signed in again meanwhile; try again']);
+  assert.deepStrictEqual(f.calls.map((c) => c.name), ['field', 'setFields']);
 });
 test('pre-save read offline: failed, nothing sent', async () => {
   const f = fake({ field: [new Offline()] });

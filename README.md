@@ -36,9 +36,9 @@ Run it without `sudo`: it asks for your password when it needs it, after listing
 - offers to uninstall the standalone Perch, chirp, jay, kestrel and Gannet extensions, which would clash with Agentic Works;
 - installs Agentic Works (checked against its SHA-256) and its companions, Claude Code, ChatGPT and Agentic Works Audio;
 - installs the GitHub CLI, for the PRs panel (you sign in to GitHub from the Get started page, not the terminal);
-- sets the look (Copilot off, no Welcome page, the activity bar on top) without overwriting a setting you made,
-  and trims the activity-bar icons and the Claude Code and Codex buttons on editor title bars, on a VS Code that
-  has never been started;
+- sets the look (Copilot off, no Welcome page, the activity bar on top) without overwriting a setting you made or
+  bringing back one you undid, and trims the activity-bar icons and the Claude Code and Codex buttons on editor title
+  bars, on a VS Code that has never been started;
 - opens VS Code, where Agentic Works' first start opens its Get started page (again any time: Agentic Works: Get Started).
 
 On Linux it sets Agentic Works up in a VS Code of its own: the same VS Code program, with its own settings,
@@ -203,8 +203,12 @@ files. Required keys are marked **required**.
   `pullRequests`, `repos`, `teams`, each true or false. `statusBar` (optional): true shows VS Code's status bar,
   false hides it. `newTabs` (optional): `{ "claude": false }` hides the New Claude Tab buttons and menu entries, and
   `codex` Codex's. `stepsOff` (optional): Get started steps left out, from `email`, `secrets`, `skillPack`,
-  `claude`, `tools` and `codebase`; a step left out isn't shown, doesn't count, and has no Connections row. Each
-  goes to the matching setting at start, unless the person has changed that setting: theirs wins
+  `claude`, `tools` and `codebase`; a step left out isn't shown, doesn't count, and has no Connections row.
+  `trimTranscripts` (optional): whether a big old Claude transcript is trimmed to its last days
+  ([note 280](docs/notes/280-sessions.trim-transcripts.md)), such as
+  `{ "enabled": true, "days": 14, "megabytes": 50 }`. Each of the three can be left out: it is off without `enabled`,
+  `days` is 7, which is the least it can be, and `megabytes` 20, with 5 the least. All of these go to the matching
+  setting at start, unless the person has changed that setting: theirs wins
   ([note 822](docs/notes/822-company.publishing-the-file.md)). A bad value is dropped with a note, as `jira`'s is.
 - `version` and `published` (optional): the file's version, a whole number (0 without one), and `{ "at", "by" }`,
   when and from which Agentic Works it was published. Publish writes both.
@@ -380,11 +384,11 @@ server's sign-in writes, and the Teams or Jira step ticks by itself after Connec
 
 **Publish** makes the company file from a person's own setup
 ([note 822](docs/notes/822-company.publishing-the-file.md)). From its first start, each install keeps track of
-what the person changes among the parts, the status bar, the activity bar, the Get started steps left out and the
-New Claude and Codex Tab buttons, in `~/.config/agentic-works/own-choices/`: a file for each VS Code profile, or for
-each browser VS Code is opened in. They are read together at each start, as two of them may share their settings. The
-status bar counts as off by default, as the installer leaves it, so turning it on is a change. With a company file, the
-activity bar that goes in is the person's recorded change to it, not the bar as it shows now.
+what the person changes among the parts, the status bar, the activity bar, the Get started steps left out, the New
+Claude and Codex Tab buttons and the trimming of old transcripts, in `~/.config/agentic-works/own-choices/`: a file for
+each VS Code profile, or for each browser VS Code is opened in. They are read together at each start, as two of them may
+share their settings. The status bar counts as off by default, as the installer leaves it, so turning it on is a change.
+With a company file, the activity bar that goes in is the person's recorded change to it, not the bar as it shows now.
 **Agentic Works: Publish Company File** (in the Command Palette, a button at the top of the Connections page, and
 linked from the `agenticWorks.companySource` setting) shows what will go in, lets the person untick any of their
 changes, and writes one file, such as `acme.agenticworks`: a zip of the company file in use, the files it names beside

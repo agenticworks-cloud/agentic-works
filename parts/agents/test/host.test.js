@@ -1477,8 +1477,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const p3 = m.ui.panels[2], x2 = m.perch.sessions[2].id; p3.fire({ type: 'ready' });
     // with one in front, the list of profiles opens in it (note 221)
     await flush(); m.ui.panels.forEach((x) => { x.active = x === p3; });
-    await m.commands['perch.new']();
-    assert.deepStrictEqual([p3.got.pop(), m.ui.panels.length], [{ type: 'openNewTab' }, 3], 'a Perch tab in front: the list opens in it, and nothing opens by itself');
+    p3.got.length = 0; await m.commands['perch.new']();
+    assert.deepStrictEqual([p3.got[0], m.ui.panels.length], [{ type: 'openNewTab', recent: true }, 3], 'a Perch tab in front: the list opens in it, and nothing opens by itself');
 
     // commands act on the editor tab that has the focus
     p1.show(true, true);
@@ -4383,17 +4383,17 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const SKILL = { name: 'example-skill', source: 'folder', description: 'An example skill.', file: '/w/.claude/skills/example-skill/SKILL.md' };
     const MCP = { name: 'jira', source: 'folder', description: '/bin/jira-mcp', file: '/w/.mcp.json', line: 8 }, AGENT = { name: 'reviewer', source: 'folder', description: 'Reviews.', file: '/w/.claude/agents/reviewer.md' }, CMD = { name: '/ship', source: 'folder', description: 'Ship it.', file: '/w/.claude/commands/ship.md' };
     const m = install(undefined, { past }); await flush(); Object.assign(m.box, { skills: [SKILL], mcp: [MCP], agents: [AGENT], commands: [CMD] });
-    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
     // (the topic rules: no tab, no company file, so Agentic Works' alone)
     const RULES = [{ name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' }];
     assert.deepStrictEqual(v.past(), { type: 'past', tab: 'sessions', skills: [SKILL], rules: RULES, mcp: [MCP], agents: [AGENT], commands: [CMD], sessions: [
-      { key: 'claude:c-old', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/home/me/.claude/projects/-w/c-old.jsonl' },
-      { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '' }], failed: [] }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
+      { key: 'claude:c-old', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/home/me/.claude/projects/-w/c-old.jsonl', size: '' },
+      { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '', size: '' }], failed: [], trim: { enabled: false, days: 7, megabytes: 20 } }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
     assert.deepStrictEqual(m.box.explorerLists.splice(0).map((x) => x[0] + ' ' + x[1].dir), ['skills ' + process.cwd(), 'mcp ' + process.cwd(), 'agents ' + process.cwd(), 'commands ' + process.cwd()], 'each of the workspace folder');
     // the explorer's tab, chosen in the page, is kept for the next time
-    v.fire({ type: 'explorerTab', tab: 'mcp' }); v.fire({ type: 'pastRefresh' }); await flush(); await flush();
+    v.fire({ type: 'explorerTab', tab: 'mcp' }); v.fire({ type: 'pastRefresh' }); await m.listed();
     assert.strictEqual(v.past().tab, 'mcp');
-    v.fire({ type: 'explorerTab', tab: 'nonsense' }); v.fire({ type: 'pastRefresh' }); await flush(); await flush();
+    v.fire({ type: 'explorerTab', tab: 'nonsense' }); v.fire({ type: 'pastRefresh' }); await m.listed();
     assert.strictEqual(v.past().tab, 'mcp', 'a tab that is not one is ignored');
     v.fire({ type: 'explorerTab', tab: 'sessions' });
     // the Settings row: Agentic Works' command opens its settings; standalone, with no such command, nothing shows
@@ -4406,7 +4406,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(m.store.lists.pop(), { dir: process.cwd(), limit: 200 }, 'the sessions of the workspace folder');
     // a row clicked: the session opens in a tab, as from the Sessions command, and the list says it is open
     const made = created.length;
-    v.fire({ type: 'openPast', key: 'claude:c-old' }); await flush(); await flush();
+    v.fire({ type: 'openPast', key: 'claude:c-old' }); await m.listed();
     const opened = m.perch.sessions.find((s) => s.kind === 'claude');
     assert(opened && opened.title === 'gate run', 'a tab for it, under its name');
     assert.strictEqual(v.past().sessions[0].open, true, 'the list, sent again, marks it open');
@@ -4416,7 +4416,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // the tab open on the original; the original keeps its tab. A Codex row cannot be, and says why
     opened.model = 'opus'; opened.effort = 'high'; opened.mode = 'acceptEdits';
     opened.fast = true;   // fast mode (note 212) is the tab's own: no copy takes it
-    v.fire({ type: 'forkPast', key: 'claude:c-old' }); await flush(); await flush(); await flush();
+    v.fire({ type: 'forkPast', key: 'claude:c-old' }); await flush(); await m.listed();
     assert.deepStrictEqual(m.store.forked.pop(), ['claude', 'c-old', { dir: process.cwd(), title: 'gate run (fork)' }]);
     const fork = m.perch.sessions.find((s) => s !== opened && s.kind === 'claude');
     assert.deepStrictEqual(fork && [fork.title, fork.agentSessionId, fork.model, fork.effort, fork.mode, m.perch.sessions.length], ['gate run (fork)', 'c-old-fork', 'opus', 'high', 'acceptEdits', 2], 'a tab on the copy, set as the original\'s');
@@ -4475,23 +4475,89 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     opened.model = 'opus';
     // a row renamed: asked for the name, written to the agent's record, and the list sent again with it
     m.ui.inputs.push('  greeting  ');
-    v.fire({ type: 'renamePast', key: 'codex:x-old' }); await flush(); await flush(); await flush();
+    v.fire({ type: 'renamePast', key: 'codex:x-old' }); await flush(); await m.listed();
     assert.deepStrictEqual([m.ui.asked.pop().value, m.store.renamed.pop()], ['hello', ['codex', 'x-old', 'greeting', { dir: process.cwd() }]], 'the box opens on the present name; the record takes the new one');
     assert.strictEqual(v.past().sessions.find((x) => x.key === 'codex:x-old').title, 'greeting', 'the list, sent again, has the new name');
     // with a Claude tab running, each of its MCP servers says how it is, as Claude Code reports; a Codex entry of the same name is not Claude's
     Object.assign(m.box, { mcp: [MCP, { name: 'jira', source: 'codex', description: 'x', file: '/c/config.toml', line: 3 }, { name: 'quiet', source: 'yours', description: 'q', file: '/u', line: 0 }] });
     knobs.mcpStatus = [{ name: 'jira', status: 'connected' }, { name: 'ms365', status: 'needs-auth' }];
     v.fire({ type: 'send', sid: opened.id, text: 'hi' }); await flush();
-    v.fire({ type: 'pastRefresh' }); await flush(); await flush(); await flush();
+    v.fire({ type: 'pastRefresh' }); await m.listed();
     assert.deepStrictEqual(v.past().mcp.map((x) => [x.name, x.source, x.status]), [['jira', 'folder', 'connected'], ['jira', 'codex', undefined], ['quiet', 'yours', undefined]], 'its word, beside each of its servers');
     knobs.mcpStatus = null;
     // in view again, or asked: the list is read again
     const n = m.store.lists.length;
-    v.reveal(); await flush(); await flush();
-    v.fire({ type: 'pastRefresh' }); await flush(); await flush();
+    v.reveal(); await m.listed();
+    v.fire({ type: 'pastRefresh' }); await m.listed();
     assert.strictEqual(m.store.lists.length, n + 2);
     assert.strictEqual(created.length, made + 1, 'listing starts no agent: the one is the tab the MCP check sent a message to');
     m.perch.dispose();
+  }
+
+  // ---- big old transcripts trimmed (note 280): each row of the Sessions tab says how big its file is and what was trimmed
+  // off it; the tab's switch is the user's setting; a Claude tab's agent asks for the settings as its process starts; and the
+  // dated files are put in order a while after the window starts, then daily
+  {
+    const fs = require('fs'), path = require('path'), { TIDY_SOON_MS, TIDY_EVERY_MS } = require('../src/trimTranscripts');
+    const claudeDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'perch-trim-')), dir = path.join(claudeDir, 'projects', '-w'), other = path.join(claudeDir, 'projects', '-other');
+    fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(other); process.env.CLAUDE_CONFIG_DIR = claudeDir;   // the window's own: where the Agent SDK lists its sessions from
+    const session = (kind, id, megabytes) => { const file = path.join(dir, id + '.jsonl'); fs.writeFileSync(file, ''); return { kind, id, title: id, named: true, updatedAt: Date.now(), file, size: megabytes && megabytes * 1024 * 1024 }; };
+    const BIG = 'aaaaaaaa-1111-4222-8333-444444444444', DEAD = 'bbbbbbbb-1111-4222-8333-444444444444', part = (id, day) => `${id}.jsonl.until-2026-12-${day}`;
+    const past = { sessions: [session('claude', BIG, 84), session('claude', 'c-small', 3), session('codex', 'x-1', 21), session('claude', 'c-untold')] };
+    for (const n of [part(BIG, '01.gz'), part(BIG, '08'), part(DEAD, '05')]) fs.writeFileSync(path.join(n.endsWith('-01.gz') ? other : dir, n), 'x\n');
+    const soon = [], daily = [], real = { setTimeout: global.setTimeout, setInterval: global.setInterval, clearTimeout: global.clearTimeout, clearInterval: global.clearInterval };
+    global.setTimeout = (fn, ms, ...a) => { if (ms !== TIDY_SOON_MS) return real.setTimeout(fn, ms, ...a); const t = { fn, unref() { this.free = true; } }; soon.push(t); return t; };
+    global.setInterval = (fn, ms, ...a) => { if (ms !== TIDY_EVERY_MS) return real.setInterval(fn, ms, ...a); const t = { fn, unref() { this.free = true; } }; daily.push(t); return t; };
+    let m; try { m = install(undefined, { past }); } finally { Object.assign(global, real); }
+    await flush();
+    const change = () => m.changeConfig({ 'trimTranscripts.days': 7 });   // with no page to tell, nor one that is ready
+    change(); const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); change(); v.fire({ type: 'ready' }); await until(() => v.past());
+    assert.deepStrictEqual(v.past().sessions.map((s) => [s.key, s.size]), [['claude:' + BIG, '84 MB, and 2 dated files up to 2026-12-08'], ['claude:c-small', '3.0 MB'], ['codex:x-1', '21 MB'], ['claude:c-untold', '']]);
+    // asked for again while the dated files of the first list are still being looked for: that one isn't sent after the newer
+    const lists = () => v.got.filter((x) => x.type === 'past').length, { readdir } = fs.promises, had = lists(); let go, waits = false; const slow = new Promise((r) => { go = r; });
+    fs.promises.readdir = async (...a) => { if (!waits) { waits = true; await slow; } return readdir(...a); };
+    try { v.fire({ type: 'pastRefresh' }); await until(() => waits); v.fire({ type: 'pastRefresh' }); await until(() => lists() > had); go(); await m.listed(); } finally { fs.promises.readdir = readdir; }
+    assert.strictEqual(lists(), had + 1);
+    // its switch: off until the user or the company turns it on; the click writes the user's own setting, and the page is told
+    const told = () => v.got.filter((x) => x.type === 'trim').map((x) => x.trim), KEY = 'trimTranscripts.enabled', GLOBAL = m.vscode.ConfigurationTarget.Global;
+    assert.deepStrictEqual([v.past().trim, told()], [{ enabled: false, days: 7, megabytes: 20 }, []]);
+    v.fire({ type: 'trimChoice', on: true }); await flush(); await flush();
+    assert.deepStrictEqual([m.ui.configUpdates.splice(0), told().at(-1)], [[[KEY, true, GLOBAL]], { enabled: true, days: 7, megabytes: 20 }]);
+    v.fire({ type: 'trimChoice', on: 'yes' }); await flush();
+    assert.deepStrictEqual(m.ui.configUpdates, [], 'neither on nor off: nothing is written');
+    m.changeConfig({ 'trimTranscripts.days': 14, 'trimTranscripts.megabytes': 50 }); await flush();
+    assert.deepStrictEqual(told().at(-1), { enabled: true, days: 14, megabytes: 50 }, 'changed in Settings: told at once');
+    m.ui.failConfigUpdate = 'settings.json is read-only'; let n = told().length;
+    v.fire({ type: 'trimChoice', on: false }); await flush(); await flush(); m.ui.failConfigUpdate = null;
+    assert.deepStrictEqual([m.ui.errors.splice(0), told().slice(n)], [['Perch: the setting could not be changed: settings.json is read-only'], []], 'not written: why; the page\'s switch has not moved');
+    v.fire({ type: 'trimChoice', on: false }); await flush(); await flush();
+    assert.deepStrictEqual([m.ui.configUpdates.splice(0), told().slice(n)], [[[KEY, false, GLOBAL]], [{ enabled: false, days: 14, megabytes: 50 }]], 'and off again');
+    m.ui.commandAnswers = { 'workbench.action.openSettings': () => undefined };
+    v.fire({ type: 'trimSettings' }); await flush();
+    assert.deepStrictEqual(m.ui.executedWith.filter(([id]) => id === 'workbench.action.openSettings'), [['workbench.action.openSettings', 'agents.trimTranscripts']], 'its words open the three settings');
+    // a Claude tab's agent has them as they are when it asks, not as they were when the tab opened; a Codex tab's has none
+    const claude = m.perch.addSession('claude', { resume: BIG, title: 'big' }), codex = m.perch.addSession('codex');
+    v.fire({ type: 'send', sid: claude.id, text: 'hi' }); await until(() => claude.agent); v.fire({ type: 'send', sid: codex.id, text: 'hi' }); await until(() => codex.agent);
+    assert.deepStrictEqual(claude.agent.o.trim.config(), { enabled: false, days: 14, megabytes: 50 });
+    m.changeConfig({ 'trimTranscripts.enabled': true, 'trimTranscripts.days': '' });
+    assert.deepStrictEqual([claude.agent.o.trim.config(), codex.agent.o.trim], [{ enabled: true, days: 7, megabytes: 50 }, undefined]);
+    // the dated files: beside their session's own file, zipped, and a deleted session's marked, whatever the switch says;
+    // neither timer keeps the process up
+    const names = () => fs.readdirSync(dir).filter((n) => !n.endsWith('.jsonl')).sort(), GONE = DEAD + '.jsonl.no-session', IN_ORDER = [part(BIG, '01.gz'), part(BIG, '08.gz'), GONE, part(DEAD, '05.gz')];
+    assert.deepStrictEqual([soon.length, daily.length, soon[0].free, daily[0].free, names().length], [1, 1, true, true, 2]);
+    soon[0].fn(); await until(() => names().join() === IN_ORDER.join());
+    assert.deepStrictEqual(names(), IN_ORDER, 'a while after the window starts');
+    fs.writeFileSync(path.join(dir, part(BIG, '15')), 'x\n'); daily[0].fn(); await until(() => names().includes(part(BIG, '15.gz')) && names().length === 5);
+    assert.deepStrictEqual(names(), [...IN_ORDER, part(BIG, '15.gz')].sort(), 'and every day after');
+    // a week on, the deleted one's go, unless the Agent SDK still finds it somewhere
+    const { now } = Date, weekOn = () => { Date.now = () => now() + 8 * 86400000; try { daily[0].fn(); } finally { Date.now = now; } };
+    m.store.knows = true; weekOn(); await until(() => m.store.asked); await wait(20); assert.deepStrictEqual([m.store.asked, names().includes(part(DEAD, '05.gz'))], [[DEAD], true]);
+    m.store.knows = false; weekOn(); await until(() => !names().includes(GONE)); assert.deepStrictEqual(names(), ['01.gz', '08.gz', '15.gz'].map((day) => part(BIG, day)));
+    const cleared = [];
+    global.clearTimeout = (t) => { cleared.push(t); return real.clearTimeout(t); }; global.clearInterval = (t) => { cleared.push(t); return real.clearInterval(t); };
+    try { m.perch.dispose(); } finally { Object.assign(global, real); }
+    assert.deepStrictEqual([soon[0], daily[0]].map((t) => cleared.includes(t)), [true, true], 'the window going clears both');
+    delete process.env.CLAUDE_CONFIG_DIR;
   }
 
   // ---- note 221: ⑂ on an editor tab's answer: the copy opens in the group of the tab it came from, wherever that is, not
@@ -4528,10 +4594,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const choices = path.join(m.home, '.config', 'agentic-works', 'skill-choices.json');
     Object.assign(m.box, { skills: [{ name: 'acme-core', source: 'yours', description: '', file: '/h/.claude/skills/acme-core/SKILL.md' }, { name: 'mine', source: 'yours', description: '', file: '/h/.claude/skills/mine/SKILL.md' }] });
     const synced = []; m.ui.commandAnswers = { 'agenticWorks.syncCompanySkills': () => { synced.push(1); return { installed: [] }; } };
-    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
     assert.deepStrictEqual(v.past().skills.map((x) => [x.name, x.source, x.company && x.company.on, x.company && x.company.core]),
       [['acme-core', 'Acme', true, true], ['acme-extra', 'Acme', false, false], ['mine', 'yours', undefined, undefined]], 'the company\'s first, its copy not listed again');
-    v.fire({ type: 'skillChoice', ids: ['acme-extra'], on: true }); await flush(); await flush(); await flush();
+    v.fire({ type: 'skillChoice', ids: ['acme-extra'], on: true }); await flush(); await m.listed();
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')), { skills: { 'acme-extra': true } }, 'the choice kept');
     assert.strictEqual(synced.length, 1, 'Agentic Works asked to copy it now');
     assert.deepStrictEqual(v.past().skills.find((x) => x.name === 'acme-extra').company.on, true, 'the list read again');
@@ -4556,9 +4622,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const m = install(undefined, { company }); await flush();
     const choices = path.join(m.home, '.config', 'agentic-works', 'skill-choices.json');
     const applied = []; m.ui.commandAnswers = { 'agenticWorks.applySkillCatalog': () => { applied.push(1); return null; } };
-    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
     assert.deepStrictEqual(v.past().skills.map((x) => [x.name, x.catalog && x.catalog.on]), [["Acme's skills", true]]);
-    v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: false }); await flush(); await flush(); await flush();
+    v.fire({ type: 'catalogChoice', id: 'acme-mcp', on: false }); await flush(); await m.listed();
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(choices, 'utf8')), { skills: {}, catalogs: { 'acme-mcp': false } }, 'the choice kept');
     assert.strictEqual(applied.length, 1, 'Agentic Works asked to apply it now');
     assert.strictEqual(v.past().skills[0].catalog.on, false, 'the list read again');
@@ -4589,7 +4655,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       'agenticWorks.skillCatalogList': () => { asked++; return new Promise((r) => { answer = r; }); },
       'agenticWorks.applySkillCatalog': () => null,
     };
-    const settle = async () => { for (let i = 0; i < 4; i++) await flush(); };
+    const settle = async () => { await flush(); await m.listed(); };
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await settle();
     const node = () => v.past().skills[0].catalog;
     assert.deepStrictEqual([node().listable, node().open, node().list, asked], [true, ['platform'], { loading: true }, 1], 'asked once, loading meanwhile');
@@ -4827,6 +4893,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(v.lastTabs().tabs.length, 0);
     const list = await m.commands['perch.open']();
     assert.deepStrictEqual([list.shown, list.rows().slice(0, 2).map((r) => r[0])], [true, ['$(add) New Claude tab', '$(add) New Codex tab']], 'nothing open: the sessions list, which starts a tab too');
+    // a rename puts the list back as it was, its new tabs too
+    m.store.sessions.push({ kind: 'claude', id: 'c-re', title: 'Before', named: true, updatedAt: Date.now() });
+    const with1 = await m.commands['perch.open'](); m.ui.inputs.push('After'); await with1.press((i) => i.past && i.past.id === 'c-re');
+    assert.deepStrictEqual(m.ui.lists.pop().rows().map((r) => r[0]).slice(0, 2), ['$(add) New Claude tab', '$(add) New Codex tab']); m.ui.lists.length = 1;
     list.choose((i) => i.fresh === 'codex'); await flush();
     assert.deepStrictEqual([v.lastTabs().tabs.length, v.lastTabs().tabs[0].kind], [1, 'codex']);
     v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active;
@@ -6802,7 +6872,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     let list = await m.commands['perch.sessions']();
     assert.deepStrictEqual(m.store.lists.pop(), { dir: process.cwd(), limit: 200 }, 'the sessions of the workspace folder');
     assert.deepStrictEqual([list.shown, list.busy, list.placeholder, list.title], [true, false, 'Search sessions…', 'Perch sessions']);
-    assert.deepStrictEqual(list.rows(), [['$(add) New Claude tab', undefined], ['$(add) New Codex tab', undefined], ['Perch session name and loading', 'Claude · 2m'], ['hello', 'Codex · 26m'], ['supertrend', 'Claude · 1mo']], 'a new tab of each kind first, then the past');
+    assert.deepStrictEqual(list.rows(), [['Perch session name and loading', 'Claude · 2m'], ['hello', 'Codex · 26m'], ['supertrend', 'Claude · 1mo']], 'the past alone: a new tab is the +\'s');
     assert.deepStrictEqual(list.items.filter((i) => i.past).map((i) => i.buttons.map((b) => [b.iconPath.id, b.tooltip])), Array(3).fill([['edit', 'Rename session'], ['trash', 'Delete session']]));
     assert.deepStrictEqual(list.items.filter((i) => i.past).map((i) => i.iconPath.path || i.iconPath.dark.path), ['/ext/anthropic.claude-code/resources/claude-logo.svg', '/ext/openai.chatgpt/resources/blossom.dark.png', '/ext/anthropic.claude-code/resources/claude-logo.svg'], 'each under its vendor\'s icon, the one its editor tab carries');
 
@@ -6812,7 +6882,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([m.ui.asked.pop().value, list.shown, list.disposed], ['hello', false, true], 'the box opens on the present name, in the list\'s place');
     assert.deepStrictEqual(m.store.renamed, [['codex', 'x-old', 'Codex greeting', { dir: process.cwd() }]]);
     assert.strictEqual(m.ui.lists.length, 2); list = m.ui.lists[1];
-    assert.deepStrictEqual([list.shown, list.rows()[3]], [true, ['Codex greeting', 'Codex · 26m']]);
+    assert.deepStrictEqual([list.shown, list.rows()[1]], [true, ['Codex greeting', 'Codex · 26m']]);
     assert.strictEqual(v.lastTabs().tabs.length, 0, 'renaming opens nothing');
 
     // dismissed, or left empty: nothing is written
@@ -6824,7 +6894,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a record that cannot be written is said so
     m.store.failRename = 'EACCES: permission denied'; m.ui.inputs.push('nope'); await list.press((i) => i.past && i.past.id === 'c-old'); list = m.ui.lists[4];
     assert.strictEqual(m.ui.errors.pop(), 'Perch: the session could not be renamed. EACCES: permission denied');
-    assert.strictEqual(list.rows()[2][0], 'Perch session name and loading'); m.store.failRename = null;
+    assert.strictEqual(list.rows()[0][0], 'Perch session name and loading'); m.store.failRename = null;
 
     // choosing one opens a tab on it, under its name; the agent starts on the first message, resuming that session
     list.choose((i) => i.past && i.past.id === 'c-old');
@@ -6842,7 +6912,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // the list marks what is open, and choosing it goes to its tab instead of opening a second one
     v.fire({ type: 'new', kind: 'codex' }); const x = v.lastTabs().active;
     list = await m.commands['perch.sessions']();
-    assert.deepStrictEqual(list.rows().slice(2).map((r) => r[1]), ['Claude · 2m · open', 'Codex · 26m', 'Claude · 1mo']);
+    assert.deepStrictEqual(list.rows().map((r) => r[1]), ['Claude · 2m · open', 'Codex · 26m', 'Claude · 1mo']);
     list.choose((i) => i.past && i.past.id === 'c-old');
     assert.deepStrictEqual([v.lastTabs().tabs.length, v.lastTabs().active], [2, c]);
 
@@ -6850,7 +6920,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     list = await m.commands['perch.sessions'](); m.ui.inputs.push('Naming and loading');
     await list.press((i) => i.past && i.past.id === 'c-old');
     assert.deepStrictEqual([v.tab(c).title, m.store.renamed.pop(), state().sessions[0].title, state().sessions[0].unsaved], ['Naming and loading', ['claude', 'c-old', 'Naming and loading', { dir: process.cwd() }], 'Naming and loading', false]);
-    assert.strictEqual(m.ui.lists.pop().rows()[2][0], 'Naming and loading');
+    assert.strictEqual(m.ui.lists.pop().rows()[0][0], 'Naming and loading');
 
     // the active tab by command, and any sidebar tab by a double-click on it
     m.ui.inputs.push('Again'); await m.commands['perch.renameTab']();
@@ -6956,6 +7026,60 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     list = await n.commands['perch.sessions']();
     assert.deepStrictEqual([list.title, list.items.filter((i) => i.past).length], ['Perch sessions · those of Codex could not be read', 1]);
     n.perch.dispose();
+  }
+
+  // ---- an editor tab's +: its page opens the list, and is then sent the five most recent sessions no tab is open on
+  // (Sean, 2026-12-23, of the + and the clock: "can we merge into one icon?")
+  {
+    const rec = (kind, id, min) => ({ kind, id, title: 'T ' + id, named: true, updatedAt: Date.now() - min * 60000 });
+    const all = [rec('claude', 's1', 1), rec('codex', 'x1', 2), rec('claude', 's2', 3), rec('claude', 's3', 4), rec('codex', 'x2', 5), rec('claude', 's4', 6), rec('claude', 's5', 7), rec('claude', 's6', 8)];
+    const m = install(undefined, { config: { newTabs: 'editor' }, past: { sessions: all } }); await flush();
+    const front = (p) => m.ui.panels.forEach((x) => { x.active = x === p; }), plus = async (p) => { front(p); p.got.length = 0; await m.commands['perch.new'](); await flush(); return p.got.filter((g) => g.type === 'openNewTab' || g.type === 'recent'); };
+    const keys = (got) => got.filter((g) => g.type === 'recent').map((g) => g.rows.map((r) => r.key));
+    (await m.commands['perch.sessions']()).choose((i) => i.past && i.past.id === 's1'); await flush();
+    const p1 = m.ui.panels[0]; p1.fire({ type: 'ready' }); await flush();
+    m.store.lists.length = 0;
+    assert.deepStrictEqual(await plus(p1), [{ type: 'openNewTab', recent: true }, { type: 'recent', failed: [], rows: [
+      { key: 'codex:x1', kind: 'codex', title: 'T x1', when: '2m' }, { key: 'claude:s2', kind: 'claude', title: 'T s2', when: '3m' }, { key: 'claude:s3', kind: 'claude', title: 'T s3', when: '4m' },
+      { key: 'codex:x2', kind: 'codex', title: 'T x2', when: '5m' }, { key: 'claude:s4', kind: 'claude', title: 'T s4', when: '6m' }] }], 'the list at once, then five, newest first, without the one open');
+    assert.deepStrictEqual(m.store.lists, [{ dir: process.cwd(), limit: 200 }], 'the sessions of the workspace folder');
+    // one clicked: its tab, on that session; the next list has the next one in its place
+    p1.fire({ type: 'openRecent', key: 'codex:x1' }); await flush();
+    const p2 = m.ui.panels[1];
+    assert.deepStrictEqual([m.ui.panels.length, p2.title, m.perch.sessions[1].kind, m.perch.sessions[1].agentSessionId], [2, 'T x1', 'codex', 'x1']);
+    p2.fire({ type: 'ready' }); await flush();
+    assert.deepStrictEqual(keys(await plus(p2)), [['claude:s2', 'claude:s3', 'codex:x2', 'claude:s4', 'claude:s5']]);
+    // opened from a list drawn before it was: the tab it has, not a second one
+    p1.fire({ type: 'openRecent', key: 'codex:x1' }); await flush();
+    assert.deepStrictEqual([m.ui.panels.length, p2.reveals], [2, 1]);
+    // not in the list that page was sent, or from the sidebar, which is sent none: nothing
+    p1.fire({ type: 'openRecent', key: 'claude:s6' }); p1.fire({ type: 'openRecent' }); m.perch.onMessage({ type: 'openRecent', key: 'claude:s2' }, null); await flush();
+    assert.strictEqual(m.ui.panels.length, 2);
+    // All sessions…
+    const lists = m.ui.lists.length; p1.fire({ type: 'history' }); await flush();
+    assert.strictEqual(m.ui.lists.length, lists + 1, 'the full list');
+    // opened again while the first read is on: the later read alone is sent; one page's doesn't drop another's
+    let release; m.store.holdList = new Promise((r) => { release = r; });
+    front(p1); p1.got.length = 0; p2.got.length = 0;
+    const reads = [m.commands['perch.new'](), m.commands['perch.new']()]; front(p2); reads.push(m.commands['perch.new']()); await flush();
+    assert.deepStrictEqual([p1.got.filter((g) => g.type === 'openNewTab').length, keys(p1.got)], [2, []], 'the list doesn\'t wait for the read');
+    m.store.holdList = null; release(); await Promise.all(reads); await flush();
+    assert.deepStrictEqual([keys(p1.got).length, keys(p2.got).length], [1, 1]);
+    // a vendor's that couldn't be read is said; so is a read that failed whole
+    m.store.failed = ['codex']; assert.deepStrictEqual((await plus(p1)).pop().failed, ['codex']); m.store.failed = [];
+    m.store.failList = 'EMFILE'; assert.deepStrictEqual((await plus(p1)).pop(), { type: 'recent', rows: [], failed: ['claude', 'codex'] }); m.store.failList = null;
+    // the tab closed while its sessions are read: nothing is sent to it
+    m.store.holdList = new Promise((r) => { release = r; }); front(p2); p2.got.length = 0;
+    const read = m.commands['perch.new'](); m.perch.closeSession(m.perch.sessions[1].id); m.store.holdList = null; release(); await read; await flush();
+    assert.deepStrictEqual(keys(p2.got), []);
+    // the sidebar's + has no sessions: they are under it already
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush(); v.got.length = 0;
+    await m.commands['perch.newInSidebar'](); await flush();
+    assert.deepStrictEqual(v.got.filter((g) => g.type === 'openNewTab' || g.type === 'recent'), [{ type: 'openNewTab' }]);
+    // one opened from an editor tab's list: the sidebar's says it is open
+    await plus(p1); v.got.length = 0; p1.fire({ type: 'openRecent', key: 'claude:s2' }); await m.listed();
+    assert.deepStrictEqual(v.past().sessions.filter((s) => s.open).map((s) => s.key), ['claude:s1', 'claude:s2']);
+    m.perch.dispose();
   }
 
   // ---- a resumed session shows what was said in it before
@@ -8720,8 +8844,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fail = 'not now'; out.length = 0;
     await ClaudeAgent.prototype.setModel.call(a, 'opus'); await flush();
     assert.deepStrictEqual(out, [{ kind: 'error', text: 'could not set model: not now' }], 'a change that fails is said, and nothing is asked');
-    await ClaudeAgent.prototype.setModel.call({ query: null, emit: (e) => out.push(e) }, 'opus');
-    assert.strictEqual(out.length, 1, 'with no process there is nothing to change');
+    const early = { query: null, opts: {}, emit: (e) => out.push(e) }; await ClaudeAgent.prototype.setModel.call(early, 'opus');
+    assert.deepStrictEqual([out.length, early.opts], [1, { model: 'opus' }], 'before there is a process: what it starts on');
   }
 
   // ---- pasted images go with the message, to either agent
@@ -8991,8 +9115,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       m2.picks.push((i) => { offered.push(i.label); return i.value === ''; });
       await m2.perch.continueIn('claude', { sid: returner.id }); await flush();
       assert.deepStrictEqual([offered, returner.kind, returner.onGateway()], [['default · router-auto[1m]'], 'claude', true], 'the command offers and restores the gateway default');
-      // the sessions list and the handoff offer a tab on the gateway too, now that there is a file
-      const qp = await m2.perch.pickSession();
+      // the list Agents: Open shows and the handoff offer a tab on the gateway too, now that there is a file
+      const qp = await m2.perch.pickSession({ fresh: true });
       assert.deepStrictEqual(qp.rows().slice(0, 2).map((r) => r[0]), ['$(add) New Claude tab', '$(add) New Codex tab'], 'no tab kind of its own: the gateway is a backend');
       qp.choose((i) => i.fresh === 'claude');
       assert.strictEqual(way(v2.lastTabs().tabs.pop()), 'gateway', 'a new tab starts on the profile last used: the gateway\'s, which the last message went to');
@@ -9603,15 +9727,43 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert(!fs.existsSync(checkFile), 'nothing on Windows');
       m.perch.dispose();
 
-      // with ~/.claude: the three entries, once, after two activations
-      fs.mkdirSync(claude);
-      fs.writeFileSync(settings, JSON.stringify({ theme: 'dark', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }] } }));
-      m = mk({}); await flush(); m.perch.dispose();
-      m = mk({}); await flush(); m.perch.dispose();
+      // with ~/.claude and the check on: the three entries, once, after two activations
+      const on = { config: { 'secretCheck.enabled': true } };
+      const theirs = JSON.stringify({ theme: 'dark', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] }] } });
+      fs.mkdirSync(claude); fs.writeFileSync(settings, theirs);
+      m = mk(on); await flush(); m.perch.dispose();
+      m = mk(on); await flush(); m.perch.dispose();
       const st = JSON.parse(fs.readFileSync(settings, 'utf8'));
       assert.strictEqual(st.theme, 'dark');
       assert(JSON.stringify(st).includes('echo mine'), 'the user\'s own entry kept');
       assert.strictEqual(ours(st), 3, 'three entries of ours, once');
+
+      // only while the check is on somewhere: off everywhere, each call outside the tabs would start node for nothing
+      // (found 2026-12-23). A window's start and a change of the setting put them in and take them out
+      const count = () => ours({ hooks: {}, ...JSON.parse(fs.readFileSync(settings, 'utf8')) });
+      {
+        m = mk({}); await flush();
+        assert.deepStrictEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), JSON.parse(theirs), 'left by a version that kept them in: out at the start, the user\'s own kept');
+        fs.writeFileSync(settings, theirs + '\n\n'); m.perch.secretFiles();
+        assert.strictEqual(fs.readFileSync(settings, 'utf8'), theirs + '\n\n', 'none of ours: the file is not written');
+        m.changeConfig({ 'secretCheck.enabled': true }); await flush();
+        assert.strictEqual(count(), 3, 'turned on: in');
+        m.changeConfig({ 'secretCheck.enabled': false }); await flush();
+        assert.deepStrictEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), JSON.parse(theirs), 'turned off: out');
+        m.perch.dispose();
+        // on for one folder alone; a window of other folders leaves them in, the folder's own window closed or not
+        m = mk({ folderConfig: { '/w/beta': { 'secretCheck.enabled': true } } }); await flush();
+        assert.strictEqual(count(), 3, 'on for one folder: in');
+        const other = mk({ workspaceFolders: ['/w/gamma'] }); await flush();
+        assert.strictEqual(count(), 3, 'still in');
+        m.perch.dispose(); other.perch.secretChanged();
+        assert.strictEqual(count(), 3, 'its window closed: Claude Code may still run there');
+        other.perch.dispose();
+        m = mk({}); await flush();
+        assert.strictEqual(count(), 0, 'and out once that folder doesn\'t turn it on');
+        assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), [], 'nothing said');
+        m.perch.dispose();
+      }
 
       // settingsChanged reinstalls when an older version's entries are back, and does nothing when only the node path differs
       {
@@ -9619,7 +9771,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         fs.watchFile = (f, o, cb) => { watched.push(['watch', f, o.interval, o.persistent, typeof cb]); };
         fs.unwatchFile = (f) => { watched.push(['unwatch', f]); };
         try {
-          m = mk({}); await flush();
+          m = mk(on); await flush();
           assert.deepStrictEqual(watched, [['watch', settings, 5000, false, 'function']], 'the watch starts once');
           m.perch.secretFiles(); m.perch.secretChanged();
           assert.strictEqual(watched.length, 1, 'a second call adds no second watcher');
@@ -9643,15 +9795,42 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
           back.hooks = {}; fs.writeFileSync(settings, JSON.stringify(back));
           m.perch.settingsChanged();
           assert.strictEqual(runs, 2, 'ours gone: reinstalled');
+          const withOurs = fs.readFileSync(settings, 'utf8'); assert.strictEqual(count(), 3);
+          // off everywhere, the watch only takes an older version's out. This version's may be put back by a window still
+          // on a version that kept them in: taking them out each time, the two would take turns every five seconds
+          m.changeConfig({ 'secretCheck.enabled': false }); await flush();
+          assert.deepStrictEqual([runs, count()], [3, 0], 'turned off: out');
+          m.perch.settingsChanged();
+          assert.strictEqual(runs, 3, 'none there, as it should be');
+          fs.writeFileSync(settings, withOurs);
+          m.perch.settingsChanged();
+          assert.deepStrictEqual([runs, count()], [3, 3], 'put back by another window: left until the next start');
+          const both = JSON.parse(withOurs); both.hooks.PostToolUse.push({ matcher: '*', hooks: [{ type: 'command', command: oldCmd, timeout: 10 }] });
+          fs.writeFileSync(settings, JSON.stringify(both));
+          m.perch.settingsChanged();
+          assert.deepStrictEqual([runs, count(), fs.readFileSync(settings, 'utf8').includes('/perch/')], [4, 0, false], 'an older version\'s: out, and ours with them');
+          // on for one folder alone counts for the watch too
+          m.ui.folderConfig['/w/beta'] = { 'secretCheck.enabled': true }; m.perch.secretChanged();
+          fs.writeFileSync(settings, '{}');
+          m.perch.settingsChanged();
+          assert.deepStrictEqual([runs, count()], [6, 3], 'on for one folder, ours gone: reinstalled');
           m.perch.dispose();
           assert.deepStrictEqual(watched.slice(1), [['unwatch', settings]], 'dispose unwatches it');
         } finally { fs.watchFile = watch0; fs.unwatchFile = unwatch0; }
       }
 
-      // not plain JSON: left alone, one message
+      // off everywhere, a file that can't be changed is nothing to tell the user: the trace has it
       const bad = '{ // a comment\n  "theme": "dark",\n}\n';
       fs.writeFileSync(settings, bad);
       m = mk({}); await flush();
+      assert.deepStrictEqual([fs.readFileSync(settings, 'utf8'), m.ui.infos.filter((x) => /secret check there/.test(x))], [bad, []]);
+      assert(m.ui.traces.some((t) => /secret check files: entries: /.test(t)), 'said in the trace');
+      m.changeConfig({ 'secretCheck.enabled': true }); await flush();
+      assert.strictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)).length, 1, 'turned on: said');
+      m.perch.dispose();
+
+      // on, and not plain JSON: left alone, one message
+      m = mk(on); await flush();
       m.changeConfig({ 'secretCheck.commands': ['^x'] }); m.changeConfig({ 'secretCheck.commands': ['^y'] }); await flush();
       assert.strictEqual(fs.readFileSync(settings, 'utf8'), bad, 'left alone');
       assert.deepStrictEqual(m.ui.infos.filter((x) => /plain JSON/.test(x)), ['~/.claude/settings.json isn\'t plain JSON, so Agentic Works didn\'t add the secret check there: Claude Code outside the Agents tabs runs without it.'], 'said once per activation');
@@ -9662,23 +9841,23 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const said = (why) => [`~/.claude/settings.json ${why}, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`];
       const twice = async (mm) => { mm.changeConfig({ 'secretCheck.commands': ['^x'] }); mm.changeConfig({ 'secretCheck.commands': ['^y'] }); await flush(); };
       fs.rmSync(settings); fs.writeFileSync(dotfile, '{"theme":"dark"}'); fs.symlinkSync(dotfile, settings);
-      m = mk({}); await flush(); await twice(m);
+      m = mk(on); await flush(); await twice(m);
       assert.deepStrictEqual([fs.lstatSync(settings).isSymbolicLink(), fs.readFileSync(dotfile, 'utf8')], [true, '{"theme":"dark"}'], 'still a link, its target unchanged');
       assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('is a link'), 'a link: said once');
       m.perch.dispose();
       fs.rmSync(settings); fs.writeFileSync(settings, '{"theme":"dark"}'); fs.chmodSync(settings, 0o444);
-      m = mk({}); await flush(); await twice(m);
+      m = mk(on); await flush(); await twice(m);
       assert.deepStrictEqual([fs.readFileSync(settings, 'utf8'), fs.statSync(settings).mode & 0o777], ['{"theme":"dark"}', 0o444], 'unchanged in content and mode');
       assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('is read-only'), 'read-only: said once');
       m.perch.dispose();
       fs.chmodSync(settings, 0o644); fs.rmSync(settings); fs.mkdirSync(settings);
-      m = mk({}); await flush(); await twice(m);
+      m = mk(on); await flush(); await twice(m);
       assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), said('couldn\'t be read'), 'a folder in its place: said once');
       m.perch.dispose();
       fs.rmSync(settings, { recursive: true });
       // Claude Code's folder outside the home folder: named whole
       process.env.CLAUDE_CONFIG_DIR = elsewhere; fs.writeFileSync(path.join(elsewhere, 'settings.json'), bad);
-      m = mk({}); await flush();
+      m = mk(on); await flush();
       assert.deepStrictEqual(m.ui.infos.filter((x) => /secret check there/.test(x)), [`${path.join(elsewhere, 'settings.json')} isn't plain JSON, so Agentic Works didn't add the secret check there: Claude Code outside the Agents tabs runs without it.`]);
       m.perch.dispose();
     } finally {

@@ -169,21 +169,40 @@ function removeOldEntries(file) {
 }
 
 /**
- * Remove our entries and the program's folder. A settings file that isn't plain JSON, can't be read, is a link or is
- * read-only is left as it is, with installEntries' reasons; anything else that fails has reason 'error'. The folder goes
- * either way, and with it the program the entries run, so an entry left behind lets everything through.
+ * Take our entries out of the settings file, an older version's too, and keep everything else. A file with none of them
+ * is not written; one that can't safely be changed is left as it is, with installEntries' answers and reasons.
+ */
+function removeEntries(file) {
+  const r = readSettings(file);
+  if (!r.ok) return { ok: false, reason: r.reason, error: r.error };
+  const { next, removed } = pruned(r.json, isOwn);
+  if (!removed) return { ok: true, changed: false };
+  return writeSettingsFile(file, next) || { ok: true, changed: true };
+}
+
+/**
+ * Whether the check is on for any call outside the tabs, by the settings writeCheck wrote in `dir`: at the user's level,
+ * or in a folder's own file. A closed window's folder counts, as Claude Code may still run there, and so does a folder
+ * that isn't there now: its disk may only be unmounted. A file that can't be read says nothing, as for the program.
+ */
+function onSomewhere(dir) {
+  const on = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).enabled === true; } catch (_) { return false; } };
+  if (on(path.join(dir, 'check.json'))) return true;
+  let files = [];
+  try { files = fs.readdirSync(path.join(dir, 'folders')); } catch (_) { /* none yet */ }
+  return files.some((f) => f.endsWith('.json') && on(path.join(dir, 'folders', f)));
+}
+
+/**
+ * Remove our entries (removeEntries, with its reasons; anything else that fails has reason 'error') and the program's
+ * folder. The folder goes either way, and with it the program the entries run, so an entry left behind lets everything
+ * through.
  */
 function uninstall({ file, dir }) {
   let result = { ok: true };
   try {
-    if (fs.existsSync(file)) {
-      const r = readSettings(file);
-      if (!r.ok) result = { ok: false, reason: r.reason, error: r.error };
-      else {
-        const { next, removed } = pruned(r.json, isOwn);
-        if (removed) result = writeSettingsFile(file, next) || result;
-      }
-    }
+    const r = removeEntries(file);
+    if (!r.ok) result = r;
   } catch (e) { result = { ok: false, reason: 'error', error: e.message }; }
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { if (result.ok) result = { ok: false, reason: 'error', error: e.message }; }
   return result;
@@ -208,7 +227,7 @@ function writeCheck(dir, data, folders) {
   for (const f of folders || []) writeBeside(folderFile(dir, f.path), JSON.stringify(f, null, 2) + '\n', 0o600);
 }
 
-module.exports = { FILES, paths, entryCommand, entries, installProgram, installEntries, entriesIn, removeOldEntries, uninstall, writeCheck, folderFile, OWN_PROGRAM, OLD_PROGRAM };
+module.exports = { FILES, paths, entryCommand, entries, installProgram, installEntries, removeEntries, onSomewhere, entriesIn, removeOldEntries, uninstall, writeCheck, folderFile, OWN_PROGRAM, OLD_PROGRAM };
 
 // VS Code runs this after the extension is gone: never throw, always exit 0.
 if (require.main === module && process.argv.includes('--uninstall')) {

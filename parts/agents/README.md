@@ -376,9 +376,11 @@ right-click menu, or double-click a tab's name in the sidebar. A name typed in
 the **+** list as the tab is opened is your own too. (VS Code has no renaming in
 place for editor tabs, so the name is asked for in a box at the top.)
 
-`Agents: Sessions…` (the clock icon in the title bar) lists the past
-sessions of the workspace folder, Claude's and Codex's together, newest
-first. Type to search. Choose one to open a tab on it, or go to the tab
+The **+** in an editor tab's title bar also lists, under **Go back to**, the
+five most recent sessions that aren't open: a click brings one back. **All
+sessions…** there, or `Agents: Sessions…` (in the title bar's **⋯** menu and
+the Command Palette), lists the past sessions of the workspace folder,
+Claude's and Codex's together, newest first. Type to search. Choose one to open a tab on it, or go to the tab
 already open on it. It lists the newest 200 of each agent's; a record with a
 title and no conversation is left out and not counted. The pencil on a row renames that session, open or not.
 The bin deletes it, after asking: the agent's own record of the session is
@@ -396,6 +398,30 @@ name here, and the reverse. A name that is a tab's IDE context, left by a
 `/rename` an earlier version sent with it, is not taken for a name: a tab
 you have named gives the session its name again. A tab named before its first message has no
 record yet; its name is written when its first turn ends.
+
+Claude Code only ever adds to a session's file, so one used for months
+grows big. The switch at the bottom of the sidebar's list, **Trim
+transcripts over 20 MB to 7 days**, keeps them short. It is off by
+default, and one switch for all your Claude sessions. With it on, a
+session whose file is over 20 MB is trimmed with the first message you
+send after a window reload, or after opening the session again. Its file
+keeps the last 7 days, and a little more: it is cut at a compaction, the
+newest one over 7 days old, and one with none that old stays whole. What
+is older moves to a file beside it, named for the last day in it and
+zipped within a day. The agent is told where it is; a session's usage
+table, a move to Codex and finding the session that made a PR read it
+too; and a copy of the session gets it as well. It goes when the session
+does: at once when you delete it here, or a week after Claude Code
+deletes one you haven't used for 30 days. So if you move a session's file
+out of `~/.claude/projects` yourself, take the files named
+`….jsonl.until-…` beside it along.
+Other programs that read Claude Code's files, such as cost trackers, no
+longer see what has moved.
+
+Click the switch's words to change the days or the size
+(`agents.trimTranscripts.days`, `agents.trimTranscripts.megabytes`).
+Hover over a session to see how big its file is and how many dated files
+it has. See [the design](../../docs/notes/280-sessions.trim-transcripts.md).
 
 Tabs do not share history. **Hand off** (`Agents: Hand Off Last Answer to
 Another Tab…`, in the `…` menu of the title bar and in the command
@@ -479,9 +505,9 @@ Perch). The design and the measurements are in
    [Profiles](#profiles-in-the-footer) and [Logins](#logins) have each
    one.
 
-In the picture: the Perch group's tabs and title bar (**+** new tab, the
-clock for past sessions); the transcript with a tool card and the turn's
-result line; the composer with its tools (**+** files, **/** commands,
+In the picture: the Perch group's tabs and title bar (**+** new tab, and
+past sessions, which had a clock icon of their own then); the transcript
+with a tool card and the turn's result line; the composer with its tools (**+** files, **/** commands,
 the context ring, the cache clock, the model pill, IDE context, the
 permission bolt, the microphone, send); and the footer: the profile's
 icon and the profile pill, **usage**, **index**, **sub-agents**, and the
@@ -933,14 +959,15 @@ neither, so perch reads them from the thread's own record in
 For the **whole session's usage**, click **sub-agents** in the footer of
 a tab. It opens a table with one row per thread: the main thread, each
 sub-agent it started, and the totals. Codex's threads are read from their
-rollout files, Claude's from the session's file and the sub-agent files
-Claude Code keeps beside it. Each row has the model and effort,
-turns, input (the cached part shown too), output, and what those tokens
-would cost at OpenAI's list prices (LiteLLM's public price table), with
-each one's share of the session. Click a column to sort the sub-agents by
-it. The table is read from the session's files when you open it, and again
-at the end of each turn while it is open. On a ChatGPT plan nothing is
-billed per token, so the cost says where the work went, not what you pay.
+rollout files, Claude's from the session's file (its dated files too,
+once trimmed) and the sub-agent files Claude Code keeps beside it. Each
+row has the model and effort, turns, input (the cached part shown too),
+output, and what those tokens would cost at OpenAI's list prices
+(LiteLLM's public price table), with each one's share of the session.
+Click a column to sort the sub-agents by it. The table is read from the
+session's files when you open it, and again at the end of each turn while
+it is open. On a ChatGPT plan nothing is billed per token, so the cost
+says where the work went, not what you pay.
 
 A **web search** shows what it searched for, or the page it opened or
 looked in, once it completes, with the pages it found under it. Codex says
@@ -1083,12 +1110,14 @@ if the agent didn't get it, tells the agent with your next message (a
 slash command goes as typed, so the message after it) that it may run
 the call again; the output it missed stays missed. It runs
 in the tabs and, through hooks Perch keeps in `~/.claude/settings.json`,
-in Claude Code anywhere on the machine. Outside the tabs, a failed
-command's output, and output in a session that keeps no session file,
-reach the agent, and you get a warning instead; on Windows nothing is
-installed, so only the tabs are checked. Uninstalling the extension
-removes the hooks. `agents.secretCheck.commands` adds commands to ask
-about.
+in Claude Code anywhere on the machine. The hooks are there only while
+the check is on for you or for some folder: Perch adds them when it is
+turned on, and takes them out, and only them, when it is off everywhere.
+Outside the tabs, a failed command's output, and output in a session that
+keeps no session file, reach the agent, and you get a warning instead; on
+Windows nothing is installed, so only the tabs are checked. Uninstalling
+the extension removes the hooks. `agents.secretCheck.commands` adds
+commands to ask about.
 
 It looks at what goes out too. Before an MCP tool sends, posts or changes
 something (a Teams message, a Jira comment, an email), it asks you when

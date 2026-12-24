@@ -1274,9 +1274,13 @@ function activate(context, deps = {}) {
     if (userOut()) { s.signedOut = false; return signedOut(); }
     try { await auth.accessToken(); } catch (e) {
       if (e instanceof SignInNeeded) { s.signedOut = false; return signedOut(); }
-      // the pollers back off. Signed in without authenticated(), maybe as someone new (a settings change): the first
-      // poll that reaches Microsoft learns who it is, and ensureMe() shows their Needs you
-      if (e instanceof Offline) { setStatus({ kind: 'offline', text: OFFLINE }); meFetched = false; return signedIn(); }
+      // Microsoft out of reach, or asking to wait (the pollers show that themselves): the pollers back off. Signed in
+      // without authenticated(), maybe as someone new (a settings change): the first poll that reaches Microsoft learns
+      // who it is, and ensureMe() shows their Needs you
+      if (stopsReads(e)) {
+        if (e instanceof Offline) setStatus({ kind: 'offline', text: OFFLINE });
+        meFetched = false; return signedIn();
+      }
       log(e); s.signedOut = false; signedOut();
       return setStatus({ kind: 'error', text: `chirp couldn't sign in: ${e && e.message}` });
     }

@@ -79,7 +79,7 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
         mineAt = later(mineAt, e.created);
         becameAt = later(becameAt, e.created);
         // whose it is counts from any time; a row only from within the look-back
-        if (other(e.author) && recent(e.created)) assigned.push(assignedFact(e.id, e.created, e.author, all, hide));
+        if (other(e.author) && recent(e.created)) assigned.push(assignedFact(e.id, e.created, e.author, all, myComment, hide));
       } else if (it.from === meId) awayAt = later(awayAt, e.created);
     }
     // created already his: the first assignee change starts from him, or there is none and he is the assignee
@@ -87,7 +87,7 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
     if (recent(issue.created) && firstFrom === meId) {
       mineAt = later(mineAt, issue.created);
       becameAt = later(becameAt, issue.created);
-      if (other(issue.creator)) assigned.push(assignedFact('created', issue.created, issue.creator, all, hide));
+      if (other(issue.creator)) assigned.push(assignedFact('created', issue.created, issue.creator, all, myComment, hide));
     }
     if (isMine && !assigneeItems.length) mineAt = later(mineAt, since);
     // a ticket he reported: a resolution set by anyone but him is a close (automation too: it is rare, and a request
@@ -101,7 +101,7 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
         if (!res.to) { reopenAt = later(reopenAt, e.created); continue; }
         if (e.author.accountId === meId || !recent(e.created)) continue;
         const st = (e.items || []).find((it) => it.field === 'status');
-        const f = assignedFact(e.id, e.created, e.author, all, hide);   // with the closer's comment made with it
+        const f = assignedFact(e.id, e.created, e.author, all, myComment, hide);   // with the closer's comment made with it
         f.status = [st && st.toName, res.toName].filter(Boolean).map((x, i) => (i ? `(${x})` : x)).join(' ') || null;
         closes.push(f);
       }
@@ -126,9 +126,15 @@ function ticketFacts({ issue, comments, changelog, meId, since, dropped, hide = 
   return out;
 }
 
-// an assignment or a close by `who`, with the text of their comment made within ASSIGN_COMMENT_MS of it
-function assignedFact(id, time, who, comments, hide) {
-  const c = comments.find((x) => x.author.accountId === who.accountId && Math.abs(ms(x.created) - ms(time)) <= ASSIGN_COMMENT_MS);
+// an assignment or a close by `who`, with the text of a comment of theirs made within ASSIGN_COMMENT_MS of it and since
+// his own last one, `myComment`, which answered those before. A person's newest: reasonOf keeps that one from being a
+// row of its own while this row is in front, so what they said last always shows. An app's nearest: its comments are
+// never rows, and an automation may say the same thing after every close
+function assignedFact(id, time, who, comments, myComment, hide) {
+  const off = (c) => Math.abs(ms(c.created) - ms(time));
+  const said = comments.filter((c) => c.author.accountId === who.accountId && off(c) <= ASSIGN_COMMENT_MS
+    && after({ time: c.created }, myComment));
+  const c = isPerson(who) ? said.pop() : said.reduce((a, b) => (a && off(a) <= off(b) ? a : b), null);
   return factOf(id, time, who, c ? textOf(c.body, hide) : '', 'comment');
 }
 
@@ -233,6 +239,8 @@ function hideRecord(r, hide) {
   return out;
 }
 
+const newestReason = (reasons) => reasons.reduce((a, x) => (!a || ms(x.fact.time) > ms(a.fact.time) ? x : a), null);
+
 /** Why a record is a row: the newest reason not yet answered, cleared or lost, or null. */
 function reasonOf(r) {
   const base = later(r.clearedAt, r.lostAt);
@@ -241,23 +249,23 @@ function reasonOf(r) {
   if (r.kind !== 'conf' && after(r.assigned, later(base, later(r.myMove, r.myComment)))
     && !after({ time: r.awayAt }, r.assigned.time)) reasons.push({ why: 'assigned', fact: r.assigned });
   const ours = r.kind === 'conf' ? !!r.own : !!r.mineAt && (!r.awayAt || ms(r.mineAt) > ms(r.awayAt));
-  // the assigner's comment made with the assignment is that assignment's text, not a row of its own, whether or not
-  // the assignment is still open
-  const withAssignment = (f) => !!r.assigned && r.assigned.byId === f.byId
-    && Math.abs(ms(f.time) - ms(r.assigned.time)) <= ASSIGN_COMMENT_MS;
   // a comment made before the ticket last became his isn't one on his ticket (becameAt unknown: since the read's since)
   const sinceHis = (f) => !r.becameAt || ms(f.time) >= ms(r.becameAt);
   // a ticket he reported (Sean, 2026-12-22): someone else's comment on it, and its close by anyone else
   const reported = r.kind !== 'conf' && r.reported === true;
-  // the closer's comment made with the close is that close's text, not a row of its own
-  const withClose = (f) => reported && !!r.closed && r.closed.byId === f.byId && Math.abs(ms(f.time) - ms(r.closed.time)) <= ASSIGN_COMMENT_MS;
-  if (after(r.comment, later(base, r.myComment)) && ((ours && sinceHis(r.comment)) || reported)
-    && !withAssignment(r.comment) && !withClose(r.comment)) {
-    reasons.push({ why: 'comment', fact: r.comment });
-  }
   // a close is answered by any move of his (a reopen, a comment) and ended by a reopen by anyone
   if (reported && after(r.closed, later(base, later(r.myMove, r.reopenAt)))) reasons.push({ why: 'closed', fact: r.closed });
-  return reasons.reduce((a, x) => (!a || ms(x.fact.time) > ms(a.fact.time) ? x : a), null);
+  // the comment the assigner or the closer made with it is that row's text, not a row of its own: while that row is the
+  // one in front, and once a move of his after both has answered them. Behind another row, or with that row over some
+  // other way (his clear or his move before the comment, a reopen or a reassignment away by someone else), no row shows
+  // it, so it is one
+  const front = newestReason(reasons);
+  const saidWith = (fact) => !!fact && fact.byId === r.comment.byId
+    && Math.abs(ms(r.comment.time) - ms(fact.time)) <= ASSIGN_COMMENT_MS
+    && ((!!front && front.fact === fact) || !(after(r.comment, r.myMove) || after(fact, r.myMove)));
+  if (after(r.comment, later(base, r.myComment)) && ((ours && sinceHis(r.comment)) || reported)
+    && !saidWith(r.assigned) && !(reported && saidWith(r.closed))) reasons.push({ why: 'comment', fact: r.comment });
+  return newestReason(reasons);
 }
 
 /** The rows, newest first. Confluence's only while it is on. */

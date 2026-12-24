@@ -346,13 +346,41 @@ part's notes 410 and 420), built on works7 and merged locally into main in `b4e5
 **After a reload** *(Sean, 2026-12-14: "how did i end up with 2 email tabs in the main window?")*: VS Code brings an
 Email tab back with no page until it is shown, so opening a thread didn't close it, and clicking it later made two.
 Opening a thread now closes those waiting Email tabs too, all but the new one in front, and forgets them, so none comes
-back after the restore's wait. A draft must not go: each tab's saved entry keeps whether its page has a typed, unsent
-draft, and while an entry with no page may hold one, or an open tab with a draft stays, no waiting tab is closed, since
-all are labelled **Email** and which is which can't be told *(my call)*. A tab opened again from the saved list closes
-nothing, as before. Built on works6 and merged locally into main in `ae202e86` and included in 1.1.44. Teams' chat tab,
-and Jira's ticket and Confluence's page tabs, had kept the bug: the same fix followed there on 2026-12-17 *(Sean: "why
-do we have 2 teams tabs in the main window? didn't we say we want only one per kind?")*, built on works7 (note
-310, "A chat tab"; note 410, "The ticket tab").
+back after the restore's wait. A tab opened again from the saved list closes nothing, as before. Built on works6 and
+merged locally into main in `ae202e86` and included in 1.1.44. Teams' chat tab, and Jira's ticket and Confluence's page
+tabs, had kept the bug: the same fix followed there on 2026-12-17 *(Sean: "why do we have 2 teams tabs in the main
+window? didn't we say we want only one per kind?")*, built on works7 (note 310, "A chat tab"; note 410, "The ticket
+tab"). At times the clean-up closed the new tab itself, so that a click on an email opened nothing: fixed in all four on
+2026-12-23, on jira-folders, by listing the tabs to close before the new one opens (note 410, "The ticket tab").
+
+**A draft in a waiting tab** *(2026-12-23; my calls, in the build)*. A draft must not go, but all a waiting tab tells is
+its label, and all are labelled **Email**. So while a page has a typed, unsent draft, its tab's label ends in a
+character that shows as nothing (U+2060). VS Code keeps the label over a reload, as it does the draft: a waiting tab
+with a draft stays, however many emails he opens, and the others close. Built on jira-folders, merged locally into main
+in `2c53ae77` and included in 1.1.56.
+
+- **While an open tab has a draft, no waiting tab closes:** the label follows the draft a moment later, so its own tab
+  may look like one without.
+- **A thread opened again from the list while its tab with a draft waits** has two tabs until he shows the waiting one.
+  That one then takes the other's place. With a draft in both, the one already open stays and the other closes, its text
+  with it: a known limit. So is a reply that failed in the one that gives way: the box with the draft doesn't show it,
+  and it comes back, with its **Retry**, once the email is opened with an empty box.
+- **From a version before the mark,** whose saved list alone tells which email had a draft: that draft's tab can't be
+  told from the others left then, so none of those closes until it has been shown, or none of them is left. Meanwhile
+  the label of a tab without a draft ends in another character that shows as nothing (U+2063), so what he opens since is
+  told from those and closes as ever: with no tab at all closing until then, each reload left one more. Without any of
+  this the update itself would have lost the draft.
+- **Before,** each tab's saved entry kept whether its page had a draft, and while one with no page did, no waiting tab
+  was closed. The third email he opened after a reload still closed the tab with the draft: opening the second had
+  closed the first one's tab, which was taken for the one with the draft, as they read alike, and its entry went. A
+  draft also went when he opened its own thread again from the list, or another before its page had loaded. Found in the
+  review of the fix above, and fixed with it.
+- **Checked** in a throwaway VS Code 1.148, with Email's own tabs and made-up mail. A draft typed before a reload was
+  still there after three other emails, after its own thread was opened again, and after another was clicked before its
+  page had loaded; on the code before, it was lost each time. One typed in 1.1.55, and left behind a file with a second
+  Email tab, outlasted the update, five other emails and two more reloads, which left no more tabs; once it had been
+  shown, the second tab closed as another email opened. With no Email tab open, 40 clicks of 40 opened their email; on
+  the code before, 21 of 40. The label is drawn as wide with either character as without.
 
 - **The messages** *(Sean)*, each with its sender, time, To and CC, and body. Oldest at the top and newest at the
   bottom, scrolled to the bottom, as the Teams tab is *(my call)*. They come from every folder but Drafts, so his own
@@ -2788,7 +2816,8 @@ Opening a thread, an email's pictures, Show pictures, and a link:
 - **`test/emailLayout.test.js` takes about 18 s**: its emails are each at a limit's edge, of up to 270,000 characters,
   built in jsdom, which since jsdom 29 builds them about 30% slower (jsdom 25: 14 to 15 s; both measured alone,
   2026-12-22). Under `make test`'s load the file went past the 20 s the Email part's tests allowed one, so they allow
-  60 s now, as Teams' and Jira's do (`--test-timeout`; Sean, 2026-12-22).
+  60 s now, as Teams' and Jira's did (`--test-timeout`; Sean, 2026-12-22). Those two allow 120 s since 2026-12-23: their
+  `test/host.test.js` take 53 and 47 s alone, and on a busy machine Jira's went past the 60 *(my call)*.
 - **The page shows parse5's tree**, the HTML standard's as parse5 8.1.1 has it (7.3.0 before 2026-12-22). Where
   Chromium's parser has changed since, an email shows as parse5 reads it: the one change found, what a `<select>`
   holds, which both versions leave out, is inside a form field, which is left out with all it holds anyway.

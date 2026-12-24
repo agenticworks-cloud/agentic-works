@@ -18,6 +18,7 @@ const { createAtlassianView } = require('./atlassian');
 const { createFrontSignal } = require('./front');
 const { Sidebar } = require('./sidebar');
 const { createPoller } = require('./poller');
+const { createFolders } = require('./folders');
 const { createConfluenceSide } = require('./confluenceSide');
 const { siteOrigin } = require('./jiraLinks');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
@@ -115,6 +116,10 @@ function activate(context, deps = {}) {
   const userOut = () => !!store.get(SIGNED_OUT);
   // SignInNeeded from anywhere (a tab, a poll) stops polling; everything else goes to the output channel
   const log = (e) => { if (e instanceof SignInNeeded) needSignIn(e.reason); else out.appendLine(`[${new Date().toISOString()}] ${e && e.stack ? e.stack : e}`); };
+
+  /** For createHttp: whether another sign-in has taken `auth`'s place. Not while there is none, or it was refused as well: a
+   *  tab then waits for the next. */
+  const replaced = (auth) => () => s.running && s.auth !== auth;
 
   // gen moves on at every restart, sign-out and SignInNeeded: results of polls from an older one are dropped
   // notes: per poller, { offline, throttle }; account: the accountId last signed in, to notice a different one
@@ -252,7 +257,7 @@ function activate(context, deps = {}) {
   // Confluence (design 420): the page tabs, tree, Mentions and My pages, with pollers of their own
   const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
-    ensureSession: () => ensureSession(), searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
+    ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
     onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter() });
 
@@ -304,12 +309,18 @@ function activate(context, deps = {}) {
       n.children.forEach(mark);
     };
     if (s.events && v) for (const g of tree.groups) g.nodes.forEach(mark);
+    // a ticket in a folder that isn't in the tree is marked for its own mentions and comments
+    const shown = folders.state();
+    if (s.events) for (const { key } of Object.values(shown).flatMap((f) => f.items || [])) {
+      const e = s.events.state(key);
+      if (!events[key] && (e.mention || e.comment)) events[key] = { mention: e.mention, bold: true, newEpic: false };
+    }
     const account = !s.running && !s.starting ? null : s.me ? `Signed in as ${s.me.emailAddress || (s.auth.email && s.auth.email()) || s.me.displayName} (${s.auth.describe()})` : 'Signing in…';
     sidebar.update({
       signedIn: s.running || s.starting, error: s.error, note: note(), account,
       // quarters/quarter: the period picker's choices and value, whatever the period kind
       projects: s.projects, project: c.project, recentProjects: recentProjects(), quarters: c.choices, quarter: c.id, periodKind: c.kind, periodNote: c.note,
-      mode: c.mode, groups: tree.groups, others: tree.others, events, columns: columns(), loading: !!(s.running && c.project && !c.period), treeLoading,
+      folders: shown, mode: c.mode, groups: tree.groups, others: tree.others, events, columns: columns(), loading: !!(s.running && c.project && !c.period), treeLoading,
       ...conf.state(account),
       // the sign-in form: with no token file; shown while signed out, or above the tree once Jira: Sign In asked for it
       signInForm: !userCfg('signIn.tokenFile', ''), formOpen: !!s.formOpen, site: userCfg('site', ''),
@@ -421,7 +432,7 @@ function activate(context, deps = {}) {
       (e) => { if (g0 === s.gen && !(e && (e.name === 'Offline' || e.name === 'Timeout'))) log(e); });
   }
 
-  function stopAll() { s.gen++; for (const p of [...pollers, ...needsPollers]) p.stop(); conf.stop(); stopFileCheck(); }
+  function stopAll() { s.gen++; for (const p of [...pollers, ...needsPollers]) p.stop(); folders.stop(); conf.stop(); stopFileCheck(); }
 
   /**
    * Builds the sign-in from the settings and secrets, and polls if there is one. { signIn: true }: a sign-in made in this
@@ -445,7 +456,7 @@ function activate(context, deps = {}) {
     if (g0 !== s.gen) return;
     s.starting = false;
     if (!auth) { s.error = userOut() ? null : signInText('none'); needs.hide(); render(); startFileCheck(); return; }
-    s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn }), auth); s.cleared = false;
+    s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn, replaced: replaced(auth) }), auth); s.cleared = false;
     conf.build(auth);
     Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
     if (!s.events) s.events = createEvents({ file: seenFile, now });
@@ -464,7 +475,7 @@ function activate(context, deps = {}) {
     if (s.remembered) { needs.claim(me.accountId); needs.show(me.accountId); } else needs.hide();
     render();
     for (const p of [...pollers, ...needsPollers]) p.start();
-    conf.start();
+    folders.start(); conf.start();
   }
 
   function needSignIn(reason) {
@@ -693,14 +704,18 @@ function activate(context, deps = {}) {
     render();
   }
 
-  /** Throttling and offline go back to the poller, which backs off; SignInNeeded stops all three. */
+  /** Throttling and offline go back to the poller, which backs off; SignInNeeded stops all three. How a poll from an older
+   *  sign-in ends says nothing about this one: its late 401 signed him out of the new one. */
   const guarded = (name, fn) => async () => {
     if (signedOutElsewhere()) return;
+    const g0 = s.gen;
     try {
       await fn();
+      if (g0 !== s.gen) return;
       setNote(name, 'offline', null);
       markAnswer();
     } catch (e) {
+      if (g0 !== s.gen) return;
       if (e && e.name === 'Offline') setNote(name, 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
       if (e instanceof SignInNeeded) return needSignIn(e.reason);
       throw e;
@@ -733,6 +748,15 @@ function activate(context, deps = {}) {
   const needsPoller = addPoller('needs', pollNeeds, NEEDS_MS);
   const needsPollers = [needsPoller, addPoller('sweep', sweepNeeds, SWEEP_MS)];
 
+  /** A ticket as the page's rows take it, outside the tree: one of Jira's results, or in a folder. */
+  const itemOf = (i) => ({
+    key: i.key, summary: i.summary, who: firstName(i.assignee), ...columnsOf(i), ...tipOf(i, me.accountId, cfg('placeholderAssignees', [])),
+    status: i.status && i.status.category === 'new' ? null : (i.status && i.status.name) || null,
+    mine: !!i.assignee && i.assignee.accountId === me.accountId,
+  });
+  // Assigned to me and Filed by me, above the pickers: an open one is read as often as the tree
+  const folders = createFolders({ store, ensureSession, search: (jql, o) => s.api.search(jql, o), addPoller: (name, run) => addPoller('folder.' + name, run, TREE_MS), itemOf, render });
+
   // ---- the page
   /** The sidebar's search of all of Jira. Any failure is only an error reply: sign-in, pollers and the note stay as they are. */
   async function searchJira(m) {
@@ -747,12 +771,7 @@ function activate(context, deps = {}) {
       const jql = `text ~ "${jqlString(luceneEscape(query))}" ORDER BY updated DESC`;
       const [found, hit] = await Promise.all([api.search(jql, { fields: FIELDS, max: SEARCH_MAX }), byKey]);
       const all = hit ? [hit, ...found.filter((i) => i.key !== hit.key)] : found;
-      const items = all.slice(0, SEARCH_MAX).map((i) => ({
-        key: i.key, summary: i.summary, who: firstName(i.assignee), ...columnsOf(i), ...tipOf(i, me.accountId, cfg('placeholderAssignees', [])),
-        status: i.status && i.status.category === 'new' ? null : (i.status && i.status.name) || null,
-        mine: !!i.assignee && i.assignee.accountId === me.accountId,
-      }));
-      sidebar.reply({ type: 'searchResults', id, query, items });
+      sidebar.reply({ type: 'searchResults', id, query, items: all.slice(0, SEARCH_MAX).map(itemOf) });
     } catch (e) {
       sidebar.reply({ type: 'searchResults', id, query, error: SEARCH_FAILED });
     }
@@ -808,6 +827,8 @@ function activate(context, deps = {}) {
     }
     if (m.type === 'search') { searchJira(m); return; }
     if (m.type === 'recent') { recentJira(m); return; }
+    if (m.type === 'setFolder') { folders.set(m.name, m.open); return; }
+    if (m.type === 'moreFolder') { folders.more(m.name); return; }
     if (m.type === 'setMode') { if (MODES.has(m.mode)) { store.update('jay.mode', m.mode); s.fresh = false; switchView(); } return; }
     if (m.type === 'setProject') { if (knownProject(m.key)) { store.update('jay.project', m.key); store.update('jay.recentProjects', [m.key, ...recentProjects().filter((k) => k !== m.key)].slice(0, 5)); switchView(); } return; }
     // setQuarter is the older name of setPeriod; either is checked against the picker's current choices
@@ -832,7 +853,7 @@ function activate(context, deps = {}) {
     if (!s.running) { if (!userOut()) await restart({ signIn: !!(opts && opts.signIn === true) }); return; }
     s.projectsStale = true; periods.markStale();
     for (const p of [...pollers, ...needsPollers]) p.kick();
-    conf.kick(true);
+    folders.kick(); conf.kick(true);
   }
 
   /** One request to Jira for the Connections page; never signs back in a sign-out made in the view. */
@@ -845,6 +866,7 @@ function activate(context, deps = {}) {
       for (const k of NOTE_POLLS) setNote(k, 'offline', null);
       markAnswer();
     } catch (e) {
+      if (e && e.name === 'Replaced') return;   // he signed in again meanwhile: Jira has said nothing to that one here
       if (e instanceof SignInNeeded) needSignIn(e.reason);
       if (e && e.name === 'Offline') setNote('tree', 'offline', OFFLINE); else markAnswer();   // Jira answered, if badly
     }
@@ -878,7 +900,7 @@ function activate(context, deps = {}) {
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('jay.sidebar', toldSideBar(context, 'jay.sidebar', sidebar), { webviewOptions: { retainContextWhenHidden: true } }),
     // focus kicks the Needs you poll too, but not its sweep, which re-reads every row
-    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); needsPoller.kick(); conf.kick(false); } }),
+    vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); needsPoller.kick(); folders.kick(); conf.kick(false); } }),
     vscode.workspace.onDidChangeConfiguration(onSettings),
     // Sign Out in another window deletes the shared secrets after setting the flag
     secrets.onDidChange((e) => { if (e && (e.key === 'jay.email' || e.key === 'jay.apiToken')) signedOutElsewhere(); }),

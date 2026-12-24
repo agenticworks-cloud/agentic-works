@@ -58,13 +58,14 @@ const { knotIcons } = require('./knotIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
-const { listSessions, renameSession, deleteSession, forkSession, loadTranscript, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
+const { claudeProjectsDir, claudeKnows, listSessions, renameSession, deleteSession, forkSession, loadTranscript, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 212)
 const { startSecretValues, askText: secretAskText } = require('./secretServer');   // the values the copies hid, and their ask (note 721)
 const Topic = require('./topic');
 const PrSessions = require('./prSessions');
+const { trimConfig, keptBySession, sizeText, tidyDaily } = require('./trimTranscripts');   // big old transcripts trimmed (note 280)
 const ItemChats = require('./itemChats');
 // a Needs you conversation's TL;DR, made ahead (note 630), its lines hidden again as the records hide them
 const ItemLines = require('./itemLines');
@@ -289,6 +290,7 @@ function vendorGlyphFiles(kind) {
 }
 const MAX_HISTORY = 2000;
 const EXPLORER_TABS = ['sessions', 'skills', 'mcp', 'agents', 'commands'];   // the Perch view's explorer, when it holds no tab
+const RECENT = 5;   // the sessions to go back to in an editor tab's + list (sendRecent)
 const EXPLORER_TAB_KEY = 'perch.explorer.tab';
 const SECRET_ALLOWED_KEY = 'perch.secretCheck.allowed';   // SHA-256 hex of each value the user said is not a secret (note 212); never the value
 const SECRET_ALLOWED_INFO_KEY = 'perch.secretCheck.allowedInfo';   // beside each of those hashes: { at, rule?, length? }, to name it in the list that takes it back; never the value
@@ -1852,6 +1854,8 @@ class Session {
           },
           exceptions: () => { const { ignore, allowed } = this.view.secretConfig(); return { ignore, allowed }; },
         },
+        // its transcript trimmed as a process starts on it (note 280), by the settings as they are then
+        trim: { config: () => trimConfig(cfg) },
         // this.mode is read at each question, so a change to plan answers null at once; the path Claude Code says the call
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
@@ -7460,8 +7464,9 @@ class PerchView {
    * Keep what Claude Code runs outside the tabs current (note 720): the program, its settings and the entries in
    * ~/.claude/settings.json. check.json holds the user's own values (the global setting, else the default), as it
    * serves every window and Claude Code run outside them all; each of this window's folders has a file of its own with
-   * the values the folder sets, else its workspace (none: no key, so the user's apply). A failure goes to the trace; a
-   * settings file that cannot be changed is said once per activation.
+   * the values the folder sets, else its workspace (none: no key, so the user's apply). The entries are there only while
+   * the check is on for some call, by those files: with it off, each would start node for nothing. A failure goes to the
+   * trace; a settings file that cannot be given the entries is said once per activation.
    */
   secretFiles({ platform } = {}) {
     if ((platform || process.platform) === 'win32') return;
@@ -7497,10 +7502,11 @@ class PerchView {
     };
     if (attempt('program', () => I.installProgram({ dir, srcDir: __dirname })) === null) return;
     attempt('check.json', () => I.writeCheck(dir, data, folders));
-    const r = attempt('entries', () => I.installEntries({ file, node: process.execPath, dir }));
+    const on = I.onSomewhere(dir);
+    const r = attempt('entries', () => (on ? I.installEntries({ file, node: process.execPath, dir }) : I.removeEntries(file)));
     if (r && !r.ok) {
       this.trace(`secret check files: entries: ${r.error}`);
-      if (!this.secretFilesSaid) {
+      if (on && !this.secretFilesSaid) {
         this.secretFilesSaid = true;
         const path = require('path'), home = path.resolve(process.env.HOME || require('os').homedir());   // as paths() reads it
         const shown = Gateway.tildePath(file, home);
@@ -7539,13 +7545,15 @@ class PerchView {
   }
   /**
    * Claude Code's settings.json changed (the watch in secretFiles): the files are kept again only when an older version's
-   * entries are back or ours are gone. Another window's rewrite that differs by the node path alone needs nothing.
+   * entries are back, or ours are gone while the check is on somewhere. Another window's rewrite that differs by the node
+   * path alone needs nothing. Ours back with the check off are left until a window starts or the setting changes: a
+   * window still on a version that always kept them in puts them back, and the two would take turns.
    */
   settingsChanged() {
-    let I, file;
-    try { I = require('./secretHookInstall'); file = I.paths().file; } catch (e) { this.trace(`secret check files: watch: ${(e && e.message) || e}`); return; }
+    let I, file, dir;
+    try { I = require('./secretHookInstall'); ({ file, dir } = I.paths()); } catch (e) { this.trace(`secret check files: watch: ${(e && e.message) || e}`); return; }
     const { old, current } = I.entriesIn(file);
-    if (old || !current) this.secretFiles();
+    if (old || (!current && I.onSomewhere(dir))) this.secretFiles();
   }
   secretChanged() { this.raw(this.secretMessage()); for (const s of this.sessions) this.secretNote(s); this.secretFiles(); }
   /**
@@ -7948,12 +7956,15 @@ class PerchView {
       case 'pastRefresh': this.catalogSkills = undefined; this.catalogGen = (this.catalogGen || 0) + 1; this.sendPast(); return;   // ↻: the catalog's list asked for again too
       case 'skillChoice': this.chooseSkills(msg.ids, msg.on); return;
       case 'catalogChoice': this.chooseCatalog(msg.id, msg.on); return;
+      case 'trimChoice': this.chooseTrim(msg.on); return;
+      case 'trimSettings': vscode.commands.executeCommand('workbench.action.openSettings', 'agents.trimTranscripts'); return;
       case 'openSettings': Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.openSettings')).catch(() => { /* Perch on its own: no Agentic Works to answer */ }); return;
       case 'explorerTab': if (EXPLORER_TABS.includes(msg.tab)) this.context.globalState.update(EXPLORER_TAB_KEY, msg.tab); return;   // the tab the explorer shows, for next time
       case 'renamePast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.renamePast(p).then(() => this.sendPast()); return; }
       case 'forkAt': this.forkAt(String(msg.sid), String(msg.session || ''), String(msg.at || ''), typeof msg.title === 'string' ? msg.title : ''); return;
       case 'forkPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.forkPast(p, typeof msg.title === 'string' ? msg.title : ''); return; }
       case 'openPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }
+      case 'openRecent': { const e = from && this.panels.get(from), p = e && e.recent && e.recent.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }   // a session in the + list (sendRecent)
       case 'subagentUsage': this.subagentUsage(s); return;
       case 'indexStatus': this.indexStatus(s, { totals: msg.totals === true }); return;   // totals: the panel opening, or its refresh
       case 'searchPause': this.searchBar.toggle(); this.indexStatus(s); return;   // the panel's pause, as the status bar's
@@ -8112,9 +8123,23 @@ class PerchView {
   async pickNew() {
     // a Perch tab in front: its page opens the "+" list (note 221)
     const front = [...this.panels.values()].find((e) => e.ready && e.panel.active);
-    if (front) { front.panel.webview.postMessage({ type: 'openNewTab' }); return null; }
+    if (front) { front.panel.webview.postMessage({ type: 'openNewTab', recent: true }); await this.sendRecent(front); return null; }
     const pick = await vscode.window.showQuickPick(this.freshKinds().map((k) => ({ label: k.label, description: k.description, kind: k.kind, gateway: k.gateway })), { placeHolder: 'New Perch tab' });
     return pick ? this.addSession(pick.kind, { gateway: pick.gateway }) : null;
+  }
+
+  /**
+   * The "+" list's "Go back to" in an editor tab's page (e, its panel's entry): the most recent sessions of this folder
+   * no tab is open on, read each time the list opens (Sean, 2026-12-23, of the + and the clock: "can we merge into one
+   * icon?"). Only the page's latest read is sent. e.recent has what it was sent, for a click (openRecent).
+   */
+  async sendRecent(e) {
+    const gen = e.recentGen = (e.recentGen || 0) + 1;
+    let res; try { res = await listSessions({ dir: cwd(), limit: 200 }); } catch (_) { res = { sessions: [], failed: ['claude', 'codex'] }; }
+    if (gen !== e.recentGen || ![...this.panels.values()].includes(e)) return;   // asked again since, or its tab closed
+    const list = res.sessions.filter((p) => !this.owner(p.kind, p.id)).slice(0, RECENT);
+    e.recent = new Map(list.map((p) => [p.kind + ':' + p.id, p]));
+    e.panel.webview.postMessage({ type: 'recent', rows: [...e.recent].map(([key, p]) => ({ key, kind: p.kind, title: p.title, when: ago(p.updatedAt) })), failed: res.failed || [] });
   }
 
   closeSession(id) {
@@ -8366,19 +8391,22 @@ class PerchView {
     return open;
   }
 
-  /** The list of past sessions of this folder, from both agents: type to search, choose one to open it, or rename it. */
-  async pickSession() {
+  /**
+   * The list of past sessions of this folder, from both agents: type to search, choose one to open it, or rename it. With
+   * fresh, a new tab of each kind comes first: for Agents: Open, where no tab is there to have a +.
+   */
+  async pickSession({ fresh: withNew = false } = {}) {
     const qp = vscode.window.createQuickPick();
     qp.title = 'Perch sessions'; qp.placeholder = 'Search sessions…'; qp.matchOnDescription = true; qp.busy = true;
     qp.onDidAccept(() => { const it = qp.selectedItems[0]; qp.hide(); if (it && it.fresh) this.addSession(it.fresh, { gateway: it.gateway }); else if (it) this.resumeSession(it.past); });
     // the box that asks for the name takes the list's place, so the list is opened again afterwards, with the new name in it
-    qp.onDidTriggerItemButton(async (e) => { qp.hide(); if (e.button && e.button.tooltip === 'Delete session') await this.deletePast(e.item.past); else await this.renamePast(e.item.past); await this.pickSession(); });
+    qp.onDidTriggerItemButton(async (e) => { qp.hide(); if (e.button && e.button.tooltip === 'Delete session') await this.deletePast(e.item.past); else await this.renamePast(e.item.past); await this.pickSession({ fresh: withNew }); });
     qp.onDidHide(() => qp.dispose());
     qp.show();
     const { sessions, failed } = await listSessions({ dir: cwd(), limit: 200 });
     const rename = { iconPath: new vscode.ThemeIcon('edit'), tooltip: 'Rename session' }, del = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete session' };
-    // a new tab is also a way in, so the list begins with one of each kind, whatever is typed
-    const fresh = this.freshKinds().map((k) => ({ label: `$(add) New ${k.tab}`, fresh: k.kind, gateway: k.gateway, alwaysShow: true }));
+    // shown whatever is typed
+    const fresh = (withNew ? this.freshKinds() : []).map((k) => ({ label: `$(add) New ${k.tab}`, fresh: k.kind, gateway: k.gateway, alwaysShow: true }));
     qp.items = fresh.concat(sessions.map((p) => {
       const open = this.owner(p.kind, p.id), running = !!open && open.kind === p.kind && open.agentSessionId === p.id;
       if (running) this.adoptTitle(open, p);   // an open tab and its row say the same name: the record's, unless the user named the tab
@@ -8419,6 +8447,17 @@ class PerchView {
     w.on('error', () => { w.close(); if (this.rulesWatch === w) this.rulesWatch = null; });   // the folder gone: watched again once made
   }
 
+  /** The Sessions tab's switch for big old transcripts (note 280): the three settings, told again as they change. */
+  sendTrim() {
+    if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage({ type: 'trim', trim: trimConfig(cfg) });
+  }
+  /** That switch turned on or off: the user's own setting, kept over their company's (note 822). The page is told once it is changed. */
+  async chooseTrim(on) {
+    if (typeof on !== 'boolean') return;
+    try { await vscode.workspace.getConfiguration('agents').update('trimTranscripts.enabled', on, vscode.ConfigurationTarget.Global); }
+    catch (err) { vscode.window.showErrorMessage('Perch: the setting could not be changed: ' + String((err && err.message) || err)); }
+  }
+
   /**
    * The sidebar's list of past sessions, both agents', of this folder, and the skills Claude Code loads here (src/skills.js): what it shows when it holds no tab of its own, so the
    * Perch icon in the activity bar opens on the sessions to go back to. The rows are the Sessions command's; a click opens one
@@ -8428,12 +8467,13 @@ class PerchView {
     if (!this.sidebar.view || !this.sidebar.ready) return;
     const gen = this.pastGen = (this.pastGen || 0) + 1;
     let res; try { res = await listSessions({ dir: cwd(), limit: 200 }); } catch (_) { res = { sessions: [], failed: ['claude', 'codex'] }; }
+    const kept = await keptBySession(claudeProjectsDir());   // what was trimmed off each Claude session (note 280)
     if (gen !== this.pastGen || !this.sidebar.view) return;
     this.pastByKey = new Map();
     const sessions = res.sessions.map((p) => {
       const key = p.kind + ':' + p.id, open = this.owner(p.kind, p.id);
       this.pastByKey.set(key, p);
-      return { key, kind: p.kind, title: open && open.unsaved ? open.title : p.title, when: ago(p.updatedAt), open: !!open, file: p.file || '' };
+      return { key, kind: p.kind, title: open && open.unsaved ? open.title : p.title, when: ago(p.updatedAt), open: !!open, file: p.file || '', size: sizeText(p.size, kept.get(p.id)) };
     });
     // the explorer's other tabs: what Claude Code (and Codex, for MCP) load in this folder, read from their files
     const E = require('./explorer'), list = (f) => { try { return f({ dir: cwd() }) || []; } catch (_) { return []; } };
@@ -8459,7 +8499,7 @@ class PerchView {
       if (gen !== this.pastGen || !this.sidebar.view) return;
     }
     const tab = this.context.globalState.get(EXPLORER_TAB_KEY) || 'sessions';
-    this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, failed: res.failed || [] });
+    this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, failed: res.failed || [], trim: trimConfig(cfg) });
   }
 
   /**
@@ -8552,10 +8592,10 @@ class PerchView {
     finally { this.raw({ type: 'forkDone', sid, at }); }
   }
 
-  /** The way back in when no tab is on screen: the tab last used, or the sessions list, which starts a new tab too. */
+  /** The way back in when no tab is on screen: the tab last used, or the sessions list, which here starts a new tab too. */
   open() {
     const s = this.get(this.activeId) || this.sessions[this.sessions.length - 1];
-    if (!s) return this.pickSession();
+    if (!s) return this.pickSession({ fresh: true });
     this.activate(s.id);
     if (s.location === 'sidebar' && this.sidebar.view && this.sidebar.view.show) this.sidebar.view.show(true);
     return s;
@@ -8681,6 +8721,7 @@ class PerchView {
     clearTimeout(this.unlockTimer);
     if (this.secretWatched) { try { require('fs').unwatchFile(this.secretWatched); } catch (_) { /* not watched */ } this.secretWatched = null; }
     clearInterval(this.linkTimer); for (const t of this.linkSoon) clearTimeout(t);
+    if (this.stopTidying) this.stopTidying();
     for (const s of this.sessions) s.dispose();
     this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
     this.meter.dispose();
@@ -8846,7 +8887,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
     vscode.commands.registerCommand('perch.secretCheck.offForFolder', () => perch.secretFolder(false)),
     vscode.commands.registerCommand('perch.secretCheck.onForFolder', () => perch.secretFolder(true)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );
@@ -8886,6 +8927,7 @@ function activate(context) {
   perch.linkSoon = ASK_SOON_MS.map((ms) => { const t = setTimeout(() => perch.refreshLinkRules(), ms); if (t.unref) t.unref(); return t; });
   perch.linkTimer = setInterval(() => perch.refreshLinkRules(), ASK_EVERY_MS);
   if (perch.linkTimer.unref) perch.linkTimer.unref();
+  perch.stopTidying = tidyDaily(claudeProjectsDir, claudeKnows);   // what was trimmed off transcripts (note 280), zipped, and deleted once its session is
   // Agentic Works Audio, installed where only Perch Audio, the extension it replaces, answers: once, a while after the
   // window starts (note 260)
   perch.voice.bringInLater();

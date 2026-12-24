@@ -223,10 +223,9 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    signed in, the line under ✓ says `signed in as <login>`; not signed in, it says `sign in from Agentic Works'
    walkthrough in VS Code (Sign in to GitHub)`, and the walkthrough's GitHub step runs the sign-in (note 101).
    Before 0.4.3 this step asked "Sign in to GitHub now…? [Y/n]" and ran `gh auth login --web`.
-5. **The look** (note 101, *Follow-ups*), in the user settings file, each key only if not already set; a settings
-   file with comments is never rewritten (the lines are printed instead). A value of the user's own stays; VS Code's
-   default doesn't, once put back: from a menu or the Settings editor, VS Code takes the key out of the file, and the
-   next run writes ours again. Only the line written by hand in `settings.json` holds (found 2026-12-22, not fixed).
+5. **The look** (note 101, *Follow-ups*), in the user settings file, each key once, and only if not already set; a
+   settings file with comments is never rewritten (the lines are printed instead). A value of the user's own stays,
+   and so does VS Code's default, once put back *(2026-12-23; below, "Put back to VS Code's default")*.
    - `"chat.disableAIFeatures": true` — VS Code's built-in Copilot off; Agentic Works' tabs take its place;
    - `"workbench.startupEditor": "none"` — no Welcome page;
    - `"workbench.secondarySideBar.defaultVisibility": "hidden"` — Claude Code's and ChatGPT's own chat views stay
@@ -242,14 +241,13 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
      locally into main in `5f7d89ef` and included in 1.1.55)*. VS Code's own value, `expand`, only narrows them, which
      left a strip of the group beside a chat;
    - `"workbench.statusBar.visible": false` — no status bar *(Sean, 2026-12-19; 1.1.50)*. View > Appearance > Status Bar
-     turns it back on, until the next run of the installer (as above; it was meant to stay on). It took with it VS
-     Code's git branch, problem counts, cursor position and notifications bell, and Agents' own uses of it: a spinner
-     while code search or voice input moves to its new folder, two short notes ("Prompt copied…", "Noted the merge
-     of…"), and codebase search's indexing progress, which the footer's index panel and its pill show instead (note
-     241);
+     turns it back on, for good (up to 1.1.55, only until the next run of the installer). It took with it VS Code's git
+     branch, problem counts, cursor position and notifications bell, and Agents' own uses of it: a spinner while code
+     search or voice input moves to its new folder, two short notes ("Prompt copied…", "Noted the merge of…"), and
+     codebase search's indexing progress, which the footer's index panel and its pill show instead (note 241);
    - `"workbench.layoutControl.enabled": false` — no layout icons at the title bar's right (Customize Layout and the
      toggles for the side bars and the panel) *(Sean, 2026-12-22; 1.1.54)*. Layout Controls in the title bar's
-     right-click menu turns them back on, until the next run too;
+     right-click menu turns them back on, for good too;
    - (0.3.2–0.3.9 also set `"agents.firstStart.openClaudeTab": true`, one Claude tab on first start. No longer: the
      walkthrough's first step opened a Claude or Codex tab when the user clicked it *(Sean, 2026-11-24)*, until 1.1.47,
      which has no such step (note 101, *No talk step*). A company's
@@ -259,11 +257,37 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
      *(Sean, 2026-11-24: "by default turn it off and decide during walk through"; 0.2.0–0.3.3 asked here, default
      yes; `--no-codebase-search` is still accepted and does nothing)*. When it is added, the step says search by
      meaning is one command away, **Agents: Install Codebase Search by Meaning**, which the installer does not run.
+     When it was asked for but the user has turned it off, it stays off, and the step says so, with the command that
+     turns it on: **Agents: Toggle Codebase Search** *(2026-12-23)*.
    - `"teams.signIn.clientId"` and `"teams.signIn.tenant"` — a company's own Microsoft app for the Teams sign-in
      (note 101, *Follow-ups*, "a company's own Microsoft app"), only with `--teams-app <clientId>:<tenant>`. Both
      are added only when neither is set, so a client id never meets another app's tenant. The installer checks the
      shape (a GUID, a colon, then a GUID or a domain) before any step runs; the helper checks it again. Nothing is
      asked: a company's own setup passes its IDs, and Agentic Works' repo and installer name none. *(0.3.0)*
+
+   **Put back to VS Code's default** *(2026-12-23)*. From a menu, the title bar's right-click or the Settings editor,
+   VS Code takes a setting put back to its default out of the file rather than write it (read in 1.148's code), so it
+   looks like one never written, and every run wrote ours again: the status bar and the layout icons, turned back on,
+   were hidden by each update (found 2026-12-22). So the installer keeps the names of the settings it wrote, or found
+   there, and one gone from the file since is the user's doing and isn't written again *(my call)*:
+   - It holds for the look above and for codebase search, which a company's setup may ask for at every run. The Teams
+     app's pair and the terminal's `code` (note 811) are still written whenever they are absent, as the sign-in and the
+     terminal need them *(my call)*.
+   - The names are beside the settings they are about, in Agentic Works' storage there
+     (`globalStorage/agenticworks.agentic-works/installer.json`, `{ "settings": [names] }`), so each `--profile` has
+     its own. VS Code deletes the user's own with the rest of that storage once Agentic Works is uninstalled, and a
+     profile's with the profile.
+   - A settings file deleted, or with nothing in it, starts over: the whole look is written. One left with `{}`
+     doesn't, as that is what taking out every line of the look leaves.
+   - A record that can't be read counts as none; one that can't be written is a line in the log.
+   - An installer from before the record left none. The status bar is kept all the same, from Agentic Works' own
+     notes of what the person changed ([note 822](822-company.publishing-the-file.md)): since 1.1.55 a record for each
+     install (`own-choices/<id>.json`), of which those that name this VS Code's User folder count; and the one of
+     1.1.51 to 1.1.54 (`own-choices.json`), which names none. Any other look setting put back before the first run
+     with the record is written once more, and holds from then on.
+
+   Built on the branch `four-fixes`, from local main at `0d8532a0`, merged locally into main in `99206757` and included
+   in 1.1.56.
 6. **The icons.** Only on a VS Code **that has never been started**: `User/globalStorage/state.vscdb` is absent, or has
    no `workbench.activity.pinnedViewlets2` entry yet (the `code` CLI may create the file without one). Then write
    `workbench.activity.pinnedViewlets2` so the bar shows Explorer, Search, Extensions, Perch, Teams, Email, Jira &

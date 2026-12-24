@@ -4,6 +4,7 @@ require('../../../test/ownTemp');   // what this file makes in the temp folder g
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
+const { oneTabPerKind } = require('../../../test/oneTabPerKind');
 const { ui, vscode } = install();
 const ext = require('../src/extension');
 
@@ -21,6 +22,9 @@ function raw(key, o = {}) {
 }
 
 const FIELDS_PATH = '/rest/api/3/field';   // the site's fields: world.fields, none by default (a Jira without Jira Software)
+// what the sidebar's two folders ask for, word for word: the fake answers these with world.assigned and world.filed
+const ASSIGNED = 'assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC';
+const FILED = 'reporter = currentUser() AND statusCategory != Done AND (assignee != currentUser() OR assignee is EMPTY) ORDER BY updated DESC';
 // the tickets the fake knows: the tree's, and world.issues (tickets outside the project, for Needs you)
 const allIssues = (world) => [...Object.values(world.epics).flat(), ...world.children, ...(world.issues || [])];
 
@@ -66,6 +70,11 @@ function jira(world) {
       // Needs you's comment search: world.needsHits, the keys it finds (looked up as /issue/<key> is)
       if (/^comment ~ currentUser\(\) AND updated >= "-\d+m"$/.test(jql)) return ok({ issues: (world.needsHits || []).map((k) => allIssues(world).find((x) => x.key === k)).filter(Boolean) });
       if (/^issuekey in issueHistory\(\) ORDER BY lastViewed DESC$/.test(jql)) return ok({ issues: (world.recent || []).slice(0, body.maxResults) });
+      // a folder's: as many as it asked for, with a token for the next page while there are more
+      if (jql === ASSIGNED || jql === FILED) {
+        const all = world[jql === ASSIGNED ? 'assigned' : 'filed'] || [], at = Number(body.nextPageToken) || 0, to = at + body.maxResults;
+        return ok({ issues: all.slice(at, to), ...(to < all.length ? { nextPageToken: String(to) } : {}) });
+      }
       return ok({ issues: [] });
     }
     let m = /^\/rest\/api\/3\/issue\/([^/]+)\/remotelink$/.exec(p);
@@ -1221,6 +1230,230 @@ test("the sprints' 401 for a sign-in that was replaced signs nobody out; the cur
   assert.deepStrictEqual([lastState(h.view).signedIn, lastState(h.view).error], [false, 'API token rejected: Jira: Sign In again']);
 });
 
+test("a poll's 401, or its finding no network, for a sign-in that was replaced says nothing about the new one, whose tickets come at once", async () => {
+  for (const late of [() => new Response('{}', { status: 401 }), () => { throw new TypeError('fetch failed'); }]) {
+    const held = gate(); let first = true;
+    const h = start({ world: { fail: (p, init) => { if (!first || !/issuetype = Epic/.test(init.body || '')) return undefined; first = false; return held.p.then(late); } } });
+    await settle();
+    ui.setConfig('jira.site', SITE); await settle();   // signs in again, while the tree's first load is on its way
+    held.release(); await settle();
+    const st = lastState(h.view);
+    assert.deepStrictEqual([first, st.signedIn, st.error, st.note], [false, true, null, null]);
+    assert.deepStrictEqual([keysOf(st), st.treeLoading], [['DEMO-1'], false], 'not a minute after the old load ended');
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test("a Confluence poll that ends late for a sign-in that was replaced says nothing about the new one, whose spaces come at once", async () => {
+  const MYSELF = '/rest/api/3/myself', PROBE = '/api/v2/spaces';
+  for (const [asked, late] of [[MYSELF, () => new Response('{}', { status: 401 })], [PROBE, () => new Response('{}', { status: 429 })], [PROBE, () => { throw new TypeError('fetch failed'); }]]) {
+    const held = gate(); let first = true;
+    const once = (p) => { if (!first || p !== asked) return undefined; first = false; return held.p.then(late); };
+    const h = start({ confluence: true, world: { fail: once, wikiFail: once } });
+    await settle(80);
+    ui.setConfig('jira.site', SITE); await settle(80);   // signs in again, while it is on its way
+    held.release(); await settle(80);
+    const st = lastState(h.view);
+    assert.deepStrictEqual([first, st.signedIn, st.error, st.conf.note, st.conf.spaces.length], [false, true, null, null, 1]);
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test('throttled before he signs in again and after it: both sides still say so', async () => {
+  const busy = (p) => (p === '/rest/api/3/myself' ? undefined : new Response('{}', { status: 429 }));
+  const h = start({ confluence: true, world: { fail: busy, wikiFail: busy } });
+  await settle(80);
+  const notes = () => [lastState(h.view).note, lastState(h.view).conf.note], both = ['Jira is throttling, retrying', 'Confluence is throttling, retrying'];
+  assert.deepStrictEqual(notes(), both);
+  ui.setConfig('jira.site', SITE); await settle(80);
+  assert.deepStrictEqual(notes(), both);
+});
+
+/** Holds the first request `is` picks once `on` is set; come() lets its 401 come, or what `ends` does instead. */
+function late401(is, ends = () => new Response('{}', { status: 401 })) {
+  const g = gate(), late = { on: false, come: g.release };
+  late.fail = (p, init) => { if (!late.on || !is(p, init)) return undefined; late.on = false; return g.p.then(ends); };
+  return late;
+}
+/** He signs in again while it is on its way, then it comes: whether the sidebar has him signed in, and its error. */
+async function signedInMeanwhile(h, late) {
+  assert.strictEqual(late.on, false, 'asked for');
+  ui.setConfig('jira.site', SITE); await settle(80);
+  late.come(); await settle(80);
+  return [lastState(h.view).signedIn, lastState(h.view).error];
+}
+const theTicket = (p, init) => p === '/rest/api/3/issue/DEMO-1' && init.method === 'GET';
+
+test("an open ticket tab's check, refused late for a sign-in that was replaced, signs nobody out of the new one", async () => {
+  const late = late401(theTicket), h = start({ world: { fail: late.fail } });
+  await settle();
+  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  ui.panels.at(-1).webview._receive({ type: 'ready' }); await settle();
+  late.on = true; h.api.pollers[1].kick(); await settle();
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+});
+
+test('a ticket tab still loading for a sign-in that was replaced loads by itself, with the new one', async () => {
+  const late = late401(theTicket), h = start({ world: { fail: late.fail } });
+  await settle();
+  late.on = true; h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+  assert.deepStrictEqual(tab.posted.map((m) => m.type), ['render'], 'nothing for him to do');
+});
+
+test('a ticket tab still loading for a sign-in that was replaced waits when the new one is refused too, before it or after', async () => {
+  for (const newFirst of [true, false]) {
+    const late = late401(theTicket), h = start({ world: { fail: late.fail } });
+    await settle();
+    late.on = true; h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+    const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+    h.world.reject = newFirst; ui.setConfig('jira.site', SITE); await settle(80);
+    assert.strictEqual(lastState(h.view).signedIn, !newFirst);
+    const asked = h.fetch.calls.length; h.world.reject = true; late.come(); await settle(80);
+    assert.deepStrictEqual([lastState(h.view).signedIn, tab.posted.at(-1).type], [false, 'waiting'], `the new one first: ${newFirst}`);
+    if (newFirst) assert.strictEqual(h.fetch.calls.length, asked, 'the new one, refused already, is not asked again');
+    h.world.reject = false; ui.setConfig('jira.site', SITE); await settle(80);
+    assert.strictEqual(tab.posted.at(-1).type, 'render', `the new one first: ${newFirst}`);
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test('a ticket tab still loading, refused once there is no sign-in at all, waits for the next one and loads by itself', async () => {
+  const late = late401(theTicket), h = start({ world: { fail: late.fail } });
+  await settle();
+  late.on = true; h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
+  const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+  ui.setConfig('jira.site', ''); await settle();
+  late.come(); await settle();
+  assert.deepStrictEqual([late.on, lastState(h.view).signedIn, tab.posted.at(-1).type], [false, false, 'waiting']);
+  ui.setConfig('jira.site', SITE); await settle(80);
+  assert.strictEqual(tab.posted.at(-1).type, 'render');
+});
+
+test('the watched count, refused late for a sign-in that was replaced, signs nobody out of the new one', async () => {
+  const late = late401((p, init) => /watcher = currentUser/.test(init.body || '')); late.on = true;
+  const h = start({ world: { fail: late.fail } });
+  await settle(80);
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+});
+
+test("the Connections page's check, refused late for a sign-in that was replaced, signs nobody out of the new one", async () => {
+  const late = late401((p) => p === '/rest/api/3/myself'), h = start({ world: { fail: late.fail } });
+  await settle();
+  late.on = true; const asked = ask({ fresh: true }); await settle();
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+  assert.strictEqual((await asked).state, 'connected');
+});
+
+// Confluence's own 401 is never a sign-in problem; a token file that can't be renewed is
+/** A page tab that loads while its sign-in's token is being renewed, which fails at fails(). */
+async function pageTabRenewing() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-pod-')), T0 = Date.UTC(2027, 0, 15, 12), HOUR = 3600000, renewing = gate(); let asked = 0;
+  const file = path.join(home, 'old.json');
+  fs.writeFileSync(file, JSON.stringify({ access_token: JWT({ exp: (T0 + HOUR) / 1000 }), cloud_id: 'cloud-1', jira_url: SITE, scope: 'read:jira-work read:page:confluence' }));
+  const h = start({ confluence: true, t: T0, world: { ...WIKI_PAGE }, config: { 'jira.signIn.tokenFile': file, 'jira.signIn.refreshCommand': 'renew' },
+    run: async () => { asked++; await renewing.p; return { code: 1, timedOut: false, stderr: '' }; } });
+  await settle(80);
+  h.clock.t = T0 + 2 * HOUR;
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle(80);
+  assert.strictEqual(asked, 1, 'being renewed');
+  return { h, tab, fails: async () => { renewing.release(); await settle(80); } };
+}
+
+test("a page tab whose token can't be renewed, found late for a sign-in that was replaced, loads by itself with the new one", async () => {
+  const { h, tab, fails } = await pageTabRenewing();
+  ui.setConfig('jira.signIn.tokenFile', ''); await settle(80);   // signs in with the API token
+  await fails();
+  assert.deepStrictEqual([lastState(h.view).signedIn, lastState(h.view).error], [true, null]);
+  assert.deepStrictEqual(tab.posted.map((m) => m.type), ['render']);
+});
+
+test("a page tab whose token can't be renewed, found late when there is no sign-in, waits for one: the last had no Confluence", async () => {
+  const { h, tab, fails } = await pageTabRenewing();
+  h.world.wikiFail = () => new Response('{}', { status: 403 });
+  ui.setConfig('jira.signIn.tokenFile', ''); await settle(80);   // signs in with the API token
+  assert.deepStrictEqual([lastState(h.view).signedIn, lastState(h.view).conf.note], [true, "Confluence isn't available with this sign-in"]);
+  h.world.reject = true; h.api.pollers[0].kick(); await settle();   // which is refused
+  assert.strictEqual(lastState(h.view).signedIn, false);
+  await fails();
+  assert.deepStrictEqual(tab.posted, [{ type: 'waiting', message: 'Waiting for sign-in…' }]);
+});
+
+const thePage = (p) => p === '/api/v2/pages/1001';
+test("a page tab still loading for an API token that was replaced loads by itself with the new one, and doesn't say there is no Confluence", async () => {
+  const late = late401(thePage), h = start({ confluence: true, world: { ...WIKI_PAGE, wikiFail: late.fail } });
+  await settle(80);
+  late.on = true; assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+  assert.deepStrictEqual(tab.posted.map((m) => m.type), ['render']);
+});
+
+const noNetwork = () => { throw new TypeError('fetch failed'); };
+test("a ticket or page tab still loading for a sign-in that was replaced loads by itself with the new one, whatever the old one's load failed with", async () => {
+  const openTicket = (h) => h.view.webview._receive({ type: 'open', key: 'DEMO-1' }), openPage = () => ui.commands['jay.openPage'](PAGE_URL);
+  for (const ends of [noNetwork, () => new Response('{}', { status: 404 })]) for (const [is, open] of [[theTicket, openTicket], [thePage, openPage]]) {
+    const late = late401(is, ends), h = start({ confluence: true, world: { ...WIKI_PAGE, fail: late.fail, wikiFail: late.fail } });
+    await settle(80);
+    late.on = true; await open(h);
+    const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+    assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+    assert.deepStrictEqual(tab.posted.map((m) => m.type), ['render']);
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test("the Connections page's check that finds no network for a sign-in that was replaced doesn't say so of the new one", async () => {
+  const late = late401((p) => p === '/rest/api/3/myself', noNetwork), h = start({ world: { fail: late.fail } });
+  await settle();
+  late.on = true; const asked = ask({ fresh: true }); await settle();
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+  assert.deepStrictEqual([(await asked).state, lastState(h.view).note], ['connected', null]);
+});
+
+test('a page tab still loading when he signs in again without Confluence says so, and loads by itself once a sign-in has it', async () => {
+  const late = late401(thePage), h = start({ confluence: true, world: { ...WIKI_PAGE, wikiFail: late.fail } });
+  await settle(80);
+  late.on = true; assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+  ui.setConfig('jira.signIn.tokenFile', scopedTokenFile(h.home, null)); await settle(80);
+  late.come(); await settle(80);
+  assert.deepStrictEqual(tab.posted, [{ type: 'loadError', message: "This sign-in can't use Confluence yet" }]);
+  ui.setConfig('jira.signIn.tokenFile', ''); await settle(80);
+  assert.strictEqual(tab.posted.at(-1).type, 'render');
+});
+
+test('a page tab asked again while Confluence is switched off waits, and loads by itself once it is on', async () => {
+  const h = start({ confluence: true, world: { ...WIKI_PAGE } });
+  await settle(80);
+  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true);
+  const tab = ui.panels.at(-1).webview; tab._receive({ type: 'ready' }); await settle();
+  ui.setConfig('jira.confluence.enabled', false); await settle();
+  tab._receive({ type: 'reload' }); await settle();
+  assert.deepStrictEqual(tab.posted.map((m) => m.type), ['render', 'waiting']);
+  ui.setConfig('jira.confluence.enabled', true); await settle(80);
+  assert.strictEqual(tab.posted.at(-1).type, 'render');
+});
+
+test('a ticket or page tab he closed as it loaded, refused late for a sign-in that was replaced, asks for nothing more', async () => {
+  const kinds = [
+    [theTicket, 'fail', async (h) => h.view.webview._receive({ type: 'open', key: 'DEMO-1' })],
+    [thePage, 'wikiFail', () => ui.commands['jay.openPage'](PAGE_URL)],
+  ];
+  for (const [is, fail, open] of kinds) {
+    const late = late401(is), h = start({ confluence: true, world: { ...WIKI_PAGE, [fail]: late.fail } });
+    await settle(80);
+    late.on = true; await open(h);
+    const panel = ui.panels.at(-1); panel.webview._receive({ type: 'ready' }); await settle();
+    panel.dispose(); ui.setConfig('jira.site', SITE); await settle(80);
+    const asked = h.fetch.calls.length; late.come(); await settle(80);
+    assert.deepStrictEqual([late.on, h.fetch.calls.slice(asked).map((c) => c.url)], [false, []], fail);
+    ext.deactivate(); running.length = 0;
+  }
+});
+
 test("the sprints asked for before another sign-in aren't taken for its own, and none are shown once jay is off", async () => {
   const held = gate(), h = start({ world: openWorld([cur(42)], { hold: { [FIELDS_PATH]: held.p } }) });
   await settle();
@@ -1770,6 +2003,23 @@ test('a waiting ticket tab that had an editor open, or an open one with an edito
   h3.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
   assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting2, other2]);
 });
+
+{
+  let h, ws;
+  const jay = {
+    vscode, ui,
+    start: async (restoreGraceMs) => { ws = memento(); h = start({ confluence: true, ws, restoreGraceMs }); await settle(); },
+    stop: async () => { ext.deactivate(); running.length = 0; for (const p of ui.panels) p.dispose(); },
+    reload: async (restoreGraceMs) => { await jay.stop(); h = start({ confluence: true, ws, restoreGraceMs, home: h.home }); await settle(); },
+    unsent: (n, on) => { ui.panels.filter((p) => !p.disposed)[n - 1].webview._receive({ type: 'editing', on }); },
+  };
+  oneTabPerKind(test, { ...jay, what: 'a ticket', label: 'Jira', viewType: 'jay.ticket',
+    open: async (n) => { h.view.webview._receive({ type: 'open', key: `DEMO-${n}` }); },
+    restore: (n, panel) => ui.serializers['jay.ticket'].deserializeWebviewPanel(panel, { key: `DEMO-${n}` }) });
+  oneTabPerKind(test, { ...jay, what: 'a page', label: 'Confluence', viewType: 'jay.page',
+    open: (n) => ui.commands['jay.openPage'](`${SITE}/wiki/spaces/DEMO/pages/100${n}`),
+    restore: (n, panel) => ui.serializers['jay.page'].deserializeWebviewPanel(panel, { pageId: `100${n}` }) });
+}
 
 test('a tab restored before sign-in says it is waiting, then loads once the session is there', async () => {
   const who = gate();
@@ -2588,6 +2838,28 @@ test('connectionState fresh asks Jira once with myself, and waits for it', async
   assert.strictEqual(row.state, 'connected');
 });
 
+test("connectionState fresh: the last sign-in refused once he has signed in again isn't an answer from Jira to this one", async () => {
+  const late = late401((p) => p === '/rest/api/3/myself'), h = startLee({ world: { fail: late.fail } }); await settle();
+  const { asOf } = await ask();
+  late.on = true; const asked = ask({ fresh: true }); await settle();
+  assert.strictEqual(late.on, false, 'asked');
+  const held = gate(); h.world.hold = { '/rest/api/3/myself': held.p }; h.clock.t += 1000;
+  ui.setConfig('jira.site', ACME); await settle();   // signs in again, and Jira hasn't answered that yet
+  late.come();
+  assert.strictEqual((await asked).asOf, asOf);
+  held.release(); await settle();
+  assert.strictEqual((await ask()).asOf, asOf + 1000, 'it has now');
+});
+
+test('connectionState fresh: refused, he is signed out; not reached, Jira is offline', async () => {
+  for (const [end, state] of [[() => new Response('{}', { status: 401 }), 'signedOut'], [() => { throw new TypeError('fetch failed'); }, 'offline']]) {
+    const h = startLee(); await settle();
+    h.world.fail = (p) => (p === '/rest/api/3/myself' ? end() : undefined);
+    assert.strictEqual((await ask({ fresh: true })).state, state);
+    ext.deactivate(); running.length = 0;
+  }
+});
+
 test("connectionState fresh gives up after 8 s, below the root's 10 s", async (tt) => {
   const g = gate();
   const h = startLee(); await settle();
@@ -3090,4 +3362,295 @@ test('Needs you: a sweep reads the watched count once in each 15-minute slot (no
   h.clock.t += 60000;
   assert.strictEqual(await sweep(), 1);
   assert.strictEqual(watched(), 2, 'the next slot\'s first sweep reads again');
+});
+
+// ---- the sidebar's folders, Assigned to me and Filed by me (Sean, 2026-12-23)
+const FOLDER_JQL = { assigned: ASSIGNED, filed: FILED };
+const FOLDER_NAMES = Object.keys(FOLDER_JQL);
+const SHUT = { open: false };
+const FOLDER_RE = /^(assignee|reporter) = currentUser\(\) AND statusCategory /;   // a folder's search, however it ends
+const folderCalls = (h) => h.fetch.calls.filter((c) => FOLDER_RE.test(c.jql || ''));
+const folderSearch = (init) => FOLDER_RE.test((init.body && JSON.parse(init.body).jql) || '');
+const folderOf = (h, name) => lastState(h.view).folders[name];
+const folderKeys = (h, name) => folderOf(h, name).items.map((i) => i.key);
+const setFolder = (h, name, open) => h.view.webview._receive({ type: 'setFolder', name, open });
+const moreOf = (h, name) => h.view.webview._receive({ type: 'moreFolder', name });
+const many = (n) => Array.from({ length: n }, (_, i) => raw(`OTH-${i + 1}`));
+const folderPolls = (h) => h.timers.delays().filter((d) => d === 60000).length - 1;   // the tree's poll is the other one a minute
+
+test('the folders are shut at first and ask Jira nothing; one he opens asks for its own tickets, the other still nothing', async () => {
+  for (const name of FOLDER_NAMES) {
+    const h = start({ world: { assigned: [raw('OTH-12'), raw('DEMO-2')], filed: [raw('DEMO-8', { assignee: OTHER }), raw('OTH-3', { assignee: null })] } });
+    await settle();
+    assert.deepStrictEqual(lastState(h.view).folders, { assigned: SHUT, filed: SHUT });
+    assert.deepStrictEqual([folderCalls(h).length, folderPolls(h)], [0, 0]);
+    setFolder(h, name, true);
+    assert.deepStrictEqual(folderOf(h, name), { open: true, items: [], more: false, loading: true, failed: false }, 'at once');
+    await settle();
+    assert.deepStrictEqual(folderCalls(h).map((c) => [c.jql, c.max]), [[FOLDER_JQL[name], 26]], 'one more than it shows: whether there are more');
+    assert.deepStrictEqual(folderKeys(h, name), name === 'assigned' ? ['OTH-12', 'DEMO-2'] : ['DEMO-8', 'OTH-3']);
+    assert.deepStrictEqual(folderOf(h, FOLDER_NAMES.find((n) => n !== name)), SHUT);
+    assert.strictEqual(folderPolls(h), 1, 'asked again every minute, as the tree is');
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test('a folder\'s tickets are sent as Jira\'s results are, and follow the settings without another request', async () => {
+  const his = raw('OTH-12', { labels: ['infra'] }); his.fields.status = { name: 'In Progress', statusCategory: { key: 'indeterminate' } };
+  const h = start({ stored: { 'jay.folders': { assigned: true, filed: true } }, world: { assigned: [his], filed: [raw('DEMO-8', { assignee: OTHER }), raw('OTH-3', { assignee: null })] } });
+  await settle();
+  const rest = { type: 'Task', priority: null, due: null, labels: [], estimate: null };
+  assert.deepStrictEqual(folderOf(h, 'assigned').items, [
+    { key: 'OTH-12', summary: 'OTH-12 title', who: 'Ann', status: 'In Progress', mine: true, assignee: 'Ann Example', statusName: 'In Progress', owner: 'me', ...rest, labels: ['infra'] }]);
+  assert.deepStrictEqual(folderOf(h, 'filed').items, [
+    { key: 'DEMO-8', summary: 'DEMO-8 title', who: 'Bo', status: null, mine: false, assignee: 'Bo Sample', statusName: 'To Do', owner: 'other', ...rest },
+    { key: 'OTH-3', summary: 'OTH-3 title', who: '-', status: null, mine: false, assignee: null, statusName: 'To Do', owner: 'none', ...rest }]);
+  const n = folderCalls(h).length;
+  ui.setConfig('jira.placeholderAssignees', ['Bo Sample']);
+  assert.deepStrictEqual(folderOf(h, 'filed').items.map((i) => i.owner), ['none', 'none']);
+  assert.strictEqual(folderCalls(h).length, n);
+});
+
+test('a folder left open is open after a reload, and asks at the start; one he shut is not', async () => {
+  const world = { assigned: [raw('OTH-12')], filed: [raw('OTH-3', { assignee: OTHER })] };
+  const h = start({ world });
+  await settle();
+  setFolder(h, 'assigned', true); setFolder(h, 'filed', true); await settle();
+  setFolder(h, 'assigned', false);
+  assert.deepStrictEqual(h.gs.get('jay.folders'), { assigned: false, filed: true });
+  ext.deactivate(); running.length = 0;
+  const g = start({ world, gs: h.gs });
+  await settle();
+  assert.deepStrictEqual([folderOf(g, 'assigned'), folderKeys(g, 'filed'), folderCalls(g).map((c) => c.jql)], [SHUT, ['OTH-3'], [FILED]]);
+  for (const odd of ['x', 5, [], { assigned: 'true', filed: 1 }]) {
+    ext.deactivate(); running.length = 0;
+    const o = start({ world, stored: { 'jay.folders': odd } }); await settle();
+    assert.deepStrictEqual([lastState(o.view).folders, folderCalls(o).length], [{ assigned: SHUT, filed: SHUT }, 0], JSON.stringify(odd));
+  }
+});
+
+test('each window keeps the folders as he left them there until a reload; neither undoes what the other stored', async () => {
+  const a = start({ world: { assigned: [raw('OTH-12')] } });
+  await settle();
+  const b = start({ secrets: a.secrets, gs: a.gs, home: a.home });
+  await settle();
+  setFolder(a, 'assigned', true); await settle();
+  assert.deepStrictEqual(folderKeys(a, 'assigned'), ['OTH-12']);
+  // the other window draws its sidebar again: open there too, it would say Loading… with nothing loading it
+  b.view.webview._receive({ type: 'setMode', mode: 'all' }); await settle();
+  assert.deepStrictEqual(lastState(b.view).folders, { assigned: SHUT, filed: SHUT });
+  setFolder(b, 'filed', true); await settle();
+  assert.deepStrictEqual(a.gs.get('jay.folders'), { assigned: true, filed: true });
+  a.api.dispose();
+});
+
+test('a folder opened while he is being signed in loads once he is, and asks once', async () => {
+  const h = start({ world: { assigned: [raw('OTH-12')] } });
+  setFolder(h, 'assigned', true);   // the sign-in isn't read yet
+  assert.strictEqual(folderOf(h, 'assigned').loading, true);
+  await settle();
+  assert.deepStrictEqual([folderKeys(h, 'assigned'), folderCalls(h).length], [['OTH-12'], 1]);
+});
+
+test('a folder asks nothing until Jira has said who he is, nor for a sign-in that ended before it did', async () => {
+  const held = gate();
+  const h = start({ stored: { 'jay.folders': { assigned: true } }, world: { assigned: [raw('OTH-12')], hold: { '/rest/api/3/myself': held.p } } });
+  await settle();
+  moreOf(h, 'assigned');   // it has no More yet
+  assert.deepStrictEqual([folderCalls(h).length, folderOf(h, 'assigned').loading], [0, true]);
+  h.world.hold = null; ui.setConfig('jira.site', SITE); await settle();   // signs in again, and is told
+  assert.deepStrictEqual([folderCalls(h).length, folderKeys(h, 'assigned')], [1, ['OTH-12']]);
+  held.release(); await settle();
+  assert.strictEqual(folderCalls(h).length, 1);
+});
+
+test('a folder he shuts stops asking; opened again, it shows what it had while it asks anew', async () => {
+  const h = start({ world: { assigned: [raw('OTH-12')] } });
+  await settle();
+  setFolder(h, 'assigned', true); await settle();
+  h.timers.fire(); await settle();
+  assert.strictEqual(folderCalls(h).length, 2);
+  setFolder(h, 'assigned', false);
+  assert.deepStrictEqual([folderOf(h, 'assigned'), folderPolls(h)], [SHUT, 0]);
+  h.timers.fire(); await settle();
+  await ui.commands['jay.refresh'](); await settle();
+  ui.setFocus(true); await settle();
+  assert.strictEqual(folderCalls(h).length, 2, 'not at the minute, by Refresh, nor when the window comes back');
+  h.world.assigned = [raw('OTH-13')];
+  setFolder(h, 'assigned', true);
+  assert.deepStrictEqual([folderKeys(h, 'assigned'), folderOf(h, 'assigned').loading], [['OTH-12'], false]);
+  await settle();
+  assert.deepStrictEqual(folderKeys(h, 'assigned'), ['OTH-13']);
+});
+
+test('Refresh, and coming back to the window, ask again for both open folders', async () => {
+  const h = start({ stored: { 'jay.folders': { assigned: true, filed: true } } });
+  await settle();
+  const asked = async (act) => { const n = folderCalls(h).length; await act(); await settle(); return folderCalls(h).slice(n).map((c) => c.jql).sort(); };
+  assert.deepStrictEqual(await asked(() => ui.commands['jay.refresh']()), [ASSIGNED, FILED]);
+  assert.deepStrictEqual(await asked(() => ui.setFocus(false)), []);
+  assert.deepStrictEqual(await asked(() => ui.setFocus(true)), [ASSIGNED, FILED]);
+});
+
+test('More brings the next 25, past a hundred too, until there are none', async () => {
+  for (const name of FOLDER_NAMES) {
+    const h = start({ world: { [name]: many(25) } });
+    await settle();
+    const at = () => { const f = folderOf(h, name); return [f.items.length, f.more, f.loading]; };
+    const noMore = async () => { const n = folderCalls(h).length; moreOf(h, name); await settle(); assert.strictEqual(folderCalls(h).length, n, 'none left: nothing to ask'); };
+    setFolder(h, name, true); await settle();
+    assert.deepStrictEqual(at(), [25, false, false], 'exactly 25 is all of them'); await noMore();
+    h.world[name] = many(130); h.timers.fire(); await settle();
+    assert.deepStrictEqual(at(), [25, true, false]);
+    moreOf(h, name);
+    assert.deepStrictEqual(at(), [25, true, true], 'says so at once');
+    await settle();
+    assert.deepStrictEqual(at(), [50, true, false]);
+    for (const n of [75, 100, 125]) { moreOf(h, name); await settle(); assert.deepStrictEqual(at(), [n, true, false]); }
+    moreOf(h, name); await settle();
+    assert.deepStrictEqual(at(), [130, false, false]);
+    h.timers.fire(); await settle();
+    assert.deepStrictEqual([at(), folderKeys(h, name)], [[130, false, false], many(130).map((i) => i.key)], 'the next poll keeps them all, in Jira\'s order');
+    await noMore();
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test('pressing More twice brings 25, not 50; pressed while the folder is being read, it isn\'t lost', async () => {
+  const h = start({ world: { assigned: many(120) } });
+  await settle();
+  setFolder(h, 'assigned', true); await settle();
+  moreOf(h, 'assigned'); moreOf(h, 'assigned'); await settle();
+  assert.deepStrictEqual([folderKeys(h, 'assigned').length, folderCalls(h).length], [50, 2], 'one request when it opened, one for both presses');
+  const at = () => { const f = folderOf(h, 'assigned'); return [f.items.length, f.more, f.loading]; };
+  const poll = gate(), after = gate(), SEARCH = '/rest/api/3/search/jql';
+  h.world.hold = { [SEARCH]: poll.p }; h.timers.fire(); await settle();   // the minute's poll, on its way
+  moreOf(h, 'assigned');
+  h.world.hold = { [SEARCH]: after.p }; poll.release(); await settle();
+  assert.deepStrictEqual(at(), [50, true, true], 'what the poll asked for has come, the next 25 not yet');
+  h.world.hold = null; after.release(); await settle();
+  assert.deepStrictEqual(at(), [75, true, false]);
+});
+
+test('a folder that can\'t load says so and tries again; one that has its tickets keeps them, and More can be pressed again', async () => {
+  for (const fail of [() => new Response('{}', { status: 500 }), () => new Response('{}', { status: 429 }), () => { throw new TypeError('fetch failed'); }]) {
+    const h = start({ world: { assigned: many(60) } });
+    await settle();
+    const broken = (p, init) => (folderSearch(init) ? fail() : undefined);
+    h.world.fail = broken;
+    setFolder(h, 'assigned', true); await settle();
+    assert.deepStrictEqual(folderOf(h, 'assigned'), { open: true, items: [], more: false, loading: false, failed: true });
+    const { signedIn, error, note } = lastState(h.view);
+    assert.deepStrictEqual([signedIn, error, note, keysOf(lastState(h.view))], [true, null, null, ['DEMO-1']], 'the rest is as it was');
+    h.world.fail = null; h.timers.fire(); await settle();
+    const has = (n) => { const f = folderOf(h, 'assigned'); assert.deepStrictEqual([f.items.length, f.more, f.loading, f.failed], [n, true, false, false]); };
+    has(25);
+    h.world.fail = broken; h.timers.fire(); await settle();
+    has(25);
+    moreOf(h, 'assigned');
+    assert.strictEqual(folderOf(h, 'assigned').loading, true);
+    await settle();
+    has(25);
+    h.world.fail = null; moreOf(h, 'assigned');
+    assert.strictEqual(folderOf(h, 'assigned').loading, true);
+    await settle();
+    has(50);
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test('a folder with nothing in it stays empty through a refresh that fails', async () => {
+  const h = start({ stored: { 'jay.folders': { filed: true } } });
+  await settle();
+  const empty = { open: true, items: [], more: false, loading: false, failed: false };
+  assert.deepStrictEqual(folderOf(h, 'filed'), empty);
+  h.world.fail = (p, init) => (folderSearch(init) ? new Response('{}', { status: 500 }) : undefined); h.timers.fire(); await settle();
+  assert.deepStrictEqual(folderOf(h, 'filed'), empty);
+});
+
+test('a folder\'s 401 asks him to sign in again, as any poll\'s does; signed in again, the folder he left open loads', async () => {
+  const h = start({ world: { assigned: [raw('OTH-12')] } });
+  await settle();
+  h.world.fail = (p, init) => (folderSearch(init) ? new Response('{}', { status: 401 }) : undefined);
+  setFolder(h, 'assigned', true); await settle();
+  assert.deepStrictEqual([lastState(h.view).signedIn, lastState(h.view).error], [false, 'API token rejected: Jira: Sign In again']);
+  const n = h.fetch.calls.length;
+  h.timers.fire(); await settle();
+  assert.strictEqual(h.fetch.calls.length, n, 'nothing is asked while signed out');
+  h.world.fail = null; ui.setConfig('jira.site', SITE); await settle();
+  assert.deepStrictEqual(folderKeys(h, 'assigned'), ['OTH-12']);
+});
+
+// what Jira may still answer to a request made before he signed in again, or before jay was switched off
+const LATE = { tickets: () => new Response(JSON.stringify({ issues: [raw('OTH-1')] }), { status: 200, headers: { 'content-type': 'application/json' } }),
+  'a 401': () => new Response('{}', { status: 401 }), 'no network': () => { throw new TypeError('fetch failed'); } };
+
+test('what a folder asked before another sign-in changes nothing when it comes, a 401 least of all; the new sign-in\'s folder doesn\'t wait for it', async () => {
+  for (const [what, late] of Object.entries(LATE)) {
+    const held = gate(); let first = true;
+    const h = start({ stored: { 'jay.folders': { assigned: true } }, world: { assigned: [raw('OTH-2')],
+      fail: (p, init) => { if (!first || !folderSearch(init)) return undefined; first = false; return held.p.then(late); } } });
+    await settle();
+    assert.deepStrictEqual([first, folderOf(h, 'assigned').loading], [false, true]);
+    ui.setConfig('jira.site', SITE); await settle();   // signs in again
+    const same = () => assert.deepStrictEqual([folderKeys(h, 'assigned'), folderOf(h, 'assigned').failed, lastState(h.view).signedIn, lastState(h.view).error], [['OTH-2'], false, true, null], what);
+    same(); held.release(); await settle(); same();
+    ext.deactivate(); running.length = 0;
+  }
+});
+
+test('what a folder asked before jay was switched off is dropped when it comes', async () => {
+  for (const [what, late] of Object.entries(LATE)) {
+    const held = gate();
+    const h = start({ stored: { 'jay.folders': { filed: true } }, world: { fail: (p, init) => (folderSearch(init) ? held.p.then(late) : undefined) } });
+    await settle();
+    ext.deactivate(); running.length = 0;
+    const n = h.view.webview.posted.length;
+    held.release(); await settle();
+    assert.strictEqual(h.view.webview.posted.length, n, what);
+  }
+});
+
+test('Sign Out empties the folders and stops them; the ones he left open load at the next sign-in', async () => {
+  const h = start({ stored: { 'jay.folders': { assigned: true, filed: true } }, world: { assigned: [raw('OTH-12')], filed: [raw('OTH-3')] } });
+  await settle();
+  assert.deepStrictEqual([folderKeys(h, 'assigned'), folderKeys(h, 'filed')], [['OTH-12'], ['OTH-3']]);
+  await ui.commands['jay.signOut'](); await settle();
+  assert.ok(!/OTH-(12|3)\b/.test(JSON.stringify(lastState(h.view))));
+  assert.strictEqual(h.timers.pending.size, 0, 'neither keeps a timer');
+  const n = h.fetch.calls.length;
+  setFolder(h, 'filed', false); setFolder(h, 'filed', true); moreOf(h, 'assigned'); await settle();
+  assert.deepStrictEqual([h.fetch.calls.length, h.timers.pending.size], [n, 0]);
+  assert.strictEqual((await submitForm(h, SITE, 'ann@example.com', 'tok-two')).ok, true); await settle();
+  assert.deepStrictEqual([folderKeys(h, 'assigned'), folderKeys(h, 'filed')], [['OTH-12'], ['OTH-3']]);
+});
+
+test('a folder message with a name that isn\'t a folder\'s, or an open that isn\'t true or false, does nothing', async () => {
+  const h = start({ world: { assigned: many(30) } });
+  await settle();
+  const n = h.view.webview.posted.length;
+  for (const name of ['nope', 'constructor', '__proto__', 'toString', undefined, null, 5, ['assigned']]) { setFolder(h, name, true); moreOf(h, name); }
+  for (const open of [undefined, null, 0, 1, 'true', {}]) setFolder(h, 'assigned', open);
+  moreOf(h, 'assigned');   // it is shut
+  await settle();
+  assert.deepStrictEqual([h.view.webview.posted.length, folderCalls(h).length, h.gs.get('jay.folders')], [n, 0, undefined]);
+});
+
+test('a folder\'s ticket from outside the tree is marked as the tree\'s are, bold for a comment and pulsing for a mention, until he opens it', async () => {
+  const far = [raw('OTH-12'), raw('OTH-13')];
+  const h = start({ stored: { 'jay.folders': { assigned: true, filed: true } }, world: { assigned: [far[0], raw('OTH-14'), raw('DEMO-1', { epic: true })], filed: [far[1]], mine: far, issues: far } });
+  await settle();
+  assert.deepStrictEqual(lastState(h.view).events, {});
+  h.clock.t += 120000;
+  const at = new Date(h.clock.t - 30000).toISOString();
+  const said = (...content) => [{ id: '1', author: OTHER, created: at, updated: at, body: docOf(content) }], mention = { type: 'mention', attrs: { id: ME.accountId, text: '@Ann' } };
+  h.world.comments = { 'OTH-12': said({ type: 'text', text: 'Done?' }), 'OTH-13': said(mention), 'DEMO-1': said({ type: 'text', text: 'Nice' }), 'DEMO-2': said(mention) };
+  h.world.updated = [raw('DEMO-1', { epic: true, updated: at }), raw('DEMO-2', { parent: 'DEMO-1', assignee: OTHER, updated: at })];
+  await ui.commands['jay.refresh'](); await settle();
+  const bold = { mention: false, bold: true, newEpic: false }, pulse = { mention: true, bold: true, newEpic: false };
+  assert.deepStrictEqual(lastState(h.view).events, { 'DEMO-1': pulse, 'DEMO-2': pulse, 'OTH-12': bold, 'OTH-13': pulse }, 'DEMO-1 as in the tree, for the ticket under it too');
+  h.view.webview._receive({ type: 'open', key: 'OTH-13' }); ui.panels.at(-1).webview._receive({ type: 'ready' }); await settle();
+  assert.deepStrictEqual(Object.keys(lastState(h.view).events), ['DEMO-1', 'DEMO-2', 'OTH-12']);
+  setFolder(h, 'assigned', false);
+  assert.deepStrictEqual(Object.keys(lastState(h.view).events), ['DEMO-1', 'DEMO-2'], 'shut: no row of its own to mark');
 });

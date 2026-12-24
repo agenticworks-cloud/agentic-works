@@ -15,6 +15,7 @@ const { fallbackNote } = require('./models');
 const { phaseFromEvents } = require('./phase');
 const { splitAttached, filesTag } = require('./chips');
 const { splitAhead, labelOf } = require('./itemLines');
+const { readSession, keptBySession, removeKept, copyKept, leadTrimmed } = require('./trimTranscripts');
 
 const MAX_TITLE = 80;
 const HEAD_BYTES = 256 * 1024;   // a rollout opens with its instructions; the first message follows within this
@@ -40,6 +41,8 @@ function ago(then, now = Date.now()) {
 // ---- Claude
 /** Where Claude Code keeps its sessions: CLAUDE_CONFIG_DIR, else ~/.claude. */
 function claudeConfigDir() { return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'); }
+/** The folder of every project's folder of sessions, where the Agent SDK lists them from. */
+function claudeProjectsDir(home = claudeConfigDir()) { return path.join(home, 'projects'); }
 /** The folder of a directory's sessions: its path with every character but letters and digits made a dash. */
 function claudeProjectDir(dir, home = claudeConfigDir()) { return path.join(home, 'projects', String(dir || '').replace(/[^a-zA-Z0-9]/g, '-')); }
 /**
@@ -112,7 +115,7 @@ async function listClaude({ dir, limit = 100, sdk, claudeHome } = {}) {
   for (const s of got) {
     const { title, named } = claudeTitle(s);
     if (!s.sessionId || !title) continue;
-    out.push({ kind: 'claude', id: s.sessionId, title, named, updatedAt: Number(s.lastModified) || 0, file: find(s.sessionId, s.cwd || dir) });
+    out.push({ kind: 'claude', id: s.sessionId, title, named, updatedAt: Number(s.lastModified) || 0, file: find(s.sessionId, s.cwd || dir), size: s.fileSize });
   }
   return out;
 }
@@ -130,6 +133,9 @@ async function titleOfClaude(id, { dir, sdk } = {}) {
   const t = s ? claudeTitle(s) : null;
   return t && t.title ? t : null;
 }
+
+/** Whether Claude Code has a session still, wherever it keeps it: asked before what was trimmed off one is deleted (trimTranscripts.tidy). Throws when the SDK can't say. */
+async function claudeKnows(id, { sdk } = {}) { const api = sdk || await claudeSdk(); return !!(await api.getSessionInfo(id)); }
 
 async function renameClaude(id, title, { dir, sdk } = {}) {
   const api = sdk || await claudeSdk();
@@ -199,7 +205,7 @@ function listCodex({ dir, home = path.join(os.homedir(), '.codex'), limit = 100 
     if (!got || (dir && got.cwd !== dir)) continue;
     const name = names.get(got.id), title = name || cleanTitle(got.first);
     if (!title) continue;                                                      // nothing was ever said in it
-    out.push({ kind: 'codex', id: got.id, title, named: !!name, updatedAt: Math.round(f.mtime), file: f.file });
+    out.push({ kind: 'codex', id: got.id, title, named: !!name, updatedAt: Math.round(f.mtime), file: f.file, size: f.size });
   }
   return out;
 }
@@ -767,11 +773,14 @@ function lastEntries(events, limit) {
  * own. An assistant response comes as several records with one `message.id`, each carrying the response's usage so
  * far, so a response counts once, at its largest figures. `input` counts every token sent, cached and written among
  * them, as Codex's does. A turn is a prompt of the user's (claudeSaid), and goes to the model of the response after it.
+ * What comes twice, as in a trimmed session it can (readSession), counts once: a prompt by its time and words, as a copy's
+ * has another uuid there.
+ * @param {Iterable<string>|AsyncIterable<string>} lines
  */
-function claudeThreadUsage(text) {
-  const seen = new Map(), results = new Set(), byModel = new Map();
+async function claudeThreadUsage(lines) {
+  const seen = new Map(), results = new Set(), byModel = new Map(), prompts = new Set();
   let model = '', effort = '', turns = 0, pending = false, first = NaN, last = NaN;
-  for (const line of String(text || '').split('\n')) {
+  for await (const line of lines) {
     if (!line) continue;
     let o; try { o = JSON.parse(line); } catch (_) { continue; }
     if (!o || typeof o !== 'object') continue;
@@ -782,7 +791,8 @@ function claudeThreadUsage(text) {
     const c = m.content, blocks = Array.isArray(c) ? c : typeof c === 'string' ? [{ type: 'text', text: c }] : [];
     if (o.type === 'user') {
       for (const b of blocks) if (b && b.type === 'tool_result' && b.tool_use_id) results.add(b.tool_use_id);
-      if (!o.isMeta && !blocks.some((b) => b && b.type === 'tool_result') && blocks.some((b) => b && b.type === 'text' && claudeSaid(b.text))) { turns++; pending = true; }
+      const said = !o.isMeta && !blocks.some((b) => b && b.type === 'tool_result') && blocks.find((b) => b && b.type === 'text' && claudeSaid(b.text)), which = said && `${o.timestamp || o.uuid} ${said.text}`;
+      if (said && !prompts.has(which)) { prompts.add(which); turns++; pending = true; }
     } else if (o.type === 'assistant') {
       const id = m.id || o.uuid; if (!id) continue;
       const own = typeof m.model === 'string' && m.model && !m.model.startsWith('<') ? m.model : '';   // '<synthetic>': Claude Code's own words, no model's
@@ -810,11 +820,11 @@ function claudeThreadUsage(text) {
 }
 
 /**
- * A Claude session's usage, thread by thread, as sessionUsage gives a Codex one's: the main thread from the session's
- * own file (`<id>.jsonl` in one of Claude Code's projects), and each sub-agent from its own, kept beside it since Claude
- * Code 2.1 under `<id>/subagents/`: `agent-<agentId>.jsonl`, with `agent-<agentId>.meta.json` naming it (the Agent call's
- * description and type) and the call that started it, whose result in the parent's file says it has finished. Null when
- * the session's file is not found.
+ * A Claude session's usage, thread by thread, as sessionUsage gives a Codex one's: the main thread from the session's own
+ * file (`<id>.jsonl` in one of Claude Code's projects) and what was trimmed off it (note 280), and each sub-agent from its
+ * own, kept beside it since Claude Code 2.1 under `<id>/subagents/`: `agent-<agentId>.jsonl`, with
+ * `agent-<agentId>.meta.json` naming it (the Agent call's description and type) and the call that started it, whose result
+ * in the parent's file says it has finished. Null when the session's file is not found.
  * @returns {Promise<{ main: object, subagents: object[] }|null>}
  */
 async function claudeSessionUsage(id, { claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), read = (f) => fs.promises.readFile(f, 'utf8') } = {}) {
@@ -824,14 +834,14 @@ async function claudeSessionUsage(id, { claudeDir = process.env.CLAUDE_CONFIG_DI
   let file = null;
   for (const p of projects) { const f = path.join(root, p, id + '.jsonl'); try { await fs.promises.access(f); file = f; break; } catch (_) { /* in another project */ } }
   if (!file) return null;
-  const main = claudeThreadUsage(await read(file));
+  const main = await claudeThreadUsage(readSession(file));
   const subDir = path.join(path.dirname(file), id, 'subagents');
   let names = []; try { names = (await fs.promises.readdir(subDir)).filter((n) => /^agent-.+\.jsonl$/.test(n)).sort(); } catch (_) { /* no sub-agent yet */ }
   const threads = [], answered = new Set(main.results);
   for (const n of names) {
     let text; try { text = await read(path.join(subDir, n)); } catch (_) { continue; }
     let meta = {}; try { meta = JSON.parse(await read(path.join(subDir, n.replace(/\.jsonl$/, '.meta.json')))) || {}; } catch (_) { /* unnamed */ }
-    const u = claudeThreadUsage(text), agent = n.slice('agent-'.length, -'.jsonl'.length);
+    const u = await claudeThreadUsage(text.split('\n')), agent = n.slice('agent-'.length, -'.jsonl'.length);
     for (const r of u.results) answered.add(r);
     threads.push({ agent, meta, u });
   }
@@ -875,28 +885,40 @@ async function renameSession(kind, id, title, opts = {}) {
  * Throws if the record cannot be removed.
  */
 /**
- * A copy of a session, as a new one the original never sees: Claude Code's whole conversation, through the Agent SDK. Codex's
- * SDK has no way to fork a thread (`codex fork` is its interactive terminal's), so a Codex session cannot be forked here.
+ * A copy of a session, as a new one the original never sees: Claude Code's whole conversation, or all of it up to the message
+ * `upTo`, through the Agent SDK. What was trimmed off the session is the copy's too (note 280), and one up to a message whose
+ * lead was trimmed off is refused: it would begin there. Codex's SDK has no way to fork a thread (`codex fork` is its
+ * interactive terminal's), so a Codex session cannot be forked here.
  * @returns {Promise<{ id: string, title: string }>} the new session
  */
-async function forkSession(kind, id, { dir, sdk, title, upTo } = {}) {
+async function forkSession(kind, id, { dir, sdk, title, upTo, claudeDir = claudeConfigDir() } = {}) {
   if (kind === 'codex') throw new Error('Codex sessions cannot be forked here: Codex forks only in its own terminal (codex fork).');
   if (kind !== 'claude') throw new Error('Unknown agent: ' + kind);
   if (!id) throw new Error('This session has not started yet.');
   const api = sdk || await claudeSdk();
   if (typeof api.forkSession !== 'function') throw new Error('This version of the Claude Agent SDK cannot fork a session.');
   const name = cleanTitle(title) || undefined;
-  const got = await api.forkSession(id, Object.assign(await claudeWhere(api, id, dir), name ? { title: name } : {}, upTo && typeof upTo === 'string' ? { upToMessageId: upTo } : {}));
-  return { id: got && got.sessionId, title: name || '' };
+  const at = typeof upTo === 'string' ? upTo : '', live = at && claudeFiles(claudeDir)(id, dir), lead = live && await leadTrimmed(live, at);
+  if (lead) throw new Error(`What led to that answer was trimmed off this session's own file, and is in ${lead}. Fork from a later answer, or fork the whole session in the Sessions list.`);
+  // what was trimmed off it, looked for before the copy is made and again after: another window may trim the session meanwhile,
+  // or put a dated file beside it, and one that is gone by then went with the session, so the copy can't have it
+  const its = async () => (await keptBySession(claudeProjectsDir(claudeDir))).get(id) || [], before = await its();
+  const where = await claudeWhere(api, id, dir), got = await api.forkSession(id, Object.assign({}, where, name ? { title: name } : {}, at ? { upToMessageId: at } : {})), copy = got && got.sessionId;
+  try { if (copy) { const kept = await its(); await copyKept([...kept, ...before.filter((p) => !kept.some((k) => k.day === p.day && k.n === p.n))], copy); } } catch (err) {
+    try { await api.deleteSession(copy, where.dir ? where : undefined); } catch (_) { /* it stays, without them */ }
+    throw new Error(`The copy could not be given what was trimmed off the session, so there is none: ${err.message}`);
+  }
+  return { id: copy, title: name || '' };
 }
 
-async function deleteSession(kind, id, { dir, sdk, codex, run } = {}) {
+async function deleteSession(kind, id, { dir, sdk, codex, run, claudeDir = claudeConfigDir() } = {}) {
   if (!id) throw new Error('This session has not started yet.');
   if (kind === 'claude') {
     const api = sdk || await claudeSdk();
     if (typeof api.deleteSession !== 'function') throw new Error('This version of the Claude Agent SDK cannot delete a session.');
     const where = await claudeWhere(api, id, dir);
     await api.deleteSession(id, where.dir ? where : undefined);
+    await removeKept(claudeProjectsDir(claudeDir), id);   // and what was trimmed off it
   } else if (kind === 'codex') {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('Not a Codex session id: ' + id);   // --force takes a UUID only, and nothing else is passed to the program
     const exec = run || ((cmd, args) => new Promise((resolve, reject) => require('child_process').execFile(cmd, args, { timeout: 30000 }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim().split('\n').pop())) : resolve(out)))));
@@ -907,4 +929,4 @@ async function deleteSession(kind, id, { dir, sdk, codex, run } = {}) {
 /** A session's title in its agent's record. Codex gives a session no title of its own, so only Claude's is looked up. */
 async function titleOf(kind, id, o) { return kind === 'claude' ? titleOfClaude(id, o) : null; }
 
-module.exports = { claudeProjectDir, forkSession, codeModeCommands, codeModeResults, collabEvent, codexQuestions, agentName, codexRollout, codexTranscript, UsageTally, rolloutUsage, subagentEnds, addSubagentUsage, sessionUsage, claudeSessionUsage, claudeThreadUsage, deleteSession, titleOf, titleOfClaude, splitIde, listSessions, renameSession, loadTranscript, lastEntries, claudeEvents, claudeNotices, claudePhase, codexEvents, listClaude, listCodex, renameCodex, codexNames, parseRolloutHead, cleanTitle, ago, MAX_TITLE };
+module.exports = { claudeProjectsDir, claudeProjectDir, claudeFiles, claudeKnows, forkSession, codeModeCommands, codeModeResults, collabEvent, codexQuestions, agentName, codexRollout, codexTranscript, UsageTally, rolloutUsage, subagentEnds, addSubagentUsage, sessionUsage, claudeSessionUsage, claudeThreadUsage, deleteSession, titleOf, titleOfClaude, splitIde, listSessions, renameSession, loadTranscript, lastEntries, claudeEvents, claudeNotices, claudePhase, codexEvents, listClaude, listCodex, renameCodex, codexNames, parseRolloutHead, cleanTitle, ago, MAX_TITLE };

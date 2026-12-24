@@ -727,6 +727,85 @@ const S = vscode.TreeItemCollapsibleState;
       assert.ok(net.some((c) => c[0] === 'list'), 'fetched to draw');
       assert.ok(!t7.bg, 'nothing kept was drawn: no background fetch');
     }
+    // GitHub fails for an account's organizations alone (a limit, an outage), its repos read: that was taken for "in no
+    // organization", in the tree and on disk, so one with no repo pushed lately went from the sidebar and stayed away at
+    // the next start too (found 2026-12-23). The ones kept stand.
+    {
+      const dir = fs.mkdtempSync(path.join(tmp, 'orgs-'));
+      let orgs = ['acme'], pushed = [R('alpha/notes')];
+      const net = [];
+      const client = {
+        listOrgs: async () => { net.push('orgs'); if (orgs instanceof Error) throw orgs; return orgs; },
+        listRepos: async ({ sort }) => { net.push(sort); return sort === 'pushed' ? pushed : []; },
+      };
+      const mk = () => make({ accounts: { list: async () => [{ login: 'alpha', source: 'gh' }] }, clientFor: () => client, cache: createRepoCache(dir) });
+      const rows = async (t) => (await t.getChildren()).map((n) => t.getTreeItem(n)).map((i) => [i.label, i.iconPath.id, i.collapsibleState]);
+      const kept = () => createRepoCache(dir).getOwners('alpha');
+      const both = [['acme', 'organization', S.Expanded], ['alpha', 'account', S.Collapsed]], alone = [['alpha', 'account', S.Expanded]];
+      assert.deepStrictEqual(await rows(mk()), both);
+      for (const [name, error] of Object.entries({
+        'a limit': new GitHubError('rate', 403, 'API rate limit exceeded'),
+        'an outage': new GitHubError('other', 502, 'GitHub answered 502'),
+        'no network': new GitHubError('other', 0, 'Could not reach GitHub: fetch failed'),
+        'signed out': new GitHubError('auth', 401, 'Bad credentials'),
+        'single sign-on': new GitHubError('sso', 403, 'Resource protected by organization SAML enforcement.'),
+        'not an answer of GitHub\'s': new SyntaxError('Unexpected token \'<\''),
+      })) {
+        orgs = error;
+        const t = mk(); let fired = 0; t.onDidChangeTreeData(() => { fired++; });
+        assert.deepStrictEqual(await rows(t), both);
+        await t.bg;
+        assert.deepStrictEqual([await rows(t), fired], [both, 0], `${name}: the organization stays`);
+        t.refresh();
+        assert.deepStrictEqual(await rows(t), both, `${name}: after ⟳ too`);
+        assert.deepStrictEqual(kept().orgs, ['acme'], `${name}: and on disk`);
+      }
+      // the repos read beside them are drawn all the same
+      pushed = [R('alpha/notes'), R('alpha/new')];
+      const t8 = mk();
+      await t8.getChildren(); await t8.bg;
+      assert.deepStrictEqual(await rows(t8), both);
+      assert.deepStrictEqual(await labels(await ownerNode('alpha', t8), t8), ['notes', 'new', '...']);
+      // the next answer is taken: another organization joined, then none left
+      for (const [now, want] of [[['acme', 'umbrella'], ['acme', 'alpha', 'umbrella']], [[], ['alpha']]]) {
+        orgs = now;
+        const t = mk(); await t.getChildren(); await t.bg;
+        assert.deepStrictEqual([await labels(undefined, t), kept().orgs], [want, now]);
+      }
+      // GitHub fails for an account beside it, which is then drawn from what was kept, so both are read again after each
+      // drawing: the organizations this session has read of this one stand, not the ones kept when it started
+      createRepoCache(dir).setOwners('beta', { pushed: [R('beta/tool')], orgs: [] });
+      const down = { ...client, listRepos: async () => { throw new GitHubError('other', 502, 'GitHub answered 502'); } };
+      const two = make({ accounts: { list: async () => [{ login: 'alpha', source: 'gh' }, { login: 'beta', source: 'gh' }] }, clientFor: (login) => (login === 'beta' ? down : client), cache: createRepoCache(dir) });
+      orgs = ['acme'];
+      await two.getChildren(); await two.bg;
+      orgs = new GitHubError('rate', 403, 'API rate limit exceeded');
+      for (const when of ['this session has read them', 'read again without an answer']) {
+        assert.deepStrictEqual(await labels(undefined, two), ['acme', 'alpha', 'beta'], when);
+        await two.bg;
+      }
+
+      // nothing kept yet: the owners come from the repos, and no answer is kept as one, so they are asked for again
+      // before the next drawing, as at a first start
+      fs.rmSync(dir, { recursive: true });
+      orgs = new GitHubError('other', 502, 'GitHub answered 502');
+      const t9 = mk();
+      assert.deepStrictEqual([await rows(t9), kept()], [alone, undefined]);
+      assert.deepStrictEqual(await labels(await ownerNode('alpha', t9), t9), ['notes', 'new', '...'], 'its repos, no error');
+      orgs = ['acme'];
+      t9.redraw();
+      assert.deepStrictEqual(await rows(t9), both, 'the same window, drawn again');
+
+      // a token without read:org (each of VS Code's own sign-ins) is refused them. That is an answer: none, kept as such,
+      // so that a start still draws at once
+      orgs = new GitHubError('other', 403, 'You need at least read:org scope or user scope to list your organizations.');
+      t9.refresh();
+      assert.deepStrictEqual([await rows(t9), kept().orgs], [alone, []]);
+      net.length = 0;
+      const t10 = mk();
+      assert.deepStrictEqual([await rows(t10), net], [alone, []], 'drawn from what was kept, GitHub not waited for');
+      await t10.bg;
+    }
     console.log('TREE OK');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); fs.rmSync(tmp, { recursive: true, force: true }); process.exit(1); });

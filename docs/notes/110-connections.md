@@ -262,7 +262,8 @@ Microsoft's sign-in (`login.microsoftonline.com`), by `teams.signIn.method` (src
   retries"). A 401 that survives it, or a 403 on chats, is only logged. A 403 on teams shows "Channels need
   permissions this login doesn't have." (extension.js:344).
 - A refresh refused (the token expired or revoked, a password change, conditional access):
-  - deviceCode deletes its tokens on any refusal that isn't a 5xx (deviceCode.js:96-100);
+  - deviceCode deletes its tokens on any refusal that isn't a 5xx (deviceCode.js:96-100), *since 2026-12-23 only on an
+    error code of Microsoft's own ([gap 23](#gaps-teams))*;
   - tokenFile: a 400 or 401 means sign-in needed, and the file is kept (tokenStore.js:53);
   - editor: no silent session means sign-in needed.
 - Then the polls stop, and the lists give way to a "Sign in to Microsoft" button. The status says "Signed out: sign in
@@ -285,7 +286,9 @@ Microsoft's sign-in (`login.microsoftonline.com`), by `teams.signIn.method` (src
 From src/sender.js:38-65:
 
 - It shows as pending.
-- 429 or 503: it waits for Retry-After (5 s if none) and sends again, once, by itself.
+- 429 or 503: it waits for Retry-After (5 s if none) and sends again, once, by itself. Since 2026-12-23 not when that is
+  over a minute: "Not sent: Microsoft is busy. Try again in 5 minutes.", with Retry; after a 503, "May not have gone
+  out" in place of "Not sent".
 - A timeout, a network error or another 5xx: it looks for its own text among the 20 latest messages. If it isn't
   there, it says "Not sent (no answer from Teams)", with Retry.
 - Signed out: "Sign in needed", with Retry.
@@ -351,7 +354,8 @@ Paths start at `parts/repos/`.
 
 - No points left, or a 429: "Rate limited — try again at HH:MM" (tree.js:240), but nothing tries again then.
 - SSO gets an Authorize link (tree.js:239, 357).
-- Secondary limits and 5xx show GitHub's message. Test: test/github.test.js "errors are told apart".
+- Secondary limits and 5xx show GitHub's message. Test: test/github.test.js "errors are told apart". *Since 2026-12-23 a
+  secondary limit reads "Rate limited" too, with the time GitHub gives, if any.*
 
 ### git
 
@@ -756,7 +760,8 @@ Paths start at `parts/teams/`.
 22. The editor method refreshes with the same silent `getSession` (src/editorAuth.js:55), so a token Graph keeps
     refusing loops silently. There is no `onDidChangeSessions` listener and no handling of claims challenges.
 23. A device-code refresh answered with a 429, or any 4xx (from a proxy, say *(inferred)*), deletes the tokens
-    (src/deviceCode.js:97-100).
+    (src/deviceCode.js:97-100). **Fixed on 2026-12-23:** only an error code of Microsoft's own does, and after a 429
+    [the window waits](311-teams.sign-in.md#an-answer-that-isnt-about-the-sign-in-keeps-it-2026-12-23).
 24. Token refreshes have no timeout (deviceCode.js:39; src/tokenStore.js:48). A stalled one holds up every poll
     through the shared request in flight *(inferred: up to fetch's own limit of about 300 s)*.
 25. After a long outage the polls try only every 5 min, and Refresh runs only the chat poll again
@@ -789,7 +794,8 @@ Paths start at `parts/teams/`.
     and doesn't list it again until Refresh (parts/pull-requests/src/sync.js:94-99).
 34. `orgsOf` turns any error into an empty list of organizations for the session (parts/repos/src/tree.js:92-93).
     *Since 1.1.33 `fetchAccount` does, and keeps the empty list on disk too, over the one before, so the next start
-    draws it.*
+    draws it.* **Fixed on 2026-12-23:** only GitHub's refusal, to a token without `read:org`, counts as none; after any
+    other error [the ones known stand](510-repos.design.md#organizations-github-cant-be-asked-for-stay-2026-12-23).
 35. A clone that fails on a revoked token Repos has cached doesn't forget the token (parts/repos/src/extension.js:194),
     so tries keep failing until ⟳. A stalled clone holds up the one-at-a-time queue until Cancel
     (parts/repos/src/checkout.js:110-116) *(inferred)*.
@@ -824,7 +830,7 @@ What each said, with its line numbers from before:
     logged ([gap 21](#gaps-teams));
   - line 225 leaves the editor method out of "network down";
   - line 226: device-code tokens are deleted only on `invalid_grant`. The code deletes them on any refusal that isn't
-    a 5xx.
+    a 5xx *(no longer: [gap 23](#gaps-teams))*.
 - docs/notes/310-teams.design.md, lines 296-297 and 426, quote an older message for a token file.
 - docs/notes/510-repos.design.md, "Errors", leaves out network failures.
 - docs/notes/530-prs.design.md, lines 198-199: accounts are listed again after a round in which one
@@ -1474,7 +1480,7 @@ From stage 1's build:
     stays on its node in the tree. A read of an account's owners (their pushed repos and organizations) marks the
     account for every kind of error. Why: `Can't reach` is about reaching GitHub, not one repo answering 403. If
     wrong: a GitHub outage seen only below the owners shows on the tree's nodes but not on the page until the next
-    owners read.
+    owners read. *(As built, the organizations' read failing on its own marks nothing: seen 2026-12-23.)*
 44. **Agents' two rows,** `claude` and `codex` (since 1.1.34 a row per profile, by the same rules: [note
     230](230-profiles.how-a-tab-connects.md)), as the part knows them:
     - a row whose state comes from a check is not checked yet before any: the gateway with no key check for the

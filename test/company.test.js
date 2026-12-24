@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { companyFile, readCompany, OWN_SKILL_IDS, HOOK_EVENTS, STEPS_OFF_ALLOWED } =require('../src/company');
+const { companyFile, readCompany, OWN_SKILL_IDS, HOOK_EVENTS, STEPS_OFF_ALLOWED, TRIM_LEAST } =require('../src/company');
 
 const EXAMPLE = { name: 'Example Co',
   gateway: { name: 'Example Gateway', baseUrls: ['https://ai.example.com/llm-api', 'https://public.example.com/llm-api'],
@@ -64,7 +64,7 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
 assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null,
-  version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null });
+  version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: {} });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
 // one alone. A bad part is dropped with a note; the rest of the file loads
@@ -555,6 +555,25 @@ invalid({ ...clone(EXAMPLE), steps: { tools: 5 } }, 'steps.tools');
   assert.deepStrictEqual([c.newTabs, c.parts, c.activityBar], [{ codex: true }, { teams: true }, null]);
   assert.strictEqual(more.notes.length, 8, JSON.stringify(more.notes));
   assert.deepStrictEqual(STEPS_OFF_ALLOWED, ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase']);
+}
+
+// trimTranscripts: whether big old transcripts are trimmed, and by which limits (note 280), each alone; a bad one is dropped with a note
+{
+  const trims = (trimTranscripts) => { const r = read({ name: 'Acme', trimTranscripts }); return [r.company.trimTranscripts, r.notes]; };
+  assert.deepStrictEqual(trims({ enabled: true, days: 14, megabytes: 50 }), [{ enabled: true, days: 14, megabytes: 50 }, []]);
+  assert.deepStrictEqual(trims({ enabled: false }), [{ enabled: false }, []]);
+  assert.deepStrictEqual(trims({ days: 7, megabytes: 5 }), [{ days: 7, megabytes: 5 }, []]);
+  assert.deepStrictEqual(trims(null), [{}, []]);
+  assert.deepStrictEqual(trims(true), [{}, ['trimTranscripts: must be an object; it is ignored']]);
+  assert.deepStrictEqual(trims({ enabled: 'yes', days: 6, megabytes: '20', constructor: 9 }), [{}, [
+    'trimTranscripts.enabled: must be true or false; it is ignored',
+    'trimTranscripts.days: must be a number, 7 or more; it is ignored',
+    'trimTranscripts.megabytes: must be a number, 5 or more; it is ignored',
+    'trimTranscripts.constructor: not one of enabled, days, megabytes; it is ignored']]);
+  // the settings the company's values go to take the same ones
+  const of = (k) => require('../package.json').contributes.configuration.flatMap((c) => Object.entries(c.properties)).find(([id]) => id === 'agents.trimTranscripts.' + k)[1];
+  assert.deepStrictEqual([of('enabled').type, of('enabled').default], ['boolean', false]);
+  assert.deepStrictEqual(['days', 'megabytes'].map((k) => [of(k).type, of(k).minimum, of(k).default]), [['number', TRIM_LEAST.days, 7], ['number', TRIM_LEAST.megabytes, 20]]);
 }
 
 // the two copies are identical

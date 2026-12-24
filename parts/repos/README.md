@@ -38,7 +38,8 @@ REPOS                                [+ account] [⟳]
   keeps that owner out. Whatever you hid is listed under **Hidden**, the last row (only when something is
   hidden); the closed eye on one shows it again. The eye says what the row is, as on the PRs panel's rows.
   The accounts, and each one's recent repos and organizations, are kept on disk too, so a start draws these rows at
-  once from the last fetch and fetches them again in the background, every account at once, drawing them again only if something changed.
+  once from the last fetch and fetches them again in the background, every account at once, drawing them again only if
+  something changed. What GitHub can't be asked for then stays as it was.
 - **Recent repos.** Under an owner come the pinned repos, however many: the ones you opened or checked out in
   Gannet first, then the ones checked out on this machine, most recently worked on first (the last commit,
   checkout, pull or staging in that checkout). A copy on this machine is pinned unless you unpin it. GitHub's

@@ -37,6 +37,8 @@ So Agentic Works keeps track, from a person's very first start, of what they cha
   - which of the walkthrough's optional steps the company's people see;
   - the icons that open a Claude tab (the New Claude Tab buttons, the + menu's Claude entry) shown or hidden, and so
     Codex's. *(Sean: "it's icons to open claude chat tab, for instance")*
+  - since 2026-12-23, whether big old Claude transcripts are trimmed, after how many days and above what size
+    ([note 280](280-sessions.trim-transcripts.md)). *(Sean: "allow individual or company to opt in/out")*
 - **One file, everything in it.** Publish writes a single file that holds the company file and every file it points
   to: icons, the key command's and sign-ins' scripts, skills, hooks. *(Sean: "publish should be everything. maybe a
   single file")*
@@ -219,7 +221,8 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   `published` (`at`, `by`: when, and from which Agentic Works; Publish writes it), `parts` (`agents`, `email`, `jira`,
   `pullRequests`, `repos`, `teams`, each true or false), `statusBar` (true or false), `newTabs` (`claude`, `codex`,
   each true or false), `stepsOff`, and `activityBar`, read by Agentic Works too now. A bad value in one is dropped
-  with a note; the rest loads. *(my call)*
+  with a note; the rest loads. *(my call)* Since 2026-12-23 also `trimTranscripts` (`enabled`, `days`, `megabytes`,
+  each alone: [note 280](280-sessions.trim-transcripts.md)).
 - **Steps that can be left out** (`stepsOff`): `email`, `secrets`, `skillPack`, `claude`, `tools`, `codebase`, those
   with Not Now. A step left out is not shown, doesn't count toward the walkthrough's finish, and has no Connections
   row (that row filter is in `Connections.shown()`, `src/connections.js`). `[]` is a company value, every step shown;
@@ -239,8 +242,11 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   in its own state there ([below](#a-record-for-each-install-2026-12-23)); mode 0600, written to a temp file and
   renamed in, and only when it changed. It holds `userDir`, the User folder of the VS Code whose settings it is about;
   `chosen`, the person's value for each tracked thing they changed; and `written`, the value that is no change of
-  theirs: what Agentic Works last wrote itself, or the company's value where the setting had it already. Tracked: the
-  six part switches, `workbench.statusBar.visible`, the two tab buttons, `stepsOff` and the activity bar. A value that
+  theirs: what Agentic Works last wrote itself, or the company's value where the setting had it already. The installer
+  reads `userDir` and `chosen` too, to leave a status bar the person turned back on
+  ([note 810](810-install.installer.md)); a test runs it on a record written here *(2026-12-23)*. Tracked: the
+  six part switches, `workbench.statusBar.visible`, the two tab buttons, `stepsOff`, the activity bar, and since
+  2026-12-23 the three settings that trim old transcripts ([note 280](280-sessions.trim-transcripts.md)). A value that
   equals the company's, or with the company setting nothing Agentic Works' default, takes the choice out, and the
   person follows the company again. With no choice recorded, one that equals `written` is Agentic Works' own. Any other
   is the person's choice. *(my call)* Agentic Works' default for the status bar is off (what the installer writes), not

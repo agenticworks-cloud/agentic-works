@@ -1992,6 +1992,56 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     nm().focus(); key(nm(), 'Escape'); assert.deepStrictEqual([$('#menu'), d.activeElement], [null, $('#add')], 'Escape: closed, nothing opened');
     host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
   }
+  // the editor tab's + has the sessions to go back to under the profiles (Sean, 2026-12-23, of the + and the clock: "can
+  // we merge into one icon?"): the host's openNewTab says so, and its recent has them once they are read
+  {
+    const nm = () => $('#menu .newname'), labels = () => menuItems().map((i) => i.label), heads = () => $$('#menu .h').map((n) => n.textContent), notes = () => $$('#menu > .note').map((n) => n.textContent), ALL = 'All sessions…';
+    const R = [{ key: 'claude:c1', kind: 'claude', title: 'works5', when: '2h' }, { key: 'codex:x1', kind: 'codex', title: 'dependabot', when: '5h' }];
+    const plus = () => { if ($('#menu')) key(d, 'Escape'); host({ type: 'openNewTab', recent: true }); }, send = (rows, failed = []) => host({ type: 'recent', rows, failed });
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES }); out.length = 0;
+    plus();
+    assert.deepStrictEqual([heads(), labels(), notes()], [['New tab on', 'Go back to'], [...NEW_ROWS, ALL], ['Reading…']], 'drawn at once');
+    assert.strictEqual($('#menu .h:nth-of-type(n+2)').previousElementSibling.className, 'msep', 'a line between the two');
+    // they come: the name half typed, its caret and the focus are left alone
+    nm().value = 'Half'; nm().setSelectionRange(1, 3); $('#menu').getBoundingClientRect = () => ({ width: 249.2 }); send(R);
+    assert.deepStrictEqual([$('#menu').style.width, $('#menu').style.boxSizing], ['250px', 'border-box'], 'as wide as it opened: a long name doesn\'t push it past the window\'s edge');
+    assert.deepStrictEqual([labels(), notes(), nm().value, d.activeElement, nm().selectionStart, nm().selectionEnd], [[...NEW_ROWS, 'works5', 'dependabot', ALL], [], 'Half', nm(), 1, 3]);
+    const past = () => menuItems().slice(NEW_ROWS.length, -1);
+    assert.deepStrictEqual(past().map((i) => [i.hint, i.n.title, i.n.querySelector('.mk .k').className, i.n.getAttribute('aria-haspopup')]), [['2h', 'works5', 'k glyph claude', null], ['5h', 'dependabot', 'k glyph codex', null]], 'its vendor\'s mark, its age, no models');
+    // the arrow keys go through them; Enter opens the one; its tab keeps its own name, whatever is typed
+    key(nm(), 'ArrowUp'); assert.strictEqual(d.activeElement, menuItems().pop().n, '↑ from the box: the last row');
+    key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement, past()[1].n);
+    key(d.activeElement, 'Enter'); assert.deepStrictEqual([out.splice(0), $('#menu')], [[{ type: 'openRecent', key: 'codex:x1' }], null]);
+    plus(); assert.deepStrictEqual(notes(), ['Reading…'], 'read again each time'); send(R);
+    pickItem('works5'); assert.deepStrictEqual(out.splice(0), [{ type: 'openRecent', key: 'claude:c1' }]);
+    plus(); send(R); pickItem(ALL); assert.deepStrictEqual(out.splice(0), [{ type: 'history' }]);
+    // Enter in the box is a new tab still
+    plus(); send(R); key(nm(), 'Enter'); assert.deepStrictEqual(out.splice(0), [{ type: 'new', kind: PROFILES[0].vendor, profile: PROFILES[0].id }]);
+    // a list drawn again, as the profiles change, keeps them, and the focus on the same one; so does one not read yet
+    plus(); send(R); past()[1].n.focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] });
+    assert.deepStrictEqual([labels().slice(-3), d.activeElement], [['works5', 'dependabot', ALL], menuItems().slice(-2)[0].n]);
+    menuItems().pop().n.focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+    assert.strictEqual(d.activeElement, menuItems().pop().n);
+    plus(); send([R[0], Object.assign({}, R[0], { key: 'claude:c2' })]); past()[1].n.focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] });
+    assert.strictEqual(d.activeElement, menuItems().slice(-2)[0].n, 'of two with one name, the same one');
+    menuItems().pop().n.focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+    assert.strictEqual(d.activeElement, menuItems().pop().n);
+    plus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] }); assert.deepStrictEqual(notes(), ['Reading…']);
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+    // none, or not read: said, and All sessions… stays
+    send([]); assert.deepStrictEqual([labels(), notes()], [[...NEW_ROWS, ALL], ['No closed sessions in this folder.']]);
+    plus(); send([], ['claude', 'codex']); assert.deepStrictEqual([labels(), notes()], [[...NEW_ROWS, ALL], ['The sessions of Claude Code and Codex could not be read.']]);
+    plus(); send(R.slice(0, 1), ['codex']); assert.deepStrictEqual([labels().slice(-2), notes()], [['works5', ALL], ['The sessions of Codex could not be read.']]);
+    plus(); send([{ key: 'claude:c9', kind: 'claude', title: '', when: '' }]); assert.strictEqual(labels().slice(-2)[0], '(untitled)');
+    // closed before they come, or another list open: nothing drawn
+    key(d, 'Escape'); send(R); assert.strictEqual($('#menu'), null);
+    $('#t-model').click(); const other = labels(); send(R); assert.deepStrictEqual(labels(), other); key(d, 'Escape');
+    // the strip's + and the sidebar's have none, after an editor tab's too
+    plus(); key(d, 'Escape'); $('#add').click(); assert.deepStrictEqual([labels(), heads()], [NEW_ROWS, ['New tab on']]);
+    send(R); assert.deepStrictEqual(labels(), NEW_ROWS); key(d, 'Escape');
+    plus(); key(d, 'Escape'); host({ type: 'openNewTab' }); assert.deepStrictEqual(labels(), NEW_ROWS); key(d, 'Escape');
+    out.length = 0;
+  }
   // the sidebar, too narrow for a list beside its row: the mouse passing over a row opens none; its › or → opens it in the
   // list's place, the list hidden, its first row the way back; ← or that row go back, a level at a time (Sean,
   // 2026-12-10: "the drill down menu overlaps and it becomes really not usable")
@@ -2141,6 +2191,30 @@ $('#past .refresh').click(); assert.deepStrictEqual(out.pop(), { type: 'pastRefr
 // the last row of the explorer, whatever tab shows, is Settings; a click asks the host for them
 assert.deepStrictEqual($$('#past > *').pop().textContent, 'Settings', 'Settings, last');
 $$('#past > *').pop().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'openSettings' }]);
+// above it on the Sessions tab, the switch that trims big old transcripts (note 280), in the words of its settings; a
+// session's row says on hover how big its file is and what was trimmed off it
+{
+  const line = () => $('#past .trim'), sw = () => line().querySelector('[role="switch"]'), says = () => [line().querySelector('.t').textContent, sw().getAttribute('aria-checked')];
+  assert.strictEqual(line(), null, 'a host that says nothing of it: no switch');
+  const past = (trim) => host({ type: 'past', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/w/c1.jsonl', size: '21 MB, and 2 dated files up to 2026-12-08' }], trim });
+  past({ enabled: false, days: 7, megabytes: 20 });
+  assert.strictEqual($('#past .row').title, 'gate run\n/w/c1.jsonl\n21 MB, and 2 dated files up to 2026-12-08');
+  assert.deepStrictEqual([says(), $$('#past > *').slice(-2).map((n) => n.className), sw().title], [['Trim transcripts over 20 MB to 7 days', 'false'], ['trim', 'settings'], 'Off: click to turn on']);
+  assert.strictEqual(line().querySelector('.t').title, 'A Claude session\'s transcript over 20 MB is trimmed to its last 7 days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files: nothing is lost. Click to change the days or the size.');
+  sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimChoice', on: true }]);
+  assert.deepStrictEqual(says()[1], 'false', 'as it is until the host says it changed');
+  // the host's word changes the line alone: the list, its search and the keyboard stay where they are
+  const row = $('#past .row'); sw().focus(); host({ type: 'trim', trim: { enabled: true, days: 14, megabytes: 50 } });
+  assert.deepStrictEqual([says(), $('#past .row') === row, d.activeElement === sw()], [['Trim transcripts over 50 MB to 14 days', 'true'], true, true]);
+  $('#past input').focus(); host({ type: 'trim', trim: { enabled: true, days: 14, megabytes: 60 } });
+  assert.deepStrictEqual([says()[0], d.activeElement === $('#past input')], ['Trim transcripts over 60 MB to 14 days', true], 'nor does it take the keyboard');
+  sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimChoice', on: false }]);
+  line().querySelector('.t').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimSettings' }], 'its words open the settings');
+  // on no other tab; a change meanwhile shows once the sessions do
+  const tab = (name) => $$('#past .etab').find((b) => b.textContent.startsWith(name)).click();
+  tab('Skills'); assert.strictEqual(line(), null); host({ type: 'trim', trim: { enabled: false, days: 30, megabytes: 5 } }); assert.strictEqual(line(), null);
+  tab('Sessions'); assert.deepStrictEqual(says(), ['Trim transcripts over 5 MB to 30 days', 'false']); out.length = 0;
+}
 // the explorer's other tabs: what Claude Code (and Codex, for MCP) load here. A tab shows its list across the view; the choice
 // is told to the host, which keeps it; the search searches the tab showing; a click opens the file, at its entry where known
 host({ type: 'past', tab: 'sessions', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false }], skills: [

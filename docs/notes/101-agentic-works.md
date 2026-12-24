@@ -3439,7 +3439,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   built on one-switch, merged locally into main in `61f7b697` and included in 1.1.51)*:
   - *Where:* every on/off switch: the Skills tab's (a skill's, and the catalog's), a Claude tab's codebase-search panel
     (the machine's and each folder's), the Permissions tab's, and the Repos part's (a workspace's or a copy's
-    switches, and Search in a repo's tab and a workspace's). Each stays where it was; only its look changed.
+    switches, and Search in a repo's tab and a workspace's). Each stays where it was; only its look changed. Since
+    2026-12-23 also the one under the Sessions list, which trims old transcripts (note
+    [280](280-sessions.trim-transcripts.md)).
   - *The look:* a box 28 by 14 pixels with corners of 2, and a square knob of 8. Off, the knob is at the left and grey,
     the box in the theme's checkbox colours; on, the knob is at the right in the button's foreground colour, the box
     in the button colour; neither (an All row whose rows differ), a dashed box with the knob half way. It is centred on
@@ -3526,6 +3528,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Publishing ([note 822](822-company.publishing-the-file.md)) was in the Command Palette and behind a link in a
   setting's description. The button is at the top of the page, beside Check all, with or without a company file. Publish
   also asks for the company's icon when the file names none *("what do we do with company icon?")*.
+- **One icon, the +, for a new tab and for going back to a session** *(Sean, 2026-12-23, of the + and the clock at the
+  top right of a chat tab: "can we merge into one icon?"; built on works8, merged locally into main in `46c17fa1` and
+  included in 1.1.56)*. The + list has the five most recent closed sessions under its profiles, and **All sessions…**
+  for the rest; the clock is gone, and `Agents: Sessions…` is in the ⋯ menu
+  ([note 221](221-tab.new-fork-and-copy.md#the-list)).
 
 ## Left to the builder
 

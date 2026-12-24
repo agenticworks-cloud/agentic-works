@@ -7,6 +7,16 @@
 
 const RESTORE_GRACE_MS = Number(process.env.PIGEON_RESTORE_GRACE_MS) > 0 ? Number(process.env.PIGEON_RESTORE_GRACE_MS) : 4000;   // shortened by tests
 
+// A tab's label ends in DRAFT while its page has a typed, unsent draft: a character that shows as nothing. VS Code
+// keeps a tab's label over a reload, with what its page kept, the draft too, and of a tab it brought back and hasn't
+// shown the label is all it tells: so one with a draft is known, though all read alike (note 320, "A draft in a waiting
+// tab"). Versions before that mark kept the word of a draft in the saved list alone, by its thread. Until such a draft
+// has been seen (`unseen`), the label of a tab without one ends in CLEAN, which shows as nothing too: a tab with neither
+// mark is from before, and may be the one.
+const DRAFT = '\u2060', CLEAN = '\u2063';
+const marked = (label) => label.endsWith(DRAFT) || label.endsWith(CLEAN);
+const titleIn = (label) => (marked(label) ? label.slice(0, -1) : label);
+
 /**
  * @param o.state      a Memento (context.workspaceState); without one nothing is kept
  * @param o.key        its key
@@ -15,22 +25,29 @@ const RESTORE_GRACE_MS = Number(process.env.PIGEON_RESTORE_GRACE_MS) > 0 ? Numbe
  * @param o.graceMs    the wait for VS Code to restore its tabs
  */
 function createSavedTabs(o) {
-  const state = o.state;
-  let entries = (state && Array.isArray(state.get(o.key)) && state.get(o.key)) || [];   // [{ id, data, title, paneled }]
+  const state = o.state, UNSEEN = o.key + '.unseen';
+  const kept = (key) => { const list = state && state.get(key); return Array.isArray(list) ? list : []; };
+  const without = ({ dirty, ...e }) => e;   // an entry's `dirty` is the word of the page its tab has now: not kept
+  // the threads whose draft, left by a version before the marks, he hasn't seen since
+  const unseen = new Set([...kept(UNSEEN), ...kept(o.key).filter((e) => e.dirty).map((e) => e.id)]);
+  let entries = kept(o.key).map(without);   // [{ id, data, title, paneled }]
   let closing = false, timer = null, tabsSub = null;
-  const save = () => { if (state) state.update(o.key, entries.length ? entries : undefined); };
+  function save() {
+    if (!state) return;
+    state.update(o.key, entries.length ? entries.map(without) : undefined);
+    state.update(UNSEEN, unseen.size ? [...unseen] : undefined);
+  }
   const find = (id) => entries.find((e) => e.id === id);
 
   const ours = (t) => !!(t && t.input && typeof t.input.viewType === 'string' && t.input.viewType.endsWith(o.viewType));
 
-  /** Tabs of this type in the editor groups that have no page yet: the ones VS Code will restore when shown. */
+  /** The tabs of this type in every editor group. */
+  const inEditor = () => ((o.tabGroups && o.tabGroups.all) || []).flatMap((g) => (g.tabs || []).filter(ours));
+
+  /** The titles of those that have no page yet: the ones VS Code will restore when shown. */
   function waitingTitles(openTitles) {
-    const all = [];
-    for (const g of (o.tabGroups && o.tabGroups.all) || []) {
-      for (const t of g.tabs || []) if (ours(t)) all.push(t.label);
-    }
-    const open = openTitles.slice();
-    return all.filter((label) => { const i = open.indexOf(label); if (i < 0) return true; open.splice(i, 1); return false; });
+    const open = openTitles.map(titleIn);
+    return inEditor().map((t) => titleIn(t.label)).filter((label) => { const i = open.indexOf(label); if (i < 0) return true; open.splice(i, 1); return false; });
   }
 
   return {
@@ -42,27 +59,40 @@ function createSavedTabs(o) {
       save();
     },
     retitled(id, title) { const e = find(id); if (e && e.title !== title) { e.title = title; save(); } },
-    /** The tab's page has a typed, unsent draft (or no longer has): kept, so a tab brought back with no page is known to. */
-    dirtied(id, on) { const e = find(id); if (e && !!e.dirty !== !!on) { e.dirty = !!on; save(); } },
+    /** The tab's page has a typed, unsent draft (or no longer has). */
+    dirtied(id, on) { const e = find(id); if (e) e.dirty = !!on; },
+    /** The label of a tab with a page, which has a typed, unsent draft or none. */
+    label: (title, draft) => title + (draft ? DRAFT : unseen.size ? CLEAN : ''),
+    /** VS Code brought a page back with a draft, in a tab with this label. */
+    draftBack(id, label) { if (!marked(label) && unseen.delete(id)) save(); },
+    /**
+     * The tabs of this type in the editor that closeWaiting may close. Ask before opening a tab or showing one again,
+     * not after: VS Code reports a new tab in several messages (the tab, then that it is in front, then its panel's
+     * column), and until the second it looks like one left waiting. A panel about to be shown again (`shown`) keeps its
+     * own tab, the one in front in its column. When it is behind another tab, or its column isn't known yet, its own
+     * can't be told from the others, as all are labelled alike: then none may be closed, and those that wait go when
+     * the next one opens.
+     */
+    others(shown) {
+      const all = inEditor();
+      if (!shown) return all;
+      const own = shown.visible && all.find((t) => t.isActive && t.group.viewColumn === shown.viewColumn);
+      return own ? all.filter((t) => t !== own) : [];
+    },
     /**
      * One thread tab at a time (note 320): the tabs of this type VS Code brought back after a reload but hasn't shown,
-     * which have no page to close, are closed in the editor, all but the tab in front in `column` (the one just opened).
-     * None is when an entry with no page may hold a draft: which waiting tab is which can't be told, as all are labelled
-     * alike. The caller closes its own pages first, and calls this only when none of them is left but the one kept.
+     * which have no page to close, are closed in the editor: `tabs`, what others() gave before the one kept was opened
+     * or shown. One whose label tells of a draft stays, and while one from before the marks is unseen, so does each tab
+     * with neither. None goes while an open page has a draft: its own tab's label may not tell of it yet, which tab is
+     * which is a guess, and a wrong one would cost the draft. The caller closes its own pages with none first.
      */
-    closeWaiting(isOpen, column) {
-      if (entries.some((e) => e.dirty && !isOpen(e.id))) return;
-      // the entries with no page go too: their tabs close here, and none is opened again after the wait
-      const left = entries.filter((e) => isOpen(e.id));
-      if (left.length !== entries.length) { entries = left; save(); }
-      if (!(o.tabGroups && o.tabGroups.close)) return;
-      for (const g of o.tabGroups.all || []) {
-        const front = column === undefined ? g === o.tabGroups.activeTabGroup : g.viewColumn === column;
-        for (const t of g.tabs || []) {
-          if (!ours(t) || (front && t.isActive)) continue;
-          Promise.resolve().then(() => o.tabGroups.close(t)).catch(() => { /* already closed */ });
-        }
-      }
+    closeWaiting(isOpen, tabs) {
+      if (entries.some((e) => e.dirty)) return;
+      if (inEditor().every((t) => marked(t.label))) unseen.clear();   // no tab is left from before the marks
+      entries = entries.filter((e) => isOpen(e.id));   // those with no page go too, so none is opened again after the wait
+      save();
+      const closes = (t) => !t.label.endsWith(DRAFT) && (marked(t.label) || !unseen.size);
+      for (const t of tabs) if (closes(t)) Promise.resolve().then(() => o.tabGroups.close(t)).catch(() => { /* already closed */ });
     },
     /** The user closed the tab (not the window, nor a switch-off): it is forgotten. */
     closed(id) {
@@ -86,7 +116,7 @@ function createSavedTabs(o) {
      */
     forgetAll() {
       clearTimeout(timer); timer = null;
-      entries = [];
+      entries = []; unseen.clear();
       save();
       if (!(o.tabGroups && o.tabGroups.close)) return;
       for (const g of o.tabGroups.all || []) {
@@ -111,7 +141,7 @@ function createSavedTabs(o) {
           let changed = false;
           for (const t of (ev && ev.closed) || []) {
             if (!ours(t)) continue;
-            const i = entries.findIndex((e) => e.title === t.label && !r.isOpen(e.id));
+            const i = entries.findIndex((e) => e.title === titleIn(t.label) && !r.isOpen(e.id));
             if (i >= 0) { entries.splice(i, 1); changed = true; }
           }
           if (changed) save();

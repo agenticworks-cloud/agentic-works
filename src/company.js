@@ -465,7 +465,9 @@ function icons(v, home, dir, notes) {
 // version: a whole number, 0 or more; published: { at, by } (informational); parts: which parts are on (booleans);
 // statusBar: whether the status bar item shows; newTabs: whether a new-tab button shows, per agent; stepsOff: the steps
 // with Not Now that are left out (null: the file says nothing; []: every step shows);
-// activityBar: the activity bar's items, by the installer's names.
+// activityBar: the activity bar's items, by the installer's names; trimTranscripts: whether a Claude tab trims a big old
+// transcript, to how many days and when over how many MB (note 280), each alone.
+const TRIM_LEAST = { days: 7, megabytes: 5 };   // the least of each, as the settings have it
 const STEPS_OFF_ALLOWED = ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase'];
 const PART_KEYS = ['agents', 'email', 'jira', 'pullRequests', 'repos', 'teams'];
 const NEW_TAB_KEYS = ['claude', 'codex'];
@@ -492,8 +494,22 @@ function nameList(v, allowed, at, notes) {
   return [...new Set(v)];
 }
 
+function trimTranscripts(v, notes) {
+  const out = {}, at = 'trimTranscripts';
+  if (v === undefined || v === null) return out;
+  if (!isObject(v)) { notes.push(`${at}: must be an object; it is ignored`); return out; }
+  for (const k of Object.keys(v)) {
+    const limit = Object.prototype.hasOwnProperty.call(TRIM_LEAST, k);
+    if (k !== 'enabled' && !limit) notes.push(`${at}.${k}: not one of enabled, ${Object.keys(TRIM_LEAST).join(', ')}; it is ignored`);
+    else if (!limit && typeof v[k] !== 'boolean') notes.push(`${at}.${k}: must be true or false; it is ignored`);
+    else if (limit && !(typeof v[k] === 'number' && v[k] >= TRIM_LEAST[k])) notes.push(`${at}.${k}: must be a number, ${TRIM_LEAST[k]} or more; it is ignored`);
+    else out[k] = v[k];
+  }
+  return out;
+}
+
 function publishing(data, notes) {
-  const out = { version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null };
+  const out = { version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: trimTranscripts(data.trimTranscripts, notes) };
   if (data.version !== undefined) {
     if (Number.isInteger(data.version) && data.version >= 0) out.version = data.version;
     else notes.push('version: must be a whole number, 0 or more; it is ignored');
@@ -647,4 +663,4 @@ function companyEmailEnv(company, value) {
   return v && company.email.env ? { [company.email.env]: v } : {};
 }
 
-module.exports = { SKILL_PACK_IDS, STEPS_OFF_ALLOWED, companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS, HOOK_EVENTS };
+module.exports = { SKILL_PACK_IDS, STEPS_OFF_ALLOWED, TRIM_LEAST, companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY, OWN_SKILL_IDS, HOOK_EVENTS };

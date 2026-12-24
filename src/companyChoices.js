@@ -3,12 +3,14 @@
 // theirs and is kept; one they left alone takes the company file's value. Each install (installOf) keeps a record,
 // { userDir, chosen: { key: value }, written: { key: value } }: userDir is the User folder of the VS Code whose settings
 // it is about, chosen is what the person set, written is what is no choice of theirs: what Agentic Works last wrote
-// itself, or the company's value where a setting had it already.
+// itself, or the company's value where a setting had it already. The installer reads userDir and chosen too
+// (agentic-works-install-helper, _own_choices).
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
+const { TRIM_LEAST } = require('./company');
 
 const PART_IDS = ['agents', 'email', 'jira', 'pullRequests', 'repos', 'teams'];
 
@@ -21,6 +23,9 @@ FIELDS['workbench.statusBar.visible'] = { at: ['statusBar'], is: isBoolean };
 FIELDS['agenticWorks.agents.claudeTabButton'] = { at: ['newTabs', 'claude'], is: isBoolean };
 FIELDS['agenticWorks.agents.codexTabButton'] = { at: ['newTabs', 'codex'], is: isBoolean };
 FIELDS['agenticWorks.getStarted.stepsOff'] = { at: ['stepsOff'], is: Array.isArray };   // null: the company sets nothing; []: every step shows
+// big old transcripts trimmed (note 280): the switch, and the days and MB it goes by, each a choice of its own
+FIELDS['agents.trimTranscripts.enabled'] = { at: ['trimTranscripts', 'enabled'], is: isBoolean };
+for (const [k, least] of Object.entries(TRIM_LEAST)) FIELDS[`agents.trimTranscripts.${k}`] = { at: ['trimTranscripts', k], is: (v) => typeof v === 'number' && v >= least };
 // The activity bar, by the company file's names: one key, the whole list of shown icons in order (a change to any
 // icon makes the whole bar the person's). No VS Code setting: it is in VS Code's state database, read at start and
 // written by a helper once VS Code has exited (activityBarAtStart).

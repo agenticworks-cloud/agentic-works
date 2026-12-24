@@ -139,7 +139,9 @@ keep out of the new one's way, so for each, the new version keeps out of the old
   test doesn't know the new path: at its start it puts its own entries back beside the new ones. The new version takes
   them out again when it next installs: at its next start, or when Claude's `settings.json` changes while it runs.
   Inside a tab both step aside, as now, and the tab's own check runs. *(My call: two checks on one call each rewrite its
-  output from the same original, and only one rewrite can be kept.)*
+  output from the same original, and only one rewrite can be kept.)* Since 2026-12-23 the one set is there only while
+  the check is on somewhere ([note 720](720-secrets.tool-output.md#where-it-runs), **Off**); with it off, the older
+  version's come out all the same, and the new version's with them.
 - **The windows' sockets** (note 721). Each version's windows open their sockets in its own folder. The new version's
   `aw-secret`, `aw-mcp-filter` and output check ask the windows in the new folder and, while the old one is there,
   those in it too; they delete nothing there. A window not yet reloaded shares its kind's storage with the new version,
@@ -486,7 +488,8 @@ now waits only while a window runs an older version: one not reloaded since its 
 - **Noticing a change to Claude's `settings.json`.** Each window of the new version looks at its settings file every 5
   seconds (`fs.watchFile`). It installs its entries again only when the file has entries of the older program, or none
   of its own: a Node path other than its own in them isn't a change, or two kinds of VS Code would take turns writing
-  theirs.
+  theirs. Since 2026-12-23, none of its own counts only while the secret check is on somewhere, as they are out
+  otherwise ([note 720](720-secrets.tool-output.md#where-it-runs), **Off**).
 - **What the clean-up deletes**: `~/.chirp`, `~/.jay`, `~/.cache/perch`, `~/.cache/kestrel`, `~/.local/share/perch`,
   `~/.cache/agentic-works/email`, `~/.cache/agentic-works/repo-pages`, the three old records in each Claude config
   folder (a link is removed, not followed), and the old own skills' record.

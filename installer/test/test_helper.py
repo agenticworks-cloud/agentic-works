@@ -59,10 +59,11 @@ class _Case(unittest.TestCase):
         self.user = self.tmp / "User"
         self.exts = self.tmp / "extensions"
         self.company = self.tmp / "company" / "company.json"  # none unless a test writes it: never the developer's own
+        self.home = self.tmp / "home"  # what Agentic Works keeps there (own-choices/): never the developer's own
         env = mock.patch.dict(
             "os.environ",
             {"AGENTIC_WORKS_VSCODE_USER_DIR": str(self.user), "AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR": str(self.exts),
-             "AGENTIC_WORKS_COMPANY_FILE": str(self.company)},
+             "AGENTIC_WORKS_COMPANY_FILE": str(self.company), "HOME": str(self.home)},
         )
         env.start()
         self.addCleanup(env.stop)
@@ -73,8 +74,29 @@ class _Case(unittest.TestCase):
             code = self.h.main(list(argv))
         return code, out.getvalue()
 
+    def note_choices(self, data: object, install: str = "") -> Path:
+        """What Agentic Works keeps of the person's own choices, in the test's home (note 822): an install's record, by
+        its id (since 1.1.55), or else the one record of 1.1.51 to 1.1.54."""
+        kept = self.home / ".config" / "agentic-works"
+        noted = kept / "own-choices" / f"{install}.json" if install else kept / "own-choices.json"
+        noted.parent.mkdir(parents=True, exist_ok=True)
+        noted.write_text(json.dumps(data))
+        return noted
+
 
 class SettingsTests(_Case):
+    RECORD = Path("globalStorage", "agenticworks.agentic-works", "installer.json")  # what the helper keeps, in User
+
+    def settings(self) -> dict:
+        return json.loads((self.user / "settings.json").read_text())
+
+    def put_back(self, *keys: str) -> dict:
+        """Settings put back to VS Code's default, from a menu or in the Settings editor: VS Code takes the key out of
+        the file rather than write the default (read in 1.148's updateValue, 2026-12-23). Returns what is left."""
+        left = {k: v for k, v in self.settings().items() if k not in keys}
+        (self.user / "settings.json").write_text(json.dumps(left))
+        return left
+
     def test_settings_written_on_empty(self) -> None:
         code, _ = self.run_cli("vscode-settings")
         self.assertEqual(code, 0)
@@ -93,9 +115,188 @@ class SettingsTests(_Case):
             },
         )
 
+    def test_a_setting_put_back_to_vscodes_default_stays_so(self) -> None:
+        # found 2026-12-22: the status bar or the layout icons, turned back on, were hidden again by every update
+        self.assertEqual(self.run_cli("vscode-settings")[0], 0)
+        for key in self.h.WANTED_SETTINGS:  # one after another, to the last: `{}` is left
+            with self.subTest(key):
+                left = self.put_back(key)
+                self.assertNotIn(key, left)
+                for _ in range(2):  # the next update, and the one after it
+                    self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"))
+                    self.assertEqual(self.settings(), left)
+        self.assertEqual(self.settings(), {})
+
+    def test_codebase_search_put_back_to_its_default_stays_off(self) -> None:
+        # a company's setup asks for it at every run
+        self.run_cli("vscode-settings", "--codebase-search")
+        self.assertEqual(self.run_cli("vscode-settings", "--codebase-search"), (0, "already set\n"), "on, as asked")
+        self.run_cli("vscode-settings")  # a run that doesn't ask forgets nothing
+        self.put_back("agents.codebaseIndex.enabled", "workbench.statusBar.visible")
+        # nothing to write, and what was asked for isn't so: it says that too
+        said = (0, "already set; codebase search left off\n")
+        self.assertEqual(self.run_cli("vscode-settings", "--codebase-search"), said)
+        self.assertNotIn("agents.codebaseIndex.enabled", self.settings())
+        # turned off by its command, which writes false
+        off = dict(self.settings(), **{"agents.codebaseIndex.enabled": False})
+        (self.user / "settings.json").write_text(json.dumps(off))
+        self.assertEqual(self.run_cli("vscode-settings", "--codebase-search"), said)
+        self.assertEqual(self.settings(), off)
+        self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"), "not asked for: nothing to say of it")
+
+    def test_a_look_an_earlier_installer_wrote_is_remembered_from_the_next_run_on(self) -> None:
+        self.user.mkdir()
+        (self.user / "settings.json").write_text(json.dumps(dict(self.h.WANTED_SETTINGS)))
+        self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"))
+        left = self.put_back("workbench.layoutControl.enabled")
+        self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"))
+        self.assertEqual(self.settings(), left)
+
+    def test_a_setting_of_the_users_own_is_remembered_too(self) -> None:
+        self.user.mkdir()
+        (self.user / "settings.json").write_text(json.dumps({"workbench.activityBar.location": "bottom"}))
+        self.run_cli("vscode-settings")
+        self.assertEqual(self.settings()["workbench.activityBar.location"], "bottom")
+        left = self.put_back("workbench.activityBar.location")
+        self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"))
+        self.assertEqual(self.settings(), left)
+
+    def test_a_key_new_to_the_look_is_added_where_the_others_were_written(self) -> None:
+        older = {k: v for k, v in self.h.WANTED_SETTINGS.items() if k != "workbench.layoutControl.enabled"}
+        with mock.patch.object(self.h, "WANTED_SETTINGS", older):
+            self.run_cli("vscode-settings")
+        self.put_back("workbench.statusBar.visible")
+        self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+        self.assertIs(self.settings()["workbench.layoutControl.enabled"], False)
+        self.assertNotIn("workbench.statusBar.visible", self.settings())
+
+    def test_a_settings_file_deleted_or_without_a_word_starts_over(self) -> None:
+        for text in (None, "", " \n"):
+            with self.subTest(text):
+                self.run_cli("vscode-settings", "--codebase-search")
+                if text is None:
+                    (self.user / "settings.json").unlink()
+                else:
+                    (self.user / "settings.json").write_text(text)
+                self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+                self.assertEqual(self.settings(), self.h.WANTED_SETTINGS)
+                self.assertEqual(self.run_cli("vscode-settings", "--codebase-search"), (0, "codebase search added\n"),
+                                 "what the old file had is forgotten")
+
+    def test_what_agentic_works_noted_as_the_persons_is_not_written(self) -> None:
+        """An installer from before the record left none, but Agentic Works notes the status bar the person turned back
+        on (since 1.1.51; note 822)."""
+        noted = self.note_choices({"chosen": {"workbench.statusBar.visible": True, "agenticWorks.jira.enabled": False}})
+        self.user.mkdir()
+        (self.user / "settings.json").write_text(json.dumps({"workbench.startupEditor": "none"}))
+        self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+        look = {k: v for k, v in self.h.WANTED_SETTINGS.items() if k != "workbench.statusBar.visible"}
+        self.assertEqual(self.settings(), look)
+        # kept, though Agentic Works' own note goes
+        noted.unlink()
+        self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"))
+        self.assertEqual(self.settings(), look)
+
+    def test_what_an_install_noted_as_the_persons_is_not_written(self) -> None:
+        """Since 1.1.55 each install has a record of its own (a profile, or a browser), which names the User folder of
+        the VS Code whose settings it is about. Any one of them says so; one that can't be read says nothing."""
+        self.user.mkdir()
+        linked = self.tmp / "linked"
+        linked.symlink_to(self.user)
+        for folder in (self.user, linked):  # as the installer names it, or through a link
+            with self.subTest(folder):
+                self.note_choices({"userDir": str(folder), "chosen": {"agenticWorks.jira.enabled": False}}, "0" * 16)
+                self.note_choices({"userDir": str(folder), "chosen": {"workbench.statusBar.visible": True}}, "7" * 16)
+                self.note_choices([], "f" * 16)
+                (self.user / "settings.json").write_text(json.dumps({"editor.fontSize": 15}))
+                shutil.rmtree(str(self.user / "globalStorage"), ignore_errors=True)
+                self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+                self.assertNotIn("workbench.statusBar.visible", self.settings())
+                self.assertIs(self.settings()["workbench.layoutControl.enabled"], False, "the rest of the look is")
+
+    def test_a_choice_noted_for_another_vs_code_is_not_this_ones(self) -> None:
+        other = self.tmp / "other" / "User"
+        other.mkdir(parents=True)
+        self.user.mkdir()
+        for folder in (other, self.tmp / "gone" / "User", "\0"):
+            with self.subTest(folder):
+                self.note_choices({"userDir": str(folder), "chosen": {"workbench.statusBar.visible": True}}, "0" * 16)
+                (self.user / "settings.json").write_text(json.dumps({"editor.fontSize": 15}))
+                shutil.rmtree(str(self.user / "globalStorage"), ignore_errors=True)
+                self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+                self.assertIs(self.settings()["workbench.statusBar.visible"], False)
+
+    def test_a_choice_noted_that_is_the_looks_own_value_is_written(self) -> None:
+        # the person hid a status bar their company shows, in another profile's VS Code; or the file says nothing of use
+        for data in ({"chosen": {"workbench.statusBar.visible": False}}, {"chosen": ["workbench.statusBar.visible"]},
+                     {"written": {"workbench.statusBar.visible": True}}, ["workbench.statusBar.visible"], None):
+            with self.subTest(data):
+                self.note_choices(data)
+                self.user.mkdir(exist_ok=True)
+                (self.user / "settings.json").write_text(json.dumps({"editor.fontSize": 15}))
+                shutil.rmtree(str(self.user / "globalStorage"), ignore_errors=True)
+                self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+                self.assertIs(self.settings()["workbench.statusBar.visible"], False)
+
+    def test_what_agentic_works_needs_is_put_back(self) -> None:
+        """Its terminals' `code`, and a company's own app for the Teams sign-in: no look, and it works less without."""
+        app = "11111111-2222-4333-8444-555555555555:contoso.com"
+        run = ("vscode-settings", "--codebase-search", "--teams-app", app)
+        with mock.patch.dict("os.environ", {"AGENTIC_WORKS_TERMINAL_BIN": "/o/acme works/bin"}):
+            self.run_cli(*run)
+            before = self.put_back("agents.codebaseIndex.enabled")
+            self.put_back("terminal.integrated.env.linux", "teams.signIn.clientId", "teams.signIn.tenant")
+            self.assertEqual(self.run_cli(*run), (0, "codebase search left off\n"))
+            self.assertEqual(self.settings(), before)
+
+    def test_a_key_seen_before_is_still_brought_up_to_date(self) -> None:
+        # an earlier installer's value, exactly; any other is the user's
+        self.assertEqual(json.loads(self.h.merge_settings('{"a": 1}', {"a": 2}, {"a": 1}, {"a"})), {"a": 2})
+        self.assertEqual(self.h.merge_settings('{"a": 3}', {"a": 2}, {"a": 1}, {"a"}), '{"a": 3}')
+        self.assertEqual(self.h.merge_settings('{"b": 1}', {"a": 2}, {"a": 1}, {"a"}), '{"b": 1}', "gone stays gone")
+
+    def test_the_record_is_beside_the_settings_it_is_about(self) -> None:
+        self.user.mkdir()
+        (self.user / "settings.json").write_text('{"editor.fontSize": 15}')
+        self.run_cli("vscode-settings")
+        self.assertEqual(json.loads((self.user / self.RECORD).read_text()),
+                         {"settings": sorted(self.h.WANTED_SETTINGS)}, "the look's names alone")
+        self.assertEqual({p for p in self.tmp.rglob("*") if p.is_file()},
+                         {self.user / "settings.json", self.user / self.RECORD}, "nothing anywhere else")
+        inode = (self.user / self.RECORD).stat().st_ino
+        self.run_cli("vscode-settings")
+        self.assertEqual((self.user / self.RECORD).stat().st_ino, inode, "written only when it says something else")
+
+    def test_a_record_that_cannot_be_read_counts_as_none(self) -> None:
+        self.run_cli("vscode-settings")
+        for text in (b"", b"garbage", b"[]", b"null", b'{"settings": 3}', b'{"settings": [3, ["x"], null]}',
+                     b'{"settings": "workbench.statusBar.visible"}',
+                     b'{"settings": {"workbench.statusBar.visible": 1}}', b"\xff"):
+            with self.subTest(text):
+                self.put_back("workbench.statusBar.visible")
+                (self.user / self.RECORD).write_bytes(text)
+                self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+                self.assertEqual(self.settings(), self.h.WANTED_SETTINGS)
+                self.put_back("workbench.statusBar.visible")
+                self.assertEqual(self.run_cli("vscode-settings"), (0, "already set\n"), "and it is written afresh")
+
+    def test_a_record_that_cannot_be_written_costs_no_more_than_that(self) -> None:
+        self.user.mkdir()
+        (self.user / "globalStorage").write_text("in the way")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+        self.assertEqual(self.settings(), self.h.WANTED_SETTINGS)
+        self.assertIn("installer.json", err.getvalue(), "the installer's log says so")
+
+    def test_settings_with_comments_leave_no_record(self) -> None:
+        self.user.mkdir()
+        (self.user / "settings.json").write_text('{\n  // mine\n  "editor.fontSize": 15\n}\n')
+        self.assertEqual(self.run_cli("vscode-settings")[0], 2)
+        self.assertFalse((self.user / self.RECORD).exists())
+
     def test_status_bar_hidden_unless_the_user_set_it(self) -> None:
-        # Sean, 2026-12-19: no status bar by default. View > Appearance > Status Bar writes the key, and a value the
-        # user set is kept, so a status bar turned back on stays on through later installs
+        # Sean, 2026-12-19: no status bar by default. A value in the file is the user's, and is kept
         self.assertEqual(self.run_cli("vscode-settings")[0], 0)
         self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.statusBar.visible"], False)
         (self.user / "settings.json").write_text(json.dumps({"workbench.statusBar.visible": True}))
@@ -104,9 +305,8 @@ class SettingsTests(_Case):
                       "a value the user set is kept")
 
     def test_layout_icons_hidden_unless_the_user_set_it(self) -> None:
-        # Sean, 2026-12-22: no layout icons at the title bar's right by default. Layout Controls in the title bar's
-        # right-click menu writes the key, and a value the user set is kept, so icons turned back on stay on through
-        # later installs
+        # Sean, 2026-12-22: no layout icons at the title bar's right by default. A value in the file is the user's, and
+        # is kept
         self.assertEqual(self.run_cli("vscode-settings")[0], 0)
         self.assertIs(json.loads((self.user / "settings.json").read_text())["workbench.layoutControl.enabled"], False)
         (self.user / "settings.json").write_text(json.dumps({"workbench.layoutControl.enabled": True}))
@@ -174,9 +374,10 @@ class SettingsTests(_Case):
         self.assertEqual(out, "codebase search added\n")
         self.assertIs(json.loads((self.user / "settings.json").read_text())["agents.codebaseIndex.enabled"], True)
         (self.user / "settings.json").write_text(json.dumps({"agents.codebaseIndex.enabled": False}))
+        (self.user / self.RECORD).unlink()  # as on a first run
         code, out = self.run_cli("vscode-settings", "--codebase-search")
         self.assertEqual(code, 0)
-        self.assertEqual(out, "", "the look's keys added, the user's false kept: nothing said")
+        self.assertEqual(out, "codebase search left off\n", "the look's keys added, the user's false kept")
         self.assertIs(json.loads((self.user / "settings.json").read_text())["agents.codebaseIndex.enabled"], False,
                       "a value the user set is kept")
         (self.user / "settings.json").write_text("{}")
@@ -926,6 +1127,30 @@ class ProfileTests(_Case):
         self.assertEqual(self.run_cli("--profile", "Acme Works", "vscode-settings")[0], 0)
         self.assertIn("workbench.startupEditor", json.loads((self._dir() / "settings.json").read_text()))
         self.assertFalse((self.user / "settings.json").exists(), "the user's own settings untouched")
+
+    def test_each_profile_remembers_its_own_settings(self) -> None:
+        for name in ("Acme Works", "Other"):
+            self._make(name)
+            self.run_cli("--profile", name, "vscode-settings")
+        one, other = (self._dir(name) / "settings.json" for name in ("Acme Works", "Other"))
+        left = {k: v for k, v in self.LOOK.items() if k != "workbench.statusBar.visible"}
+        one.write_text(json.dumps(left))  # the status bar turned back on in this one
+        self.assertEqual(self.run_cli("--profile", "Acme Works", "vscode-settings"), (0, "already set\n"))
+        self.assertEqual(json.loads(one.read_text()), left)
+        self.assertEqual(json.loads(other.read_text()), self.LOOK)
+        # the user's own, never written before, gets the whole look
+        (self.user / "settings.json").write_text('{"editor.fontSize": 15}')
+        self.assertEqual(self.run_cli("vscode-settings"), (0, ""))
+        want = dict(self.LOOK, **{"editor.fontSize": 15})
+        self.assertEqual(json.loads((self.user / "settings.json").read_text()), want)
+
+    def test_a_status_bar_noted_as_the_persons_stays_in_a_profile_too(self) -> None:
+        # Agentic Works is told of VS Code's User folder, whichever profile its window is on (note 822)
+        self._make()
+        (self._dir() / "settings.json").write_text('{"editor.fontSize": 15}')
+        self.note_choices({"userDir": str(self.user), "chosen": {"workbench.statusBar.visible": True}}, "0" * 16)
+        self.assertEqual(self.run_cli("--profile", "Acme Works", "vscode-settings"), (0, ""))
+        self.assertNotIn("workbench.statusBar.visible", json.loads((self._dir() / "settings.json").read_text()))
 
     def test_layout_goes_into_the_profile(self) -> None:
         self._make()

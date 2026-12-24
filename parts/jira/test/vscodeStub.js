@@ -42,12 +42,14 @@ function install() {
     const disposed = new Emitter(), viewState = new Emitter();
     const panel = {
       viewType, title, options, webview: fakeWebview(), visible: true, active: true, disposed: false, revealed: 0,
-      reveal() { this.revealed++; this.visible = true; this.active = true; viewState.fire({ webviewPanel: this }); },
-      dispose() { if (this.disposed) return; this.disposed = true; disposed.fire(); },
+      // ui.panelTabs: a panel has a tab, told of as VS Code does (test/oneTabPerKind.js); without it, a panel has none
+      reveal() { this.revealed++; if (ui.panelTabs) { ui.panelTabs.shown(this); return; } this.visible = true; this.active = true; viewState.fire({ webviewPanel: this }); },
+      dispose() { if (this.disposed) return; this.disposed = true; disposed.fire(); if (ui.panelTabs) ui.panelTabs.gone(this); },
       onDidDispose: disposed.event, onDidChangeViewState: viewState.event,
       _setView(visible, active) { this.visible = visible; this.active = active; viewState.fire({ webviewPanel: this }); },
     };
     ui.panels.push(panel);
+    if (ui.panelTabs) ui.panelTabs.made(panel, column);
     return panel;
   }
   const vscode = {

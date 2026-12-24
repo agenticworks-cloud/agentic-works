@@ -170,9 +170,32 @@
   quarterSel.addEventListener('change', () => post({ type: 'setPeriod', id: quarterSel.value }));
   const periodNote = el('div', 'period-note'); periodNote.hidden = true;
   const PERIOD_LABELS = { quarter: 'Quarter', sprint: 'Sprint', fixVersion: 'Fix version' };
+  // Mine | All, in the period picker's row: it too changes only the list below (Sean, 2026-12-23). The one shown is words,
+  // the other a button that goes to it; both stay in the page, so a press or the focus on it isn't lost
+  const modeNow = el('span', 'mode-current'), modeOther = el('button', 'mode-other link'); modeOther.type = 'button';
+  modeOther.addEventListener('click', () => post({ type: 'setMode', mode: state.mode === 'mine' ? 'all' : 'mine' }));
+  const modeBox = el('div', 'mode'); modeBox.append(modeNow, d.createTextNode(' | '), modeOther);
+  const periodRow = el('div', 'period'); periodRow.append(quarterSel, modeBox);
   const searchBox = el('input', 'search'); searchBox.type = 'text'; searchBox.placeholder = 'Search key or title'; searchBox.setAttribute('aria-label', 'Search key or title');
   const searchWrap = el('div', 'search-wrap'); searchWrap.append(searchBox);   // the Recent drop-down hangs under the box
-  controls.append(searchWrap, projectBox.el, quarterSel, periodNote);
+  // Assigned to me and Filed by me (Sean, 2026-12-23: "can we have 2 new folders?"), above the pickers, which don't change
+  // them. The host sends a folder's tickets only while it is open. The headings stay in the page, so the focus on one
+  // isn't lost when a state comes
+  const foldersBox = el('div', 'folders');
+  const folders = [['assigned', 'Assigned to me'], ['filed', 'Filed by me']].map(([name, label]) => {
+    const head = sectionHead(name, label, false, false), list = el('div', 'folder');
+    list.setAttribute('role', 'tree'); list.setAttribute('aria-label', label);
+    const toggle = () => post({ type: 'setFolder', name, open: head.getAttribute('aria-expanded') !== 'true' });
+    head.addEventListener('click', toggle);
+    head.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    list.addEventListener('click', (e) => {
+      const r = e.target.closest('.row');
+      if (r) post(r.dataset.more ? { type: 'moreFolder', name } : { type: 'open', key: r.dataset.key });
+    });
+    foldersBox.append(head, list);
+    return { name, head, list };
+  });
+  controls.append(searchWrap, foldersBox, projectBox.el, periodRow, periodNote);
 
   const tree = el('div', 'tree jira-tree'); tree.setAttribute('role', 'tree');
   d.body.append(account, error, signin, form, note, connLink, controls, tree);
@@ -342,28 +365,38 @@
     return r;
   }
 
+  // an open folder's rows: its tickets, then More, or why there are none
+  function folderRows(name, f) {
+    const rows = f.items.map((i) => rowFor(i));
+    if (f.loading) rows.push(quiet('Loading…'));
+    else if (f.more) rows.push(moreRow(name, 0));
+    else if (!rows.length) rows.push(quiet(f.failed ? 'Couldn\'t load, retrying' : 'Nothing here'));
+    return rows;
+  }
+  // away while he searches, so the results stay at the top
+  function renderFolders(out) {
+    foldersBox.hidden = !!query();
+    for (const { name, head, list } of folders) {
+      const f = (!out && state.folders && state.folders[name]) || { open: false };
+      head.setAttribute('aria-expanded', String(f.open)); setTwisty(head.querySelector('.twisty'), true, f.open);
+      list.hidden = !f.open; list.replaceChildren(...(f.open ? folderRows(name, f) : []));
+    }
+  }
+
   function render() {
     const out = !state.signedIn;
-    account.hidden = out || !state.account;
-    const cur = state.mode === 'mine' ? 'mine' : 'all', other = cur === 'mine' ? 'all' : 'mine', label = (m) => (m === 'mine' ? 'Mine' : 'All');
-    if (out || !/^Signed in as /.test(state.account || '')) account.textContent = out ? '' : state.account || '';
-    else {
-      const link = el('button', 'mode-other link', label(other)); link.type = 'button';
-      const go = () => post({ type: 'setMode', mode: other });
-      link.addEventListener('click', go);
-      // Enter/Space post here and cancel the browser's own click, so one press never posts twice
-      link.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
-      link.addEventListener('keyup', (e) => { if (e.key === ' ') e.preventDefault(); });
-      account.replaceChildren(d.createTextNode(state.account + ' · '), el('span', 'mode-current', label(cur)), d.createTextNode(' | '), link);
-    }
+    account.hidden = out || !state.account; account.textContent = out ? '' : state.account || '';
     error.hidden = !state.error; error.textContent = state.error || '';
     renderSignIn(out);
     note.hidden = !state.note; note.textContent = state.note || '';
     connLink.hidden = !(state.connections && (out || state.note));
     controls.hidden = out; tree.hidden = out;
+    renderFolders(out);
     if (out) { tree.replaceChildren(); return; }
     projectBox.refresh();
     fillPeriods();
+    const mine = state.mode === 'mine';
+    modeNow.textContent = mine ? 'Mine' : 'All'; modeOther.textContent = mine ? 'All' : 'Mine';
     periodNote.hidden = !state.periodNote; periodNote.textContent = state.periodNote || '';
 
     const q = query();

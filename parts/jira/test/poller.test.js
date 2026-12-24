@@ -111,6 +111,40 @@ test('stopped poller does not reschedule after its run ends', async () => {
   assert.deepStrictEqual(timers.delays, []);
 });
 
+test('stopped and started again during a run: runs anew as soon as that one ends, once', async () => {
+  for (const fails of [false, true]) {
+    const timers = fakeTimers(), ends = []; let runs = 0;
+    const p = createPoller({ run: () => { runs++; return new Promise((yes, no) => ends.push(fails ? () => no(new Error('boom')) : yes)); }, everyMs: 5000, isFocused: () => true, timers });
+    p.start(); await settle();
+    p.stop(); p.start(); await settle();
+    assert.strictEqual(runs, 1, 'never two at once');
+    ends[0](); await settle();
+    assert.deepStrictEqual([runs, timers.delays], [2, []], 'at once: what the first run read was for before the stop');
+    ends[1](); await settle();
+    assert.deepStrictEqual([runs, timers.delays], [2, [5000]], 'then as usual');
+    p.stop();
+  }
+});
+
+test('stopped and started again during a run that ends throttled: waits that out', async () => {
+  const timers = fakeTimers(); let runs = 0, fail;
+  const p = createPoller({ run: () => { runs++; return new Promise((_, no) => { fail = no; }); }, everyMs: 5000, isFocused: () => true, timers });
+  p.start(); await settle();
+  p.stop(); p.start(); fail(httpError(429, 7000)); await settle();
+  assert.deepStrictEqual([runs, timers.delays], [1, [7000]]);
+  p.stop();
+});
+
+test('started when already started: nothing more, during a run or between two', async () => {
+  const timers = fakeTimers(); let runs = 0, release;
+  const p = createPoller({ run: () => { runs++; return new Promise((r) => { release = r; }); }, everyMs: 5000, isFocused: () => true, timers });
+  p.start(); p.start(); release(); await settle();
+  assert.deepStrictEqual([runs, timers.delays], [1, [5000]]);
+  p.start(); await settle();
+  assert.strictEqual(runs, 1);
+  p.stop();
+});
+
 test('offline backs off without the throttle note', async () => {
   const timers = fakeTimers(); const notes = [];
   const offline = Object.assign(new Error('Offline'), { name: 'Offline' });

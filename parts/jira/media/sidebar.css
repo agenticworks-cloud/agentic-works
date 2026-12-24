@@ -1,9 +1,13 @@
 [hidden] { display: none !important; }
 body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); }
 .account { margin: 6px 8px 2px; font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.account .mode-current { font-weight: 700; color: var(--vscode-foreground); }
-.account button.link, .empty button.link { padding: 0; font-size: inherit; background: none; color: var(--vscode-textLink-foreground); text-decoration: underline; }
-.account button.link:hover, .empty button.link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
+/* the period picker's row: in a narrow sidebar the picker gives way, never Mine | All beside it (Sean, 2026-12-23) */
+.period { display: flex; align-items: baseline; gap: 8px; }
+.period select { flex: 1; width: auto; min-width: 0; }
+.mode { flex: none; font-size: 11px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+.mode .mode-current { font-weight: 700; color: var(--vscode-foreground); }
+.mode button.link, .empty button.link { padding: 0; font-size: inherit; background: none; color: var(--vscode-textLink-foreground); text-decoration: underline; }
+.mode button.link:hover, .empty button.link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
 .conn-link { display: block; margin: 4px 8px; padding: 0; font-size: 11px; background: none; border: none; color: var(--vscode-textLink-foreground); text-decoration: underline; cursor: pointer; }
 .conn-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
 .error { margin: 8px; padding: 4px 6px; font-size: 12px; border-left: 2px solid var(--vscode-errorForeground); background: var(--vscode-textBlockQuote-background); }
@@ -41,10 +45,11 @@ button.signin { margin: 8px; }
 .row .col-key.owner-me { color: var(--vscode-charts-green); }
 .row .col-key.owner-other { color: var(--vscode-charts-purple); }
 .row .col-summary, .row .col-title { flex: 1 1 0; min-width: 0; font-size: inherit; color: inherit; overflow: hidden; text-overflow: ellipsis; }
-.row.mine { color: var(--vscode-foreground); }
-.row.other { color: var(--vscode-descriptionForeground); }
+/* a ticket's title is in the text's own colour, whoever has it (Sean, 2026-12-23: "no grey out for subjects"): the key's
+   colour, above, says whose it is */
+.row.mine, .row.other { color: var(--vscode-foreground); }
 .row.done .col-summary, .row.done .col-key { text-decoration: line-through; opacity: .6; }
-.row.bold { font-weight: 700; color: var(--vscode-foreground); }
+.row.bold { font-weight: 700; }
 .row .newmark { flex: none; font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 8px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
 .row.open-key { color: var(--vscode-textLink-foreground); }
 /* a Jira row's key, where the ticket has tickets under it, is a chip, "› 12", that goes down into it (Sean,
@@ -106,6 +111,13 @@ button.signin { margin: 8px; }
 .row.more.depth1 { padding-left: 20px; }
 .row.more.depth2 { padding-left: 28px; }
 .row .col-by { color: var(--vscode-descriptionForeground); }
+/* Assigned to me and Filed by me, above the pickers (Sean, 2026-12-23): they reach the sidebar's edges, as the ticket
+   list does; the arrow starts at its 8 px, and what is in a folder under the folder's name. After .section.toggle, .empty
+   and .row.more, which it changes */
+.folders { margin: 0 -8px; }
+.folders .section.toggle { padding-left: 8px; }
+.folders .section.toggle:focus-visible { outline-offset: -1px; }
+.folders .row, .folders .empty { padding-left: 19px; }
 
 .search-wrap { position: relative; }
 /* the Recent drop-down: floats under the search box over the tree, like Jira's own */

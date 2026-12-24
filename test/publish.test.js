@@ -210,6 +210,16 @@ const builtJson = (buffer) => {
     assert.deepStrictEqual(same.changes, []);
   }
 
+  // old transcripts trimmed (note 280): what the person set goes in; a limit under its least is no value, and stays out
+  {
+    const c = companyDir();
+    const choices = { chosen: { 'agents.trimTranscripts.enabled': true, 'agents.trimTranscripts.days': 3, 'agents.trimTranscripts.megabytes': 50 }, written: {} };
+    const g = gather({ company: c.company, companyPath: c.companyPath, choices, readActivityBar: noBar });
+    assert.deepStrictEqual(g.changes, [{ key: 'agents.trimTranscripts.enabled', value: true }, { key: 'agents.trimTranscripts.megabytes', value: 50 }]);
+    const { json } = builtJson(build({ gathered: g, keep: g.changes.map((x) => x.key), findSecrets }).buffer);
+    assert.deepStrictEqual(json.trimTranscripts, { enabled: true, megabytes: 50 });
+  }
+
   // the activity bar: with a company file, only the person's recorded change goes in. The bar as it shows now may not
   // have taken a newer company bar yet (it is written from VS Code's next start), or may lack an icon VS Code hid.
   {
