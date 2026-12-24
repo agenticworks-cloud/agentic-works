@@ -64,13 +64,17 @@ function makesSheets(w, empty) {
   return made;
 }
 
-// the page as the host makes it: the email box's stylesheet named on the body, and its text; emailHtml.js loaded
-// before thread.js. The page's clock stands still unless a test gives it one (clock): what a read spends building
-// boxes is the page's time, and jsdom's isn't Chromium's.
-function page({ state, io, sizes, sheets, clock } = {}) {
-  const dom = new JSDOM(`<!doctype html><body data-email-css="res:/media/emailHtml.css" data-email-style="${attr(BOX_CSS)}"></body>`,
+// the page as the host makes it: its tab's title on the body, its workspace's word (here), the email box's stylesheet
+// named there, and its text; emailHtml.js loaded before thread.js. The page's clock stands still unless a test gives it
+// one (clock): what a read spends building boxes is the page's time, and jsdom's isn't Chromium's. VS Code keeps nothing
+// for its pages, as one that refuses storage, unless a test gives it what the window keeps (storage), or every window
+// (shared).
+function page({ state, tab = 'Email', here = 'w1', storage, shared, io, sizes, sheets, clock } = {}) {
+  const dom = new JSDOM(`<!doctype html><body data-tab="${attr(tab)}" data-here="${here}" data-email-css="res:/media/emailHtml.css" data-email-style="${attr(BOX_CSS)}"></body>`,
     { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = state;
+  if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
+  if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
   w.performance.now = clock || (() => 0);
   const opened = vscodeOpens(w);
   const watching = io ? seeing(w) : null;
@@ -398,6 +402,101 @@ test('unsent text survives a reload', () => {
   assert.strictEqual(box(old).sw.checked, true);
 });
 
+// ---- after the extensions restart (note 320): the page is left in its tab, heard by nobody, and a new one takes its place
+/** What VS Code keeps for its pages: a window's own while it is open, or every window's, over a quit too. Each page made
+ *  with it has the same. */
+const store = () => new JSDOM('', { url: 'https://example.com/' }).window.sessionStorage;
+const plain = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+/** The first page of a tab that takes the place of the one titled `was` (media/threadBack.js), as the host makes it. */
+function firstPage({ was, storage }) {
+  const { window: w } = new JSDOM(`<!doctype html><body data-was="${attr(was)}"></body>`, { runScripts: 'outside-only' });
+  const posted = []; let saved;
+  if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
+  w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(plain(x)), getState: () => saved, setState: (s) => { saved = s; } });
+  w.eval(fs.readFileSync(path.join(__dirname, '..', 'media', 'threadBack.js'), 'utf8'));
+  return { posted, saved: () => plain(saved) };
+}
+
+test("what the page holds is written down in the window too, under its tab's title, as it changes; that it holds unsent text, for every window", () => {
+  const storage = store(), shared = store(), p = page({ tab: 'Email\u2064', here: 'w1', storage, shared });
+  p.send({ type: 'checking', pendingId: 'p0', text: 'Another reply', startedAt: 1 }); p.send({ type: 'sent', pendingId: 'p0' });
+  assert.deepStrictEqual([storage.length, shared.length], [0, 0], 'nothing before it has a thread, though told of a reply on it');
+  const held = () => { const s = JSON.parse(storage.getItem('pigeon.thread:Email\u2064')); assert.deepStrictEqual(plain(p.saved()), s); return s; };
+  const mark = [['pigeon.unsent:w1:Email\u2064', '1']];   // and not the text
+  withReply(p, {}, { account: 'u1' });
+  assert.deepStrictEqual([held(), Object.entries(shared)], [{ conversationId: 'conv-1', draft: '', all: true, account: 'u1' }, []]);
+  type(p, 'On it.');
+  assert.deepStrictEqual([held().draft, Object.entries(shared)], ['On it.', mark]);
+  key(p, { ctrlKey: true });
+  const [{ pendingId }] = sends(p);
+  assert.deepStrictEqual([held().out.pendingId, held().out.text, Object.entries(shared)], [pendingId, 'On it.', mark], 'a Send, until the host answers it');
+  p.send({ type: 'sent', pendingId });
+  assert.deepStrictEqual([held(), Object.entries(shared)], [{ conversationId: 'conv-1', draft: '', all: true, account: 'u1' }, []]);
+  assert.strictEqual(storage.length, 1);
+});
+
+test('a page that comes back writes down what it came back with; a new one lets go of what a tab of its title left', () => {
+  const storage = store(), shared = store(), state = { conversationId: 'conv-1', draft: 'Half a rep', all: true };
+  page({ storage, shared, state });
+  assert.deepStrictEqual([JSON.parse(storage.getItem('pigeon.thread:Email')), shared.length], [state, 1]);
+  page({ storage, shared });
+  assert.deepStrictEqual([storage.length, shared.length], [0, 0]);
+});
+
+// a page left in a window of its own, or before VS Code quit: the window of the one that asks has nothing of it
+test("ready names the workspace's tabs whose pages hold text not sent, in whichever window: typed, or with a Send nobody has answered", () => {
+  const shared = store();
+  shared.setItem('of another page', 'no mark');
+  page({ tab: 'from before the reply box', storage: store(), shared, state: { conversationId: 'conv-1' } });
+  for (const [tab, text, here] of [['typed', 'On it.'], ['blank', ' \n'], ['none', ''], ['sent', 'On it.'], ['a Send of another tab, on record', ''],
+    ["another workspace's", 'On it.', 'w2']]) {
+    const p = withReply(page({ tab, here, storage: store(), shared }));
+    if (text) type(p, text);
+    if (tab === 'sent') key(p, { ctrlKey: true });
+    if (tab === 'a Send of another tab, on record') { p.send({ type: 'checking', pendingId: 'p1', text: 'On it.', startedAt: 1 }); assert.strictEqual(p.saved().out.pendingId, 'p1'); }
+  }
+  assert.deepStrictEqual(page({ storage: store(), shared }).posted, [{ type: 'ready', typed: ['typed', 'sent'] }]);
+});
+
+// A mark can be missing: a folder added to the workspace restarts the extensions too, and gives it another word; a page
+// with the same title and word, as another window of a browser can have, takes the mark away; and it may be refused.
+test('ready names the tabs of its own window whose pages hold text not sent, by what they wrote down in it, each once', () => {
+  const storage = store(), shared = store();
+  storage.setItem('of another page', 'nothing written down');
+  page({ tab: 'from before the reply box', storage, state: { conversationId: 'conv-1' } });
+  for (const [tab, text, marks] of [['typed', 'On it.'], ['blank', ' \n'], ['none', ''], ['sent', 'On it.'], ['marked too', 'On it.', shared]]) {
+    const p = withReply(page({ tab, storage, shared: marks }));
+    if (text) type(p, text);
+    if (tab === 'sent') key(p, { ctrlKey: true });
+  }
+  assert.deepStrictEqual(page({ storage, shared }).posted, [{ type: 'ready', typed: ['marked too', 'typed', 'sent'] }]);
+});
+
+test('asked which they are, as its tab is shown again, the page names them as they are by then', () => {
+  const shared = store(), left = withReply(page({ tab: 'left', shared })), p = page({ shared });   // though their window keeps nothing
+  const answer = () => { p.send({ type: 'typed' }); return p.posted.at(-1); };
+  assert.deepStrictEqual(answer(), { type: 'typed', typed: [] });
+  type(left, 'On it.');
+  assert.deepStrictEqual(answer(), { type: 'typed', typed: ['left'] });
+});
+
+test('the first page of a tab in place of one left takes over what that one wrote down, and the thread goes on from there', () => {
+  const storage = store(), state = { conversationId: 'conv-1', draft: 'On it.', all: true, account: 'u1' };
+  for (const [tab, text] of [['Email\u2064', 'On it.'], ['Email', 'To another']]) type(withReply(page({ tab, storage }), {}, { account: 'u1' }), text);
+  const first = firstPage({ was: 'Email\u2064', storage });
+  assert.deepStrictEqual([first.saved(), first.posted], [state, [{ type: 'was', state }]], "in its tab's own keeping, and told to the host");
+  const next = withReply(page({ tab: 'Email\u2064\u2064', storage, state: first.saved() }));
+  assert.strictEqual(box(next).text.value, 'On it.');
+  assert.deepStrictEqual(JSON.parse(storage.getItem('pigeon.thread:Email\u2064\u2064')), state);
+});
+
+test('with nothing written down, or in a window that keeps nothing, the first page says so and keeps nothing', () => {
+  for (const storage of [store(), undefined]) {
+    const first = firstPage({ was: 'Email', storage });
+    assert.deepStrictEqual([first.saved(), first.posted], [undefined, [{ type: 'was', state: null }]]);
+  }
+});
+
 test('a new read keeps what he is writing', () => {
   const p = withReply(page());
   type(p, 'Typing');
@@ -603,6 +702,23 @@ test('a page loaded again with a Send out shows its text locked until the host a
   const r = withReply(page({ state: kept }));
   r.send({ type: 'failed', error: 'Not sent', retry: true, pendingId: 'p1', answers: 'p1', text: 'On it.', attempt: 2, startedAt: 1000 });
   assert.deepStrictEqual([box(r).retry.hidden, box(r).retry.disabled, box(r).text.readOnly, box(r).send.disabled], [false, false, true, true]);
+});
+
+// nobody heard one pressed since the extensions restarted, and the host then counts its text as a draft (thread.test.js)
+test('a page loaded again with a Send out tells whether it holds unsent text once the host has answered, not before', () => {
+  const answers = { pendingId: 'p1', answers: 'p1', text: 'On it.' };
+  const lost = { type: 'failed', error: 'Not sent', retry: false, ...answers };
+  const unclear = { type: 'failed', error: 'Not sent', retry: true, attempt: 1, startedAt: 1000, ...answers };
+  for (const [last, on] of [[{ type: 'sent', ...answers }, false], [lost, true]]) {
+    const p = withReply(page({ state: { conversationId: 'conv-1', draft: 'On it.', all: true, out: { pendingId: 'p1', text: 'On it.', at: 1000 } } }));
+    const words = () => p.posted.filter((x) => x.type === 'dirty').map((x) => x.on);
+    p.send({ type: 'checking', attempt: 1, startedAt: 1000, ...answers }); p.send(unclear);
+    assert.deepStrictEqual(words(), [], 'its text is still in the page alone');
+    box(p).retry.click(); p.send(last);
+    assert.deepStrictEqual(words(), [on]);
+    type(p, 'More'); key(p, { ctrlKey: true });
+    assert.deepStrictEqual(words(), on ? [true, false] : [false, true, false], 'and as he types and sends, as ever');
+  }
 });
 
 test('Retry asks for the attempt it was offered for', () => {

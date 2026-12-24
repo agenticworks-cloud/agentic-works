@@ -58,8 +58,14 @@ the agent knows the open conversation").
 ### Anti-goals
 
 - A chat list that disagrees with Teams about chats: a chat chirp shows
-  read must be read in Teams too, and the other way round.
-- Marking something read in Teams that Sean has not actually seen.
+  read must be read in Teams too, and the other way round. (Since
+  2026-12-23 a chat whose row he clears in Needs you shows read here at
+  once, and is marked read in Teams at the poll that follows:
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23), with when it
+  can't be.)
+- Marking something read in Teams that Sean has not actually seen. (A row
+  he clears in Needs you, he has dealt with: its chat is marked read if
+  nothing newer has come.)
 - Ever breaking the ms365 MCP server's login. chirp shares its token file
   and must never leave it corrupt or half-written.
 - Hammering Microsoft Graph. chirp backs off when throttled and slows down
@@ -117,7 +123,10 @@ Row states:
   mention Sean.
 - **Mentions Sean** (chats and channels): a red `@` before the name, and
   the row pulses slowly (to about a third opacity and back over about 2.4
-  seconds) until the conversation is opened. In a Needs you row's
+  seconds) until the conversation is opened, or, since 2026-12-23, its
+  row in Needs you is cleared or answered
+  ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)); a chat's bold
+  ends so too. In a Needs you row's
   preview, Sean's name is highlighted. With reduced motion turned on in
   VS Code, the row does not pulse; the `@` and an accent background mark
   it instead *(builder's call)*. Since 1.1.50 someone else's reply that
@@ -262,7 +271,9 @@ Opening a chat that already has a tab focuses that tab.
 (`markChatReadForUser`) when its tab is visible and the VS Code window has
 focus: on open, and again when new messages arrive while that holds. A
 tab open in the background, or in an unfocused window, marks nothing read;
-the chat stays bold in the sidebar until Sean looks at it.
+the chat stays bold in the sidebar until Sean looks at it. Since
+2026-12-23 clearing the chat's row in Needs you marks it read too
+([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
 
 Checked live on 2026-11-18: opening the unread "Ana, Kai" chat in chirp
 marked it read in Teams.
@@ -281,7 +292,10 @@ Clicking a channel opens it as an editor tab, labelled **Teams** too
 - A box at the bottom of the tab starts a new post.
 - Scrolling to the top loads older posts.
 
-Opening a channel clears its mention pulse.
+Opening a channel clears its mention pulse. Since 2026-12-23 a mention its
+tab shows also counts as read in Needs you, whose row then leaves unless
+it asks Sean something
+([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
 
 ### Images and files
 
@@ -1287,13 +1301,17 @@ These were made while writing the v1 plan (2026-11-18). They all count as
   lists members in no fixed order, so an unsorted name changed between
   polls and gave one chat two files.)
 - **Unread:** a chat is unread when its last message isn't Sean's and is
-  newer than his `lastMessageReadDateTime`. The unread count shows only
+  newer than his `lastMessageReadDateTime` (since 2026-12-23, or than what
+  he cleared of it in Needs you, whichever is later:
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23)). The unread count shows only
   when the loaded messages reach back to the read time, so it is known to
   be complete.
 - **Chat mention check:** only unread chats are checked, and only when
   their last message changed (at start, every unread chat), by fetching
   their 20 newest messages. A chat's mention clears when it is opened in
-  chirp, or when it stops being unread (read in Teams elsewhere).
+  chirp, or when it stops being unread (read in Teams elsewhere). Since
+  2026-12-23 a chat's or a channel's also clears once its record in Needs
+  you is answered, cleared or read as far as the mention.
 - **Channel mention check:** the search query is Sean's display name in
   quotes, 25 results, every 60 s. (Since 2026-12-22 it is his first name,
   with an `IsMentioned` search beside it:

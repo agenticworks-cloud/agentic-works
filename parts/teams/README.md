@@ -20,15 +20,21 @@ chirp is not made by or affiliated with Microsoft.
   chat's new messages; and a mention in a channel post or a reply to one
   (found by searching for your first name, and for messages that mention
   you). A row leaves when you
-  answer there, or clear it with the button on the row; with the switch
-  off, a group chat's new messages also leave once you read the chat. The
+  answer there, clear it with the button on the row, or have read it and
+  it asks nothing of you ([below](#what-chirp-writes-to-disk)); with the switch
+  off, a group chat's new messages also leave once you read the chat.
+  Clearing or answering a row also ends the bold or the `@` on its line in
+  Chats or in Teams and Channels. The
   switch is in the Teams view's `…` menu: **Count Every New Message** and
   **Count Mentions Only** (the setting `teams.needsYou.mentionsOnly`, on
   by default). The design: [note 620](../../docs/notes/620-needs-you.teams.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
   Shift+Enter adds a new line, and typing `@` offers the chat's members.
   Opening a chat marks it read in Teams, but only while its tab is
-  visible and the window has focus.
+  visible and the window has focus. Clearing its row in Needs you, or
+  clearing all in Not for you, marks it read in Teams too, if nobody has
+  written since: whoever sent the message may then see that you have
+  seen it.
 - **Channel tabs:** one card per post, with its last two replies and a
   reply box, and a box at the bottom for a new post.
 - **Reactions:** click a reaction under a message to add yours or take it
@@ -224,6 +230,14 @@ older version's: [note 131](../../docs/notes/131-folders-under-one-name.md). Set
 `teams.agentFiles` to `false` to turn it off; the files are deleted
 when you do.
 
+`~/.cache/agentic-works/chat-names.teams` lists the names of your chats,
+up to 1000, each with the day of its last message and its id, so an
+agent finds a chat by its name at once: Microsoft's API has no search
+for it. It holds nothing said in them. It is written two minutes after
+a start and again every six hours, and goes at Sign Out, and when
+`teams.agentFiles` or Teams is switched off
+([note 242](../../docs/notes/242-search.everywhere.md#chat-names)).
+
 Needs you keeps its records in `~/.config/agentic-works/teams/needs/`, one
 file for each chat or channel, readable only by you. Every window of every
 editor that runs Agentic Works shares them, so a clear shows in all of
@@ -266,8 +280,21 @@ all only on the rows shown. A question of theirs keeps a row up,
 whatever the model says: in a one-to-one, a `?` outside a link in their
 messages since your last; for an @mention, in that message.
 `needs-you.teams` then ends with a *Not for you* part: each row's name,
-ids and kind. With this setting, the TL;DR's or the Agents part off,
-nothing is judged and every row is in Needs you; the verdicts kept fold
+ids and kind.
+
+A row whose message you have read, here or anywhere in Teams, then
+leaves Needs you or Not for you, unless the model says the message asks
+something of you, a question keeps it up, or you pressed Needs me. An
+earlier message that asked something, which you have neither answered
+nor cleared, keeps the row too, and a row not judged yet stays until it
+is. Teams keeps no read time for a channel, so a mention there is read
+when the channel's tab, in front of you, shows it: a post, or one of its
+last two replies
+([note 620](../../docs/notes/620-needs-you.teams.md#one-alert-2026-12-23)).
+
+With this setting, the TL;DR's or the Agents part off,
+nothing is judged, every row is in Needs you, and reading takes out only
+a group chat's new messages; the verdicts kept fold
 their rows again when it is back on
 ([note 610](../../docs/notes/610-needs-you.rules.md)). Where the Agents part ran the TL;DR on Codex, because the
 machine has no Claude, the counts of a row moved down, up or back carry `.codex` after the rule:
@@ -281,7 +308,8 @@ under its rule as `teams.<rule>.<event>`, across windows: the rule is
 `oneOnOne`, `groupMention`, `channelMention` or `groupNew`; the event
 `in` (once a day for its message), `up` or `down.<kind>` (its verdict,
 once, on the day it was made), `back` (Needs me), `cleared.up|fold`,
-`answered.up|fold`, or `unjudged.cap|failed|notRead|noVerdict`.
+`answered.up|fold`, `read.up|fold` (it left because you had read it), or
+`unjudged.cap|failed|notRead|noVerdict`.
 `teams.firstName.message` and `teams.firstName.chat` count today's
 messages by others in group and meeting chats, among those a poll reads
 already, that come after your last post and have your first name as a

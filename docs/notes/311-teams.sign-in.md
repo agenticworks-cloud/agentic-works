@@ -163,8 +163,9 @@ browser, Cancel is the way out.
     account** *(builder's call, for shared machines)*:
     - the cached lists and profile;
     - the mention state;
-    - every copy chirp wrote under `~/.cache/agentic-works/copies/teams`, and `~/.cache/agentic-works/current.teams`
-      and `needs-you.teams` beside it (nothing else in `~/.cache/agentic-works`: other parts' files live there too);
+    - every copy chirp wrote under `~/.cache/agentic-works/copies/teams`, and `~/.cache/agentic-works/current.teams`,
+      `needs-you.teams` and `chat-names.teams` beside it (nothing else in `~/.cache/agentic-works`: other parts' files
+      live there too);
     - what later notes added: Needs you's records ([620](620-needs-you.teams.md)), people's photos
       ([330](330-people.photos.md)) and the Calendar tab with its meetings ([313](313-teams.calendar.md)).
   - **A different account:** signing in as a different user id than last

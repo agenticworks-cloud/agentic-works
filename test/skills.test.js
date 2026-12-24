@@ -402,4 +402,19 @@ function ownSetup() {
   assert.ok(text.includes('read it before you say it needs'));
 }
 
+// the search skill (note 242): the repositories first, a quick look, and the full search only then; the chat names from
+// the file the Teams part writes and a tab reads without asking
+{
+  const root = path.join(__dirname, '..');
+  const text = read(path.join(root, 'skills', 'agentic-works-search', 'SKILL.md'));
+  const at = ['## 3. The repositories first', '## 4. A quick look everywhere else', '## 5. The full search', '## 6. The answer'].map((h) => text.indexOf(`\n${h}\n`));
+  assert.ok(at.every((i, n) => i > (n ? at[n - 1] : 0)), 'its steps, in order');
+  assert.ok(text.includes('`~/.cache/agentic-works/chat-names.teams`'));
+  assert.ok(read(path.join(root, 'parts', 'teams', 'src', 'extension.js')).includes("path.join(cacheDir, 'chat-names.teams')"), 'the name the Teams part writes');
+  assert.ok(require('../parts/agents/src/toolSecrets').COPY_FILES.includes('.cache/agentic-works/chat-names.teams'));
+  for (const said of ['Searched only your repositories; say "check everywhere"', 'This was a quick look; say "dig deeper"']) {
+    assert.ok(text.replace(/\s+/g, ' ').includes(said), said);
+  }
+}
+
 console.log('skills.test.js passed');

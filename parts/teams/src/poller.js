@@ -33,11 +33,15 @@ function createPoller({ run, everyMs, isFocused, onThrottle = () => {}, onError 
     schedule(wait);
   }
 
+  /** Run now, unless a run is in flight. */
+  function kick() { if (stopped || running) return; if (timer !== null) { timers.clear(timer); timer = null; } tick(); }
+
   return {
     start() { if (!stopped) return; stopped = false; tick(); },
     stop() { stopped = true; if (timer !== null) { timers.clear(timer); timer = null; } },
-    /** Run now, unless a run is in flight. */
-    kick() { if (stopped || running) return; if (timer !== null) { timers.clear(timer); timer = null; } tick(); },
+    kick,
+    /** Run now, but not while it backs off: what nobody waits for goes with the run after the wait. */
+    soon() { if (!backoff) kick(); },
   };
 }
 

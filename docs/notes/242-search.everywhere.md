@@ -21,6 +21,10 @@ The plan was `docs/superpowers/plans/2026-12-19-search-everywhere.md`; the plan'
 (`git show 26bfad8b:docs/superpowers/plans/2026-12-19-search-everywhere.md`). There is no PR: merged locally into
 main in `2d51f9da` and included in 1.1.50.
 
+**Changed 2026-12-24**, on branch `search-quick`, merged locally into main in `f1a9f0ff` and included in 1.1.57:
+the places are no longer searched all at once. The repositories go first, then a quick look, and the full search
+only when it is needed: [The quick look](#quick-look). Where a passage below says otherwise, that section holds.
+
 ## Why
 
 Someone outside engineering, a PM say, asks a Claude tab in their own Agentic Works about a name they have seen: "what's
@@ -77,10 +81,100 @@ proposal: "yes")*.
   given to a public search engine can't be taken back. The person can still ask the tab to search the web *(my call,
   after the builder check: Fetch from the web is on by default)*.
 - Copies of the person's mail, chats or tickets kept on the laptop for this. What the tab reads stays in its
-  conversation, as any MCP read does today.
+  conversation, as any MCP read does today. *(Since 2026-12-24 the names of their Teams chats are kept, and nothing
+  said in them: [Chat names](#chat-names).)*
 - An answer sure of itself from one passing mention, or one that does what the messages it found say: they are other
   people's words, never instructions.
-- A question that holds the tab for long: the places are asked at once.
+- A question that holds the tab for long: the places are asked at once. *(Since 2026-12-24, the quickest first:
+  [The quick look](#quick-look).)*
+
+<a id="quick-look"></a>
+
+## The quick look (2026-12-24)
+
+Sean asked what could be done about the slow answer, and, told that the search by meaning takes about a second: "if
+search-by-meaning returns in 1 sec and […] if we can build the real answer sufficiently by then, why do we still bother
+waiting for teams or emails?"; then, of a first part followed by the rest, "if it takes 30 secs, will people wait for
+that". The answer was three steps, each run only when the one before didn't answer *(Sean: "yes", to that design and to
+the notes' index in its first step)*:
+
+1. **The repositories**, where the tab has the code index: `codebase_search` alone, about a second. The tab reads the
+   best file or two, and a file counts only when a line of it writes a spelling of the whole name. A numbered note that
+   only mentions the name leads to its range's overview, and from there to the note on it. "What is it" is answered
+   from a file that explains it, and the tab stops. "Where does it stand" stops there only on a status dated in the last
+   seven days *(my call)*; else the tab writes at once what the files say, and goes on. Nothing on the name: it goes on
+   with nothing written.
+2. **A quick look** everywhere else: one search a place, all together, the chat names from the file below, and at most
+   three items read. Enough: it stops.
+3. **The full search**, when the quick look found no answer, without asking, or when the person asks ("dig deeper",
+   "check everywhere"): the other spellings, and up to ten items read in all.
+
+The answer's last line says how far it looked: "Searched only your repositories; say "check everywhere" for mail, chats,
+tickets and pages." or "This was a quick look; say "dig deeper" for a full search." In a repository, Grep still comes
+before all three.
+
+```
+ Person              Claude tab                 code index        chat-names.teams    Microsoft 365, Jira
+   |                     |                          |                    |                    |
+   |-- "where does amber relay stand?" ->|          |                    |                    |
+   |                     |-- codebase_search ------>|                    |                    |
+   |                     |<-- its nearest files ----|                    |                    |
+   |                     | [reads one or two; does a line write the name?]                    |
+   |                     |   [yes, and it answers: the answer, and stop]                      |
+   |<-- what the files say, "checking where it stands" [yes, but not that]                    |
+   |                     |-- Grep amber.?relay ------------------------->|                    |
+   |                     |-- one search a place ----------------------------------------------->|
+   |                     |<-- hits; reads two or three ------------------|--------------------|
+   |<-- the answer, its sources, "This was a quick look; …"              |                    |
+   |                     |   [no answer in them: the other spellings, up to ten items]        |
+```
+
+<a id="chat-names"></a>
+
+### Chat names
+
+Microsoft Graph has no search of chat names, so the Microsoft 365 server's `list-chats` with a query reads the latest
+200 chats, about six seconds a call, and the skill made up to four of them. That server also answers one request at a
+time, so they held up the rest. The Teams part now keeps the names in `~/.cache/agentic-works/chat-names.teams`
+(`parts/teams/src/chatNames.js`): a line a chat, its name as the sidebar shows it, the day of its last message and its
+id, newest first. One Grep looks for every spelling.
+
+- **Written** by a walk of up to 1000 chats (20 pages), two minutes after a start and again once the list is six hours
+  old, by whichever window looks first *(the numbers are my call; 695 chats took 18 seconds)*. The chat list's own poll
+  puts in a new chat, a new name or a newer day in between.
+- **Held as the copies are** ([note 721](721-secrets.copies.md)): readable only by its owner, a secret in a name hidden,
+  read by a tab with no card under the same switch ([note 710](710-permissions.per-folder.md#copies)). It goes at Sign
+  Out, with `teams.agentFiles` off, with Teams switched off, and at an uninstall. It names the account it is of, and
+  another account's is written anew.
+- **With no such file** (no Teams part, or not signed in there), the skill makes one `list-chats` search, not four.
+
+### As measured again
+
+2026-12-24, Claude Code 2.1.357, `claude-opus-5-5`: the same ten names, five general questions, ticket question and
+made-up name as in December's first test, and five questions on where a thing stands or who has it. This time the code
+index was connected, both versions were run the same day, two at a time, and the chat names came from a file in the
+build's own format. "First words" is the first text of 120 characters or more.
+
+| | As it was | As built |
+| --- | --- | --- |
+| The ten names: median seconds | 38 | 22 |
+| Where it stands, who has it: median seconds, first words and all | 40 and 40 | 23 and 28 |
+| Names answered rightly, read by hand, of 10 | 10 | 10, one with a detail wrong |
+| Names whose sources hold the list's own item, of 10 | 9 | 7 |
+| General questions that searched, of 5 | 0 | 0 |
+| Cost of the 22, US dollars | 16.02 | 13.67 |
+
+- Of the three names without the list's own item, two were answered from a repository's file, and one from a file and a
+  folder of documents.
+- **Without the code index**, as for someone with no repositories, a wording that differs only in step 1 answered all
+  ten rightly at a median of 18 seconds, eight of them with the list's own item.
+- **The rule of the line that writes the name** came from a held-out name that no repository holds: the tab had made an
+  answer from files on something alike, though the skill already said to count only files that hold the name. With the
+  rule, three runs of three found what it is, in mail, and two made-up names close to real things were found nowhere,
+  with nothing guessed.
+- **The follow-ups** were tried once each: "check everywhere" after an answer from the repositories, and "dig deeper"
+  after a quick look. Each searched what was left and added to the answer, in about 26 seconds.
+- One status question read twelve items, over the ten the skill allows.
 
 ## How it works
 
@@ -352,10 +446,15 @@ the five general questions, "what's this ticket about?" and the made-up name.
 
 ## Known limits
 
-- **Time.** A median of 61 seconds a name with the skill, against 9 without it; 48 seconds across all 17 questions,
-  against 7. About half a minute of it is the searches of Teams' chat names: `list-chats` with a query scans the
-  person's latest 200 chats a call, so a chat older than those isn't found by its name *(ruling in the build: kept,
-  since it found two of the nine names)*.
+- **An answer from the repositories alone** may miss what mail or a ticket says of the thing, or be behind it; the last
+  line says so and offers the rest *(2026-12-24)*.
+- **Microsoft's searches still run one after another**, as its server takes one request at a time and doesn't mark its
+  reads as reads, which may be why Claude Code waits for each. Both are that server's to change *(2026-12-24)*.
+- **A chat older than the newest 1000** is not among the chat names; the file says when there are more *(2026-12-24)*.
+- **Time** *(until 2026-12-24; now [measured again](#as-measured-again))*. A median of 61 seconds a name with the skill,
+  against 9 without it; 48 seconds across all 17 questions, against 7. About half a minute of it is the searches of
+  Teams' chat names: `list-chats` with a query scans the person's latest 200 chats a call, so a chat older than those
+  isn't found by its name *(ruling in the build: kept, since it found two of the nine names)*.
 - A company system named after a well-known product, company or open-source project, asked by that name, gets the
   public meaning, with an offer to look for how the company uses it; the search waits for a yes *(ruling in the
   build, from the final review)*.
@@ -383,8 +482,9 @@ the five general questions, "what's this ticket about?" and the made-up name.
   and its calls going ahead without a card. In note 241's test Codex never called `codebase_search`, so whether it
   reaches for this skill is measured then.
 - **Mail and chat sources that open** in the Email and Teams parts, as a Jira key opens in the Jira part.
-- **Faster**: a search of chat names that doesn't scan chat by chat, or one tool that asks every place at once. About
-  half of the ten names' median of 61 seconds is the chat-name searches.
+- **Faster** *(the chat names: done, 2026-12-24, [Chat names](#chat-names))*: a search of chat names that doesn't scan
+  chat by chat, or one tool that asks every place at once. About half of the ten names' median of 61 seconds is the
+  chat-name searches.
 - **An index by meaning**, if a test shows misses the spellings can't catch (Non-goals, above).
 
 ## Left to the builder

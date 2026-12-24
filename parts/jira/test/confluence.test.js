@@ -159,14 +159,14 @@ test('probe asks for one space and throws what http throws', async () => {
   await assert.rejects(mk([() => { throw new JiraError(403, []); }]).cf.probe(), { status: 403 });
 });
 
-test('pageComments flattens footer and inline with replies', async () => {
+test('pageComments flattens footer and inline with replies, each saying which thread it is in and whether that is at the foot', async () => {
   const c = (id, who, at) => ({ id, version: { authorId: who, createdAt: at }, body: { atlas_doc_format: { value: JSON.stringify({ type: 'doc', id }) } } });
   const { cf, calls } = mk([
     { results: [c('f1', 'u1', 't1')] }, { results: [c('f1r', 'u2', 't2')] },
     { results: [c('i1', 'u3', 't3'), c('i2', 'u1', 't4')] }, { results: [] }, { results: [c('i2r', 'u2', 't5')] }]);
   const r = await cf.pageComments('1010');
-  assert.deepStrictEqual(r.map((x) => x.id), ['f1', 'f1r', 'i1', 'i2', 'i2r']);
-  assert.deepStrictEqual(r[1], { id: 'f1r', authorId: 'u2', createdAt: 't2', adf: { type: 'doc', id: 'f1r' } });
+  assert.deepStrictEqual(r.map((x) => [x.id, x.thread, x.foot]), [['f1', 'f1', true], ['f1r', 'f1', true], ['i1', 'i1', false], ['i2', 'i2', false], ['i2r', 'i2', false]]);
+  assert.deepStrictEqual(r[1], { id: 'f1r', thread: 'f1', foot: true, authorId: 'u2', createdAt: 't2', adf: { type: 'doc', id: 'f1r' } });
   assert.strictEqual(calls[1].p, '/api/v2/footer-comments/f1/children'); assert.strictEqual(calls[4].p, '/api/v2/inline-comments/i2/children');
 });
 test('pageComments reads more than the newest 50', async () => {

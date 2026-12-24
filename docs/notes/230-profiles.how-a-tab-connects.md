@@ -40,7 +40,7 @@ or api, there will be profiles. a profile contains how to connect")*.
   Alt+↑/↓, the company's profile too. It is one order for the machine, which the Connections page's rows and a new
   tab's first pick follow *(Sean, 2026-12-05: "how can we change orders of the profile from the composer", then, to
   that suggestion of mine: "company profile movable too")*.
-- **Connections** opens from that list as well: a plug at the end of `＋ Add your own…`'s row opens the Connections
+- **Connections** opens from that list as well: a plug at the end of `＋ Add a profile…`'s row opens the Connections
   page at the tab's profile *(Sean, 2026-12-05: "can we have the connections(power plug) icon on the same line of Add
   profile from the composer?")*.
 - **Adding** happens from that list: a name, then a sign-in *(Sean: "from the list, i'll create a new profile, i name
@@ -307,7 +307,7 @@ The ways, each as it is today:
   the connection has a problem, as `gw ⚠` does today. A tab with no profile reads `no profile`, with no ⚠: having
   none is a state, not a problem.
 - **The list** has every profile of both vendors. Each shows its mark and its way in grey; the tab's profile is ticked.
-  `＋ Add your own…` comes last.
+  `＋ Add a profile…` comes last.
   - A profile of the other vendor opens a submenu of the models that profile runs, each with its efforts, as Continue
     on… does today. They are asked for as the submenu opens, and until they come it shows `default` alone. Clicking
     the profile's name itself takes the model and effort the tab last had on that profile; else, for Claude, those
@@ -332,14 +332,14 @@ The ways, each as it is today:
       click, which picks the profile, as ever.
     - Alt+↑ and Alt+↓ move the focused row one place, as they move a line in the editor. The arrows alone still move
       the focus.
-    - `＋ Add your own…` stays last: a row let go below it goes last of the profiles.
+    - `＋ Add a profile…` stays last: a row let go below it goes last of the profiles.
     - A profile's models don't open while a row is dragged, and any open close. Escape stops the drag: the row stays
       where it was, and the list stays open.
     - Saved, the new order shows in every window's list and on the Connections page, and a new tab with no last-used
       profile takes its vendor's first. Nothing restarts, and the tabs stay on their profiles. A move that can't be
       saved comes back: the list goes back to the order saved, and the row says why.
     - It works while a turn runs, on a row the turn disables too, as it switches nothing.
-  - **The plug** at the end of `＋ Add your own…`'s row opens the Connections page at the tab's profile row, as the
+  - **The plug** at the end of `＋ Add a profile…`'s row opens the Connections page at the tab's profile row, as the
     Sessions view's Connections button opens it for the active tab *(Sean, 2026-12-05)*. It is there while Agentic
     Works' page is.
 
@@ -348,7 +348,7 @@ The ways, each as it is today:
        [mark]  claude (personal) ✎   Claude sign-in       ← the pointer on this row
      ✓ [mark]  enterprise            Claude sign-in
        [mark]  codex                 ChatGPT sign-in   ›
-       ＋ Add your own…                            [plug]
+       ＋ Add a profile…                           [plug]
      after clicking ✎:
        [mark]  [claude (personal)▏]  Claude sign-in
                Enter saves · Escape cancels
@@ -358,7 +358,7 @@ The ways, each as it is today:
        [mark]  claude (personal)     Claude sign-in
      ✓ [mark]  enterprise            Claude sign-in
        [mark]  codex                 ChatGPT sign-in   ›  ← dimmed until let go
-       ＋ Add your own…                            [plug]
+       ＋ Add a profile…                           [plug]
     ```
 - **The reading on the right** follows the way: a sign-in's own limits, the gateway's budget, or today's cost reading
   for an API key or Bedrock.
@@ -542,9 +542,12 @@ and effort. The ⋯ menu's and the Command Palette's New Claude Tab and New Code
 
 ### Adding a profile
 
-- **Where.** `＋ Add your own…` in the pill, and `＋ Add a profile…` on the Connections page, both open Connect Claude's
-  panel (src/connectClaude.js) as "Add a Profile" *(my call: one panel, already tested)*. So does `＋ Add your own…` in
-  the "+" list, since 1.1.38 ([note 221](221-tab.new-fork-and-copy.md)).
+- **Where.** `＋ Add a profile…`, in the pill's list and on the Connections page, opens Connect Claude's panel
+  (src/connectClaude.js) as "Add a Profile" *(my call: one panel, already tested)*.
+  - The pill's was `＋ Add your own…` until 2026-12-23, which doesn't say what it adds. It has the page's name now *(my
+    suggestion, once he had found that name confusing in the "+" list; Sean, 2026-12-23: "yes"; built on plus-no-add,
+    merged locally into main in `f5a9dec2` and included in 1.1.57)*.
+  - The "+" list had one too, from 1.1.38 until 2026-12-23 ([note 221](221-tab.new-fork-and-copy.md#the-list)).
 - **The panel** asks for a name first, then the way: Claude's ways, then Codex's, whichever tab it was opened from.
   Each has today's form and check. ChatGPT sign-in is offered only while no profile has it. Codex on Bedrock is
   checked for AWS credentials on this machine (an exported Anthropic API key isn't one).
@@ -565,13 +568,13 @@ and effort. The ⋯ menu's and the Command Palette's New Claude Tab and New Code
     has: [The account a sign-in lands on](#the-account-a-sign-in-lands-on). Until 2026-12-05 an account that another
     profile already signed in with was allowed, and nothing special happened.
 - **Which tab moves.** A profile added from a tab's pill: that tab moves to it once it's connected, as if picked. A
-  profile added from the page: no tab moves *(my call)*. One added from the "+" list: no tab moves, and a new one opens
-  on it once it's connected (note 221).
+  profile added from the page: no tab moves *(my call)*.
   - Connected means: a key, gateway or Bedrock profile once its check has passed; ChatGPT once its login is there; a
     Claude sign-in once its login lands, or at once with Use This Login. A sign-in whose wait runs out moves no tab.
   - Saved anyway, a profile moves no tab: the panel says the tab stays until the profile is picked in its footer.
   - A tab working on a turn moves after it within its vendor. To the other vendor it stays, and says to pick the
     profile once the turn has ended.
+  - An Add does what it was started for, though the panel turns to another Add while its sign-in waits.
 - **Change…** opens the same panel, titled "Change a Profile", on one profile's form: its name and way filled in, the
   way fixed. It is there for a gateway, a key, and Bedrock, Claude's or Codex's. Saved, a change to what a Claude
   process starts with (the gateway, the key, Bedrock's settings) restarts the tabs on the profile, after a turn that
@@ -673,6 +676,10 @@ built (2026-12-05) are in place below, each marked *(build ruling)*.
   - So that nothing else writes it meanwhile, a start doesn't copy `~/.claude.json`'s servers and trust into a
     folder's `.claude.json` while that folder's sign-in waits or its account is being checked; the next start does
     *(build ruling)*.
+  - The folder's usage reading, which its row on the Connections page goes by, is asked as the login lands, whether or
+    not a tab is on the profile, and again once a refused login has been signed out, so that the row doesn't say
+    connected on the refused login's reading *(2026-12-24, built on works9, merged locally into main in `ab62ebfd` and
+    included in 1.1.57)*.
 
   The login is wrong when:
   1. its email isn't the profile's account (compared ignoring case), or, the ids being recorded, its account or
@@ -981,7 +988,7 @@ Adding a Claude sign-in profile with a folder of its own, from a tab's pill, and
 ```
  Tab footer     Add a profile panel    Agents part           Profile folder      Terminal               Browser
    |            (Connect Claude's)          |                       |            (claude auth login)    (claude.ai, SSO)
-   |-- Add your own… -->|                   |                       |                  |                     |
+   |-- Add a profile… ->|                   |                       |                  |                     |
    |                    |-- name "Claude Enterprise", Claude sign-in, Sign In… -->|    |                     |
    |                    |                   |-- make it: links to ~/.claude, all but the account's own        |
    |                    |                   |-- profiles.json += it (waiting for a sign-in)                   |
@@ -1484,7 +1491,7 @@ design says above, the design says it now.
 
 In each case the message goes back in the box, and the user sends it again.
 
-- No profile: `This tab has no profile yet. Pick one in the footer, or add your own, then send the message again.` The
+- No profile: `This tab has no profile yet. Pick one in the footer, or add one, then send the message again.` The
   pill's list opens, on Add.
 - Its profile gone: `This tab's profile is gone. Pick another in the footer, then send the message again.` The list
   opens. While the file can't be read: `This tab's profile can't be found: profiles.json could not be read: <path>.
@@ -1720,7 +1727,7 @@ In each case the message goes back in the box, and the user sends it again.
 - Without a profile to run on, the pill reads `no profile` for none picked yet, `profile gone` for one removed,
   `profiles unreadable` while the file can't be read, or the way's name for a way whose profile can't be set up yet.
   Each but the first shows ⚠, and the tooltip says why.
-- When the list opens for a tab with no profile, `＋ Add your own…` has the focus.
+- When the list opens for a tab with no profile, `＋ Add a profile…` has the focus.
 - The pill's order is the Connections page's: the user's (The footer's order and its plug, below). Until 2026-12-05 it
   was the company's first wherever the file had it, then the rest as they were added.
 - An open list is drawn again when the profiles change. A pick of a profile gone since says so.

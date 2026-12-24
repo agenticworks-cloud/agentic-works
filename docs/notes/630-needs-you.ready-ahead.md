@@ -169,7 +169,8 @@ The chat Ask opens:
   Claude, no Codex: [note 631](631-needs-you.on-codex.md)), which each window looks at before it claims. Then the rows
   and Ask are as today *(Sean, to my proposal)*.
 - **When a conversation leaves Needs you,** its lines leave the tooltip with its row and leave the list of what needs
-  him *(Sean, to my proposal)*.
+  him *(Sean, to my proposal)*. In Teams, Ask and the copy keep them when the row left because he read it (since
+  2026-12-23: [note 620](620-needs-you.teams.md#one-alert-2026-12-23)) *(my call: he has just opened the chat)*.
 
 ### What a run reads *(Sean, to my proposal)*
 

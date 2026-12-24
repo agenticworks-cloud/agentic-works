@@ -54,8 +54,8 @@ class Sidebar {
       // the signed-out page's link to the root's Connections page, at the Teams row
       else if (m && m.type === 'connections') vscode.commands.executeCommand('agenticWorks.connections', { row: 'teams' });
       else if (m && m.type === 'open' && m.ref) for (const fn of this.openers) fn(m.ref);
-      // Clear on a Needs you row: its record's key
-      else if (m && m.type === 'clear' && m.key) for (const fn of this.clearers) fn(String(m.key));
+      // Clear on a Needs you row: its record's key, and the time of the message it was drawn for
+      else if (m && m.type === 'clear' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.clearers) fn({ key: m.key, at: m.at });
       // Needs me on a Not for you row, and Clear all on the part's head (note 610): the keys and times the check needs
       else if (m && m.type === 'needsMe' && typeof m.key === 'string' && typeof m.at === 'string') for (const fn of this.needsMeHandlers) fn({ key: m.key, at: m.at });
       else if (m && m.type === 'clearAll' && Array.isArray(m.rows)) {
@@ -114,7 +114,7 @@ class Sidebar {
   }
 
   onOpen(fn) { this.openers.push(fn); }
-  /** Clear on a Needs you row: fn(key). */
+  /** Clear on a Needs you row: fn({ key, at }), both strings. */
   onClear(fn) { this.clearers.push(fn); }
   /** Needs me on a Not for you row: fn({ key, at }), both strings. */
   onNeedsMe(fn) { this.needsMeHandlers.push(fn); }

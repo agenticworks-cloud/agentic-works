@@ -48,6 +48,7 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
  * @param o.searchUsers(q)   the Jira api's users(q), for @-mentions in page comments
  * @param o.onWrote(pageId)  optional: a comment or reply was saved on the page (Needs you's answer)
  * @param o.onReady()        optional: the probe said whether Confluence is there for this sign-in
+ * @param o.mentionOver(hit, found)   whether a mention is over in Needs you, so that Mentions leaves it out (mentions.js)
  * @param o.workspaceState, o.restoreGraceMs   where the open page tabs are kept (savedTabs.js), and the wait
  */
 function createConfluenceSide(o) {
@@ -79,7 +80,7 @@ function createConfluenceSide(o) {
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     noConfluence: () => (s.running && s.conf ? s.conf.note : null),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
-  const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId });
+  const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId, over: o.mentionOver });
 
   // ---- stored choices
   const side = () => (enabled() && store.get('jay.side') === 'confluence' ? 'confluence' : 'jira');
@@ -355,6 +356,9 @@ function createConfluenceSide(o) {
   /** What the Confluence side shows as its note: a refusal, or a poller's offline or throttle. */
   const note = () => (s.conf ? s.conf.note || pollNote() : null);
 
+  /** What is lit in Mentions; none while Confluence or this sign-in's events aren't there. */
+  const litMentions = () => (s.conf && s.events ? s.conf.mentions.list() : []);
+
   /** The sidebar state's Confluence part: only what the page shows. */
   function state(account) {
     const c = s.conf;
@@ -376,7 +380,7 @@ function createConfluenceSide(o) {
         space: c && c.space ? { key: c.space.key, name: c.space.name } : stored ? { key: stored, name: null } : null,
         recentSpaces: recentSpaces(),
         roots, rootsHasMore: !!(t && (t.rootsNext || (home && home.next))), items,
-        mentions: c && s.events ? c.mentions.list() : [],
+        mentions: litMentions(),
         mine: c && c.mine ? { items: c.mine.items.map((x) => ({ id: x.id, title: x.title, spaceKey: x.spaceKey })), hasMore: c.mine.items.length < c.mine.total } : { items: [], hasMore: false },
         open: open(),
         loading: c ? { ...c.loading } : { spaces: false, tree: false, mine: false },
@@ -434,6 +438,8 @@ function createConfluenceSide(o) {
       try { return await pages.open(hit.pageId, { commentId: hit.commentId }); } catch (e) { log(e); return true; }
     },
     siteUrl: () => (s.running && siteUrl() ? siteUrl() : null),
+    /** The page of each mention lit in Mentions, by id: Needs you's sweep reads them for his answers. */
+    litPages: () => litMentions().map((m) => m.pageId),
     /** Whether a page link can open in a page tab now: signed in, Confluence switched on, and this sign-in can use it. */
     canShowPages: () => !!(s.running && enabled() && ready()),
     activePageFile: () => (cfg('agentFiles', true) === false ? pages.noFile('agent files off') : pages.frontFile()),

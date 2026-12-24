@@ -11,10 +11,10 @@ const BO = { accountId: 'acc-bo', displayName: 'Bo Sample' };
 const hit = (id, o = {}) => ({ id, type: 'page', title: `Page ${id}`, spaceKey: 'DEMO', pageId: id, lastModified: '2026-11-20T10:00:00.000Z', by: BO,
   webUrl: `https://example.atlassian.net/wiki/spaces/DEMO/pages/${id}`, ...o });
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jay-men-')), 'seen.json');
-function make(file = tmp()) {
+function make(file = tmp(), o = {}) {
   const clock = { t: Date.parse('2026-11-20T12:00:00Z') };
   const events = createEvents({ file, now: () => clock.t });
-  return { events, clock, file, mentions: createMentions({ events, meId: ME }) };
+  return { events, clock, file, mentions: createMentions({ events, meId: ME, ...o }) };
 }
 
 test('the first observe ever is the baseline: nothing lights', () => {
@@ -71,6 +71,43 @@ test('seenPage clears every lit mention on that page, the page and its comments'
   assert.strictEqual(mentions.badge(), 3);
   clock.t += 1000; mentions.seenPage('1006');
   assert.deepStrictEqual(mentions.list().map((m) => m.id), ['1007']);
+});
+
+test('One alert (note 621): a mention that is over leaves the list and the badge; it stays known, so it can be opened', () => {
+  const over = new Set();
+  const { mentions, clock } = make(undefined, { over: (h) => over.has(h.id) });
+  mentions.observe([]);
+  clock.t += 1000;
+  mentions.observe([hit('1010'), hit('5010', { type: 'comment', pageId: '1010' }), hit('1011')]);
+  over.add('1010'); over.add('5010');
+  assert.deepStrictEqual([mentions.list().map((m) => m.id), mentions.badge()], [['1011'], 1]);
+  assert.strictEqual(mentions.hit('5010').type, 'comment');
+  over.clear();
+  assert.strictEqual(mentions.badge(), 3, 'asked at each look');
+});
+
+test('One alert: over is asked with when any window first found the mention; later looks and edits move nothing', () => {
+  const asked = [];
+  const file = tmp();
+  const a = make(file); const b = make(file, { over: (h, found) => { asked.push([h.id, h.lastModified, found]); return false; } });
+  a.mentions.observe([]); a.events.save();
+  a.clock.t += 60000;
+  const first = a.clock.t;
+  a.mentions.observe([hit('1012')]); a.events.save();
+  b.clock.t = first + 60000;
+  b.mentions.observe([hit('1012'), hit('1013')]); b.events.save();
+  b.mentions.list();
+  b.clock.t += 60000;
+  b.mentions.observe([hit('1012', { lastModified: '2026-11-20T12:01:30.000Z' })]);
+  b.mentions.list();
+  const was = '2026-11-20T10:00:00.000Z';
+  assert.deepStrictEqual(asked, [['1012', was, first], ['1013', was, first + 60000], ['1012', '2026-11-20T12:01:30.000Z', first]]);
+  // two windows that both found it before either had saved
+  a.mentions.observe([hit('1014')]); b.mentions.observe([hit('1014')]);
+  a.events.save(); b.events.save();
+  asked.length = 0;
+  b.mentions.list();
+  assert.deepStrictEqual(asked, [['1014', was, a.clock.t]]);
 });
 
 test('the state is kept in seen.json under confluence, and the baseline survives a restart', () => {

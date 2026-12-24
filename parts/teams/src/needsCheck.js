@@ -2,7 +2,7 @@
 // "Needs you" (design note 620): between the folder of records every window shares (needsStore.js), the rules that make
 // rows of them (needsYou.js), and this window's view (the sidebar's section and the Teams icon's badge). The rows show
 // only for the account this window shows, and only while the folder is that account's.
-const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, reasonOf, ruleOf, tldrOf, countsOf, LOOK_BACK_MS } = require('./needsYou');
+const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, askedAt, reasonOf, doneAt, ruleOf, tldrOf, countsOf, missedUnder, LOOK_BACK_MS } = require('./needsYou');
 const { placeOf, verdictShape } = require('./ahead');
 const { dayOf } = require('./counts');
 
@@ -12,22 +12,27 @@ const { dayOf } = require('./counts');
  * @param o.mentionsOnly () → whether only mentions count in group chats, asked at each render
  * @param o.channelsOn   () → whether channels are on, asked at each render
  * @param o.channelName  (teamId, channelId) → "Team › Channel" from the teams list, or null
- * @param o.onView       told { rows, count, mentionsOnly, checked, badge, drawn } at each render. `drawn` is the rows
- *                       as made, before the page's shape, for the list of what needs him (note 630); null while the
- *                       rows can't show (no account shown, or the folder another account's)
+ * @param o.lineShown    (key) → the time of the last message the chat's own line shows in this window, or null: how far
+ *                       Clear may go past the message the row shows
+ * @param o.onView       told { rows, count, mentionsOnly, checked, badge, drawn, moved } at each render. `drawn` is the
+ *                       rows as made, before the page's shape, for the list of what needs him (note 630); null while the
+ *                       rows can't show (no account shown, or the folder another account's). `moved` is the records read
+ *                       further since the last render, as { key, read }: another window learned it, or marked it so
  * @param o.hideSecrets (text) → the text with its secrets hidden: every text and name a record keeps goes through it
  * @param o.tldrOn       () → whether the rows show their TL;DRs (note 630), asked at each render
  * @param o.foldOn       () → whether a sure no goes to the fold (note 610), asked at each render. `onView` is told the
- *                       fold's rows as `folded`; `rows`, `count` and `badge` are the up rows only. tldrWanted asks it
- *                       too: on, a row with no verdict on its message wants a run
+ *                       fold's rows as `folded`; `rows`, `count` and `badge` are the up rows only. On, a row he has read
+ *                       is over unless it asks him something (note 620, "One alert"). tldrWanted asks it too: on, a row
+ *                       with no verdict on its message wants a run
  * @param o.counts       a counts object (counts.js) the render adds what it drew and what left to, or null: none counted
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  */
 function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t, tldrOn = () => false,
-  foldOn = () => false, counts = null }) {
+  foldOn = () => false, counts = null, lineShown = () => null }) {
   let shown = null;        // the account whose rows show; null while none do (signed out, or not known yet)
   let pollOver = false;    // this window's first chat poll is over
   let lastDrawn = null;    // the rows drawn at the last render (null: none shown), for the counts of rows that left
+  let known = new Map();   // the last render's records, by key; none while the folder isn't the account's shown
 
   // Needs you never breaks Chats, the channel mentions, a send or the part's start: what it throws (a record another
   // build wrote, a message shape the rules don't expect) is logged, and the caller goes on
@@ -47,23 +52,62 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   /** Run at the part's start, at each poll and at each change of the folder: a throw leaves the view as it is. */
   function render() {
     safely(() => {
-      const records = store.records();
+      let records = store.records();
       const only = mentionsOnly();
       const shows = ours();
       const on = foldOn();
-      const rows = shows ? rowsOf(records, { mentionsOnly: only, channelsOn: channelsOn(), channelName, tldr: tldrOn(), fold: on }) : [];
+      const rules = { mentionsOnly: only, channelsOn: channelsOn() };
+      const rowsFrom = (list) => (shows ? rowsOf(list, Object.assign({ channelName, tldr: tldrOn(), fold: on }, rules)) : []);
+      let rows = rowsFrom(records);
+      // what he has read is over, unless it asks him something. The rows are counted as they were first: one read before
+      // its verdict came leaves in the render that first has it
+      const settled = shows && on ? settle(records, rules) : null;
+      if (settled) { tally(rows, records, on); records = settled; rows = rowsFrom(records); }
+      const was = known;
+      known = new Map(shows ? records.map((r) => [r.key, r]) : []);
       const up = rows.filter((r) => !r.fold);
       onView({ rows: up.map(pageRow), folded: rows.filter((r) => r.fold).map(pageRow), count: up.length, mentionsOnly: only,
-        checked: pollOver || records.length > 0, badge: badgeOf(up), drawn: shows ? rows : null });
-      const before = lastDrawn;
-      lastDrawn = shows ? rows : null;
-      if (counts && shows) {
-        const byKey = new Map(records.map((r) => [r.key, r]));
-        // a verdict is counted on the day it was made, on the clock the counts keep their days by (Ruling 14)
-        for (const [name, key] of countsOf(before, rows, byKey, { on, today: dayOf(now()) })) counts.add(name, key);
-      }
+        checked: pollOver || records.length > 0, badge: badgeOf(up), drawn: shows ? rows : null, moved: movedOn(was, known) });
+      if (shows) tally(rows, records, on); else lastDrawn = null;
     });
   }
+
+  /** The counts of the rows drawn and of those that left since they were last (note 610). */
+  function tally(rows, records, on) {
+    const before = lastDrawn;
+    lastDrawn = rows;
+    if (!counts) return;
+    const byKey = new Map(records.map((r) => [r.key, r]));
+    // a verdict is counted on the day it was made, on the clock the counts keep their days by (Ruling 14)
+    for (const [name, key] of countsOf(before, rows, byKey, { on, today: dayOf(now()) })) counts.add(name, key);
+  }
+
+  /** The records with what he has read and is done with (doneAt) written as `done`, for every window; out of this view
+   *  also when the folder refuses the write. Null when there is none. */
+  function settle(records, rules) {
+    let any = false;
+    const out = records.map((r) => {
+      const at = doneAt(r, reasonOf(r, rules));
+      if (!at) return r;
+      any = true;
+      return write(() => store.put({ key: r.key, done: at })) || Object.assign({}, r, { done: at });
+    });
+    return any ? out : null;
+  }
+
+  /** The records read further than at the last render, among those it had: { key, read }. */
+  function movedOn(was, records) {
+    const out = [];
+    for (const [key, { read }] of records) {
+      const before = was.get(key);
+      if (read && before && (!before.read || Date.parse(read) > Date.parse(before.read))) out.push({ key, read });
+    }
+    return out;
+  }
+
+  /** A conversation's record as the last render had it, for its own line in the lists (note 620, "One alert"); null
+   *  with none, or while the folder isn't the account's shown. */
+  const record = (key) => known.get(key) || null;
 
   /** The folder's rows show for `meId`, while account.json names it. Writes nothing. */
   function show(meId) { shown = meId; render(); }
@@ -127,15 +171,23 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   /**
    * The channel pass's search found a message that @mentions him: recorded while `alive()`, unless it is his own, not a
    * person's, or older than the look-back. The channel's name goes in only when the teams list knows it; one left out
-   * keeps the stored name, and the rows ask the teams list again when drawn.
+   * keeps the stored name, and the rows ask the teams list again when drawn. One found only after he wrote later in the
+   * channel keeps how far he had (`missed`), so that isn't taken for his answer to it, unless it was in its thread;
+   * the pass's check that follows finds an answer he gave it (channelAnswered).
    */
   function mention(hit, meId, alive) {
     safely(() => {
       const { teamId, channelId, message, replyToId } = hit;
-      const since = store.since();
+      const since = store.since(), sent = Date.parse(message.createdDateTime);
       if (since === null || !fromPerson(message) || message.from.user.id === meId) return;
-      if (!(Date.parse(message.createdDateTime) >= since) || !alive()) return;
-      const record = { key: channelKey(teamId, channelId), kind: 'channel', id: channelId, teamId, mention: factOf(message, { postId: replyToId || message.id }, hideSecrets) };
+      if (!(sent >= since) || !alive()) return;
+      const key = channelKey(teamId, channelId), postId = replyToId || message.id;
+      const { mine, mention: had, missed: was } = store.get(key) || {};
+      const record = { key, kind: 'channel', id: channelId, teamId, mention: factOf(message, { postId }, hideSecrets), asked: askedAt(message) };
+      if (!had || sent >= Date.parse(had.time)) {   // an older one doesn't take the record's place
+        const by = had && had.postId === postId ? was && was.id === had.id && was.mine : mine && Date.parse(mine) >= sent && mine;
+        if (by || was) record.missed = by ? { id: message.id, mine: by } : null;
+      }
       const name = channelName(teamId, channelId);
       if (name) record.name = hideSecrets(name);
       write(() => store.put(record));
@@ -161,9 +213,16 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     }) || [];
   }
 
-  /** His newest reply in the mention's thread, or post in the channel, as the channel pass read it. */
-  function channelAnswered(key, iso, alive) {
-    if (alive()) write(() => store.put({ key, mine: iso }));
+  /** His newest reply in the mention's thread, or post in the channel, as the channel pass read it: his answer to it when
+   *  it came after, also when he had written later still elsewhere by the time the search found the mention. Another
+   *  mention the record has by now is checked on its own. */
+  function channelAnswered(key, messageId, iso, alive) {
+    if (!alive()) return;
+    write(() => {
+      const { mention: had, missed } = store.get(key) || {};
+      if (!had || had.id !== messageId) return;
+      store.put(Object.assign({ key, mine: iso }, missed && Date.parse(iso) >= Date.parse(had.time) ? { missed: null } : null));
+    });
   }
 
   /** The message that kept a channel's row is deleted, gone, or in a team he has left: never a fact again. */
@@ -171,10 +230,23 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     if (alive()) write(() => store.put({ key, gone: [messageId] }));
   }
 
-  /** The part marked the chat read: with the switch off, a group chat's new messages go at once. */
+  /** The part marked the chat read: its row goes at once unless it asks him something (the render's settle), as do a
+   *  group chat's new messages, with the switch off. */
   function read(chatId, iso) {
     const key = 'chat:' + chatId;
     if (store.get(key) && ours()) write(() => store.put({ key, read: iso }));
+    render();
+  }
+
+  /**
+   * A channel's tab is in front of him (Teams keeps no read time for a channel): its mention is read when the tab shows
+   * it, which `has(mention)` answers from the messages the tab holds.
+   */
+  function channelShown(key, has) {
+    const stored = store.get(key);
+    const mn = stored && stored.mention;
+    if (!mn || !ours() || (stored.read && Date.parse(stored.read) >= Date.parse(mn.time)) || !has(mn)) return;
+    write(() => store.put({ key, read: mn.time }));
     render();
   }
 
@@ -190,19 +262,45 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
     render();
   }
 
-  /** Clear covers the newest message the record knows of: only a newer one brings the row back. */
-  function clear(key) {
-    const stored = store.get(key);
-    if (stored && ours()) write(() => store.put({ key, cleared: clearedAt(stored) }));
-    render();
-  }
-
   // the instant of a time; two spellings of one instant are the same
   const instant = (iso) => Date.parse(iso);
   // the record's reason message while it is the one at `at`, else null: a row the page drew is still what it was
   function reasonAt(stored, at) {
     const why = reasonOf(stored, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
     return why && instant(why.message.time) === instant(at) ? why : null;
+  }
+  // a row drawn for the message at `at`, cleared: as far as he has seen it (clearedAt), so a message that came since,
+  // not drawn yet, is a row of its own. A mention missed before is seen now. Whether it was written
+  function clearTo(stored, at) {
+    const its = !!reasonAt(stored, at);
+    const cleared = clearedAt(stored, at, its ? lineShown(stored.key) : null);
+    return !!write(() => store.put(Object.assign({ key: stored.key, cleared }, its && stored.missed ? { missed: null } : null)));
+  }
+
+  /** Clear on the row drawn for the message at `at`. Whether it cleared, so the chat can be marked read in Teams too
+   *  (note 620, "One alert"). */
+  function clear(key, at) {
+    const stored = store.get(key);
+    const cleared = !!stored && ours() && !Number.isNaN(instant(at)) && clearTo(stored, at);
+    render();
+    return cleared;
+  }
+
+  /** Whether a Clear of the row for the message at `at` had covered an @mention that no read here had, as a later read of
+   *  the chat's messages shows: that mention is the row then, and waits for him. */
+  function missed(key, at, messages, meId, alive) {
+    const stored = store.get(key);
+    const m = stored && stored.kind === 'group' && stored.cleared && missedUnder(messages, meId, at, stored.cleared);
+    if (!m || !alive() || !ours()) return false;
+    write(() => store.put({ key, mention: factOf(m, undefined, hideSecrets), asked: askedAt(m), missed: { id: m.id, cleared: stored.cleared } }));
+    render();
+    return true;
+  }
+
+  /** A chat he cleared is marked read in Teams, up to the last message its line showed at the click: an event or an app's
+   *  message after what its row had is cleared with it now, for every window, whatever its list says. */
+  function marked(key, iso) {
+    if (ours()) write(() => store.put({ key, cleared: iso }));
   }
 
   /**
@@ -222,19 +320,19 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
 
   /**
    * Clear all (note 610): each of `rows` ({ key, at }, as the fold showed them) whose reason message is still at `at`
-   * and is in the fold now is cleared as `clear` does; then one render.
+   * and is in the fold now is cleared as `clear` does; then one render. The keys cleared.
    */
   function clearAll(rows) {
+    const cleared = [];
     for (const { key, at } of ours() ? rows : []) {
       safely(() => {
         const stored = store.get(key);
         const why = stored && reasonAt(stored, at);
-        if (why && placeOf({ on: foldOn(), verdict: stored.verdict, held: stored.held, at: why.message.time }) === 'fold') {
-          write(() => store.put({ key, cleared: clearedAt(stored) }));
-        }
+        if (why && placeOf({ on: foldOn(), verdict: stored.verdict, held: stored.held, at: why.message.time }) === 'fold' && clearTo(stored, at)) cleared.push(key);
       });
     }
     render();
+    return cleared;
   }
 
   /**
@@ -289,7 +387,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   // another window's writes, and this one's, show within a second
   const listening = store.onDidChange(() => render());
 
-  return { show, signedIn, hide, signedOut, claim, fromList, judge, polled, mention, channelsToCheck, channelAnswered, gone, read, answered, clear, needsMe, clearAll, tldrWanted, keepTldr, render, dispose: () => listening.dispose() };
+  return { show, signedIn, hide, signedOut, claim, fromList, judge, polled, mention, channelsToCheck, channelAnswered, gone, read, channelShown, answered, clear, clearAll, missed, marked, needsMe, tldrWanted, keepTldr, record, render, dispose: () => listening.dispose() };
 }
 
 module.exports = { createNeedsCheck };

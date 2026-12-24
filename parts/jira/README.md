@@ -53,16 +53,18 @@ jay works with Jira Cloud only. There are three ways to sign in:
 
 - **The tree** shows one level at a time, without indentation. The
   epics come first; a ticket with children shows its key in a blue
-  chip, `› 14`, that goes down into it, and a row above them shows the
-  way back, a chip for each step: `All › 12 › 14 Build the widget` (or
-  `Mine › …`). Click All or Mine for the epics again, or a blue key for
-  that level; the grey key, the one you're in, does nothing, and its
-  title opens that ticket. Clicking anywhere else on a row opens its
-  ticket. The sidebar stays where you left it across refreshes and
-  reloads, or goes to the nearest level still there.
+  chip, `› DEMO-14`, that goes down into it, and a row above them shows
+  the way back, a chip for each step:
+  `All › DEMO-12 › DEMO-14 Build the widget` (or `Mine › …`), on two
+  lines where one is too short. Click All or Mine for the epics again,
+  or a blue key for that level; the grey key, the one you're in, does
+  nothing, and its title opens that ticket. Clicking anywhere else on a
+  row opens its ticket. The sidebar stays where you left it across
+  refreshes and reloads, or goes to the nearest level still there.
 - **Search:** typing lists every ticket in the tree whose key or title
-  matches, wherever it is, each after its path (`12 › 14 ›`, or
-  `12 › 14` before a match's chip); click the path to go there. After 3
+  matches, wherever it is, each after its path (`DEMO-12 › DEMO-14 ›`,
+  or `DEMO-12 › DEMO-14` before a match's chip), or under it where one
+  line is too short for both; click the path to go there. After 3
   characters, jay also searches all of Jira and lists other matches
   under "Jira results". A full key, such as `DEMO-123`, offers "Open
   DEMO-123".
@@ -93,8 +95,8 @@ jay works with Jira Cloud only. There are three ways to sign in:
   holds something of yours, with its whole tree. Where only other people
   have tickets, it says "Nothing of yours here", with a "Show all" link.
   All shows every epic, Unclaimed first, then Claimed.
-- **Whose a ticket is** shows in its number: green for yours, purple for
-  someone else's, no colour for one nobody has.
+- **Whose a ticket is** shows in its key's colour: green for yours,
+  purple for someone else's, none for one nobody has.
 - **Columns:** each row shows the columns in `jira.columns`. The
   default is key, summary and status; you can add assignee, type,
   priority, due, labels and estimate.
@@ -232,7 +234,8 @@ the pickers don't narrow it. A row is:
 
 - **A mention of you** by someone else, in a ticket's description or
   comments, or on a Confluence page or in its comments. It leaves when
-  you comment on that ticket or page after it.
+  you comment on that ticket or page after it. One that an edit adds to
+  a ticket's comment counts too, and is as old as that comment.
 - **A ticket newly assigned to you** by someone else, with their comment
   if they left one with it. It leaves at any move of yours on the
   ticket after it (a comment, a status change, a reassignment, any other
@@ -252,8 +255,14 @@ Other comments and changes by apps and automation don't count. Opening the
 ticket or page doesn't take a row out. Editing a comment doesn't answer
 a mention or a comment (on a ticket it is a move, which answers an
 assignment). **Clear** (the ✓ on a row, on hover; always, on a touch
-screen) takes it out until
-something newer comes. A ticket or page you can no longer see goes too.
+screen) takes it out until something newer comes. A ticket or page you
+can no longer see goes too.
+
+Clearing or answering a row also ends what its ticket's line in the
+tree, or its page's line in Mentions, lit up for. A page has several
+threads: a reply in one takes the page's row out, but leaves a mention
+in another lit in Mentions.
+
 The first start looks back 7 days. Confluence rows follow
 `jira.confluence.enabled`.
 
@@ -288,7 +297,9 @@ The design, and what it can miss:
 
 ## Notifications
 
-A ticket lights up until you open it:
+A ticket lights up until you open it, or clear or answer its row in
+Needs you
+([note 621](../../docs/notes/621-needs-you.jira.md#one-alert-2026-12-23)):
 
 - **A mention of you** in a comment or the description: the ticket
   pulses.

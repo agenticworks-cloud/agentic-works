@@ -1067,8 +1067,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       login, an OpenAI API key or Bedrock."
       Since profiles (note 230) both lines name the profile pill instead: "Only using Codex? Click Not Now, then open a
       Codex tab: its profile pill adds a ChatGPT sign-in, an OpenAI API key or Bedrock." and "Using your own Claude
-      subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add your own…; a
-      Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock."
+      subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add a profile…;
+      a Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock."
     - *install.* Validated in `company.js` (both copies): `repo` matches `^[\w.-]+/[\w.-]+$`; `tag` defaults to
       `latest` and may not start with `-`; `assets` keys other than the four platforms are ignored, and a name may
       not hold `/` or start with `-`; `to` expands `~` and must then be absolute. Needed when `to`, or a stdio
@@ -1411,8 +1411,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       then the rest by name. Every group starts closed *(Sean, 2026-12-19: "when you open up the skills tab, by defualt
       the first tree node expands? if we do, can we not do that? show everything collapsed for the first time"; before,
       the `open` groups started open; built on works7, merged locally into main in `63c545a1` and included in 1.1.50)*.
-      The node itself stays as it was, showing its groups: it has no twisty to close *(my call)*. A group's leaves are
-      its skills, by name: the name, its version, and its description on hover. A click on a leaf does nothing: the
+      The node itself showed its groups with no way to close it *(my call)*, until 2026-12-24 (below). A group's leaves
+      are its skills, by name: the name, its version, and its description on hover. A click on a leaf does nothing: the
       catalog is one switch, and fetching a skill into the user's own folder is a separate step *(my call)*. Off, the
       node has nothing under it. Which groups the user opened or closed is kept for the window *(my call)*. The search
       box finds leaves by name, description or group, showing each match with its group and the node.
@@ -1422,6 +1422,19 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       border's colour, under the node and all it holds, above the rows that follow, so a skill with no twisty below it
       doesn't read as one of the catalog's groups. Drawn whether the catalog is on or off, when other skills follow it;
       the search hides it while either side shows nothing *(my call)*.
+    - *Every node closes (2026-12-24)* *(Sean, with a screenshot of the Skills tab: "…'s skills is not collapsiable, can
+      we make it collapsable and collapsed by default? and otehr skills like anthroipc-skills, can we show them in
+      parent nodes?"; built on skills-tree, from local main at `6fb3fa25`, merged locally into main in `656b2c0b` and
+      included in 1.1.57)*: the catalog's node starts closed, and a click on its row opens or closes it; turning it on
+      opens it, so what came with it is seen *(my call)*. The skills whose name has a group before the colon,
+      claude.ai's (`anthropic-skills`) and each plugin's, come last, each group under a node of its name with its count,
+      closed at first; under it a skill goes by its own name, the whole one on hover. The user's own, the folder's and
+      the company's copied skills stay rows of their own *(my call)*. The search finds skills in closed nodes, each
+      shown under its node. What is open is kept for the window.
+    - *claude.ai's skills once each (2026-12-24)* *(my call)*: Claude Code keeps a synced copy for each account signed
+      in on the machine (`~/.claude/skills/synced/<account>`), so with three accounts each skill was listed three times.
+      The list shows a name once, from the account synced last. It doesn't tell which account a chat runs on, so a skill
+      only one account has is listed for all.
     - *The company's copied skills* (its file's `skills`) are no longer under a header of the company's name: each is an
       ordinary row with its switch, `core` beside one on by default, among the user's skills. The header line ("…'s
       skills · N of M on", All on, All off) is gone: the skills a company copies aren't its catalog *(Sean: "do we need
@@ -3013,6 +3026,26 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   and **Add rule** puts the email in Needs you, with each new one like it, marked "your rule", until you take the rule
   off. A match skips the To and automated-sender checks; from outside your company, one whose sender Microsoft doesn't
   confirm comes in all the same, marked "sender not confirmed".
+- **One alert for what needs you, not two — Built on works6g** *(Sean, 2026-12-23: "many cases, for example, the ms
+  teams sidebar, when you get an alert, it goes into need you folder and becomes an alert on the chat. atm, when i clear
+  it up in needs you folder, it does not clear up the alert on the teams chat line, vice versa. suggest", then "yes";
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23) for Teams,
+  [note 621](621-needs-you.jira.md#one-alert-2026-12-23) for Jira and Confluence; works6g, from local main at
+  `0d5de817`, merged locally into main in `93be2202` and included in 1.1.57)*. A row in Needs you, and the bold, @ or
+  pulse on the line of its chat, channel, ticket or Confluence mention, knew nothing of each other, so each had to be
+  ended by hand. Clearing or answering the row now ends the line's alert too, and a chat cleared is marked read in
+  Teams. In Teams a row also leaves once you have read it, unless its message asks you something, which the small model
+  that makes the TL;DR already judges. Opening a ticket or a page still leaves its row, since no model judges those.
+- **A name looked up in about 20 seconds, not 40 to 60 — Built on search-quick** *(Sean, 2026-12-24: "so back to the
+  slow response. what can we do?", then "if we can build the real answer sufficiently by then, why do we still bother
+  waiting for teams or emails?", then "yes" to the design; [note 242](242-search.everywhere.md#quick-look);
+  search-quick, from local main at `b20b9ad5b`, merged locally into main in `f1a9f0ff` and included in 1.1.57)*. Asked
+  what something is or where it stands, a Claude tab looks in the repositories first, by meaning, which takes a second,
+  and stops when a file there explains it. Else it takes a quick look, one search a place, and searches everything only
+  when that finds no answer or you say "dig deeper". Its last line says how far it looked. The Teams part keeps the
+  names of your chats in a file beside the copies, so a chat is found by its name at once, where each look took six
+  seconds. On the same questions the same day, the median went from 38 seconds to 22 for what a thing is, and from 40 to
+  28 for where it stands, its first words at 23.
 - **The company's address in git, and a page for every connection — Built (1.1.23).** *(Sean, 2026-12-01: "one
   release publish", for one release with both)*
   - **The company's address in git** (its entry, above). With the company file's `email.gitOrgs`, each Save in the

@@ -45,6 +45,26 @@ test('no overlap', async () => {
   p.stop();
 });
 
+test('soon runs now, but not inside a wait: neither one Teams asked for, nor one for the network', async () => {
+  const offline = Object.assign(new Error('Offline'), { name: 'Offline' });
+  for (const e of [new GraphError(429, 'TooManyRequests', 'slow', 7000), new GraphError(503, null, 'busy', null), offline]) {
+    const timers = fakeTimers(); let runs = 0, fails = null;
+    const p = createPoller({ run: async () => { runs++; if (fails) throw fails; }, everyMs: 5000, isFocused: () => true, timers });
+    p.soon(); await settle();
+    assert.strictEqual(runs, 0, `${e.message}: not started`);
+    p.start(); await settle();
+    p.soon(); await settle();
+    assert.strictEqual(runs, 2, `${e.message}: between runs`);
+    fails = e; p.kick(); await settle();
+    p.soon(); p.soon(); await settle();
+    assert.strictEqual(runs, 3, `${e.message}: inside the wait`);
+    fails = null; await timers.fire(); await settle();
+    p.soon(); await settle();
+    assert.strictEqual(runs, 5, `${e.message}: once the wait is over`);
+    p.stop();
+  }
+});
+
 test('429 waits retry-after then resets', async () => {
   const timers = fakeTimers(); const notes = []; let n = 0;
   const p = createPoller({ run: async () => { if (n++ === 0) throw new GraphError(429, 'TooManyRequests', 'slow', 7000); }, everyMs: 5000, isFocused: () => true, onThrottle: (x) => notes.push(x), timers });

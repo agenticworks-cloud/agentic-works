@@ -207,13 +207,13 @@
   function needsRow(r) {
     const row = el('div', 'row needs-row'); row.setAttribute('role', 'option');
     row.dataset.needs = r.key;
+    row.dataset.at = r.at;   // the message it is drawn for: what a click on it is about
     row.dataset.ref = JSON.stringify(r.ref);
     if (r.tooltip) row.title = r.tooltip;
     const line = el('div', 'line');
     if (r.mention) line.append(el('span', 'at', '@'));
     line.append(el('span', 'name', r.name));
     if (r.fold) {
-      row.dataset.at = r.at;
       const me = el('button', 'needs-me', 'Needs me'); me.title = 'Needs me: back to Needs you';
       line.append(me);
     }
@@ -453,7 +453,7 @@
     if (e.target.closest('button.bell')) { vscode.postMessage({ type: 'bell', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.needs-me')) { vscode.postMessage({ type: 'needsMe', key: row.dataset.needs, at: row.dataset.at }); return; }
-    if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs }); return; }
+    if (e.target.closest('button.clear')) { vscode.postMessage({ type: 'clear', key: row.dataset.needs, at: row.dataset.at }); return; }
     selectedKey = keyOf(row); mark(); activate(row);
   });
   d.addEventListener('keydown', (e) => {

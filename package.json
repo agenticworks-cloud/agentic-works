@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.56",
+  "version": "1.1.57",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -1942,7 +1942,7 @@
           "agents.needsYouFilter.enabled": {
             "type": "boolean",
             "default": true,
-            "description": "Move what asks nothing of you to Not for you. The run that makes a Needs you row's TL;DR also says whether it asks something of you; a row it is sure asks nothing goes to a folded Not for you at the bottom of Needs you, out of the badge, with Needs me to bring it back. Off, nothing is judged and every row stays in Needs you."
+            "description": "Move what asks nothing of you to Not for you. The run that makes a Needs you row's TL;DR also says whether it asks something of you; a row it is sure asks nothing goes to a folded Not for you at the bottom of Needs you, out of the badge, with Needs me to bring it back. In Teams, a row you have read also leaves, unless it asks something of you. Off, nothing is judged and every row stays in Needs you."
           },
           "agents.secretCheck.enabled": {
             "type": "boolean",
@@ -1994,14 +1994,14 @@
           "agents.trimTranscripts.enabled": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "Trim big old Claude transcripts. When a tab goes on with a session whose transcript is over `#agents.trimTranscripts.megabytes#` MB, what came before its newest compaction older than `#agents.trimTranscripts.days#` days moves to a dated file beside it. Nothing is lost: the token table, the PR finder and a move to Codex read the dated files too, and the agent is told where they are. Codex's sessions are left as they are. A company file can set this.",
+            "markdownDescription": "Trim big old Claude transcripts. When a tab goes on with a session whose transcript is over `#agents.trimTranscripts.megabytes#` MB, what came before its newest compaction older than `#agents.trimTranscripts.days#` days moves to a dated file beside it, then again once there are that many more days to move. Nothing is lost: the token table, the PR finder and a move to Codex read the dated files too, and the agent is told where they are. Codex's sessions are left as they are. A company file can set this.",
             "scope": "application"
           },
           "agents.trimTranscripts.days": {
             "type": "number",
             "default": 7,
             "minimum": 7,
-            "markdownDescription": "The days of a transcript that stay when it is trimmed (`#agents.trimTranscripts.enabled#`), 7 or more. It is cut at a compaction, so a little more than that stays.",
+            "markdownDescription": "The days of a transcript that stay when it is trimmed (`#agents.trimTranscripts.enabled#`), 7 or more. It is cut at a compaction, so a little more than that stays. It is trimmed again once there are that many more days to move, so in between it grows to about twice as many.",
             "scope": "application"
           },
           "agents.trimTranscripts.megabytes": {
@@ -2369,7 +2369,7 @@
           "teams.agentFiles": {
             "type": "boolean",
             "default": true,
-            "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+            "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open; and the names of your chats to ~/.cache/agentic-works/chat-names.teams, so it can find one by its name. Off: no files, and chirp.activeConversationFile returns nothing."
           },
           "teams.needsYou.mentionsOnly": {
             "type": "boolean",

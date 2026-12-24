@@ -78,6 +78,9 @@ test('needsRead: a changed group chat, read or not; a one-to-one only when its l
   assert.strictEqual(N.needsRead(grp(m('q', 'a', at('11:30'))), rec({ judged: at('11:00') }), SINCE), true);
   assert.strictEqual(N.needsRead(grp(m('q', 'a', at('11:30')), { viewpoint: { isHidden: true } }), null, SINCE), false);
   assert.strictEqual(N.needsRead(one(m('p', 'b', at('11:00'))), null, SINCE), false, 'the preview says who spoke last');
+  // an ask of theirs still waits, and they have written since: he may have answered in between
+  const asked = (o) => N.needsRead(one(m('p', 'b', at('11:00'))), rec(Object.assign({ kind: 'oneOnOne', asked: at('10:30') }, o)), SINCE);
+  assert.deepStrictEqual([asked(), asked({ mine: at('10:40') }), asked({ cleared: at('10:30') }), asked({ asked: at('11:00') }), asked({ judged: at('11:00') }), asked({ judged: at('10:30') }), asked({ asked: null, judged: at('10:30') })], [true, false, false, false, false, true, false]);
   assert.strictEqual(N.needsRead(one(m('s', 'b', at('11:00'), 'x', { messageType: 'systemEventMessage' })), null, SINCE), true);
   assert.strictEqual(N.needsRead(one(m('s', 'b', at('11:00'), '', { isDeleted: true })), null, SINCE), true);
 });
@@ -100,6 +103,13 @@ test('merge keeps the newer of each fact, so an older record cannot bring a row 
   assert.deepStrictEqual([r.theirs.id, r.cleared, r.mine, r.read, r.name], ['3', at('11:00'), at('10:00'), at('11:05'), 'Ops, Ana, Ben']);
   assert.strictEqual(N.reasonOf(r, OFF), null);
   assert.strictEqual(N.merge(rec({ name: 'Old' }), { key: 'chat:g', name: 'New' }).name, 'New');
+});
+
+test('later: by the instant, however it is written; none is the earliest of all, and a tie gives the second', () => {
+  const half = '2026-11-17T11:00:00.500Z';   // as text, before 11:00:00Z
+  assert.deepStrictEqual([N.later(half, at('11:00')), N.later(at('11:00'), half), N.later(at('10:59'), half)], [half, half, half]);
+  assert.deepStrictEqual([N.later(undefined, half), N.later(half, null), N.later(undefined, undefined)], [half, half, null]);
+  assert.strictEqual(N.later('2026-11-17T12:00:00+01:00', at('11:00')), at('11:00'));
 });
 
 test("merge keeps the keys it doesn't know, where they were: a later build's facts outlive this build's writes", () => {
@@ -159,9 +169,15 @@ test('rowsOf, pageRow and badgeOf: newest first, one row per chat, three names t
   assert.deepStrictEqual([N.pageRow(d[0]).preview, N.pageRow(d[0]).mention, N.pageRow(d[0]).face], ['Can you look?', false, 'b']);
 });
 
-test('clearedAt covers the newest message the record knows of', () => {
-  assert.strictEqual(N.clearedAt(rec({ theirs: fact('t', at('11:30')), mention: fact('m', at('11:00')) })), at('11:30'));
-  assert.strictEqual(N.clearedAt(rec({})), null);
+test("clearedAt: the message a row was drawn for, and the plain ones after it that the chat's line showed", () => {
+  const r = rec({ mention: fact('m', at('11:00')), theirs: fact('t', at('11:30')) });
+  const to = (shown, record = r) => N.clearedAt(record, at('11:00'), shown);
+  assert.strictEqual(to(at('11:30')), at('11:30'));
+  assert.strictEqual(to(at('11:45')), at('11:30'), "an app's after them: no further than what the record knows");
+  assert.strictEqual(to(at('11:29')), at('11:00'), 'one its line had not yet');
+  assert.strictEqual(to(null), at('11:00'), 'no line to go by');
+  assert.strictEqual(to(at('11:45'), rec({ mention: fact('m', at('11:00')), theirs: fact('t', at('10:30')) })), at('11:00'), 'an older one');
+  assert.strictEqual(to(at('11:45'), rec({ kind: 'channel', mention: fact('m', at('11:00')) })), at('11:00'), 'a channel');
 });
 
 test('a record is hidden before it is cut', () => {
@@ -448,4 +464,203 @@ test('countsOf: a Codex verdict counts down and up under teams.<rule>.codex; a r
   const plain = ['teams.oneOnOne.in', 'teams.oneOnOne.down.thanks', 'teams.groupMention.in', 'teams.groupMention.up'];
   assert.deepStrictEqual(names(undefined), plain);
   assert.deepStrictEqual(names('claude'), plain);
+});
+
+// ---- One alert (note 620, "One alert"): the row here and the alert on the conversation's own line end together
+const CHANNEL = (o) => N.merge(null, Object.assign({ key: 'channel:T/C', kind: 'channel', id: 'C', teamId: 'T', name: 'Product Team › Releases',
+  mention: fact('p', at('11:00'), { postId: 'p' }) }, o));
+const UNSURE = (f, o) => VD(f, Object.assign({ asks: null, kind: null }, o));
+
+test("doneAt: a message he has read is over when its verdict is that it asks nothing, or can't tell", () => {
+  for (const make of [KIM, MEN, CHANNEL]) {
+    const done = (o) => { const r = make(o); return N.doneAt(r, N.reasonOf(r, ON)); };
+    const kind = make().kind;
+    const read = at('11:00');
+    assert.strictEqual(done({ read, verdict: VD(read) }), read, `${kind}: a sure no`);
+    assert.strictEqual(done({ read, verdict: UNSURE(read) }), read, `${kind}: unsure`);
+    assert.strictEqual(done({ read: at('11:30'), verdict: UNSURE(read) }), read, `${kind}: read later on`);
+    // an ask, or his Needs me, for an earlier message waits as long as he has neither answered nor cleared since
+    for (const k of ['asked', 'held']) {
+      const earlier = { read, verdict: VD(read), [k]: at('10:00') };
+      assert.strictEqual(done(earlier), null, `${kind}: ${k} for an earlier message`);
+      for (const since of ['mine', 'cleared']) {
+        assert.strictEqual(done(Object.assign({ [since]: at('09:59') }, earlier)), null, `${kind}: ${k} for an earlier message, ${since} before it`);
+        assert.strictEqual(done(Object.assign({ [since]: at('10:00') }, earlier)), read, `${kind}: ${k} for an earlier message, ${since} since`);
+      }
+    }
+    for (const [why, o] of [
+      ['not read', { verdict: VD(read) }],
+      ['read only before it', { read: at('10:59'), verdict: VD(read) }],
+      ['it asks him something', { read, verdict: VD(read, { asks: true, kind: null }) }],
+      ['a question, whatever the verdict', { read, verdict: VD(read, { question: true }) }],
+      ['a question, and unsure', { read, verdict: UNSURE(read, { question: true }) }],
+      ['not judged yet', { read }],
+      ['judged for an older message', { read, verdict: VD(at('10:00')) }],
+      ['a verdict of another shape', { read, verdict: VD(read, { kind: 'other' }) }],
+      ['Needs me', { read, verdict: VD(read), held: read }],
+    ]) assert.strictEqual(done(o), null, `${kind}: ${why}`);
+  }
+  assert.strictEqual(N.doneAt(KIM({ read: at('11:00'), verdict: VD(at('11:00')) }), null), null, 'no row');
+  const { asked: _, ...older } = KIM({ read: at('11:00'), verdict: VD(at('11:00'), { asks: true, kind: null }) });
+  assert.strictEqual(N.doneAt(older, N.reasonOf(older, ON)), null, 'as a build without `asked` wrote it: its verdict asks');
+});
+
+test('merge keeps done, the later; a put of neither adds no key', () => {
+  const a = N.merge(KIM(), { key: 'chat:k', done: at('11:00') });
+  assert.strictEqual(a.done, at('11:00'));
+  assert.strictEqual(N.merge(a, { key: 'chat:k', done: at('10:00') }).done, at('11:00'));
+  assert.strictEqual(N.merge(a, { key: 'chat:k', done: at('12:00') }).done, at('12:00'));
+  assert.strictEqual(N.merge(a, { key: 'chat:k', mine: at('09:00') }).done, at('11:00'));
+  assert.ok(!('done' in N.merge(KIM(), { key: 'chat:k' })));
+});
+
+test('merge keeps the latest message that asked him something, also when a verdict on a later one takes its place', () => {
+  const ask = (f, o) => VD(f, Object.assign({ asks: true, kind: null }, o));
+  const put = (r, verdict) => N.merge(r, { key: 'chat:k', verdict });
+  const asked = put(KIM(), ask(at('10:00')));
+  assert.strictEqual(asked.asked, at('10:00'));
+  assert.deepStrictEqual([put(asked, VD(at('11:00'))).asked, put(asked, VD(at('11:00'), { question: true })).asked, put(asked, ask(at('11:00'))).asked],
+    [at('10:00'), at('11:00'), at('11:00')], 'then one that asks nothing; one with a question; one that asks');
+  assert.strictEqual(put(put(KIM(), VD(at('11:00'))), ask(at('10:00'))).asked, at('10:00'), 'judged after the later one');
+  // a verdict that a build without `asked` kept, replaced here
+  const { asked: _, ...older } = asked;
+  assert.strictEqual(put(older, VD(at('11:00'))).asked, at('10:00'));
+  assert.ok(!('asked' in put(KIM(), VD(at('11:00')))) && !('asked' in put(KIM(), ask(at('11:00'), { kind: 'thanks' }))), 'nothing asked, or no verdict this build reads: no key');
+  assert.strictEqual(N.merge(put(asked, VD(at('11:00'))), { key: 'chat:k', asked: at('09:00') }).asked, at('10:00'), 'the later stays, its own verdict gone');
+});
+
+test('messageFacts: the newest mention that holds a question, for a run judges the newest one only', () => {
+  const asked = (...list) => N.messageFacts(list, ME, SINCE).asked;
+  const thanks = m('3', 'a', at('11:00'), '@Sean thanks for the doc', MENTION);
+  assert.strictEqual(asked(thanks, m('2', 'a', at('10:30'), '@Sean can you check?', MENTION), m('1', 'a', at('10:00'), '@Sean ok?', MENTION)), at('10:30'));
+  assert.strictEqual(asked(thanks, m('2', 'a', at('10:30'), 'what is the ETA?')), null, 'a question to the others');
+  assert.strictEqual(asked(m('2', 'a', at('10:30'), '@Sean <a href="mailto:ops?subject=Build">write to them</a>', MENTION)), null, 'a question mark in its markup only');
+  assert.strictEqual(asked(m('2', ME, at('10:30'), 'ok?', MENTION), m('1', 'a', '2026-11-01T09:00:00Z', 'ok?', MENTION)), null, 'his own; one before the look-back');
+});
+
+test('reasonOf: what he is done with is no row, and a newer message is one again', () => {
+  for (const make of [KIM, MEN, CHANNEL]) {
+    const { kind, key } = make();
+    assert.strictEqual(N.reasonOf(make({ done: at('11:00') }), ON), null, kind);
+    assert.strictEqual(N.reasonOf(make({ done: at('10:59') }), ON).message.time, at('11:00'), `${kind}: done with an older message`);
+    const newer = fact('n', at('12:00'));
+    const more = N.merge(make({ done: at('11:00') }), kind === 'oneOnOne' ? { key, theirs: newer } : { key, mention: newer });
+    assert.strictEqual(N.reasonOf(more, ON).message.id, 'n', `${kind}: a newer one`);
+  }
+  // an older done never brings back what an answer or Clear covers
+  assert.strictEqual(N.reasonOf(KIM({ done: at('10:00'), mine: at('11:30') }), ON), null);
+  assert.strictEqual(N.reasonOf(KIM({ done: at('10:00'), cleared: at('11:00') }), ON), null);
+  // with the switch off, what the others say after the mention he is done with is still a row until read
+  assert.strictEqual(N.reasonOf(MEN({ done: at('11:00'), read: at('11:00'), theirs: fact('g2', at('11:30')) }), OFF).reason, 'new');
+});
+
+test('countsOf: a row that left because he read it counts as read; cleared and answered go first', () => {
+  const on = Object.assign({ fold: true }, ON);
+  const kim = KIM({ verdict: VD(at('11:00')) }), men = MEN({ verdict: UNSURE(at('11:00')) });
+  const before = N.rowsOf([kim, men], on);
+  const left = (o) => N.countsOf(before, [], new Map([kim, men].map((r) => [r.key, Object.assign({}, r, o)])), { on: true, today: null })
+    .map(([name, key]) => [name, key.split('|')[0]]);
+  assert.deepStrictEqual(left({ done: at('11:00') }), [['teams.oneOnOne.read.fold', 'chat:k'], ['teams.groupMention.read.up', 'chat:g']]);
+  assert.deepStrictEqual(left({ done: at('10:59') }), [], 'done with an older message only');
+  assert.deepStrictEqual(left({ done: at('11:00'), cleared: at('11:00') }).map((c) => c[0]), ['teams.oneOnOne.cleared.fold', 'teams.groupMention.cleared.up']);
+  assert.deepStrictEqual(left({ done: at('11:00'), mine: at('11:05') }).map((c) => c[0]), ['teams.oneOnOne.answered.fold', 'teams.groupMention.answered.up']);
+  // each window counts the rows that leave its own view: one that drew the row before its verdict came counts it alike
+  const early = N.rowsOf([KIM()], on), read = new Map([[kim.key, Object.assign({}, kim, { done: at('11:00') })]]);
+  assert.strictEqual(early[0].fold, false);
+  assert.deepStrictEqual(N.countsOf(early, [], read, { on: true }), [['teams.oneOnOne.read.fold', `chat:k|${at('11:00')}`]]);
+  assert.deepStrictEqual(N.countsOf(early, [], read, { on: false }), [['teams.oneOnOne.read.up', `chat:k|${at('11:00')}`]], 'the filter off here: no fold');
+});
+
+test("readTo: a chat's own line is read up to what he cleared, until Teams' read time has once reached it", () => {
+  assert.strictEqual(N.readTo(null, at('10:00')), at('10:00'), "no record: Teams' word");
+  assert.strictEqual(N.readTo(rec({ read: at('10:00') }), at('10:00')), at('10:00'), 'nothing cleared');
+  assert.strictEqual(N.readTo(rec({ cleared: at('11:00') }), at('10:00')), at('11:00'));
+  assert.strictEqual(N.readTo(rec({ cleared: at('11:00'), read: at('10:00') }), at('10:00')), at('11:00'));
+  assert.strictEqual(N.readTo(rec({ cleared: at('11:00') }), undefined), at('11:00'), 'a chat Teams gives no read time for');
+  assert.strictEqual(N.readTo(rec({ cleared: at('11:00'), read: at('10:00') }), at('12:00')), at('12:00'), 'read further in Teams');
+  // Clear marks it read in Teams; marked unread there afterwards, it is unread here too
+  assert.strictEqual(N.readTo(rec({ cleared: at('11:00'), read: at('11:05') }), at('10:59')), at('10:59'));
+  assert.strictEqual(N.readTo(rec({ cleared: at('11:00'), read: at('11:00') }), at('10:59')), at('10:59'), 'reached exactly');
+});
+
+test("mentionOver: a mention's @ on its conversation's own line ends with what he cleared, answered or read, or when it is deleted", () => {
+  const flag = { id: 'g1', time: at('11:00') }, older = { id: 'g0', time: at('10:30') };
+  const over = (o, f = flag) => N.mentionOver(MEN(o), f);
+  assert.strictEqual(over({}), false);
+  for (const k of ['cleared', 'mine', 'read']) {
+    assert.deepStrictEqual([over({ [k]: at('11:00') }), over({ [k]: at('10:59') })], [true, false], `${k}: that far, or only before it`);
+    assert.deepStrictEqual([over({ [k]: at('10:30') }, older), over({ [k]: at('10:29') }, older)], [true, false], `${k}: an older one than Needs you has`);
+  }
+  assert.deepStrictEqual([over({ gone: ['g1'] }), over({ gone: ['g0'] })], [true, false], 'deleted');
+  // a flag kept by a build that stored no time: the record's mention of that id has it
+  assert.strictEqual(over({ cleared: at('11:00') }, { id: 'g1', time: null }), true);
+  assert.strictEqual(over({ cleared: at('11:00') }, { id: 'g9', time: null }), false, 'one the record does not hold');
+  assert.strictEqual(N.mentionOver(null, flag), false, 'no record');
+});
+
+test('mentionOver, lateBy: in a channel an answer or a look ends only the mention Needs you has; Clear ends each found by then', () => {
+  const has = { id: 'p', time: at('11:00') }, other = { id: 'p0', time: at('10:30') };
+  const over = (o, f) => N.mentionOver(CHANNEL(o), f);
+  for (const k of ['mine', 'read']) assert.deepStrictEqual([over({ [k]: at('11:30') }, has), over({ [k]: at('11:30') }, other)], [true, false], k);
+  assert.deepStrictEqual([over({ cleared: at('11:00') }, has), over({ cleared: at('11:00') }, other)], [true, true]);
+  // one the search finds only after he had cleared past it: he can't have seen it
+  const late = Object.assign({ late: N.lateBy(CHANNEL({ cleared: at('11:00') }), other) }, other);
+  assert.deepStrictEqual([late.late, over({ cleared: at('11:00') }, late), over({ cleared: at('11:01') }, late), over({ gone: ['p0'] }, late)], [at('11:00'), false, true, true]);
+  assert.strictEqual(N.lateBy(CHANNEL({ cleared: at('10:30') }), other), at('10:30'), 'cleared exactly that far');
+  for (const [why, r, m] of [['cleared only before it', CHANNEL({ cleared: at('10:29') }), other], ['answered and read, not cleared', CHANNEL({ mine: at('11:30'), read: at('11:30') }), other],
+    ['the one Needs you had', CHANNEL({ cleared: at('11:00') }), has], ['no record', null, other]]) assert.strictEqual(N.lateBy(r, m), null, why);
+});
+
+test('a channel mention found only after he wrote in another thread there: that is no answer to it, for its row, its @, a look and the counts; what he writes later is', () => {
+  const flag = { id: 'p', time: at('11:00') };
+  const late = (o) => CHANNEL(Object.assign({ mention: fact('p', at('11:00'), { postId: 'p' }), missed: { id: 'p', mine: at('11:05') }, mine: at('11:05') }, o));
+  const waits = (o) => [!!N.reasonOf(late(o), ON), !N.mentionOver(late(o), flag)];
+  assert.deepStrictEqual([waits(), waits({ mine: at('11:04') }), waits({ mine: null })], [[true, true], [true, true], [true, true]]);
+  assert.deepStrictEqual([waits({ mine: at('11:06') }), waits({ cleared: at('11:00') })], [[false, false], [false, false]], 'answered since, or cleared');
+  const done = (o) => { const r = late(Object.assign({ read: at('11:00'), verdict: VD(at('11:00')) }, o)); return N.doneAt(r, N.reasonOf(r, ON)); };
+  assert.strictEqual(done(), at('11:00'), 'read, and it asks nothing');
+  assert.strictEqual(done({ asked: at('11:00') }), null, 'its own question: he wrote later, but not to it');
+  assert.strictEqual(done({ asked: at('10:00') }), at('11:00'), 'an earlier question, which he did answer');
+  const left = (o) => N.countsOf(N.rowsOf([late()], ON), [], new Map([['channel:T/C', late(o)]])).map(([name]) => name);
+  assert.deepStrictEqual([left({ done: at('11:00') }), left({ done: at('11:00'), mine: at('11:06') })], [['teams.channelMention.read.up'], ['teams.channelMention.answered.up']]);
+});
+
+test('a mention he had cleared past before anything here had found it waits, for its row, its @, its line and the counts, till he clears again, answers or reads it', () => {
+  const flag = { id: 'g1', time: at('11:00') };
+  const under = (o) => MEN(Object.assign({ cleared: at('11:30'), missed: { id: 'g1', cleared: at('11:30') } }, o));
+  const waits = (o) => [!!N.reasonOf(under(o), ON), !N.mentionOver(under(o), flag), N.readTo(under(o), at('10:00')) === at('10:00')];
+  assert.deepStrictEqual(waits(), [true, true, true]);
+  assert.deepStrictEqual([waits({ cleared: at('11:31') }), waits({ missed: null }), waits({ missed: { id: 'g0', cleared: at('11:30') } })], [[false, false, false], [false, false, false], [false, false, false]], 'cleared since; the mark taken off; the mark of another');
+  assert.deepStrictEqual(waits({ mine: at('11:10') }).slice(0, 2), [false, false], 'answered');
+  assert.strictEqual(N.mentionOver(under(), { id: 'g0', time: at('10:50') }), true, 'the one he cleared');
+  const left = N.countsOf(N.rowsOf([under()], ON), [], new Map([['chat:g', under({ mine: at('11:10') })]])).map(([name]) => name);
+  assert.deepStrictEqual(left, ['teams.groupMention.answered.up']);
+  // merge: a later fact keeps the mark, and null takes it off
+  const r = N.merge(under(), { key: 'chat:g', read: at('10:30') });
+  assert.deepStrictEqual([r.missed, N.merge(r, { key: 'chat:g', missed: null }).missed, 'missed' in N.merge(MEN(), { key: 'chat:g' })], [{ id: 'g1', cleared: at('11:30') }, null, false]);
+});
+
+test('missedUnder: the newest @mention of him after the row he cleared and no later than what Clear covered', () => {
+  const call = (id, time, o) => m(id, 'a', at(time), '@Sean', Object.assign({ mentions: [{ mentioned: { user: { id: ME } } }] }, o));
+  const under = (...list) => { const x = N.missedUnder(list, ME, at('11:00'), at('11:30')); return x && x.id; };
+  assert.strictEqual(under(call('a', '11:10'), call('b', '11:20'), call('c', '11:15')), 'b');
+  assert.strictEqual(under(call('a', '11:00'), call('b', '11:31'), m('c', 'a', at('11:10')), call('d', '11:12', { isDeleted: true }), call('e', '11:13', { from: { user: { id: ME } } })), null);
+  assert.strictEqual(under(call('a', '11:30')), 'a', 'the last it covered');
+});
+
+test('clearedAll: nobody has written since what he cleared, as the messages and the record have it', () => {
+  const r = (o) => MEN(Object.assign({ theirs: fact('g2', at('11:30')), cleared: at('11:30') }, o));
+  const all = (list, shown, record = r()) => N.clearedAll(list, record, shown, ME);
+  const cleared = m('g2', 'a', at('11:30')), older = m('g1', 'a', at('11:00')), built = m('w', 'app', at('11:40'));
+  assert.strictEqual(all([cleared, older], at('11:30')), true);
+  assert.strictEqual(all([m('g3', 'a', at('11:40'))], at('11:30')), false, 'someone wrote since');
+  assert.strictEqual(all([m('g3', 'a', at('11:40'))], at('11:40')), false, "a person's message the row didn't have yet, though its line showed it");
+  assert.strictEqual(all([built, cleared], at('11:40')), true, "an app's, which no row has: the line showed it when he cleared");
+  assert.strictEqual(all([built, cleared], at('11:30')), false, "an app's that came after");
+  assert.strictEqual(all([built, m('g3', 'a', at('11:35')), cleared], at('11:40')), false, "a person's under it");
+  assert.strictEqual(all([m('s', ME, at('11:45')), built, cleared], at('11:40')), true, 'his own, from anywhere');
+  assert.strictEqual(all([built], at('11:40'), r({ theirs: fact('g3', at('11:35')) })), false, 'the record has a newer one from a person');
+  assert.strictEqual(all([cleared], at('11:30'), r({ cleared: null })), false, 'nothing cleared');
+  assert.strictEqual(all([built], at('11:40'), r({ theirs: null, mention: null, cleared: null })), false, "nothing cleared, and no person's message");
+  assert.strictEqual(all([cleared], at('11:30'), null), false, 'no record');
 });

@@ -252,15 +252,25 @@ try {
   // ---- settings that take a non-gateway tab OFF a pod-pinned gateway: clear the base URL + apiKeyHelper + model, set the
   // Bedrock flag, and put the model slots back to what the tab inherits when that suits the backend (a Bedrock id only on Bedrock)
   const noSlots = { ANTHROPIC_MODEL: '', ANTHROPIC_SMALL_FAST_MODEL: '', ANTHROPIC_DEFAULT_OPUS_MODEL: '', ANTHROPIC_DEFAULT_SONNET_MODEL: '',
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: '', CLAUDE_CODE_SUBAGENT_MODEL: '', CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '' };
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: '', ANTHROPIC_DEFAULT_FABLE_MODEL: '', CLAUDE_CODE_SUBAGENT_MODEL: '', CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '' };
+  // the slots are Claude Code's own, one for each alias, as the Agent SDK this repo runs names them: a new one there, as
+  // Fable's was until 2026-12-24, has to be in the list too
+  const sdk = fs.readFileSync(path.join(__dirname, '..', 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'sdk.mjs'), 'utf8');
+  const aliasSlots = [...new Set(sdk.match(/\bANTHROPIC_DEFAULT_[A-Z]+_MODEL\b/g))].sort();
+  assert.deepStrictEqual(Object.keys(G.offGatewaySettings(false, {}).env).filter((k) => k.startsWith('ANTHROPIC_DEFAULT_')).sort(), aliasSlots, 'every alias\'s slot, none of them left at the gateway\'s name');
   // a gateway's setup also switches Claude Code's side traffic off; left on, the subscription's model list is the short built-in one
   const TRAFFIC = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC';
   assert.deepStrictEqual(G.offGatewaySettings(false, {}), { env: { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', ANTHROPIC_BASE_URL: '', ...noSlots, [TRAFFIC]: '' }, apiKeyHelper: '', model: '' }, 'subscription: Bedrock and Vertex off, the pinned gateway, its model slots and its traffic switch cleared');
   assert.deepStrictEqual(G.offGatewaySettings(true, {}), { env: { CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '0', ANTHROPIC_BASE_URL: '', ...noSlots }, apiKeyHelper: '', model: '' }, 'API/Bedrock: Bedrock on, Vertex off, the pinned gateway and its model slots cleared; the traffic switch stays as the file has it');
-  const pod = { CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_MODEL: 'us.anthropic.claude-sonnet-4-6', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5' };   // a pod's own export, and a first-party pin
+  const pod = { CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_MODEL: 'us.anthropic.claude-sonnet-4-6', ANTHROPIC_DEFAULT_FABLE_MODEL: 'us.anthropic.claude-fable-5-2', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5' };   // a pod's own export, and a first-party pin
   assert.strictEqual(G.offGatewaySettings(true, pod).env.ANTHROPIC_MODEL, 'us.anthropic.claude-sonnet-4-6', 'API/Bedrock: the pod\'s Bedrock model comes back');
   assert.strictEqual(G.offGatewaySettings(false, pod).env.ANTHROPIC_MODEL, '', 'subscription: a Bedrock id is not carried over');
   assert.strictEqual(G.offGatewaySettings(false, pod).env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'claude-haiku-4-5', 'subscription: a first-party pin comes back');
+  for (const settings of [G.offGatewaySettings, G.ownBackendSettings]) {
+    const slots = (bedrock) => { const { env } = settings(bedrock, pod); return [env.ANTHROPIC_DEFAULT_FABLE_MODEL, env.ANTHROPIC_DEFAULT_HAIKU_MODEL]; };
+    assert.deepStrictEqual([slots(true), slots(false)], [['us.anthropic.claude-fable-5-2', 'claude-haiku-4-5'], ['', 'claude-haiku-4-5']],
+      `${settings.name}: Fable's slot as the others', the pod's Bedrock id on Bedrock only, a first-party pin on both`);
+  }
   assert.strictEqual(G.offGatewaySettings(false, { [TRAFFIC]: '1' }).env[TRAFFIC], '1', 'subscription: a traffic switch the machine itself exports is not the gateway\'s, and is kept');
   assert.strictEqual(G.offGatewaySettings(false).env.CLAUDE_CODE_USE_BEDROCK, '0', 'the inherited environment defaults to this process\'s');
   // a backend of one tab's own, whatever the window's file says: only the switch and the model slots, nothing of a gateway touched

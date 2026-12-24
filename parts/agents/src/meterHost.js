@@ -248,12 +248,14 @@ class MeterHost {
    */
   turnEnded() {}
   /**
-   * A login has landed in `folder` (watchSignIn), a followed folder whose reading is its own: its reading is asked at
-   * once, however fresh the shared one, as it was the old login's. One out already was asked with the login before, so
-   * this one follows it, rather than being joined to it. Not inside a refusal's wait; the pages are told when it comes.
+   * The login in `folder`, one whose reading is its own, has changed: one landed (watchSignIn), or one refused was signed
+   * out (judgeLanded). Its reading is asked at once, however fresh the shared one, as it was the old login's, and whether
+   * or not a tab is on it: its row on the Connections page goes by it too (signInState). One out already was asked with
+   * the login before, so this one follows it, rather than being joined to it. Not inside a refusal's wait; the pages are
+   * told when it comes.
    */
-  signedIn(folder) {
-    if (this.disposed || !folder || !this.followed.has(folder) || !this.ownReading(folder)) return;
+  loginChanged(folder) {
+    if (this.disposed || !folder || !this.ownReading(folder)) return;
     const ask = () => { const asked = this.askFolder(folder, { force: true }); if (asked) asked.then(() => this.emit('poll')); };
     const r = this.readingOf(folder);
     if (r.asking) r.asking.then(ask); else ask();
@@ -476,8 +478,8 @@ class MeterHost {
       this.signInsEnded.set(s.dir, why);
       finish(ok);
       this.signInOpened(s.dir, '');
-      // a login landed in a folder a tab is on: its reading, asked now (~/.claude's is the window's poll's, as its file changes)
-      if (ok) this.signedIn(claudeDir);
+      // a login landed in a folder of its own: its reading, asked now (~/.claude's is the window's poll's, as its file changes)
+      if (ok) this.loginChanged(claudeDir);
     };
     const timer = unref(setInterval(() => { if (landed()) s.end(true); else if (Date.now() - t0 >= LOGIN_WAIT_MS) s.end(false); }, this.loginPollMs));
     const closed = vscode.window.onDidCloseTerminal((t) => { if (t === terminal) s.end(landed()); });   // a last look, for a login made as it closed

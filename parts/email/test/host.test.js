@@ -16,6 +16,8 @@ const SWITCH = 'agenticWorks.teams.enabled';
 const tick = () => new Promise((r) => setImmediate(r));
 /** Long enough for a check's Graph calls and file writes to finish: they are all promises and sync file calls. */
 const settle = async () => { for (let i = 0; i < 12; i++) await tick(); };
+/** A tab's label as he reads it: what shows as nothing in it is the part's own (savedTabs.js). */
+const read = (label) => label.replace(/\p{Cf}/gu, '');
 
 const MIN = 60000;
 const T0 = new Date(2026, 11, 5, 14, 0).getTime();
@@ -441,14 +443,14 @@ test('an open thread tab is read again after each check, and his addresses are a
   const shown = () => panel.webview.posted.filter((m) => m.type === 'thread');
   assert.strictEqual(shown().length, 1);
   assert.strictEqual(shown().at(-1).subject, 'Budget', 'the header subject');
-  assert.strictEqual(panel.title, 'Email', 'the tab is labelled by its kind');
+  assert.strictEqual(read(panel.title), 'Email', 'the tab is labelled by its kind');
   graph.thread = [threadMessage('t1', 'Budget'), threadMessage('t2', 'RE: Budget plan')];
   w.clock.t += 2 * MIN;
   await w.timers.fire();
   assert.strictEqual(shown().length, 2);
   assert.deepStrictEqual(shown()[1].messages.map((m) => m.id), ['t1', 't2']);
   assert.strictEqual(shown().at(-1).subject, 'Budget plan', 'the header subject follows the newest message');
-  assert.strictEqual(panel.title, 'Email', 'the tab label does not');
+  assert.strictEqual(read(panel.title), 'Email', 'the tab label does not');
   assert.strictEqual(graph.urls.filter((u) => u.startsWith(GRAPH + '/me?')).length, 1, 'his addresses were asked once');
   w.stop();
 });
@@ -884,7 +886,7 @@ test('after a lost sign-in the same account signing in reads the open tabs at on
   await settle();
   assert.strictEqual(shown().length, 2);
   assert.strictEqual(shown().at(-1).subject, 'Budget later', 'the header subject');
-  assert.strictEqual(panel.title, 'Email');
+  assert.strictEqual(read(panel.title), 'Email');
   w.stop();
 });
 

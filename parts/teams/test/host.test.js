@@ -207,6 +207,11 @@ const sys = (id, time) => ({ id, messageType: 'systemEventMessage', createdDateT
 const app = (id, time) => ({ id, messageType: 'message', createdDateTime: time, from: { application: { id: 'w', displayName: 'Workflows' } }, body: { content: 'Build passed' } });
 const reads = (h, id) => h.fetch.calls.filter((c) => c.path.startsWith(`/chats/${id}/messages?`)).length;
 const keys = (view) => needsOf(view).rows.map((r) => r.key);
+/** The ✓ on a row, as the page sends it: with the time of the message the row is drawn for. */
+function clearRow(view, key) {
+  const { rows, folded } = needsOf(view);
+  view.webview._receive({ type: 'clear', key, at: rows.concat(folded).find((r) => r.key === key).at });
+}
 
 test('a chat nobody wrote in stays out of Chats, as in Teams: read once per last message, back when someone writes (note 310)', async () => {
   ui.focused = true;
@@ -526,7 +531,7 @@ test('a record another window writes shows here within a second; Clear here take
   const h = start(chatWorld()); const view = ui.resolveSidebar(); await settle();
   folderOf(h).put(BEN_REC); await settle(300);
   assert.deepStrictEqual(needsOf(view).rows.map((r) => r.key), ['chat:d1']);
-  view.webview._receive({ type: 'clear', key: 'chat:d1' }); await settle();
+  clearRow(view, 'chat:d1'); await settle();
   assert.deepStrictEqual([needsOf(view).rows, badge()], [[], { value: 0, tooltip: '' }]);
   assert.strictEqual(folderOf(h).get('chat:d1').cleared, BEN_REC.theirs.time);
 });
@@ -5246,7 +5251,7 @@ test("Needs you ahead: Ask, the conversation's or a message's, sends the chat's 
     fs.writeFileSync(account, JSON.stringify({ id: 'me' }));
     assert.deepStrictEqual((await ask()).map((s) => s.tldr), [made, made]);
     // cleared, the chat no longer needs him: no TL;DR, though its record keeps one
-    ui.view.webview._receive({ type: 'clear', key: 'chat:g' }); await settle();
+    clearRow(ui.view, 'chat:g'); await settle();
     assert.deepStrictEqual((await ask()).map((s) => 'tldr' in s), [false, false]);
     assert.deepStrictEqual(tldrIn(h, 'chat:g'), made);
   } finally { agents.off(); delete ui.commands['perch.openItemChat']; for (const k of SWITCHES) delete ui.config[k]; }
@@ -5274,7 +5279,7 @@ test('Needs you ahead: a TL;DR kept after the copy was written goes into the cop
       ui.setConfig(key, true); await settle();
       assert.deepStrictEqual([copy(), cur()], [withTldr, withTldr], key);
     }
-    ui.view.webview._receive({ type: 'clear', key: 'chat:g' }); await settle();
+    clearRow(ui.view, 'chat:g'); await settle();
     assert.deepStrictEqual([copy(), cur()], [plain, plain], 'the row cleared');
   } finally { agents.off(); for (const k of SWITCHES) delete ui.config[k]; }
 });
@@ -5308,7 +5313,7 @@ test('Needs you ahead: needs-you.teams lists each row, newest first: its name an
     fs.unlinkSync(listFile(h));
     await h.api.refresh(); await settle(60);
     assert.strictEqual(listOf(h), full, 'removed from outside');
-    for (const key of ['chat:g', 'chat:k']) ui.view.webview._receive({ type: 'clear', key });
+    for (const key of ['chat:g', 'chat:k']) clearRow(ui.view, key);
     await settle();
     assert.strictEqual(listOf(h), [...LIST_HEAD, '', 'Nothing needs you.', ''].join('\n'));
   } finally { agents.off(); }
@@ -5470,7 +5475,7 @@ test('Needs you ahead: a TL;DR of another shape in the folder (a window of anoth
     // its lines a string, not a list: the tooltip would throw on it, and every render with it
     folderOf(h).put({ key: 'chat:g', tldr: { lines: 'Ana asks you to check the key.', count: 2, unit: 'message', to: at('11:55'), at: '2026-11-17T12:00:05.000Z' } });
     await settle(300);
-    ui.view.webview._receive({ type: 'clear', key: 'chat:k' }); await settle();
+    clearRow(ui.view, 'chat:k'); await settle();
     assert.deepStrictEqual(ui.out.slice(mark), [], 'nothing thrown');
     assert.deepStrictEqual(needsOf(view).rows.map((r) => r.key), ['chat:g'], 'the rows still follow the folder');
     assert.ok(rowOf(view, 'chat:g').tooltip.startsWith('Ana Silva: @Sean the key is'), rowOf(view, 'chat:g').tooltip);
@@ -6016,11 +6021,11 @@ test("Not for you: Kim's message that came while her row's run was out is judged
   const agents = agentsStandIn({ answer: (spec) => answers[agents.calls.length - 1](spec) });
   try {
     let clock = nowAt();
-    // she wrote A (11:50), then B (11:52) after the poll that found A and before the run read the chat: the chat is
-    // read, so no poll reads its messages, and the list shows A until the next poll
+    // she wrote A (11:50), then B (11:52) after the poll that found A and before the run read the chat: he has read A,
+    // so that poll reads none of the chat's messages, and the list shows A until the next poll; B he hasn't read
     const w = kimWorld();
     const b = kim('k3', at('11:52'), 'All set now');
-    w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:59') };
+    w.chats[0].viewpoint = { lastMessageReadDateTime: '2026-11-17T11:50:30Z' };
     w.messages.k.unshift(b);
     const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
     await until(() => (folderOf(h).get('chat:k') || {}).verdict);
@@ -6098,4 +6103,976 @@ test("Not for you: the run's by reaches the record, and a Codex-judged row count
     view.webview._receive({ type: 'needsMe', key: 'chat:k', at: needsNow(view).folded[0].at });
     assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.codex.down.thanks': 1, 'teams.oneOnOne.codex.back': 1 });
   } finally { agents.off(); }
+});
+
+// ---- One alert (note 620): a row cleared or answered ends the alert on the conversation's own line too, in Chats or in
+// Teams and Channels, and a chat cleared is marked read in Teams; a conversation opened leaves Needs you as well, unless
+// the message that put its row there asks something of him, as the TL;DR's run judged it (note 610)
+/** A chat's own line: whether it is bold, its number, and its red @. */
+const chatLine = (view, id) => { const r = lastState(view).chats.find((c) => c.id === id); return r && [r.unread, r.unreadCount, r.mention]; };
+const QUIET = [false, null, false];
+const channelAt = (view) => lastState(view).teams[0].channels[0].mention;
+const listReads = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')).length;
+const MARK = /^\/chats\/([^/]+)\/markChatReadForUser$/;
+const marksAsked = (h) => h.fetch.calls.filter((c) => MARK.test(c.path)).length;
+/** Teams' list follows a mark at once: the chat read up to its last message. */
+function marksMove(w) {
+  w.fail = (p) => {
+    const m = MARK.exec(p), c = m && w.chats.find((x) => x.id === m[1]);
+    if (c) c.viewpoint = { lastMessageReadDateTime: c.lastMessagePreview.createdDateTime };
+    return undefined;
+  };
+}
+/** Ops: Ben's message, then Ana's @mention of Sean, both unread; and one he has read. */
+const opsChat = (last, read = READ) => chat('g', { topic: 'Ops', lastMessagePreview: last, viewpoint: { lastMessageReadDateTime: read } });
+function opsWorld() {
+  const ask = ana('g2', at('11:55'), '@Sean can you check?', MENTION);
+  return { chats: [opsChat(ask)], messages: { g: [ask, msg('g1', 'b', at('11:50'), 'the deploy is out'), msg('g0', 'b', at('09:00'), 'morning')] } };
+}
+const unsure = judged({ asks: null, kind: null });
+const chanVerdict = (h) => (folderOf(h).get(CHAN_KEY) || {}).verdict;
+
+test("One alert: Clear ends the alert on the chat's own line at once, its bold text, its number and its red @; the poll that follows marks it read in Teams, once", async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view)], [[true, 2, true], ['chat:g']]);
+  const polls = listReads(h);
+  clearRow(view, 'chat:g');
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view), w.marked], [QUIET, [], []], 'at once, before Teams is asked anything');
+  await settle();
+  assert.deepStrictEqual([w.marked, listReads(h) - polls, chatLine(view, 'g')], [['g'], 1, QUIET], 'the poll it asks for');
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET], "Teams' list still has it unread: quiet, and not marked again");
+  // the list catches up; then he marks the chat unread in Teams, to come back to it
+  const ask = w.messages.g[0];
+  w.chats = [opsChat(ask, at('11:55'))]; await h.api.refresh();
+  w.chats = [opsChat(ask, at('11:50'))]; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g')[0], keys(view), w.marked], [true, [], ['g']], 'marked unread in Teams: bold again, and no row');
+});
+
+test('One alert: a message that comes after the click is no part of it: the chat stays unread in Teams, its line bold for that message alone', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const next = msg('g3', 'b', at('11:58'), 'and the logs?');
+  w.chats = [opsChat(next)]; w.messages.g.unshift(next);
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g'), keys(view)], [[], [true, 1, false], []]);
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [[], [true, 1, false]], 'nor at a later poll');
+});
+
+test("One alert: the ✓ covers the message its row shows: a newer one another window has just recorded, not drawn here yet, is a row at once, and stays bold, in Teams too", async () => {
+  ui.focused = true;
+  const w = kimWorld(), h = start(w, { now: nowAt }), view = ui.resolveSidebar(); await settle();
+  const asks = kim('k3', at('11:58'), 'Wait, can you look at the payroll error?');
+  w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: asks })]; w.messages.k.unshift(asks);
+  folderOf(h).put({ key: 'chat:k', theirs: { id: 'k3', time: at('11:58'), from: 'Kim Lee', text: 'Wait, can you look?', tip: 'Wait, can you look?' } });   // this window's watcher waits 100 ms
+  assert.strictEqual(needsNow(view).rows[0].at, at('11:50'));
+  clearRow(view, 'chat:k');
+  assert.deepStrictEqual([needsNow(view).rows.map((r) => r.at), folderOf(h).get('chat:k').cleared], [[at('11:58')], at('11:50')]);
+  await settle(300); await h.api.refresh(); await settle();
+  assert.deepStrictEqual([needsNow(view).rows.map((r) => r.at), chatLine(view, 'k'), w.marked], [[at('11:58')], [true, 1, false], []]);
+});
+
+test('One alert: what others wrote after a mention, which the line showed at the click, is cleared with its row, and the chat is marked read in Teams', async () => {
+  ui.focused = true;
+  const w = opsWorld(), after = msg('g3', 'b', at('11:58'), 'the logs are fine');
+  w.chats = [opsChat(after)]; w.messages.g.unshift(after);
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), needsNow(view).rows.map((r) => r.at)], [[true, 3, true], [at('11:55')]]);
+  clearRow(view, 'chat:g');
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view), folderOf(h).get('chat:g').cleared], [QUIET, [], at('11:58')]);
+  await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET]);
+});
+
+/** The read of a chat right before its mark: the one that asks for 50. */
+const LAST_LOOK = /^\/chats\/([^/]+)\/messages\?\$top=50$/;
+const PLAIN_READ = /^\/chats\/[^/]+\/messages\?\$top=20$/;
+
+test('One alert: a click while a poll is out is marked at the end of that one: the chat is read once more right before its mark, so a list from before the click does no harm', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  let release; const held = new Promise((r) => { release = r; });
+  w.fail = (p) => (p.startsWith('/me/chats') ? held.then(() => undefined) : undefined);
+  const polls = listReads(h);
+  ui.setFocus(true); await settle();   // the poller's own poll, so the one Clear asks for doesn't start
+  clearRow(view, 'chat:g');
+  release(); await settle(60);
+  assert.deepStrictEqual([listReads(h) - polls, w.marked, chatLine(view, 'g')], [1, ['g'], QUIET]);
+  assert.deepStrictEqual(h.fetch.calls.filter((c) => c.path.startsWith('/chats/g/')).slice(-2).map((c) => [c.path, c.body && JSON.parse(c.body)]),
+    [['/chats/g/messages?$top=50', undefined], ['/chats/g/markChatReadForUser', { user: { id: 'me', tenantId: 'tid' } }]]);
+});
+
+test("One alert: a message that comes between the poll's list and the mark, which Teams would mark read with the rest, stops the mark: its row and its @ show at once, and its line is bold from the next list on", async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const next = ana('g3', at('11:58'), '@Sean and the logs?', MENTION);
+  w.fail = (p) => { if (LAST_LOOK.test(p) && w.messages.g[0] !== next) w.messages.g.unshift(next); return undefined; };
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual([marksAsked(h), needsNow(view).rows.map((r) => r.at), chatLine(view, 'g')], [0, [at('11:58')], [false, null, true]]);
+  w.chats = [opsChat(next)]; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, 'g')], [0, [true, 1, true]]);
+});
+
+test("One alert: nor is a chat marked while its messages, as Teams gives them, are behind its list, which has one that came since", async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  w.chats = [opsChat(msg('g3', 'b', at('11:58'), 'and the logs?'))];
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, 'g')[0], keys(view)], [0, true, []]);
+});
+
+test("One alert: a message he never saw, under an app's post that is last in the line, isn't marked read, also when every read of the chat before the click failed", async () => {
+  for (const group of [true, false]) {
+    ui.focused = true;
+    const id = group ? 'g' : 'k', extra = group ? MENTION : undefined;
+    const first = ana('m1', at('11:50'), '@Sean the build?', extra), hidden = ana('m2', at('11:55'), '@Sean and the logs?', extra), built = app('m3', at('11:56'));
+    const listed = (last) => [group ? opsChat(last) : one('k', last)];
+    const w = { chats: listed(first), messages: { [id]: [first, msg('m0', 'b', at('09:00'), 'morning')] } };
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    w.fail = (p) => (PLAIN_READ.test(p) ? new Response('{}', { status: 500 }) : undefined);
+    w.chats = listed(built); w.messages[id].unshift(built, hidden); await h.api.refresh(); await settle();
+    assert.deepStrictEqual(needsNow(view).rows.map((r) => r.at), [at('11:50')], 'all this window knows of');
+    clearRow(view, 'chat:' + id); await settle();
+    assert.deepStrictEqual([marksAsked(h), needsNow(view).rows.map((r) => r.at), chatLine(view, id)], [0, [at('11:55')], [true, 2, group]], id);
+    h.api.dispose();
+  }
+});
+
+test("One alert: a chat is marked only when the last look at it goes back to the message he cleared: what lies between is not known otherwise", async () => {
+  for (const [posts, marked, line] of [[49, ['g'], QUIET], [50, [], [true, null, false]]]) {
+    ui.focused = true;
+    const ask = ana('g1', at('11:00'), '@Sean the build?', MENTION);
+    const w = { chats: [opsChat(ask)], messages: { g: [ask, msg('g0', 'b', at('09:00'), 'morning')] } };
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    const built = Array.from({ length: posts }, (_, i) => app(`w${i}`, at(`11:${String(59 - i).padStart(2, '0')}`)));
+    w.chats = [opsChat(built[0])]; w.messages.g.unshift(...built); await h.api.refresh(); await settle();
+    clearRow(view, 'chat:g'); await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, 'g'), keys(view)], [marked, line, []], String(posts));
+    h.api.dispose();
+  }
+  // back to the row he cleared, not only to a plain message the Clear covered with it
+  const ask = ana('g1', at('10:50'), '@Sean the build?', MENTION), plain = msg('w0', 'b', at('11:59'), 'looking');
+  const w = { chats: [opsChat(ask)], messages: { g: [ask, msg('g0', 'b', at('09:00'), 'morning')] } };
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  w.chats = [opsChat(plain)]; w.messages.g.unshift(plain, ...Array.from({ length: 49 }, (_, i) => app(`w${i + 1}`, at(`11:${String(58 - i).padStart(2, '0')}`))));
+  const all = w.messages.g; w.fail = (p) => { w.messages.g = LAST_LOOK.test(p) ? all.slice(0, 50) : all; return undefined; };
+  await h.api.refresh(); await settle();
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual([w.marked, keys(view)], [[], []]);
+});
+
+test("One alert: an @mention nobody here had found, under many posts and a plain message he cleared with the row, is a row with its @ and bold line, not marked read; a Clear of that one marks the chat", async () => {
+  for (const all of [false, true]) {
+    ui.focused = true;
+    const agents = all ? agentsStandIn({ answer: thanks }) : null;
+    try {
+      const first = ana('g1', at('11:00'), '@Sean thanks for the build', MENTION);
+      const w = { chats: [opsChat(first)], messages: { g: [first, msg('g0', 'b', at('09:00'), 'morning')] } };
+      const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+      if (all) await until(() => foldKeys(view).length === 1);
+      const down = msg('g2', 'b', at('11:05'), '@Sean prod is down', MENTION), last = msg('g3', 'b', at('11:40'), 'looking');
+      const built = Array.from({ length: 25 }, (_, i) => app(`w${i}`, at(`11:${String(35 - i).padStart(2, '0')}`)));
+      const every = [last, ...built, down, first];
+      // a poll reads the newest 20, the last look 50
+      Object.defineProperty(w.messages, 'g', { get: () => (LAST_LOOK.test(w.path) ? every : every.slice(0, 20)) });
+      w.fail = (p) => { w.path = p; return undefined; };
+      w.chats = [opsChat(last)]; await h.api.refresh(); await settle();
+      assert.deepStrictEqual(folderOf(h).get('chat:g').mention.id, 'g1', 'all this window knows of');
+      if (all) view.webview._receive({ type: 'clearAll', rows: needsNow(view).folded.map((r) => ({ key: r.key, at: r.at })) });
+      else clearRow(view, 'chat:g');
+      await settle(80);
+      assert.deepStrictEqual([w.marked, needsNow(view).rows.concat(needsNow(view).folded || []).map((r) => r.at), chatLine(view, 'g')[0], chatLine(view, 'g')[2]], [[], [at('11:05')], true, true]);
+      await h.api.refresh(); await settle(80);
+      assert.deepStrictEqual([w.marked, needsNow(view).rows.concat(needsNow(view).folded || []).map((r) => r.at)], [[], [at('11:05')]], 'and stays');
+      if (needsNow(view).rows.length) clearRow(view, 'chat:g'); else view.webview._receive({ type: 'clearAll', rows: needsNow(view).folded.map((r) => ({ key: r.key, at: r.at })) });
+      await settle(80);
+      assert.deepStrictEqual([w.marked, upKeys(view), foldKeys(view), chatLine(view, 'g')], [['g'], [], [], QUIET]);
+      h.api.dispose();
+    } finally { if (agents) agents.off(); }
+  }
+});
+
+test('One alert: an ask he answered on his phone, with a later message there and read before the next poll, keeps no row', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: (spec) => judged(/check/.test(spec.messages.find((m) => m.reason).text) ? { asks: true, kind: null } : { asks: null, kind: null })(spec) });
+  try {
+    let clock = nowAt();
+    const w = kimWorld('Please check the keys'); const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
+    await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
+    clock += 5 * 60000;
+    const next = kim('k4', at('12:01'), 'Good, I will use them for the demo');
+    w.messages.k.unshift(next, msg('k3', 'me', at('12:00'), 'done, they work'));
+    w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: next, viewpoint: { lastMessageReadDateTime: at('12:02') } })];
+    await h.api.refresh(); await until(() => folderOf(h).get('chat:k').verdict.asks === null); await settle();
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), folderOf(h).get('chat:k').mine], [[], [], at('12:00')]);
+    const reads = () => h.fetch.calls.filter((c) => PLAIN_READ.test(c.path)).length, n = reads();
+    await h.api.refresh(); await settle();
+    assert.strictEqual(reads(), n, 'read once for it');
+  } finally { agents.off(); }
+});
+
+test("One alert: a chat whose last entry is an event stays quiet once it is marked: with a list of Teams' that is behind, and in another window, which marks nothing", async () => {
+  ui.focused = true;
+  const world = () => { const w = opsWorld(), end = sys('g3', at('11:58')); w.chats = [opsChat(end)]; w.messages.g.unshift(end); return w; };
+  const w1 = world(), w2 = world();
+  const h = start(w1, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const h2 = start(w2, { now: nowAt, configDir: h.configDir }); const view2 = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view2, 'g')], [[true, 3, true], [true, 3, true]]);
+  clearRow(view, 'chat:g');
+  await until(() => !chatLine(view2, 'g')[0]);
+  assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view2, 'g')], [QUIET, QUIET]);
+  await h.api.refresh(); await h2.api.refresh(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view2, 'g'), w1.marked, w2.marked], [QUIET, QUIET, ['g'], []]);
+});
+
+test("One alert: after the click, a new message's line has no number until the chat is read: the one it had counted what he has cleared", async () => {
+  ui.focused = true;
+  const w = opsWorld(); start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  let release; const gate = new Promise((r) => { release = r; });
+  w.fail = (p) => (PLAIN_READ.test(p) ? gate.then(() => undefined) : undefined);
+  const next = msg('g3', 'b', at('11:58'), 'and the logs?');
+  w.chats = [opsChat(next)]; w.messages.g.unshift(next);
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual(chatLine(view, 'g'), [true, null, false]);
+  release(); await settle();
+  assert.deepStrictEqual(chatLine(view, 'g'), [true, 1, false]);
+});
+
+test("One alert: a mention that the poll's read finds after the click, under an app's post, has its number and its @ at once, before the last look", async () => {
+  ui.focused = true;
+  const first = ana('m1', at('11:50'), '@Sean the build?', MENTION), hidden = ana('m2', at('11:55'), '@Sean and the logs?', MENTION), built = app('m3', at('11:56'));
+  const w = { chats: [opsChat(first)], messages: { g: [first, msg('m0', 'b', at('09:00'), 'morning')] } };
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const gate = () => { let open; const shut = new Promise((r) => { open = r; }); return { open, shut }; };
+  const read = gate(), look = gate();
+  w.fail = (p) => (PLAIN_READ.test(p) ? read.shut.then(() => undefined) : LAST_LOOK.test(p) ? look.shut.then(() => undefined) : undefined);
+  w.chats = [opsChat(built)]; w.messages.g.unshift(built, hidden);
+  h.api.chatPoller.kick(); await settle();   // the poller's own poll, so the one Clear asks for doesn't start
+  clearRow(view, 'chat:g');
+  assert.deepStrictEqual(chatLine(view, 'g'), QUIET);
+  read.open(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), marksAsked(h)], [[true, 2, true], 0]);
+  look.open(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), needsNow(view).rows.map((r) => r.at), marksAsked(h)], [[true, 2, true], [at('11:55')], 0]);
+});
+
+test("One alert: an app's message last in the line at the click is cleared with it; one that comes after the click is not", async () => {
+  for (const late of [false, true]) {
+    ui.focused = true;
+    const ask = ana('w1', at('11:50'), '@Sean the build?', MENTION), built = app('w2', at('11:55'));
+    const w = { chats: [chat('w', { lastMessagePreview: late ? ask : built })], messages: { w: late ? [ask] : [built, ask] } };
+    marksMove(w);
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual([chatLine(view, 'w')[0], keys(view)], [true, ['chat:w']]);
+    if (late) { w.chats = [chat('w', { lastMessagePreview: built })]; w.messages.w.unshift(built); }
+    clearRow(view, 'chat:w');
+    assert.deepStrictEqual([chatLine(view, 'w'), w.marked], [QUIET, []], 'at once');
+    await settle();
+    assert.deepStrictEqual([w.marked, chatLine(view, 'w')[0], chatLine(view, 'w')[2]], [late ? [] : ['w'], late, false], late ? 'after the click' : 'at the click');
+    h.api.dispose();
+  }
+});
+
+test('One alert: a mark that Teams is too busy for, or that finds no network, goes again at the next polls, three times in all; one refused otherwise is logged and left; the line is quiet all along', async () => {
+  const { GraphError, GraphTimeout } = require('../src/graph'); const { Offline } = require('../src/auth');
+  const cases = [['503', () => new GraphError(503), [1, 2, 3, 3]], ['429', () => new GraphError(429), [1, 2, 3, 3]], ['offline', () => new Offline(), [1, 2, 3, 3]],
+    ['no answer', () => new GraphTimeout(), [1, 2, 3, 3]], ['500', () => new GraphError(500), [1, 1, 1, 1]]];
+  for (const [name, error, asked] of cases) {
+    ui.focused = true;
+    const mark = ui.out.length;
+    const h = start(opsWorld(), { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    let n = 0;
+    const post = h.api.g.post; h.api.g.post = async (p, b) => { if (MARK.test(p)) { n++; throw error(); } return post(p, b); };
+    const seen = [];
+    clearRow(view, 'chat:g'); await settle(); seen.push(n);
+    for (let i = 0; i < 3; i++) { await h.api.refresh(); await settle(); assert.deepStrictEqual(chatLine(view, 'g'), QUIET, name); seen.push(n); }
+    assert.deepStrictEqual(seen, asked, name);
+    assert.strictEqual(ui.out.slice(mark).some((l) => /Graph error 500/.test(l)), name === '500', name);
+    h.api.dispose();
+  }
+});
+
+test('One alert: a mark Teams throttles stops those after it, and says so; what he clears meanwhile asks nothing before the wait Teams asked for is over, and the one refused goes last then', async () => {
+  ui.focused = true;
+  const w = opsWorld(), k = kimWorld(), bens = msg('b2', 'b', at('11:45'), 'Can you call me?');
+  w.chats.push(...k.chats, one('b', bens)); Object.assign(w.messages, k.messages, { b: [bens] });
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const order = () => h.fetch.calls.map((c) => MARK.exec(c.path)).filter(Boolean).map((m) => m[1]);
+  w.fail = (p) => (MARK.test(p) ? new Response('{}', { status: 429, headers: { 'retry-after': '60' } }) : undefined);
+  view.webview._receive({ type: 'clear', key: 'chat:g', at: at('11:55') }); clearRow(view, 'chat:k'); await settle();
+  assert.deepStrictEqual([order(), lastState(view).status], [['g'], { kind: 'throttle', text: 'Teams is throttling, retrying' }]);
+  delete w.fail;
+  const calls = h.fetch.calls.length;
+  clearRow(view, 'chat:b'); await settle();
+  assert.deepStrictEqual([h.fetch.calls.length, chatLine(view, 'b')], [calls, QUIET]);
+  h.api.chatPoller.kick(); await settle(60);
+  assert.deepStrictEqual([order(), w.marked, lastState(view).status], [['g', 'k', 'g', 'b'], ['k', 'g', 'b'], null]);
+});
+
+test('One alert: a poll that Teams throttles before its end marks nothing: the chat he cleared waits for the next one, its line quiet', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const next = msg('d1', 'b', at('11:58'), 'lunch?');
+  w.chats = [chat('d', { lastMessagePreview: next }), ...w.chats]; w.messages.d = [next];
+  w.fail = (p) => (p.startsWith('/chats/d/messages') ? new Response('{}', { status: 429 }) : undefined);
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual([h.fetch.calls.filter((c) => LAST_LOOK.test(c.path)).length, marksAsked(h), chatLine(view, 'g')], [0, 0, QUIET]);
+  delete w.fail; h.api.chatPoller.kick(); await settle(60);
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET]);
+});
+
+test("One alert: a mark that keeps failing holds nothing up: another chat's new mention has its row, its number and its @ at that same poll", async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  w.fail = (p) => (MARK.test(p) ? new Response('{}', { status: 503 }) : undefined);
+  clearRow(view, 'chat:g'); await settle();
+  const ask = ana('d1', at('11:59'), '@Sean the design?', MENTION);
+  w.chats = [chat('d', { lastMessagePreview: ask }), ...w.chats]; w.messages.d = [ask, msg('d0', 'b', at('09:00'), 'morning')];
+  await h.api.refresh();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, 'd'), keys(view), chatLine(view, 'g')], [2, [true, 1, true], ['chat:d'], QUIET]);
+});
+
+test("One alert: a line that ends with an event is quiet from the click on, while its mark is out and while that waits to go again; refused for good, it is as Teams has it", async () => {
+  for (const [status, marked, after] of [[null, ['g'], QUIET], [503, ['g'], QUIET], [500, [], [true, 1, false]]]) {
+    ui.focused = true;
+    const w = opsWorld(), end = sys('g3', at('11:58')); w.chats = [opsChat(end)]; w.messages.g.unshift(end);
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    let release; const gate = new Promise((r) => { release = r; });
+    w.fail = (p) => (MARK.test(p) ? gate.then(() => (status ? new Response('{}', { status }) : undefined)) : undefined);
+    clearRow(view, 'chat:g');
+    assert.deepStrictEqual(chatLine(view, 'g'), QUIET, `${status}: at once`);
+    await settle();
+    folderOf(h).put({ key: 'chat:g', judged: at('11:59') }); await settle(300);   // Needs you is drawn again meanwhile
+    assert.deepStrictEqual([marksAsked(h), chatLine(view, 'g')], [1, QUIET], `${status}: while the mark is out`);
+    release(); await settle(60);
+    if (status === 503) {
+      assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [[], QUIET], 'waiting to go again');
+      delete w.fail; await h.api.refresh(); await settle();
+    }
+    assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [marked, after], String(status));
+    h.api.dispose();
+  }
+});
+
+test('One alert: clearing a chat Teams already has read asks for no poll and marks nothing; nor is one marked that the poll finds read, or gone from the list', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const ask = w.messages.g[0];
+  w.chats = [opsChat(ask, at('11:56'))];
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view)], [QUIET, ['chat:g']], 'read, not answered');
+  const polls = listReads(h);
+  clearRow(view, 'chat:g'); await settle();
+  assert.deepStrictEqual([keys(view), listReads(h) - polls, marksAsked(h)], [[], 0, 0]);
+  h.api.dispose();
+  for (const then of [[opsChat(ask, at('11:56'))], []]) {   // read on his phone just before the click; gone
+    const w2 = opsWorld(), mark = ui.out.length;
+    const h2 = start(w2, { now: nowAt }); const view2 = ui.resolveSidebar(); await settle();
+    w2.chats = then;
+    clearRow(view2, 'chat:g'); await settle();
+    assert.deepStrictEqual([keys(view2), marksAsked(h2), lastState(view2).chats.length], [[], 0, then.length]);
+    assert.ok(!ui.out.slice(mark).some((l) => /Error/.test(l)), ui.out.slice(mark).join('\n'));
+    h2.api.dispose();
+  }
+});
+
+test('One alert: polls side by side (a Refresh beside the one Clear asks for) mark a chat once', async () => {
+  for (const late of [false, true]) {   // late: the last list, asked for before the mark, comes once that is made
+    ui.focused = true;
+    const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    let lists = 0;
+    w.fail = async (p) => {
+      if (MARK.test(p)) await settle(20);
+      else if (late && p.startsWith('/me/chats') && ++lists === 3) { await until(() => w.marked.length); await settle(20); }
+      return undefined;
+    };
+    clearRow(view, 'chat:g');
+    await Promise.all([h.api.refresh(), h.api.refresh()]); await settle(60);
+    assert.deepStrictEqual([marksAsked(h), w.marked, listReads(h)], [1, ['g'], 4], String(late));
+    h.api.dispose();
+  }
+});
+
+test('One alert: a chat he clears again while its mark is out, for a message that came meanwhile, is marked for that one too', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  let release; const gate = new Promise((r) => { release = r; });
+  w.fail = (p) => (MARK.test(p) ? gate.then(() => undefined) : undefined);
+  clearRow(view, 'chat:g'); await settle();
+  const next = ana('g3', at('11:58'), '@Sean and the logs?', MENTION);
+  w.chats = [opsChat(next)]; w.messages.g.unshift(next);
+  await h.api.refresh();
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, 'g'), keys(view)], [1, [true, 1, true], ['chat:g']], 'the first mark is still out');
+  clearRow(view, 'chat:g');
+  release(); await settle(60);
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g'), keys(view)], [['g', 'g'], QUIET, []], 'at the end of the same poll');
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g', 'g'], QUIET]);
+});
+
+test('One alert: a chat he clears again while its mark is out, which Teams is then too busy for, waits with what he cleared last: its line stays quiet, and it is marked at the next poll', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  let release; const gate = new Promise((r) => { release = r; });
+  w.fail = (p) => (MARK.test(p) ? gate.then(() => new Response('{}', { status: 503 })) : undefined);
+  clearRow(view, 'chat:g'); await settle();
+  const next = ana('g3', at('11:58'), '@Sean and the logs?', MENTION), end = sys('g4', at('11:59'));
+  w.chats = [opsChat(end)]; w.messages.g.unshift(end, next);
+  await h.api.refresh(); clearRow(view, 'chat:g');
+  assert.deepStrictEqual([marksAsked(h), chatLine(view, 'g')], [1, QUIET], 'the first mark is still out');
+  release(); await settle(60);
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [[], QUIET]);
+  delete w.fail; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET]);
+});
+
+test('One alert: a settings change that starts the sign-in again during the last look at a chat holds its mark back until the next poll', async () => {
+  ui.focused = true;
+  const w = opsWorld(); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  let release; const gate = new Promise((r) => { release = r; });
+  w.fail = (p) => (LAST_LOOK.test(p) ? gate.then(() => undefined) : undefined);
+  clearRow(view, 'chat:g'); await settle();
+  ui.setConfig('teams.signIn.tenant', 'example'); await settle();
+  release(); await settle(60);
+  assert.deepStrictEqual([h.api.state.signedOut, marksAsked(h), chatLine(view, 'g')], [false, 0, QUIET]);
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['g'], QUIET]);
+});
+
+/** Ops as he left it: Ana's mention cleared. */
+const opsCleared = () => ({ key: 'chat:g', kind: 'group', id: 'g', name: 'Ops', face: null, hidden: false, judged: at('11:55'), cleared: at('11:55'),
+  mention: { id: 'g2', time: at('11:55'), from: 'Ana Silva', text: '@Sean can you check?', tip: '@Sean can you check?' } });
+
+test('One alert: a row cleared before this window started leaves its line quiet, unread, and is not marked in Teams, also when he clears another', async () => {
+  ui.focused = true;
+  const w = opsWorld(), k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
+  const h = start(w, { now: nowAt, configDir: folderWith([opsCleared()]) }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view), reads(h, 'g')], [QUIET, ['chat:k'], 0], 'nothing to count: its messages are not read');
+  await h.api.refresh(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), marksAsked(h)], [QUIET, 0]);
+  clearRow(view, 'chat:k'); await settle();
+  assert.deepStrictEqual([w.marked, chatLine(view, 'g')], [['k'], QUIET]);
+});
+
+test("One alert: with the folder another account's, the lines go by Teams alone, and what that account cleared quiets nothing", async () => {
+  ui.focused = true;
+  // a start offline: no sign-in claims the folder, so the first poll finds it another account's
+  const w = opsWorld(); w.fail = () => { throw new TypeError('fetch failed'); };
+  const h = start(w, { now: nowAt, configDir: folderWith([opsCleared()], 'someone-else') }); const view = ui.resolveSidebar(); await settle();
+  delete w.fail; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([folderOf(h).accountId(), chatLine(view, 'g'), keys(view)], ['someone-else', [true, 2, true], []]);
+  const calls = h.fetch.calls.length;
+  view.webview._receive({ type: 'clear', key: 'chat:g', at: at('11:55') }); await settle();   // a click on a row drawn before
+  assert.deepStrictEqual([h.fetch.calls.length, chatLine(view, 'g')], [calls, [true, 2, true]], 'nothing cleared: nothing asked of Teams');
+  // he reads it on his phone, and Ben writes: Ana's mention is among what he has read
+  const next = msg('g3', 'b', at('11:58'), 'and the logs?');
+  w.chats = [opsChat(w.messages.g[0], at('11:56'))]; await h.api.refresh();
+  w.chats = [opsChat(next, at('11:56'))]; w.messages.g.unshift(next); await h.api.refresh(); await settle();
+  assert.deepStrictEqual(chatLine(view, 'g'), [true, 1, false]);
+});
+
+test('One alert: the @s kept from the last session that are over by their records go, each of them; one still waiting stays', async () => {
+  const rec = (id, o) => Object.assign(opsCleared(), { key: `chat:${id}`, id, cleared: null }, o);
+  // more of them than a start draws the view
+  const over = Array.from({ length: 20 }, (_, i) => rec(`o${i}`, i % 2 ? { cleared: at('11:55') } : { mine: at('11:56') })), waiting = rec('w');
+  const mem = memento(); await mem.update('chirp.mentions', { flagged: Object.fromEntries([...over, waiting].map((r) => [r.key, 'g2'])), seen: [], baseline: 1 });
+  const h = start({ chats: [] }, { now: nowAt, memento: mem, configDir: folderWith([...over, waiting]) });
+  ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual(Object.keys(h.context.globalState.get('chirp.mentions').flagged), ['chat:w']);
+});
+
+test("One alert: an app's @ goes with the row he clears, which is another's message", async () => {
+  ui.focused = true;
+  const build = Object.assign(app('g2', at('11:50')), MENTION), ask = ana('g3', at('11:55'), 'the build is red');
+  const w = { chats: [opsChat(ask)], messages: { g: [ask, build, msg('g0', 'b', at('09:00'), 'morning')] } };
+  start(w, { now: nowAt, mentionsOnly: false }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view)], [[true, 2, true], ['chat:g']]);
+  clearRow(view, 'chat:g');
+  assert.deepStrictEqual([chatLine(view, 'g'), keys(view)], [QUIET, []]);
+});
+
+test("One alert: another window on the same folder quiets the line within a second and marks nothing itself; its older list doesn't bring the alert back", async () => {
+  ui.focused = true;
+  const w1 = opsWorld(), w2 = opsWorld(); marksMove(w1);
+  const h = start(w1, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  start(w2, { now: nowAt, configDir: h.configDir }); const view2 = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view2, 'g')], [[true, 2, true], [true, 2, true]]);
+  clearRow(view, 'chat:g');
+  await until(() => !chatLine(view2, 'g')[0]);
+  assert.deepStrictEqual([chatLine(view2, 'g'), w1.marked, w2.marked], [QUIET, ['g'], []]);
+  // the first window reads in Teams' list that the chat is read, and records it; the second's own list is from before
+  await h.api.refresh(); await settle(300);
+  assert.strictEqual(folderOf(h).get('chat:g').read, at('11:55'));
+  assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view2, 'g')], [QUIET, QUIET]);
+});
+
+test('One alert: chats another window finds read go quiet here within a second, each of them, before this window reads its own list', async () => {
+  ui.focused = true;
+  const w = opsWorld(), k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
+  w.chats[1].viewpoint = null;   // one Teams gives no read time for
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g')[0], chatLine(view, 'k')[0]], [true, true]);
+  const polls = listReads(h);
+  folderOf(h).put({ key: 'chat:g', read: at('11:56') }); folderOf(h).put({ key: 'chat:k', read: at('11:56') });
+  await until(() => !chatLine(view, 'g')[0] && !chatLine(view, 'k')[0]);
+  assert.deepStrictEqual([chatLine(view, 'g'), chatLine(view, 'k'), listReads(h) - polls], [QUIET, QUIET, 0]);
+});
+
+test('One alert: Clear all ends the alert on the line of each chat it clears, and marks each read in Teams', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    const w = kimWorld(); const bens = msg('b2', 'b', at('11:45'), 'Thanks!');
+    w.chats.push(one('b', bens)); w.messages.b = [bens];
+    for (const id of ['k', 'b']) w.messages[id].push(msg(id + '0', 'me', at('09:00'), 'morning'));   // read, so the unread can be counted
+    start(w, { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => foldKeys(view).length === 2);
+    assert.deepStrictEqual([chatLine(view, 'k'), chatLine(view, 'b')], [[true, 1, false], [true, 1, false]]);
+    view.webview._receive({ type: 'clearAll', rows: needsNow(view).folded.map((r) => ({ key: r.key, at: r.at })) });
+    assert.deepStrictEqual([chatLine(view, 'k'), chatLine(view, 'b'), foldKeys(view)], [QUIET, QUIET, []]);
+    await until(() => w.marked.length === 2); await settle();
+    assert.deepStrictEqual([...w.marked].sort(), ['b', 'k']);
+  } finally { agents.off(); }
+});
+
+test('One alert: a chat he opens, or reads elsewhere, leaves Needs you too when its message asks nothing of him, or the model is unsure; one that asks stays', async () => {
+  const cases = [['a sure no', { asks: false, kind: 'thanks' }, 'Thanks, that works', 'fold'], ['unsure', { asks: null, kind: null }, 'I moved the deploy', 'up'],
+    ['it asks', { asks: true, kind: null }, 'Please check the keys', null], ['a question, whatever the verdict', { asks: false, kind: 'thanks' }, 'Can you check the keys?', null]];
+  for (const how of ['opened', 'read elsewhere']) {
+    for (const [name, verdict, text, left] of cases) {
+      ui.focused = true; ui.panels.length = 0;
+      const agents = agentsStandIn({ answer: judged(verdict) });
+      try {
+        const w = kimWorld(text); const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+        await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
+        assert.strictEqual(upKeys(view).length + foldKeys(view).length, 1, `${name}: there until he reads it`);
+        if (how === 'opened') await openTab(h, 'k');
+        else { w.chats = [Object.assign({}, w.chats[0], { viewpoint: { lastMessageReadDateTime: at('11:52') } })]; await h.api.refresh(); await settle(); }
+        assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value, chatLine(view, 'k')], [left ? [] : ['chat:k'], [], left ? 0 : 1, QUIET], `${how}: ${name}`);
+        assert.deepStrictEqual(Object.keys(countsIn(h)).filter((n) => n.includes('.read.')), left ? [`teams.oneOnOne.read.${left}`] : [], `${how}: ${name}`);
+        h.api.dispose();
+      } finally { agents.off(); }
+    }
+  }
+});
+
+/** Teams' list says he has read the chat up to `time`. */
+const readUpTo = async (h, time) => { const c = h.world.chats[0]; h.world.chats = [Object.assign({}, c, { viewpoint: { lastMessageReadDateTime: time } })]; await h.api.refresh(); await settle(); };
+
+test('One alert: an ask he has read and not answered keeps its row when a later message asks nothing; his answer, or Clear, ends it', async () => {
+  for (const how of ['answered', 'cleared']) {
+    ui.focused = true;
+    const agents = agentsStandIn({ answer: (spec) => judged(/check the keys/.test(spec.messages.find((m) => m.reason).text) ? { asks: true, kind: null } : { asks: false, kind: 'thanks' })(spec) });
+    try {
+      let clock = nowAt();
+      const w = kimWorld('Please check the keys'); const h = start(w, { now: () => clock }); const view = ui.resolveSidebar();
+      const verdict = () => (folderOf(h).get('chat:k') || {}).verdict || {};
+      await until(() => verdict().asks === true); await readUpTo(h, at('11:52'));
+      assert.deepStrictEqual([upKeys(view), foldKeys(view)], [['chat:k'], []], 'read: it asks');
+      clock += 5 * 60000;   // past the two minutes between two runs of one conversation
+      const later = kim('k3', at('12:01'), 'The build is green now');
+      w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: later })]; w.messages.k.unshift(later);
+      await h.api.refresh(); await until(() => verdict().asks === false); await readUpTo(h, at('12:02'));
+      assert.deepStrictEqual([upKeys(view), foldKeys(view), chatLine(view, 'k')], [[], ['chat:k'], QUIET], 'read as well: still there, where the filter puts it');
+      if (how === 'cleared') clearRow(view, 'chat:k');
+      else { const his = msg('k4', 'me', at('12:03'), 'they work'); w.chats = [Object.assign({}, w.chats[0], { lastMessagePreview: his })]; w.messages.k.unshift(his); await h.api.refresh(); }
+      await settle();
+      assert.deepStrictEqual([upKeys(view), foldKeys(view)], [[], []], how);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('One alert: of two mentions that come together the model judges the newer; a question in the older keeps the row when he reads both, in a group chat and in a channel', async () => {
+  for (const [older, stays] of [['Sean, can you check the deploy?', true], ['Sean, the deploy is out', false]]) {
+    ui.focused = true;
+    const agents = agentsStandIn({ answer: thanks });
+    try {
+      const second = ana('g2', at('11:55'), 'Sean, thanks for the doc', MENTION);
+      const w = { chats: [opsChat(second)], messages: { g: [second, ana('g1', at('11:50'), older, MENTION), msg('g0', 'me', at('09:00'), 'morning')] } };
+      const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+      await until(() => (folderOf(h).get('chat:g') || {}).verdict); await readUpTo(h, at('11:56'));
+      assert.deepStrictEqual([upKeys(view), foldKeys(view)], [[], stays ? ['chat:g'] : []], `a group chat: ${older}`);
+      h.api.dispose();
+      ui.panels.length = 0;
+      const c = channelWorld(), posts = [['p4', '2026-11-18T11:30:00Z', 'Sean, thanks for the doc'], ['p3', '2026-11-18T11:00:00Z', older]].map(([id, time, text]) => msg(id, 'b', time, text, Object.assign({ replies: [] }, MENTION)));
+      c.posts[CHAN].unshift(...posts);
+      c.search = posts.map(({ id }) => ({ resource: { id, createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }));
+      const h2 = start(c, { now: at18 }); const view2 = ui.resolveSidebar();
+      await until(() => chanVerdict(h2)); await settle(60);
+      await openChannel(h2);
+      assert.deepStrictEqual([upKeys(view2), foldKeys(view2)], [[], stays ? [CHAN_KEY] : []], `a channel: ${older}`);
+      h2.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test("One alert: a chat he opens goes quiet and stays so when its last entry is an event, later than any message its tab shows", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = opsWorld(); w.chats = [opsChat(sys('g3', at('11:58')))];
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g')[0], keys(view)], [true, ['chat:g']]);
+  await openTab(h, 'g'); await settle();
+  assert.strictEqual(folderOf(h).get('chat:g').read, at('11:55'), 'the record: as far as the tab shows');
+  assert.deepStrictEqual(chatLine(view, 'g'), QUIET);
+});
+
+test("One alert: a chat whose row left because he read it keeps its TL;DR in Ask and in its open copy; one he cleared doesn't", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: unsure }), specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    const h = start(kimWorld('I moved the deploy'), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => tldrIn(h, 'chat:k'));
+    const panel = await openTab(h, 'k');
+    const copy = () => fs.readFileSync(h.api.mirror.pathFor('k'), 'utf8');
+    assert.deepStrictEqual(upKeys(view), []);
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual([specs.map((s) => s.tldr), copy().includes('TL;DR')], [[tldrIn(h, 'chat:k')], true]);
+    folderOf(h).put({ key: 'chat:k', cleared: at('11:50') }); await settle(300);   // Clear in another window
+    panel.webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(['tldr' in specs[1], copy().includes('TL;DR')], [false, false]);
+  } finally { agents.off(); delete ui.commands['perch.openItemChat']; }
+});
+
+test("One alert: Clear, or his answer in Teams, ends a channel's @ in Teams and Channels as its row goes; Clear asks Teams nothing", async () => {
+  for (const how of ['clear', 'answer']) {
+    ui.focused = true;
+    const w = mentionWorld(); const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await settle(60);
+    assert.deepStrictEqual([channelAt(view), keys(view)], [true, [CHAN_KEY]], how);
+    if (how === 'clear') {
+      const calls = h.fetch.calls.length;
+      clearRow(view, CHAN_KEY);
+      assert.deepStrictEqual([channelAt(view), keys(view), Object.keys(h.context.globalState.get('chirp.mentions').flagged)], [false, [], []], 'at once, and for good');
+      await settle();
+      assert.strictEqual(h.fetch.calls.length, calls);
+    } else w.posts[CHAN][0].replies.unshift(msg('x1', 'me', '2026-11-18T10:05:00Z', 'on it', { replyToId: 'p2' }));
+    await pass(h);
+    assert.deepStrictEqual([channelAt(view), keys(view)], [false, []], how);
+    h.api.dispose();
+  }
+});
+
+/** The channel as he left it: Ben's mention p2 there cleared. */
+const chanCleared = () => ({ key: CHAN_KEY, kind: 'channel', id: CHAN, teamId: TEAM, name: 'Product Team › chirp-test', hidden: false, cleared: '2026-11-18T10:00:00Z',
+  mention: { id: 'p2', time: '2026-11-18T10:00:00Z', from: 'Ben Doe', text: 'second', tip: 'second' } });
+/** What the search finds: posts of the channel, new to it. */
+const found = (...ids) => ids.map((id) => ({ resource: { id, createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }));
+const calling = (id, time, text = id) => msg(id, 'b', time, text, Object.assign({ replies: [] }, MENTION));
+
+test("One alert: a channel mention he cleared in another window puts no @ on the line when this one's search finds it, not for a moment; an older one the search finds only then has its @, which he never saw, till he opens the channel or clears a later one", async () => {
+  for (const [id, called, end] of [['p2', false, null], ['p0', true, 'open'], ['p0', true, 'clear']]) {
+    ui.focused = true; ui.panels.length = 0;
+    const w = mentionWorld(); w.posts[CHAN].push(calling('p0', '2026-11-18T08:00:00Z')); w.search = found(id);
+    const h = start(w, { now: at18, configDir: folderWith([chanCleared()]) }); const view = ui.resolveSidebar(); await settle(60);
+    const everCalled = view.webview.posted.some((m) => m.type === 'state' && m.teams.some((t) => t.channels.some((c) => c.mention)));
+    assert.deepStrictEqual([channelAt(view), everCalled, keys(view)], [called, called, []], id);
+    await pass(h);
+    assert.strictEqual(channelAt(view), called, `${id}: at the next pass`);
+    if (end === 'open') await openChannel(h);
+    if (end === 'clear') { w.posts[CHAN].unshift(calling('p3', '2026-11-18T11:00:00Z')); w.search = found('p3'); await pass(h); clearRow(view, CHAN_KEY); }
+    assert.strictEqual(channelAt(view), false, String(end));
+    h.api.dispose();
+  }
+});
+
+test('One alert: when a search finds a channel mention he has cleared and one he never saw, the channel has its @ as the search ends, with the rows still to be checked', async () => {
+  ui.focused = true;
+  const w = mentionWorld(), q = calling('q1', '2026-11-18T10:00:00Z'); w.search = []; w.posts[CHAN].push(calling('p0', '2026-11-18T08:00:00Z'));
+  w.channels[TEAM].push({ id: 'C2', displayName: 'other' }); w.posts.C2 = [q];
+  const waiting = { key: `channel:${TEAM}/C2`, kind: 'channel', id: 'C2', teamId: TEAM, name: 'Product Team › other', hidden: false,
+    mention: { id: 'q1', time: q.createdDateTime, from: 'Ben Doe', text: 'q1', tip: 'q1', postId: 'q1' } };
+  // the folder is still from here on, so that nothing is drawn in between: the start's writes heard, and p2 there as the
+  // search will find it
+  const cleared = chanCleared(); cleared.mention.postId = 'p2';
+  const h = start(w, { now: at18, configDir: folderWith([cleared, waiting]) }); const view = ui.resolveSidebar(); await settle(300);
+  assert.deepStrictEqual([channelAt(view), keys(view)], [false, [waiting.key]]);
+  let release; const gate = new Promise((r) => { release = r; });
+  w.fail = (p) => (p.includes('/channels/C2/messages') ? gate.then(() => undefined) : undefined);
+  w.search = found('p2', 'p0'); await pass(h);
+  assert.strictEqual(channelAt(view), true);
+  release(); await settle(60);
+  assert.deepStrictEqual([channelAt(view), keys(view)], [true, [waiting.key]]);
+});
+
+test("One alert: of two mentions in a channel, the one he answers in Teams leaves the other its @; Clear ends both", async () => {
+  for (const how of ['answer', 'clear']) {
+    ui.focused = true; ui.panels.length = 0;
+    const w = mentionWorld(), newer = calling('p3', '2026-11-18T11:00:00Z'); w.posts[CHAN].unshift(newer); w.search = found('p2', 'p3');
+    const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await settle(60);
+    assert.deepStrictEqual([channelAt(view), needsNow(view).rows.map((r) => r.at)], [true, ['2026-11-18T11:00:00Z']], how);
+    if (how === 'clear') clearRow(view, CHAN_KEY);
+    else { newer.replies.unshift(msg('x1', 'me', '2026-11-18T11:05:00Z', 'on it', { replyToId: 'p3' })); await pass(h); }
+    assert.deepStrictEqual([channelAt(view), keys(view)], [how === 'answer', []], how);
+    if (how === 'answer') { await openChannel(h); assert.strictEqual(channelAt(view), false, 'opened'); }
+    h.api.dispose();
+  }
+});
+
+test("One alert: a channel mention the search finds only after he has answered another thread there, later than it, is a row and has its @ in every window, till he answers it; one he had answered by then is neither", async () => {
+  for (const by of [null, 'in its thread', 'in the channel']) {
+    ui.focused = true;
+    const w = mentionWorld(), his = (id, time, replyToId) => msg(id, 'me', `2026-11-18T${time}Z`, 'on it', replyToId ? { replyToId } : { replies: [] });
+    const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await settle(60);
+    const second = start(w, { now: at18, configDir: h.configDir }); const view2 = ui.resolveSidebar(); await settle(60);
+    const both = () => [view, view2].map((v) => [channelAt(v), needsNow(v).rows.map((r) => r.at)]);
+    const passes = async () => { await pass(h); await pass(second); await settle(300); };
+    w.posts[CHAN][0].replies.unshift(his('x1', '11:00:00', 'p2')); await passes();
+    assert.deepStrictEqual(both(), [[false, []], [false, []]], 'he answers p2');
+    const p3 = calling('p3', '2026-11-18T10:59:00Z'); w.posts[CHAN].unshift(p3); w.search = found('p3');
+    if (by === 'in its thread') p3.replies.unshift(his('x2', '10:59:30', 'p3'));
+    if (by === 'in the channel') w.posts[CHAN].unshift(his('x2', '10:59:30'));
+    await passes();
+    const waiting = [true, ['2026-11-18T10:59:00Z']], over = [false, []];
+    assert.deepStrictEqual(both(), by ? [over, over] : [waiting, waiting], `p3 found, answered ${by || 'nowhere'}`);
+    if (!by) { p3.replies.unshift(his('x3', '11:05:00', 'p3')); await passes(); assert.deepStrictEqual(both(), [over, over], 'answered'); }
+    h.api.dispose(); second.api.dispose();
+  }
+});
+
+test('One alert: of two unread mentions in a chat, the newer deleted leaves the other its @ and its row', async () => {
+  ui.focused = true;
+  const w = opsWorld(), next = ana('g3', at('11:57'), '@Sean and the logs?', MENTION);
+  w.chats = [opsChat(next)]; w.messages.g.unshift(next);
+  const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g'), needsNow(view).rows.map((r) => r.at)], [[true, 3, true], [at('11:57')]]);
+  const gone = Object.assign({}, next, { deletedDateTime: at('11:59'), body: { content: '' }, mentions: [] });
+  w.chats = [opsChat(Object.assign({ isDeleted: true }, gone))]; w.messages.g[0] = gone; await h.api.refresh(); await settle();
+  assert.deepStrictEqual([chatLine(view, 'g')[2], needsNow(view).rows.map((r) => r.at)], [true, [at('11:55')]]);
+});
+
+/** A channel whose mention of Sean is the oldest of p1's three replies: its card shows the last two. */
+function hiddenMentionWorld() {
+  const w = channelWorld(), reply = (id, hm, extra) => msg(id, 'b', `2026-11-18T${hm}:00Z`, id, Object.assign({ replyToId: 'p1' }, extra));
+  w.posts[CHAN][1].replies = [reply('r3', '09:15'), reply('r2', '09:10'), reply('r1', '09:05', MENTION)];
+  w.search = [{ resource: { id: 'r1', createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }];
+  return w;
+}
+
+test('One alert: a channel he opens leaves Needs you too, unless its mention asks something of him, or is under "more replies" and so not shown', async () => {
+  const cases = [['unsure', mentionWorld, unsure, false], ['it asks', mentionWorld, judged({ asks: true, kind: null }), true], ['not shown', hiddenMentionWorld, unsure, true]];
+  for (const [name, world, answer, stays] of cases) {
+    ui.focused = true; ui.panels.length = 0;
+    const agents = agentsStandIn({ answer });
+    try {
+      const h = start(world(), { now: at18 }); const view = ui.resolveSidebar();
+      await until(() => chanVerdict(h)); await settle(60);
+      assert.deepStrictEqual([channelAt(view), upKeys(view)], [true, [CHAN_KEY]], name);
+      await openChannel(h);
+      assert.deepStrictEqual([channelAt(view), upKeys(view)], [false, stays ? [CHAN_KEY] : []], name);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test("One alert: a reply that mentions him, among the two its post's card shows, is read as the channel is opened", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: unsure });
+  try {
+    const w = hiddenMentionWorld(); w.posts[CHAN][1].replies.shift();   // r2 and r1 are left
+    const h = start(w, { now: at18 }); const view = ui.resolveSidebar();
+    await until(() => chanVerdict(h)); await settle(60);
+    await openChannel(h);
+    assert.deepStrictEqual([channelAt(view), upKeys(view), folderOf(h).get(CHAN_KEY).read], [false, [], '2026-11-18T09:05:00Z']);
+  } finally { agents.off(); }
+});
+
+test('One alert: a mention that comes into the channel tab in front of him is read, whether the tab or the search has it first; in a window without focus, once that has it back', async () => {
+  for (const first of ['the tab', 'the search', 'no focus']) {
+    ui.focused = true; ui.panels.length = 0;
+    const agents = agentsStandIn({ answer: unsure });
+    try {
+      const w = channelWorld(); w.channels[TEAM].push({ id: 'C2', displayName: 'other' }); w.posts.C2 = [];
+      const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await settle(60);
+      // beside another channel's tab, as one with a draft stays open
+      for (const id of ['C2', CHAN]) { h.api.conversations.open({ kind: 'channel', teamId: TEAM, id }, { preserveFocus: true }); ui.panels.at(-1).webview._receive({ type: 'ready' }); await settle(); }
+      if (first === 'no focus') ui.focused = false;
+      w.posts[CHAN].unshift(msg('p3', 'b', '2026-11-18T11:00:00Z', 'Sean, it is out', Object.assign({ replies: [] }, MENTION)));
+      w.search = [{ resource: { id: 'p3', createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }];
+      const tabPoll = () => h.api.conversations.poll(CHAN_KEY);
+      if (first === 'the tab') { await tabPoll(); await pass(h); } else { await pass(h); await tabPoll(); }
+      if (first === 'no focus') {
+        assert.deepStrictEqual([channelAt(view), !!folderOf(h).get(CHAN_KEY).read], [true, false], 'not seen yet');
+        ui.setFocus(true); await settle(60);
+      }
+      assert.deepStrictEqual([channelAt(view), folderOf(h).get(CHAN_KEY).read], [false, '2026-11-18T11:00:00Z'], first);
+      await until(() => chanVerdict(h)); await settle();
+      assert.deepStrictEqual(upKeys(view), [], `${first}: out as its verdict comes`);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('One alert: a Sign Out before the poll that Clear asked for ends marks nothing; while the first of two marks is out, not the second, and nothing is said of the first', async () => {
+  for (const [what, held, marks] of [['the list', /^\/me\/chats/, 0], ['the last look at the first', LAST_LOOK, 0], ['a mark', MARK, 1]]) {
+    ui.focused = true;
+    const w = opsWorld(), k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+    let release; const gate = new Promise((r) => { release = r; });
+    w.fail = (p) => (held.test(p) ? gate.then(() => (marks ? new Response('{}', { status: 500 }) : undefined)) : undefined);
+    clearRow(view, 'chat:g'); clearRow(view, 'chat:k'); await settle();
+    await ui.commands['chirp.signOut'](); await settle();
+    const said = ui.out.length;
+    release(); await settle(60);
+    assert.deepStrictEqual([marksAsked(h), ui.out.slice(said).filter((l) => /500/.test(l))], [marks, []], what);
+    delete w.fail; const calls = h.fetch.calls.length;
+    await ui.commands['chirp.signIn'](); await settle(60);
+    assert.deepStrictEqual([lastState(view).chats.length, h.fetch.calls.slice(calls).filter((c) => LAST_LOOK.test(c.path) || MARK.test(c.path))], [2, []], `${what}: signed in again, nothing waits to be marked`);
+    h.api.dispose();
+  }
+});
+
+// ---- the names of all his chats, for agents (note 242): chat-names.teams, at the top of the cache folder
+const namesFile = (h) => path.join(h.cacheDir, 'chat-names.teams');
+const nameRows = (h) => { try { return fs.readFileSync(namesFile(h), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' | ')[0]); } catch (_) { return null; } };
+const comeForward = async () => { ui.setFocus(false); ui.setFocus(true); await settle(80); };   // every poller that runs is kicked
+const namesWorld = () => ({ chatPage: 50, chats: Array.from({ length: 120 }, (_, i) => chat('n' + i, { topic: 'Relay ' + i, lastMessagePreview: msg('p' + i, 'b', at('11:00')) })) });
+/** A window whose clock a test moves, two minutes in and its list of names written. */
+async function namesWindow(world = namesWorld(), o = {}) {
+  ui.focused = true;
+  const clock = { t: Date.parse('2026-12-20T12:00:00Z') };
+  const h = start(world, Object.assign({ now: () => clock.t }, o)); ui.resolveSidebar(); await settle(80);
+  const early = nameRows(h);
+  clock.t += 2 * 60 * 1000; await comeForward();
+  return { h, clock, early };
+}
+
+test('Chat names: not at the start; two minutes on, every chat, past the page the sidebar shows', async () => {
+  const { h, early } = await namesWindow();
+  assert.strictEqual(early, null);
+  assert.strictEqual(nameRows(h).length, 120);
+  assert.strictEqual(h.api.state.chats.length, 50);
+});
+
+test('Chat names: not read again while fresh; a poll puts a renamed chat right; read again after six hours', async () => {
+  const world = namesWorld(), { h, clock } = await namesWindow(world);
+  const reads = () => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats') && c.path.includes('skip=100')).length;
+  assert.strictEqual(reads(), 1);
+  world.chats[0].topic = 'Copper finch'; world.chats[119].topic = 'Old one renamed';
+  clock.t += 60 * 1000; await comeForward();
+  assert.strictEqual(reads(), 1);
+  assert.ok(nameRows(h).includes('Copper finch') && !nameRows(h).includes('Relay 0'));
+  assert.ok(!nameRows(h).includes('Old one renamed'));
+  clock.t += 6 * 60 * 60 * 1000; await comeForward();
+  assert.strictEqual(reads(), 2);
+  assert.ok(nameRows(h).includes('Old one renamed'));
+});
+
+test('Chat names: gone at Sign Out, with the copies off, and with Teams switched off; a window closing keeps them', async () => {
+  for (const how of ['Sign Out', 'teams.agentFiles', 'switched off', 'closing']) {
+    const { h } = await namesWindow();
+    assert.ok(nameRows(h), how);
+    if (how === 'Sign Out') await ui.commands['chirp.signOut']();
+    else if (how === 'teams.agentFiles') ui.setConfig(how, false);
+    else { if (how === 'switched off') await ext.confirmStop(); ext.deactivate(); }
+    await settle(60);
+    assert.strictEqual(!!nameRows(h), how === 'closing', how);
+    h.api.dispose();
+  }
+});
+
+test('Chat names: a window that starts with the copies off takes away a list left from before', async () => {
+  const { h } = await namesWindow(); h.api.dispose();
+  assert.ok(nameRows(h));
+  start({ chats: [] }, { cacheDir: h.cacheDir, agentFiles: false });
+  assert.strictEqual(nameRows(h), null);
+});
+
+test('Chat names: with the copies off none are read, from the start or from then on', async () => {
+  const reads = (h) => h.fetch.calls.filter((c) => c.path.includes('skip=100')).length;
+  const { h: off } = await namesWindow(namesWorld(), { agentFiles: false });
+  assert.deepStrictEqual([reads(off), nameRows(off)], [0, null]);
+  off.api.dispose();
+  const { h, clock } = await namesWindow();
+  ui.setConfig('teams.agentFiles', false); await settle();
+  clock.t += 6 * 60 * 60 * 1000; await comeForward();
+  assert.deepStrictEqual([reads(h), nameRows(h)], [1, null]);
+  h.api.dispose();
+});
+
+test("Chat names: another window's Sign Out takes the list away where this window first sees it", async () => {
+  // at the poll its sign-in gone refuses; or, this window's sign-in lost already, at its next try to sign in again
+  for (const how of ['signed in', 'sign-in lost']) {
+    const { h } = await namesWindow(), token = path.join(h.dir, 'token.json');
+    if (how === 'sign-in lost') {
+      fs.rmSync(token); await h.api.refresh(); await settle();
+      assert.ok(h.api.state.signedOut && nameRows(h), 'a lost sign-in leaves the list');
+    }
+    await h.context.globalState.update('chirp.userSignedOut', true);
+    fs.rmSync(token, { force: true });
+    if (how === 'signed in') await h.api.refresh(); else await h.watched.at(-1)();
+    await settle();
+    assert.deepStrictEqual([h.api.state.signedOut, nameRows(h)], [true, null], how);
+    h.api.dispose();
+  }
+});
+
+test('Chat names: another account signing in takes the list away', async () => {
+  const world = namesWorld(), { h } = await namesWindow(world);
+  world.fail = (p) => (p === '/me' ? new Response(JSON.stringify({ id: 'u-other', displayName: 'Lee Park' }), { status: 200, headers: { 'content-type': 'application/json' } }) : undefined);
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.deepStrictEqual([h.api.state.me.id, nameRows(h)], ['u-other', null]);
+  h.api.dispose();
+});
+
+test('Chat names: a read of them writes nothing once a Sign Out, here or in another window, another account or Teams switched off overtook it', async () => {
+  for (const how of ['Sign Out', "another window's Sign Out", 'another account', 'switched off']) {
+    const world = namesWorld(), { h, clock } = await namesWindow(world);
+    let release, asked = 0, other = false; const held = new Promise((r) => { release = r; });
+    world.fail = (p) => {
+      if (p === '/me' && other) return new Response(JSON.stringify({ id: 'u-other', displayName: 'Lee Park' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return p.includes('skip=100') ? (asked++, held.then(() => undefined)) : undefined;
+    };
+    clock.t += 6 * 60 * 60 * 1000; await comeForward();
+    assert.strictEqual(asked, 1, 'the read is under way');
+    if (how === 'Sign Out') await ui.commands['chirp.signOut']();
+    else if (how === 'another account') { other = true; await ui.commands['chirp.signIn'](); }
+    else if (how === 'switched off') { await ext.confirmStop(); ext.deactivate(); }
+    else { await h.context.globalState.update('chirp.userSignedOut', true); fs.rmSync(path.join(h.dir, 'token.json')); await h.api.refresh(); }
+    await settle();
+    assert.strictEqual(nameRows(h), null, how);
+    release(); await settle(80);
+    assert.strictEqual(nameRows(h), null, `${how}: the read ends`);
+    h.api.dispose();
+  }
+});
+
+test("Chat names: a secret in a chat's name is hidden, in a read of them all and in a poll's", async () => {
+  const world = namesWorld(); world.chats[119].topic = 'Keys ' + KEY;
+  const { h } = await namesWindow(world);
+  world.chats[0].topic = 'More keys ' + KEY; await h.api.refresh(); await settle();
+  assert.ok(!fs.readFileSync(namesFile(h), 'utf8').includes(KEY));
+  assert.deepStrictEqual(nameRows(h).filter((n) => n.includes('eys')).sort(), ['Keys ' + SHORT, 'More keys ' + SHORT]);
+  h.api.dispose();
+});
+
+test('Chat names: a sign-in lost keeps the list, and the read of the names says nothing of it', async () => {
+  const { h, clock } = await namesWindow();
+  fs.rmSync(path.join(h.dir, 'token.json'));
+  const said = ui.out.length;
+  clock.t += 6 * 60 * 60 * 1000; await comeForward();
+  assert.deepStrictEqual([h.api.state.signedOut, nameRows(h).length], [true, 120]);
+  assert.deepStrictEqual(ui.out.slice(said).filter((l) => /SignInNeeded|sign.?in/i.test(l)), []);
+  h.api.dispose();
+});
+
+test('Chat names: a read Teams refuses keeps the list there is and does not touch the sign-in', async () => {
+  const world = namesWorld(), { h, clock } = await namesWindow(world);
+  world.fail = (p) => (p.includes('skip=100') ? new Response('{}', { status: 500 }) : undefined);
+  const said = ui.out.length;
+  clock.t += 6 * 60 * 60 * 1000; await comeForward();
+  assert.strictEqual(nameRows(h).length, 120);
+  assert.strictEqual(h.api.state.signedOut, false);
+  assert.strictEqual(ui.out.slice(said).filter((l) => /500/.test(l)).length, 1, 'only the log says it');
+});
+
+test('a sign-in that ends after Teams has stopped starts no poll', async () => {
+  const world = namesWorld(); let release; const held = new Promise((r) => { release = r; });
+  world.fail = (p) => (p === '/me' ? held.then(() => undefined) : undefined);
+  const h = start(world); await settle();
+  assert.ok(h.fetch.calls.some((c) => c.path === '/me'), 'the sign-in is under way');
+  ext.deactivate();
+  release(); await settle(80);
+  assert.deepStrictEqual(h.fetch.calls.filter((c) => c.path.startsWith('/me/chats')), []);
 });

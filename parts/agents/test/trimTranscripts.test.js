@@ -232,12 +232,31 @@ test('trimmed again and again, its files in order are the whole session', async 
   assert.deepStrictEqual(all, s.lines);
 });
 
-test('no name is taken over: a second file of one day, and one already zipped, are passed by', async () => {
-  const h = home(), mine = `${ID}.jsonl.until-2026-12-08`;
-  fs.mkdirSync(h.dir, { recursive: true }); fs.writeFileSync(path.join(h.dir, mine), 'one\n'); fs.writeFileSync(path.join(h.dir, mine + '-2.gz'), zlib.gzipSync('two\n'));
-  write(h.live(), big().lines); assert.strictEqual(path.basename((await trim(h)).part), mine + '-3');
-  assert.deepStrictEqual(names(h.dir), [mine, mine + '-2.gz', mine + '-3']);
-  assert.strictEqual(fs.readFileSync(path.join(h.dir, mine), 'utf8'), 'one\n');
+// Sean, 2026-12-23: "how do we control frequence of rolling over?"
+test('a session with a dated file is trimmed again once the next one has 7 days in it, so it leaves one a week at most', async () => {
+  const until = (day, id = ID) => `${id}.jsonl.until-${day}`, linesAt = (now) => big({ pads: [3, 2.5, 0.1, 0.1], now }).lines;
+  /** What a session that has these dated files is trimmed up to now, or '' when it waits: a first trim would be up to the 8th. */
+  const next = async (files, { days = 7, project = '-work', now = NOW } = {}) => {
+    const h = home(), dir = path.join(h.projects, project), lines = linesAt(now); write(h.live(), lines); kept(h, files.map((n) => [n, 20]), { dir });
+    const got = await T.trim(h.live(), { ...ON, days, megabytes: 5 }, { now }); if (got) return got.day;
+    assert.deepStrictEqual([linesOf(h.live()).length, names(dir)], [lines.length, [...files].sort()], 'all as it was'); return '';
+  };
+  assert.deepStrictEqual([await next([]), await next([until('2026-12-01')]), await next([until('2026-12-02')])], ['2026-12-08', '2026-12-08', ''], 'at once with none, 7 days after the last one, and not 6');
+  assert.deepStrictEqual([await next([until('2026-11-30')], { days: 8 }), await next([until('2026-12-01')], { days: 8 })], ['2026-12-08', ''], 'as many days as the setting says');
+  assert.strictEqual(await next([until('2026-11-01'), until('2026-12-02.gz')], { project: '-before' }), '', 'its newest one counts, zipped or not, whichever project\'s folder it is in');
+  assert.strictEqual(await next([until('2026-12-07', ID2)]), '2026-12-08', 'another session\'s doesn\'t');
+  // the days in their names count, not the hours between: 20:00 on the 8th in Los Angeles is the 9th in UTC
+  const here = process.env.TZ; process.env.TZ = 'America/Los_Angeles';
+  try { assert.strictEqual(await next([until('2026-12-02')], { now: new Date(2026, 11, 23, 20).getTime() }), ''); } finally { if (here === undefined) delete process.env.TZ; else process.env.TZ = here; }
+  // while no cut can be far enough from it, its names say so, and the session's file isn't read
+  const h = home(); write(h.live(), linesAt(NOW)); kept(h, [[until('2026-12-10'), 13]]);
+  await standIn('createReadStream', () => { throw new Error('read'); }, async () => assert.strictEqual(await trim(h, { megabytes: 5 }), null));
+});
+
+test('no name is taken over: one that is there, zipped or not, in a folder that can\'t be read just then is passed by', async () => {
+  const h = home(), mine = `${ID}.jsonl.until-2026-12-08`; write(h.live(), big().lines); kept(h, [[mine, 15, 'one\n'], [mine + '-2.gz', 15, 'two\n']]);
+  const { part } = await standIn('readdir', async (real, d, ...a) => { if (d === h.dir) throw failing('EACCES'); return real(d, ...a); }, () => trim(h), fs.promises);
+  assert.deepStrictEqual([path.basename(part), names(h.dir), linesOf(path.join(h.dir, mine))], [mine + '-3', [mine, mine + '-2.gz', mine + '-3'], ['one']]);
 });
 
 test('a torn last line stays the last, as it was', async () => {
@@ -494,11 +513,10 @@ test('parts whose session went on in another project\'s folder are put beside it
   fs.rmSync(h.live(ID, '-third')); write(h.live(), ['{}']); await T.tidy(h.projects); assert.deepStrictEqual([texts(h.dir), names(there)], [four, []]);
 });
 
-test('two trims that end on one day, the session moved in between: the numbers say which came first', async () => {
-  const h = home(), there = path.join(h.projects, '-tree'), mine = `${ID}.jsonl.until-2026-12-08`; write(h.live(), big().lines); kept(h, [[mine + '-2.gz', 15, 'before\n']], { dir: there });
-  assert.strictEqual(path.basename((await trim(h)).part), mine + '-3', 'though the first name is free, and the second one here'); await T.tidy(h.projects);
-  const parts = await T.keptOf(h.live()); assert.deepStrictEqual([parts.map((p) => path.relative(h.dir, p.file)), linesOf(parts[0].file)], [[mine + '-2.gz', mine + '-3.gz'], ['before']]);
-  // one put beside its session's file keeps its number, also when the one before it can't be: a link, say
+// 1.1.56 made more than one of a day, where a session wrote enough in it
+test('of two that end on one day the number says which came first, also once one of them is put beside its session\'s file', async () => {
+  const mine = `${ID}.jsonl.until-2026-12-08`;
+  // the first one can't be put there: a link, say
   const apart = home(), linked = path.join(apart.dir, mine); write(apart.live(ID, '-tree'), ['{}']); kept(apart, [[mine + '-2', 15, 'two\n']]); fs.writeFileSync(path.join(top, 'one'), 'one\n'); fs.symlinkSync(path.join(top, 'one'), linked);
   await T.tidy(apart.projects); assert.deepStrictEqual([names(apart.dir), names(path.join(apart.projects, '-tree'))], [[mine], [mine + '-2.gz']]);
   assert.deepStrictEqual((await T.keptOf(apart.live(ID, '-tree'))).map((p) => linesOf(p.file).join()), ['one', 'two']);

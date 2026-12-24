@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
-const { createMentionState, channelHits, SEEN_CAP } = require('../src/mentions');
+const { createMentionState, channelHits, SEEN_CAP, FLAGS_CAP } = require('../src/mentions');
 
 function memento() { const m = new Map(); return { get: (k) => m.get(k), update: (k, v) => { m.set(k, JSON.parse(JSON.stringify(v))); return Promise.resolve(); }, _m: m }; }
 
@@ -8,10 +8,52 @@ test('flag and clear persist', () => {
   const mm = memento();
   const s = createMentionState(mm, () => 1000);
   s.flag('chat:1', 'm1');
-  assert.strictEqual(createMentionState(mm, () => 2000).isFlagged('chat:1'), true, 'survives a restart');
+  assert.deepStrictEqual(createMentionState(mm, () => 2000).flagged(), ['chat:1'], 'survives a restart');
   s.clear('chat:1');
-  assert.strictEqual(createMentionState(mm, () => 2000).isFlagged('chat:1'), false);
+  assert.deepStrictEqual(createMentionState(mm, () => 2000).flagged(), []);
   assert.deepStrictEqual(s.flagged(), []);
+});
+
+const T1 = '2026-11-18T10:00:00Z', T2 = '2026-11-18T10:05:00Z';
+
+test('a conversation keeps each mention it is flagged for, with when it was sent, until it is cleared', () => {
+  const mm = memento();
+  const s = createMentionState(mm, () => 1000);
+  assert.deepStrictEqual(s.flagsOf('chat:1'), []);
+  for (const [conv, id, time] of [['chat:1', 'm2', T2], ['chat:1', 'm1', T1], ['chat:2', 'n1', T1], ['chat:1', 'm2', T2]]) s.flag(conv, id, time);
+  const both = [{ id: 'm2', time: T2 }, { id: 'm1', time: T1 }];
+  assert.deepStrictEqual([s.flagsOf('chat:1'), createMentionState(mm, () => 2000).flagsOf('chat:1')], [both, both], 'each once, after a restart too');
+  s.clear('chat:1'); s.flag('chat:1', 'm3', T2);
+  assert.deepStrictEqual([s.flagsOf('chat:1'), s.flagsOf('chat:2')], [[{ id: 'm3', time: T2 }], [{ id: 'n1', time: T1 }]], 'cleared, nothing of them is left');
+  for (let i = 0; i < FLAGS_CAP + 5; i++) s.flag('chat:1', 'x' + i, T1);
+  assert.deepStrictEqual([FLAGS_CAP, s.flagsOf('chat:1').length, s.flagsOf('chat:1').at(-1).id], [50, 50, 'x54']);
+  s.reset();
+  assert.deepStrictEqual([s.flagsOf('chat:1'), createMentionState(mm, () => 2000).flagsOf('chat:1'), mm.get('chirp.mentions').flags], [[], [], {}], 'nothing kept');
+});
+
+test('settle drops each mention that is over, and a conversation with none left, in one write', () => {
+  const mm = memento(); let writes = 0;
+  const s = createMentionState({ get: mm.get, update: (k, v) => { writes++; return mm.update(k, v); } }, () => 1000);
+  for (const [conv, id] of [['a', '1'], ['a', '2'], ['a', '3'], ['b', '4'], ['c', '5']]) s.flag(conv, id, T1);
+  writes = 0;
+  s.settle((conv, f) => (conv === 'a' && f.id !== '1') || (conv === 'b' && f.time === T1));
+  assert.deepStrictEqual([s.flagged(), s.flagsOf('a'), writes], [['a', 'c'], [{ id: '1', time: T1 }], 1]);
+  assert.deepStrictEqual(mm.get('chirp.mentions').flagged, { a: '1', c: '5' }, "what an older build reads: one that is left");
+  assert.deepStrictEqual(Object.keys(mm.get('chirp.mentions').flags), ['a', 'c'], 'nothing kept of what is over');
+  s.settle(() => false);
+  assert.strictEqual(writes, 1, 'nothing over, nothing written');
+});
+
+test('a flag an older build kept has no time, and gains it when its message is found again', () => {
+  const mm = memento();
+  mm.update('chirp.mentions', { flagged: { 'chat:9': 'm9' }, seen: [], baseline: 1 });
+  const s = createMentionState(mm, () => 1000);
+  assert.deepStrictEqual([s.flagged(), s.flagsOf('chat:9')], [['chat:9'], [{ id: 'm9', time: null }]]);
+  s.flag('chat:9', 'm9', T1);
+  assert.deepStrictEqual(createMentionState(mm, () => 1000).flagsOf('chat:9'), [{ id: 'm9', time: T1 }]);
+  // that build in another window flags another message, and leaves this one's list beside it
+  mm.update('chirp.mentions', Object.assign({}, mm.get('chirp.mentions'), { flagged: { 'chat:9': 'm10' } }));
+  assert.deepStrictEqual(createMentionState(mm, () => 1000).flagsOf('chat:9'), [{ id: 'm10', time: null }]);
 });
 
 test('seen keeps the last 500', () => {
@@ -77,6 +119,15 @@ test('only real mentions flag', async () => {
   assert.deepStrictEqual(api.calls.slice(0, 2), [['search', '"Sean"', 25], ['search', 'IsMentioned:true', 25]], 'the first name, then the IsMentioned search');
   assert.deepStrictEqual(api.calls.slice(2), [['get', 'T', 'C', 'a', null], ['get', 'T', 'C', 'b', 'a']], 'each hit fetched once though both searches gave it');
   assert.deepStrictEqual(st.flagged(), ['channel:T/C']);
+});
+
+test("a channel's flag has the time of the message that mentions him, and how far he had cleared the channel before it was found", async () => {
+  const time = '2026-11-18T09:59:58Z', message = Object.assign({ createdDateTime: time }, said(true));
+  for (const late of [null, T2]) {
+    const st = createMentionState(memento(), () => Date.parse('2026-11-18T00:00:00Z')), asked = [];
+    await scanChannelMentions({ api: scanApi([hit('a', T1)], { a: message }), g: {}, me: ME, state: st, lateBy: (...a) => { asked.push(a); return late; } });
+    assert.deepStrictEqual([st.flagsOf('channel:T/C'), asked], [[late ? { id: 'a', time, late } : { id: 'a', time }], [['channel:T/C', { id: 'a', time }]]]);
+  }
 });
 
 test('seen hits are not refetched', async () => {

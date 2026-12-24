@@ -306,12 +306,12 @@ for (const rel of ['current.teams', 'current.jira', 'current.confluence', 'curre
 assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/current.teams' }, at), 'Read ~/.cache/agentic-works/current.teams', 'named from ~');
 for (const rel of ['pr-origin.log', 'handoff/s-1.md', 'current.teams/x', 'current.other', 'copy.teams'])
   assert.strictEqual(T.outsideSource('Read', { file_path: '/home/u/.cache/agentic-works/' + rel }, at), null, rel);
-// the lists of what needs him (note 630), at the top beside the current files: a Read of either marks; another file
+// the lists of what needs him (note 630) and the chat names (note 242), at the top beside the current files: a Read of one marks; another file
 // there doesn't
-for (const rel of ['needs-you.teams', 'needs-you.email'])
+for (const rel of ['needs-you.teams', 'needs-you.email', 'chat-names.teams'])
   assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/' + rel }, at), `Read ~/.cache/agentic-works/${rel}`, rel);
 assert.strictEqual(T.outsideSource('Read', { file_path: '~/.cache/agentic-works/other.txt' }, at), null, 'a made-up file at the top');
-assert.deepStrictEqual(T.COPY_FILES, ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md', 'needs-you.teams', 'needs-you.email'].map((f) => '.cache/agentic-works/' + f));
+assert.deepStrictEqual(T.COPY_FILES, ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md', 'needs-you.teams', 'needs-you.email', 'chat-names.teams'].map((f) => '.cache/agentic-works/' + f));
 assert.strictEqual(T.COPY_DIRS[0], '.cache/agentic-works/copies', "the new folder first, then an older version's");
 assert.strictEqual(T.outsideSource('Grep', { pattern: 'x', output_mode: 'content', path: '~/.cache/agentic-works' }, at), 'Grep ~/.cache/agentic-works', 'a Grep of the folder holding copies');
 assert.strictEqual(T.outsideSource('Grep', { pattern: 'x', output_mode: 'content', path: '~/.cache/agentic-works/copies/jira' }, at), 'Grep ~/.cache/agentic-works/copies/jira');

@@ -15,6 +15,8 @@ const { createMail } = require('../src/mail');
 const { treeOf, loadParser } = require('../src/htmlTree');
 test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
 const { treeWorker, htmlTreeOf } = require('../src/htmlTreeWorker');
+const { Services } = require('../../../src/services');
+const { createSignInService } = require('../../teams/src/signInService');
 const ext = require('../src/extension');
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -120,6 +122,9 @@ function lastThread(panel) {
 }
 /** The views posted to a tab's page, as they were sent. */
 const threadPosts = (panel) => panel.webview.posted.filter((m) => m.type === 'thread');
+/** The title of an Email tab with no other beside it, and a label as he reads it, without what shows as nothing. */
+const TITLE = 'Email\u2064';
+const read = (label) => label.replace(/\p{Cf}/gu, '');
 
 test('one tab per thread, labelled by kind; the header subject drops its prefixes; a second open shows it', async () => {
   const w = make();
@@ -132,7 +137,7 @@ test('one tab per thread, labelled by kind; the header subject drops its prefixe
   assert.strictEqual(panel.options.retainContextWhenHidden, true);
   assert.deepStrictEqual(panel.options.localResourceRoots.map((u) => u.fsPath), [path.join(__dirname, '..', 'media')]);
   await ready(panel);
-  assert.strictEqual(panel.title, 'Email', 'one tab per kind: the tab is labelled by its kind, not the subject');
+  assert.strictEqual(read(panel.title), 'Email', 'one tab per kind: the tab is labelled by its kind, not the subject');
   assert.strictEqual(lastThread(panel).subject, 'Nightly job failed', 'the header subject drops RE:/FW:/Fwd:');
   w.threads.open('conv-1');
   assert.strictEqual(w.panels().length, 1);
@@ -165,6 +170,8 @@ test('a tab opened again from the saved list (preserveFocus) does not close the 
   const t2 = w.threads.open('conv-2', { preserveFocus: true });
   assert.ok(!t1.panel.disposed, 'restore does not sweep open tabs');
   assert.ok(!t2.panel.disposed);
+  w.threads.open('conv-2', { preserveFocus: true });
+  assert.ok(!t1.panel.disposed, 'nor does one open already');
 });
 
 // after a reload VS Code brings an Email tab back with no page until it is shown (note 320, "The thread tab")
@@ -174,11 +181,12 @@ test('opening a thread also closes an Email tab VS Code brought back but has not
   w.saved.opened('conv-3', { conversationId: 'conv-3' }, 'Email');
   const waiting = ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
   const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
-  w.threads.open('conv-1'); await settleTimers();
+  const { panel } = w.threads.open('conv-1'); await settleTimers();
+  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other], "none goes before the new tab's page has said which have unsent text");
+  await ready(panel);
   assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [other], 'the waiting Email tab is closed; no other tab is');
   assert.ok(!w.saved.entries().some((e) => e.id === 'conv-3'), 'and does not come back');
   assert.ok(!w.threads.tabs.get('conv-1').panel.disposed, 'the thread opened stays');
-  assert.ok(waiting);
   ui.resetTabs();
 });
 
@@ -187,30 +195,32 @@ test("a tab's label tells of its draft while it has one, by a character that sho
   const w = make();
   const { panel } = w.threads.open('conv-1');
   const labelled = (on) => { panel.webview._receive({ type: 'dirty', on }); return panel.title; };
-  assert.strictEqual(panel.title, 'Email');
+  assert.strictEqual(panel.title, TITLE);
   const label = labelled(true);
-  assert.notStrictEqual(label, 'Email');
-  assert.strictEqual(label.replace(/\p{Cf}/gu, ''), 'Email', 'to him it reads the same');
-  assert.strictEqual(labelled(false), 'Email');
+  assert.notStrictEqual(label, TITLE);
+  assert.deepStrictEqual([TITLE, label].map(read), ['Email', 'Email'], 'to him they read the same');
+  assert.strictEqual(labelled(false), TITLE);
 });
 
 // versions before that character kept the word of a draft in the saved list alone (the shared tests have the stories)
 test('while a draft from such a version may be in a tab from then, a tab without one tells it is newer; then no more', async () => {
+  const label = (panel) => panel.title.replace(/\u2064+/, '');   // but for what makes the tab's title its own
   for (const ends of ['closed', 'signed out']) {
     ui.resetTabs();
     const state = memento();
     state.update('pigeon.openTabs.v1', [{ id: 'conv-3', data: { conversationId: 'conv-3' }, title: 'Email', paneled: true, dirty: true }]);
     const w = make({ state });
-    const open = async (id) => { const { panel } = w.threads.open(id); await settleTimers(); return panel; };
+    const open = async (id) => { const { panel } = w.threads.open(id); await ready(panel); await settleTimers(); return panel; };
     const before = ui.openTab({ label: 'Email', viewType: 'pigeon.thread' });
     const panel = await open('conv-1');
-    const labels = [panel.title, ...[true, false].map((on) => { panel.webview._receive({ type: 'dirty', on }); return panel.title; })];
+    const labels = [label(panel), ...[true, false].map((on) => { panel.webview._receive({ type: 'dirty', on }); return label(panel); })];
     assert.deepStrictEqual([labels[2], new Set([...labels, 'Email']).size], [labels[0], 3], 'three labels: from then, a draft, none');
-    assert.deepStrictEqual(labels.map((l) => l.replace(/\p{Cf}/gu, '')), ['Email', 'Email', 'Email'], 'to him they read the same');
+    assert.deepStrictEqual(labels.map(read), ['Email', 'Email', 'Email'], 'to him they read the same');
     assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [before]);
     if (ends === 'closed') { ui.closeTab(before); await open('conv-2'); } else w.threads.dropAll();
-    assert.strictEqual((await open('conv-4')).title, 'Email', ends);
-    assert.strictEqual(make({ state }).threads.open('conv-5').panel.title, 'Email', ends + ', and in the next window');
+    assert.strictEqual(label(await open('conv-4')), 'Email', ends);
+    w.threads.closeAll();   // make() forgets its panels, which afterEach would close
+    assert.strictEqual(label(make({ state }).threads.open('conv-5').panel), 'Email', ends + ', and in the next window');
   }
   ui.resetTabs();
 });
@@ -381,7 +391,7 @@ test('a restored tab reads its thread again', async () => {
   await ready(panel);
   assert.strictEqual(w.mail.calls, 1);
   assert.strictEqual(lastThread(panel).messages.length, 1);
-  assert.strictEqual(panel.title, 'Email', 'restore resets the label (VS Code brought it back with its old subject) to the kind');
+  assert.strictEqual(read(panel.title), 'Email', 'restore resets the label (VS Code brought it back with its old subject) to the kind');
   // a tab with no memory, or with no draft and for a thread that is open already, is closed
   const blank = vscode.window.createWebviewPanel('pigeon.thread', 'x', 1, {});
   w.threads.restore(blank, undefined);
@@ -392,15 +402,62 @@ test('a restored tab reads its thread again', async () => {
   assert.strictEqual(panel.disposed, false);
 });
 
+test("a tab VS Code brings back keeps its own title, though the first is free; an older version's, one for all its tabs, isn't its own", () => {
+  const next = TITLE + '\u2064';
+  // the last: another opened as Email started, before VS Code had told of the tabs, and took the title
+  for (const [label, title, opened] of [[next, next], ['Email', TITLE], [TITLE, next, 'conv-2']]) {
+    ui.resetTabs();
+    const w = make();
+    if (opened) w.threads.open(opened);
+    ui.openTab({ label, viewType: 'pigeon.thread' });   // that tab, as VS Code tells of it
+    const panel = vscode.window.createWebviewPanel('pigeon.thread', label, 1, {});
+    w.threads.restore(panel, { conversationId: 'conv-1', account: 'u1' });
+    assert.deepStrictEqual([panel.title, w.saved.entries().find((e) => e.id === 'conv-1').title], [title, title]);
+    assert.ok(panel.webview.html.includes(`<body data-tab="${title}"`), 'and its page writes down under it');
+  }
+  ui.resetTabs();
+});
+
+/** A tab VS Code brings back whose page kept `kept`, and in the store, with `record`, that reply's record (T0 its start);
+ *  null: there is no store yet, as before the window has its sign-in. */
+function back(kept, record) {
+  const w = make(), panel = vscode.window.createWebviewPanel('pigeon.thread', 'Email', 1, {});
+  if (record) w.store.update('conv-1', () => ({ conversationId: 'conv-1', text: 'On it', all: true, answering: 'm1', attempt: 1, startedAt: T0, triedAt: T0, ...record }));
+  if (record === null) w.threads.store = () => null;
+  w.threads.restore(panel, { conversationId: 'conv-1', all: true, account: 'u1', ...kept });
+  assert.deepStrictEqual([panel.disposed, w.logs], [false, []]);
+  return { w, panel };
+}
+const SENT = { draft: 'On it', out: { pendingId: 'p1', text: 'On it', at: T0 } };   // Send was pressed
+
 // a reply on its way is on record, and comes back when the thread is opened again; its page tells of no draft either
 test('a restored tab whose reply was on its way, or with only blanks typed, has no draft to keep: it goes as another opens', () => {
-  for (const kept of [{ draft: 'On it', out: { pendingId: 'p1', text: 'On it', at: T0 } }, { draft: ' \n' }]) {
-    const w = make(), panel = vscode.window.createWebviewPanel('pigeon.thread', 'Email', 1, {});
-    w.threads.restore(panel, { conversationId: 'conv-1', all: true, account: 'u1', ...kept });
-    assert.strictEqual(panel.disposed, false);
+  for (const [kept, record] of [[SENT, { pendingId: 'p1' }], [{ draft: ' \n' }]]) {
+    const { w, panel } = back(kept, record);
     w.threads.open('conv-2');
     assert.strictEqual(panel.disposed, true, JSON.stringify(kept));
   }
+});
+
+// nobody hears a Send pressed in the page left in its tab as the extensions restarted: its text is in that page alone
+test("a restored tab whose Send isn't on record has its text to keep, until its page has the answer", () => {
+  for (const record of [undefined, null, { pendingId: 'p0', text: 'Another reply' }]) {
+    const { w, panel } = back(SENT, record);
+    assert.notStrictEqual(panel.title, TITLE, 'its label tells, for after a reload');
+    w.threads.open('conv-2');
+    assert.strictEqual(panel.disposed, false, 'it stays as another opens');
+    panel.webview._receive({ type: 'dirty', on: false });   // the thread has that reply
+    assert.strictEqual(panel.title, TITLE);
+    w.threads.open('conv-3');
+    assert.strictEqual(panel.disposed, true);
+  }
+});
+
+test("a restored tab whose Send isn't on record takes the place of the one its thread was opened in again", () => {
+  const w = make(), { panel } = w.threads.open('conv-1');
+  const left = vscode.window.createWebviewPanel('pigeon.thread', 'Email', 1, {});
+  assert.strictEqual(w.threads.restore(left, { conversationId: 'conv-1', all: true, account: 'u1', ...SENT }), true);
+  assert.deepStrictEqual([panel.disposed, left.disposed], [true, false]);
 });
 
 test('the page is set with a nonce policy that allows no remote content: a picture is the webview\'s, or data the host gives', () => {
@@ -413,12 +470,19 @@ test('the page is set with a nonce policy that allows no remote content: a pictu
   // and as its text, which the page makes the box's stylesheet of, there before the box is laid out (note 320)
   const scripts = [...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], s[2].replace(/.*\//, '')]);
   assert.deepStrictEqual(scripts, [[nonce, 'emailHtml.js'], [nonce, 'thread.js']]);
-  const body = /<body data-email-css="[^"]*\/emailHtml\.css" data-email-style="([^"]*)">/.exec(html);
+  const body = /<body data-tab="Email\u2064" data-here="[^"]+" data-email-css="[^"]*\/emailHtml\.css" data-email-style="([^"]*)">/.exec(html);
   assert.ok(body, html);
   const text = body[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
   assert.strictEqual(text, fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.css'), 'utf8'));
   assert.ok(text.includes('"Segoe UI"') && body[1].includes('&quot;Segoe UI&quot;'), 'its quotes kept in the attribute');
   assert.ok(!/https?:\/\/[^"']*"/.test(html.replace(/<script[^>]*>|<link[^>]*>/g, '')), 'no remote address in the page');
+});
+
+test("the pages of a workspace have a word of its own, the same each time Email starts there, and in no other workspace", () => {
+  const here = (state) => { const w = make({ state }); w.threads.open('conv-1'); return /<body [^>]*data-here="([^"]*)"/.exec(w.panels()[0].webview.html)[1]; };
+  const state = memento(), first = here(state);
+  assert.deepStrictEqual([here(state) === first, here(memento()) === first], [true, false]);
+  assert.ok(createSavedTabs({ key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread' }).here, 'and with nowhere to keep it, one for this time');
 });
 
 test('the page runs the Jira link rules (jiraLinks.js, note 411) under its nonce, before its own scripts', () => {
@@ -429,6 +493,66 @@ test('the page runs the Jira link rules (jiraLinks.js, note 411) under its nonce
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+});
+
+// ---- after the extensions restart (note 320): a tab left with a page nobody hears (the shared tests, below, have the stories)
+test("the first page of a tab on its way to a left one's place runs its own script alone, and loads nothing else", () => {
+  const w = make();
+  w.threads.bringBack({ title: '"Email" <\u2064&', viewColumn: 1, id: null, there: () => true, close() {}, again() {} });
+  const [{ webview: { html }, options }] = w.panels();
+  const nonce = /script-src 'nonce-([^']+)'/.exec(html)[1];
+  assert.ok(html.includes(`content="default-src 'none'; script-src 'nonce-${nonce}';"`));
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], s[2].replace(/.*\//, '')]), [[nonce, 'threadBack.js']]);
+  assert.ok(html.includes('<body data-was="&quot;Email&quot; &lt;\u2064&amp;">'), 'the left one\'s title, as an attribute');
+  assert.deepStrictEqual([options.enableScripts, options.retainContextWhenHidden, options.localResourceRoots.map((u) => u.fsPath)], [true, true, [path.join(__dirname, '..', 'media')]]);
+});
+
+test("the tabs on their way to left ones' places go as Email stops or is switched off, or its mailbox is no longer here", () => {
+  for (const how of ['dispose', 'closeAll', 'dropAll']) {
+    const w = make(), left = { title: 'Email', viewColumn: 1, id: null, there: () => true, close() {}, again() {} };
+    const titles = [w.threads.bringBack(left), w.threads.bringBack(left)];
+    assert.deepStrictEqual([w.threads.openTitles(), new Set(titles).size], [titles, 2], 'each with a title of its own');
+    w.threads[how]();
+    assert.deepStrictEqual([w.panels().map((p) => p.disposed), w.threads.openTitles()], [[true, true], []], how);
+  }
+});
+
+/** The tabs taken for left ones once the wait is over, with those labelled `labels` each in front of a column and with no
+ *  page, and the threads the saved list has under `titles`; `happens(saved)` before that. */
+async function takenForLeft({ labels = ['Email'], titles = [], happens = () => {} } = {}) {
+  ui.resetTabs(); for (const label of labels) Object.assign(ui.openTab({ label, viewType: 'pigeon.thread' }), { isActive: true });
+  const state = memento(), taken = [];
+  state.update('pigeon.openTabs.v1', titles.map((title, i) => ({ id: `conv-${i + 1}`, data: { conversationId: `conv-${i + 1}` }, title, paneled: true })));
+  const saved = createSavedTabs({ state, key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread', tabGroups: vscode.window.tabGroups, handOverMs: 1 });
+  saved.restore({ isOpen: () => false, open() {}, openTitles: () => [], back: ({ title, id }) => { taken.push({ title, id }); return 'Email\u2064'; } });
+  happens(saved); await settleTimers();
+  saved.dispose(); ui.resetTabs();
+  return taken;
+}
+
+test('a tab in front with no page is taken for a left one once the wait is over, unless Email stops by then or its mailbox is no longer here', async () => {
+  const labels = ['Email', TITLE];
+  assert.strictEqual((await takenForLeft({ labels })).length, 2);
+  assert.deepStrictEqual(await takenForLeft({ labels, happens: (saved) => saved.dispose() }), []);
+  assert.deepStrictEqual(await takenForLeft({ labels, happens: (saved) => saved.forgetAll() }), [], 'the tabs close');
+});
+
+test('a saved tab with none in the editor is opened again once the wait is over, though another has its title by then', async () => {
+  ui.resetTabs(); ui.openTab({ label: TITLE, viewType: 'pigeon.thread' });   // the other
+  const state = memento(), opened = [];
+  state.update('pigeon.openTabs.v1', [{ id: 'conv-1', data: { conversationId: 'conv-1' }, title: TITLE, paneled: true }]);
+  const saved = createSavedTabs({ state, key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread', tabGroups: vscode.window.tabGroups, graceMs: 1 });
+  saved.restore({ isOpen: () => false, open: (e) => { opened.push(e.id); }, openTitles: () => [TITLE], back: () => null });
+  await settleTimers();
+  assert.deepStrictEqual(opened, ['conv-1']);
+  saved.dispose(); ui.resetTabs();
+});
+
+test("a left tab's thread is the one the saved list has under its title, and isn't known when none is, or two are", async () => {
+  const under = async (...titles) => (await takenForLeft({ titles })).map((left) => left.id);
+  assert.deepStrictEqual(await under('Email\u2064', 'Email'), ['conv-2']);
+  assert.deepStrictEqual(await under('Email\u2064'), [null]);
+  assert.deepStrictEqual(await under('Email', 'Email'), [null], 'a version before gave all tabs one title');
 });
 
 // ---- as it's written (note 320): an email's HTML, and its pictures
@@ -1313,8 +1437,8 @@ test('the thread is read again after each check while its tab is open', async ()
   await w.threads.refresh();
   assert.strictEqual(lastThread(panel).messages.length, 2);
   assert.strictEqual(lastThread(panel).subject, 'Nightly job failed again', 'the header subject follows the thread');
-  assert.strictEqual(panel.title, 'Email', 'the tab label stays the kind');
-  assert.strictEqual(w.saved.entries()[0].title, 'Email');
+  assert.strictEqual(panel.title, TITLE, 'the tab label stays the kind');
+  assert.strictEqual(w.saved.entries()[0].title, TITLE);
   // a closed tab is not read
   panel.dispose();
   const calls = w.mail.calls;
@@ -1333,7 +1457,7 @@ test("a read that fails on a tab's first open says so, and the next check reads 
   w.mail.fail = null;
   await w.threads.refresh();
   assert.strictEqual(lastThread(panel).messages.length, 1);
-  assert.strictEqual(panel.title, 'Email');
+  assert.strictEqual(panel.title, TITLE);
 });
 
 test("with nobody signed in yet, a tab, a restored one too, waits without saying it couldn't read, and reads once signed in",
@@ -1364,7 +1488,7 @@ test('a failed re-read keeps what the tab shows, and logs', async () => {
   w.mail.fail = Object.assign(new Error('Graph said no'), { name: 'GraphError', status: 500 });
   await w.threads.refresh();
   assert.strictEqual(panel.webview.posted.length, shown, 'nothing new is posted');
-  assert.strictEqual(panel.title, 'Email');
+  assert.strictEqual(panel.title, TITLE);
   assert.ok(w.logs.some((l) => l.includes('Graph said no')));
   // the page asking again (it reloaded) gets what was read before
   await ready(panel);
@@ -1377,7 +1501,7 @@ test('a read begun under an earlier sign-in changes nothing when it ends after a
   w.threads.open('conv-1');
   const panel = w.panels()[0];
   await ready(panel);
-  assert.strictEqual(panel.title, 'Email');
+  assert.strictEqual(panel.title, TITLE);
   const posted = panel.webview.posted.length;
   // the old account's read is held open; another account signs in; then the old read ends
   let release;
@@ -1391,8 +1515,8 @@ test('a read begun under an earlier sign-in changes nothing when it ends after a
   release();
   await reading;
   assert.strictEqual(panel.webview.posted.length, posted, 'nothing posted');
-  assert.strictEqual(panel.title, 'Email', 'no retitle: the label is always the kind');
-  assert.strictEqual(w.saved.entries()[0].title, 'Email');
+  assert.strictEqual(panel.title, TITLE, 'no retitle: the label is always the kind');
+  assert.strictEqual(w.saved.entries()[0].title, TITLE);
   // a failure of the old read is not shown either
   w.signIn = old;
   old.mail.thread = async () => { await held; throw new Error('old failure'); };
@@ -1456,10 +1580,13 @@ test('closeAll closes every tab', async () => {
 });
 
 // ---- the extension's wiring ----
-function boot(workspaceState, configDir, restoreGraceMs = 1) {
+/** @param o.wait      what Email gives VS Code to bring its tabs back after a reload, and to give one in front its page
+ *  @param o.services  the parts' services, with Teams' sign-in; none: nobody can sign in. Its mailbox can't be reached. */
+function boot(workspaceState, configDir, { wait = 1, services } = {}) {
   ui.commands = {}; ui.panels.length = 0; ui.serializer = null;
-  const context = { subscriptions: [], workspaceState, extensionUri: MEDIA };
-  ext.activate(context, { configDir, cacheDir: tmp(), now: () => T0, restoreGraceMs, timers: { set: () => 1, clear() {} } });
+  const context = { subscriptions: [], workspaceState, extensionUri: MEDIA, ...(services ? { services: services.forPart('email') } : {}) };
+  ext.activate(context, { configDir, cacheDir: tmp(), now: () => T0, restoreGraceMs: wait, handOverMs: wait, timers: { set: () => 1, clear() {} },
+    watch: () => ({ close() {}, on() {} }), fetch: async () => { throw new Error('network down'); } });
   return { context, stop: () => { ext.deactivate(); for (const d of context.subscriptions.splice(0)) d.dispose(); } };
 }
 const live = () => ui.panels.filter((p) => p.viewType === 'pigeon.thread' && !p.disposed);
@@ -1502,6 +1629,14 @@ test('switched off and on, the thread tabs that were open come back; one closed 
   w.stop();
 });
 
+test('a thread tab he moves to another column is still kept for the next start: VS Code tells that it closed in the one', async () => {
+  const state = memento(), w = boot(state, tmp());
+  await ui.commands['pigeon.openThread']('conv-1');
+  ui.closeTab(ui.openTab({ label: live()[0].title, viewType: 'pigeon.thread' }));
+  assert.deepStrictEqual(state.get('pigeon.openTabs.v1').map((e) => e.id), ['conv-1']);
+  w.stop(); ui.resetTabs();
+});
+
 test('a window that closes keeps its tabs for the next start', async () => {
   const state = memento(); const configDir = tmp();
   let w = boot(state, configDir);
@@ -1511,26 +1646,75 @@ test('a window that closes keeps its tabs for the next start', async () => {
 });
 
 {
-  let w, state, configDir;
+  let w, state, configDir, signedIn;
   const windowCloses = () => { w.stop(); for (const p of ui.panels) p.dispose(); };
+  const folderOf = (id) => fs.writeFileSync(path.join(configDir, 'email', 'account.json'), JSON.stringify({ id }));
+  const teams = createSignInService({
+    signedIn: () => signedIn, account: () => (signedIn ? { id: 'u1', username: 'ben@example.com' } : null), method: () => 'editor',
+    company: () => false, mail: () => 'allowed', accessToken: async () => 'x', refresh: async () => {}, signIn: async () => {},
+  });
+  const services = new Services({ log() {} });
+  services.forPart('teams').offer('microsoftSignIn', teams.service);
+  // The pages, as media/thread.js and media/threadBack.js are to the host (threadPage.test.js runs the two themselves).
+  // What a page holds is kept in its tab (`holds`), and written down under its tab's title in the window, whose own
+  // outlasts a reload and a restart of the extensions. That it holds unsent text is marked where every window's pages
+  // read it, under the workspace's own word and that title, and there it outlasts a quit too. A page names the tabs with
+  // unsent text by both.
+  const inWindow = new Map(), marks = new Set();
+  const attribute = (panel, name) => (new RegExp(`<body[^>]* data-${name}="([^"]*)"`).exec(panel.webview.html) || [])[1];
+  const mark = (panel, title = attribute(panel, 'tab')) => `${attribute(panel, 'here')}:${title}`;
+  const holds = (panel, more) => {
+    panel.holds = { ...panel.holds, ...more }; inWindow.set(attribute(panel, 'tab'), panel.holds);
+    if (panel.holds.draft) marks.add(mark(panel)); else marks.delete(mark(panel));
+  };
+  const typed = (panel) => {
+    const here = mark(panel, ''), marked = [...marks].filter((x) => x.startsWith(here)).map((x) => x.slice(here.length));
+    return [...new Set([...marked, ...[...inWindow].filter(([, held]) => held.draft).map(([title]) => title)])];
+  };
   oneTabPerKind(test, {
     what: 'a thread', label: 'Email', viewType: 'pigeon.thread', vscode, ui, keepsDraft: true,
     start: async (wait) => {
-      state = memento(); configDir = tmp();
+      state = memento(); configDir = tmp(); inWindow.clear(); marks.clear(); signedIn = true;
       fs.mkdirSync(path.join(configDir, 'email'), { recursive: true });
-      fs.writeFileSync(path.join(configDir, 'email', 'account.json'), JSON.stringify({ id: 'u1' }));
-      w = boot(state, configDir, wait);
+      folderOf('u1');
+      w = boot(state, configDir, { wait, services });
     },
     stop: async () => { windowCloses(); },
-    reload: async (wait) => { windowCloses(); w = boot(state, configDir, wait); },
+    reload: async (wait) => { windowCloses(); w = boot(state, configDir, { wait, services }); },
     open: async (n) => { await ui.commands['pigeon.openThread'](`conv-${n}`); },
-    // what the page kept (media/thread.js saveState)
-    restore: (n, panel, draft = '') => ui.serializer.deserializeWebviewPanel(panel, { conversationId: `conv-${n}`, draft, all: true, account: 'u1' }),
-    unsent: (n, on) => { live()[n - 1].webview._receive({ type: 'dirty', on }); },
+    restore(n, panel, draft = '') {
+      panel.holds = { conversationId: `conv-${n}`, draft, all: true, account: 'u1' };
+      return ui.serializer.deserializeWebviewPanel(panel, panel.holds);
+    },
+    labelBeside(labels) {
+      const titles = labels.map((label) => label.replace(/[\u2060\u2063]$/, ''));
+      let title = TITLE;
+      while (titles.includes(title)) title += '\u2064';
+      return title;
+    },
+    unsent(n, on) { const panel = live()[n - 1]; holds(panel, { draft: on ? 'typed' : '' }); panel.webview._receive({ type: 'dirty', on }); },
     listBefore(drafts) {
       const ids = drafts.map((n) => `conv-${n}`), list = state.get('pigeon.openTabs.v1');
-      state.update('pigeon.openTabs.v1', list.map((e) => (ids.includes(e.id) ? { ...e, dirty: true } : e)));
+      state.update('pigeon.openTabs.v1', list.map((e) => ({ ...e, title: 'Email', ...(ids.includes(e.id) ? { dirty: true } : {}) })));
+      for (const { title } of list) { inWindow.delete(title); for (const x of marks) if (x.endsWith(':' + title)) marks.delete(x); }
     },
+    loads(panel) {
+      const was = attribute(panel, 'was'), title = attribute(panel, 'tab');
+      if (was !== undefined) { panel.holds = inWindow.get(was); panel.webview._receive({ type: 'was', state: panel.holds || null }); return; }
+      if (panel.holds) holds(panel); else { inWindow.delete(title); marks.delete(mark(panel)); }
+      panel.webview._receive({ type: 'ready', ...(typed(panel).length ? { typed: typed(panel) } : {}) });
+      // its thread comes, or word that it couldn't be read, with whose it is
+      const { id } = state.get('pigeon.openTabs.v1').find((e) => e.title === title);
+      holds(panel, { draft: '', all: true, ...panel.holds, conversationId: id, account: 'u1' });
+    },
+    hears(panel, m) { if (m.type === 'typed') panel.webview._receive({ type: 'typed', typed: typed(panel) }); },
+    types: (panel, text) => holds(panel, { draft: text }),
+    text(n) { const panel = live()[n - 1]; return panel && panel.holds && panel.holds.draft; },
+    forgets: () => { inWindow.clear(); marks.clear(); },
+    quits: () => inWindow.clear(),
+    addsFolder: () => { state = memento(); },
+    another: () => folderOf('u2'),
+    signedIn(on) { signedIn = on; teams.changed(on ? 'signedIn' : 'signedOut'); },
   });
 }
 

@@ -79,6 +79,7 @@ Two homes, by what they hold *(the split is my call; Sean approved the plan)*:
 | `~/.cache/agentic-works/repo-pages/current-commit.md` | `~/.cache/agentic-works/current-commit.md` | the commit in front | Repos |
 | none; only an unreleased build wrote `~/.chirp/needs-you.teams` | `~/.cache/agentic-works/needs-you.teams` | the list of what needs him (note 630) | Teams |
 | none; only an unreleased build wrote `~/.cache/agentic-works/email/needs-you.email` | `~/.cache/agentic-works/needs-you.email` | the list of what needs him (note 630) | Email |
+| none | `~/.cache/agentic-works/chat-names.teams` | the names of his chats, for the search skill ([note 242](242-search.everywhere.md#chat-names)) | Teams |
 | `~/.chirp/chats/`, `channels/` | `~/.cache/agentic-works/copies/teams/chats/`, `channels/` | each open chat or channel | Teams |
 | `~/.jay/issues/`, `pages/`, `cache/` | `~/.cache/agentic-works/copies/jira/issues/`, `pages/`, `cache/` | open tickets and pages; page trees | Jira |
 | `~/.cache/agentic-works/email/threads/`, `photos/` | `~/.cache/agentic-works/copies/email/threads/`, `photos/` | open threads; people's photos | Email |

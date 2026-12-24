@@ -11,20 +11,29 @@
 //
 // A panel's new title is a message too. A tab keeps its label over a reload, and VS Code gives it its page again only
 // as it is shown: until then the label is all it tells of the tab.
+//
+// When the extensions restart and the window stays (Restart Extensions, or an extension updated under them), so do the
+// tabs, each with the page it had. What that page posts reaches nobody, and VS Code never gives it to the part again:
+// the part, started afresh, hears of the tab as of one that waits.
 const assert = require('node:assert');
 
 const WAIT = 200;   // in these tests, ms a part gives VS Code to bring its tabs back after a reload: more than a start takes
+const DRAFT = '\u2060';   // what a label ends in while its tab's page has a draft, where it tells of one
+const CLEAN = '\u2063';   // and while it has none, as long as there is one from before those marks he hasn't seen
 
 /** Puts such tabs in the fake vscode, in two editor groups, the first the active one; `end` takes them out again. The
- *  fake's panels call made, shown and gone while they are in (ui.panelTabs), and its own clearing leaves them. */
-function panelTabs(vscode, ui) {
+ *  fake's panels call made, shown and gone while they are in (ui.panelTabs), and its own clearing leaves them. With
+ *  k.loads, a page set in a panel loads, and hears what is posted to it, once VS Code has told of all that came before. */
+function panelTabs(vscode, ui, k) {
   const groups = vscode.window.tabGroups, { resetTabs } = ui;
-  const { all: allBefore, activeTabGroup, close, onDidChangeTabs } = groups;
+  const { all: allBefore, activeTabGroup, close, onDidChangeTabs, onDidChangeTabGroups } = groups;
   const all = [1, 2].map((viewColumn) => ({ viewColumn, isActive: viewColumn === 1, tabs: [], activeTab: null }));
-  const heard = [], news = [];
+  const heard = [], heardOfGroups = [], news = [];
   let made = 0;
   let coming = null;   // the tab that waited, while VS Code makes it a panel again
   const fire = (kind, tab) => { for (const fn of heard) fn({ opened: [], closed: [], changed: [], [kind]: [tab] }); };
+  /** VS Code has told of all its tabs at once: a word on the columns, and none on the tabs. */
+  const fireGroups = () => { for (const fn of heardOfGroups) fn({ opened: [], closed: [], changed: all }); };
   function add(name, label, viewType, group, panel) {
     const input = { viewType: 'mainThreadWebview-' + viewType };
     const tab = { name, label, viewType, input, group, panel, get isActive() { return group.activeTab === tab; } };
@@ -33,10 +42,17 @@ function panelTabs(vscode, ui) {
     return tab;
   }
   const toFront = (tab) => { tab.group.activeTab = tab; fire('changed', tab); };
+  /** The tab in front is to go: VS Code tells first of the next in front, then that it closed. */
+  function givesWay(tab) {
+    const next = tab.group.tabs.filter((t) => t !== tab).at(-1);
+    if (tab.isActive && next) toFront(next);
+  }
   function remove(tab) {
     const g = tab.group;
+    givesWay(tab);
     g.tabs = g.tabs.filter((t) => t !== tab);
-    if (g.activeTab === tab) g.activeTab = g.tabs.at(-1) || null;
+    if (!g.tabs.length) g.activeTab = null;
+    if (tab.panel) tab.panel.tab = null;
     fire('closed', tab);
   }
   const has = (tab) => !!tab && tab.group.tabs.includes(tab);
@@ -58,40 +74,73 @@ function panelTabs(vscode, ui) {
     };
     Object.defineProperty(panel, 'title', { enumerable: true, configurable: true, get: () => title, set });
   }
+  /** Each page set in a panel loads after the messages that wait by then, and hears each word posted to it after those
+   *  that wait then, unless another is set, or the panel goes. */
+  function loading(panel) {
+    const { webview } = panel, post = webview.postMessage;
+    let html = webview.html;
+    const then = (does) => { const page = html; news.push(() => { if (html === page && has(panel.tab) && !panel.disposed) does(); }); };
+    Object.defineProperty(webview, 'html', { enumerable: true, configurable: true, get: () => html, set: (to) => { html = to; then(() => k.loads(panel)); } });
+    webview.postMessage = (m) => { then(() => k.hears(panel, m)); return post.call(webview, m); };
+  }
   const tabs = {
     opensIn: 1,      // the column a panel made in ViewColumn.Active opens in
     refused: null,   // the name of a tab VS Code won't close
+    jumped: false,   // whether closing a tab in front of its column took the cursor to the next one there
+    took: false,     // whether the last panel made took the cursor
     made(panel, column) {
       titled(panel);
+      tabs.took = !(column && column.preserveFocus);
+      if (k.loads) loading(panel);
       if (coming) { coming.panel = panel; Object.assign(panel, { tab: coming, viewColumn: coming.group.viewColumn }); return; }
       const want = column && typeof column === 'object' ? column.viewColumn : column;
       const name = `opened ${++made}`, label = panel.title, group = all[(want > 0 ? want : tabs.opensIn) - 1];
-      news.push(() => { if (!panel.disposed) panel.tab = add(name, label, panel.viewType, group, panel); });
+      news.push(() => { panel.tab = add(name, label, panel.viewType, group, panel); });
       tabs.shown(panel);
     },
-    shown(panel) { news.push(() => { if (!panel.disposed) toFront(panel.tab); }, states); },
-    gone(panel) { news.push(() => { if (has(panel.tab)) remove(panel.tab); }); },
+    shown(panel) { news.push(() => { if (has(panel.tab)) toFront(panel.tab); }, states); },
+    /** A panel closed at once has a tab all the same, for as long as those words take. One of a window before has none. */
+    gone(panel) { if (panel.tab !== null) news.push(...[givesWay, remove].map((does) => () => { if (has(panel.tab)) does(panel.tab); })); },
     /** Lets in the next `n` of the messages that wait, by default all. */
     tell(n = Infinity) { for (; n > 0 && news.length; n--) news.shift()(); },
     /** A tab with no page of ours comes to the front of a column: of a kind `k` ({ label, viewType }), one VS Code
      *  brought back after a reload and waits to show; without, another extension's. */
     put(column, name, k) {
-      toFront(add(name, k ? k.label : name, k ? k.viewType : 'another.view', all[column - 1]));
+      toFront(add(name, k ? tabs.label() : name, k ? k.viewType : 'another.view', all[column - 1]));
       states();
     },
+    /** The label of one more tab of the kind. */
+    label: () => (k.labelBeside ? k.labelBeside(all.flatMap((g) => g.tabs.map((t) => t.label))) : k.label),
     /** The window closes: its tabs go with it, and the next window's extensions hear nothing of that. */
-    windowCloses() { news.length = 0; for (const g of all) { g.tabs = []; g.activeTab = null; } },
+    windowCloses() { tabs.over(); for (const g of all) { g.tabs = []; g.activeTab = null; } },
     /** The window reloads: its tabs come back, but for the one named `lost`, each with the label it had, and none with
      *  its page until it is shown. */
     windowReloads(lost) {
-      news.length = 0;
-      for (const p of ui.panels) p.tab = null;
+      tabs.over();
       for (const g of all) {
         g.tabs = g.tabs.filter((t) => t.name !== lost);
         if (!g.tabs.includes(g.activeTab)) g.activeTab = g.tabs.at(-1) || null;
-        for (const t of g.tabs) t.panel = null;
+        for (const t of g.tabs) Object.assign(t, { panel: null, left: null });
       }
     },
+    /** The extensions restart, and the window stays, its tabs with it, each with its page (`left`): what that posts from
+     *  now on reaches nobody. Of the part's panels VS Code tells no more. */
+    extensionsRestart() {
+      tabs.over();
+      for (const t of all.flatMap((g) => g.tabs)) if (t.panel) { t.left = t.panel; t.panel = null; }
+    },
+    /** What VS Code has yet to tell goes untold, and it tells no more of the part's panels. */
+    over() { news.length = 0; for (const p of ui.panels) p.tab = null; },
+    /** VS Code has yet to tell the part of its tabs, as it may as the extensions start; what this gives tells of them. */
+    untold() {
+      const were = all.map(({ tabs: list, activeTab }) => ({ tabs: list, activeTab }));
+      for (const g of all) Object.assign(g, { tabs: [], activeTab: null });
+      return () => { all.forEach((g, i) => Object.assign(g, were[i])); fireGroups(); };
+    },
+    /** The page a tab was left with as the extensions restarted. */
+    leftIn: (name) => named(name).left,
+    /** He turns to a tab: one left with its page, or another extension's. */
+    turnsTo(name) { toFront(named(name)); states(); },
     /** He shows a tab that waits: VS Code makes it a panel, for its page to come back in. */
     shows(name) {
       coming = named(name);
@@ -100,18 +149,37 @@ function panelTabs(vscode, ui) {
     },
     /** He closes a tab by its cross. */
     closes(name) { const tab = named(name); remove(tab); if (tab.panel) tab.panel.dispose(); },
-    /** A tab's label is the one an older version left it with. */
-    labelled(name, label) { named(name).label = label; },
+    /** A tab's label is the one an older version left it with, all the kind's alike but for the mark, if any. */
+    labelled(name, mark = '') { named(name).label = k.label + mark; },
+    /** VS Code tells of every tab anew, as it does when a column comes or goes: each is another object from then on. */
+    retold() {
+      for (const g of all) {
+        const { activeTab } = g;
+        g.tabs = g.tabs.map((t) => {
+          const { isActive, ...of } = t, tab = { ...of, get isActive() { return g.activeTab === tab; } };
+          if (activeTab === t) g.activeTab = tab;
+          if (tab.panel) tab.panel.tab = tab;
+          return tab;
+        });
+      }
+      fireGroups();
+    },
     /** The names of the tabs in each group, the one in front with a star. */
     list: () => all.map((g) => g.tabs.map((t) => t.name + (t.isActive ? '*' : ''))),
-    end() { Object.assign(groups, { all: allBefore, activeTabGroup, close, onDidChangeTabs }); Object.assign(ui, { panelTabs: null, resetTabs }); },
+    /** @returns how many listeners the tabs still have */
+    end() {
+      Object.assign(groups, { all: allBefore, activeTabGroup, close, onDidChangeTabs, onDidChangeTabGroups });
+      Object.assign(ui, { panelTabs: null, resetTabs });
+      return heard.length + heardOfGroups.length;
+    },
   };
+  const event = (list) => (fn) => { list.push(fn); return { dispose() { list.splice(list.indexOf(fn), 1); } }; };
   Object.assign(groups, {
-    all, activeTabGroup: all[0],
-    onDidChangeTabs: (fn) => { heard.push(fn); return { dispose() { heard.splice(heard.indexOf(fn), 1); } }; },
+    all, activeTabGroup: all[0], onDidChangeTabs: event(heard), onDidChangeTabGroups: event(heardOfGroups),
     // as VS Code's: refused for a tab it doesn't know, and a panel goes with its tab
-    close: async (tab) => {
+    close: async (tab, keepsCursor) => {
       if (!has(tab) || tab.name === tabs.refused) throw new Error('Tab close: Invalid tab not found!');
+      if (tab.isActive && !keepsCursor) tabs.jumped = true;
       remove(tab);
       if (tab.panel) tab.panel.dispose();
       return true;
@@ -124,6 +192,7 @@ function panelTabs(vscode, ui) {
 /**
  * @param k.what                what a click opens, for the tests' names ("a ticket")
  * @param k.label, k.viewType   its tab's
+ * @param k.labelBeside(labels) where each tab has a title of its own: the label of one more beside tabs with these
  * @param k.vscode, k.ui        the fake
  * @param k.start(wait)         the part, started afresh with nothing open, giving VS Code `wait` ms to bring tabs back
  * @param k.stop()              and stopped
@@ -132,16 +201,28 @@ function panelTabs(vscode, ui) {
  * @param k.restore(n, panel, draft)   VS Code brings its tab back, shown, after a reload, its page having kept `draft`
  * @param k.unsent(n, on)       the page of the nth open tab has an editor open or unsent text, or no longer has
  * @param k.keepsDraft          its page keeps unsent text over a reload
- * @param k.listBefore(items)   with k.keepsDraft: the saved list becomes as a version before the label's mark left it,
- *                              those items' pages with a draft
+ * @param k.listBefore(items)   with k.keepsDraft: the open tabs are ones an older version opened: the saved list is as it
+ *                              left it (before the label's mark, those items' pages with a draft), and their pages wrote
+ *                              nothing down in the window
+ * @param k.loads(panel)        with k.keepsDraft: the page set in the panel has loaded, and says what it does then
+ * @param k.hears(panel, m)     with k.loads: its page hears a message
+ * @param k.types(page, text)   he types in a page (the panel it was made in) whose words reach nobody, or clears it
+ * @param k.text(n)             what the page of the nth open tab has in its box
+ * @param k.forgets()           with k.loads: nothing is left of what the pages wrote down
+ * @param k.quits()             with k.loads: only what outlasts a quit of VS Code is left of it
+ * @param k.addsFolder()        with k.loads: a folder is added to the workspace, and the extensions are about to restart:
+ *                              VS Code gives it a storage of its own, with nothing the part kept for it in it
+ * @param k.another()           with k.loads: what the pages show is no longer this window's to show (another account's)
+ * @param k.signedIn(on)        with k.loads: the part has the sign-in it reads its items with, or none
  */
 function oneTabPerKind(test, k) {
   const after = (ms) => new Promise((r) => setTimeout(r, ms));
   const timers = () => after(5);   // the part's own that are due
   const each = (title, messages, expected, run) => test(`one tab per kind: ${k.what} ${title}`, async () => {
     const got = {}, want = {};
+    let hears = 0;
     for (let n = 0; n <= messages; n++) {
-      const tabs = panelTabs(k.vscode, k.ui);
+      const tabs = panelTabs(k.vscode, k.ui, k);
       const tellAll = async () => { tabs.tell(); await timers(); tabs.tell(); };
       const t = {
         tabs, n,
@@ -152,19 +233,31 @@ function oneTabPerKind(test, k) {
         /** k.unsent, a while before what comes next. */
         async unsent(nth, on) { k.unsent(nth, on); await tellAll(); },
         async reloads(lost) { tabs.windowReloads(lost); await k.reload(WAIT); },
+        /** The extensions restart; with `late`, VS Code tells of its tabs only once the part has started. */
+        async restarts({ late = false } = {}) {
+          tabs.extensionsRestart();
+          const tell = late ? tabs.untold() : () => {};
+          await k.reload(WAIT); tell();
+        },
+        /** He types in a tab left as the extensions restarted, or clears it (''). */
+        types(name, text) { k.types(tabs.leftIn(name), text); },
         /** He shows a tab that waited, item n's, and its page comes back, with the draft it kept. */
         async shows(name, item, draft) { await k.restore(item, tabs.shows(name), draft); await tellAll(); },
-        /** The wait after a reload is over, and what the part does then is done. */
-        async waited() { await after(WAIT + 100); await tellAll(); },
+        /** The wait after a reload, or since a tab came to the front, is over, and what the part does then is done. */
+        async waited() { await t.passes(); await t.told(); },
+        /** That wait is over, and VS Code has yet to tell of what the part did. */
+        passes: () => after(WAIT + 100),
+        told: tellAll,
       };
       try {
         await k.start(WAIT);
         await run(t);
         got[`${n} told`] = tabs.list();
         want[`${n} told`] = expected;
-      } finally { await k.stop(); tabs.end(); }
+      } finally { await k.stop(); hears += tabs.end(); }
     }
     assert.deepStrictEqual(got, want);
+    assert.strictEqual(hears, 0, 'stopped, the part hears no more of the tabs');
   });
 
   // found on 2026-12-23: the clean-up ran between VS Code's first two messages, took the new tab for one left from
@@ -187,7 +280,7 @@ function oneTabPerKind(test, k) {
   each('in front, clicked again, stays, and those waiting go', 2,
     [['another view*'], ['opened 1*']], async ({ tabs, click }) => {
       tabs.put(1, 'another view'); tabs.put(1, 'waiting 1', k); tabs.put(2, 'waiting 2', k);
-      await k.restore(1, k.vscode.window.createWebviewPanel(k.viewType, k.label, 2, {}));
+      await k.restore(1, k.vscode.window.createWebviewPanel(k.viewType, tabs.label(), 2, {}));
       tabs.tell(); await timers();
       assert.deepStrictEqual(tabs.list(), [['another view', 'waiting 1*'], ['waiting 2', 'opened 1*']], 'as after a reload');
       await click(1);
@@ -197,7 +290,7 @@ function oneTabPerKind(test, k) {
   each('in front with unsent work, clicked again, closes none', 2,
     [['waiting 1*'], ['waiting 2', 'opened 1*']], async ({ tabs, click, unsent }) => {
       tabs.put(1, 'waiting 1', k); tabs.put(2, 'waiting 2', k);
-      await k.restore(1, k.vscode.window.createWebviewPanel(k.viewType, k.label, 2, {}));
+      await k.restore(1, k.vscode.window.createWebviewPanel(k.viewType, tabs.label(), 2, {}));
       tabs.tell(); await unsent(1, true);
       await click(1);
     });
@@ -216,6 +309,17 @@ function oneTabPerKind(test, k) {
       tabs.put(2, 'waiting', k);
       await click(1);
     });
+
+  // The tab in front isn't its own then, and its own is one of those to close. Where all read alike it can't be told from
+  // one that waits, and closes: a known limit there (note 410).
+  if (k.labelBeside) {
+    each('clicked again just as he shows one that waits, before VS Code has told that it is behind that one: it stays', 3,
+      [['opened 1*'], []], async ({ tabs, click, opened }) => {
+        await opened(1); tabs.put(1, 'waiting', k); tabs.turnsTo('opened 1');
+        await k.restore(2, tabs.shows('waiting'));
+        await click(1);
+      });
+  }
 
   // Its page keeps nothing typed over a reload: one that comes back, or takes its place, has nothing unsent in it.
   if (!k.keepsDraft) {
@@ -311,6 +415,22 @@ function oneTabPerKind(test, k) {
     each("with a draft, its tab closed before it was shown after a reload, isn't opened again", 0,
       [['another view*'], []], async (t) => { await left(t); t.tabs.closes('opened 1'); await t.waited(); });
 
+    /** Items 1 and 2 are open, the first with a draft, behind another view, and the window has reloaded: both wait. */
+    const bothWait = async (t, before = () => {}) => {
+      await t.opened(1); await t.unsent(1, true); await t.opened(2); before();
+      t.tabs.put(1, 'another view'); await t.reloads();
+    };
+
+    each("with a draft, and another, both waiting to be shown since a reload, that one closed: neither is opened again", 0,
+      [['opened 1', 'another view*'], []], async (t) => { await bothWait(t); t.tabs.closes('opened 2'); await t.waited(); });
+
+    // the version before a tab's title was its own labelled them all alike, but for the mark
+    each('with a draft, and another with none, labelled alike but for its mark, both waiting since a reload: it stays as one opens', 3,
+      [['opened 1', 'another view', 'opened 3*'], []], async (t) => {
+        await bothWait(t, () => { t.tabs.labelled('opened 1', DRAFT); t.tabs.labelled('opened 2'); k.listBefore([]); });
+        await t.click(3);
+      });
+
     // Versions before the label's mark kept the word of a draft in the saved list alone, by its thread, and no label
     // told of one: in a window that reloads from such a version into this one, any tab from then may have it. So those
     // stay until that draft has been seen, or none of them is left, and only those: found on 2026-12-23, while all that
@@ -320,7 +440,7 @@ function oneTabPerKind(test, k) {
      *  with a draft, or those of `drafts`, and the window has reloaded: both wait. */
     const leftBefore = async (t, drafts = [1]) => {
       await t.opened(2); await t.unsent(1, true); await t.opened(1); t.tabs.put(1, 'another view');
-      for (const name of ['opened 1', 'opened 2']) t.tabs.labelled(name, k.label);
+      for (const name of ['opened 1', 'opened 2']) t.tabs.labelled(name);
       k.listBefore(drafts);
       await t.reloads();
     };
@@ -346,6 +466,11 @@ function oneTabPerKind(test, k) {
       each(older(`${which} from then shown first, then one opened: its tab stays`), 3,
         [['opened 2', 'another view', 'opened 3*'], []], async (t) => { await leftBefore(t); await t.shows('opened 1', item); await t.click(3); });
     }
+
+    each(older("not brought back, and another from then shown: it is opened again"), 0,
+      [['opened 1', 'another view', 'opened 3*'], []], async (t) => {
+        await leftBefore(t); await t.reloads('opened 2'); await t.shows('opened 1', 2); await t.waited();
+      });
 
     each(older('and another with one: that one shown and sent after one more reload, the first\'s tab stays'), 3,
       [['opened 2', 'another view', 'file', 'opened 4*'], []], async (t) => {
@@ -430,6 +555,365 @@ function oneTabPerKind(test, k) {
         await t.reloads('opened 3'); await t.shows('opened 4', 4);
         await t.waited();
       });
+
+    if (k.loads) {
+      each(older("opened again and left with a newer one as the extensions restart, which he sends once it came back: the older one's tab stays"), 0,
+        [['opened 1', 'opened 2', 'another view', 'opened 5*'], []], async (t) => {
+          await leftBefore(t); await t.opened(1); await t.unsent(1, true);
+          await t.restarts(); await t.waited();
+          assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 2', 'another view', 'opened 4*'], []]);
+          await t.unsent(1, false); await t.click(3);
+        });
+    }
+  }
+
+  // Found on 2026-12-23: the extensions had restarted under an open tab, which looked as before, and the reply typed in it
+  // went with it as the next one opened. Its page writes what it holds down in the window too, where a new page can read
+  // it; and a tab in front that VS Code gives no page is one of those left so.
+  if (k.loads) {
+    const left = (title) => `open as the extensions restart, ${title}`;
+    /** Item 1 is open, with a draft or none, and the extensions restart. */
+    const restarted = async (t, draft) => { await t.opened(1); if (draft) await t.unsent(1, true); await t.restarts(); };
+
+    each(left('comes back by itself, in its place'), 0,
+      [['opened 2*'], ['another view*']], async (t) => {
+        t.tabs.put(2, 'another view');
+        await restarted(t); await t.waited();
+        assert.deepStrictEqual([t.tabs.list(), k.text(1), t.tabs.took], [[['opened 2*'], ['another view*']], '', false], 'and the cursor stays');
+        await t.click(1);   // it is that item's
+      });
+
+    each(left('comes back, and goes as another opens'), 0,
+      [['opened 3*'], []], async (t) => { await restarted(t); await t.waited(); await t.click(2); });
+
+    each(left('VS Code telling of the tabs only once the part has started: it comes back all the same'), 0,
+      [['opened 2*'], []], async (t) => { await t.opened(1); await t.restarts({ late: true }); await t.waited(); });
+
+    each(left('a reply typed in it since: it comes back with that, and stays as another opens'), 3,
+      [['opened 2', 'opened 3*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'typed since'); await t.waited();
+        assert.deepStrictEqual([t.tabs.list(), k.text(1)], [[['opened 2*'], []], 'typed since']);
+        await t.click(2);
+      });
+
+    each(left('its draft cleared since: it comes back with none, and goes as another opens'), 0,
+      [['opened 3*'], []], async (t) => {
+        await restarted(t, true); t.types('opened 1', ''); await t.waited();
+        assert.strictEqual(k.text(1), '');
+        await t.click(2);
+      });
+
+    each(left('and again once it came back: what he typed after each is there'), 0,
+      [['opened 3*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'typed since'); await t.waited();
+        await t.restarts(); t.types('opened 2', 'typed since, and more'); await t.waited();
+        assert.strictEqual(k.text(1), 'typed since, and more');
+      });
+
+    each(left('nothing typed in it since, and another clicked at once: it goes'), 3,
+      [['opened 2*'], []], async (t) => { await restarted(t); await t.click(2); });
+
+    each(left('a reply typed in it since, and others clicked at once: it stays, and comes back once he turns to it'), 3,
+      [['opened 3', 'opened 4*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'typed since');
+        await t.click(2); await t.click(3);
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 3*'], []]);
+        t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(k.text(2), 'typed since');
+      });
+
+    each(left('a reply typed in it since, another clicked at once, and the reply cleared: it stays until one more opens'), 0,
+      [['opened 3*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'typed since'); await t.click(2);
+        t.types('opened 1', ''); k.loads(k.ui.panels.at(-1)); await t.told();   // the second's page loads again, as in a window of its own
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 2*'], []]);
+        await t.click(3);
+      });
+
+    each(left("a reply typed in it since, and clicked again at once: the one with the reply takes the new one's place"), 0,
+      [['opened 3*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'typed since'); await t.click(1);
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 2*'], []]);
+        t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(k.text(1), 'typed since');
+      });
+
+    each(left('a reply typed in it since, and a newer one in the same, clicked again: both stay until the newer is sent'), 0,
+      [['opened 4*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'older'); await t.click(1); await t.unsent(1, true);
+        t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.deepStrictEqual([t.tabs.list(), k.text(1)], [[['opened 1', 'opened 2*'], []], 'typed']);
+        await t.unsent(1, false);
+        t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(k.text(1), 'older');
+      });
+
+    each(left('a reply typed in it since and cleared, and a newer one in the same, clicked again: it goes as he turns to it'), 0,
+      [['opened 2*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'older'); await t.click(1); await t.unsent(1, true);
+        t.types('opened 1', ''); t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(k.text(1), 'typed');
+      });
+
+    /** Items 1 to `last` are open, with nothing typed in any, and the extensions restart; from item 2 on in column 2
+     *  with `beside`. */
+    const allRestarted = async (t, last, beside) => {
+      for (let item = 1; item <= last; item++) { await t.opened(item); await t.unsent(item, true); if (beside) t.tabs.opensIn = 2; }
+      for (let nth = 1; nth <= last; nth++) await t.unsent(nth, false);
+      await t.restarts();
+    };
+
+    for (const typed of [[], ['opened 1'], ['opened 3'], ['opened 2', 'opened 3']]) {
+      each(`and two others open as the extensions restart, a reply typed since in ${typed.join(' and ') || 'none'}, and another clicked at once: the rest go`, 3,
+        [[...typed, 'opened 4*'], []], async (t) => {
+          await allRestarted(t, 3); for (const name of typed) t.types(name, 'typed since');
+          await t.click(4);
+        });
+    }
+
+    for (const [text, stays] of [['a reply', ['opened 1']], ['nothing', []]]) {
+      each(left(`${text} typed in it since, left for a file, and the one beside it clicked again: it ${stays.length ? 'stays' : 'goes'}`), 3,
+        [[...stays, 'file*'], ['opened 3*']], async (t) => {
+          await allRestarted(t, 2, true); if (stays.length) t.types('opened 1', 'typed since');
+          t.tabs.put(1, 'file'); await t.waited();
+          assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'file*'], ['opened 3*']]);
+          await t.click(2);
+        });
+    }
+
+    each(left('nothing typed in it since, and another clicked at once into the column beside: it goes, and the cursor stays'), 3,
+      [['opened 2*'], ['file*']], async (t) => {
+        t.tabs.put(2, 'file'); t.tabs.opensIn = 2; await restarted(t); t.tabs.opensIn = 1;
+        await t.click(2);
+        assert.strictEqual(t.tabs.jumped, false);
+      });
+
+    each(left('a reply typed in it since, and another clicked at once into the column beside: it comes back by itself'), 3,
+      [['opened 2*'], ['file', 'opened 3*']], async (t) => {
+        t.tabs.put(2, 'file'); t.tabs.opensIn = 2; await restarted(t); t.tabs.opensIn = 1;
+        t.types('opened 1', 'typed since'); await t.click(2); await t.waited();
+        assert.deepStrictEqual([k.text(2), t.tabs.jumped], ['typed since', false]);
+      });
+
+    each(left('nothing typed in it since, and another clicked, all tabs told of anew before its page loads: it goes'), 0,
+      [['opened 4*'], []], async (t) => {
+        await allRestarted(t, 3); await k.open(4); t.tabs.tell(3); t.tabs.retold(); await t.told();
+      });
+
+    for (const [what, then] of [['the window reloads', () => {}], ['VS Code quits and starts again', () => k.quits()]]) {
+      each(left(`a reply typed in it since, left for a file, and ${what}: it stays as another opens`), 3,
+        [['opened 1', 'file', 'opened 2*'], []], async (t) => {
+          await restarted(t); t.types('opened 1', 'typed since'); t.tabs.put(1, 'file');
+          await t.reloads(); then(); await t.click(2);
+        });
+    }
+
+    // Found in the review of this: what the part kept for the workspace is gone then, so a page can't be known by it.
+    for (const [text, stays] of [['a reply', ['opened 1']], ['nothing', []]]) {
+      each(left(`as they do when a folder is added to the workspace, ${text} typed in it since, left for a file: it ${stays.length ? 'stays' : 'goes'} as another opens`), 3,
+        [[...stays, 'file', 'opened 2*'], []], async (t) => {
+          await t.opened(1); k.addsFolder(); await t.restarts();
+          if (stays.length) t.types('opened 1', 'typed since');
+          t.tabs.put(1, 'file'); await t.click(2);
+        });
+    }
+
+    each(left('as they do when a folder is added to the workspace, a reply typed in it since: it comes back with that'), 0,
+      [['opened 2*'], []], async (t) => {
+        await t.opened(1); k.addsFolder(); await t.restarts();
+        t.types('opened 1', 'typed since'); await t.waited();
+        assert.strictEqual(k.text(1), 'typed since');
+      });
+
+    each(left('left for a file before it came back: nothing opens over the file'), 0,
+      [['opened 1', 'file*'], []], async (t) => { await restarted(t); t.tabs.put(1, 'file'); await t.waited(); });
+
+    each(left("closed before it came back, isn't opened again"), 0,
+      [['another view*'], []], async (t) => {
+        t.tabs.put(1, 'another view');
+        await restarted(t); t.tabs.closes('opened 1'); await t.waited();
+      });
+
+    each('with a draft, behind a file as the extensions restart, stays as another opens, and comes back once he turns to it', 0,
+      [['file', 'opened 2', 'opened 3*'], []], async (t) => {
+        await t.opened(1); await t.unsent(1, true); t.tabs.put(1, 'file');
+        await t.restarts(); await t.waited(); await t.click(2);
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'file', 'opened 2*'], []]);
+        t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(k.text(2), 'typed');
+      });
+
+    each('and another, each in front of its column as the extensions restart, come back each with its own', 0,
+      [['opened 3*'], ['opened 4*']], async (t) => {
+        await t.opened(1); await t.unsent(1, true); t.tabs.opensIn = 2; await t.opened(2);
+        await t.restarts(); t.types('opened 1', 'to the first'); t.types('opened 2', 'to the second'); await t.waited();
+        assert.deepStrictEqual([k.text(1), k.text(2)], ['to the first', 'to the second']);
+      });
+
+    each('and another, each in front of its column as the extensions restart, nothing in the window: each comes back as its own', 0,
+      [['opened 3*'], []], async (t) => {
+        await allRestarted(t, 2, true); k.forgets(); await t.waited();
+        assert.deepStrictEqual(t.tabs.list(), [['opened 3*'], ['opened 4*']]);
+        await t.click(1);   // the first is that item's
+      });
+
+    each('and another, each in front of its column as the extensions restart, a third clicked as new ones are on their way to both places: the rest go', 6,
+      [['opened 5*'], []], async (t) => {
+        await allRestarted(t, 2, true); await t.passes(); t.tabs.tell(t.n);
+        t.tabs.opensIn = 1; await t.click(3);
+      });
+
+    each('and another, each in front of its column as the extensions restart, the second left for a file before it came back: nothing opens over the file', 0,
+      [['opened 3*'], ['opened 2', 'file*']], async (t) => { await allRestarted(t, 2, true); t.tabs.put(2, 'file'); await t.waited(); });
+
+    each('and another beside it, both with their pages, stay as they are', 0,
+      [['opened 1*'], ['opened 2*']], async (t) => {
+        await t.opened(1); await t.unsent(1, true); t.tabs.opensIn = 2; await t.opened(2); await t.waited();
+        assert.strictEqual(k.ui.panels.length, 2, 'and no new one was tried');
+      });
+
+    each('opened, and closing for another as long after as a tab waits for its page: it is not taken for one left', 0,
+      [['opened 2*'], []], async (t) => {
+        await t.opened(1); await k.open(2); await t.waited();   // VS Code has yet to tell of the closing as that wait ends
+        assert.strictEqual(k.ui.panels.length, 2, 'and no new one was tried');
+      });
+
+    each('waiting to be shown since a reload, shown just as another is clicked, before that one has loaded: it stays', 0,
+      [['opened 1*', 'another view', 'opened 2'], []], async (t) => {
+        await t.opened(1); t.tabs.put(1, 'another view'); await t.reloads();
+        await k.open(2); t.tabs.tell(3);
+        await t.shows('opened 1', 1);
+      });
+
+    // its page comes back with a title of its own at last, and VS Code tells of that a moment later
+    for (const [what, mark, draft] of [['', '', ''], ['marked as one with no draft, ', CLEAN, ''], ['with a draft from before the mark, ', '', 'typed']]) {
+      each(`of a version that labelled them alike, ${what}waiting since a reload, shown just as another is clicked, before that one has loaded: it stays, and the rest that wait go`, 0,
+        [['opened 1*', 'another view', 'opened 2'], []], async (t) => {
+          await t.opened(1); t.tabs.labelled('opened 1', mark); k.listBefore(draft ? [1] : []);
+          t.tabs.put(1, 'another view'); await t.reloads(); t.tabs.put(2, 'waiting', k);
+          await k.open(2); t.tabs.tell(3);
+          await t.shows('opened 1', 1, draft);
+        });
+    }
+
+    each('with a draft, waiting since a reload as the extensions restart, is left to VS Code, and the one in front comes back', 0,
+      [['opened 1*', 'opened 3'], []], async (t) => {
+        await t.opened(1); await t.unsent(1, true); await t.opened(2);
+        await t.reloads(); await t.shows('opened 2', 2);
+        await t.restarts(); await t.waited();
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 3*'], []]);
+        await t.shows('opened 1', 1, 'typed');
+      });
+
+    each(left('closed as a new one is on its way to its place: that one goes too'), 0,
+      [['another view*'], []], async (t) => {
+        t.tabs.put(1, 'another view');
+        await restarted(t); await t.passes(); t.tabs.closes('opened 1'); await t.told();
+      });
+
+    each(left('nothing typed in it since, another clicked as a new one is on its way to its place: both go'), 3,
+      [['opened 3*'], []], async (t) => { await restarted(t); await t.passes(); t.tabs.tell(t.n); await t.click(2); });
+
+    each(left('a reply typed in it since, another clicked as a new one is on its way to its place: it stays, and comes back once he turns to it'), 3,
+      [['opened 3', 'opened 4*'], []], async (t) => {
+        await restarted(t); t.types('opened 1', 'typed since'); await t.passes(); t.tabs.tell(t.n);
+        await t.click(2);
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 3*'], []]);
+        t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(k.text(2), 'typed since');
+      });
+
+    each(left('a reply typed in it since, another clicked into the column beside as a new one is on its way to its place: it comes back by itself'), 3,
+      [['opened 4*'], ['file', 'opened 3*']], async (t) => {
+        t.tabs.put(2, 'file'); await restarted(t); t.types('opened 1', 'typed since');
+        await t.passes(); t.tabs.tell(t.n); t.tabs.opensIn = 2;
+        await t.click(2); await t.waited();
+        assert.strictEqual(k.text(2), 'typed since');
+      });
+
+    each(left('all tabs told of anew as a new one is on its way to its place: it goes'), 0,
+      [['opened 2*'], []], async (t) => { await restarted(t); await t.passes(); t.tabs.tell(3); t.tabs.retold(); await t.told(); });
+
+    each(left("a new one on its way to its place for as long as a tab waits for its page: that one isn't taken for one left"), 0,
+      [['opened 2*'], []], async (t) => {
+        await restarted(t); await t.passes(); t.tabs.tell(3); await t.passes(); await t.told();
+        assert.strictEqual(k.ui.panels.length, 1, 'and no other was tried');
+      });
+
+    each(left('with no sign-in to read its item with: it is left as it is until there is one'), 0,
+      [['opened 2*'], []], async (t) => {
+        k.signedIn(false); await restarted(t); t.types('opened 1', 'typed since'); await t.waited(); await t.waited();
+        assert.deepStrictEqual([t.tabs.list(), k.ui.panels.length], [[['opened 1*'], []], 0], 'and no new one was tried');
+        k.signedIn(true); await t.waited();
+        assert.strictEqual(k.text(1), 'typed since');
+      });
+
+    each("with a draft, in front after a reload, VS Code so late with its page that another is on its way to its place: that one goes", 0,
+      [['opened 1*'], []], async (t) => {
+        await t.opened(1); await t.unsent(1, true); await t.reloads(); await t.passes();
+        await t.shows('opened 1', 1, 'typed');
+        assert.strictEqual(k.text(1), 'typed');
+      });
+
+    each(left('its mailbox no longer the one here: it closes'), 0,
+      [['another view*'], []], async (t) => {
+        t.tabs.put(1, 'another view'); await restarted(t); t.types('opened 1', 'typed since');
+        k.another(); await t.waited();
+      });
+
+    // such a tab may have a page from a version that wrote nothing down in the window
+    each(left('with nothing in the window: it comes back all the same'), 0,
+      [['opened 2*'], []], async (t) => { await restarted(t); k.forgets(); await t.waited(); await t.click(1); });
+
+    each(left('with a draft its label tells of, and nothing in the window: it is left, and stays as others open'), 0,
+      [['opened 1', 'opened 4*'], []], async (t) => {
+        await restarted(t, true); k.forgets(); await t.waited();
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1*'], []]);
+        await t.click(2); await t.click(3);
+      });
+
+    each(left('with a draft from a version before the mark, and nothing in the window: it is left, and stays as others open'), 0,
+      [['opened 1', 'opened 4*'], []], async (t) => {
+        await t.opened(1); await t.unsent(1, true); t.tabs.labelled('opened 1'); k.listBefore([1]);
+        await t.restarts(); await t.waited();
+        assert.deepStrictEqual(t.tabs.list(), [['opened 1*'], []]);
+        await t.click(2); await t.click(3);
+      });
+
+    each(left('with a draft its label tells of, and nothing in the window: it is tried once each time he turns to it'), 0,
+      [['opened 1*'], ['another view*']], async (t) => {
+        const tries = () => k.ui.panels.length;
+        await restarted(t, true); k.forgets(); await t.waited();
+        t.tabs.put(2, 'another view'); await t.waited();
+        assert.strictEqual(tries(), 1);
+        t.tabs.put(1, 'file'); t.tabs.closes('file'); t.tabs.turnsTo('opened 1'); await t.waited();
+        assert.strictEqual(tries(), 2);
+      });
+
+    for (const [what, stays] of [['neither with a draft: they are left, and go', []], ['one with a draft, by its mark: they are left, and that one stays', ['opened 1']]]) {
+      each(`and another, of a version that labelled them alike, with nothing in the window, ${what} as one opens`, 0,
+        [[...stays, 'opened 3*'], []], async (t) => {
+          await t.opened(1); await t.unsent(1, true); await t.opened(2);
+          for (const name of ['opened 1', 'opened 2']) t.tabs.labelled(name, stays.includes(name) ? DRAFT : '');
+          k.listBefore([]);
+          await t.restarts(); await t.waited();
+          assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'opened 2*'], []]);
+          await t.click(3);
+        });
+    }
+
+    // Found in the review of this: that version's one title was the first of this one's too. Put back for a while in a
+    // window where this one had run, it left a tab whose title a closed one had written its words under.
+    for (const [draft, what, tab, text] of [[false, 'with no draft: it comes back, its box empty', 'opened 3*', ''], [true, 'with a draft, by its mark: it is left', 'opened 2*', undefined]]) {
+      each(left(`in a tab of a version that labelled them alike, one of this version's closed with a draft before, ${what}`), 0,
+        [[tab], []], async (t) => {
+          await t.opened(1); await t.unsent(1, true); await t.opened(2); t.tabs.closes('opened 1');
+          t.tabs.labelled('opened 2', draft ? DRAFT : ''); k.listBefore([]);
+          await t.restarts(); await t.waited();
+          assert.deepStrictEqual([t.tabs.list(), k.text(1)], [[[tab], []], text]);
+          if (!draft) await t.click(2);   // it is that item's
+        });
+    }
   }
 
   // which of the tabs is its own can't be told then, so one that waits is left until the next opens
@@ -477,12 +961,12 @@ function oneTabPerKind(test, k) {
     });
 
   each("opened after a reload: one VS Code didn't bring back isn't opened again beside it, nor after the next", 0,
-    [['waiting 2*'], []], async ({ tabs, click, opened, waited }) => {
+    [['waiting 2', 'another view*'], []], async ({ tabs, click, opened, waited }) => {
       await opened(1);
       tabs.windowCloses(); await k.reload(WAIT);
       await click(2); await waited();
       assert.deepStrictEqual(tabs.list(), [['opened 2*'], []]);
-      tabs.windowCloses(); await k.reload(WAIT); tabs.put(1, 'waiting 2', k);
+      tabs.windowCloses(); await k.reload(WAIT); tabs.put(1, 'waiting 2', k); tabs.put(1, 'another view');
       await waited();
     });
 }

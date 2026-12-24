@@ -83,7 +83,7 @@
   // what the page holds across a reload: which thread, whose mailbox it is in (the host brings back only a page of the
   // account the folder keeps then), the unsent text, the switch, and the Send that is out until the host answers it:
   // { pendingId, text, at } (at: when Send was pressed, or when the reply the box took up began)
-  const prior = vscode.getState() || {};
+  const kept = vscode.getState(), prior = kept || {};
   const outOf = (o) => (o && typeof o === 'object' && typeof o.pendingId === 'string' && o.pendingId && typeof o.text === 'string'
     && typeof o.at === 'number' && isFinite(o.at) ? { pendingId: o.pendingId, text: o.text, at: o.at } : null);
   let conversationId = typeof prior.conversationId === 'string' ? prior.conversationId : null;
@@ -94,10 +94,40 @@
   let current = null;      // the host's reply: what it answers, the lines
   let busy = !!out;        // a reply is being sent or looked for; one kept across a reload waits for the host's answer
   let retryAt = null;      // the attempt a Retry would ask for
-  let reportedDirty = false; // the last word the host had on whether this tab has unsent work (a draft or a reply in flight)
+  // the last word the host had on whether this tab has unsent work (a draft or a reply in flight); null: none yet, as the
+  // page is back with a Send that is out, whose text may be nowhere else (nobody heard it): the host says how it went first
+  let reportedDirty = out ? null : false;
   text.value = out ? out.text : draft;
+  // It is written down in the window too, under the tab's title: once the extensions have restarted, this page stays in
+  // its tab, heard by nobody, and a new one that takes its place reads it there (threadBack.js, note 320). The window
+  // keeps that while it is open, over a reload too. That there is text not sent is marked, without the text, where every
+  // window can read it, and VS Code keeps it when it quits: another email's page, which may be in another window, or be
+  // opened after that, then knows this tab is to stay (unsentIn). Where either is refused, nothing else changes.
+  const WRITTEN = 'pigeon.thread:', UNSENT = `pigeon.unsent:${d.body.dataset.here}:`;
+  function writeDown(state) {
+    const put = (storage, key, value) => {
+      try { if (value) storage().setItem(key, value); else storage().removeItem(key); } catch (_) { /* refused */ }
+    };
+    put(() => sessionStorage, WRITTEN + d.body.dataset.tab, state && JSON.stringify(state));
+    put(() => localStorage, UNSENT + d.body.dataset.tab, draft.trim() && '1');   // a Send's stays the draft until it is answered
+  }
+  writeDown(kept);   // with none, what an earlier tab of this title left goes
   function saveState() {
-    if (conversationId) vscode.setState(Object.assign({ conversationId, draft, all }, account ? { account } : {}, out ? { out } : {}));
+    if (!conversationId) return;
+    const state = Object.assign({ conversationId, draft, all }, account ? { account } : {}, out ? { out } : {});
+    vscode.setState(state); writeDown(state);
+  }
+  /** The titles of the tabs whose pages hold text not sent: the workspace's by their marks, and this window's by what they
+   *  wrote down in it. A folder added to the workspace gives it another word, and restarts the extensions too: the marks
+   *  its tabs were left with can't be found then. */
+  function unsentIn() {
+    const titles = (storage, prefix, unsent) => {
+      try {
+        return Object.keys(storage()).filter((key) => key.startsWith(prefix) && unsent(storage().getItem(key))).map((key) => key.slice(prefix.length));
+      } catch (_) { return []; /* refused */ }
+    };
+    return [...new Set([...titles(() => localStorage, UNSENT, Boolean),
+      ...titles(() => sessionStorage, WRITTEN, (state) => (JSON.parse(state).draft || '').trim())])];
   }
   /** The host names the mailbox with each read, and with a failed one. */
   function keepAccount(t) { if (typeof t.account === 'string' && t.account) account = t.account; }
@@ -117,7 +147,7 @@
     // the host keeps one thread tab per kind, closing clean ones; a typed, unsent draft keeps this tab open. A reply that
     // is out or failed is on record in the store and comes back on reopen, so it is not lost and need not hold the tab.
     const dirty = !out && text.value.trim() !== '';
-    if (dirty !== reportedDirty) { reportedDirty = dirty; vscode.postMessage({ type: 'dirty', on: dirty }); }
+    if (dirty !== reportedDirty && !(out && reportedDirty === null)) { reportedDirty = dirty; vscode.postMessage({ type: 'dirty', on: dirty }); }
   }
   function say(message, isError) { status.textContent = message; status.classList.toggle('error', !!isError); }
   function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10); }
@@ -699,6 +729,7 @@
     } else if (t.type === 'failed') {
       if (typeof t.error === 'string') replyFailed(t); else showFailure(t);   // a reply that failed, or a thread that couldn't be read
     } else if (t.type === 'linkRules') takeLinkRules(t.rules);
+    else if (t.type === 'typed') vscode.postMessage({ type: 'typed', typed: unsentIn() });
     else if (t.type === 'chat') showChat(t.chat === true);
     else if (t.type === 'chatNote') { if (typeof t.text === 'string') { chatNote.textContent = t.text; chatNote.hidden = !t.text; } }
     else if (t.type === 'notice') note(t.id, t.text);
@@ -717,5 +748,6 @@
     }
   });
 
-  vscode.postMessage(out ? { type: 'ready', out } : { type: 'ready' });
+  const typed = unsentIn();
+  vscode.postMessage(Object.assign({ type: 'ready' }, out ? { out } : {}, typed.length ? { typed } : {}));
 })();

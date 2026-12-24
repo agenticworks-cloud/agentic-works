@@ -22,7 +22,8 @@ function issueOf(raw, withDescription = true) {
     created: f.created, updated: f.updated, lastViewed: f.lastViewed || null, description: withDescription ? f.description || null : undefined,
   };
 }
-const commentOf = (c) => ({ id: c.id, author: person(c.author), created: c.created, updated: c.updated, body: c.body });
+// the author with its type: Needs you also judges the comments the tree and the tabs read, and an app's never counts
+const commentOf = (c) => ({ id: c.id, author: who(c.author), created: c.created, updated: c.updated, body: c.body });
 
 const AGILE = '/rest/agile/1.0';
 const NOT_A_SIGN_IN = { refresh: false };   // the Agile API: a refusal means "no Jira Software scopes", never "sign in again"
@@ -91,7 +92,7 @@ function createApi(http, auth) {
         const oldest = page.length ? page[page.length - 1].created : null;
         if (!page.length || (oldest && before(oldest, sinceIso)) || (Number.isFinite(r.total) && at >= r.total)) break;
       }
-      return out.map((c) => ({ id: c.id, author: who(c.author), created: c.created, updated: c.updated, body: c.body })).reverse();
+      return out.map(commentOf).reverse();
     },
     // changelog entries created at or after sinceIso, oldest first: Jira lists them oldest first, so read from the last page back
     async changelog(key, sinceIso) {

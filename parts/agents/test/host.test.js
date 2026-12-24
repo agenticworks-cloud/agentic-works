@@ -4325,7 +4325,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([m.perch.get(z).profile, lists()], ['', [z]], 'none used yet: no profile, and its list opens');
     v.fire({ type: 'send', sid: z, text: 'hello' }); await flush(); await flush();
     assert.strictEqual(created.length, made, 'no process is started: it has nothing to run on');
-    assert.strictEqual(v.events(z).filter((e) => e.kind === 'note').pop().text, 'This tab has no profile yet. Pick one in the footer, or add your own, then send the message again.');
+    assert.strictEqual(v.events(z).filter((e) => e.kind === 'note').pop().text, 'This tab has no profile yet. Pick one in the footer, or add one, then send the message again.');
     assert.strictEqual(v.events(z).filter((e) => e.kind === 'insert').pop().text, 'hello', 'the message goes back into the box');
     assert.deepStrictEqual([lists(), m.ui.warnings, m.ui.executed, m.ui.terminals.length], [[z, z], [], [], 0], 'the list again; no window Log In');
     // an old note's Log In, from before profiles, the tab on none still: the list as well, and nothing signed in
@@ -11255,13 +11255,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([m.globalState.get('perch.claude.newTabsOnGateway'), m.globalState.get('perch.claude.connection'), m.profiles().profiles.map((p) => p.id)], [undefined, 'subscription', ['p-0', 'p-c']], 'nothing remembered for new tabs, and no profile made');
     });
 
-    await it('Add your own, in a tab\'s list, asks for a profile for that tab', async (open) => {
+    await it('Add a profile…, in a tab\'s list, asks for a profile for that tab', async (open) => {
       const m = open(tabs({ id: 'h', profile: 'p-0' }, { id: 'x', kind: 'codex' }), { profiles: [HOME_P] }); await flush();
       const v = view(m); await flush();
       const asked = []; m.perch.addProfile = (o) => asked.push(o);
       v.fire({ type: 'addProfile', sid: 'h' }); v.fire({ type: 'addProfile', sid: 'x' }); v.fire({ type: 'addProfile', sid: 'gone' }); v.fire({ type: 'addProfile' });
-      v.fire({ type: 'addProfile', sid: 'h', open: true }); v.fire({ type: 'addProfile', open: true, name: 'Plan' });
-      assert.deepStrictEqual(asked, [{ from: 'h', vendor: 'claude' }, { from: 'x', vendor: 'codex' }, { from: '', open: true }, { from: '', open: true, name: 'Plan' }], 'the tab, and its vendor first; none for no tab; from the "+" list, for none');
+      assert.deepStrictEqual(asked, [{ from: 'h', vendor: 'claude' }, { from: 'x', vendor: 'codex' }], 'the tab, and its vendor first; none for no tab');
     });
 
     await it('a pick in the "+" list opens a tab on that profile, model and effort (note 221)', async (open) => {
@@ -11558,6 +11557,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         p.fire(bedrockAdd('Bedrock prod', { profile: '', region: 'eu-west-1' })); await until(() => panelSaid(p).some((x) => x.type === 'added'));
         const prod = m.profiles().profiles.find((x) => x.name === 'Bedrock prod');
         assert.deepStrictEqual([prod.aws, panelSaid(p).pop(), m.perch.get('h').profile], [{ profile: '', region: 'eu-west-1' }, { type: 'added', way: 'bedrock', text: 'Added Bedrock prod.' }, prod.id]);
+        // asked from the Connections page, so from no tab: saved anyway, the panel speaks of none
+        p.dispose();
+        aws = noAwsCli;
+        p = await addPanel(m, {});
+        p.fire(bedrockAdd('Bedrock page', { force: true })); await until(() => panelSaid(p).some((x) => x.type === 'added'));
+        assert.deepStrictEqual(panelSaid(p).pop(), { type: 'added', way: 'bedrock', text: 'Added Bedrock page, unchecked.' });
       } finally { globalThis.fetch = realFetch; }
     });
 
@@ -11586,52 +11591,30 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       } finally { globalThis.fetch = realFetch; }
     });
 
-    await it('Add your own… in the "+" list opens a tab on the profile once it connects, and moves none (note 221)', async (open) => {
-      const realFetch = globalThis.fetch;
-      try {
-        const m = open(tabs({ id: 'x', kind: 'codex', profile: '' }), { profiles: [HOME_P] }); await flush();
-        const v = view(m); await flush();
-        globalThis.fetch = async () => answer(200, { data: [{ id: 'gpt-x' }] });
-        v.fire({ type: 'addProfile', open: true });
-        const p = await addPanel(m), n = m.perch.sessions.length;
-        p.fire({ type: 'addProfile', name: 'OpenAI key', vendor: 'codex', way: 'openaiKey', key: 'sk-oa-1' });
-        await until(() => panelSaid(p).some((x) => x.type === 'added'));
-        const o = m.profiles().profiles.find((x) => x.name === 'OpenAI key'), s = m.perch.sessions[m.perch.sessions.length - 1];
-        assert.deepStrictEqual([m.perch.sessions.length, s.kind, s.profile, m.perch.get('x').profile], [n + 1, 'codex', o.id, ''], 'a tab on it; the tab in front stays where it was');
-        assert.deepStrictEqual(panelSaid(p).pop(), { type: 'added', way: 'openaiKey', text: 'Added OpenAI key.' });
-        assert.strictEqual(s.named, false, 'no name typed: named as any new tab');
-        // with a name typed in the list, that tab has it; the panel's profile is named in the panel
-        v.fire({ type: 'addProfile', open: true, name: 'Budget plan' });
-        p.fire({ type: 'addProfile', name: 'Second key', vendor: 'codex', way: 'openaiKey', key: 'sk-oa-2' });
-        await until(() => m.perch.sessions.length > n + 1);
-        const named = m.perch.sessions[m.perch.sessions.length - 1];
-        assert.deepStrictEqual([named.title, named.named, m.profiles().profiles.find((x) => x.id === named.profile).name], ['Budget plan', true, 'Second key']);
-        const k = m.perch.sessions.length; require('../src/profilePanel').openAdded(m.perch, { id: 'gone', vendor: 'codex' });
-        assert.strictEqual(m.perch.sessions.length, k, 'a profile no longer listed: no tab');
-      } finally { globalThis.fetch = realFetch; }
-    });
-
-    await it('an Add does what it was started for when the panel turns to another Add while its login waits (note 221)', async (open) => {
-      // ChatGPT's Log In, held; the panel turned to the other kind of Add meanwhile; then the login lands. Says how many
-      // tabs opened, whether the last is on the profile, and whether tab x moved to it
+    await it('an Add does what it was started for when the panel turns to another Add while its login waits (note 230)', async (open) => {
+      // ChatGPT's Log In, held; the panel turned to the other Add meanwhile; then the login lands. Says whether tab x
+      // moved to the profile, and how many tabs opened
       const turnedWhileWaiting = async (first, then) => {
         const m = open(tabs({ id: 'x', kind: 'codex', profile: '' }), { profiles: [HOME_P], meter: { codexLoggedIn: false } }); await flush();
         const v = view(m); await flush();
-        v.fire(first);
+        const add = { tab: () => v.fire({ type: 'addProfile', sid: 'x' }), page: () => m.commands['perch.profileAction']({ action: 'add' }) };
+        let landed; const run = m.perch.codexLoginRun.bind(m.perch); m.perch.codexLoginRun = async (pick) => { landed = await run(pick); return landed; };
+        add[first]();
         const p = await addPanel(m), n = m.perch.sessions.length;
         let release; m.box.codexLoginHold = new Promise((r) => { release = r; });
         try {
           p.fire({ type: 'addProfile', name: 'ChatGPT', vendor: 'codex', way: 'chatgpt' }); await flush(); await flush(); await flush();
-          const c = m.profiles().profiles.find((x) => x.way === 'chatgpt') || {};
-          v.fire(then); await flush();
+          const c = m.profiles().profiles.find((x) => x.way === 'chatgpt');
+          add[then](); await flush();
+          assert.strictEqual(landed, undefined, 'the login still waits as the panel turns');
           release();
-          await until(() => m.perch.sessions.length > n || m.perch.get('x').profile === c.id); await flush();
-          const last = m.perch.sessions[m.perch.sessions.length - 1];
-          return [m.perch.sessions.length - n, last.id !== 'x' && last.profile === c.id, m.perch.get('x').profile === c.id];
+          await until(() => landed !== undefined); await flush();
+          assert.strictEqual(landed, true, 'then lands');
+          return [m.perch.get('x').profile === c.id, m.perch.sessions.length - n];
         } finally { m.box.codexLoginHold = null; m.perch.dispose(); }
       };
-      assert.deepStrictEqual(await turnedWhileWaiting({ type: 'addProfile', open: true }, { type: 'addProfile', sid: 'x' }), [1, true, false], 'the "+" list\'s Add: a tab opens on it; tab x stays');
-      assert.deepStrictEqual(await turnedWhileWaiting({ type: 'addProfile', sid: 'x' }, { type: 'addProfile', open: true }), [0, false, true], 'tab x\'s Add: tab x moves to it; no tab opens');
+      assert.deepStrictEqual(await turnedWhileWaiting('page', 'tab'), [false, 0], 'the Connections page\'s Add: tab x stays');
+      assert.deepStrictEqual(await turnedWhileWaiting('tab', 'page'), [true, 0], 'tab x\'s Add: tab x moves to it');
     });
 
     await it('Use This Login, from a tab, moves the tab to it, and no sign-in waiting in another folder holds it up (Minor 6, Nit 1)', async (open) => {
@@ -12327,6 +12310,28 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const n = m.ui.terminals.length;
       p.fire({ type: 'privateSignIn', id: work.id }); await flush(); await flush();
       assert.strictEqual(m.ui.terminals.length, n, 'offered once: pressed, it is used up');
+    });
+
+    await it('the Add panel\'s sign-in in a private window moves the tab it was asked from, though the panel turns to another\'s Add (note 230)', async (open) => {
+      const m = open(tabs({ id: 'h', profile: '' }, { id: 'e', profile: '' }), { profiles: [HOME_P], config: { 'claude.executable': '/opt/claude' } }); await flush();
+      m.perch.meter.loginPollMs = 5; m.perch.meter.pagePollMs = 5;
+      m.box.browser = (o) => (o.privateWindow ? INCOGNITO : ACME_PROFILE);
+      logoutRuns(m);
+      const v = view(m); await flush();
+      v.fire({ type: 'addProfile', sid: 'h' });
+      const p = await addPanel(m);
+      p.fire({ type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' });
+      await until(() => m.ui.terminals.length);
+      const work = m.profiles().profiles.find((x) => x.name === 'Work'), folder = folderFor(work.id, m.home);
+      await lands(folder, oauth('ops@acme.example', 'a-ops', 'o-acme'));   // another account: refused, a private window offered
+      await until(() => panelSaid(p).some((x) => x.privateRetry === work.id));
+      p.fire({ type: 'privateSignIn', id: work.id }); await until(() => m.ui.terminals.length === 2);
+      v.fire({ type: 'addProfile', sid: 'e' }); await flush();   // tab e's Add, as that sign-in waits
+      const on = () => ['h', 'e'].map((id) => m.perch.get(id).profile);
+      assert.deepStrictEqual(on(), ['', ''], 'it still waits');
+      await lands(folder, oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      await until(() => on().some(Boolean)); await flush();
+      assert.deepStrictEqual(on(), [work.id, ''], 'tab h, which asked for it; tab e stays');
     });
 
     await it('the Add panel\'s sign-in in ~/.claude, refused, signs in again there in a private window (note 230)', async (open) => {
@@ -13853,12 +13858,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const x = m.perch.sessions[0];
       assert.deepStrictEqual([x.kind, x.profile], ['codex', '']);
       assert.deepStrictEqual(lists(), [{ type: 'openProfiles', sid: x.id }], 'its pill\'s list opens, where Add is');
-      assert.deepStrictEqual(v.tab(x.id).missing, { why: 'none', text: 'This tab has no profile: its messages wait for one. Click to pick one, or add your own.' });
+      assert.deepStrictEqual(v.tab(x.id).missing, { why: 'none', text: 'This tab has no profile: its messages wait for one. Click to pick one, or add one.' });
       // its message waits, back in the box, and the list opens again
       const n = created.length;
       v.fire({ type: 'send', sid: x.id, text: 'hello' }); await flush();
       assert.strictEqual(created.length, n, 'no process starts');
-      assert.strictEqual(notes(v, x.id).pop().text, 'This tab has no profile yet. Pick one in the footer, or add your own, then send the message again.');
+      assert.strictEqual(notes(v, x.id).pop().text, 'This tab has no profile yet. Pick one in the footer, or add one, then send the message again.');
       assert.strictEqual(v.events(x.id).filter((e) => e.kind === 'insert').pop().text, 'hello', 'the message, back in the box');
       assert.deepStrictEqual([lists().length, m.ui.warnings], [2, []], 'the list again; no login asked for');
       // a new Claude tab, its vendor's profile there: on it, and no list
@@ -15268,6 +15273,50 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       answer(JSON.stringify(usage(20)));
       await until(() => lastMeterMsg(v).byProfile['p-1'].text === '1.0h 65%');
       assert.deepStrictEqual([asked('work-login'), asked('next-login')], [1, 1], 'then asked, with the new login');
+    });
+
+    /** ENT, which no tab is on: its Connections row, and how often the page was told its answer may have changed. */
+    const entRow = async (m) => (await m.commands['perch.connectionState']()).rows.find((r) => r.id === 'profile:p-3');
+    const connectionRaised = (m) => m.ui.contexts.filter((c) => c[0] === 'perch.connection').length;
+    /** A window with its tabs on ~/.claude, ENT read as signed out a moment ago, as the Connections page's ask reads it. */
+    const entSignedOut = async (open, usageByToken) => {
+      const m = open(tabs({ id: 'h', profile: 'p-0' }), { profiles: [HOME_P, ENT], config: { 'claude.executable': '/opt/claude' }, meter: { usageByToken } }); await flush();
+      m.perch.meter.loginPollMs = 5;
+      keepAccounts(m, { 'p-3': { email: 'dev@acme.example' } });
+      await entRow(m);
+      await until(() => m.perch.meter.usageOf(folderIn(m, ENT)).polledAt !== null); await flush(); await flush();
+      const row = await entRow(m);
+      assert.deepStrictEqual([row.state, row.reason], ['signedOut', 'Signed out (dev@acme.example).']);
+      return m;
+    };
+
+    await it('a Sign In landing for a profile no tab is on: its Connections row follows at once, the page told (Sean, 2026-12-24)', async (open) => {
+      const m = await entSignedOut(open, { 'new-login': usage(40) }), folder = folderIn(m, ENT);
+      const w = m.perch.profileSignIn('p-3'); await flush(); await flush();
+      const n = connectionRaised(m);
+      await lands(folder, oauth('dev@acme.example', 'a-dev', 'o-acme'));
+      assert.strictEqual(await within(w), true);
+      await until(() => !m.perch.meter.usageOf(folder).error); await flush(); await flush();
+      assert.ok(connectionRaised(m) > n, 'the page told, so it asks again');
+      const row = await entRow(m);
+      assert.deepStrictEqual([row.state, row.who], ['connected', 'dev@acme.example'], 'signed in, with no Check all and no five minutes\' wait');
+      assert.deepStrictEqual(m.box.usageAsked.filter((t) => t === 'new-login').length, 1, 'asked once');
+      await m.perch.meter.poll(); await flush();
+      assert.deepStrictEqual(m.box.usageAsked.filter((t) => t === 'new-login').length, 1, 'and still in no poll, as no tab is on it');
+    });
+
+    await it('a Sign In refused and signed out, for a profile no tab is on: its row says what the sign-in found, not connected', async (open) => {
+      const m = await entSignedOut(open, { 'new-login': usage(40) }), folder = folderIn(m, ENT), runs = logoutRuns(m);
+      const w = m.perch.profileSignIn('p-3'); await flush(); await flush();
+      logIn(folder, 'new-login');
+      await until(() => !m.perch.meter.usageOf(folder).error);   // read with the login, before its account is known to be another's
+      fs.writeFileSync(path.join(folder, '.claude.json'), oauth('ops@acme.example', 'a-ops', 'o-acme'));
+      assert.strictEqual(await within(w), false);
+      assert.strictEqual(runs.length, 1, 'signed out');
+      await until(() => m.perch.meter.usageOf(folder).error === 'no-credentials'); await flush(); await flush();
+      const row = await entRow(m);
+      assert.deepStrictEqual([row.state, row.reason], ['signedOut', m.perch.signInVerdict('p-3')], 'signed out, and why');
+      assert.ok(/^The sign-in landed on ops@acme\.example, not dev@acme\.example/.test(row.reason));
     });
 
     await it('on macOS the tabs read each login from the Keychain once in a few seconds, however often they are drawn', async (open) => {

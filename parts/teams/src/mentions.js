@@ -7,11 +7,14 @@ const { mentionsUser } = require('./model');
 const KEY = 'chirp.mentions';
 const SEARCH_SIZE = 25;
 const SEEN_CAP = 500;
+const FLAGS_CAP = 50;   // of one conversation
 
 function createMentionState(memento, now = Date.now) {
   // a state kept before Needs you existed has no needsSeen: its hits are looked at once more, for Needs you. One kept
-  // before the list's look-back start was recorded has no needsSince: the next pass records one
-  const s = Object.assign({ flagged: {}, seen: [], needsSeen: [], needsSince: null, baseline: null }, memento.get(KEY) || {});
+  // before the list's look-back start was recorded has no needsSince: the next pass records one. flags holds every
+  // mention a conversation is flagged for, beside `flagged`, which has the id of one, as an older build in another
+  // window reads and writes it
+  const s = Object.assign({ flagged: {}, flags: {}, seen: [], needsSeen: [], needsSince: null, baseline: null }, memento.get(KEY) || {});
   if (!s.baseline) s.baseline = now();
   const save = () => { memento.update(KEY, s); };
   save();
@@ -22,10 +25,36 @@ function createMentionState(memento, now = Date.now) {
     if (s[list].length > SEEN_CAP) s[list] = s[list].slice(-SEEN_CAP);
     save();
   };
+  /** The mentions a conversation is flagged for: { id, time } each, and `late` as flag has it; the time of one an older
+   *  build flagged is null. */
+  const flagsOf = (convId) => {
+    if (!(convId in s.flagged)) return [];
+    const id = s.flagged[convId], kept = s.flags[convId] || [];
+    return kept.some((f) => f.id === id) ? kept : [{ id, time: null }];
+  };
+  const setFlags = (convId, list) => {
+    if (list.length) { s.flagged[convId] = list.at(-1).id; s.flags[convId] = list; } else { delete s.flagged[convId]; delete s.flags[convId]; }
+  };
   return {
-    flag(convId, messageId) { if (s.flagged[convId] === messageId) return; s.flagged[convId] = messageId; save(); },
-    clear(convId) { if (!(convId in s.flagged)) return; delete s.flagged[convId]; save(); },
-    isFlagged: (convId) => convId in s.flagged,
+    /** `time`: when the message was sent. `late`: how far he had cleared the conversation when an older one was found
+     *  there (needsYou.js's lateBy). */
+    flag(convId, id, time = null, late = null) {
+      const had = flagsOf(convId);
+      if (had.some((f) => f.id === id && (f.time || !time))) return;
+      setFlags(convId, had.filter((f) => f.id !== id).concat(Object.assign({ id, time }, late ? { late } : null)).slice(-FLAGS_CAP));
+      save();
+    },
+    clear(convId) { if (!(convId in s.flagged)) return; setFlags(convId, []); save(); },
+    /** Drops each mention for which `over(convId, flag)` holds; a conversation with none left isn't flagged any more. */
+    settle(over) {
+      let any = false;
+      for (const convId of Object.keys(s.flagged)) {
+        const had = flagsOf(convId), left = had.filter((f) => !over(convId, f));
+        if (left.length < had.length) { setFlags(convId, left); any = true; }
+      }
+      if (any) save();
+    },
+    flagsOf,
     flagged: () => Object.keys(s.flagged),
     seen: (messageId) => s.seen.includes(messageId),
     markSeen: (messageId) => remember('seen', messageId),
@@ -38,7 +67,7 @@ function createMentionState(memento, now = Date.now) {
     needsSeenFor(since) { if (s.needsSince === since) return; s.needsSince = since; s.needsSeen = []; save(); },
     baseline: () => s.baseline,
     /** Forget everything: flags, seen hits (both lists) and the baseline (signing out, or another account). */
-    reset() { s.flagged = {}; s.seen = []; s.needsSeen = []; s.needsSince = null; s.baseline = now(); save(); },
+    reset() { s.flagged = {}; s.flags = {}; s.seen = []; s.needsSeen = []; s.needsSince = null; s.baseline = now(); save(); },
   };
 }
 
@@ -141,9 +170,10 @@ async function searchHits({ api, g, me, state, log }) {
  * him, its channel is flagged and `onMention` is told, each only for what the hit was new to. A hit that fails to fetch
  * stays unseen, so the next pass tries it again; one that is gone (404) is a reply, found through its thread
  * (findReply), or set aside when it is nowhere. A `since` other than the last one looks at the hits within it once more,
- * for Needs you. `log` gets a line per hit looked at, saying which search found it.
+ * for Needs you. `lateBy(convId, { id, time })` is asked as a channel is flagged, for the flag's `late`. `log` gets a line
+ * per hit looked at, saying which search found it.
  */
-async function scanChannelMentions({ api, g, me, state, since = null, onMention = null, log = () => {} }) {
+async function scanChannelMentions({ api, g, me, state, since = null, onMention = null, lateBy = () => null, log = () => {} }) {
   const hits = await searchHits({ api, g, me, state, log });
   const needsToo = since !== null && !!onMention;
   if (needsToo) state.needsSeenFor(since);
@@ -168,9 +198,10 @@ async function scanChannelMentions({ api, g, me, state, since = null, onMention 
     const him = !!(message && mentionsUser(message, me.id));
     log(`${where}, ${replyToId ? `a reply in ${replyToId}` : 'a post'}, mentions him: ${him ? 'yes' : 'no'}`);
     if (!him) continue;
-    if (forFlags) state.flag(`channel:${h.teamId}/${h.channelId}`, h.messageId);
+    const conv = `channel:${h.teamId}/${h.channelId}`, time = message.createdDateTime;
+    if (forFlags) state.flag(conv, h.messageId, time, lateBy(conv, { id: h.messageId, time }));
     if (forNeeds) onMention({ teamId: h.teamId, channelId: h.channelId, message, replyToId });
   }
 }
 
-module.exports = { createMentionState, channelHits, nameQuery, MENTIONED_QUERY, fromMe, parentFromLink, findReply, scanChannelMentions, SEEN_CAP, SEARCH_SIZE, NEWEST_POSTS, KEY };
+module.exports = { createMentionState, channelHits, nameQuery, MENTIONED_QUERY, fromMe, parentFromLink, findReply, scanChannelMentions, SEEN_CAP, FLAGS_CAP, SEARCH_SIZE, NEWEST_POSTS, KEY };

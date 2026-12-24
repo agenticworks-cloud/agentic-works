@@ -11,7 +11,9 @@ agreed is marked *(Sean)*; what I decided is marked *(my call)*, for him to chec
 Email's Needs you, which this follows where it can, is [note 320](320-email.design.md). The calls made while planning
 the build are in [Settled while planning](#settled-while-planning-2026-12-11), and those made while building it in
 [Settled while building](#settled-while-building-2026-12-11). Each row's TL;DR, made ahead by a small model, came on
-2026-12-17 with [note 630](630-needs-you.ready-ahead.md): [A TL;DR ahead](#a-tldr-ahead-2026-12-17), below.
+2026-12-17 with [note 630](630-needs-you.ready-ahead.md): [A TL;DR ahead](#a-tldr-ahead-2026-12-17), below. Since
+2026-12-23 a row and its chat's own line are one alert, and a row he has read leaves unless it asks him something:
+[One alert](#one-alert-2026-12-23), below.
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-11-teams-needs-you.md`; the last commit that has it is
 `adec478f`. There is no PR: works7 was merged locally into main in `4fc66b24` and included in 1.1.39.
@@ -44,7 +46,8 @@ The same chat shows two things a rule for chats has to handle:
   - A channel lands in it when a post @mentions him, whichever way the switch is set.
 - **What takes a chat back out** *(Sean: "yes", to my proposal)*:
   - A one-to-one chat or a mention leaves when he posts in that chat after it, or clears it, as in Email. Opening or
-    reading it doesn't take it out.
+    reading it doesn't take it out. *(Changed on 2026-12-23: once he has read it, it leaves unless it asks him
+    something. [One alert](#one-alert-2026-12-23), below.)*
   - A group chat's new messages, with the switch off, leave once he has read them.
 
 ## Goals
@@ -52,7 +55,8 @@ The same chat shows two things a rule for chats has to handle:
 - A message waiting on Sean in a chat raises the badge at the next poll (30 seconds while the window is focused).
   That holds whether the message @mentions him, or is new in a group chat with the switch off, which covers a name
   typed in the text.
-- A one-to-one or an @mention that he has read but not answered stays in Needs you until he answers or clears it.
+- A one-to-one or an @mention that he has read but not answered stays in Needs you until he answers or clears it. (Since
+  2026-12-23, one that asks him something.)
 - The switch is one click away in the Teams sidebar.
 - The badge shows in every window from the start, before the Teams sidebar has been opened *(my call)*.
 
@@ -75,7 +79,8 @@ The same chat shows two things a rule for chats has to handle:
 
 - **A folder that fills with chatter.** That is why a group chat's new messages leave once read, not once answered.
 - **A Clear that holds in one window and not another**, or a badge that differs between windows of one editor.
-- **Changing the Chats list.** Its bold, red @ and pulse stay as they are.
+- **Changing the Chats list.** Its bold, red @ and pulse stay as they are. (Until 2026-12-23: now they end with the row,
+  [One alert](#one-alert-2026-12-23), below.)
 
 ## What there is today
 
@@ -115,24 +120,25 @@ is skipped when working out who spoke last *(my call)*.
 
 1. **A one-to-one chat where the other person spoke last** *(Sean)*.
    - It leaves when he posts in the chat *(Sean)*, or clears it.
-   - Opening or reading it doesn't take it out *(Sean)*.
+   - Once he has read it, it leaves unless it asks him something *(Sean, 2026-12-23: One alert, below; until then
+     opening or reading it didn't take it out)*.
    - A clear holds until the other person's next message, which brings it back *(my call, as in Email)*.
 2. **A group chat with a message that @mentions him**, whichever way the switch is set *(Sean)*.
    - It leaves when he posts in the chat after that message *(Sean)*, or clears it.
-   - Opening or reading it doesn't take it out.
+   - Once he has read it, it leaves unless it asks him something, as in rule 1.
    - A later message that @mentions him brings it back, even after a clear.
 3. **A group chat with a new message, while the switch is off** *(Sean)*: a message from a person that Teams' read
    time for him hasn't reached.
    - It leaves once he has read it, here or anywhere in Teams *(Sean)*, once he posts after it, or once he clears it.
    - When one chat has both a mention and new messages, the mention's rule holds, so reading alone doesn't take it out
-     *(my call)*.
+     while the mention asks him something *(my call)*.
 4. **A channel with a post that @mentions him**, found by the channel search *(Sean)*. A reply that does counts too
    (since 1.1.54 read through its thread, and there are two searches:
    [note 310](310-teams.design.md#channel-mentions-the-first-name-replies-and-the-ismentioned-search-2026-12-22)).
    - It leaves when he replies in that post's thread, or posts in the channel after it *(my call: the channel's
      "posting after it")*, or clears it.
-   - Opening the channel no longer takes it out of Needs you. It still stops the pulse in Teams and Channels, as
-     today.
+   - Opening the channel stops the pulse in Teams and Channels, as today. It takes the row out too when its tab shows
+     the mention, unless that asks him something (since 2026-12-23: One alert, below; until then it never did).
 
 Since 2026-12-20, someone else's reply that quotes one of his messages is a mention of him too, in rules 2 and 4 and
 wherever else a mention counts (*A reply that quotes him*, below).
@@ -152,7 +158,8 @@ Also *(my calls)*:
   - new messages by Teams' read time, within the last 7 days;
   - channel mentions among the channel search's first results within the last 7 days.
 - **What changes for everyone**, since mentions only stays the default: unanswered one-to-ones now count, and an
-  @mention now counts until he answers or clears it, not only while it's unread.
+  @mention now counts until he answers or clears it, not only while it's unread (since 2026-12-23 while it asks him
+  something).
 
 ## The switch
 
@@ -219,8 +226,9 @@ Also *(my calls)*:
   pulse: the pulse stays in Chats.
 - **Clicking a row** opens the chat or channel in its tab, as from Chats.
 - **Clear** is a button on the row, on hover, as in Email *(my call)*. Its tooltip is Email's: "Clear: done, or not
-  for me". The row goes at once, and within seconds in his other windows and editors.
-- **The chat stays in Chats too**, looking as it does today.
+  for me". The row goes at once, and within seconds in his other windows and editors. Since 2026-12-23 the chat's own
+  line goes quiet with it, and the chat is marked read in Teams (*One alert*, below).
+- **The chat stays in Chats too**, looking as it does today (since 2026-12-23, quiet once its row is cleared).
 
 ## How it works
 
@@ -264,7 +272,8 @@ Also *(my calls)*:
   in the new look-back are fetched once more, as at the first start.
 - **The records hold facts, not the switch's answer.**
   - Each says why the chat is in: the other person spoke last, a mention, or new messages. It holds the message that
-    keeps it there and that message's time, and how far the chat has been answered, read or cleared.
+    keeps it there and that message's time, and how far the chat has been answered, read or cleared; since 2026-12-23
+    also how far it is done with, having been read (`done`: *One alert*, below).
   - Every window records all three kinds of fact, whatever its own switch. It shows and counts the rows by its own
     switch.
 - **A record only moves forward.** A window may have read Graph before another window saw a newer answer, read or
@@ -287,7 +296,8 @@ Also *(my calls)*:
 - **Answering from the Teams part's own message box** takes the chat's row out at once, and the next poll confirms it.
 - **A clear** records the message it covers. A newer message that counts brings the row back.
 - **What he does in the part writes to the folder only while the folder names the account shown:** marking a chat read
-  by opening it, answering from the part's own box, and Clear.
+  by opening it (since 2026-12-23, a channel's mention too, when its tab shows it), answering from the part's own box,
+  and Clear.
 - **A deleted message:** a chat whose last message is deleted, while its record still holds that message (as the
   newest from the others, or as the mention), is read at the next poll, and the row takes the next older message that
   counts, or goes. A read that fails is tried again at each poll, and the deleted words show until one works. A
@@ -335,8 +345,8 @@ A one-to-one: opened, answered from his phone, then back with a newer message an
    |-- Ben's chat: last from Ben ->|                          |                             |
    |                             |-- write: spoke last, Ben's>|-- watch: changed ---------->| row, badge 1
    |                             | row, badge 1               |                             |
-   |   (Sean opens Ben's chat in window A)                    |                             |
-   |<-- mark read for Sean ------| the record stays: reading doesn't take a one-to-one out    |
+   |   (Sean opens Ben's chat in window A: it asks him something)                           |
+   |<-- mark read for Sean ------| the row stays: he has read it, not answered it             |
    |   (Sean replies from his phone)                          |                             |
    |<-- GET /me/chats -----------|                            |                             |
    |-- Ben's chat: last from Sean ->|                         |                             |
@@ -356,7 +366,7 @@ A one-to-one: opened, answered from his phone, then back with a newer message an
 - **No new Microsoft permission.** Everything above is read with what the Teams part already asks for: chats and their
   messages, and channel posts and their replies.
 - **Tests never touch the real `~/.config/agentic-works`.** The records' folder can be set by the tests.
-- **The Chats list, the mention pulse and the red @ are unchanged.**
+- **The Chats list, the mention pulse and the red @ are unchanged** (until 2026-12-23: *One alert*, below).
 - **Public repository.** No company names. Examples use Acme Works, Example, and made-up people.
 
 ## Left to the builder
@@ -465,7 +475,8 @@ My calls, made while planning the build. Those that change a section are in it t
 4. **What stops a poll's reads:** a 429 or 503, being offline, or Graph not answering in time. Any other failure (a
    403 or 404) skips only its own chat, whose record stays as it was; one read serves both lists, so that chat's
    unread count in Chats waits for the next poll too, where today the whole poll failed.
-5. **A Clear** covers the newest message the record knows of in that chat or channel.
+5. **A Clear** covers the newest message the record knows of in that chat or channel. (Since 2026-12-23, what he saw:
+   *One alert*, below.)
 6. **A channel row is checked** on each channel pass with three reads: the message that keeps it there (deleted,
    gone or refused: the row goes), the 20 newest replies in its thread, and the channel's 20 newest posts.
 7. **Channel search hits that Teams and Channels had already looked at** before Needs you existed are fetched once
@@ -581,6 +592,171 @@ the chat was not blinking?", then "yes" to counting such a reply as an @mention.
     doesn't count.
   - A channel reply that quotes him counts only when a channel search finds it (since 1.1.54 there are two, for his
     first name and `IsMentioned:true`).
+
+## One alert (2026-12-23)
+
+*(Sean: "many cases, for example, the ms teams sidebar, when you get an alert, it goes into need you folder and
+becomes an alert on the chat. atm, when i clear it up in needs you folder, it does not clear up the alert on the teams
+chat line, vice versa. suggest", then "yes" to the two rules below.)*
+
+Built on works6g, from local main at `0d5de817`, merged locally into main in `93be2202` and included in 1.1.57. Jira's
+and Confluence's half is in [note 621](621-needs-you.jira.md#one-alert-2026-12-23). In Email nothing changes: a row in
+Needs you is its only alert.
+
+**Why.** One message showed as two alerts, and neither knew of the other:
+
+- **the row in Needs you,** from the records every window shares, until he answered or cleared it;
+- **the conversation's own line** in Chats, or in Teams and Channels: bold with a number, by Teams' read time, and a
+  red @ that pulses, by flags each editor keeps, until he opened it.
+
+So a row he cleared left its chat bold until he opened that too, and a chat he opened left its row until he cleared it.
+Clearing was most of what he did with one-to-ones: of 15 in his records and counts (December 7 to 18 and 20 to 23), he
+cleared 12 and answered 2. Of 9 @mentions he answered 8.
+
+**The rules** *(Sean)*:
+
+1. **Clearing the row, or answering anywhere, ends the alert on the line too:** a chat's bold, number and pulsing @, and
+   a channel's @.
+2. **Reading it ends both, unless it asks him something.** Then the row stays until he answers or clears it. What asks
+   him something is the verdict the small model already gives with the TL;DR ([note 610](610-needs-you.rules.md)), so
+   this adds no run.
+
+The second changes what he decided on 2026-12-11, that opening a chat never takes its row out, and keeps it for the
+messages it was for.
+
+**When he clears a row** *(my calls, but where marked)*:
+
+- **The line goes quiet at once,** and within a second in his other windows and editors. A chat's line goes by Teams'
+  read time or by how far he cleared, whichever is later. A newer message makes it bold again.
+- **Clear covers what he saw:** the message the row was drawn for, and the plain messages after it that the chat's own
+  line had by then, up to the last one it showed. The page sends the time of the row's message with the click, as
+  Clear all does. A message that came since and wasn't drawn yet stays, in a row of its own and on the line.
+- **The chat is marked read in Teams too** *(Sean, told that whoever sent it may then see "Seen", as when he opens the
+  chat here)*, so his phone goes quiet. *Not for you*'s Clear all does the same for each chat it clears.
+  - **Only over what he cleared.** Teams marks a whole chat, up to that moment. So the window he clicked in asks for a
+    poll at once (with one out already, that one does), and at its end reads the chat's newest 50 messages once more,
+    right before the mark. It marks the chat when those go back to the row he cleared and nobody else has written since.
+    Otherwise it marks nothing, and the row and the line show what that read found.
+  - **An @mention found only by that last read,** between the row's message and the last one the Clear covered, was
+    never shown to him: a poll reads 20 messages, and it lay under more. It is a row now, with its @ and a bold line,
+    and nothing is marked. The record keeps how far he had cleared by then (`missed`), so that doesn't cover it.
+  - **An app's message or an event** after the row's message (a meeting that ended, someone added) has no row of its
+    own. It counts as cleared when the line already showed it at the click, and in his other windows once the chat is
+    marked.
+  - **With Teams too busy or out of reach,** the chat goes last and is tried again at the next polls, three times in
+    all, and never inside a wait Teams asked for. Any other refusal is logged and not tried again. The chat then stays
+    unread in Teams, and quiet here up to what he cleared. So it does when the window closes first, and when the chat
+    isn't in the list the poll reads (past the first 50, before *More chats…*).
+  - **Rows cleared before this was built** make their lines quiet here too, and mark nothing in Teams.
+- **Once Teams has it read, Teams' word stands alone again,** so a chat he marks unread in Teams is bold here.
+- **The @ stays while any mention of him waits.** Each keeps a flag of its own, up to 50 in a conversation, with when it
+  was sent. It ends once he has cleared, answered or read as far as that message, wherever he did, or when the message
+  is deleted. One an older build flagged has no time, and takes the record's when the record's newest mention is that
+  message; else it ends when he opens the conversation, as before.
+- **In a channel an answer, or a look at its tab, ends only the @ of the mention Needs you has,** since he answers and
+  reads threads one by one. Clear ends the @ of every mention found there by then. One that the search finds only after
+  he had cleared a later one keeps its @ until he opens the channel or clears later still: he never saw it.
+- **A channel mention that the search finds only after he wrote in another thread there** isn't answered by that: it
+  is a row and has its @, in every window. The record keeps how far he had written by then (`missed`). Before, it had
+  its @ alone and never came into Needs you. One older than the mention the record has still has its @ alone. The
+  check that follows the search takes both away when he had answered it in its own thread by then, or had posted in
+  the channel after it.
+
+**When he reads it** *(my calls, but where marked)*:
+
+- **Read means as far as the row's message,** by Teams' own read time: in its tab here, on his phone, or anywhere else.
+- **The row goes once the verdict on that message is no, or unsure** *(Sean)*, from Needs you and from *Not for you*
+  alike. The record keeps it (`done`), so it goes in every window and editor.
+- **It stays while anything waits for him,** in that message or in an earlier one he has neither answered nor cleared
+  since. That is a message the verdict says asks him something, one a question keeps up whatever the verdict
+  ([note 610](610-needs-you.rules.md), *Which rows go to the fold*), an earlier @mention with a question mark in it,
+  and one he said Needs me for. A run judges only the newest message, and its verdict takes the place of the one
+  before, so the record keeps the time of the latest that asked (`asked`). The row is where its latest verdict puts it:
+  it can wait in *Not for you*.
+- **An answer he gives on his phone** ends an ask in a one-to-one also when they have written again before the next
+  poll: while an ask waits there, a new last message has the chat read once. The list alone has only that last
+  message.
+- **It stays until it is judged** *(Sean)*. One he read before its verdict came goes when that comes.
+- **Only while rows are judged.** With *Not for you*, the TL;DRs or the Agents part off, reading takes out only a group
+  chat's new messages, as before. A row that left by being read stays out when one of those is switched off later.
+- **A newer message that counts brings the row back,** and is judged afresh.
+- **Its TL;DR stays in Ask and in the chat's copy,** since he has just opened the chat. A cleared row's goes, as before.
+- **A channel has no read time in Teams.** Its mention counts as read when the channel's tab is in front of him and
+  shows it: a post, or one of the last two replies, which a post's card shows unasked. For a reply farther up its
+  thread the row waits for his answer or Clear.
+- **The counts** have `teams.<rule>.read.up` and `teams.<rule>.read.fold` for a row that left this way
+  ([note 610](610-needs-you.rules.md#built)). Which of the two goes by its verdict, not by where this window had drawn
+  it, so two windows that heard the verdict at different times count it alike. A group chat's new messages, which always
+  left once read, aren't counted.
+
+**A line with no row** is as it was: with mentions only on, a group chat's new messages are bold in Chats alone, until
+he reads them.
+
+A one-to-one cleared, then a newer message in it read:
+
+```
+ Graph                    Teams part (window A)        needs/ folder                 Teams part (window B)
+   |                             |                            |                             |
+   |   (Ben's chat has a row in Needs you, and is bold in Chats, in both windows)           |
+   |                             | Sean clears the row        |                             |
+   |                             |-- write: cleared --------->|-- watch: changed ---------->| row gone, line quiet
+   |                             | row gone, line quiet       |                             |
+   |<-- GET /me/chats, now ------|                            |                             |
+   |-- Ben's chat: unread ------>|                            |                             |
+   |<-- GET its newest 50 -------|                            |                             |
+   |-- nothing newer ----------->|                            |                             |
+   |<-- mark read for Sean ------|                            |                             |
+   | [Ben has written since: nothing is marked; the row is back and the line bold, in both] |
+   | [429, or offline: tried again at the next polls, three times in all; the line stays quiet]
+   |                             |                            |                             |
+   |<-- GET /me/chats -----------|                            |                             |
+   |-- Ben's chat: a newer message ->|                        |                             |
+   |                             |-- write: spoke last, newer>|-- watch: changed ---------->| row, line bold
+   |                             | row, line bold             |                             |
+   |   (Sean opens the chat in window A)                      |                             |
+   |<-- mark read for Sean ------|-- write: read ------------>|-- watch: changed ---------->| line quiet
+   |                             | line quiet                 |                             |
+   | [the verdict is no or unsure: done is written, and the row goes in both]               |
+   | [yes, a question, or Needs me: the row stays until he answers or clears it]            |
+   | [not judged yet: the row stays until its verdict comes]  |                             |
+```
+
+**Where it is:** the rules are in `needsYou.js`: `clearedAt` (what a Clear covers), `clearedAll` (whether that is all
+there is), `answeredTo` and `clearedTo` (what his own message answers and his Clear covers), `missedUnder` (an
+@mention a Clear covered unseen), `readTo`, `mentionOver` and `lateBy` (the line), `askAt` and `doneAt` (reading).
+`needsCheck.js` writes `done` (`settle`) and hands each line its record (`record`). `mentions.js` keeps the flags.
+`extension.js` gives each chat's line its read time (`readOf`) and marks the cleared chats read (`markReadSoon`,
+`markCleared`), in the poll that `poller.js`'s `soon` asks for. `conversation.js` says what a channel's tab shows
+(`showsMessage`).
+
+**The tests:** a Teams test file may now take 120 seconds, not 60, since the limit is on a whole file too and the
+host's takes about a minute.
+
+**Known limits:**
+
+- **An ask with no question mark** leaves once he has read it, when the model takes it for one that asks nothing, or
+  can't tell. So does one in an earlier message, when the newest came before that one was judged.
+- **A message that lands between the last look and its mark,** a fraction of a second, is marked read in Teams with the
+  rest. Its line isn't bold, and its row, if it has one, goes as a read one's does.
+- **When the newest message is deleted after it was judged,** the older one its row falls back to has no verdict any
+  more. That row waits for his answer or Clear, though he has read it.
+- **A chat he clears here and marks unread in Teams before the next poll** stays quiet here.
+- **In a one-to-one, a plain message after a question he cleared but didn't answer** keeps its row once read: the
+  verdict's question mark is looked for in all since his last answer, as before.
+- **With two windows,** an older mention in a channel that he cleared in the first can show its @ in the second, when
+  that one's search finds it only afterwards. It ends as he opens the channel there.
+- **With an older build in another window,** an ask that build judged is lost when it replaces the verdict itself. A
+  channel mention that build finds first, after he wrote in another thread there, has no row here either.
+- **More than 50 messages above an @mention he hasn't seen:** a Clear that covers the last of them quiets that mention
+  here. The chat stays unread in Teams.
+- **An older @mention under the row's** goes with the row he clears: the row shows only the newest.
+- **An ask that waits keeps its row though nothing waits any more** when its sender deletes it, or when he has
+  answered it in its own thread of a channel and a later mention there asks nothing. The other way round, an ask in a
+  channel found late under a later mention goes as he reads that one, when he had written in another thread since.
+- **A channel's @ can stay after he has answered every mention there in Teams,** until he opens the channel here, as
+  before: only the answer to the mention Needs you has is looked for.
+- **Two polls side by side** (Refresh beside the poller's own) can show a line bold without its number and @ for a
+  moment.
 
 ## Later
 

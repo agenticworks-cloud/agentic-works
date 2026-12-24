@@ -117,7 +117,7 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
   </section>
 
   <p class="muted" id="codexNote">Only using Codex? Click Not Now, then open a Codex tab: its profile pill adds a ChatGPT sign-in, an OpenAI API key or Bedrock.</p>
-  <p class="muted" id="switchNote" hidden>Using your own Claude subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add your own…; a Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock.</p>
+  <p class="muted" id="switchNote" hidden>Using your own Claude subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add a profile…; a Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock.</p>
 
   <label id="terminalRow"><input type="checkbox" id="terminal"> <span>Use for <code>claude</code> in the terminal too (writes <code>~/.claude/settings.json</code>)</span></label>
 

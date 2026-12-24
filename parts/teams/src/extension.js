@@ -8,11 +8,12 @@ const { createDeviceCodeAuth } = require('./deviceCode');
 const { createGraph, GraphTimeout } = require('./graph');
 const api = require('./api');
 const { createPoller } = require('./poller');
+const { createChatNames } = require('./chatNames');
 const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
-const { fromPerson, hideRecord, tldrMessages, reasonOf, asksQuestion, nameCalls, tldrOf: recordTldr } = require('./needsYou');
+const { fromPerson, hideRecord, tldrMessages, reasonOf, asksQuestion, nameCalls, tldrOf: recordTldr, later, readTo, mentionOver, lateBy, clearedAll } = require('./needsYou');
 const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
 const { createCounts } = require('./counts');
 const { Sidebar } = require('./sidebar');
@@ -34,6 +35,7 @@ const { createReminderHost } = require('./reminderHost');
 const { bellOf } = require('./reminders');
 
 const CHAT_LIST_MS = 30000;
+const CHAT_NAMES_MS = 2 * 60 * 1000;   // how often the list of chat names is looked at, and how long after a start first
 const CHECK_PARALLEL = 4;
 const LISTS_KEY = 'chirp.lists';
 const OPEN_TABS_KEY = 'chirp.openTabs.v1';   // workspaceState: the conversation tabs open in this workspace (savedTabs.js)
@@ -46,6 +48,7 @@ const LOST = 'Signed out: sign in again';
 const UNREACHABLE = "Couldn't reach Microsoft. Check the connection and sign in again.";
 const TEAMS_MS = 1800000;
 const MENTIONS_MS = 60000;
+const MARK_TRIES = 3;   // a chat he cleared, marked read in Teams: when Teams is too busy or can't be reached (note 620)
 const OFFLINE = 'Offline, retrying';
 const FRESH_MS = 8000;   // a fresh connection answer waits this long for Microsoft: below the root's 10 s (note 110, calls 23, 47)
 const STOPPED = "The Teams view's chats and channels.";
@@ -90,6 +93,7 @@ function activate(context, deps = {}) {
   const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
   const cacheDir = deps.cacheDir || path.join(os.homedir(), '.cache', 'agentic-works');   // shared with Agentic Works' other parts
   const copiesDir = path.join(cacheDir, 'copies', 'teams'), currentFile = path.join(cacheDir, 'current.teams');
+  const chatNames = createChatNames({ file: path.join(cacheDir, 'chat-names.teams'), list: (pages) => api.listChats(g, pages), hide: hideShort, enabled: () => cfg('agentFiles') !== false, now: () => now(), log: (m) => log(m) });
   const isFocused = () => vscode.window.state.focused;
 
   // channels: 'enabled' | 'off' | 'failed' | 'forbidden'; signIn: null | { stage, userCode?, verificationUri? }
@@ -263,9 +267,22 @@ function activate(context, deps = {}) {
       const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
       return c ? `${t.name} › ${c.name}` : null;
     },
+    lineShown: (key) => {
+      const c = s.chats.find((x) => chatKey(x.id) === key);
+      return c && c.lastMessagePreview ? c.lastMessagePreview.createdDateTime : null;
+    },
     // the badge counts Needs you's rows only; the fold's go to the page as `folded` (note 610)
     onView: (v) => {
-      needsBadge = v.badge; showBadge(); sidebar.update({ needs: { rows: v.rows, folded: v.folded, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked } });
+      needsBadge = v.badge; showBadge();
+      // the conversations' own lines follow their records (note 620, "One alert"): a chat another window knows to be read
+      // further than this one's list says, and an @ that is over. A chat opened here is read up to now in the list, and in
+      // its record only as far as its tab shows: an event after that would light the line again
+      for (const { key, read } of v.moved) {
+        const c = s.chats.find((x) => chatKey(x.id) === key);
+        if (c) c.viewpoint = Object.assign({}, c.viewpoint, { lastMessageReadDateTime: later(model.readTime(c), read) });
+      }
+      mentions.settle((key, flag) => mentionOver(needs.record(key), flag));
+      sidebar.update({ needs: { rows: v.rows, folded: v.folded, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked }, chats: chatRows(), teams: teamRows() });
       tldrFiles(v);
     },
   });
@@ -278,11 +295,28 @@ function activate(context, deps = {}) {
     claims: createClaims({ dir: path.join(configDir, 'teams', 'needs', 'claims'), now, may: () => !userOut() && !s.signedOut }),
     wanted: () => needs.tldrWanted(), ready: tldrReady, run: runTldr, log: tldrLog,
   });
-  sidebar.onClear((key) => needs.clear(key));
+  sidebar.onClear(({ key, at }) => { if (needs.clear(key, at)) markReadSoon([{ key, at }]); });
   // Not for you (note 610): Needs me brings a row of the fold back up, and Clear all clears the fold's rows, each only
   // while its message is still the one the page showed it for
   sidebar.onNeedsMe(({ key, at }) => needs.needsMe(key, at));
-  sidebar.onClearAll((rows) => needs.clearAll(rows));
+  sidebar.onClearAll((rows) => { const cleared = needs.clearAll(rows); markReadSoon(rows.filter((r) => cleared.includes(r.key))); });
+  // A chat he clears is marked read in Teams too (note 620, "One alert"), if Teams still has it unread: kept here, by id,
+  // with the times of the row's message (`at`) and of the last its line showed at the click (`shown`), and the tries left, until the end of the
+  // poll asked for now (markCleared). Its line counts as read from the click on (readOf), and the number it had is of
+  // what he cleared
+  const toMark = new Map(), marking = new Set();   // marking: those being marked now
+  function markReadSoon(rows) {
+    const atOf = new Map(rows.map((r) => [r.key, r.at]));
+    const unread = s.chats.filter((c) => atOf.has(chatKey(c.id)) && model.isUnread(c, s.me && s.me.id));
+    if (!unread.length) return;
+    for (const c of unread) {
+      toMark.delete(c.id);   // one cleared again goes last, also while its first mark is out
+      toMark.set(c.id, { at: atOf.get(chatKey(c.id)), shown: c.lastMessagePreview.createdDateTime, left: MARK_TRIES });
+      s.counts.delete(c.id);
+    }
+    sidebar.update({ chats: chatRows() });
+    chatPoller.soon();
+  }
   // More chats…: one more page of 50, read by the next poll, now if none is running
   sidebar.onMore(() => { if (!s.moreChats || s.signedOut) return; s.chatPages++; chatPoller.kick(); });
   // every Sign Out, settings change or account change starts a new generation; poll results from an older one are dropped
@@ -314,9 +348,17 @@ function activate(context, deps = {}) {
   // signed in, Needs you shows the account once it is known: a start offline learns it here, not in authenticated()
   async function ensureMe() { if (!meFetched) { s.me = await api.me(g); meFetched = true; if (faces) faces.setMe(s.me && s.me.id); if (!s.signedOut && s.me) { needs.show(s.me.id); if (!signingIn) startReminders(); } } return s.me; }   // in a sign-in, signedIn() starts them, after authenticated() has dropped another account's
 
+  /** The read time a chat's line goes by: Teams' own, or as far as he cleared its row (note 620, "One alert"). One still
+   *  to be marked read in Teams is read already, also an event or an app's message after what the row had. */
+  function readOf(c) {
+    const r = needs.record(chatKey(c.id)), want = toMark.get(c.id), last = c.lastMessagePreview;
+    return want && last && clearedAll([last], r, want.shown) ? last.createdDateTime : readTo(r, model.readTime(c));
+  }
+  /** Whether a conversation's line has its @: flagged for a mention not answered, read or cleared since. */
+  const calledIn = (key) => mentions.flagsOf(key).some((flag) => !mentionOver(needs.record(key), flag));
   function chatRows() {
     const meId = s.me ? s.me.id : null;
-    return s.chats.filter((c) => !isUnwritten(c)).map((c) => model.chatRow(c, meId, { mention: mentions.isFlagged(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null, hide: hideShort }));
+    return s.chats.filter((c) => !isUnwritten(c)).map((c) => model.chatRow(c, meId, { mention: calledIn(chatKey(c.id)), unreadCount: s.counts.get(c.id) ?? null, hide: hideShort, read: readOf(c) }));
   }
   /**
    * Nobody wrote in it, as its read found for the last message it still has (note 310, "Chats nobody wrote in"): a 1:1
@@ -343,12 +385,53 @@ function activate(context, deps = {}) {
   /** An unread chat whose last message changed, and its newest messages: does it mention Sean, and how many are unread? */
   function checkChat(c, me, messages) {
     const last = c.lastMessagePreview;
-    const read = c.viewpoint && c.viewpoint.lastMessageReadDateTime;
+    // as far as he has cleared, not readOf: under an app's post he cleared too there may be a mention nobody knew of
+    const read = readTo(needs.record(chatKey(c.id)), model.readTime(c));
     const fresh = messages.filter((m) => !read || Date.parse(m.createdDateTime) > Date.parse(read));
-    const hit = fresh.find((m) => model.mentionsUser(m, me.id));
-    if (hit) mentions.flag(chatKey(c.id), hit.id);
+    for (const m of fresh) if (model.mentionsUser(m, me.id)) mentions.flag(chatKey(c.id), m.id, m.createdDateTime);
     s.counts.set(c.id, model.unreadCount(messages, read, me.id));
     s.lastPreview.set(c.id, last && last.id);
+  }
+
+  /**
+   * The chats he cleared, marked read in Teams, one after another, at a poll's end; also those he clears meanwhile.
+   * Teams marks all it has by then, so each chat's newest messages are read right before: it is marked when they go back
+   * to the row he cleared, nobody has written since (clearedAll), and none under it mentions him unseen (missed), else its row and its line are what that read found.
+   * Teams too busy, out of reach, or the sign-in lost: returned, for the poll to end with, and the chat goes last, while
+   * it has tries left. Any other failure is logged, and the chat left as Teams has it.
+   */
+  async function markCleared(me, g0, alive) {
+    for (const [id, want] of toMark) {
+      if (marking.has(id)) continue;   // a poll beside this one (Refresh) is at it
+      const c = s.chats.find((x) => x.id === id);
+      let messages = null, marked = false, failed = null;
+      if (c && model.isUnread(c, me.id)) {
+        marking.add(id);
+        try {
+          ({ messages } = await api.chatMessages(g, id));
+          const r = needs.record(chatKey(id));
+          if (g0 === gen && !needs.missed(chatKey(id), want.at, messages, me.id, alive) && clearedAll([c.lastMessagePreview, ...messages], r, want.shown, me.id)
+            && messages.some((m) => Date.parse(m.createdDateTime) <= Date.parse(want.at))) {
+            await api.markChatRead(g, id, me.id, auth.tenantId());
+            marked = true;
+          }
+        } catch (e) { failed = e; }
+        marking.delete(id);
+        if (g0 !== gen) return null;
+      }
+      if (toMark.get(id) === want) toMark.delete(id);   // else he has cleared it again
+      if (stopsReads(failed)) {
+        if (--want.left && !toMark.has(id)) toMark.set(id, want);
+        return failed;
+      }
+      if (failed) log(failed);
+      if (marked) needs.marked(chatKey(id), want.shown);
+      else if (messages) {
+        checkChat(c, me, messages);
+        needs.judge(c, messages, me.id, alive);
+      }
+    }
+    return null;
   }
 
   async function pollChats() {
@@ -360,7 +443,7 @@ function activate(context, deps = {}) {
     const todo = [];
     for (const c of chats) {
       const last = c.lastMessagePreview;
-      if (!model.isUnread(c, me.id)) { mentions.clear(chatKey(c.id)); s.counts.delete(c.id); s.lastPreview.set(c.id, last && last.id); continue; }
+      if (!model.isUnread(c, me.id, readOf(c))) { mentions.clear(chatKey(c.id)); s.counts.delete(c.id); s.lastPreview.set(c.id, last && last.id); continue; }
       if (s.lastPreview.get(c.id) !== (last && last.id)) todo.push(c);
     }
     // the list shows at once; the reads follow, a few at a time, and update the rows when done
@@ -368,6 +451,7 @@ function activate(context, deps = {}) {
     if (s.status && s.status.kind !== 'note') s.status = null;
     sidebar.update({ chats: chatRows(), moreChats: s.moreChats, status: s.status || s.throttle, chatsLoaded: true });
     saveLists();
+    chatNames.merge(chats, me.id);
     const events = chats.filter(toJudgeWritten);
     // Needs you writes only while this poll is the window's, and the folder still this account's: another window may
     // sign out, or in as someone else, meanwhile
@@ -417,7 +501,11 @@ function activate(context, deps = {}) {
     // Either way what the poll wrote shows now, not when the folder's watcher hears it. Then the rows' TL;DRs
     // (note 630), after every poll that ends, something new or not: the pass never starts by itself, so a run waiting
     // out its two or ten minutes goes at the first poll after them
-    if (!stop && g0 === gen) { needs.polled(); tldrAfterPoll(); } else needs.render();
+    if (!stop && g0 === gen) {
+      needs.polled(); tldrAfterPoll();
+      // last, so one chat whose mark keeps failing holds nothing else up
+      if (toMark.size) { stop = await markCleared(me, g0, alive); needs.render(); }
+    } else needs.render();
     if (stop) throw stop;
   }
 
@@ -470,7 +558,7 @@ function activate(context, deps = {}) {
     signalConnection();
     stopWatching();
     // signed out by the user: only Sign In brings chirp back. The list of what needs him goes: see below
-    if (userOut()) { mirror.dropList(); return; }
+    if (userOut()) { mirror.dropList(); chatNames.drop(); return; }
     watchForSignIn();
   }
   // Another window's Sign Out is first seen here: as a poll it refused (signedOut, above) or, this window's sign-in
@@ -478,7 +566,7 @@ function activate(context, deps = {}) {
   // window takes it away; one of an older build doesn't (note 630)
   function watchForSignIn() {
     const retry = async () => {
-      if (userOut()) { mirror.dropList(); return; }
+      if (userOut()) { mirror.dropList(); chatNames.drop(); return; }
       if (!s.signedOut) return;
       try { await auth.accessToken(); await authenticated(); markAnswer(); } catch (e) { if (!(e instanceof Offline)) markAnswer(); /* still signed out */ }
     };
@@ -547,7 +635,7 @@ function activate(context, deps = {}) {
     sidebar.update({ signIn: null, account: accountRow(), channels: s.channels, status: s.status || s.throttle });
     needs.render();   // channel rows count only while channels are on
     signalConnection();
-    for (const p of pollers) p.start();
+    if (!disposed) for (const p of pollers) p.start();   // not for a sign-in that ends after the window has
   }
 
   /** What chirp keeps about the account: cached lists, mention state, the copies under ~/.cache/agentic-works/copies/teams, and current.teams and needs-you.teams at the top of ~/.cache/agentic-works, open tabs. */
@@ -556,11 +644,11 @@ function activate(context, deps = {}) {
     context.globalState.update(LISTS_KEY, undefined);
     mentions.reset();
     if (faces) { faces.clear(); faces.setMe(null); }
-    s.me = null; meFetched = false; s.chats = []; s.teams = []; s.counts.clear(); s.lastPreview.clear(); s.unwritten.clear(); s.chatPages = 1; s.moreChats = false;
+    s.me = null; meFetched = false; s.chats = []; s.teams = []; s.counts.clear(); s.lastPreview.clear(); s.unwritten.clear(); toMark.clear(); s.chatPages = 1; s.moreChats = false;
     stopReminders();   // the next account gets a host and a folder of its own
     Object.assign(cal, { meetings: [], remind: null, day: null, error: null, forbidden: false }); noChat.clear();
     calendarTab.close();   // it holds this account's meetings: closed, so a reload doesn't bring it back
-    mirror.clearAll();
+    mirror.clearAll(); chatNames.drop();
     conversations.closeAll();
     sidebar.update({ chats: [], teams: [], chatsLoaded: false, teamsLoaded: false });
   }
@@ -713,6 +801,17 @@ function activate(context, deps = {}) {
   }
 
   const chatPoller = addPoller(pollChats, CHAT_LIST_MS);
+
+  // ---- the names of all his chats, for agents (note 242): read again every few hours by one window or another, the
+  // first time once a start's own reads are done. A failure shows nowhere but the log, and never says a thing about the
+  // sign-in: the chat list's poll does both. A 429, or no network, backs off as any poll does
+  const startedAt = now();
+  async function walkChatNames() {
+    if (now() - startedAt < CHAT_NAMES_MS || !s.me || !chatNames.due(s.me.id)) return;
+    const g0 = gen;
+    try { await chatNames.walk(s.me.id, () => g0 === gen && !s.signedOut && !disposed); } catch (e) { if (!(e instanceof SignInNeeded)) throw e; }
+  }
+  pollers.push(createPoller({ run: walkChatNames, everyMs: CHAT_NAMES_MS, isFocused, timers: deps.setTimeout ? { set: setTimeoutFn, clear: clearTimeoutFn } : undefined, onError: log }));
 
   // ---- Today (note 313): today's meetings for the sidebar, read while signed in with the calendar shown and allowed
   const COULDNT_REFRESH = "Couldn't refresh the calendar";
@@ -954,7 +1053,7 @@ function activate(context, deps = {}) {
   sidebar.onShown(() => calendarPoller.kick());
 
   function teamRows() {
-    return s.teams.map((t) => ({ id: t.id, name: t.name, channels: t.channels.map((c) => ({ id: c.id, name: c.name, mention: mentions.isFlagged(`channel:${t.id}/${c.id}`) })) }));
+    return s.teams.map((t) => ({ id: t.id, name: t.name, channels: t.channels.map((c) => ({ id: c.id, name: c.name, mention: calledIn(`channel:${t.id}/${c.id}`) })) }));
   }
   async function pollTeams() {
     if (!channelsOn()) return;
@@ -993,7 +1092,7 @@ function activate(context, deps = {}) {
     // the posts only, not their replies: a reply of his under another post doesn't answer (note 620's known limits)
     const his = replies.concat(posts).filter((m) => fromPerson(m) && m.from.user.id === me.id).map((m) => m.createdDateTime);
     const newest = his.reduce((a, t) => (!a || Date.parse(t) > Date.parse(a) ? t : a), null);
-    if (newest) needs.channelAnswered(c.key, newest, alive);
+    if (newest) needs.channelAnswered(c.key, c.messageId, newest, alive);
   }
   async function pollMentions() {
     if (!channelsOn()) return;
@@ -1005,7 +1104,9 @@ function activate(context, deps = {}) {
     // Needs you writes only while this pass is the window's, and the folder still this account's, as in pollChats
     const alive = () => g0 === gen && needsStore.accountId() === me.id;
     const claimed = needs.claim(me.id);   // a folder that names no account (Sign Out in another window) is this window's again
-    await scanChannelMentions({ api, g, me, state: mentions, since: claimed ? needsStore.since() : null, onMention: (hit) => needs.mention(hit, me.id, alive), log });
+    await scanChannelMentions({ api, g, me, state: mentions, since: claimed ? needsStore.since() : null, onMention: (hit) => needs.mention(hit, me.id, alive),
+      lateBy: (key, mention) => lateBy(needs.record(key), mention), log });
+    if (g0 === gen) conversations.channelsShown();   // one found in a channel whose tab is in front of him is read already
     if (mentions.flagged().join() !== before) sidebar.update({ teams: teamRows() });
     // the channel rows, one at a time. As a chat's read in pollChats: throttled, Microsoft out of reach, or the sign-in
     // lost stops the rest, and the pass fails once the check in flight ends; any other failure skips only its channel,
@@ -1154,7 +1255,8 @@ function activate(context, deps = {}) {
   function tldrOf(key) {
     if (!tldrOn() || !s.me || needsStore.accountId() !== s.me.id) return null;
     const r = needsStore.get(key);
-    const why = r && reasonOf(r, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
+    // also once its row has left because he read it (note 620, "One alert"): the chat he has just opened keeps it
+    const why = r && reasonOf(Object.assign({}, r, { done: null }), { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
     return why ? recordTldr(r, why.message) : null;
   }
   /**
@@ -1203,6 +1305,7 @@ function activate(context, deps = {}) {
   // the list of what needs him (note 630) is kept only while the copies and the TL;DR switch are on: one left from
   // before either went off while no window ran (another machine's settings, say) goes now
   if (cfg('agentFiles') === false || !tldrOn()) mirror.dropList();
+  if (cfg('agentFiles') === false) chatNames.drop();
   try {
     const copies = [];
     for (const sub of ['chats', 'channels']) {
@@ -1246,6 +1349,8 @@ function activate(context, deps = {}) {
       // clock running ahead would hide, in every window, a group chat's new messages that arrive within the skew
       needs.read(chatId, iso || new Date(now()).toISOString());
     },
+    // a channel's tab in front of him: its mention is read, if the tab shows it (note 620, "One alert")
+    onChannelShown: (key, has) => needs.channelShown(key, has),
     // his answer from the part's own box takes the row out at once: a chat's, or a channel's (a new post, or a reply in
     // the mention's thread); the next poll confirms it
     onSent: (target, msg) => needs.answered(target, (msg && msg.createdDateTime) || new Date(now()).toISOString()),
@@ -1306,7 +1411,7 @@ function activate(context, deps = {}) {
       // a change that leaves the sign-in settings as they were (Use a Company Microsoft App's own writes) is not a restart
       if (e.affectsConfiguration('teams.signIn') && !writingApp && signInKey() !== builtKey) onSettings().catch(log);
       // off means the plain-text chats go too, and the list of what needs him; on again, the render writes the list
-      if (e.affectsConfiguration('teams.agentFiles')) { if (cfg('agentFiles') === false) mirror.clearAll(); else needs.render(); }
+      if (e.affectsConfiguration('teams.agentFiles')) { if (cfg('agentFiles') === false) { mirror.clearAll(); chatNames.drop(); } else needs.render(); }
       if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
       if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); redrawBells(); remindTick(); }
       // the TL;DR switch (note 630), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
@@ -1459,7 +1564,7 @@ function activate(context, deps = {}) {
     disposed = true;   // first: nothing of the TL;DRs lands after this (note 630)
     // switched off, nothing keeps current.teams or the list of what needs him (note 630) up to date, so both go; the
     // Calendar tab goes too (it holds this account's meetings and its clicks would reach this activation)
-    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); mirror.dropList(); } else saved.windowClosing();
+    if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); mirror.dropList(); chatNames.drop(); } else saved.windowClosing();
     clearIntervalFn(linkTimer); for (const t of linkSoon) clearTimeoutFn(t);
     saved.dispose(); conversations.dispose(); calendarTab.dispose(); holder.dispose();
     if (offFaces) (offFaces.dispose || offFaces)();

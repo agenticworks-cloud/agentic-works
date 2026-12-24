@@ -12,7 +12,8 @@ marked *(my call)*, for him to check. The Jira part's own designs are
 [here](../../parts/jira/README.md), whose *Needs you* section says what was built. This follows Teams' Needs you,
 [note 620](620-needs-you.teams.md), where it can, and Email's, [note 320](320-email.design.md). The calls made while
 planning the build are in [Settled while planning](#settled-while-planning-2026-12-12), and those made while building it
-in [Settled while building](#settled-while-building-2026-12-12).
+in [Settled while building](#settled-while-building-2026-12-12). Since 2026-12-23 clearing or answering a row also ends
+the alert on the ticket's or page's own line: [One alert](#one-alert-2026-12-23), below.
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-12-jira-needs-you.md`; the last commit that has it is
 `6b17f6ad`. There is no PR of its own: works7 was merged locally into main in `e03b9547` and included in 1.1.41.
@@ -65,7 +66,8 @@ What the Jira part does today falls short in two ways:
   reported, an automation's too (Jira's rule 4).
 - **A Clear that holds in one window and not another**, or a badge that differs between windows of one editor.
 - **Changing the tree, the tabs or the Confluence side.** The pulse, the bold and "new" stay as they are, and still
-  end when he opens the ticket or page.
+  end when he opens the ticket or page. (Since 2026-12-23 they end with the row too: [One
+  alert](#one-alert-2026-12-23), below.)
 
 ## What there is today
 
@@ -121,7 +123,7 @@ while building 2)*.
    - The row says who assigned it, and shows their comment if they left one at the same time *(Sean)*: a comment by
      the assigner within 5 minutes of the assignment *(my call)*, the newest since his own last comment *(2026-12-23,
      my call: it was the first, and what they said last could show nowhere)*. That comment is the assignment's text,
-     not a comment row of its own: a move of his after both answers them, and the ticket shows no row *(my call,
+     not a comment row of its own: a move of his answers the two together (rule 3 says what it leaves) *(my call,
      Settled while building 1)*. When no row shows it (another reason's row is in front, he answered or cleared the
      assignment before the comment came, or someone else assigned the ticket away), the comment counts as any other
      does, by rules 3 and 4 *(2026-12-23, my call: it used to show nowhere; built on the branch `four-fixes`, from
@@ -143,6 +145,28 @@ while building 2)*.
      from when the ticket was Carl's doesn't become a row once Ana assigns it to him. Until the ticket's history has
      been read (a ticket today's polls read, with its comments only), a comment within the look-back counts while the
      ticket is his now *(my call, Settled while building 5)*.
+   - Each one waits until he answers it, though the row shows only the newest. When a move of his answers a comment
+     along with the assignment or the close it was made with (rules 2 and 4), that comment is taken out for good, and
+     the newest before it that still waits on him is the row *(2026-12-23, my call: until then it stayed the newest the
+     record kept, and what others had asked before it was lost; built on the branch `needs-question`, from local main
+     at `0d5de817`, merged locally into main in `30c6d16c` and included in 1.1.57)*.
+   - **What a move of his answers when it is no comment** *(2026-12-23, my call)*: any assignment or close before it,
+     and with the newest of them still open, what the person who made it had said with it by then. Open means that he
+     hasn't moved, commented, cleared it or lost the ticket since, and that nobody has assigned the ticket away or, for
+     a close, reopened it; a close counts only while the ticket is his report. When a mention of him came after it, or
+     the newest comment by then did and wasn't said with it, that was the row in front, and the move answers no comment.
+     Every other comment waits for a comment of his: one made after his move, though within the 5 minutes, and one made
+     with an assignment or a close that was over, or had anything newer in front of it. So when he reopens what Ben had
+     closed, and Ben asks a minute later "ok, so which account?", that stays a row whatever else he changes.
+   - Only the ticket's history says which came first, so it is a read of the history that takes the answered comments
+     out. A move he makes from a tab counts at once, by the same rule and what the record knows: a comment that goes
+     with the row in front is no row any more, and the newest stays when it waits on its own. An older one, which the
+     record doesn't hold, is a row again at the next poll.
+   - Each move is judged once, by the first read of the history that has it, and any assignment or close made before
+     that move is over from then on. A later read may not show why: a comment he corrected in the ticket's tab may be
+     nowhere in Jira's history. So the record keeps his moves from a tab until a read has judged them *(2026-12-23, my
+     call: judged again at each read, his next label would pass for the answer to a close he had answered in the tab,
+     and take out what Ben asked in between)*.
 4. **A ticket he reported, in any project** *(Sean, 2026-12-22: "yes" to counting a comment or a close by someone
    else on a ticket he reported; built on needs-reported, merged locally into main in `a837c908` and included
    in 1.1.54)*. Why: a request he filed in another team's project was answered and closed by its assignee, and he
@@ -157,11 +181,23 @@ while building 2)*.
      comment the closer left within 5 minutes of it, the newest since his own last comment *(2026-12-23, as rule 2)*.
      Of an automation's since then, it shows the one nearest to the close *(2026-12-23, my call: it may say the same
      thing after every close, and its comments are never rows of their own)*. A person's comment is no comment row of
-     its own while the close's row is in front, nor once a move of his after both has answered them *(my call, as
+     its own while the close's row is in front, nor once a move of his has answered the two together *(my call, as
      rule 2)*. When no row shows it (another reason's row is in front, he answered or cleared the close before the
      comment came, or someone else reopened the ticket), it is one *(2026-12-23, as rule 2)*.
    - A close leaves at any move of his after it (a reopen, a comment, any change), when anyone takes the resolution
      away (a reopen), or when he clears it. Closed again later, it is a row again.
+   - Both count from when he became its reporter, when the ticket was another's report before *(2026-12-23, my call, as
+     rule 3 does from when a ticket became his)*: what was said to that person, or closed for them, isn't his to answer.
+     Until the ticket's history has been read, a comment within the look-back counts all the same, as in rule 3. On a
+     ticket that is also assigned to him, a comment counts by either rule.
+   - While someone else is its reporter, neither is a row of this rule. Once it is his again, what waited on him does so
+     again, also what no read here had seen before it was another's, and what was said meanwhile may count as well
+     *(2026-12-23, my call: that it came back is no row, as an assignment is, so nothing else would tell him, and one
+     row too many is better than a question lost)*.
+   - A close counts by whose report the ticket was when it was closed, not whose it is when it is read *(2026-12-23, my
+     call)*. So a change he made before the ticket was another's, or the one that handed it on, has answered the close
+     with what its closer had said (rule 3), though the next read finds it another's. And one closed while it was
+     another's is no row once it is his again.
    - Found by its own search, `reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY)`,
      updated in the span; a ticket that is also his is read by rule 2's and 3's searches. Whether he is the reporter
      comes from each read of the ticket, the tree's too (a comment on a reported ticket the tree shows is a row before
@@ -195,15 +231,20 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
 - **When one ticket or page has several reasons**, the row shows the newest, and stays until every reason is answered
   or cleared.
 - **A newer mention, comment or assignment brings a row back** after an answer or a clear *(Sean)*.
-- **A Clear covers everything on that ticket or page up to its newest event**, as in 620.
-- **An edit doesn't bring a row back.** A comment edited to add a mention of him counts only from the next poll that
-  sees it, and only if it is newer than the last answer or clear.
+- **A Clear covers what its row shows, and what came before that.** What has come since, or was found and in no row,
+  stays, and is a row next *(One alert, below; until 2026-12-23 it covered everything known of that ticket or page up to
+  its newest event)*.
+- **An edit doesn't bring a row back.** A comment edited to add a mention of him counts only from the next read that
+  sees it, and only if it is newer than the last answer or clear. The next poll is such a read, for a comment up to 7
+  days old *(since 2026-12-24; until then, on some tickets, none was: Checking)*.
 - **A ticket or page he can no longer see** (404 or 403) takes its row out.
 - **A deleted comment, or a mention edited out**, takes its fact out when the ticket or page is next read (at a poll
-  that returns it, or at the 15-minute sweep), and the row takes the next reason that counts, or goes. What is taken
-  out is named with its kind: a mention edited out of a comment that is still there takes out the mention only, and
-  a deleted comment takes out both its mention and its comment (Settled while building 7). A comment once seen
-  deleted never counts again, as in 620.
+  that returns it, or at the 15-minute sweep), and the row takes the next reason that counts, or goes. That can be an
+  older mention or comment on the ticket: its record keeps only the newest of each, so the ticket is read again,
+  further back, to find it *(2026-12-23, my call: until then it was lost; Checking)*. What is taken out is named with
+  its kind: a mention edited out of a comment that is still there takes out the mention only, and a deleted comment
+  takes out both its mention and its comment (Settled while building 7). A comment once seen deleted never counts
+  again, as in 620.
 - **The first start looks back 7 days**, as 320 and 620 do: mentions, assignments and comments within the last 7 days
   that he hasn't answered. This replaces today's baseline for Needs you only; the pulse and bold keep theirs.
 
@@ -248,7 +289,8 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   without scrolling, since the ticket tab has no scroll-to-comment (Settled while planning 3). The row stays until
   answered or cleared *(Sean)*.
 - **Clear** is a button on the row, on hover, as in 320 and 620. Its tooltip is theirs: "Clear: done, or not for me"
-  *(my call)*. The row goes at once, and within seconds in his other windows and editors. *(2026-12-13: and always on
+  *(my call)*. The row goes at once, and within seconds in his other windows and editors; since 2026-12-23 the ticket's
+  or page's own line goes quiet with it (*One alert*, below). *(2026-12-13: and always on
   a screen that can't hover, a tablet's, where the tap on a row opens its ticket or page and the list no longer has
   the focus that showed it: note 101, Buttons a finger can reach)*
 - **The rows are drawn again at every change**, and the keyboard focus stays on the row, its Clear or the heading it
@@ -265,6 +307,7 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   `"when": "false"`), as Email's and Teams' do *(my call)*. At the start it shows the rows of the account jay was last
   signed in as, from the folder, before any request. The sidebar's webview view carries no badge any more.
 - **The pulse, the bold and "new" in the tree and the Confluence side stay** *(Sean)*, and no longer add to the badge.
+  Since 2026-12-23 they end when the row is cleared or answered, not only on opening (*One alert*, below).
 
 ## How it works
 
@@ -299,7 +342,9 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   - **Comments on his tickets:** today's `pollMine` search, `assignee = currentUser() AND updated >= "-Nm"`.
   - **Tickets he reported** (since 1.1.54, Jira's rule 4): `reporter = currentUser() AND (assignee != currentUser() OR
     assignee is EMPTY) AND updated >= "-Nm"`.
-  - Each ticket these return is read once per poll: the ticket, its comments and its history.
+  - Each ticket these return is read once per poll: the ticket, its history and its comments *(since 2026-12-23 the
+    last two once more when that read takes out its newest mention or comment, or finds that the ticket has just become
+    his report; since 2026-12-24 those the first search returns are read from further back: both below)*.
   - **Confluence:** `mention = currentUser() AND lastmodified >= now("-Nm")`, and others' new comments anywhere,
     `type = comment AND creator != currentUser() AND created >= now("-Nm") order by created desc`, kept when the page
     is one of his (Settled while planning 1). Each search reads up to 200 hits. Each page they bring in is read: its
@@ -312,7 +357,8 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   the page's body also gets one search of its own at each sweep, `id = <pageId> AND mention = currentUser()`, since a
   poll's search finds only pages changed since: without it, a mention taken out of a body would never leave (Settled
   while building 13). The sweep also reads his pages again, as does a poll that finds a new comment on a page not in
-  his list (Settled while building 18).
+  his list (Settled while building 18). Since 2026-12-23 it also re-reads a page that has no row any more while a
+  mention there is still lit in Mentions (*One alert*, below).
 - **"Since" is shared, one for each side, and each moves only on a whole read of its side** (Settled while
   building 8). `polled.json` in the folder keeps `at`, when the last whole Jira read began, and `confAt`, the same for
   Confluence, so a window opened later starts from them rather than from the 7-day start. A read stopped part way
@@ -328,9 +374,30 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   until they are older than the read's start: the span's, or, when it is older, the time of the record's stored
   mention, comment or assignment, so the read covers every fact it may take out (Settled while building 14), or of
   its stored close, so the close's row gains what the closer wrote after the poll that found it *(2026-12-23: until
-  then such a comment could be hidden as the close's text and not be in it)*. The comments are read from 5 minutes
-  before that start, only for the text of an assignment or a close: one from those minutes is no row of its own
-  *(2026-12-23: until then, what was said just before a ticket was assigned to him could show nowhere)*.
+  then such a comment could be hidden as the close's text and not be in it)*. The comments and the history are read
+  from 5 minutes before that start, only to tell what was said with an assignment or a close when the start falls
+  between the two: nothing from those minutes is a row of its own *(2026-12-23: until then, what was said just before
+  a ticket was assigned to him could show nowhere)*. The history is asked for first, so that a change of his that it has
+  is judged with all that was said by then: what comes between the two requests is in the comments, not in the history.
+- **A ticket that the mention search returns is read from further back** *(2026-12-24, my call; built on the branch
+  `late-mention`, from local main at `728fca6e`, merged locally into main in `31ae23b6` and included in 1.1.57)*. An
+  edit can add a mention of him to a comment made before the last poll. That brings the ticket up in the search, but
+  the comment is as old as it was, and a read from the last poll on passes it by. So the history and the comments of
+  each ticket that `comment ~ currentUser()` returns are read back at least to the latest of five times: his last
+  comment, his last clear, the last time he lost the ticket, the look-back's start, and 7 days ago, which is as far as
+  any poll goes. That makes no more requests, but for one with each further 100 comments or 100 changes since then. The
+  other searches' tickets are read as before. A comment that mentions him, made while this computer's clock is ahead of
+  Jira's, is found this way too (*Known limits*).
+- **What is taken out may have hidden something older** *(2026-12-23, my call)*. A record keeps only the newest mention
+  and the newest comment. When a ticket's read takes one of them out (its comment is deleted, its mention edited out, or
+  a move of his answered it: rule 3) and has none of its kind to put in its place, the ticket's comments and history
+  are read once more, from the latest of his last comment, his last clear, the last time he lost the ticket and the
+  look-back's start: nothing before those can be a row. The history is read from there too, so what was said before the
+  ticket became his stays out (rule 3). This happens once for each one taken out. A ticket that became his report within
+  the poll's own span is read further back too, each time that happens: it may have been his before that as well, with
+  something still waiting on him that no read has found (rule 4). When the second read fails, nothing is written, and
+  the next poll or sweep reads the ticket again. Whether one is gone is for the read to say, whatever this computer's
+  clock says: the record is taken before the read begins, so what it holds was in Jira by then.
 - **A sign-in lost during a poll** stops its reads, and the window signs out once the poll ends, as in 620. The same
   holds when the folder names another account: that window shows nothing in Needs you until it signs in again.
 - **Whose the folder is** (Settled while building 12). A sign-in made in this window (Sign In, the sign-in form, a
@@ -339,22 +406,28 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   two accounts don't empty each other's; one whose folder names another account shows nothing.
 - **Today's polls stay as they are.** The tree, tabs and `pollMine` keep feeding the pulse and the bold. Where a read
   already made for them carries a ticket's comments (the tree's, `pollMine`'s, and a tab's, at its opening and its
-  30-second poll), Needs you judges them too, rather than reading again (Settled while building 5).
+  30-second poll), Needs you judges them too, rather than reading again (Settled while building 5). They say which
+  authors are apps, as Needs you's own reads do *(since 2026-12-23: Known limits)*.
 - **Each ticket or page stands alone.** A 403 or 404 takes its row out; any other failure leaves its record as it was.
   A 429, a 503 or being offline stops the poll's remaining reads until the poller's backoff lets the next one in.
 - **The records hold facts, and only move forward**, as in 620: for each ticket or page, the newest mention,
   assignment and comment from others, his newest comment and move, when it last became his and when it last went
   away (Settled while building 4 and 3), the first sighting of a body mention (Settled while building 6), the facts
   taken out, named with their kind (the last 50), and how far a Clear reaches; since 1.1.54 also whether he reported
-  a ticket, its newest close by anyone else, and when its resolution was last taken away (Jira's rule 4). Two records
-  of one ticket merge fact by fact, keeping the newer, and unknown keys are kept, so editors on different versions
-  share the folder. Rows are worked out from the facts each time, so a window that read Jira before another saw his
-  answer can only write an older mention fact, which changes nothing. Being assigned away is a fact too (the newest
-  time it was assigned to someone else), so the assignee needn't be kept as a value that could go back.
+  a ticket, its newest close by anyone else, and when its resolution was last taken away (Jira's rule 4); and since
+  2026-12-23 when he last clicked Clear, and for a page which mentions of him he has answered (the last 50; *One
+  alert*, below). Two records of one ticket merge fact by fact, keeping the newer, and unknown keys are kept, so
+  editors on different versions share the folder. Rows are worked out from the facts each time, so a window that read
+  Jira before another saw his answer can only write an older mention fact, which changes nothing. Being assigned away
+  is a fact too (the newest time it was assigned to someone else), so the assignee needn't be kept as a value that
+  could go back.
 - **The records are shared** as 620's are: one file per ticket or page in `~/.config/agentic-works/jira/needs/`
   (folders 700, files 600), written to a temp file and renamed; each window watches the folder; `account.json` says
   whose the records are, `start.json` keeps the look-back's start, and `polled.json` the two sinces. Another account,
   or Sign Out, empties the folder; a lost sign-in keeps it and clears the badge until the sign-in is back.
+- **Since 2026-12-23 a ticket's record also says** up to when his moves are judged, as the last read of its history
+  left it. It keeps the last 50 moves he has made from a tab since then (rule 3), and since when it is his report, if it
+  was ever another's (rule 4).
 - **What he does in the part writes at once:** from a ticket tab, a comment, or any other change (a field, a status,
   editing a comment) as a move; from a page tab, a new comment or reply; and Clear. The next poll confirms it.
 - **Tests never touch the real folder.** Its path can be set by the tests.
@@ -435,7 +508,7 @@ A comment on his page, while the window's sign-in is lost part way through a pol
   already asks for *(Sean, from the playback)*.
 - **Tests never touch the real `~/.config/agentic-works`, `~/.cache/agentic-works` or `~/.local/share/agentic-works`.**
 - **The tree, the tabs, the pulse, the bold and the Confluence side are unchanged**, apart from no longer adding to
-  the badge.
+  the badge (until 2026-12-23: *One alert*, below).
 - **Public repository.** No company names. Examples use Acme Works, Example, and made-up people.
 
 ## Left to the builder
@@ -463,7 +536,8 @@ Expected from the design:
 - **Of several comments made with a close or an assignment**, within its 5 minutes, the row shows one: a person's
   newest, as a comment's row does, or an automation's nearest to the close. The others are seen on opening the ticket.
 - **Words he cleared, or answered with a move, can come back as such a row's text**: when the same person closes the
-  ticket, or assigns it to him, within 5 minutes of saying them. Only a comment of his answers a comment.
+  ticket, or assigns it to him, within 5 minutes of saying them. The text leaves out only what came before his own last
+  comment.
 - **Comments on pages he edits but didn't create** don't count.
 - **Whether VS Code shows a hidden view's badge** before the sidebar opens is still Email's live check.
 - **The folder has no lock**, as in 620.
@@ -481,6 +555,8 @@ Found while building:
   site nests replies is a live check.
 - **A comment by an app, seen through today's polls** (the tree, a tab, `pollMine`), can show as a row until Needs
   you's next read of that ticket, at its poll or the sweep: those reads don't say whether an author is an app.
+  **Fixed on 2026-12-23** (needs-question): they say it. It hid more than it showed: the app's comment took the place of
+  a person's before it in the record, and dropping it left neither.
 - **More than 200 new Confluence mentions of him within one poll's span** (after a long absence, on a busy site):
   only 200 are read, in no set order, and the span isn't read again, so the rest are missed.
 - **While more than 200 others' comments keep landing on the site within each span**, Confluence's since never moves
@@ -498,9 +574,42 @@ Found while building:
 - **The folder has no lock** (above): two windows writing `polled.json` in the same instant can move a since back, so
   a span is read twice; nothing is lost.
 - **A record remembers the last 50 facts taken out of it.** A ticket with more deleted comments or edited-out
-  mentions than that could show an old one again.
+  mentions than that (since 2026-12-23 also comments answered with their assignment or close) could show an old one
+  again.
 - **Each ticket read costs one more request** to learn how long its history is, and a page's comments are read one
   thread at a time.
+
+Found on 2026-12-23, on the branch `needs-question`:
+
+- **What was lost before then is back only here and there.** A record that has let go of an older question doesn't know
+  of it. The question is a row again only when a read goes back past it, as it may at the first read of a ticket whose
+  closer's words he had answered with a move; otherwise the ticket's next comment is a row, as any is. A window still
+  running an older version can lose one as before. And what he had answered with a move before then can be a row once
+  more, should a newer comment on the ticket be deleted.
+- **A computer clock that is off can hide what others do,** as it could before. The times compared are Jira's, but for
+  those this computer gives: when a poll began (the next one starts there, less a minute), when he acted in a tab, and
+  when he lost a ticket. With its clock more than a minute ahead of Jira's, some of what others write is never judged;
+  a comment that mentions him is, since 2026-12-24 (*Checking*). Off by any time, either way, it can put a move he made
+  from a tab on the wrong side of what someone did around then, so that rarely a row stays, or a comment goes, that
+  shouldn't.
+- **A Clear can bring up what a move of his had answered.** Ben closes a ticket, and says something more a minute after
+  the poll that found the close; he reopens it in Jira, and clears the row before the next poll. The Clear covers the
+  close, all that the row showed, so the next read finds no row in front at his move, and Ben's words are one of their
+  own. He hasn't seen them in Needs you, and one row too many is better than a question lost.
+- **What was in front when he made a change can be gone by the next poll:** a mention edited out, a comment deleted. The
+  record still has it, unless the tree's read has put a newer one in its place by then. If so, his change is taken to
+  have answered the assignment or the close behind it, and what was said with that is no row any more. The other way
+  round, an edit made after his change can make an older comment mention him. That one then counts as in front, and what
+  his change had answered is a row once more, until he clears it.
+- **Until the next poll, his change from a tab is judged by the record alone.** An older comment that it doesn't hold is
+  missing till then, and one that his change answered can be a row for a moment, if the ticket's reporter changes just
+  after it.
+- **A mention that an edit adds to an older comment can go unseen,** as before: on a ticket that isn't his, and is
+  neither in the tree nor in a tab. A poll counts only the comments made since the last one, less a minute, so an edit
+  made three minutes after the comment can be too late. **Fixed on 2026-12-24** (late-mention): what the mention search
+  returns is read from further back (*Checking*). An edit to a comment more than 7 days old is still seen only by the
+  tree's read and a tab's. One to a comment from before he last commented on that ticket, or cleared its row, makes no
+  row, by the rule for edits (*For every kind*).
 
 ## Asked of Sean (2026-12-12)
 
@@ -552,8 +661,8 @@ My calls, made while building, including those made in the review of the whole b
 
 1. **The assigner's comment made with an assignment is the assignment's text**, never a comment row of its own,
    whether or not the assignment is still open: answered by a move, the ticket shows no row (rule 2, the second
-   flow). *(Since 2026-12-23, only while the assignment's row is in front, or once a move of his after both answered
-   them: rule 2.)*
+   flow). *(Since 2026-12-23, only while the assignment's row is in front, or once a move of his answered the two
+   together: rules 2 and 3.)*
 2. **Apps change whose ticket it is.** Becoming his and going away follow any author's assignment change, an
    automation's included; only the "assigned" row itself needs a person to have assigned it (*What counts*).
 3. **A read that finds the ticket no longer his takes it as gone away** within or before the read's span, and the
@@ -568,7 +677,8 @@ My calls, made while building, including those made in the review of the whole b
 6. **A page-body mention's first sighting is kept** in its own place in the record, kept once set and gone only when
    the mention is taken out, and the mention is dated from it: later page edits change nothing (rule 4, *Checking*).
 7. **What is taken out is named with its kind** (mention, comment, assignment): a mention edited out of a comment
-   that is still there takes out the mention only, and a deleted comment takes out both (*For every kind*).
+   that is still there takes out the mention only, and a deleted comment takes out both (*For every kind*). *(Since
+   2026-12-23 a move of his takes out the comment it answered with its assignment or close: rule 3.)*
 8. **Two sinces in `polled.json`,** Jira's and Confluence's, each moved only by a whole read of its side: any failed
    search or read leaves it, apart from a ticket's own 403 or 404 and the refused description search. So a window
    with Confluence off doesn't skip the span for others (*Checking*).
@@ -588,7 +698,8 @@ My calls, made while building, including those made in the review of the whole b
     search per such row every 15 minutes (*Checking*).
 14. **A ticket's read goes back to its oldest stored mention, comment or assignment** when that is older than the
     span, so it covers what it may take out, though reads lengthen as records age (*Checking*). *(Since 2026-12-23
-    to its stored close too, and 5 minutes further for its comments.)*
+    to its stored close too, and 5 minutes further; and when it takes out the newest mention or comment with none to
+    put in its place, the ticket is read once more, back to what he last answered or cleared.)*
 15. **"Checking…" ends with a poll that ended**, though some of its reads failed; only a poll stopped by a throttle,
     being offline or a lost sign-in leaves it (*What it looks like*).
 16. **A page with no title** is named "Confluence page" in the badge's tooltip (*The badge*).
@@ -597,6 +708,68 @@ My calls, made while building, including those made in the review of the whole b
 18. **His pages' list is read again in a poll that finds a new comment on a page not in it**, once in that poll,
     before the comments are kept or left: a page he created since the list was read counts at once. When that read
     fails, Confluence's since stays, as at any other failed read (rule 5, *Checking*).
+
+## One alert (2026-12-23)
+
+*(Sean, of Teams, and of "many cases": "when i clear it up in needs you folder, it does not clear up the alert on the
+teams chat line, vice versa. suggest", then "yes" to the two rules of
+[note 620](620-needs-you.teams.md#one-alert-2026-12-23).)* Built on works6g, from local main at `0d5de817`, merged
+locally into main in `93be2202` and included in 1.1.57.
+
+A ticket or a page showed two alerts here too: its row in Needs you, and its own line. The line pulses, turns bold or
+says "new" in the tree, with its epic's, or pulses in Confluence's Mentions. It ended only when he opened the ticket or
+page, so what he had cleared or answered stayed lit.
+
+- **Clearing the row, or answering anywhere, ends the alert on the line too** *(Sean)*.
+- **Opening the ticket or page still leaves its row** *(Sean)*: no model judges these rows
+  ([note 610](610-needs-you.rules.md#round-two)), so nothing says which of them ask him something. It ends the line's
+  alert, as before.
+
+How *(my calls)*:
+
+- **The line asks the row's record at each look** (`doneTo` in `needsYou.js`): what it lit up for is over once he has
+  cleared, or commented, as far as it. Nothing is written in `seen.json`, so a Clear never counts as opening the ticket.
+- **Clear covers the row he saw.** The page sends the time of what the row showed with the click. For a ticket closed or
+  given to him with a comment, that is the comment's time, when the row had its words: the words can come some minutes
+  after the change they go with. What came since and wasn't drawn yet stays, in a row of its own, and keeps the line
+  lit. So do words that came only after the row was drawn, whichever read found them *(on the branch `needs-question`;
+  before, those that the tree's read had found went with the row, which hadn't shown them)*.
+- **With no row left on the ticket, a Clear covers all that its line showed at the click,** also what has no row of its
+  own: an automation's comment, an epic that was new. The record keeps when he clicked (`clickedAt`), beside how far
+  that covers the row (`clearedAt`). A later event lights the line again. A move of his covers what came before it the
+  same way.
+- **While a row is left, the line stays lit for it:** a mention after which he only moved the ticket, say, or what
+  someone had asked before the close that his move answered (Jira's rule 3).
+- **What he cleared doesn't come back with a later row.** The later one lights the line for itself alone.
+- **A mention that an edit adds to an older comment** lights the line by the time of the edit. Since 2026-12-24 it is a
+  row too (*Checking*), and a Clear of that row ends both. When he has commented or cleared since that comment was made,
+  only the line shows it.
+- **An answer made in Jira itself counts** as soon as a read here has it, the tree's own too, so a mention he has
+  answered doesn't light its line for a moment first.
+- **Mentions leaves out what is over in its page's record** (`mentionOver`): a mention he has answered, or one from
+  before he cleared the page's row. A mention in a comment is as old as the comment, one in a page's text as Needs
+  you's first sighting of it, and one Needs you never had as when Mentions found it. So one that only Mentions finds,
+  after his Clear, stays: he can't have seen it.
+- **What he has answered on a page goes by the thread.** A reply of his answers the mentions in its own thread, a new
+  comment at the page's foot those at the foot, and any new comment the one in the page's text. A comment in another
+  thread takes the page's row out all the same (Confluence's rule 4) and leaves the mention lit in Mentions: he may not
+  have seen it. One from the page's own tab here answers every mention the record has of the page, since they are in
+  front of him there.
+- **The sweep also reads a page that has no row any more while a mention there is still lit,** so an answer made in the
+  browser ends that one too, within 15 minutes.
+- **The whole view is drawn again when the records change,** so the lines follow in every window within a second.
+
+**Known limits:**
+
+- **After a sign-in as another account with no Sign Out between,** the records go and `seen.json` stays, so a line he
+  had cleared but never opened can light again.
+- **After a Sign Out in another window,** the lines he had cleared can light here until this window's next look: up to
+  30 seconds in front, 2 minutes behind.
+- **An epic the tree first shows after the click** is "new" there all the same.
+- **A cleared mention in a ticket's description** can pulse once more when someone changes the ticket before the tree
+  has read it, as it could before.
+- **A reply to a reply on a page isn't read,** so a mention he answers in one stays lit in Mentions until he opens the
+  page here or clears its row.
 
 ## Later
 

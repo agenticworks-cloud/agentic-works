@@ -204,8 +204,11 @@ puts the focus in it:
 
 - **Skills**: the skills Claude Code loads here: the folder's own
   (`.claude/skills`), yours (`~/.claude/skills`), those synced from
-  claude.ai, and each enabled plugin's. A skill whose folder holds more
-  than its `SKILL.md` opens, with ▸, onto its files. With Agentic Works
+  claude.ai, and each enabled plugin's. Those of claude.ai and of each
+  plugin are under a node of their group's name (`anthropic-skills`),
+  closed at first; a click on its row opens or closes it. A skill whose
+  folder holds more than its `SKILL.md` opens, with ▸, onto its files.
+  With Agentic Works
   and a company file that lists skills, the company's come first, each
   with a switch: on is copied for Claude Code and Codex at once, off
   removed; a chat sees it from its next start. A company file whose MCP
@@ -214,7 +217,8 @@ puts the focus in it:
   Claude (Connect your tools opens when it has no token yet); off, it
   takes it out, the token kept. With a `skillList` in the company file,
   the node, on, holds the catalog's skills by group (its open groups
-  first, every group closed at first; a group's row opens or closes it),
+  first; the node and every group closed at first, and opened or closed
+  by a click on the row; turning the switch on opens the node),
   each with its version and its description on hover. Agentic Works
   fetches the list once a window, and again on ↻ or the switch turned
   on. The search finds them too. A line under the node and all it holds
@@ -260,10 +264,10 @@ and its way in grey. To name the tab, type a name in the box at the top
 first; Enter there opens it on the first profile. Click a row to open a tab on it, or **›** to pick one of
 its models, and that model's **›** to pick an effort. With no room beside a
 list, as in the sidebar, **›** opens the next one in its place, with **‹** at
-its top to go back; the footer's list does the same. **＋ Add your own…**
-comes last, and opens a tab on the new profile once it connects. (From the
-Command Palette with no Perch tab in front, it is a quick pick of Claude and
-Codex.)
+its top to go back; the footer's list does the same. (From the Command
+Palette with no Perch tab in front, it is a quick pick of Claude and Codex.)
+To add a profile, use the footer's list or the Connections page (see
+[Profiles](#profiles-in-the-footer)).
 Under each answer, the line of time, tokens and cost ends with **⑂** (Claude
 tabs), which copies the conversation up to that answer into a new tab, named
 *name (fork)*, and **⧉**, which copies the answer in Markdown. The design is
@@ -406,15 +410,16 @@ default, and one switch for all your Claude sessions. With it on, a
 session whose file is over 20 MB is trimmed with the first message you
 send after a window reload, or after opening the session again. Its file
 keeps the last 7 days, and a little more: it is cut at a compaction, the
-newest one over 7 days old, and one with none that old stays whole. What
-is older moves to a file beside it, named for the last day in it and
-zipped within a day. The agent is told where it is; a session's usage
-table, a move to Codex and finding the session that made a PR read it
-too; and a copy of the session gets it as well. It goes when the session
-does: at once when you delete it here, or a week after Claude Code
-deletes one you haven't used for 30 days. So if you move a session's file
-out of `~/.claude/projects` yourself, take the files named
-`….jsonl.until-…` beside it along.
+newest one over 7 days old, and one with none that old stays whole. It is
+trimmed again once there are 7 more days to move, so in between its file
+grows to about 14 days. What is older moves to a file beside it, named
+for the last day in it and zipped within a day. The agent is told where
+it is; a session's usage table, a move to Codex and finding the session
+that made a PR read it too; and a copy of the session gets it as well. It
+goes when the session does: at once when you delete it here, or a week
+after Claude Code deletes one you haven't used for 30 days. So if you
+move a session's file out of `~/.claude/projects` yourself, take the
+files named `….jsonl.until-…` beside it along.
 Other programs that read Claude Code's files, such as cost trackers, no
 longer see what has moved.
 
@@ -495,7 +500,7 @@ Perch). The design and the measurements are in
    every file opens a third group. **+** in the Perch group's title bar
    opens the next session there. It all comes back after a reload.
 4. **Pick a profile** for each kind of tab. A tab whose vendor has none
-   opens the footer's list on **＋ Add your own…**, where a name and a
+   opens the footer's list on **＋ Add a profile…**, where a name and a
    way make one: a Claude sign-in (the login already in `~/.claude`, or
    a new one in the browser), an API key, Bedrock or a gateway for
    Claude; ChatGPT, an OpenAI key or Bedrock for Codex. A company's
@@ -561,7 +566,7 @@ in [note 230](../../docs/notes/230-profiles.how-a-tab-connects.md).
 **The footer** starts with the icon of the tab's profile (below), a picture that opens nothing and moves while the tab
 works, then the profile pill, which reads the profile's name, with ⚠ while it can't run and why in its tooltip.
 A tab with no profile reads `no profile`. The pill opens the list: every profile of both vendors, in your order, each
-with its icon and its way in grey, the tab's ticked, and **＋ Add your own…** last, with a plug at the end of its row
+with its icon and its way in grey, the tab's ticked, and **＋ Add a profile…** last, with a plug at the end of its row
 that opens the Connections page at the tab's profile.
 
 - A profile of the tab's vendor moves the tab there. Its process ends, after the turn if one is running, and the next
@@ -584,18 +589,18 @@ that opens the Connections page at the tab's profile.
   can be renamed here or with **Rename** on the Connections page.
 - **Moving.** Drag a row up or down, as a tab in VS Code: a line shows where it will land, and the list stays open. A
   press that moves less than 4 pixels is still a click. Alt+↑ and Alt+↓ move the focused row one place; Escape stops a
-  drag. Every profile moves, the company's too, and **＋ Add your own…** stays last. The order is one for the machine,
+  drag. Every profile moves, the company's too, and **＋ Add a profile…** stays last. The order is one for the machine,
   kept in the list's file: every window's list and the Connections page follow it. Nothing restarts, even during a
   turn.
 
 **New tabs** start on their vendor's profile last used: the profile of the last message sent, in any window; with
-none yet, the vendor's first in the list. A tab whose vendor has no profile opens its list on **＋ Add your own…**, and its messages wait until it has one. So does a
-tab whose profile was removed in another window. A message on a profile that can't run (signed out, no key, no AWS
-credentials) goes back in the box, with that profile's way in: **Sign In**, its gateway file, or what to set up.
+none yet, the vendor's first in the list. A tab whose vendor has no profile opens its list on **＋ Add a profile…**,
+and its messages wait until it has one. So does a tab whose profile was removed in another window. A message on a
+profile that can't run (signed out, no key, no AWS credentials) goes back in the box, with that profile's way in:
+**Sign In**, its gateway file, or what to set up.
 
-**Adding.** **＋ Add your own…** in the list, and **＋ Add a profile…** on the Connections page, open Connect Claude's
-panel as **Add a Profile**: a name (at most 200 characters, as for Rename and Change…), then the way, with its form
-and its check.
+**Adding.** **＋ Add a profile…**, in the list and on the Connections page, opens Connect Claude's panel as **Add a
+Profile**: a name (at most 200 characters, as for Rename and Change…), then the way, with its form and its check.
 
 - A Claude sign-in runs from `~/.claude` while no profile does. If `~/.claude` holds a login already, **Use This
   Login** adds it as it is, and **Sign In…** signs in another account in a folder of its own,
@@ -858,8 +863,9 @@ by default: files directly in `/tmp` still ask, and so do commands in a tab work
 Of home's own, only Agentic Works' copies are read without asking: the chats and channels, the tickets and pages, the
 PR and commit pages, and the email threads its parts write under `~/.cache/agentic-works/copies`, and each part's
 current item at the top of `~/.cache/agentic-works` (`current.teams`, `current.jira`, `current.confluence`,
-`current.email`, `current-pr.md`, `current-commit.md`), and the lists of what needs you beside them (`needs-you.teams`,
-`needs-you.email`). An older version's places (`~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages` and
+`current.email`, `current-pr.md`, `current-commit.md`), and beside them the lists of what needs you (`needs-you.teams`,
+`needs-you.email`) and the names of your Teams chats (`chat-names.teams`).
+An older version's places (`~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages` and
 `~/.cache/agentic-works/email`) count too, while they are there, until a later release drops them. They follow
 "Read from Jira, Confluence, Teams, …" of the workspace the tab works in, wherever in it, and a tab in no workspace
 reads them without asking. Only reading, only those files by name, and never through a link
@@ -1044,7 +1050,8 @@ same, it adds `unjudged: 'no verdict'`. A run whose 8,000 characters cut or leav
 above and adds `unjudged: 'not read'`; one not asked to judge, or with this switch off, is asked as above, byte for
 byte. The output's line for a run ends with its verdict (`yes`, `unsure`, or `no` and the kind's id), or why it is
 unjudged; never the kind's words.
-Teams and Email keep the verdict and fold the rows it is sure ask nothing (their READMEs). Every Needs you run, this
+Teams and Email keep the verdict and fold the rows it is sure ask nothing (their READMEs); in Teams a row you have read
+also leaves, unless its verdict is yes. Every Needs you run, this
 switch on or off, is one of the day's 100: each start of `claude`, Haiku's fallback included, is counted just before
 it in `~/.config/agentic-works/agents/counts/` as `runs.<teams|email|other>.<reason|talk>` (a start of `codex` as
 `runs.<teams|email|other>.<reason|talk>.codex`, against the same 100), every window and editor

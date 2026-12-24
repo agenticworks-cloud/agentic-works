@@ -39,12 +39,14 @@ function chatTabName(chat, meId) {
   return o.length === 1 || chat.chatType === 'oneOnOne' ? first(o[0].displayName) : `${first(o[0].displayName)} +${o.length - 1}`;
 }
 
-/** The last message is someone else's and newer than Sean's read time. */
-function isUnread(chat, meId) {
+/** Teams' own read time for a chat, as its list gives it. */
+const readTime = (chat) => (chat.viewpoint ? chat.viewpoint.lastMessageReadDateTime : undefined);
+
+/** The last message is someone else's and newer than Sean's read time: Teams' own, or the one given. */
+function isUnread(chat, meId, read = readTime(chat)) {
   const last = chat.lastMessagePreview;
   if (!last || !last.createdDateTime) return false;
   if (fromId(last) === meId) return false;
-  const read = chat.viewpoint && chat.viewpoint.lastMessageReadDateTime;
   return !read || Date.parse(last.createdDateTime) > Date.parse(read);
 }
 
@@ -110,8 +112,9 @@ function facesOf(chat, meId) {
   return o.slice(0, 2).map((m) => ({ id: m.userId, name: m.displayName }));
 }
 
-function chatRow(chat, meId, { mention = false, unreadCount: count = null, hide } = {}) {
-  const unread = isUnread(chat, meId);
+/** `read`: the read time its line goes by, when not Teams' own (note 620, "One alert"). */
+function chatRow(chat, meId, { mention = false, unreadCount: count = null, hide, read } = {}) {
+  const unread = isUnread(chat, meId, read);
   return { kind: 'chat', id: chat.id, name: chatName(chat, meId), preview: previewLine(chat, meId, hide), tooltip: tooltipText(chat, meId, hide), unread, unreadCount: unread ? count : null, mention, time: (chat.lastMessagePreview && chat.lastMessagePreview.createdDateTime) || null, face: faceOf(chat, meId), faces: facesOf(chat, meId), meeting: isMeeting(chat) };
 }
 
@@ -129,4 +132,4 @@ function unwritten(messages) {
     || /call/i.test(String((m.eventDetail && m.eventDetail['@odata.type']) || '')));
 }
 
-module.exports = { chatName, chatTabName, shortName, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, facesOf, isMeeting, first, lastIsEvent, unwritten, PREVIEW_CHARS };
+module.exports = { chatName, chatTabName, shortName, readTime, isUnread, unreadCount, previewLine, mentionsUser, chatRow, faceOf, facesOf, isMeeting, first, lastIsEvent, unwritten, PREVIEW_CHARS };

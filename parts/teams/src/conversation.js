@@ -23,6 +23,7 @@ const OPEN_TAB_MS = 5000;
 const REACTION_SETTLE_MS = 30000;   // how long a reaction change is kept over polled answers that don't have it yet
 const CHAT_TRIES = 12;   // how many times a tab looks again for Perch's command after it first loads
 const CHAT_PAGE = 50, CHANNEL_PAGE = 20;
+const REPLIES_SHOWN = 2;   // the replies a post's card shows until he asks for the rest, as in media/conversation.js
 const VIEW_TYPE = 'chirp.conversation';
 /** VS Code's own viewers for what Open shows in the editor (files.opener), not an editor set for the type. */
 const VIEWERS = { image: 'imagePreview.previewEditor', text: 'default' };
@@ -110,6 +111,8 @@ class Conversations {
    *                            the tab shows, or null when it shows none
    * @param o.onSent(target, message)  a send worked, to the sender's target (Needs you takes the row out); optional
    * @param o.onOpened(key)     a conversation was opened (its mention clears)
+   * @param o.onChannelShown(key, has)  a channel's tab is in front of him; has({ id, postId }): whether it shows that
+   *                            message (its mention is then read); optional
    * @param o.tldrOf(key)       the conversation's TL;DR made ahead (note 630), by its tab's key, or null: Ask sends it
    *                            with the spec; optional
    * @param o.addPoller(run, everyMs)
@@ -564,7 +567,8 @@ class Conversations {
       for (const x of changed.concat(fresh)) this.settleMarks(tab, x);
       tab.panel.webview.postMessage({ type: 'messages', messages: changed.concat(fresh).map((x) => this.view(tab, x, me.id)) });
       this.mirror.write(this.conv(tab), tab.messages);
-      if (tab.ref.kind === 'chat' && fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
+      if (tab.ref.kind === 'channel') await this.maybeMarkRead(tab);
+      else if (fresh.some((m) => !fromMe(m, me.id))) { tab.pendingRead = true; await this.maybeMarkRead(tab); }
     }
     await this.settleUnbrought(tab, items, me.id);
   }
@@ -963,14 +967,28 @@ class Conversations {
 
   /**
    * Marks the chat read in Teams, only while its tab is on screen and the window has focus. Read up to the newest
-   * message the tab shows, in Teams' time: this machine's clock may run ahead.
+   * message the tab shows, in Teams' time: this machine's clock may run ahead. Teams keeps no read time for a channel:
+   * its tab is only told of (onChannelShown), with what it shows.
    */
   async maybeMarkRead(tab) {
-    if (tab.ref.kind !== 'chat' || !tab.pendingRead || !tab.loaded) return;
     if (!tab.panel.visible || !this.isFocused()) return;
+    if (tab.ref.kind === 'channel') { if (this.onChannelShown) this.onChannelShown(tab.key, (m) => this.showsMessage(tab, m)); return; }
+    if (!tab.pendingRead) return;
     tab.pendingRead = false;
     try { await this.api.markChatRead(this.g, tab.ref.id, (await this.me()).id, this.tenantId()); this.onRead(tab.ref.id, newestTime(tab.messages)); }
     catch (e) { tab.pendingRead = true; throw e; }
+  }
+
+  /** Whether a channel's tab shows a message: a post it holds, or one of the replies its post's card shows unasked (the
+   * host isn't told which cards he opened further). */
+  showsMessage(tab, { id, postId }) {
+    const post = tab.messages.find((x) => x.id === (postId || id));
+    return !!post && (post.id === id || (post.replies || []).slice(-REPLIES_SHOWN).some((r) => r.id === id));
+  }
+
+  /** The channel tabs in front of him, told of again: the search may find a mention that its tab already shows. */
+  channelsShown() {
+    for (const tab of this.tabs.values()) if (tab.ref.kind === 'channel') this.maybeMarkRead(tab).catch((e) => this.log(e));
   }
 
   /** The window has its focus back: chats on screen are marked read, and the conversation whose tab is the active one,

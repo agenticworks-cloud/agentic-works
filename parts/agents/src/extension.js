@@ -1985,7 +1985,7 @@ class Session {
    */
   claudeStartHeld() {
     const p = this.profileOf();
-    if (!p) return { kind: 'note', text: 'This tab has no profile yet. Pick one in the footer, or add your own, then send the message again.' };
+    if (!p) return { kind: 'note', text: 'This tab has no profile yet. Pick one in the footer, or add one, then send the message again.' };
     if (this.view.removingFolder(p.id)) return { kind: 'note', text: `${p.name} is being removed. Pick another profile in the footer, then send the message again.` };
     const why = this.view.prepareProfile(p);
     if (why) return { kind: 'error', text: why + ' The message is back in the box.' };
@@ -2075,10 +2075,11 @@ class Session {
       this.view.openProfiles(this);
       return;
     }
-    // a tab with no profile (its vendor had none as it opened, say) runs on none: the message waits for one, and the pill's
-    // list opens, where Add your own… is (R14, R22). Asked as it is sent, so a tab given one in its footer just now goes
+    // a tab with no profile (its vendor had none as it opened, say) runs on none: the message waits for one, and the
+    // pill's list opens, where Add a profile… is (R14, R22). Asked as it is sent, so a tab given one in its footer just
+    // now goes
     if (!this.profile) {
-      this.post({ kind: 'note', text: 'This tab has no profile yet. Pick one in the footer, or add your own, then send the message again.' });
+      this.post({ kind: 'note', text: 'This tab has no profile yet. Pick one in the footer, or add one, then send the message again.' });
       hold();
       this.view.openProfiles(this);
       return;
@@ -2286,7 +2287,7 @@ class Session {
       const way = SHAPES[this.wayWanted].way, err = String(this.view.profilesError || 'the profiles file could not be written').replace(/\.$/, '');
       return { why: 'waiting', way, text: `This tab is on ${P.WAY_LABELS[way] || way}, whose profile can't be set up: ${err}. Its messages wait until the profiles file is fixed.` };
     }
-    if (!this.profile) return { why: 'none', text: 'This tab has no profile: its messages wait for one. Click to pick one, or add your own.' };
+    if (!this.profile) return { why: 'none', text: 'This tab has no profile: its messages wait for one. Click to pick one, or add one.' };
     if (this.profileOf()) return null;
     const store = this.view.profiles;
     if (store && !store.ok) return { why: 'unreadable', text: `This tab's profile can't be found: profiles.json could not be read: ${store.file}. Its messages wait until the file is fixed.` };
@@ -3643,6 +3644,7 @@ class PerchView {
     // the account it is on kept as refused, so that the profile doesn't run on it (wrongAccountOf)
     const out = v.rule === 1 && !isDefaultFolder(folder, home) && folderKind(folder, home, p.id) !== 'link' && await ProfileActions.signOutFolder(this, p);
     if (!out) this.keepRefused(p, landed);
+    else this.meter.loginChanged(Gateway.expandHome(folder, home));   // its reading, asked as the login landed, was that login's
     return { ok: false, text, rule: v.rule };
   }
 
@@ -4383,10 +4385,10 @@ class PerchView {
   }
 
   /**
-   * Add a Profile (note 230): Connect Claude's panel in add mode (src/profilePanel.js). From a tab's pill (Add your own…,
-   * under tab `from`), that tab moves to the profile once it is connected (moveToAdded); from the Connections page (no
-   * `from`), no tab moves (R47). The panel offers the name, then Claude's ways, then Codex's, whatever `vendor` (the
-   * tab's) is. A panel open already turns to add mode, for the tab asked from now.
+   * Add a Profile (note 230): Connect Claude's panel in add mode (src/profilePanel.js). From a tab's pill (Add a
+   * profile…, under tab `from`), that tab moves to the profile once it is connected (moveToAdded); from the Connections
+   * page (no `from`), no tab moves (R47). The panel offers the name, then Claude's ways, then Codex's, whatever
+   * `vendor` (the tab's) is. A panel open already turns to add mode, for the tab asked from now.
    * With `edit` (a profile's id), Change… (R12, R54): the same panel on that profile's way's form, its name and settings
    * filled in, the way fixed; no tab moves, and the tabs on it take the change from their next message. The company's
    * profile opens Connect Claude's own mode, which sets its key; its sign-in profile is locked (note 821): nothing
@@ -4394,7 +4396,7 @@ class PerchView {
    * no longer listed is said.
    * @param {{ from?: string, vendor?: 'claude'|'codex', edit?: string }} o
    */
-  addProfile({ from, vendor, edit, open, name } = {}) {
+  addProfile({ from, vendor, edit } = {}) {
     if (edit) {
       const p = this.profileOf(edit);
       if (!p) { this.trace(`profiles: Change… on ${edit}, which is not listed`); vscode.window.showWarningMessage('Perch: that profile is no longer listed.'); return null; }
@@ -4405,7 +4407,7 @@ class PerchView {
     }
     const s = from ? this.get(from) : null;
     this.trace(`profiles: Add a Profile${s ? `, from ${vendor === 'codex' ? 'Codex' : 'Claude'} tab ${s.id.slice(0, 8)}` : ''}`);
-    return this.connectClaude({ add: Object.assign({ from: s ? s.id : '' }, open ? { open: true } : {}, open && name ? { tabName: name } : {}) });
+    return this.connectClaude({ add: { from: s ? s.id : '' } });
   }
 
   /** Claude Code's settings file, made with an empty env block when there is none, so there is something to fill in. */
@@ -6062,12 +6064,12 @@ class PerchView {
    * Agents: Connect Claude…: the panel, in an editor tab, one at a time. A hidden panel's page is gone (VS Code delivers
    * no message to it), so the host keeps the last conflicts or Saved it posted (ctx.last) and posts it again on `ready`:
    * Replace and Keep, and the terminal note, survive the gateway form or any other tab in front of the panel. With `add`
-   * ({ from }: the tab Add was asked from, or ''; `open`: from the "+" list, a tab opens on the profile, named `tabName` if a name was typed there, note 221), the panel is Add a Profile (addProfile); with `add.edit` (a profile's
-   * id), Change… on that profile; without, Connect Claude's own. An open panel asked for another mode, another tab's
-   * Add or another profile's Change…, turns to it.
+   * ({ from }: the tab Add was asked from, or ''), the panel is Add a Profile (addProfile); with `add.edit` (a
+   * profile's id), Change… on that profile; without, Connect Claude's own. An open panel asked for another mode,
+   * another tab's Add or another profile's Change…, turns to it.
    */
   connectClaude({ add } = {}) {
-    const mode = add ? Object.assign({ from: add.from || '' }, add.edit ? { edit: add.edit } : {}, add.open ? { open: true } : {}, add.tabName ? { tabName: add.tabName } : {}) : null;
+    const mode = add ? Object.assign({ from: add.from || '' }, add.edit ? { edit: add.edit } : {}) : null;
     const title = !mode ? 'Connect Claude' : mode.edit ? EDIT_PANEL_TITLE : ADD_PANEL_TITLE;
     if (this.connectPanel) {
       const ctx = this.connect;
@@ -6721,7 +6723,7 @@ class PerchView {
   readCredentials(folder, home) { return this.meter ? this.meter.credentialsOf(Gateway.expandHome(folder, home)) : null; }
   /**
    * A tab's message waits for a profile to be picked, or a tab opens with none: the pill's list opens on its page (Task
-   * 12 draws it), where Add your own… is. A page not there yet opens it once it is (askProfile, on its `ready`).
+   * 12 draws it), where Add a profile… is. A page not there yet opens it once it is (askProfile, on its `ready`).
    */
   openProfiles(s) {
     const f = this.surface(s);
@@ -7873,7 +7875,7 @@ class PerchView {
       case 'packCard': if (s && !this.listFresh(s.kind, s.profile || '')) Promise.resolve(this.refreshInstalled(s.kind, s.profile || '')).catch(() => null).then(() => this.sendTabs()); return;
       // a profile's submenu opens in the footer's list: the models it would run (R45)
       case 'profileModels': if (typeof msg.id === 'string') this.askModels(msg.id); return;   // with a tab or, from the "+" list, with none
-      case 'addProfile': if (msg.open === true) this.addProfile(Object.assign({ from: '', open: true }, typeof msg.name === 'string' && msg.name ? { name: msg.name } : {})); else if (s) this.addProfile({ from: s.id, vendor: s.kind }); return;   // Add your own…, in the footer's list
+      case 'addProfile': if (s) this.addProfile({ from: s.id, vendor: s.kind }); return;   // Add a profile…, in the footer's list
       // a profile renamed in the footer's list (its ✎, note 230): judged and written as Rename's (renameTo); the page that
       // asked is told how it went, and why when its name stays. Saved, the tabs message brings the name to every page
       case 'renameProfile': {
@@ -8077,7 +8079,8 @@ class PerchView {
     if (fill) s.prefill = fill;
     if (gaveWay) s.history.push({ kind: 'note', text: gaveWay });   // said in the chat that starts with the company's pack
     s.packCheck(false, (ev) => s.history.push(ev));   // a default its program and profile lack: it starts without one, and says so (note 251)
-    // its vendor has no profile (none listed, or none to start on): its pill's list opens, where Add your own… is (design 230)
+    // its vendor has no profile (none listed, or none to start on): its pill's list opens, where Add a profile… is
+    // (design 230)
     const none = !s.profile && !s.wayWanted;
     if (s.location === 'editor') { const e = after && this.panels.get(after); this.openPanel(s, e && e.panel.viewColumn ? { column: e.panel.viewColumn } : {}); this.sendTabs(); if (none) this.openProfiles(s); return s; }     // its page asks for the replay when it is ready
     this.activeId = s.id;

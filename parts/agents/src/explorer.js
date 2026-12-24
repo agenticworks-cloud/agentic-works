@@ -51,29 +51,43 @@ function filesOf(root) {
   return out.sort((a, b) => (a === 'SKILL.md' ? -1 : b === 'SKILL.md' ? 1 : a.localeCompare(b)));
 }
 
-/** The skills in one skills/ folder: each subfolder with a SKILL.md, named with `prefix`. */
-function inFolder(root, source, prefix) {
+/** The skills in one skills/ folder: each subfolder with a SKILL.md, named `group`:name where they have a group. */
+function inFolder(root, source, group = '') {
   const out = [];
   for (const d of dirs(root)) {
     const file = path.join(root, d, 'SKILL.md');
     if (!fs.existsSync(file)) continue;
     const h = skillHead(read(file));
-    out.push({ name: prefix + (h.name || d), source, description: h.description, file, files: filesOf(path.join(root, d)) });
+    out.push({ name: (group && group + ':') + (h.name || d), source, description: h.description, file, files: filesOf(path.join(root, d)), ...(group && { group }) });
   }
   return out;
 }
 
 /**
+ * claude.ai's skills, each name once. Claude Code syncs a folder for each account signed in on this machine, most of them
+ * holding the same skills: of one name, the folder synced last gives it.
+ */
+function syncedSkills(root) {
+  const at = (id) => { for (const p of [path.join(root, id, '.last-complete-round'), path.join(root, id)]) { try { return fs.statSync(p).mtimeMs; } catch (_) { /* the folder's own time */ } } return 0; };
+  const byName = new Map();
+  for (const { id } of dirs(root).map((id) => ({ id, at: at(id) })).sort((a, b) => b.at - a.at)) {
+    for (const x of inFolder(path.join(root, id), 'claude.ai', 'anthropic-skills')) if (!byName.has(x.name)) byName.set(x.name, x);
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
  * Every skill Claude Code loads for a folder, grouped by where it comes from: the folder's, the user's, claude.ai's, then
- * each enabled plugin's, each group by name.
- * @returns {{ name: string, source: string, description: string, file: string }[]}
+ * each enabled plugin's, each group by name. `group`: the name before the colon, of claude.ai's and the plugins' (the
+ * Skills list shows them under a node of that name).
+ * @returns {{ name: string, source: string, description: string, file: string, group?: string }[]}
  */
 function listSkills({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
   const out = [];
-  if (dir) out.push(...inFolder(path.join(dir, '.claude', 'skills'), 'this folder', ''));
-  out.push(...inFolder(path.join(home, 'skills'), 'yours', ''));
-  for (const id of dirs(path.join(home, 'skills', 'synced'))) out.push(...inFolder(path.join(home, 'skills', 'synced', id), 'claude.ai', 'anthropic-skills:'));
-  for (const p of plugins(home)) out.push(...inFolder(path.join(p.root, 'skills'), p.name, p.name + ':'));
+  if (dir) out.push(...inFolder(path.join(dir, '.claude', 'skills'), 'this folder'));
+  out.push(...inFolder(path.join(home, 'skills'), 'yours'));
+  out.push(...syncedSkills(path.join(home, 'skills', 'synced')));
+  for (const p of plugins(home)) out.push(...inFolder(path.join(p.root, 'skills'), p.name, p.name));
   return out;
 }
 

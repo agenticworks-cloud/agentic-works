@@ -25,6 +25,14 @@ test('isUnread', () => {
   assert.strictEqual(M.isUnread({}, ME), false, 'no messages');
 });
 
+test('isUnread and chatRow go by a read time given, in place of the one in the list', () => {
+  const chat = { id: 'c', chatType: 'group', topic: 'Ops', lastMessagePreview: msg('1', 'b', '2026-11-17T11:00:00Z'), viewpoint: { lastMessageReadDateTime: '2026-11-17T10:00:00Z' } };
+  const row = (read) => { const r = M.chatRow(chat, ME, { unreadCount: 2, read }); return [M.isUnread(chat, ME, read), r.unread, r.unreadCount]; };
+  assert.deepStrictEqual(row('2026-11-17T11:00:00Z'), [false, false, null]);
+  assert.deepStrictEqual(row('2026-11-17T10:59:00Z'), [true, true, 2]);
+  assert.deepStrictEqual(row(undefined), [true, true, 2], "none given: the list's");
+});
+
 test('unreadCount', () => {
   const read = '2026-11-17T10:00:00Z';
   const msgs = [msg('4', 'b', '2026-11-17T12:00:00Z'), msg('3', ME, '2026-11-17T11:30:00Z'), msg('2', 'b', '2026-11-17T11:00:00Z'), msg('1', 'b', '2026-11-17T09:00:00Z')];

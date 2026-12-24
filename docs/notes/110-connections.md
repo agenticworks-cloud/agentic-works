@@ -506,6 +506,10 @@ Each turn is a new `codex exec` process, through the Codex SDK (src/codexAgent.j
   (src/meter.js:290-306; src/meterHost.js:286). Each sign-in profile's folder is asked with its own login, while a tab
   is on it, each with its own backoff (meterHost.js:124-206). *Since 1.1.38 one window asks for all of them, and they
   share the reading and the wait ([note 230](230-profiles.how-a-tab-connects.md#one-reading-for-every-window)).*
+  *Since 2026-12-24 (built on works9, merged locally into main in `ab62ebfd` and included in 1.1.57) a Sign In that
+  lands in a profile's folder asks for its reading at once, whether or not a tab is on it. Before, with no tab on it,
+  the profile's row on the Connections page stayed "Signed out" until Check all, or until the page was opened again
+  more than five minutes after the last reading.*
 - The network down, or a 5xx: the last reading stays, in italics, with "could not reach api.anthropic.com". With
   nothing cached it tries again every 15 s (meter.js:228; meterHost.js:20, 332-336; test/host.test.js:694-701).
 - A 401 or 403, or a token past its expiry: a **log in** button (meter.js:204, 293, 301). *Since 1.1.37 a token past its

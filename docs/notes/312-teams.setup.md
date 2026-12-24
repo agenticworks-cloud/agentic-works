@@ -59,6 +59,8 @@ edits those files.
   Teams off in Agentic Works deletes it.
 - **`~/.cache/agentic-works/needs-you.teams`:** the rows in Needs you now,
   each with its TL;DR ([630](630-needs-you.ready-ahead.md)).
+- **`~/.cache/agentic-works/chat-names.teams`:** the names of his chats,
+  for the search skill ([242](242-search.everywhere.md#chat-names)).
 - **Permissions:** the directory is mode 700, and the files are mode 600.
 - **`teams.agentFiles: false`** stops chirp writing them. Signing out
   deletes them.

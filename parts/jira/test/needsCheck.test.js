@@ -4,6 +4,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { createNeedsStore } = require('../src/needsStore');
 const { createNeedsCheck } = require('../src/needsCheck');
+const { createApi } = require('../src/api');
 const { LOOK_BACK_MS } = require('../src/needsYou');
 
 const ME = 'acc-me';
@@ -11,6 +12,7 @@ const T0 = Date.parse('2026-11-10T10:00:00Z');
 const MIN = 60 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
 const at = (m) => iso(T0 + m * MIN);
+const from = (m) => at(m - 5);   // where a read starts that judges what came since m: what was said with a close or an assignment
 let NOW = T0;
 
 const doc = (...content) => ({ type: 'doc', version: 1, content });
@@ -20,7 +22,7 @@ const mention = (id) => ({ type: 'mention', attrs: { id, text: '@x' } });
 const person = (accountId, displayName, accountType = 'atlassian') => ({ accountId, displayName, accountType, avatar: null });
 const me = person(ME, 'Sean Me');
 const ana = person('acc-ana', 'Ana Lima');
-const ben = person('acc-ben', 'Ben Carter');
+const ben = person('acc-ben', 'Ben Doe');
 const PEOPLE = new Map([me, ana, ben].map((u) => [u.accountId, u]));
 
 const fail = (status, name) => Object.assign(new Error('failed ' + status), { status, name: name || 'JiraError' });
@@ -31,15 +33,17 @@ const ticket = (key, o = {}) => Object.assign({
   comments: [], changelog: [],
 }, o);
 
-/** A fake api: `tickets` by key (an Error throws), `hits(jql)` the keys a search returns (default: the comment search, all). */
+/** A fake api: `tickets` by key (an Error throws), `hits(jql)` the keys a search returns. By default the comment search
+ *  returns those with a comment that mentions him, as Jira's does, and the last search all the others, whoever's. */
 function jira(tickets, o = {}) {
   const api = { jql: [], reads: [] };
   const t = (key) => { const x = tickets[key]; if (x instanceof Error) throw x; if (!x) throw fail(404); return x; };
+  const finds = (key) => (!tickets[key].comments || tickets[key].comments.some((c) => JSON.stringify(c.body).includes(ME)) ? 'comment ~' : 'reporter =');
   api.search = async (jql) => {
     api.jql.push(jql);
     const e = o.error && o.error(jql);
     if (e) throw e;
-    return (o.hits ? o.hits(jql) : jql.startsWith('comment ~') ? Object.keys(tickets) : []).map((key) => ({ key }));
+    return (o.hits ? o.hits(jql) : Object.keys(tickets).filter((key) => jql.startsWith(finds(key)))).map((key) => ({ key }));
   };
   api.issueForNeeds = async (key) => { api.reads.push(key); return t(key).issue; };
   api.commentsSince = async (key, since) => {
@@ -73,7 +77,8 @@ function setup(o = {}) {
   const store = createNeedsStore({ dir, watch: noWatch });
   const views = []; const logs = [];
   let confOn = o.confOn !== undefined ? o.confOn : true;
-  const check = createNeedsCheck({ store, now: () => NOW, log: (e) => logs.push(e), onView: (v) => views.push(v), confluenceOn: () => confOn, counts: o.counts || null });
+  const onView = (v) => { views.push(v); if (o.onView) o.onView(v); };
+  const check = createNeedsCheck({ store, now: () => NOW, log: (e) => logs.push(e), onView, confluenceOn: () => confOn, counts: o.counts || null });
   check.show(ME);
   const s = { dir, store, check, views, logs, last: () => views[views.length - 1], setConf: (v) => { confOn = v; } };
   made.push(s);
@@ -117,8 +122,8 @@ test('a ticket he reported, closed by someone else, is found by the reporter sea
   const first = Math.ceil(LOOK_BACK_MS / MIN) + 1;
   assert.ok(api.jql.includes(`reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY) AND updated >= "-${first}m"`), api.jql.join('\n'));
   assert.deepStrictEqual(s.last().rows.map((r) => [r.id, r.why, r.by, r.text, r.status]), [
-    ['OPS-9', 'comment', 'Ben Carter', 'which account?', undefined],
-    ['OPS-8', 'closed', 'Ben Carter', '', 'No longer applicable'],
+    ['OPS-9', 'comment', 'Ben Doe', 'which account?', undefined],
+    ['OPS-8', 'closed', 'Ben Doe', '', 'No longer applicable'],
     ['OPS-7', 'closed', 'Ana Lima', 'role created', 'Closed (Done)']]);
   assert.strictEqual(s.last().badge.tooltip, '3 need you: OPS-9; OPS-8; OPS-7');
 });
@@ -132,13 +137,13 @@ test("the closer's comment, made after a poll that saw the close: its text while
     const api = jira({ 'OPS-7': closed }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) });
     await s.check.poll({ api, conf: confluence(), meId: ME, alive });
     assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [['closed', '']]);
-    if (clears) s.check.clear('jira:OPS-7');
+    if (clears) s.check.clear('jira:OPS-7', at(-2));
     // three minutes after the close; the next poll's own span starts a minute before the last one, after the close
     closed.comments.push(comment('c1', ana, 1, doc(para(text('role created, try it now')))));
     NOW = T0 + 2 * MIN;
     api.sinces.length = 0;
     await s.check.poll({ api, conf: confluence(), meId: ME, alive });
-    assert.deepStrictEqual(api.sinces, [['OPS-7', at(-2)]], 'the history is read back to the stored close');
+    assert.deepStrictEqual(api.sinces, [['OPS-7', from(-2)]], 'the history is read back to the stored close');
     assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [[clears ? 'comment' : 'closed', 'role created, try it now']]);
     // and what she adds then, still within the close's five minutes
     closed.comments.push(comment('c2', ana, 2.5, doc(para(text('you may have to sign in again')))));
@@ -186,18 +191,20 @@ test("the assigner's comment from before the poll's own span is the assignment's
     if (withIt) given.comments.push(comment('c2', ben, 5, doc(para(text(withIt)))));
     NOW = T0 + 6 * MIN;
     await s.check.poll({ api, conf: confluence(), meId: ME, alive });
-    assert.deepStrictEqual(api.sinces, [['ACME-1', at(3)]], 'the history is read for the span alone');
+    assert.deepStrictEqual(api.sinces, [['ACME-1', from(3)]], 'the history is read for the span alone');
     assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), [['assigned', withIt || 'by Friday, please']]);
   }
 });
 
 test('a comment read only for what may have been said with a close or an assignment is no row', async () => {
-  const s = setup();
   const issue = { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me };
   const start = -LOOK_BACK_MS / MIN;   // where Needs you starts: what was said before doesn't count
-  const api = jira({ 'OPS-7': ticket('OPS-7', { issue, comments: [comment('c1', ana, start - 3)] }) }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) });
-  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
-  assert.strictEqual(s.last().count, 0);
+  for (const says of [comment, mentioning]) {
+    const s = setup();
+    const api = jira({ 'OPS-7': ticket('OPS-7', { issue, comments: [says('c1', ana, start - 3)] }) }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) });
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.strictEqual(s.last().count, 0);
+  }
 });
 
 test('the description search refused with 400 is skipped and the rest still run', async () => {
@@ -275,7 +282,724 @@ test('on his ticket, a comment whose mention of him is edited out becomes a comm
   await s.check.poll({ api: jira(mine([comment('c1', ben, -10)])), conf: confluence(), meId: ME, alive });
   assert.deepStrictEqual(s.store.get('jira:ACME-1').dropped, ['mention:c1']);
   assert.strictEqual(s.last().count, 1);
-  assert.deepStrictEqual([s.last().rows[0].why, s.last().rows[0].by], ['comment', 'Ben Carter']);
+  assert.deepStrictEqual([s.last().rows[0].why, s.last().rows[0].by], ['comment', 'Ben Doe']);
+});
+
+// ---- a record keeps one comment and one mention, the newest: what they stand in front of is read again once they go
+const says = (id, author, m, t, ...more) => comment(id, author, m, doc(para(text(t), ...more)));
+const START = -LOOK_BACK_MS / MIN;   // the look-back's start, for a folder made at T0, in minutes
+/** His ticket (or the one `issue` makes it), polled at 0, 2 and 31: Ana asks at 1, and `later` comes at 30.5. This
+ *  computer's clock is `behind` minutes behind Jira's. */
+async function asked(later, o = {}) {
+  const s = setup();
+  const t = ticket('ACME-1', { issue: Object.assign(ticket('ACME-1').issue, { assignee: me }, o.issue) });
+  const api = jira({ 'ACME-1': t }, o.api);
+  const read = async (m, how = 'poll') => { NOW = T0 + (m - (o.behind || 0)) * MIN; api.sinces.length = 0; await s.check[how]({ api, conf: confluence(), meId: ME, alive }); };
+  const rows = () => s.last().rows.map((r) => [r.why, r.by, r.text]);
+  await read(0);
+  if (o.before) t.comments.push(o.before);
+  t.comments.push(o.question || says('c1', ana, 1, 'which account do you need?'));
+  await read(2);
+  await read(29);
+  if (o.between) o.between(s, t);
+  t.comments.push(later);
+  await read(31);
+  return { s, t, api, read, rows, remove: (id) => { t.comments = t.comments.filter((c) => c.id !== id); } };
+}
+const ANAS = ['comment', 'Ana Lima', 'which account do you need?'];
+
+test('a question is back once the later comment that hid it is deleted, at a poll or at the sweep', async () => {
+  for (const how of ['poll', 'sweep']) {
+    const a = await asked(says('c2', ben, 30.5, 'oops, wrong ticket'));
+    assert.deepStrictEqual(a.rows(), [['comment', 'Ben Doe', 'oops, wrong ticket']]);
+    a.remove('c2');
+    await a.read(46, how);
+    assert.deepStrictEqual(a.rows(), [ANAS], how);
+    assert.deepStrictEqual(a.s.store.get('jira:ACME-1').dropped.sort(), ['comment:c2', 'mention:c2']);
+    // read again once, not at every read after it
+    await a.read(48, how);
+    assert.deepStrictEqual([a.rows(), a.api.sinces], [[ANAS], [['ACME-1', from(1)]]], how);
+  }
+});
+
+test('a mention is back once the later one that hid it is deleted, or edited out, at a poll or at the sweep', async () => {
+  const first = says('c1', ana, 1, 'which account? ', mention(ME));
+  const carl = person('acc-carl', 'Carl Doe');
+  for (const [edited, how] of [[false, 'poll'], [true, 'poll'], [false, 'sweep'], [true, 'sweep']]) {
+    // neither his nor his report: only a mention counts
+    const a = await asked(says('c2', ben, 30.5, 'and which role? ', mention(ME)), { question: first, issue: { assignee: carl, reporter: carl } });
+    assert.deepStrictEqual(a.rows(), [['mention', 'Ben Doe', 'and which role? @x']]);
+    a.remove('c2');
+    if (edited) a.t.comments.push(says('c2', ben, 30.5, 'and which role?'));
+    await a.read(46, how);
+    assert.deepStrictEqual(a.rows(), [['mention', 'Ana Lima', 'which account? @x']], `${edited ? 'edited out' : 'deleted'}, ${how}`);
+  }
+});
+
+test("an app's comment kept as a person's hides no question for good", async () => {
+  const bot = person('acc-bot', 'Automation', 'app');
+  const a = await asked(says('c2', bot, 30.5, 'four hours left'));
+  assert.deepStrictEqual(a.rows(), [ANAS]);
+  // a window on an older version: its reads for the tree don't say who is an app
+  a.s.store.put({ key: 'jira:ACME-1', comment: { id: 'c2', time: at(30.5), by: 'Automation', byId: 'acc-bot', avatar: null, text: 'four hours left', where: 'comment' } });
+  await a.read(33);
+  assert.deepStrictEqual(a.rows(), [ANAS]);
+  assert.deepStrictEqual(a.s.store.get('jira:ACME-1').dropped, ['comment:c2']);
+});
+
+test("the tree's and the tabs' reads leave an app's comment out, and keep the photo", async () => {
+  const s = setup();
+  s.check.claim(ME);
+  const raw = (id, u, m, t) => ({ id, author: { accountId: u.accountId, displayName: u.displayName, accountType: u.accountType, avatarUrls: { '48x48': 'https://example.com/' + u.accountId + '.png' } }, created: at(m), updated: at(m), body: doc(para(text(t), mention(ME))) });
+  const bot = person('acc-bot', 'Automation', 'app');
+  const http = { get: async () => ({ comments: [raw('c2', bot, -1, 'four hours left '), raw('c1', ana, -9, 'which account? ')], total: 2 }) };
+  const { comments } = await createApi(http, {}).comments('ACME-5');
+  s.check.fromComments({ key: 'ACME-5', summary: 'Pager rules', assignee: { accountId: ME } }, comments, ME);
+  const r = s.store.get('jira:ACME-5');
+  assert.deepStrictEqual([r.comment.id, r.mention.id, r.mention.avatar], ['c1', 'c1', 'https://example.com/acc-ana.png']);
+});
+
+test('what was said before is read back to what he last answered or cleared, and no further', async () => {
+  const oops = says('c2', ben, 30.5, 'oops, wrong ticket');
+  // [what he did, how far the second read goes, what shows then]
+  const cases = [
+    ['nothing', {}, START, [ANAS]],
+    ['commented before she asked', { before: comment('m1', me, 0.5) }, 0.5, [ANAS]],
+    ['commented after', { between: (s) => s.store.put({ key: 'jira:ACME-1', myComment: at(20) }) }, 20, []],
+    ['cleared it', { between: (s) => s.check.clear('jira:ACME-1', at(1)) }, 1, []],
+    ['lost sight of the ticket', { between: (s) => s.store.put({ key: 'jira:ACME-1', lostAt: at(25) }) }, 25, []],
+  ];
+  for (const [did, o, since, rows] of cases) {
+    const a = await asked(oops, o);
+    assert.deepStrictEqual(a.rows(), [['comment', 'Ben Doe', 'oops, wrong ticket']], did);
+    a.remove('c2');
+    await a.read(33);
+    assert.deepStrictEqual([a.rows(), a.api.sinces], [rows, [['ACME-1', from(30)], ['ACME-1', from(since)]]], did);
+  }
+  // he answered it all in this very read, or cleared the deleted one: there is nothing to read again
+  const answered = await asked(oops);
+  answered.remove('c2');
+  answered.t.comments.push(comment('m2', me, 32));
+  await answered.read(33);
+  assert.deepStrictEqual([answered.rows(), answered.api.sinces], [[], [['ACME-1', from(30)]]]);
+  const cleared = await asked(oops);
+  cleared.s.check.clear('jira:ACME-1', at(30.5));
+  cleared.remove('c2');
+  await cleared.read(33);
+  assert.deepStrictEqual([cleared.rows(), cleared.api.sinces], [[], [['ACME-1', from(30)]]]);
+  // nor when this read has an older one already, or began no later than what he last cleared
+  const nearer = await asked(oops, { between: (s, t) => t.comments.push(says('c4', ana, 30.2, 'and by when?')) });
+  nearer.remove('c2');
+  await nearer.read(33);
+  assert.deepStrictEqual([nearer.rows(), nearer.api.sinces], [[['comment', 'Ana Lima', 'and by when?']], [['ACME-1', from(30)]]]);
+  const there = await asked(oops, { between: (s) => s.store.put({ key: 'jira:ACME-1', clearedAt: at(30) }) });
+  there.remove('c2');
+  await there.read(33);
+  assert.deepStrictEqual([there.rows(), there.api.sinces], [[], [['ACME-1', from(30)]]]);
+});
+
+test("what was said before the ticket became his isn't back with it", async () => {
+  const carl = 'acc-carl';
+  // Ben comments while it is Carl's; he takes it himself, which is no row and leaves no record; then Ana asks
+  const s = setup();
+  const t = ticket('ACME-1', { issue: Object.assign(ticket('ACME-1').issue, { assignee: person(carl, 'Carl Doe') }), comments: [says('c0', ben, 1, 'for Carl')] });
+  let his = false;
+  const api = jira({ 'ACME-1': t }, { hits: (q) => (his && q.startsWith('assignee =') ? ['ACME-1'] : []) });
+  const read = async (m) => { NOW = T0 + m * MIN; await s.check.poll({ api, conf: confluence(), meId: ME, alive }); };
+  await read(0);
+  await read(4);
+  his = true;
+  t.issue = Object.assign({}, t.issue, { assignee: me });
+  t.changelog.push({ id: 'h1', author: me, created: at(10), items: [{ field: 'assignee', from: carl, to: ME }] });
+  await read(11);
+  assert.strictEqual(s.store.get('jira:ACME-1'), null);
+  await read(30);
+  t.comments.push(says('c1', ana, 30.5, 'oops, wrong ticket'));
+  await read(31);
+  assert.deepStrictEqual(s.last().rows.map((r) => r.by), ['Ana Lima']);
+  t.comments.pop();
+  await read(33);
+  assert.deepStrictEqual(s.last().rows, []);
+});
+
+test('a second read that fails takes nothing out: the next poll reads it all again', async () => {
+  let n = 0, failing = false;
+  const a = await asked(says('c2', ben, 30.5, 'oops, wrong ticket'), { api: { onComments: () => { if (failing && ++n === 2) throw fail(500); } } });
+  const before = a.s.store.get('jira:ACME-1');
+  a.remove('c2');
+  failing = true;
+  await a.read(33);
+  assert.strictEqual(n, 2, 'the second read was made');
+  assert.deepStrictEqual(a.s.store.get('jira:ACME-1'), before);
+  assert.strictEqual(a.s.store.polled().at, T0 + 31 * MIN);
+  assert.strictEqual(a.s.logs.length, 1);
+  a.s.logsExpected = true;
+  failing = false;
+  await a.read(35);
+  assert.deepStrictEqual(a.rows(), [ANAS]);
+});
+
+test("a question is back once his move answers the close, and the closer's words, that hid it", async () => {
+  for (const reopens of [true, false]) {
+    const a = await asked(says('c2', ben, 30.5, 'no answer, so I am closing it'), { issue: { assignee: ben, reporter: me } });
+    a.t.comments.push(says('c4', ben, 31.5, 'ask again if you need it'));
+    a.t.changelog.push({ id: 'h1', author: ben, created: at(30.4), items: [{ field: 'resolution', from: null, to: '10', toName: 'Done' }] });
+    await a.read(32);
+    assert.deepStrictEqual(a.rows(), [['closed', 'Ben Doe', 'ask again if you need it']]);
+    // he says nothing new, and that answers Ben, not Ana: he reopens it, or corrects a comment of his in the ticket's
+    // tab, which the history never has
+    if (reopens) a.t.changelog.push({ id: 'h2', author: me, created: at(33), items: [{ field: 'resolution', from: '10', to: null, toName: null }] });
+    else {
+      NOW = T0 + 33 * MIN;
+      a.s.check.answered('jira', 'ACME-1', { comment: false });
+      assert.deepStrictEqual(a.rows(), [], "Ben's row goes at once, and what he said with the close doesn't take its place");
+    }
+    await a.read(34);
+    assert.deepStrictEqual(a.rows(), [ANAS], reopens ? 'reopened' : 'corrected');
+    // the tree's read of the same comments, without the history, puts neither of Ben's back in front
+    a.s.check.fromComments(a.t.issue, a.t.comments, ME);
+    a.s.check.render();
+    assert.deepStrictEqual(a.rows(), [ANAS], reopens ? 'reopened' : 'corrected');
+    // answered with a comment, it goes
+    a.t.comments.push(comment('m1', me, 35));
+    await a.read(36);
+    assert.deepStrictEqual(a.rows(), []);
+  }
+});
+
+// what a ticket's history can have, m minutes after T0
+const entry = (id, author, m, ...items) => ({ id, author, created: at(m), items });
+const closes = (id, author, m) => entry(id, author, m, { field: 'resolution', from: null, to: '10', toName: 'Done' });
+const opens = (id, author, m) => entry(id, author, m, { field: 'resolution', from: '10', to: null, toName: null });
+const labels = (id, author, m) => entry(id, author, m, { field: 'labels', from: '', to: 'infra' });
+// a ticket he reported, Ben's to do; and what the rows say after a poll or a sweep, m minutes after T0
+const filed = (people, more) => ticket('OPS-7', Object.assign({ issue: Object.assign({ key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ben, reporter: me }, people) }, more));
+const reader = (s, api) => async (m, how = 'poll') => { NOW = T0 + m * MIN; await s.check[how]({ api, conf: confluence(), meId: ME, alive }); return s.last().rows.map((r) => [r.why, r.text]); };
+
+test('what Ben asks once his close is answered stays until he is answered with a comment', async () => {
+  const s = setup();
+  const t = filed();
+  const read = reader(s, jira({ 'OPS-7': t }));
+  await read(0);
+  t.changelog.push(closes('h1', ben, 8));
+  assert.deepStrictEqual(await read(8.5), [['closed', '']]);
+  t.changelog.push(opens('h2', me, 9));
+  assert.deepStrictEqual(await read(10.5), []);
+  t.comments.push(says('c1', ben, 11, 'ok, so which account?'));   // within five minutes of his close
+  assert.deepStrictEqual(await read(12.5), [['comment', 'ok, so which account?']]);
+  await read(60);
+  t.changelog.push(labels('h3', me, 70));
+  for (const [m, how] of [[71, 'poll'], [86, 'sweep'], [90, 'poll']]) assert.deepStrictEqual(await read(m, how), [['comment', 'ok, so which account?']], how + ' at ' + m);
+  t.comments.push(comment('m1', me, 91));
+  assert.deepStrictEqual(await read(92), []);
+});
+
+test("a change of his answers what was there when he made it; the next one doesn't go back for what came since", async () => {
+  // Ben closes a ticket he reported, or gives him one; he corrects a comment of his in the ticket's tab, which Jira's
+  // history never has; Ben asks, within five minutes of his own change; then he changes something else
+  const ASKS = [['comment', 'ok, so which account?']];
+  const makes = [
+    ['closed', { assignee: ben, reporter: me }, closes('h1', ben, 8)],
+    ['assigned', { assignee: me, reporter: ben }, entry('h1', ben, 8, { field: 'assignee', from: 'acc-ben', to: ME })],
+  ];
+  for (const [row, people, change] of makes) {
+    for (const [when, next] of [['an hour later', 70], ['before the next poll', 12]]) {
+      for (const where of ['in Jira', 'in the tab']) {
+        const what = `${row}, then ${where} ${when}`;
+        const s = setup();
+        const t = filed(people);
+        const read = reader(s, jira({ 'OPS-7': t }));
+        const corrects = (m) => { NOW = T0 + m * MIN; s.check.answered('jira', 'OPS-7'); };
+        await read(0);
+        t.changelog.push(change);
+        assert.deepStrictEqual(await read(8.5), [[row, '']], what);
+        corrects(9);
+        if (next > 12) assert.deepStrictEqual(await read(10.5), [], what);
+        t.comments.push(says('c1', ben, 11, 'ok, so which account?'));
+        if (next > 12) assert.deepStrictEqual(await read(11.5), ASKS, what);
+        if (where === 'in Jira') t.changelog.push(labels('h3', me, next)); else corrects(next);
+        for (const [m, how] of [[1, 'poll'], [16, 'sweep'], [20, 'poll']]) assert.deepStrictEqual(await read(next + m, how), ASKS, `${what}: the ${how} ${m} minutes after`);
+        t.comments.push(comment('m1', me, next + 21));
+        assert.deepStrictEqual(await read(next + 22), [], what);
+      }
+    }
+  }
+});
+
+test('what Ben asks behind a mention is still there when the mention goes', async () => {
+  const ASKS = [['comment', 'ok, so which account?']];
+  for (const gone of [30, 20.5]) {
+    const s = setup();
+    const t = filed({}, { changelog: [closes('h1', ben, 8)], comments: [mentioning('c0', ana, 8.2), says('c1', ben, 8.5, 'ok, so which account?')] });
+    const read = reader(s, jira({ 'OPS-7': t }));
+    assert.deepStrictEqual(await read(9), ASKS);
+    // his label answers the close, which Ana's mention is in front of; she takes that back later, or before the next poll
+    t.changelog.push(labels('h2', me, 20));
+    if (gone > 21) assert.deepStrictEqual(await read(21), ASKS);
+    t.comments.shift();
+    for (const [m, how] of [[1, 'poll'], [16, 'sweep']]) assert.deepStrictEqual(await read(gone + m, how), ASKS, `gone at ${gone}: ${how}`);
+  }
+});
+
+test("what Ben asks behind another's comment is still there when that goes, though a change of his answered his close", async () => {
+  // Ben closes it and asks, or gives it to him and asks; Ana says something before the next poll: hers is the row
+  const makes = [[{ assignee: ben, reporter: me }, closes('h1', ben, 8)], [{ assignee: me, reporter: ben }, entry('h1', ben, 8, { field: 'assignee', from: 'acc-ben', to: ME })]];
+  const GREEN = [['comment', 'the build is green']], ASKS = [['comment', 'which account?']];
+  for (const [people, change] of makes) {
+    for (const where of ['in Jira', 'in the tab']) {
+      for (const gone of [30, 20.5]) {   // she deletes it later, or before the next poll
+        const what = `${change.items[0].field}, moved ${where}, hers gone at ${gone}`;
+        const s = setup();
+        const t = filed(people, { changelog: [change], comments: [says('c1', ben, 8.5, 'which account?'), says('c2', ana, 9, 'the build is green')] });
+        const read = reader(s, jira({ 'OPS-7': t }));
+        assert.deepStrictEqual(await read(10), GREEN, what);
+        t.changelog.push(labels('h2', me, 20));
+        if (where === 'in the tab') { NOW = T0 + 20 * MIN; s.check.answered('jira', 'OPS-7'); }
+        if (gone > 21) assert.deepStrictEqual(await read(21), GREEN, what);
+        t.comments.pop();
+        for (const [m, how] of [[1, 'poll'], [16, 'sweep'], [20, 'poll']]) assert.deepStrictEqual(await read(gone + m, how), ASKS, `${what}: the ${how} ${m} minutes after`);
+        t.comments.push(comment('m1', me, gone + 21));
+        assert.deepStrictEqual(await read(gone + 22), [], what);
+      }
+    }
+  }
+});
+
+test("what waits on his report still does after a while as another's", async () => {
+  const carl = person('acc-carl', 'Carl Doe');
+  const waiting = [
+    ['a question', [['comment', 'which region?']], () => ({ comments: [says('c1', ben, 5, 'which region?')] })],
+    ['a close', [['closed', 'done, the key is live']], () => ({ comments: [says('c1', ben, 4.9, 'done, the key is live')], changelog: [closes('h1', ben, 5)] })],
+  ];
+  for (const [what, rows, more] of waiting) {
+    // [who changes the reporter, and back; at what minutes; whether a read comes in between, and finds it Carl's]
+    for (const [who, away, back, between] of [[ana, 100, 101, false], [me, 100, 101, false], [ana, 100, 201, true], [ana, 100, 201, false]]) {
+      const say = `${what}, Carl's from ${away} to ${back} by ${who.displayName}${between ? ', and read then' : ''}`;
+      const s = setup();
+      const t = filed({}, more());
+      const read = reader(s, jira({ 'OPS-7': t }));
+      const hands = (m, to) => { t.changelog.push(entry('to' + m, who, m, { field: 'reporter', from: t.issue.reporter.accountId, to: to.accountId })); t.issue = Object.assign({}, t.issue, { reporter: to }); };
+      assert.deepStrictEqual(await read(6), rows, say);
+      hands(away, carl);
+      if (between) for (const how of ['poll', 'sweep']) assert.deepStrictEqual(await read(117, how), [], say);
+      hands(back, me);
+      // his own change of the reporter answers a close, as any change of his does
+      const left = who === me && what === 'a close' ? [] : rows;
+      for (const [m, how] of [[1, 'poll'], [16, 'sweep'], [20, 'poll']]) assert.deepStrictEqual(await read(back + m, how), left, `${say}: the ${how} ${m} minutes after`);
+      t.changelog.push(labels('h9', me, back + 30));
+      assert.deepStrictEqual(await read(back + 31), what === 'a close' ? [] : rows, say + ', then his label');
+    }
+  }
+});
+
+const CARL = person('acc-carl', 'Carl Doe');
+/** His report with Ben's question of minute 5, read at 6. `hands` makes someone else its reporter, `tree` is the tree's read. */
+async function asksOnHis() {
+  const s = setup();
+  const t = filed({}, { comments: [says('c1', ben, 5, 'which region?')], changelog: [] });
+  const api = jira({ 'OPS-7': t }), read = reader(s, api);
+  assert.deepStrictEqual(await read(6), [['comment', 'which region?']]);
+  return { s, t, api, read,
+    hands: (m, to) => { t.changelog.push(entry('to' + m, ana, m, { field: 'reporter', from: t.issue.reporter.accountId, to: to.accountId })); t.issue = Object.assign({}, t.issue, { reporter: to }); },
+    tree: (m) => { NOW = T0 + m * MIN; s.check.fromComments(t.issue, t.comments, ME); s.check.render(); } };
+}
+
+test("nor is it lost behind what others say while it is another's, or since", async () => {
+  // a record keeps the newest comment alone, so a read from there on sees Carl's turn, and not that it was his before
+  const ASKS = [['comment', 'which region?']], TO_CARL = [['comment', 'Carl, any news?']], SINCE = [['comment', 'can you look?']];
+  // which read finds the newer one first: Jira's history comes with the sweep, and not with the tree's read
+  for (const how of ['the sweep', "the tree's read"]) {
+    // whether a sweep had found the ticket Carl's before that, and whether another came once it was his again
+    for (const [seen, more] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const say = how + (seen ? ", once a sweep has found it Carl's" : '') + (more ? ', and one since' : '');
+      const { s, t, api, read, hands, tree } = await asksOnHis();
+      const histories = async (m) => { const had = api.sinces.length; await read(m); return api.sinces.length - had; };
+      hands(100, CARL);
+      if (seen) assert.deepStrictEqual(await read(105, 'sweep'), [], say);
+      t.comments.push(says('c2', ana, 110, 'Carl, any news?'));
+      if (how === 'the sweep') await read(117, 'sweep'); else tree(111);
+      assert.deepStrictEqual(s.last().rows, [], say);
+      await read(200);
+      // his again: the newest is in front, and those behind it are there once it goes
+      hands(200.9, me);
+      if (more) { t.comments.push(says('c4', ben, 201.5, 'can you look?')); tree(201.6); }
+      // the poll that covers that change reads the ticket further back, and the next one doesn't
+      assert.deepStrictEqual([await histories(202), await histories(204)], [2, 1], say);
+      for (const [m, by] of [[206, 'poll'], [217, 'sweep']]) assert.deepStrictEqual(await read(m, by), more ? SINCE : TO_CARL, `${say}: the ${by} at ${m}`);
+      if (more) {
+        t.comments.pop();
+        assert.deepStrictEqual(await read(232, 'sweep'), TO_CARL, say + ', the last deleted');
+      }
+      t.comments.pop();
+      assert.deepStrictEqual(await read(247, 'sweep'), ASKS, say + ", Ana's deleted");
+      t.comments.push(comment('m1', me, 250));
+      assert.deepStrictEqual(await read(251), [], say + ', answered');
+    }
+  }
+});
+
+test('a ticket that is his report again is read further back, whatever its newest comment was before the read', async () => {
+  const { t, read, hands, tree } = await asksOnHis();
+  hands(100, CARL);
+  await read(117, 'sweep');
+  await read(200);
+  // Ana's is to Carl, a moment before it is his again; Ben's, which the tree's read finds, is deleted before the poll
+  t.comments.push(says('c2', ana, 200.5, 'Carl, any news?'));
+  hands(201, me);
+  t.comments.push(says('c4', ben, 201.2, 'sorry, wrong ticket'));
+  tree(201.3);
+  t.comments.pop();
+  assert.deepStrictEqual(await read(202), [['comment', 'Carl, any news?']]);
+  t.comments.pop();
+  assert.deepStrictEqual(await read(217, 'sweep'), [['comment', 'which region?']]);
+});
+
+test("what waits on his report still does after it was another's twice", async () => {
+  const { t, read, hands, tree } = await asksOnHis();
+  hands(20, CARL);
+  t.comments.push(says('c2', ana, 60, 'Carl, any news?'));
+  tree(61);
+  await read(99);
+  hands(100, me);
+  // the poll's own span shows that it became his at 100, no more; Ben's new one is in front
+  t.comments.push(says('c4', ben, 100.5, 'can you look?'));
+  tree(100.6);
+  assert.deepStrictEqual(await read(101), [['comment', 'can you look?']]);
+  // Carl's again, and Ben's is deleted meanwhile; then his a third time
+  hands(120, CARL);
+  t.comments.pop();
+  assert.deepStrictEqual(await read(135, 'sweep'), []);
+  await read(149);
+  hands(150, me);
+  assert.deepStrictEqual(await read(151), [['comment', 'Carl, any news?']]);
+  t.comments.pop();
+  assert.deepStrictEqual(await read(166, 'sweep'), [['comment', 'which region?']]);
+});
+
+test('a ticket that has just become his report is read whole, whatever was said to its last reporter', async () => {
+  const s = setup();
+  const t = filed({ reporter: CARL }, { comments: [], changelog: [] });
+  const api = jira({ 'OPS-7': t }), read = reader(s, api);
+  await read(0);
+  t.comments.push(says('c1', ben, 1, 'Carl, which region?'));
+  t.changelog.push(entry('h1', ana, 1.5, { field: 'reporter', from: 'acc-carl', to: ME }));
+  t.issue = Object.assign({}, t.issue, { reporter: me });
+  assert.deepStrictEqual(await read(2), []);
+  // read further back too, for what waited on him before Carl's turn: nothing did; and the next poll starts from this one
+  assert.deepStrictEqual([api.sinces.length, s.store.polled().at, s.store.get('jira:OPS-7').reporterAt], [3, T0 + 2 * MIN, at(1.5)]);
+  t.comments.push(says('c2', ben, 3, 'can you look?'));
+  assert.deepStrictEqual(await read(4), [['comment', 'can you look?']]);
+});
+
+test('a ticket that has become his report is read further back then, not at each read from then on', async () => {
+  // a change in the minute before a poll begins is the next one's to cover too
+  for (const [became, reads] of [[99.9, [2, 1, 1, 1]], [100.5, [2, 2, 1, 1]]]) {
+    // Ana's mention is a row all along, so that each sweep reads the ticket too; its newest comment is one to Carl
+    const s = setup();
+    const t = filed({ reporter: CARL }, { comments: [mentioning('c0', ana, 1), says('c1', ben, 5, 'Carl, which region?')], changelog: [] });
+    const api = jira({ 'OPS-7': t }), read = reader(s, api);
+    const histories = async (m, how) => { const had = api.sinces.length; await read(m, how); return api.sinces.length - had; };
+    assert.deepStrictEqual([await histories(6), await histories(21, 'sweep')], [1, 1]);
+    t.changelog.push(entry('h1', ana, became, { field: 'reporter', from: 'acc-carl', to: ME }));
+    t.issue = Object.assign({}, t.issue, { reporter: me });
+    assert.deepStrictEqual([await histories(101), await histories(103), await histories(118, 'sweep'), await histories(120)], reads, 'since ' + became);
+    // nor when it goes to another
+    t.changelog.push(entry('h2', ana, 130, { field: 'reporter', from: ME, to: 'acc-carl' }));
+    t.issue = Object.assign({}, t.issue, { reporter: CARL });
+    assert.strictEqual(await histories(131), 1);
+    assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.by]), [['mention', 'Ana Lima']]);
+  }
+});
+
+test('what others do on his report is a row once it is his again, though it was handed on before any read here saw that', async () => {
+  // this computer sleeps from 0 on: Ben asks, or closes it, and Ana makes Carl its reporter
+  const waiting = [
+    ['a question', [['comment', 'which region?']], () => ({ comments: [says('c1', ben, 60, 'which region?')] })],
+    ['a close', [['closed', 'done, the key is live']], () => ({ comments: [says('c1', ben, 59.9, 'done, the key is live')], changelog: [closes('h1', ben, 60)] })],
+  ];
+  for (const [what, rows, more] of waiting) {
+    for (const between of [true, false]) {   // whether it is awake while the ticket is Carl's
+      const say = what + (between ? ', read while it is Carl\'s' : '');
+      const s = setup();
+      const t = filed();
+      const read = reader(s, jira({ 'OPS-7': t }));
+      const hands = (m, to) => { t.changelog.push(entry('to' + m, ana, m, { field: 'reporter', from: t.issue.reporter.accountId, to: to.accountId })); t.issue = Object.assign({}, t.issue, { reporter: to }); };
+      await read(0);
+      Object.assign(t, more());
+      hands(120, CARL);
+      if (between) for (const how of ['poll', 'sweep']) assert.deepStrictEqual(await read(600, how), [], say);
+      hands(700, me);
+      for (const [m, how] of [[702, 'poll'], [717, 'sweep'], [720, 'poll']]) assert.deepStrictEqual(await read(m, how), rows, `${say}: the ${how} at ${m}`);
+      t.comments.push(comment('m1', me, 730));
+      assert.deepStrictEqual(await read(731), [], say + ', answered');
+    }
+  }
+});
+
+test('and so each time it is handed on, though nothing had been said the time before', async () => {
+  const waiting = [
+    ['a question', [['comment', 'which region?']], (t) => t.comments.push(says('c1', ana, 50.3, 'which region?'))],
+    ['a close', [['closed', '']], (t) => t.changelog.push(closes('h1', ben, 50.3))],
+  ];
+  for (const [what, rows, happens] of waiting) {
+    const s = setup();
+    const t = filed({}, { comments: [], changelog: [] });
+    // as Jira's own search: the ticket is found while he is its reporter
+    const read = reader(s, jira({ 'OPS-7': t }, { hits: (q) => (t.issue.reporter === me && q.startsWith('reporter =') ? ['OPS-7'] : []) }));
+    // Ana changes a label with it, and another just after
+    const hands = (m, to) => {
+      const [label] = labels('', ana, m).items;
+      t.changelog.push(entry('to' + m, ana, m, label, { field: 'reporter', from: t.issue.reporter.accountId, to: to.accountId }), labels('l' + m, ana, m + 0.1));
+      t.issue = Object.assign({}, t.issue, { reporter: to });
+    };
+    await read(0);
+    hands(20, CARL);
+    await read(22);
+    hands(30, me);
+    for (const m of [31, 33, 50]) assert.deepStrictEqual(await read(m), [], what);
+    assert.strictEqual(s.store.get('jira:OPS-7'), null, 'nothing counts yet, so there is no record');
+    // between two polls it happens, and the ticket is Carl's again
+    happens(t);
+    hands(50.6, CARL);
+    for (const m of [52, 60, 69]) assert.deepStrictEqual(await read(m), [], what);
+    hands(70, me);
+    for (const [m, how] of [[71, 'poll'], [86, 'sweep'], [90, 'poll']]) assert.deepStrictEqual(await read(m, how), rows, `${what}: the ${how} at ${m}`);
+    t.comments.push(comment('m1', me, 95));
+    assert.deepStrictEqual(await read(96), [], what);
+  }
+});
+
+test("what waits on its own still does once the ticket is another's report", async () => {
+  // Ana gives him a ticket he reported, and asks; Ben closes it; his label answers the close, the row in front
+  const ASKS = [['comment', 'which account?']];
+  const s = setup();
+  const t = filed({ assignee: me }, { comments: [says('c1', ana, 8.2, 'which account?')], changelog: [entry('h1', ana, 8, { field: 'assignee', from: 'acc-ana', to: ME })] });
+  const read = reader(s, jira({ 'OPS-7': t }));
+  const reporter = (id, m, to) => { t.changelog.push(entry(id, ana, m, { field: 'reporter', from: t.issue.reporter.accountId, to: to.accountId })); t.issue = Object.assign({}, t.issue, { reporter: to }); };
+  assert.deepStrictEqual(await read(9), [['assigned', 'which account?']]);
+  t.changelog.push(closes('h2', ben, 10));
+  assert.deepStrictEqual(await read(11), [['closed', '']]);
+  t.changelog.push(labels('h3', me, 20));
+  assert.deepStrictEqual(await read(21), ASKS);
+  // nothing of that changes when Carl is its reporter, or he is again
+  reporter('h4', 100, person('acc-carl', 'Carl Doe'));
+  for (const [m, how] of [[101, 'poll'], [116, 'sweep']]) assert.deepStrictEqual(await read(m, how), ASKS, how);
+  reporter('h5', 120, me);
+  assert.deepStrictEqual(await read(121), ASKS);
+  t.comments.push(comment('m1', me, 130));
+  assert.deepStrictEqual(await read(131), []);
+});
+
+test("a change of his answers the row in front when he made it, whoever the ticket's reporter is by the next read", async () => {
+  // Ana gives him a ticket he reported, and asks; Ben says why, and closes it
+  const ASKS = [['comment', 'which account?']], SAYS = [['comment', 'no answer, so I am closing it']];
+  const carl = person('acc-carl', 'Carl Doe'), label = labels('h3', me, 20);
+  const hands = (who, m, to) => entry('to' + m, who, m, { field: 'reporter', from: to === me ? 'acc-carl' : ME, to: to.accountId });
+  const cases = [
+    // his change answers the close, with Ben's words; the ticket is Carl's report from then on, or for a moment
+    ["Carl's since", ASKS, label, hands(ana, 20.3, carl)],
+    ["Carl's for a moment", ASKS, label, hands(ana, 20.3, carl), hands(ana, 20.6, me)],
+    ['he hands it on', ASKS, hands(me, 20, carl)],
+    ["Carl's for a moment before", ASKS, hands(ana, 15, carl), hands(ana, 16, me), label],
+    ["Carl's for a moment before, and since", ASKS, hands(ana, 15, carl), hands(ana, 16, me), label, hands(ana, 20.3, carl)],
+    // the close was over before his label, and Ben's words were a row of their own
+    ["Carl's before", SAYS, hands(ana, 15, carl), label],
+    ['his label while it was, for a moment', SAYS, hands(ana, 15, carl), label, hands(ana, 20.3, me)],
+    ['reopened before', SAYS, opens('h4', ana, 15), label, hands(ana, 20.3, carl)],
+  ];
+  for (const [what, rows, ...changes] of cases) {
+    for (const polled of ['after each', 'after the close', 'once all is done']) {
+      const s = setup();
+      const t = filed({ assignee: me }, { comments: [says('c1', ana, 8.2, 'which account?')], changelog: [entry('h1', ana, 8, { field: 'assignee', from: 'acc-ana', to: ME })] });
+      const read = reader(s, jira({ 'OPS-7': t }));
+      assert.deepStrictEqual(await read(9), [['assigned', 'which account?']]);
+      t.comments.push(says('c2', ben, 9.8, 'no answer, so I am closing it'));
+      t.changelog.push(closes('h2', ben, 10));
+      if (polled !== 'once all is done') assert.deepStrictEqual(await read(11), [['closed', 'no answer, so I am closing it']]);
+      for (const e of changes) {
+        t.changelog.push(e);
+        const [{ field, to }] = e.items;
+        if (field === 'reporter') t.issue = Object.assign({}, t.issue, { reporter: to === ME ? me : carl });
+        if (polled === 'after each') await read((Date.parse(e.created) - T0) / MIN + 0.1);
+      }
+      for (const [m, how] of [[21, 'poll'], [36, 'sweep']]) assert.deepStrictEqual(await read(m, how), rows, `${what}, polled ${polled}: ${how}`);
+    }
+  }
+});
+
+test("what Ben said just before his close, answered with it, isn't back when a newer comment goes", async () => {
+  const s = setup();
+  const t = filed({}, { comments: [says('c1', ben, 7.5, 'no answer, so I am closing it')], changelog: [closes('h1', ben, 8)] });
+  const read = reader(s, jira({ 'OPS-7': t }));
+  assert.deepStrictEqual(await read(8.2), [['closed', 'no answer, so I am closing it']]);
+  // the read that has his label judges what came since the close, which Ben's words didn't
+  t.changelog.push(labels('h2', me, 9));
+  t.comments.push(says('c2', ana, 9.2, 'oops, wrong ticket'));
+  assert.deepStrictEqual(await read(9.5), [['comment', 'oops, wrong ticket']]);
+  t.comments.pop();
+  assert.deepStrictEqual(await read(12), []);
+});
+
+test('a change he makes while a poll is reading the ticket is judged with what came just before it', async () => {
+  // Ben closes the ticket, Carl asks why, and Ben says: with Carl's still there, no read goes further back for Ben's
+  const s = setup();
+  const t = filed({}, { comments: [says('c1', CARL, 8.2, 'why?'), says('c2', ben, 8.5, 'no answer, so I am closing it')], changelog: [closes('h1', ben, 8)] });
+  const api = jira({ 'OPS-7': t }), read = reader(s, api);
+  // what happens between the poll's two requests, whichever of them comes first
+  let between = null;
+  for (const k of ['commentsSince', 'changelog']) {
+    const asks = api[k];
+    api[k] = async (...a) => { const got = await asks(...a), then = between; between = null; if (then) then(); return got; };
+  }
+  assert.deepStrictEqual(await read(9), [['closed', 'no answer, so I am closing it']]);
+  // Ana's comment is in front of the close when his label comes, so Ben's words wait for a comment of his
+  between = () => { t.comments.push(says('c4', ana, 20.1, 'the build is green')); t.changelog.push(labels('h2', me, 20.2)); };
+  await read(20);
+  assert.strictEqual(between, null);
+  assert.deepStrictEqual(await read(22), [['comment', 'the build is green']]);
+  t.comments.pop();
+  for (const [m, how] of [[37, 'sweep'], [40, 'poll']]) assert.deepStrictEqual(await read(m, how), [['comment', 'no answer, so I am closing it']], how);
+});
+
+test("the history is read from a little before the comments it judges: Ben's close, just before his words, was answered", async () => {
+  const a = await asked(says('c2', ben, 30.5, 'over to you'), { issue: { assignee: ben, reporter: me } });
+  // he answered Ben's close, and Ana has closed it again, all in reads of an older version, which take nothing out
+  a.t.changelog.push(closes('h1', ben, 30.2), opens('h2', me, 31.2), closes('h3', ana, 31.5));
+  a.s.store.put({ key: 'jira:ACME-1', myMove: at(31.2), closed: { id: 'h3', time: at(31.5), by: 'Ana Lima', byId: 'acc-ana', avatar: null, text: '', where: 'comment', status: '(Done)' } });
+  await a.read(33);
+  assert.deepStrictEqual([a.rows(), a.api.sinces[0]], [[['closed', 'Ana Lima', '']], ['ACME-1', from(30)]]);
+  a.t.changelog.push(labels('h4', me, 34));
+  await a.read(35);
+  assert.deepStrictEqual(a.rows(), [ANAS]);
+});
+
+test("a question is back though this computer's clock is behind Jira's", async () => {
+  for (const behind of [0, 3, 60]) {
+    const a = await asked(says('c2', ben, 30.5, 'no answer, so I am closing it'), { issue: { assignee: ben, reporter: me }, behind });
+    a.t.changelog.push(closes('h1', ben, 30.4));
+    await a.read(32);
+    assert.deepStrictEqual(a.rows(), [['closed', 'Ben Doe', 'no answer, so I am closing it']], behind + ' minutes');
+    a.t.changelog.push(opens('h2', me, 32.5));
+    await a.read(33);
+    assert.deepStrictEqual(a.rows(), [ANAS], behind + ' minutes');
+    // and so with one deleted
+    const d = await asked(says('c2', ben, 30.5, 'oops, wrong ticket'), { behind });
+    d.remove('c2');
+    await d.read(31.5);
+    assert.deepStrictEqual(d.rows(), [ANAS], behind + ' minutes, deleted');
+  }
+});
+
+test("what was said and closed before he became the ticket's reporter isn't back with a question", async () => {
+  const s = setup();
+  const carl = person('acc-carl', 'Carl Doe');
+  const t = ticket('OPS-7', { issue: { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: carl, assignee: ben, reporter: carl },
+    comments: [says('c1', ben, 1, 'Carl, your access is ready')], changelog: [closes('h1', ben, 1.1)] });
+  const api = jira({ 'OPS-7': t }, { hits: (q) => (t.issue.reporter === me && q.startsWith('reporter =') ? ['OPS-7'] : []) });
+  const read = async (m) => { NOW = T0 + m * MIN; await s.check.poll({ api, conf: confluence(), meId: ME, alive }); return s.last().rows.map((r) => [r.why, r.text]); };
+  await read(4);
+  t.issue = Object.assign({}, t.issue, { reporter: me });
+  t.changelog.push(entry('h2', carl, 100, { field: 'reporter', from: 'acc-carl', to: ME }));
+  assert.deepStrictEqual(await read(101), []);
+  // the tree's read, or a tab's, has only the comments: it is the record that says since when the ticket is his report
+  s.check.fromComments(t.issue, t.comments, ME);
+  s.check.render();
+  assert.deepStrictEqual(s.last().rows, []);
+  await read(200);
+  t.comments.push(says('c2', ana, 201, 'oops, wrong ticket'));
+  assert.deepStrictEqual(await read(202), [['comment', 'oops, wrong ticket']]);
+  t.comments.pop();
+  assert.deepStrictEqual(await read(204), []);
+});
+
+// ---- an edit can add a mention of him to a comment made before the last poll
+const DAY = 24 * 60;
+/** Ana's comment `id` of `t`, edited at minute `m`: it mentions him from then on, and is as old as it was. */
+const names = (t, id, m) => { t.comments = t.comments.map((c) => (c.id === id ? Object.assign(says(id, ana, (Date.parse(c.created) - T0) / MIN, 'which account? ', mention(ME)), { updated: at(m) }) : c)); };
+const NAMED = ['mention', 'which account? @x'];
+
+test("a mention that an edit adds to an older comment is a row at the next poll, on tickets that aren't his", async () => {
+  for (const edited of [4, 13, 6 * DAY]) {
+    const s = setup();
+    const tickets = Object.fromEntries(['OPS-7', 'OPS-8'].map((key) => [key, filed({ key, reporter: CARL }, { comments: [], changelog: [] })]));
+    const both = Object.values(tickets), read = reader(s, jira(tickets));
+    await read(0);
+    for (const t of both) t.comments.push(says('c1', ana, 1, 'which account?'));
+    for (const m of [2, edited - 1]) assert.deepStrictEqual(await read(m), [], 'nothing asks him yet');
+    for (const t of both) names(t, 'c1', edited);
+    for (const [m, how] of [[1, 'poll'], [3, 'poll'], [16, 'sweep']]) assert.deepStrictEqual(await read(edited + m, how), [NAMED, NAMED], `edited at ${edited}: the ${how} ${m} minutes after`);
+    assert.strictEqual(s.last().rows[0].time, at(1), "the comment's own time");
+    both[0].comments.push(comment('m1', me, edited + 20));
+    assert.deepStrictEqual(await read(edited + 21), [NAMED], 'answered on one');
+  }
+});
+
+test('and so on one that was his, though its record starts at a newer comment', async () => {
+  const s = setup();
+  const t = filed({ assignee: me, reporter: CARL }, { comments: [says('c1', ana, 1, 'which account?'), says('c2', ben, 3, 'the build is green')], changelog: [] });
+  const read = reader(s, jira({ 'OPS-7': t }));
+  assert.deepStrictEqual(await read(4), [['comment', 'the build is green']]);
+  t.changelog.push(entry('h1', ana, 5, { field: 'assignee', from: ME, to: 'acc-ben' }));
+  t.issue = Object.assign({}, t.issue, { assignee: ben });
+  assert.deepStrictEqual(await read(6), []);
+  names(t, 'c1', 22);
+  assert.deepStrictEqual(await read(23), [NAMED]);
+});
+
+test('but none in a comment from before what he last answered or cleared there, which is as far as the ticket is read', async () => {
+  const cases = [
+    ['commented', (o) => o.t.comments.push(comment('m1', me, 5))],
+    ['cleared the row', (o) => o.s.check.clear('jira:OPS-7', at(3))],
+    ['lost sight of the ticket', async (o) => { o.tickets['OPS-7'] = fail(404); await o.read(6); o.tickets['OPS-7'] = o.t; }],
+  ];
+  for (const [did, does] of cases) {
+    const s = setup();
+    const t = filed({ reporter: CARL }, { comments: [says('c1', ana, 1, 'which account?'), mentioning('c2', ben, 3)], changelog: [] });
+    const tickets = { 'OPS-7': t }, api = jira(tickets), read = reader(s, api);
+    assert.deepStrictEqual(await read(4), [['mention', 'can you check @x']]);
+    await does({ s, t, tickets, read });
+    t.comments.push(says('c4', ana, 8, 'which account?'));
+    assert.deepStrictEqual(await read(9), [], did);
+    names(t, 'c1', 12);
+    api.sinces.length = 0;
+    assert.deepStrictEqual([await read(13), api.sinces], [[], [['OPS-7', from(3)]]], did + ": Ana's from before it");
+    names(t, 'c4', 14);
+    assert.deepStrictEqual(await read(15), [NAMED], did + ": Ana's from after it");
+  }
+  // he had commented on it when nothing there counted yet, so the record doesn't know: the read finds that out
+  const s = setup();
+  const t = filed({ reporter: CARL }, { comments: [says('c1', ana, 1, 'which account?'), comment('m1', me, 5)], changelog: [] });
+  const read = reader(s, jira({ 'OPS-7': t }));
+  await read(9);
+  assert.strictEqual(s.store.get('jira:OPS-7'), null);
+  names(t, 'c1', 12);
+  assert.deepStrictEqual(await read(13), []);
+});
+
+test('nor in one more than 7 days old: a ticket that mentions him is read back as far as a poll may span', async () => {
+  for (const [age, rows] of [[6.9, [NAMED]], [7.1, []]]) {
+    const s = setup();
+    const now = 20 * DAY;
+    const t = filed({ reporter: CARL }, { comments: [], changelog: [] });
+    const api = jira({ 'OPS-7': t }), read = reader(s, api);
+    await read(0);
+    t.comments.push(says('c1', ana, now - age * DAY, 'which account?'));
+    await read(now - 2);
+    names(t, 'c1', now - 1);
+    api.sinces.length = 0;
+    assert.deepStrictEqual([await read(now), api.sinces], [rows, [['OPS-7', from(now - 7 * DAY)]]], age + ' days old');
+  }
+});
+
+test("a mention is a row though this computer's clock is ahead of Jira's", async () => {
+  for (const ahead of [0, 5, 60]) {
+    const s = setup({ now: T0 + ahead * MIN });
+    const t = filed({ reporter: CARL }, { comments: [], changelog: [] });
+    const read = reader(s, jira({ 'OPS-7': t }));
+    for (const m of [0, 2, 4]) await read(m + ahead);
+    t.comments.push(mentioning('c1', ana, 5));
+    assert.deepStrictEqual(await read(6 + ahead), [['mention', 'can you check @x']], ahead + ' minutes');
+  }
 });
 
 test('a 500 on one ticket\'s read leaves polled, and the next poll\'s span still covers it', async () => {
@@ -344,14 +1068,14 @@ test('answered and clear write only while the folder names the account shown', a
   const tickets = { 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) };
   await s.check.poll({ api: jira(tickets), conf: confluence(), meId: ME, alive });
   nameFolder(s.dir, 'acc-other');
-  s.check.clear('jira:ACME-1');
+  s.check.clear('jira:ACME-1', at(-10));
   s.check.answered('jira', 'ACME-1', { comment: true });
   let r = s.store.get('jira:ACME-1');
   assert.strictEqual(r.clearedAt, null);
   assert.strictEqual(r.myComment, null);
   nameFolder(s.dir, ME);
   s.check.hide();
-  s.check.clear('jira:ACME-1');
+  s.check.clear('jira:ACME-1', at(-10));
   assert.strictEqual(s.store.get('jira:ACME-1').clearedAt, null, 'nothing shows: nothing writes');
   s.check.show(ME);
   NOW = T0 + 5 * MIN;
@@ -364,9 +1088,133 @@ test('answered and clear write only while the folder names the account shown', a
   // clear
   const t = setup();
   await t.check.poll({ api: jira(tickets), conf: confluence(), meId: ME, alive });
-  t.check.clear('jira:ACME-1');
+  t.check.clear('jira:ACME-1', at(-10));
   assert.strictEqual(t.store.get('jira:ACME-1').clearedAt, at(-10));
   assert.strictEqual(t.last().count, 0);
+});
+
+test('One alert (note 621): Clear keeps when he clicked, beside what it covered', async () => {
+  const s = setup();
+  await s.check.poll({ api: jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }), conf: confluence(), meId: ME, alive });
+  assert.strictEqual(s.store.get('jira:ACME-1').clickedAt, null);
+  NOW = T0 + 3 * MIN;
+  s.check.clear('jira:ACME-1', at(-10));
+  const r = s.store.get('jira:ACME-1');
+  assert.deepStrictEqual([r.clearedAt, r.clickedAt], [at(-10), at(3)]);
+  s.check.clear('jira:ACME-9', at(-10));
+  assert.strictEqual(s.store.get('jira:ACME-9'), null, 'no record: none made');
+  // answered in another window just before the click: there is no row left, and the click counts all the same
+  const t = setup();
+  await t.check.poll({ api: jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }), conf: confluence(), meId: ME, alive });
+  createNeedsStore({ dir: t.dir, watch: noWatch }).put({ key: 'jira:ACME-1', myComment: at(2) });
+  NOW = T0 + 3 * MIN;
+  t.check.clear('jira:ACME-1', at(-10));
+  assert.deepStrictEqual([t.store.get('jira:ACME-1').clearedAt, t.store.get('jira:ACME-1').clickedAt, t.last().count], [at(-10), at(3), 0]);
+});
+
+test("One alert: Clear covers the row he saw, with all said with it; a newer row nobody had drawn by the click stays", async () => {
+  const s = setup();
+  await s.check.poll({ api: jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }), conf: confluence(), meId: ME, alive });
+  // another window's read has found the next one; this one still shows the first
+  const first = s.store.get('jira:ACME-1').mention;
+  createNeedsStore({ dir: s.dir, watch: noWatch }).put({ key: 'jira:ACME-1', mention: Object.assign({}, first, { id: 'c2', time: at(-1) }) });
+  assert.deepStrictEqual(s.last().rows.map((r) => r.time), [at(-10)]);
+  s.check.clear('jira:ACME-1', at(-10));
+  const r = s.store.get('jira:ACME-1');
+  assert.deepStrictEqual([r.clearedAt, r.clickedAt], [at(-10), at(0)]);
+  assert.deepStrictEqual(s.last().rows.map((x) => [x.why, x.time]), [['mention', at(-1)]]);
+  // a close, and what the closer said just after it: one row, one Clear; its time written another way is the same time
+  const his = { key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me };
+  const closed = ticket('OPS-7', { issue: his, comments: [comment('c1', ana, -1.5, doc(para(text('role created'))))],
+    changelog: [{ id: 'h1', author: ana, created: at(-2), items: [{ field: 'resolution', from: null, to: '10', toName: 'Done' }] }] });
+  const t = setup();
+  await t.check.poll({ api: jira({ 'OPS-7': closed }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) }), conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(t.last().rows.map((x) => [x.why, x.text, x.time, x.upTo]), [['closed', 'role created', at(-2), at(-1.5)]]);
+  t.check.clear('jira:OPS-7', at(-1.5).replace('Z', '+00:00'));
+  assert.deepStrictEqual([t.last().count, t.store.get('jira:OPS-7').clearedAt], [0, at(-1.5)]);
+});
+
+test("One alert: Clear on a close covers the closer's words when its row showed them, and only then", async () => {
+  const his = (o) => Object.assign({ key: 'OPS-7', summary: 'Read-only DNS role', created: at(-30000), description: null, creator: me, assignee: ana, reporter: me }, o);
+  const close = { id: 'h1', author: ana, created: at(-5), items: [{ field: 'resolution', from: null, to: '10', toName: 'Done' }] };
+  const words = comment('c1', ana, -4, doc(para(text('role created'))));
+  const given = { id: 'h2', author: ben, created: at(-2), items: [{ field: 'assignee', from: 'acc-ana', to: ME }] };
+  const taken = { id: 'h3', author: ben, created: at(-1), items: [{ field: 'assignee', from: ME, to: 'acc-ana' }] };
+  const reads = (s, issue, comments, changelog) => s.check.poll({ conf: confluence(), meId: ME, alive,
+    api: jira({ 'OPS-7': ticket('OPS-7', { issue, comments, changelog }) }, { hits: (q) => (q.startsWith('reporter =') ? ['OPS-7'] : []) }) });
+  const rows = (s) => s.last().rows.map((x) => [x.why, x.by, x.text]);
+
+  // drawn with them; then Ben gives him the ticket, which isn't drawn yet as he clicks, and takes it away again
+  const s = setup();
+  await reads(s, his(), [words], [close]);
+  const seen = s.last().rows[0];
+  await reads(s, his({ assignee: me }), [words], [close, given]);
+  s.check.clear('jira:OPS-7', seen.upTo);
+  assert.deepStrictEqual([s.store.get('jira:OPS-7').clearedAt, rows(s)], [at(-4), [['assigned', 'Ben Doe', '']]]);
+  await reads(s, his(), [words], [close, given, taken]);
+  assert.deepStrictEqual(rows(s), [], 'the words he cleared stay cleared');
+
+  // drawn without them: she had said nothing yet, and what she has said since isn't drawn as he clicks
+  const t = setup();
+  await reads(t, his(), [], [close]);
+  assert.deepStrictEqual(rows(t), [['closed', 'Ana Lima', '']]);
+  await reads(t, his(), [words], [close]);
+  t.check.clear('jira:OPS-7', at(-5));
+  assert.deepStrictEqual([t.store.get('jira:OPS-7').clearedAt, rows(t)], [at(-5), [['comment', 'Ana Lima', 'role created']]]);
+});
+
+test("One alert: a Clear of a close or an assignment leaves what its row, as drawn then, doesn't show", async () => {
+  // Ben closes a ticket he reported, or gives him one, with a word or none; then he asks, which only the tree's read has
+  // found by the click: that one knows of no close, so the row shows no more than it did
+  for (const [why, people, change] of [
+    ['closed', { assignee: ben, reporter: me }, closes('h1', ben, 8)],
+    ['assigned', { assignee: me, reporter: ben }, entry('h1', ben, 8, { field: 'assignee', from: 'acc-ben', to: ME })],
+  ]) {
+    for (const word of ['', 'all yours']) {
+      const say = `${why}, ${word || 'no word'}`;
+      const s = setup();
+      const t = filed(people, { comments: word ? [says('c0', ben, 8.5, word)] : [], changelog: [change] });
+      const read = reader(s, jira({ 'OPS-7': t }));
+      assert.deepStrictEqual(await read(9), [[why, word]], say);
+      t.comments.push(says('c1', ben, 9.5, 'which region?'));
+      NOW = T0 + 10 * MIN;
+      s.check.fromComments(t.issue, t.comments, ME);
+      s.check.render();
+      const [row] = s.last().rows;
+      assert.deepStrictEqual([row.why, row.text, s.store.get('jira:OPS-7').comment.id], [why, word, 'c1'], say);
+      s.check.clear(row.key, row.upTo || row.time);
+      const ASKS = [['comment', 'which region?']];
+      assert.deepStrictEqual(s.last().rows.map((r) => [r.why, r.text]), ASKS, say);
+      for (const [m, how] of [[11, 'poll'], [26, 'sweep']]) assert.deepStrictEqual(await read(m, how), ASKS, `${say}: the ${how}`);
+      // the question's own row, cleared
+      s.check.clear('jira:OPS-7', at(9.5));
+      assert.deepStrictEqual([s.last().count, await read(28)], [0, []], say);
+    }
+  }
+});
+
+test("One alert: record is the one the view was made from, already so as the view is told; none while the folder isn't the account's shown", async () => {
+  let s = null; const told = [];
+  const clicked = () => { const r = s.check.record('jira:ACME-1'); return r && r.clickedAt; };
+  s = setup({ onView: () => { if (s) told.push(clicked()); } });
+  await s.check.poll({ api: jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) }), conf: confluence(), meId: ME, alive });
+  assert.strictEqual(s.check.record('jira:ACME-1').mention.id, 'c1');
+  assert.strictEqual(s.check.record('jira:ACME-9'), null);
+  NOW = T0 + 3 * MIN;
+  s.check.clear('jira:ACME-1', at(-10));
+  assert.strictEqual(told.at(-1), at(3));
+  // another window's click
+  createNeedsStore({ dir: s.dir, watch: noWatch }).put({ key: 'jira:ACME-1', clickedAt: at(4) });
+  s.check.render();
+  assert.strictEqual(told.at(-1), at(4));
+  nameFolder(s.dir, 'acc-other');
+  s.check.render();
+  assert.deepStrictEqual([told.at(-1), clicked()], [null, null]);
+  nameFolder(s.dir, ME);
+  s.check.render();
+  assert.strictEqual(clicked(), at(4));
+  s.check.hide();
+  assert.deepStrictEqual([told.at(-1), clicked()], [null, null]);
 });
 
 test('a folder that names another account shows no rows; claim of a folder that names none empties it first', async () => {
@@ -396,16 +1244,69 @@ test('a Confluence page mention keeps its first time across polls', async () => 
   const conf = confluence({ search: (q) => (q.startsWith('mention') ? [pageHit(editor)] : []) });
   await s.check.poll({ api: jira({}), conf, meId: ME, alive });
   assert.strictEqual(s.last().count, 1);
-  assert.deepStrictEqual([s.last().rows[0].time, s.last().rows[0].by, s.last().rows[0].url], [iso(T0), 'Ben Carter', 'https://example.atlassian.net/wiki/p1']);
+  assert.deepStrictEqual([s.last().rows[0].time, s.last().rows[0].by, s.last().rows[0].url], [iso(T0), 'Ben Doe', 'https://example.atlassian.net/wiki/p1']);
   NOW = T0 + 10 * MIN;
   editor = ana;
   await s.check.poll({ api: jira({}), conf, meId: ME, alive });
-  assert.deepStrictEqual([s.last().rows[0].time, s.last().rows[0].by], [iso(T0), 'Ben Carter']);
+  assert.deepStrictEqual([s.last().rows[0].time, s.last().rows[0].by], [iso(T0), 'Ben Doe']);
   // answered with a comment of his on the page
   conf.pages.p1 = [{ id: 'k1', authorId: ME, createdAt: at(11), adf: doc(para(text('done'))) }];
   NOW = T0 + 12 * MIN;
   await s.check.poll({ api: jira({}), conf, meId: ME, alive });
   assert.strictEqual(s.last().count, 0);
+});
+
+/** A comment on a page: it starts a thread at the page's foot, or replies in `thread`. */
+const onPage = (id, who, m, adf = doc(para(text('done'))), thread = id) => ({ id, thread, foot: true, authorId: who.accountId, createdAt: at(m), adf });
+const asksHim = doc(para(mention(ME)));
+const mentionHit = (id) => ({ id, type: 'comment', title: 'Re: x', pageId: 'p1', by: { accountId: ben.accountId, displayName: ben.displayName }, webUrl: null });
+
+test("One alert: a comment from the page's own tab answers the mentions the record has of it, which are in front of him there", async () => {
+  const s = setup();
+  const conf = confluence({ search: (q) => (q.startsWith('mention') ? [pageHit(ben)] : []), pages: { p1: [] } });
+  await s.check.poll({ api: jira({}), conf, meId: ME, alive });
+  conf.pages.p1.push(onPage('k1', ben, 1, asksHim));
+  NOW = T0 + 2 * MIN;
+  await s.check.poll({ api: jira({}), conf, meId: ME, alive });
+  assert.deepStrictEqual([s.last().rows.map((r) => r.commentId), s.store.get('conf:p1').answered], [['k1'], undefined]);
+  NOW = T0 + 3 * MIN;
+  s.check.answered('conf', 'p1', { comment: true });
+  assert.deepStrictEqual([s.last().count, s.store.get('conf:p1').answered], [0, ['k1', `body:p1@${at(0)}`]]);
+  // a page with no mention, and a ticket, keep no such list
+  s.store.put({ key: 'conf:p2', kind: 'conf', id: 'p2', own: true });
+  s.store.put({ key: 'jira:ACME-1', kind: 'jira', id: 'ACME-1', mention: s.store.get('conf:p1').mention });
+  s.check.answered('conf', 'p2', { comment: true });
+  s.check.answered('jira', 'ACME-1', { comment: true });
+  assert.deepStrictEqual(['conf:p2', 'jira:ACME-1'].map((k) => [s.store.get(k).myComment, 'answered' in s.store.get(k)]), [[at(3), false], [at(3), false]]);
+});
+
+test('One alert: the sweep also re-reads each page with a line still lit in Mentions though its row has gone, once', async () => {
+  const s = setup();
+  // two pages of two threads, each with a mention of him; he had replied in each page's first before any read
+  const page = (n) => [onPage(`k${n}1`, ben, -9, asksHim), onPage(`k${n}2`, ben, -8, asksHim), onPage(`h${n}1`, me, -5, undefined, `k${n}1`)];
+  const conf = confluence({ pages: { p1: page(1), p2: page(2) },
+    search: (q) => (q.startsWith('mention') ? ['p1', 'p2'].map((pageId) => Object.assign(mentionHit('k'), { pageId })) : []) });
+  const api = jira({});
+  const kept = () => ['conf:p1', 'conf:p2'].map((k) => s.store.get(k).answered);
+  await s.check.poll({ api, conf, meId: ME, alive });
+  assert.deepStrictEqual([s.last().count, kept()], [0, [['k11'], ['k21']]]);
+  for (const n of [1, 2]) conf.pages['p' + n].push(onPage(`h${n}2`, me, 1, undefined, `k${n}2`));
+  NOW = T0 + 15 * MIN;
+  conf.read.length = 0;
+  await s.check.sweep({ api, conf, meId: ME, alive, litPages: () => [] });
+  assert.deepStrictEqual(conf.read, []);
+  // a page can have two lines; one with no record has nothing an answer could end
+  await s.check.sweep({ api, conf, meId: ME, alive, litPages: () => ['p9', 'p1', 'p2', 'p1'] });
+  assert.deepStrictEqual([conf.read, kept(), s.store.get('conf:p9')], [['p1', 'p2'], [['k11', 'k12'], ['k21', 'k22']], null]);
+  // one whose row shows is read once; without Confluence none is
+  conf.pages.p1.push(onPage('k13', ben, 16, asksHim));
+  NOW = T0 + 17 * MIN;
+  await s.check.poll({ api, conf, meId: ME, alive });
+  assert.strictEqual(s.last().count, 1);
+  conf.read.length = 0;
+  await s.check.sweep({ api, conf, meId: ME, alive, litPages: () => ['p1'] });
+  assert.deepStrictEqual(conf.read, ['p1']);
+  await s.check.sweep({ api, conf: null, meId: ME, alive, litPages: () => assert.fail('not asked') });
 });
 
 test('a comment on someone else\'s page is not a row; on his page it is', async () => {
@@ -444,7 +1345,7 @@ test('a comment on a page he created since his pages were loaded: the list is lo
   conf.cql.length = 0;
   await s.check.poll({ api: jira({}), conf, meId: ME, alive });
   assert.strictEqual(conf.cql.filter((q) => q === 'creator = currentUser() and type = page order by lastmodified desc').length, 1, 'loaded again, once');
-  assert.deepStrictEqual(s.last().rows.map((r) => [r.key, r.why, r.by]), [['conf:p2', 'comment', 'Ben Carter']]);
+  assert.deepStrictEqual(s.last().rows.map((r) => [r.key, r.why, r.by]), [['conf:p2', 'comment', 'Ben Doe']]);
   assert.deepStrictEqual(conf.read, ['p2'], "p3 isn't his");
   assert.strictEqual(s.store.polled().confAt, NOW);
   // a failing reload breaks the Confluence read: Confluence's since holds
@@ -516,6 +1417,10 @@ test('fromComments records what today\'s polls read, only while the folder names
   assert.strictEqual(s.store.get('jira:ACME-5').mention.id, 'c5');
   s.check.fromComments({ key: 'ACME-6', summary: 'Quiet', assignee: null }, [comment('c6', ben, -1)], ME);
   assert.strictEqual(s.store.get('jira:ACME-6'), null, 'nothing that counts: no record');
+  // what was taken out isn't in front of an older one
+  s.store.put({ key: 'jira:ACME-8', dropped: ['comment:c9', 'mention:c9'] });
+  s.check.fromComments({ key: 'ACME-8', summary: 'Z', assignee: { accountId: ME } }, [mentioning('c8', ana, -5), mentioning('c9', ben, -1)], ME);
+  assert.deepStrictEqual(['mention', 'comment'].map((k) => s.store.get('jira:ACME-8')[k].id), ['c8', 'c8']);
   nameFolder(s.dir, 'acc-other');
   s.check.fromComments({ key: 'ACME-7', summary: 'X', assignee: null }, [mentioning('c7', ben, -1)], ME);
   assert.strictEqual(s.store.get('jira:ACME-7'), null);
@@ -644,7 +1549,7 @@ test('an assignment row leaves when someone else assigns the ticket away, at the
   NOW = T0 + 30 * MIN;
   const api = jira({ 'ACME-1': t }, { hits: () => [] });
   await s.check.sweep({ api, conf: confluence(), meId: ME, alive });
-  assert.deepStrictEqual(api.sinces, [['ACME-1', at(0)]], 'the sweep reads the history back to the assignment');
+  assert.deepStrictEqual(api.sinces, [['ACME-1', from(0)]], 'the sweep reads the history back to the assignment');
   assert.strictEqual(s.last().count, 0);
 });
 
@@ -681,7 +1586,7 @@ test('the rows drawn are counted in, and a row cleared or answered afterwards is
   assert.deepStrictEqual(counts.list.map((c) => c[0]).sort(), ['jira.mention.in', 'jira.mention.in']);
   assert.deepStrictEqual(counts.list.map((c) => c[1]).sort(), [`jira:ACME-1|${at(-10)}`, `jira:ACME-2|${at(-9)}`]);
   counts.list.length = 0;
-  s.check.clear('jira:ACME-1');
+  s.check.clear('jira:ACME-1', at(-10));
   s.check.answered('jira', 'ACME-2', { comment: true });
   assert.deepStrictEqual(counts.list.filter((c) => !c[0].endsWith('.in')).sort(), [
     ['jira.mention.answered', `jira:ACME-2|${at(-9)}`], ['jira.mention.cleared', `jira:ACME-1|${at(-10)}`]]);

@@ -7,8 +7,11 @@
 /**
  * @param events  { conf(), now() } (events.js): the shared state, changed in place; the caller saves
  * @param meId    Sean's accountId, or a function returning it
+ * @param over    (hit, found) → whether its page's record in Needs you is done with it (needsYou.js's mentionOver), `found`
+ *                being when it was first in a search here, in ms: then it isn't listed. Asked at each look, never kept in
+ *                seen.json (note 621, "One alert"); optional
  */
-function createMentions({ events, meId, now }) {
+function createMentions({ events, meId, now, over = () => false }) {
   if (!now) now = events.now || Date.now;   // the events' clock by default, so seen and lit compare on one clock
   const me = () => (typeof meId === 'function' ? meId() : meId);
   let hits = new Map();   // id -> Hit, from the last observe
@@ -30,12 +33,12 @@ function createMentions({ events, meId, now }) {
     }
   }
 
-  /** Lit mentions among the last search's hits, newest first. */
+  /** Lit mentions among the last search's hits that aren't over, newest first. */
   function list() {
     const c = events.conf();
     const out = [];
     for (const [id, h] of hits) {
-      if (!isLit(c, id)) continue;
+      if (!isLit(c, id) || over(h, c.known[id])) continue;
       out.push({ id, pageId: h.pageId == null ? null : String(h.pageId), title: h.title || '', byName: h.by ? h.by.displayName || null : null,
         at: h.lastModified || null, lit: true, _t: c.lit[id] });
     }

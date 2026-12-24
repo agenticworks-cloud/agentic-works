@@ -317,6 +317,9 @@ wording is the builder's call)*:
 - *2026-12-12:* the badge now counts Needs you instead
   ([note 621](621-needs-you.jira.md)),
   not these mentions. The pulse is unchanged.
+- *2026-12-23:* clearing the page's row in Needs you takes its mentions
+  off this list too, and answering a mention takes that one off
+  ([note 621](621-needs-you.jira.md#one-alert-2026-12-23)).
 
 ## Signing in
 

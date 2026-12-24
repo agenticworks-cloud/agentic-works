@@ -207,10 +207,22 @@ gateway's `model`**, or the subscription 400s on an unknown id.
    pinned file also sets the model slots (`ANTHROPIC_DEFAULT_OPUS_MODEL` and the Sonnet and Haiku ones) to
    the gateway's names, so the sub catalog still resolved Opus, and Haiku, which Claude Code's background
    calls use, to names that are refused off the gateway. `offGatewaySettings(bedrock, inherited)` also sets
-   each of `OFF_GATEWAY_VARS` (the three slots, `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, the
+   each of `OFF_GATEWAY_VARS` (the slots, `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, the
    subagent model and the gateway's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`) to what the tab inherits,
    the machine's own export, when that suits the backend (a Bedrock id such as
    `us.anthropic.claude-sonnet-4-6` only on Bedrock), else to `''`, Claude Code's default.
+
+   Fable's slot, `ANTHROPIC_DEFAULT_FABLE_MODEL`, was missing from the list until 2026-12-24. Where a gateway's
+   setup fills it too, `fable`, chosen in the menu of a tab off the gateway or given to a sub-agent there, was
+   sent as the gateway's name and refused ("There's an issue with the selected model"). The menu didn't show it
+   on a sign-in or an API key, where it said "Fable 5.2"; on Bedrock it listed the gateway's name. Claude Code
+   has a slot for each of its aliases, and `test/gateway.test.js` now checks the list against the ones the Agent
+   SDK names, so that the next alias isn't forgotten. Checked with the bundled Claude Code (2.1.321) in a
+   network of its own, with stand-ins for Anthropic's API and Bedrock's, on a settings file that fills every
+   slot: on a sign-in, an API key and Bedrock, `fable` is sent as its own name (`claude-fable-5-2`, with
+   Bedrock's prefix there) and is still in the menu. A sub-agent on Fable was tried on the first two.
+   Built on branch `fable-own-sign-in`, from local main at `728fca6e`, merged locally into main in `5afd654e`
+   and included in 1.1.57.
 5. **The traffic switch too, on the subscription (0.7.18, found 2026-11-10).** A gateway's setup also puts
    `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the pinned file, since a gateway serves none of Claude
    Code's side traffic (feature flags, telemetry, error reports, update checks). A subscription tab taken

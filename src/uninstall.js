@@ -13,8 +13,8 @@ const { unwrapFilters } = require('./claudeMcp');
 const { cleanUp } = require('./cleanUp');
 const { uninstall, paths } = require('../parts/agents/src/secretHookInstall');
 
-// The copies of the front item the parts write, and Teams' and Email's lists of what needs him (note 630), relative to
-// the home.
+// The copies of the front item the parts write, Teams' and Email's lists of what needs him (note 630) and Teams' chat
+// names (note 242), relative to the home.
 const COPIES = [
   '.cache/agentic-works/current.teams',
   '.cache/agentic-works/current.jira',
@@ -24,6 +24,7 @@ const COPIES = [
   '.cache/agentic-works/current.email',
   '.cache/agentic-works/needs-you.teams',
   '.cache/agentic-works/needs-you.email',
+  '.cache/agentic-works/chat-names.teams',
 ];
 
 function uninstallAll({ home, env, log = () => {} }) {

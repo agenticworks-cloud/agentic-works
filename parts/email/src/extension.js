@@ -98,7 +98,7 @@ function activate(context, deps = {}) {
   let signIn = null;      // { mail, addresses(), name() } of the current sign-in
   let switchingOff = false;
   let disposed = false;   // Email stopped: an answer that comes later starts nothing again
-  const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
+  const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs });
   // What the secret rules find is hidden in the copies agents read and in what the list keeps (note 721). The service is
   // the Agents part's; a context without services (a test of its own) hides with the short placeholder.
   const secretUse = context.services ? context.services.use('secretValues') : undefined;
@@ -1011,11 +1011,13 @@ function activate(context, deps = {}) {
 
   recompute();
 
-  // tabs closed by a switch-off are opened again when Email is switched on; a closing window keeps them as they are
+  // tabs closed by a switch-off are opened again when Email is switched on; a closing window keeps them as they are; one
+  // left in a window that stayed, as the extensions restarted, comes back in a new tab
   saved.restore({
     isOpen: (id) => threads.tabs.has(id),
     open: (e) => threads.open(e.data.conversationId, { preserveFocus: true }),
-    openTitles: () => [...threads.tabs.values()].map((t) => t.panel.title),
+    openTitles: () => threads.openTitles(),
+    back: (left) => threads.bringBack(left),
   });
 
   current = {

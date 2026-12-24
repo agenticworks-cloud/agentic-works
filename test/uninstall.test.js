@@ -27,6 +27,7 @@ assert.deepStrictEqual(COPIES, [
   '.cache/agentic-works/current.email',
   '.cache/agentic-works/needs-you.teams',
   '.cache/agentic-works/needs-you.email',
+  '.cache/agentic-works/chat-names.teams',
 ]);
 
 // A temp home with the own skill (its ~/.agents copy edited), a company skill, the current files and the lists of what

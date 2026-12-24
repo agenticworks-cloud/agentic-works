@@ -354,7 +354,7 @@ tab"). At times the clean-up closed the new tab itself, so that a click on an em
 2026-12-23, on jira-folders, by listing the tabs to close before the new one opens (note 410, "The ticket tab").
 
 **A draft in a waiting tab** *(2026-12-23; my calls, in the build)*. A draft must not go, but all a waiting tab tells is
-its label, and all are labelled **Email**. So while a page has a typed, unsent draft, its tab's label ends in a
+its label, and all read **Email**. So while a page has a typed, unsent draft, its tab's label ends in a
 character that shows as nothing (U+2060). VS Code keeps the label over a reload, as it does the draft: a waiting tab
 with a draft stays, however many emails he opens, and the others close. Built on jira-folders, merged locally into main
 in `2c53ae77` and included in 1.1.56.
@@ -381,6 +381,77 @@ in `2c53ae77` and included in 1.1.56.
   Email tab, outlasted the update, five other emails and two more reloads, which left no more tabs; once it had been
   shown, the second tab closed as another email opened. With no Email tab open, 40 clicks of 40 opened their email; on
   the code before, 21 of 40. The label is drawn as wide with either character as without.
+
+**After the extensions restart** *(2026-12-23, on Sean's "yes" to fixing it; how, my calls, in the build)*. VS Code's
+**Restart Extensions**, which an update asks for, stops the extensions and starts them again, while the window and its
+tabs stay. An Email tab went on showing its email, but nobody heard its page any more: VS Code gives Email a tab that
+waits since a reload as it is shown, and never one left like this. Email took it for one that waits, and closed it as he
+opened the next email, with the reply he had typed in it. Now the email comes back by itself about a second after the
+restart: a new tab takes the old one's place, with what he has typed up to then. Built on restart-extensions, merged
+locally into main in `3716f68b` and included in 1.1.57.
+
+- **How such a tab is known:** it has been in front of its column for a second, and Email has no page for it. One that
+  waits is given its page about 0.1 s after Email's start in a window with all of Agentic Works, and within 0.25 s with
+  VS Code held to one processor or two. A page that comes later still is taken all the same, and the new tab goes. With
+  no sign-in yet, which the email is read with, the old tab stays until there is one.
+- **What he typed** is in the old page alone. So each page also writes down what it holds (its thread, the unsent text,
+  the switch, a Send that is out) in the window's `sessionStorage`, which Email's pages in one window share, the old one
+  too. The new tab's first page reads it there. With nothing there, the new tab shows the thread the saved list has for
+  the old one, unless the old one's label tells of a draft: that one is left as it is.
+- **Each tab has a title of its own,** by which those words and its saved entry are found: **Email** and one or more of
+  a third character that shows as nothing (U+2064), before the mark of a draft. **Email** alone is a tab of an earlier
+  version, which gave all its tabs that title and wrote nothing down.
+- **An email opened within that second** closes the old tab, unless there is unsent text in it. The label can't tell
+  what he typed since the restart, so the tabs with no page now close once a page has said which of them hold any. It
+  knows that of its own window's tabs by what their pages wrote down. But a window of its own has a `sessionStorage` of
+  its own, and a quit empties each. So a page with unsent text also marks its tab's title, without the text, in
+  `localStorage`: every window of VS Code reads that, and it outlasts a quit. The marks are kept under a word of the
+  workspace's own, so another workspace's tabs aren't taken for these. They wouldn't do alone: a folder added to the
+  workspace restarts the extensions too, and VS Code gives the workspace a new storage then, and so another word.
+- **An email opened in another column** while the new tab is on its way calls that one off. The old tab is tried again
+  after another second.
+- **A tab behind another** comes back once he turns to it. Nothing opens over what he looks at, and the cursor stays
+  where it is.
+- **A Send pressed in the old page** went nowhere. The new one looks for it on the thread, as for any Send a page kept
+  (*The reply box*), and says "Not sent" with the text kept. Until then its tab counts as one with a draft.
+- **Known limits:**
+  - At the change the reply box goes until the email has been read again, and the cursor isn't in it then: what he goes
+    on typing is lost until he clicks in the box. With no connection the box comes once the email can be read, as after
+    a window reload.
+  - Where he had scrolled to is lost, and so are the web pictures he had let show. A pinned tab comes back unpinned.
+  - With the extensions restarted again in the tenth of a second the change takes, an empty Email tab can stay in front
+    of the old one, which comes back once he closes the empty one.
+  - After a folder is added to the workspace, what he types in a tab that hasn't come back yet goes as another email
+    opens, if that tab is in a window of its own, or VS Code has quit since.
+  - With another folder opened in the same window, an Email tab that waits there can stay as others open, until he shows
+    it: a tab of the folder before had the same title, and a reply in it.
+  - Sign Out closes the tabs, but what their pages wrote down stays in the window's storage until the window closes.
+  - On the update that brings this in, the old pages are an earlier version's and write nothing down. What he types
+    between the restart and the change is lost, a Send pressed then looks sent and isn't, and a tab with a draft from
+    before stays as it is until the window reloads. Two such tabs have the same title, so neither comes back: they stay
+    until the next email opens, and one with a draft after that too. **Developer: Reload Window**, in place of
+    **Restart Extensions**, has none of this.
+  - The tabs of Teams, Jira and Confluence still have the fault: their pages keep nothing he types, so they would come
+    back without it.
+- **Not chosen:** only keeping the old tab from closing, with a line that asks him to reload the window. It would still
+  look alive, and send nothing.
+- **Checked** in a throwaway VS Code 1.148, with Email's own tabs and made-up mail, the extensions restarted by its own
+  command. The email was back within 1.1 s of Email's start, with a reply typed before the restart, during it, or over
+  two of them: in front, beside a file with the cursor in it, which kept the cursor, pinned, in a window of its own, and
+  behind a file once he turned to it. The reply stayed as two more emails were opened, and over a window reload. It
+  stayed too as another email opened in the main window while its own tab was in a window of its own, had come back
+  after a quit and not been shown yet, or had been behind a file since a folder was added to the workspace. One sent
+  while nobody heard said "Not sent", with its text. With the sign-in 20 s late, the old tab stayed until then, and the
+  email came back with its reply. With another email clicked in the column beside during the change, it came back a
+  second later. On an update from 1.1.56 the email came back, and a tab with a draft was left until a reload, which gave
+  it back with its text. With the window reloaded in place of the restart, a tab with a draft had its text, and kept it
+  as another email opened. With 1.1.56 put back for a while, the email he then had open came back after it, not the one
+  from before. On the code before, a reply typed as the extensions restarted was lost as the next email opened. The
+  label is drawn as wide with the characters of its title as without.
+- **Checked in a browser** too, in 1.151.1. There VS Code asks for a window reload after an update instead, but when the
+  extensions crash it starts them again by itself, and leaves an Email tab the same way. With their process killed, it
+  all went the same. Not tried there: a window of its own, a quit, a folder added, a late sign-in, a change called off,
+  and 1.1.56 put back for a while.
 
 - **The messages** *(Sean)*, each with its sender, time, To and CC, and body. Oldest at the top and newest at the
   bottom, scrolled to the bottom, as the Teams tab is *(my call)*. They come from every folder but Drafts, so his own

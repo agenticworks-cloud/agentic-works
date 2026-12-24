@@ -21,7 +21,7 @@ Otherwise the panel offers:
   run out, the panel names the `aws sso login` to run.
 
 Only using Codex? Click Not Now, then open a Codex tab: with no Codex profile yet, its footer's list opens on
-**＋ Add your own…**, where you add one (your ChatGPT login, an OpenAI API key or Bedrock).
+**＋ Add a profile…**, where you add one (your ChatGPT login, an OpenAI API key or Bedrock).
 
 Only Claude tabs use the choice. `claude` in a terminal, and Claude Code's own settings
 (`~/.claude/settings.json`), are left as they are, unless you tick **Use for `claude` in the terminal too**. Then
@@ -29,5 +29,5 @@ the choice is written to that file as well: a value you already have there is sh
 press **Replace**; **Keep Mine** leaves it. A file that isn't plain JSON (comments, say) is never rewritten.
 
 Whatever the panel offers, any tab can be moved to another profile from the pill in its footer, whenever you like,
-and **＋ Add your own…** there adds one, Claude's or Codex's; new tabs start on the profile last used. The
+and **＋ Add a profile…** there adds one, Claude's or Codex's; new tabs start on the profile last used. The
 **Connections** page lists the profiles, with their sign-ins and **Change…**.

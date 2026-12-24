@@ -111,10 +111,10 @@ const mcpLabel = (tool) => { const m = MCP_NAME.exec(tool); return m ? `${m[1]}:
  */
 const COPY_DIRS = ['.cache/agentic-works/copies', '.chirp', '.jay', '.cache/agentic-works/repo-pages', '.cache/agentic-works/email'];
 const COPY_SEGS = COPY_DIRS.map((d) => d.split('/'));
-/** The current item of each part and the lists of what needs him (note 630), now at the top of ~/.cache/agentic-works:
- *  a Read of one counts as someone else's text. */
+/** The current item of each part, the lists of what needs him (note 630) and the chat names (note 242), now at the top
+ *  of ~/.cache/agentic-works: a Read of one counts as someone else's text. */
 const COPY_FILES = ['current.teams', 'current.jira', 'current.confluence', 'current.email', 'current-pr.md', 'current-commit.md',
-  'needs-you.teams', 'needs-you.email'].map((f) => '.cache/agentic-works/' + f);
+  'needs-you.teams', 'needs-you.email', 'chat-names.teams'].map((f) => '.cache/agentic-works/' + f);
 const COPY_FILE_SEGS = COPY_FILES.map((f) => f.split('/'));
 // MCP servers whose answers come from the user's own machine: the codebase search reads the repositories, as Read does,
 // and the editor's (ide) gives its diagnostics and its kernel's output, as a command's

@@ -8,7 +8,12 @@ const isMap = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const confOf = (c) => ({ baseline: c && Number.isFinite(c.baseline) ? c.baseline : null, known: isMap(c && c.known) ? c.known : {},
   lit: isMap(c && c.lit) ? c.lit : {}, seen: isMap(c && c.seen) ? c.seen : {} });
 
-function createEvents({ file, now = Date.now }) {
+/**
+ * @param o.file    seen.json
+ * @param o.doneTo  (key) → up to when what the ticket's line lit up for is done with in Needs you (needsYou.js's doneTo),
+ *                  as an ISO time, or null: asked at each look, never kept in seen.json (note 621, "One alert"); optional
+ */
+function createEvents({ file, now = Date.now, doneTo = () => null }) {
   // Events are timestamps (mentionAt, commentAt, newEpics[key]); one shows while it is later than the ticket's seen time. That is
   // what lets several windows merge their states in save() without a cleared event coming back.
   const load = () => {
@@ -22,9 +27,10 @@ function createEvents({ file, now = Date.now }) {
   };
   let data = load();
   const seenAt = (key) => { const t = data.tickets[key]; return t && t.seen != null ? t.seen : -Infinity; };
-  const lit = (at, key) => at != null && at > seenAt(key);
+  const lit = (at, key) => at != null && at > seenAt(key) && !(Date.parse(doneTo(key)) >= at);
 
   const ticket = (key) => data.tickets[key] || null;
+  const both = (a, b) => [...new Set([...(a || []), ...b])];   // a ticket's `mentioned`: the comments known to mention him
 
   function observe(issue, comments, { meId, mineKeys }) {
     merge();
@@ -36,8 +42,12 @@ function createEvents({ file, now = Date.now }) {
     for (const c of comments || []) {
       if (!c.author || c.author.accountId === meId) continue;
       if (!(Date.parse(c.created) > cutoff)) continue;
-      if (mentionsOf(c.body).includes(meId)) t.mentionAt = Math.max(t.mentionAt || 0, Date.parse(c.created));
-      else if (mineKeys && mineKeys.has(key)) t.commentAt = Math.max(t.commentAt || 0, Date.parse(c.created));
+      if (mentionsOf(c.body).includes(meId)) {
+        // one that an edit added is as new as the edit: what he had cleared or answered by then didn't mention him yet
+        const known = (t.mentioned || []).includes(c.id);
+        t.mentionAt = Math.max(t.mentionAt || 0, Date.parse(c.created), known ? 0 : Date.parse(c.updated) || 0);
+        t.mentioned = both(t.mentioned, [c.id]);
+      } else if (mineKeys && mineKeys.has(key)) t.commentAt = Math.max(t.commentAt || 0, Date.parse(c.created));
     }
     // Only the change from no mention to a mention counts: who edited the description is unknown. The first read is the
     // baseline and never lights; an issue read without its description (undefined) says nothing about it.
@@ -84,6 +94,7 @@ function createEvents({ file, now = Date.now }) {
       if (!t) { data.tickets[key] = d; continue; }
       t.baseline = Math.min(t.baseline, d.baseline == null ? t.baseline : d.baseline);
       t.seen = maxOf(t.seen, d.seen); t.mentionAt = maxOf(t.mentionAt, d.mentionAt); t.commentAt = maxOf(t.commentAt, d.commentAt);
+      if (d.mentioned) t.mentioned = both(t.mentioned, d.mentioned);
       // the more recent observation of the description wins; on a tie a mention wins
       if (d.descMention != null && (t.descMention == null || (d.descAt || 0) > (t.descAt || 0) || ((d.descAt || 0) === (t.descAt || 0) && d.descMention))) {
         t.descMention = d.descMention; t.descAt = d.descAt;

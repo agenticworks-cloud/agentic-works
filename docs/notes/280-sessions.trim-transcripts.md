@@ -4,8 +4,10 @@ Back to [200](200-agents.md). The Agents README describes it under
 [Names and past sessions](../../parts/agents/README.md#names-and-past-sessions).
 
 Built on works4, 2026-12-23, from local main at `5513b199`, and merged locally into main in `68741674` and included
-in 1.1.56, after a conversation with Sean the same day. What Sean said is marked *(Sean)*; what I proposed and he
-agreed to, *(Sean, to my proposal)*; what I decided, *(my call)*, for him to check.
+in 1.1.56, after a conversation with Sean the same day. The wait between two trims was built on trim-weekly, 2026-12-24,
+from local main at `b0b4ba15`, and merged locally into main in `5798001f` and included in 1.1.57. What Sean said is
+marked *(Sean)*; what I proposed and he agreed to, *(Sean, to my proposal)*; what I decided, *(my call)*, for him to
+check.
 
 ## Why
 
@@ -22,6 +24,8 @@ transcripts are huge, right? what's the best way to cut the size?" What he asked
   limit? so both size and days together"
 - "the ask is not to cut to empty. the ask is to keep only 7 days worth. so maybe, 1. if the trasncript contains
   content that's older than 7 days. 2. if the file is big enough that we want trim off"
+- "how do we control frequence of rolling over?", once it was built. Nothing did but the 5 MB below, so a session in
+  heavy use left a dated file a day, or several.
 
 ## What it does
 
@@ -46,8 +50,11 @@ after    7c1e40a2….jsonl                          21 MB: 7 days, and a little 
   compaction's summary, the messages it kept and what came since, and all of that stays, so the agent sees exactly
   what it did. The file keeps its 7 days whole, and what goes back from there to the compaction it is cut at. A
   session with no compaction that old isn't trimmed.
-- **Less than 5 MB isn't moved** *(my call)*. It waits for a later start, so a session in daily use leaves a dated
-  file now and then, not one at every reload.
+- **Less than 5 MB isn't moved** *(my call)*. It waits for a later start.
+- **It is trimmed again once there are 7 more days to move** *(Sean, to my proposal)*. So a session leaves a dated file
+  a week at most, however much is said in it and however often its window is reloaded. The 7 are the setting's, and go
+  by the days in the files' names. In between, the session's own file grows to about 14 days: at 10 MB a day, from some
+  80 MB to 140, with 70 MB in each dated file.
 - **A trim loses nothing.** However it goes, or stops, the session's file is whole: as it was, or trimmed, with what
   went from it in a dated file.
 - **The tab says so**: "This session's transcript was 84 MB and is now 21 MB. What was said up to 2026-12-08 is in …".
@@ -85,8 +92,9 @@ big its file is, and its dated files: "21 MB, and 2 dated files up to 2026-12-08
     |                                 |                                  |
  1  |-- a process is to start: ------>|                                  |
     |   trim its session?             |                                  |
- 2  |                                 |-- over 20 MB, with a compaction  |
-    |                                 |   over 7 days old? ------------->| <id>.jsonl
+ 2  |                                 |-- over 20 MB, 7 more days to     |
+    |                                 |   move, and a compaction that    |
+    |                                 |   old? ------------------------->| <id>.jsonl
  3  |                                 |-- reads each line: where to cut, |
     |                                 |   and what must stay ----------->| <id>.jsonl
  4  |                                 |-- takes the session's lock ----->| <id>.jsonl.trim.tmp
@@ -104,10 +112,12 @@ big its file is, and its dated files: "21 MB, and 2 dated files up to 2026-12-08
 1. A tab's process starts with a message: the first after a window reload or after opening the session again, or the
    next one after the process ended or its key changed. Only then is no process of the tab's writing to the file. A
    new session has nothing to trim, and a copy, as it is made, leaves its original as it is.
-2. Most sessions stop here. One under the size costs a look at its size; a bigger one is read, but only lines that say
-   they are a compaction are parsed. A transcript that is a link is the person's own arrangement, and is left alone.
+2. Most sessions stop here. One under the size costs a look at its size. One trimmed before costs a look at the names in
+   the projects' folders, until 7 days or more can go. Any other is read, but only lines that say they are a compaction
+   are parsed. A transcript that is a link is the person's own arrangement, and is left alone.
 3. The cut is at the newest compaction over 7 days old. Where a rewind took the conversation back to before it, the
-   session can't be cut there, and an earlier one is tried.
+   session can't be cut there, and an earlier one is tried. If the last words before the cut are from under 7 days after
+   the newest dated file, it waits.
 4. The lock keeps two windows off one session: the second leaves it alone. The file is looked at again once it is
    held.
 5. Both files are written whole, and are on the disk, before anything else changes.
@@ -115,7 +125,8 @@ big its file is, and its dated files: "21 MB, and 2 dated files up to 2026-12-08
 7. Two renames, with no wait between that look and them. A line another process wrote at that very moment went to the
    old file, still open here, and is added to the new one. When the second rename comes back as not done (no
    permission, say), the dated file goes again. After any other error it stays: a network disk can do a rename and
-   lose the answer, and then it has the only copy.
+   lose the answer, and then it has the only copy. If that rename wasn't done after all, the session's file is whole,
+   and is trimmed once there are 7 more days to move.
 8. A note in the tab, with the dated file's path.
 9. Claude Code goes on from the trimmed file. A mode, a model or an effort picked while it was trimmed is what the
    process starts with, and a Stop pressed meanwhile stops the turn as it begins.
@@ -139,10 +150,10 @@ trim, and after each compaction. They are hooks of the tab's own: `UserPromptSub
 
 ## The dated files
 
-**They are beside the session's own file**, under its name and the last day in them: `<id>.jsonl.until-2026-12-08`. A
-second one of a day gets `-2`, wherever the first is by then, so the numbers say their order; no name is ever taken
-over. *(My call. I had proposed a folder of ours, `~/.claude/agentic-works/transcripts/`, and built that first; a review
-of it is why it changed.)*
+**They are beside the session's own file**, under its name and the last day in them: `<id>.jsonl.until-2026-12-08`. No
+name is ever taken over. 1.1.56 could make more than one of a day: the second has `-2`, and so on, and they are read in
+that order. *(My call. I had proposed a folder of ours, `~/.claude/agentic-works/transcripts/`, and built that first; a
+review of it is why it changed.)*
 
 - What happens to a project's folder happens to them: archived, moved to another disk or deleted, it takes them along.
   In a folder of ours they looked like a deleted session's as soon as their project's folder was somewhere else, and
@@ -217,7 +228,12 @@ is on, a tab's process starts with Claude Code's off, so nobody who has set it l
 - A throwaway program put this code through 15,600 random chains of 120 steps each: trims, moves between projects,
   copies, deletions, files zipped or put away by hand, folders that go away and come back, and the daily tidying. After
   every step, whoever had a file of a session found all of it, in order. The version before the last fixes lost some
-  of one in half of the chains.
+  of one in half of the chains. 4,350 more, with the wait between two trims: the same, and the days in the names of a
+  session's dated files were never under 7 apart.
+- Half a year of made-up sessions, at 10 MB a day, went through the same code: 1.1.56's left 7 dated files a week, of 9
+  to 12 MB, or 9 a week with four reloads a day, and the session's own file stayed at some 80 MB. Now it is one a week,
+  of 70 MB, both ways, and the session's own file goes from some 80 MB to 140. At 3 MB a day, one a week of 21 MB where
+  there were 3 of 7, and at 1 MB a day nothing changes: the 20 MB hold it back longer.
 - A made-up session of 400 MB, on this machine: 0.6 s to trim to 52 MB, 0.1 s at most when there is nothing to trim;
   then 1.3 s to zip the part, 0.4 s for the token table, with the same totals, 0.2 s to look for a pull request in it,
   and 0.5 s to hand it over. None of it held the window up for over 14 ms. In the review's own runs a trim held it for
@@ -227,6 +243,8 @@ is on, a tab's process starts with Claude Code's off, so nobody who has set it l
 
 - A session that was never compacted isn't trimmed, however big; one last compacted 20 days ago keeps those 20 days.
 - A tab open for weeks is trimmed only after a reload. `claude` in a terminal trims nothing.
+- Two trims can be less than 7 days apart, though the days in their files aren't: when the first one came late, just
+  after the switch was turned on or after a break, in a session whose compactions are days apart.
 - An answer from before the cut can still be in view in a tab that hasn't read its past back since. Forking from it is
   refused as above, or with "Message … not found in session …" when the compaction didn't keep it.
 - The workflow phase in the footer comes from the last days only.
@@ -234,9 +252,9 @@ is on, a tab's process starts with Claude Code's off, so nobody who has set it l
   nothing else of the session, they are deleted a week later, as nothing tells that from Claude Code's own cleanup.
 - For up to a day after Claude Code moved a session's file to another project's folder, its dated files are still in the
   first one: archiving one of the two folders just then leaves the other half behind.
-- While a project's folder can't be read, the dated files in it are passed over, so a copy made just then lacks them.
-  A session deleted from the list just then takes those in the other folders with it, though this one may have a file
-  of it.
+- While a project's folder can't be read, the dated files in it are passed over: a copy made just then lacks them, and a
+  trim doesn't wait for them. A session deleted from the list just then takes those in the other folders with it, though
+  this one may have a file of it.
 - On a home folder shared over a network, a session in use on two machines at once could lose what the other one was
   just writing as it is trimmed: such a disk can take a while to show it. Not tried.
 

@@ -30,7 +30,11 @@ before reading the notes. Their main points were then checked against the code b
 - **One row per conversation:** an email thread, a chat or channel, a ticket or a page. It shows its newest reason.
 - **A person** is never an app, a bot, an automation rule or a system message, and never him.
 - **A row stays until he answers it or clears it,** or its reason goes (per part, below). Opening or reading it
-  doesn't take it out, except for a Teams group chat's new-message row (rule 3 under Teams).
+  doesn't take it out, except in Teams: a group chat's new-message row (rule 3 there) and, since 2026-12-23, a row whose
+  message asks nothing of him ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
+- **A row and its own line in the lists are one alert,** since 2026-12-23: clearing or answering the row also ends the
+  bold, the @ or the pulse on its chat, channel, ticket or page
+  ([note 620](620-needs-you.teams.md#one-alert-2026-12-23), [note 621](621-needs-you.jira.md#one-alert-2026-12-23)).
 - **A newer message, mention, comment or assignment brings a row back** after an answer or a clear.
 - **The first start looks back 7 days.** That start point is kept, and doesn't move until Sign Out or another account
   empties the records.
@@ -106,12 +110,17 @@ Code: `parts/teams/src/needsYou.js`, whose `reasonOf` decides every row, `needsC
 
 "His last" is the later of his newest message and his clear.
 
+*Since 2026-12-23 the rows of rules 1, 2 and 4 also leave once he has read their message and a run has judged that it
+asks nothing of him, or can't tell, unless a question or his Needs me keeps them up
+([note 620](620-needs-you.teams.md#one-alert-2026-12-23)). Until then reading never took them out.*
+
 1. **A one-to-one chat** (meeting chats are group chats):
    - In: while the other person's newest message is after his last.
-   - Out: when he posts (at once from the part's box) or clears it. Reading doesn't take it out.
+   - Out: when he posts (at once from the part's box) or clears it; or once read, as above.
 2. **A group chat that @mentions him:**
    - In: while the newest @mention of him is after his last, however the switch is set.
-   - Out: when a post of his is among the messages read (or sent from the part's box), or he clears it.
+   - Out: when a post of his is among the messages read (or sent from the part's box), or he clears it; or once read, as
+     above.
 3. **A group chat's new message,** only with mentions only off. The switch is `teams.needsYou.mentionsOnly`, on by
    default.
    - In: while the others' newest message is after his last and after Teams' read time for him.
@@ -120,8 +129,9 @@ Code: `parts/teams/src/needsYou.js`, whose `reasonOf` decides every row, `needsC
    permissions the sign-in holds.
    - In: while the channel's newest mention of him is after his last.
    - Out: when he replies in that thread or posts in the channel, when he clears it, or when the mention is deleted,
-     gone or refused.
-   - Opening the channel doesn't take it out.
+     gone or refused; or once read, as above.
+   - Teams keeps no read time for a channel: a mention is read when the channel's tab, in front of him, shows it (a
+     post, or one of its last two replies).
 
 A deleted message stops counting: the row falls back to an older message among those read, or goes.
 
@@ -142,11 +152,23 @@ A deleted message stops counting: the row falls back to an older message among t
 ## Jira
 
 Code: `parts/jira/src/needsYou.js` (the facts and the rows), `needsCheck.js` (the polls and the sweep) and `api.js`.
-`events.js` and `mentions.js` drive the tree's pulse and bold and Confluence's Mentions list, not Needs you.
+`events.js` and `mentions.js` drive the tree's pulse and bold and Confluence's Mentions list, not Needs you. (Since
+2026-12-23 they leave out what he has cleared or answered in Needs you:
+[note 621](621-needs-you.jira.md#one-alert-2026-12-23).)
 
-**A person** is an account whose type isn't `app`; a missing type counts as a person, so customers count. Only Needs
-you's own reads ask for the type. So a comment by an app that the tree, a tab or the 5-minute read of his tickets sees
-first counts, until a read of Needs you's own drops it.
+**A person** is an account whose type isn't `app`; a missing type counts as a person, so customers count. Every read
+that gives Needs you a ticket's comments asks for the type. *(Until 2026-12-23 only Needs you's own did: an app's
+comment that the tree, a tab or the 5-minute read of his tickets saw first counted until a read of its own dropped it,
+and what a person had asked before it was lost.)*
+
+**A row shows the newest, and each one still waits.** When the newest mention or comment stops counting (its comment is
+deleted, its mention edited out, or a move of his answered it with the assignment or the close it was made with), the
+newest before it that still waits on him takes its place *(since 2026-12-23; until then it was lost)*.
+
+**What a change of his answers when it is no comment** (a status, a reopen, a label): any assignment or close before it.
+With the newest of them still open, it also answers what the person who made it had said with it by then, within 5
+minutes of it, unless that wasn't the row in front: a mention had come after it, or the newest comment by then had and
+wasn't said with it. Every other comment, and every mention, waits for a comment of his *(since 2026-12-23)*.
 
 1. **A mention of him,** on any ticket on the site.
    - In: an @mention of his account in a comment by someone else, or in the description. A description mention is
@@ -162,16 +184,18 @@ first counts, until a read of Needs you's own drops it.
    - Assigning himself never counts.
 3. **A comment by someone else on a ticket assigned to him.**
    - In: when it is made after the ticket became his. The assigner's comment within 5 minutes doesn't count while the
-     assignment's row is in front, nor once a change of his after both has answered them *(before 2026-12-23, never)*.
+     assignment's row is in front, nor once a change of his has answered the two *(before 2026-12-23, never)*.
    - Out: when he comments, clears it or loses access, or when the ticket goes to someone else.
 4. **A ticket he reported, in any project** (since 1.1.54: [note 621](621-needs-you.jira.md), rule 4 under Jira).
    - In: a comment by someone else, whoever the ticket is assigned to; or its close by anyone else, an app or an
      automation rule too. A close is an entry in its history that sets a resolution. Its row shows a comment the closer
      left within 5 minutes of it and after his own last comment, if any: a person's newest, an app's nearest to the
      close. A person's is a row of its own only as the assigner's is in rule 3: with the close's row not in front, and
-     no change of his after both.
+     no change of his that answered the two. On a ticket that was another's report before, both count only from when he
+     became its reporter *(since 2026-12-23)*.
    - Out: a comment, when he comments; a close, at any later change of his, or when anyone takes the resolution away.
-     Either goes when he clears it or loses access.
+     Either goes when he clears it or loses access, and while the ticket is another's report. Once it is his again, what
+     waited on him does so again.
 
 ### The checks
 
@@ -180,7 +204,12 @@ first counts, until a read of Needs you's own drops it.
   - `assignee = currentUser()` with `assignee CHANGED AFTER` the last read, created since it, and updated since it;
   - `reporter = currentUser()` where he isn't the assignee, updated since the last read (since 1.1.54).
 
-  Each ticket found is read once: the issue, its comments since and its history.
+  Each ticket found is read once: the issue, its history since and its comments, both from 5 minutes before, to tell
+  what was said with an assignment or a close. The history and the comments are read once more, back to what he last
+  answered or cleared, when that read takes out the newest mention or comment and has none to put in its place, or when
+  the ticket has become his report since the last read *(since 2026-12-23)*. A ticket that `comment ~ currentUser()`
+  returns is read that far back at once, up to 7 days: an edit may have added the mention to an older comment *(since
+  2026-12-24)*.
 - **The sweep:** every 15 minutes (60 unfocused), and at start and on Refresh. It reads every row's ticket again.
 - **The tree (60 s), the visible tab (30 s) and his tickets (5 min)** feed comments in too.
 
@@ -403,6 +432,8 @@ and opened:
 - A verdict on Jira and Confluence rows.
 - Learning from his Needs me clicks and clears, and rules he writes in words.
 - Any change in Outlook, Teams or Jira: the fold is Agentic Works' own, and nothing is marked read, moved or deleted.
+  (Since 2026-12-23 a chat he clears, in the fold too, is marked read in Teams:
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23).)
 - A notification of any kind. Neither part notifies of a row today.
 - A change to what the TL;DR says.
 
@@ -469,6 +500,10 @@ What would make it a failure even if it works:
   all, Codex makes the run: [note 631](631-needs-you.on-codex.md).)
 - **Rows already there when this ships** have a TL;DR but no verdict. They are judged at their next newer message
   *(my call: no run for a verdict alone)*.
+- **Once he has read it, a Teams row leaves both groups** when its verdict is no or unsure *(Sean, 2026-12-23)*, so
+  unsure keeps a row up only until he has read it. A question still keeps the row, as do Needs me, having no verdict
+  yet, and an earlier message that asked him something and that he hasn't answered or cleared
+  ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)). Email's rows don't leave so: Email uses no read state.
 
 #### Needs me
 
@@ -491,7 +526,9 @@ What would make it a failure even if it works:
   him, and a newer message brings one back.
 - **Clear all and Needs me act only on what was shown** *(my call, after the builder check)*. Each carries the message
   its row was shown for. A row whose message has changed since, such as one a newer message has just brought up, is
-  left alone. In Email, a thread's clear stops at that email (the store's `before`).
+  left alone. In Email, a thread's clear stops at that email (the store's `before`). *(Since 2026-12-23 a single Clear
+  in Teams carries it too, and covers what the row showed, not the newer message:
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23).)*
 - **The badge counts Needs you's rows only.**
 - **The lists** (`needs-you.teams`, `needs-you.email`) end with a *Not for you* part: each row's name, ids and kind.
   The items skill answers "what needs me?" from Needs you, and says how many are in the fold and of what kinds
@@ -526,8 +563,9 @@ runs, so nothing is judged *(my call)*.
 
 - **Each part keeps numbers by day,** in its folder under `~/.config/agentic-works/`, for 90 days *(my call)*:
   - Email and Teams, for each rule (Teams: one-to-one, group @mention, channel @mention, group new message): rows let
-    in; judged and kept up; moved down, by kind; moved back with Needs me; cleared, and answered, from each group;
-    and left unjudged, by why (the cap, a failed run, the message not read, an answer with no readable verdict);
+    in; judged and kept up; moved down, by kind; moved back with Needs me; cleared, answered and, in Teams since
+    2026-12-23, left once read, from each group; and left unjudged, by why (the cap, a failed run, the message not
+    read, an answer with no readable verdict);
   - Email, for the rules he makes ([note 611](611-needs-you.your-own-rule.md)): rows a rule let in, and matches
     Microsoft didn't confirm (`email.toYou.rule.in`, `email.toYou.rule.unconfirmed`), with no verdict of theirs;
   - Jira and Confluence, for each rule: rows let in, cleared and answered;
@@ -637,7 +675,8 @@ From the counts, and Sean's say:
 - **Note 630's run, as it is but for the verdict:** Haiku, one turn, no tools, no MCP servers, hooks off, no session
   kept, the prompt on stdin, secrets hidden first, and other people's words fenced as data.
 - **The parts link only through commands,** and `ahead.js` stays one file, copied byte for byte into Teams and Email.
-- **Nothing is written to Outlook, Teams or Jira.**
+- **Nothing is written to Outlook, Teams or Jira** (since 2026-12-23, but for marking read in Teams a chat he clears:
+  note 620, *One alert*).
 - **The public repo:** no company's name; the tests' people are Ana Silva, Ben Carter and Kim Lee, at example.com.
 
 ### Left to the builder
@@ -687,7 +726,8 @@ Made while planning the build (2026-12-18), each my call, for Sean to check. A c
 - **Runs for a message that puts a row there go before runs for talk,** each newest first, so the cap is spent on them
   first.
 - **Clear all and Needs me** act on a row only while its message is the one shown, and Clear all only while the row is
-  still in the fold. A single Clear works as now.
+  still in the fold. A single Clear works as now. *(Until 2026-12-23, in Teams: see* Clear all and Needs me act only on
+  what was shown*, above.)*
 - **The fold's line** shows Clear all only while open. Teams keeps the fold open across a reload, as its Today; Email
   for the page's life, as its Needs you.
 - **The counts:** one file per thing counted, `days/<day>/<name>/<the key's sha1>`, made only if absent, so windows
@@ -848,10 +888,12 @@ you, "Nothing needs you." comes before it.
   `email.toYou.rule.unconfirmed`, for the rules he makes; and `email.cc.email` and `email.cc.thread`, by the email's
   id and its conversation's. `cc-read.json`, beside them, is where the last CC read began.
 - The events: `in`, once for each day a row is drawn; `up` and `down.<kind>`, once for each verdict, on the day it was
-  made (Ruling 14); `back`; `cleared.up` and `cleared.fold`; `answered.up` and `answered.fold`; `unjudged.cap`,
-  `unjudged.failed`, `unjudged.notRead` and `unjudged.noVerdict`. The kinds' ids, in order: `fileShare`, `service`,
-  `announcement`, `newsletter`, `outOfOffice`, `sales`, `thanks`, `fyi`, `passing`, `nothing`. When Codex judged, `up`,
-  `down.<kind>` and `back` have `codex.` before them ([note 631](631-needs-you.on-codex.md)).
+  made (Ruling 14); `back`; `cleared.up` and `cleared.fold`; `answered.up` and `answered.fold`; in Teams since
+  2026-12-23 `read.up` and `read.fold`, a row that left because he had read it
+  ([note 620](620-needs-you.teams.md#one-alert-2026-12-23); never for `groupNew`, whose rows always left so);
+  `unjudged.cap`, `unjudged.failed`, `unjudged.notRead` and `unjudged.noVerdict`. The kinds' ids, in order: `fileShare`,
+  `service`, `announcement`, `newsletter`, `outOfOffice`, `sales`, `thanks`, `fyi`, `passing`, `nothing`. When Codex
+  judged, `up`, `down.<kind>` and `back` have `codex.` before them ([note 631](631-needs-you.on-codex.md)).
 - Jira and Confluence: `<rule>.in`, `<rule>.cleared` and `<rule>.answered`, the rule `jira.mention`, `jira.assigned`,
   `jira.closed`, `jira.comment`, `confluence.mentionComment`, `confluence.mentionPage` or `confluence.comment`, keyed
   by the record's key and its fact's time; and `jira.watched.comment` and `jira.watched.ticket`, by the comment's id

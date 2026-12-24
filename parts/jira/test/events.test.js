@@ -14,9 +14,9 @@ const mention = (id) => ({ type: 'mention', attrs: { id, text: '@x' } });
 const issue = (key, description = null) => ({ key, description });
 const comment = (id, who, created, body) => ({ id, author: { accountId: who, displayName: who }, created: iso(created), body });
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jay-ev-')), 'seen.json');
-function make(file = tmp()) {
+function make(file = tmp(), o = {}) {
   const clock = { t: T0 };
-  const ev = createEvents({ file, now: () => clock.t });
+  const ev = createEvents({ file, now: () => clock.t, ...o });
   return { ev, clock, file };
 }
 const mineOf = (...k) => ({ meId: ME, mineKeys: new Set(k) });
@@ -204,6 +204,64 @@ test('description: an old mention never lights; one added after the baseline doe
   clock.t = T0 + 120000;
   ev.observe({ key: 'DEMO-3', description: mentioning, updated: iso(T0 + 100000) }, [], mineOf());   // changed since the baseline
   assert.strictEqual(ev.state('DEMO-3').mention, false);
+});
+
+test('One alert (note 621): what Needs you has as over is quiet up to then, a mention, a comment and a new epic; a newer one lights', () => {
+  const done = new Map();
+  const { ev, clock } = make(undefined, { doneTo: (key) => done.get(key) || null });
+  const bob = (id, t, ...what) => comment(id, 'acc-bob', t, doc(para(...what)));
+  const quiet = { mention: false, comment: false, newEpic: false };
+  for (const key of ['DEMO-1', 'DEMO-2', 'DEMO-3']) ev.observe(issue(key), [], mineOf('DEMO-2'));
+  ev.observeEpics('all', ['DEMO-9']);
+  clock.t += 5000;
+  ev.observe(issue('DEMO-1'), [bob('1', T0 + 1000, mention(ME))], mineOf('DEMO-2'));
+  ev.observe(issue('DEMO-2'), [bob('2', T0 + 1000, text('x'))], mineOf('DEMO-2'));
+  ev.observe(issue('DEMO-3'), [bob('3', T0 + 1000, mention(ME))], mineOf('DEMO-2'));
+  ev.observeEpics('all', ['DEMO-9', 'DEMO-8']);   // found at T0 + 5000
+  assert.deepStrictEqual([ev.state('DEMO-1').mention, ev.state('DEMO-2').comment, ev.state('DEMO-8').newEpic], [true, true, true]);
+  // over up to a moment before each: still lit
+  for (const [key, t] of [['DEMO-1', 999], ['DEMO-2', 999], ['DEMO-8', 4999]]) done.set(key, iso(T0 + t));
+  assert.deepStrictEqual([ev.state('DEMO-1').mention, ev.state('DEMO-2').comment, ev.state('DEMO-8').newEpic], [true, true, true]);
+  // over as far as each: quiet, and so is the line above; another ticket's stays
+  for (const [key, t] of [['DEMO-1', 1000], ['DEMO-2', 1000], ['DEMO-8', 5000]]) done.set(key, iso(T0 + t));
+  for (const key of ['DEMO-1', 'DEMO-2', 'DEMO-8']) assert.deepStrictEqual(ev.state(key), quiet, key);
+  assert.deepStrictEqual(ev.rollup({ key: 'DEMO-7', children: ['DEMO-1', 'DEMO-2', 'DEMO-8'].map((key) => ({ key, children: [] })) }), { mention: false, bold: false });
+  assert.strictEqual(ev.state('DEMO-3').mention, true);
+  assert.deepStrictEqual(ev.recent(10), [], 'over is not opened: the tickets opened last are asked of the same file');
+  // newer ones light
+  clock.t += 5000;
+  ev.observe(issue('DEMO-1'), [bob('4', T0 + 9000, mention(ME))], mineOf('DEMO-2'));
+  ev.observe(issue('DEMO-2'), [bob('5', T0 + 9000, text('y'))], mineOf('DEMO-2'));
+  assert.deepStrictEqual([ev.state('DEMO-1').mention, ev.state('DEMO-2').comment], [true, true]);
+});
+
+test('One alert: a mention that an edit adds is as new as the edit, so it lights a line that is over; an edit of one known lights nothing', () => {
+  let over = null;
+  const o = { doneTo: () => over }, { ev, clock, file } = make(undefined, o);
+  const window = () => createEvents({ file, now: () => clock.t, ...o });
+  const bob = (id, edited, ...what) => ({ ...comment(id, 'acc-bob', T0 + 1000, doc(para(...what))), updated: iso(edited) });
+  const after = (w, ...comments) => { w.observe(issue('DEMO-1'), comments, mineOf('DEMO-1')); w.save(); return w.state('DEMO-1'); };
+  const quiet = { mention: false, comment: false, newEpic: false };
+  after(ev);
+  clock.t += 5000;
+  const plain = [bob('1', T0 + 1000, text('x')), bob('2', T0 + 1000, text('y'))];
+  assert.strictEqual(after(ev, ...plain).comment, true);
+  const other = window();
+  over = iso(T0 + 3000);   // cleared, or answered
+  assert.deepStrictEqual(after(ev, ...plain), quiet);
+  // Bob adds the mention to one, then to the other
+  clock.t += 5000;
+  assert.strictEqual(after(ev, bob('1', T0 + 8000, mention(ME)), plain[1]).mention, true);
+  over = iso(T0 + 8500);
+  assert.strictEqual(after(ev, bob('1', T0 + 8000, mention(ME)), bob('2', T0 + 9000, mention(ME))).mention, true);
+  // over again: one more edit of each says nothing new, in this window, in one open since before, or in a new one
+  over = iso(T0 + 9500);
+  clock.t += 5000;
+  const typos = [bob('1', T0 + 12000, text('so, '), mention(ME)), bob('2', T0 + 12000, text('so, '), mention(ME))];
+  for (const w of [other, ev, window()]) assert.deepStrictEqual(after(w, ...typos), quiet);
+  // opened: an edit of what he has seen lights nothing, as before
+  over = null; ev.seen('DEMO-1');
+  assert.deepStrictEqual(after(ev, bob('3', clock.t + 1000, mention(ME))), quiet);
 });
 
 test('the confluence section: known is a union, lit and seen take the max, and the earliest baseline wins', () => {

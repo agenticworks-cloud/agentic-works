@@ -1183,7 +1183,7 @@ const showTabs = (a, b) => host({ type: 'tabs', tabs: [a, b || B], active: a.id,
 // the list has every profile, ticks the tab's, Add last
 showTabs(onAcme());
 $mp.click();
-assert.deepStrictEqual([$mp.getAttribute('aria-expanded'), menuItems().map((i) => i.label)], ['true', ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex', '＋ Add your own…']]);
+assert.deepStrictEqual([$mp.getAttribute('aria-expanded'), menuItems().map((i) => i.label)], ['true', ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex', '＋ Add a profile…']]);
 assert.deepStrictEqual(menuItems().filter((i) => i.on).map((i) => i.label), ['Acme'], 'the tab\'s, ticked');
 assert.deepStrictEqual(menuItems().map((i) => i.hint), ['AI gateway', 'Claude sign-in', 'Claude sign-in', 'ChatGPT sign-in', ''], 'each with its way, in grey');
 assert.deepStrictEqual($$('#menu .it').map((n) => (n.querySelector('.mk .k') || {}).className || ''), ['k glyph m-claude', 'k glyph m-claude', 'k glyph m-claude', 'k glyph m-codex', ''], 'each with its mark');
@@ -1228,7 +1228,7 @@ $mp.click();
 // while a turn runs the other vendor's profiles are disabled; the tab's own vendor's still apply, after the turn
 showTabs(onAcme({ busy: true }));
 $mp.click();
-assert.deepStrictEqual(menuItems().map((i) => [i.label, i.dis]), [['Acme', false], ['claude (personal)', false], ['Claude Enterprise', false], ['codex', true], ['＋ Add your own…', false]]);
+assert.deepStrictEqual(menuItems().map((i) => [i.label, i.dis]), [['Acme', false], ['claude (personal)', false], ['Claude Enterprise', false], ['codex', true], ['＋ Add a profile…', false]]);
 { const cx = menuItems()[3];
   assert.deepStrictEqual([cx.n.getAttribute('aria-disabled'), /^Once this turn has ended\.$/.test(cx.desc)], ['true', true], 'disabled for assistive technology too, and says until when');
   cx.n.dispatchEvent(new window.MouseEvent('mouseenter')); assert.strictEqual($('#submenu'), null, 'no models while it is');
@@ -1243,13 +1243,13 @@ assert.deepStrictEqual(['role', 'tabindex', 'aria-haspopup', 'aria-expanded', 'a
   assert(!/#m-mark[^{]*\{[^}]*cursor/.test(css) && !/#m-mark:hover/.test(css), 'no pointer, and nothing on hover'); }
 $mk.click(); assert.strictEqual($('#menu'), null, 'a click opens nothing');
 key($mk, 'Enter'); key($mk, ' '); assert.strictEqual($('#menu'), null, 'nor a key');
-// Add your own posts addProfile
-$mp.click(); pickItem('＋ Add your own…'); assert.deepStrictEqual([out.pop(), $('#menu')], [{ type: 'addProfile', sid: 'a' }, null]);
+// Add a profile… posts addProfile
+$mp.click(); pickItem('＋ Add a profile…'); assert.deepStrictEqual([out.pop(), $('#menu')], [{ type: 'addProfile', sid: 'a' }, null]);
 // openProfiles opens the list: the host's word when a message waits for a profile to be picked (R15)
 host({ type: 'openProfiles', sid: 'b' }); assert.strictEqual($('#menu'), null, 'not for a tab this page isn\'t showing');
 host({ type: 'openProfiles', sid: 'a' });
 assert.deepStrictEqual([menuItems().map((i) => i.label).length, $mp.getAttribute('aria-expanded')], [5, 'true'], 'the list, on the pill');
-assert.strictEqual(d.activeElement.querySelector('.l').textContent, '＋ Add your own…', 'open on Add (design 230, R53)');
+assert.strictEqual(d.activeElement.querySelector('.l').textContent, '＋ Add a profile…', 'open on Add (design 230, R53)');
 key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement.querySelector('.l').textContent, 'codex', 'the profiles above it, a key away');
 host({ type: 'openProfiles', sid: 'a' }); assert(!!$('#menu'), 'asked again, it stays open');
 $mp.click(); assert.strictEqual($('#menu'), null);
@@ -1284,7 +1284,7 @@ showTabs(onAcme());
 $mp.focus(); key($mp, 'Enter');
 { const NOW = [ACME, PERSONAL, CODEX_P, { id: 'p-9', name: 'Night shift', vendor: 'claude', way: 'apiKey', company: false }];
   host({ type: 'tabs', tabs: [onAcme(), B], active: 'a', profiles: NOW });
-  assert.deepStrictEqual([menuItems().map((i) => i.label), !!d.activeElement.closest('#menu')], [['Acme', 'claude (personal)', 'codex', 'Night shift', '＋ Add your own…'], true], 'drawn again: Claude Enterprise gone, Night shift there; the focus still in it');
+  assert.deepStrictEqual([menuItems().map((i) => i.label), !!d.activeElement.closest('#menu')], [['Acme', 'claude (personal)', 'codex', 'Night shift', '＋ Add a profile…'], true], 'drawn again: Claude Enterprise gone, Night shift there; the focus still in it');
   host({ type: 'tabs', tabs: [with_(A, onProfile(PERSONAL, { switchTo: SWP })), B], active: 'a', profiles: NOW });
   assert.deepStrictEqual(menuItems().filter((i) => i.on).map((i) => i.label), ['claude (personal)'], 'the tick follows the tab\'s profile');
   menuItems().find((i) => i.label === 'codex').n.dispatchEvent(new window.MouseEvent('mouseenter'));
@@ -1293,7 +1293,7 @@ $mp.focus(); key($mp, 'Enter');
 $mp.click(); assert.strictEqual($('#menu'), null);
 // a tab with no profile it can run on says which (R15, R20, R21): none picked yet, "no profile", not flagged (R53); the
 // rest, ⚠. Its messages wait, the host's words why are the tooltip, and the reading is not the machine's
-{ const NONE = { why: 'none', text: 'This tab has no profile: its messages wait for one. Click to pick one, or add your own.' };
+{ const NONE = { why: 'none', text: 'This tab has no profile: its messages wait for one. Click to pick one, or add one.' };
   showTabs(with_(A, { profile: null, missing: NONE }));
   assert.deepStrictEqual([$mp.textContent, $mp.classList.contains('warn'), $mp.title, $mk.hasAttribute('title')], ['no profile', false, NONE.text, false]);
   assert.deepStrictEqual([[...$mu.children].map((n) => n.textContent), $mu.title], [['—'], NONE.text], 'no reading of the machine\'s');
@@ -1370,7 +1370,7 @@ $mp.click(); assert.strictEqual($('#menu'), null);
   // the host's tabs, with the name: the list drawn again, the focus kept on its row
   const RENAMED = [ACME, PERSONAL, Object.assign({}, ENTERPRISE, { name: 'Work' }), CODEX_P];
   host({ type: 'tabs', tabs: [onAcme(), B], active: 'a', profiles: RENAMED }); host({ type: 'profileRenamed', id: 'p-2', error: '' });
-  assert.deepStrictEqual([menuItems().map((i) => i.label), d.activeElement.querySelector('.l').textContent, line(row('Work'))], [['Acme', 'claude (personal)', 'Work', 'codex', '＋ Add your own…'], 'Work', '']);
+  assert.deepStrictEqual([menuItems().map((i) => i.label), d.activeElement.querySelector('.l').textContent, line(row('Work'))], [['Acme', 'claude (personal)', 'Work', 'codex', '＋ Add a profile…'], 'Work', '']);
   // its name as it was: nothing to save
   { const n1 = out.length; key(row('Work'), 'F2'); typeIn('Work '); key(field(), 'Enter');
     assert.deepStrictEqual([out.length, field(), row('Work').querySelector('.l').textContent], [n1, null, 'Work']); }
@@ -1388,7 +1388,7 @@ $mp.click(); assert.strictEqual($('#menu'), null);
     host({ type: 'tabs', tabs: [onAcme({ busy: true }), B], active: 'a', profiles: RENAMED });
     assert.deepStrictEqual([field() && field().value, d.activeElement === field(), menuItems().find((i) => i.label === 'codex').dis], ['Half typed', true, false], 'not drawn over it');
     key(field(), 'Escape');
-    assert.deepStrictEqual([menuItems().map((i) => [i.label, i.dis]), d.activeElement.querySelector('.l').textContent], [[['Acme', false], ['claude (personal)', false], ['Work', false], ['codex', true], ['＋ Add your own…', false]], 'Work'], 'drawn once it is done, the focus kept on its row'); }
+    assert.deepStrictEqual([menuItems().map((i) => [i.label, i.dis]), d.activeElement.querySelector('.l').textContent], [[['Acme', false], ['claude (personal)', false], ['Work', false], ['codex', true], ['＋ Add a profile…', false]], 'Work'], 'drawn once it is done, the focus kept on its row'); }
   // a row a turn disables is renamed all the same (it switches nothing): the arrows reach it and its ✎ takes the pointer,
   // though it is still not picked, nor its models opened
   { const cx = row('codex'), n2 = out.length;
@@ -1408,7 +1408,7 @@ $mp.click(); assert.strictEqual($('#menu'), null);
     assert.deepStrictEqual([$('#menu'), out.length], [null, n3]);
     $mp.click(); assert.deepStrictEqual([row('Work').querySelector('.l').textContent, field()], ['Work', null], 'the name as it was'); }
   // F2 on the company's row (its file names it) or on Add: nothing
-  { const co = row('Acme'), add = row('＋ Add your own…'); key(co, 'F2'); key(add, 'F2');
+  { const co = row('Acme'), add = row('＋ Add a profile…'); key(co, 'F2'); key(add, 'F2');
     assert.deepStrictEqual([field(), co.getAttribute('aria-keyshortcuts'), add.hasAttribute('aria-keyshortcuts')], [null, 'Alt+ArrowUp Alt+ArrowDown', false], 'no F2 on them (the company\'s moves, though)'); }
   // another row picked as a name is typed: picked, as ever, and the name not saved
   $mp.click(); assert.strictEqual($('#menu'), null);
@@ -1433,19 +1433,19 @@ $mp.click(); assert.strictEqual($('#menu'), null);
   let now = PROFILES;   // the host's list
   const tabsNow = (o, list) => { if (list) now = list; host({ type: 'tabs', tabs: [onAcme(o), B], active: 'a', profiles: now }); };
   tabsNow({}, PROFILES); $mp.click();
-  assert.deepStrictEqual(labels(), ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex', '＋ Add your own…']);
+  assert.deepStrictEqual(labels(), ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex', '＋ Add a profile…']);
   assert(/\.pop\.profiles \.it\.drop-before \{[^}]*box-shadow:[^}]*--vscode-list-dropBetweenBackground/.test(css) && /\.pop\.profiles \.it\.drop-after \{[^}]*box-shadow:/.test(css), 'the line, in the colour VS Code\'s lists draw it');
   // dragged above the company's: the line above it as the row goes; let go, the row there at once, the move sent; the
   // list open, the click after the drag no pick, the focus on the row
   { const n0 = out.length;
     const n = drag('Claude Enterprise', 104, () => assert.deepStrictEqual([marks(), out.length, !!$('#menu')], [['line above', '', 'dragged', '', ''], n0, true], 'the line where it will go, the row dragged marked; nothing sent yet'));
-    assert.deepStrictEqual([labels(), out.slice(n0), !!$('#menu'), marks(), d.activeElement === n], [['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add your own…'], [{ type: 'moveProfile', id: 'p-2', before: 'company' }], true, ['', '', '', '', ''], true]); }
+    assert.deepStrictEqual([labels(), out.slice(n0), !!$('#menu'), marks(), d.activeElement === n], [['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add a profile…'], [{ type: 'moveProfile', id: 'p-2', before: 'company' }], true, ['', '', '', '', ''], true]); }
   // the host's tabs from before it had the move (a turn's, say): the list is not drawn back; its own, with the order, and
   // its answer: drawn so, the focus kept on the row moved
   tabsNow({ busy: true });
-  assert.deepStrictEqual([labels(), row('codex').classList.contains('dis')], [['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add your own…'], false], 'not drawn back, nor for its turn yet');
+  assert.deepStrictEqual([labels(), row('codex').classList.contains('dis')], [['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add a profile…'], false], 'not drawn back, nor for its turn yet');
   tabsNow({}, [ENTERPRISE, ACME, PERSONAL, CODEX_P]); host({ type: 'profileMoved', id: 'p-2', error: '' });
-  assert.deepStrictEqual([labels(), d.activeElement.querySelector('.l').textContent], [['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add your own…'], 'Claude Enterprise']);
+  assert.deepStrictEqual([labels(), d.activeElement.querySelector('.l').textContent], [['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add a profile…'], 'Claude Enterprise']);
   // a press that moves less than 4px is a click: the row picked, the list closed
   { const n0 = out.length, n = row('claude (personal)'), y = mid('claude (personal)');
     ptr(n, 'pointerdown', y); ptr(n, 'pointermove', y + 3); ptr(n, 'pointerup', y + 3); n.click();
@@ -1454,7 +1454,7 @@ $mp.click(); assert.strictEqual($('#menu'), null);
   // let go where it was (above or below its own middle): no line, nothing sent, nothing picked
   { const n0 = out.length;
     for (const y of [mid('codex') - 6, mid('codex') + 6]) drag('codex', y, () => assert.deepStrictEqual(marks(), ['', '', '', 'dragged', ''], 'no line where it is'));
-    assert.deepStrictEqual([out.length, !!$('#menu'), labels()], [n0, true, ['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add your own…']]);
+    assert.deepStrictEqual([out.length, !!$('#menu'), labels()], [n0, true, ['Claude Enterprise', 'Acme', 'claude (personal)', 'codex', '＋ Add a profile…']]);
     // what the host sent as it was dragged: drawn once it is let go
     const cx = row('codex'); ptr(cx, 'pointerdown', mid('codex')); ptr(cx, 'pointermove', mid('codex') - 6);
     tabsNow({ busy: true }); assert.strictEqual(row('codex'), cx, 'not drawn over the drag');
@@ -1464,7 +1464,7 @@ $mp.click(); assert.strictEqual($('#menu'), null);
   // the company's, dragged below Add: last of the profiles, Add after it; the line under the last profile
   { const n0 = out.length;
     drag('Acme', 290, () => assert.deepStrictEqual(marks(), ['', 'dragged', '', 'line below', '']));
-    assert.deepStrictEqual([labels(), out.slice(n0)], [['Claude Enterprise', 'claude (personal)', 'codex', 'Acme', '＋ Add your own…'], [{ type: 'moveProfile', id: 'company', before: null }]]); }
+    assert.deepStrictEqual([labels(), out.slice(n0)], [['Claude Enterprise', 'claude (personal)', 'codex', 'Acme', '＋ Add a profile…'], [{ type: 'moveProfile', id: 'company', before: null }]]); }
   tabsNow({}, [ENTERPRISE, PERSONAL, CODEX_P, ACME]); host({ type: 'profileMoved', id: 'company', error: '' });
   // a profile's models: closed as its row is dragged, and not opened by the pointer going over it meanwhile; Escape stops
   // the drag, the row where it was and the list open, and the click after it picks nothing
@@ -1477,34 +1477,34 @@ $mp.click(); assert.strictEqual($('#menu'), null);
     key(cx, 'Escape');
     assert.deepStrictEqual([!!$('#menu'), marks()], [true, ['', '', '', '', '']], 'Escape: the drag stops, the list open');
     ptr(cx, 'pointerup', 104); cx.click();
-    assert.deepStrictEqual([out.length, !!$('#menu'), labels()], [n0, true, ['Claude Enterprise', 'claude (personal)', 'codex', 'Acme', '＋ Add your own…']]); }
+    assert.deepStrictEqual([out.length, !!$('#menu'), labels()], [n0, true, ['Claude Enterprise', 'claude (personal)', 'codex', 'Acme', '＋ Add a profile…']]); }
   // Alt+↑/↓: the focused row one place up or down, the focus on it; not past the first, nor below the last profile; the
   // arrows alone still move the focus; nothing on Add
   { const n = row('claude (personal)'), n0 = out.length; n.focus();
     key(n, 'ArrowUp', { altKey: true });
-    assert.deepStrictEqual([labels(), out.slice(n0), d.activeElement === n], [['claude (personal)', 'Claude Enterprise', 'codex', 'Acme', '＋ Add your own…'], [{ type: 'moveProfile', id: 'p-1', before: 'p-2' }], true]);
+    assert.deepStrictEqual([labels(), out.slice(n0), d.activeElement === n], [['claude (personal)', 'Claude Enterprise', 'codex', 'Acme', '＋ Add a profile…'], [{ type: 'moveProfile', id: 'p-1', before: 'p-2' }], true]);
     key(n, 'ArrowUp', { altKey: true }); assert.strictEqual(out.length, n0 + 1, 'first already: nothing');
     key(n, 'ArrowDown', { altKey: true }); key(n, 'ArrowDown', { altKey: true });
-    assert.deepStrictEqual([labels(), out.slice(n0 + 1), d.activeElement === n], [['Claude Enterprise', 'codex', 'claude (personal)', 'Acme', '＋ Add your own…'], [{ type: 'moveProfile', id: 'p-1', before: 'p-c' }, { type: 'moveProfile', id: 'p-1', before: 'company' }], true]);
+    assert.deepStrictEqual([labels(), out.slice(n0 + 1), d.activeElement === n], [['Claude Enterprise', 'codex', 'claude (personal)', 'Acme', '＋ Add a profile…'], [{ type: 'moveProfile', id: 'p-1', before: 'p-c' }, { type: 'moveProfile', id: 'p-1', before: 'company' }], true]);
     key(n, 'ArrowDown', { altKey: true });
-    assert.deepStrictEqual([labels(), out[out.length - 1]], [['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add your own…'], { type: 'moveProfile', id: 'p-1', before: null }]);
-    key(n, 'ArrowDown', { altKey: true }); assert.deepStrictEqual([out.length, labels()[4]], [n0 + 4, '＋ Add your own…'], 'last already: Add stays last');
-    key(n, 'ArrowDown'); assert.deepStrictEqual([d.activeElement.querySelector('.l').textContent, out.length], ['＋ Add your own…', n0 + 4], 'the arrow alone: the focus');
-    key(d.activeElement, 'ArrowUp', { altKey: true }); assert.deepStrictEqual([labels()[4], out.length, d.activeElement.querySelector('.l').textContent], ['＋ Add your own…', n0 + 4, '＋ Add your own…'], 'Add doesn\'t move, nor the focus'); }
+    assert.deepStrictEqual([labels(), out[out.length - 1]], [['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add a profile…'], { type: 'moveProfile', id: 'p-1', before: null }]);
+    key(n, 'ArrowDown', { altKey: true }); assert.deepStrictEqual([out.length, labels()[4]], [n0 + 4, '＋ Add a profile…'], 'last already: Add stays last');
+    key(n, 'ArrowDown'); assert.deepStrictEqual([d.activeElement.querySelector('.l').textContent, out.length], ['＋ Add a profile…', n0 + 4], 'the arrow alone: the focus');
+    key(d.activeElement, 'ArrowUp', { altKey: true }); assert.deepStrictEqual([labels()[4], out.length, d.activeElement.querySelector('.l').textContent], ['＋ Add a profile…', n0 + 4, '＋ Add a profile…'], 'Add doesn\'t move, nor the focus'); }
   // four moves out: the host's tabs as each is saved don't draw the list over the next; drawn once the last answer has come
   { const MID = [ENTERPRISE, PERSONAL, CODEX_P, ACME];
     tabsNow({}, MID); host({ type: 'profileMoved', id: 'p-1', error: '' });
-    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add your own…'], 'more to come: as it is');
+    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add a profile…'], 'more to come: as it is');
     const DONE = [ENTERPRISE, CODEX_P, ACME, PERSONAL];
     for (let i = 0; i < 3; i++) { tabsNow({}, DONE); host({ type: 'profileMoved', id: 'p-1', error: '' }); }
-    assert.deepStrictEqual([labels(), d.activeElement.querySelector('.l').textContent], [['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add your own…'], '＋ Add your own…']); }
+    assert.deepStrictEqual([labels(), d.activeElement.querySelector('.l').textContent], [['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add a profile…'], '＋ Add a profile…']); }
   // not saved (the host says why): the host's order back, and why in the row moved, as text
   { const n = row('Acme'); n.focus(); key(n, 'ArrowUp', { altKey: true });
-    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'Acme', 'codex', 'claude (personal)', '＋ Add your own…']);
+    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'Acme', 'codex', 'claude (personal)', '＋ Add a profile…']);
     const WHY = 'The order could not be saved: profiles.json could not be read: /home/me/.config/agentic-works/profiles.json.';
     host({ type: 'profileMoved', id: 'company', error: WHY });
     const back = row('Acme');
-    assert.deepStrictEqual([labels(), line(back), back.querySelector(':scope > .d').classList.contains('err'), d.activeElement === back], [['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add your own…'], WHY, true, true]);
+    assert.deepStrictEqual([labels(), line(back), back.querySelector(':scope > .d').classList.contains('err'), d.activeElement === back], [['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add a profile…'], WHY, true, true]);
     key(back, 'ArrowUp', { altKey: true }); host({ type: 'profileMoved', id: 'company', error: '<img src=x onerror=alert(1)>' });
     assert.deepStrictEqual([row('Acme').querySelector('img'), line(row('Acme'))], [null, '<img src=x onerror=alert(1)>']); }
   // the list closed with moves out: opened again, it follows the host at once, and their answers, when they come, change
@@ -1514,11 +1514,11 @@ $mp.click(); assert.strictEqual($('#menu'), null);
     $mp.click(); assert.strictEqual($('#menu'), null); $mp.click();
     const NOW = [ENTERPRISE, CODEX_P, ACME, PERSONAL, { id: 'p-9', name: 'Night shift', vendor: 'claude', way: 'apiKey', company: false }];
     tabsNow({}, NOW);
-    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', 'Night shift', '＋ Add your own…'], 'followed at once');
+    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', 'Night shift', '＋ Add a profile…'], 'followed at once');
     host({ type: 'profileMoved', id: 'p-1', error: '' });
     assert.deepStrictEqual([labels().length, $$('#menu .d.err').length], [6, 0], 'the last answer: nothing said');
     tabsNow({}, [ENTERPRISE, CODEX_P, ACME, PERSONAL]);
-    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add your own…'], 'and it still follows'); }
+    assert.deepStrictEqual(labels(), ['Claude Enterprise', 'codex', 'Acme', 'claude (personal)', '＋ Add a profile…'], 'and it still follows'); }
   $mp.click(); assert.strictEqual($('#menu'), null);
   // a row a turn disables moves all the same (a move switches nothing): the company's too, on a Codex tab's list, where it
   // can't be renamed
@@ -1544,7 +1544,7 @@ $mp.click(); assert.strictEqual($('#menu'), null);
     tabsNow({ busy: true });
     assert.deepStrictEqual([marks(), row('codex').classList.contains('dis')], [['line above', '', 'dragged', '', ''], false], 'the host\'s tabs: not drawn over the drag');
     at('codex', 'pointercancel', 104, { pointerId: 7 });
-    assert.deepStrictEqual([marks(), out.length, !!$('#menu'), row('codex').classList.contains('dis'), labels()], [['', '', '', '', ''], n0, true, true, ['Claude Enterprise', 'claude (personal)', 'codex', 'Acme', '＋ Add your own…']], 'taken back: the drag ends where it was, and the list catches up');
+    assert.deepStrictEqual([marks(), out.length, !!$('#menu'), row('codex').classList.contains('dis'), labels()], [['', '', '', '', ''], n0, true, true, ['Claude Enterprise', 'claude (personal)', 'codex', 'Acme', '＋ Add a profile…']], 'taken back: the drag ends where it was, and the list catches up');
     tabsNow({});
     const pressed = row('Acme'); ptr(pressed, 'pointerdown', mid('Acme'));
     tabsNow({ busy: true }); assert.notStrictEqual(row('Acme'), pressed, 'drawn again as it is pressed');
@@ -1559,18 +1559,18 @@ $mp.click(); assert.strictEqual($('#menu'), null);
     // another row dragged as it is typed: the name put back, unsaved, and that row moved
     f.value = 'Half typed'; f.dispatchEvent(new window.Event('input', { bubbles: true }));
     drag('codex', 104);
-    assert.deepStrictEqual([$$('#menu .it.editing').length, labels(), out.slice(n0)], [0, ['codex', 'Claude Enterprise', 'claude (personal)', 'Acme', '＋ Add your own…'], [{ type: 'moveProfile', id: 'p-c', before: 'p-2' }]]);
+    assert.deepStrictEqual([$$('#menu .it.editing').length, labels(), out.slice(n0)], [0, ['codex', 'Claude Enterprise', 'claude (personal)', 'Acme', '＋ Add a profile…'], [{ type: 'moveProfile', id: 'p-c', before: 'p-2' }]]);
     tabsNow({}, [CODEX_P, ENTERPRISE, PERSONAL, ACME]); host({ type: 'profileMoved', id: 'p-c', error: '' }); $mp.click(); }
   // the plug at the end of Add's row, while Agentic Works' Connections page is there (the host says): the page, at this
   // tab's profile row; ArrowRight on Add reaches it, ArrowLeft goes back
   { const plug = () => $('#menu .it.add .plug');
     $mp.click(); assert.strictEqual(plug(), null, 'none before the host says the page is there');
     host({ type: 'connectionsPage', has: true });
-    const add = row('＋ Add your own…'), p = plug();
+    const add = row('＋ Add a profile…'), p = plug();
     assert.deepStrictEqual([p.tagName, p.title, p.getAttribute('aria-label'), p.tabIndex, !!p.querySelector('svg'), add.lastElementChild === p], ['BUTTON', 'Connections, at this tab\'s profile', 'Connections', -1, true, true], 'drawn as the host says so, at the end of the row');
     const n0 = out.length; p.click();
     assert.deepStrictEqual([out.slice(n0), $('#menu')], [[{ type: 'openConnections', sid: 'a' }], null], 'the page, not Add\'s panel; the list closes');
-    $mp.click(); const a2 = row('＋ Add your own…'); a2.focus(); key(a2, 'ArrowRight');
+    $mp.click(); const a2 = row('＋ Add a profile…'); a2.focus(); key(a2, 'ArrowRight');
     assert.strictEqual(d.activeElement, plug(), 'ArrowRight on Add: the plug');
     key(plug(), 'ArrowLeft'); assert.strictEqual(d.activeElement, a2, 'ArrowLeft: back to Add');
     key(a2, 'ArrowRight'); const n1 = out.length; key(plug(), 'Enter');
@@ -1832,8 +1832,9 @@ assert.strictEqual($mu.title, 'Usage through the gateway is not reported here. T
 host({ type: 'tabs', tabs: [with_(A, onProfile(ACME, { backend: 'gateway', started: true })), B], active: 'a', gateway: Object.assign({}, GW, { exists: true, ok: true }), profiles: PROFILES });
 assert.deepStrictEqual([$mp.textContent, $mp.classList.contains('warn'), $mp.title], ['Acme', false, 'Acme, AI gateway. Click for the profiles.'], 'in order once the file is');
 assert(/Backend: LLM gateway\. /.test($('#t-model').title), 'the model button names it too');
-// the + opens the list of profiles (note 221): a new tab's profile, model and effort are picked as it opens
-const NEW_ROWS = ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex', '＋ Add your own…'];
+// the + opens the list of profiles (note 221): a new tab's profile, model and effort are picked as it opens. The
+// profiles alone: one is added from the list below the message box or on the Connections page
+const NEW_ROWS = ['Acme', 'claude (personal)', 'Claude Enterprise', 'codex'];
 $('#add').click(); assert.deepStrictEqual(menuItems().map((i) => i.label), NEW_ROWS);
 pickItem('codex'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'codex', profile: 'p-c' });
 host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW, profiles: PROFILES });
@@ -1843,7 +1844,7 @@ assert.deepStrictEqual([$mp.textContent, [...$mu.children].map((n) => n.textCont
 // under a Codex tab the pill opens the same list: Claude's profiles are the other vendor's there
 host({ type: 'tabs', tabs: [A, B], active: 'b', gateway: GW, profiles: PROFILES }); host({ type: 'meter', meter: METER, codex: { vendor: 'Codex', level: 'ok', action: 'refresh', lines: [], segments: [], plan: 'plus' } });
 { const n = out.length; $mp.click();
-  assert.deepStrictEqual([out.length - n, menuItems().map((i) => [i.label, i.on, i.n.getAttribute('aria-haspopup')])], [0, [['Acme', false, 'menu'], ['claude (personal)', false, 'menu'], ['Claude Enterprise', false, 'menu'], ['codex', false, null], ['＋ Add your own…', false, null]]]); }
+  assert.deepStrictEqual([out.length - n, menuItems().map((i) => [i.label, i.on, i.n.getAttribute('aria-haspopup')])], [0, [['Acme', false, 'menu'], ['claude (personal)', false, 'menu'], ['Claude Enterprise', false, 'menu'], ['codex', false, null], ['＋ Add a profile…', false, null]]]); }
 d.body.click(); assert.strictEqual($('#menu'), null);
 host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW, profiles: PROFILES }); host({ type: 'meter', meter: METER });
 
@@ -1903,8 +1904,8 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
   host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES, newTab: NT }); out.length = 0;
   $('#add').click();
   assert.deepStrictEqual([$('#menu .h').textContent, menuItems().map((i) => i.label)], ['New tab on', NEW_ROWS]);
-  assert.deepStrictEqual(menuItems().map((i) => i.hint), ['AI gateway', 'Claude sign-in', 'Claude sign-in', 'ChatGPT sign-in', '']);
-  assert.deepStrictEqual(menuItems().map((i) => i.n.getAttribute('aria-haspopup')), ['menu', 'menu', 'menu', 'menu', null], 'every profile has its models, of either vendor');
+  assert.deepStrictEqual(menuItems().map((i) => i.hint), ['AI gateway', 'Claude sign-in', 'Claude sign-in', 'ChatGPT sign-in']);
+  assert.deepStrictEqual(menuItems().map((i) => i.n.getAttribute('aria-haspopup')), ['menu', 'menu', 'menu', 'menu'], 'every profile has its models, of either vendor');
   key(row('claude (personal)'), 'F2');
   assert.deepStrictEqual([menuItems().filter((i) => i.on || i.dis).length, $$('#menu .editing').length], [0, 0], 'none ticked or greyed; no renaming here');
   hover(row('claude (personal)'));
@@ -1923,9 +1924,12 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
   host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES, newTab: Object.assign({ company: NT['p-1'] }, NT) });
   assert.deepStrictEqual([submenuItems().length, out.filter((x) => x.type === 'profileModels').map((x) => x.id)], [3, ['p-c', 'company']], 'drawn as they come, not asked for again');
   host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL, ENTERPRISE] });
-  assert.deepStrictEqual([menuItems().map((i) => i.label), menuItems()[3].hint], [['Acme', 'claude (personal)', 'Claude Enterprise', 'Codex tab', '＋ Add your own…'], 'no profile'], 'an open list follows the profiles; a vendor with none keeps a row');
+  assert.deepStrictEqual([menuItems().map((i) => i.label), menuItems()[3].hint], [['Acme', 'claude (personal)', 'Claude Enterprise', 'Codex tab'], 'no profile'], 'an open list follows the profiles; a vendor with none keeps a row');
   pickItem('Codex tab'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'codex' });
-  $('#add').click(); pickItem('＋ Add your own…'); assert.deepStrictEqual(out.pop(), { type: 'addProfile', open: true });
+  // no profile at all: a row for each vendor, whose tab opens with its own list on Add
+  host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [] }); $('#add').click();
+  assert.deepStrictEqual(menuItems().map((i) => [i.label, i.hint]), [['Claude tab', 'no profile'], ['Codex tab', 'no profile']]);
+  pickItem('Claude tab'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'claude' });
   // the editor title bar's "+": the host's openNewTab, at the page's top right, the keyboard in it
   host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES }); host({ type: 'openNewTab' });
   assert.strictEqual(d.activeElement, $('#menu .newname'), 'the name box focused');
@@ -1960,7 +1964,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     assert.deepStrictEqual([$('#menu').firstElementChild, nm().value, nm().placeholder, nm().getAttribute('aria-label'), nm().maxLength, d.activeElement], [nm(), '', 'Name (optional)', 'Name of the new tab', 80, nm()], 'first in the list, empty, the focus in it');
     nm().click(); assert($('#menu'), 'a click in it keeps the list open');
     // ↓ and ↑ go between it and the rows, round the ends
-    key(nm(), 'ArrowUp'); assert.strictEqual(d.activeElement, row('＋ Add your own…'));
+    key(nm(), 'ArrowUp'); assert.strictEqual(d.activeElement, row('codex'));
     key(d.activeElement, 'ArrowDown'); assert.strictEqual(d.activeElement, nm());
     key(nm(), 'ArrowDown'); key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement, nm(), '↑ from the first profile: the box');
     // Enter: a tab on the first profile; not the Enter that ends a composed character; the other keys are the box's own
@@ -1970,20 +1974,19 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     key(nm(), 'Enter'); assert.deepStrictEqual([sent(), $('#menu')], [{ type: 'new', kind: PROFILES[0].vendor, profile: PROFILES[0].id, name: 'Release 12' }, null], 'trimmed, and the list closed');
     $('#add').click(); key(nm(), 'Enter'); assert.deepStrictEqual(sent(), { type: 'new', kind: PROFILES[0].vendor, profile: PROFILES[0].id }, 'none typed: none sent');
     open('   '); pickItem('codex'); assert.deepStrictEqual(sent(), { type: 'new', kind: 'codex', profile: 'p-c' }, 'spaces alone: none');
-    // every way to pick takes it: a profile, a model, an effort, a vendor with no profile, Add
+    // every way to pick takes it: a profile, a model, an effort, a vendor with no profile
     open('Plan'); pickItem('codex'); assert.deepStrictEqual(sent(), { type: 'new', kind: 'codex', profile: 'p-c', name: 'Plan' });
     open('Plan'); hover(row('claude (personal)')); submenuItems()[1].n.click();
     assert.deepStrictEqual(sent(), { type: 'new', kind: 'claude', profile: 'p-1', model: 'fable', effort: '', name: 'Plan' });
     open('Plan'); hover(row('claude (personal)')); hover(submenuItems()[1].n); $$('#submenu2 .it').find((x) => x.querySelector('.l').textContent === 'High').click();
     assert.deepStrictEqual(sent(), { type: 'new', kind: 'claude', profile: 'p-1', model: 'fable', effort: 'high', name: 'Plan' });
-    open('Plan'); pickItem('＋ Add your own…'); assert.deepStrictEqual(sent(), { type: 'addProfile', open: true, name: 'Plan' });
     $('#add').click(); assert.strictEqual(nm().value, '', 'the next list starts empty');
     // the mouse over it closes a profile's models, as over a row that has none
     hover(row('claude (personal)')); assert($('#submenu')); hover(nm()); assert.strictEqual($('#submenu'), null);
     // the list drawn again keeps what is typed, and the caret; the focus is left alone where it is not in the list
     nm().value = 'Half typed'; nm().focus(); nm().setSelectionRange(2, 4);
     host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] });
-    assert.deepStrictEqual([menuItems().length, nm().value, d.activeElement, nm().selectionStart, nm().selectionEnd], [4, 'Half typed', nm(), 2, 4]);
+    assert.deepStrictEqual([menuItems().length, nm().value, d.activeElement, nm().selectionStart, nm().selectionEnd], [3, 'Half typed', nm(), 2, 4]);
     pickItem('Codex tab'); assert.deepStrictEqual(sent(), { type: 'new', kind: 'codex', name: 'Half typed' });
     open('Kept'); row('claude (personal)').focus(); host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
     assert.deepStrictEqual([nm().value, d.activeElement], ['Kept', row('claude (personal)')], 'on a row: that row still');
@@ -2200,12 +2203,13 @@ $$('#past > *').pop().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'o
   past({ enabled: false, days: 7, megabytes: 20 });
   assert.strictEqual($('#past .row').title, 'gate run\n/w/c1.jsonl\n21 MB, and 2 dated files up to 2026-12-08');
   assert.deepStrictEqual([says(), $$('#past > *').slice(-2).map((n) => n.className), sw().title], [['Trim transcripts over 20 MB to 7 days', 'false'], ['trim', 'settings'], 'Off: click to turn on']);
-  assert.strictEqual(line().querySelector('.t').title, 'A Claude session\'s transcript over 20 MB is trimmed to its last 7 days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files: nothing is lost. Click to change the days or the size.');
+  assert.strictEqual(line().querySelector('.t').title, 'A Claude session\'s transcript over 20 MB is trimmed to its last 7 days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files, at most one for every 7 days: nothing is lost. Click to change the days or the size.');
   sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimChoice', on: true }]);
   assert.deepStrictEqual(says()[1], 'false', 'as it is until the host says it changed');
   // the host's word changes the line alone: the list, its search and the keyboard stay where they are
   const row = $('#past .row'); sw().focus(); host({ type: 'trim', trim: { enabled: true, days: 14, megabytes: 50 } });
   assert.deepStrictEqual([says(), $('#past .row') === row, d.activeElement === sw()], [['Trim transcripts over 50 MB to 14 days', 'true'], true, true]);
+  assert.match(line().querySelector('.t').title, /over 50 MB is trimmed to its last 14 days .* at most one for every 14 days:/, 'its hover too');
   $('#past input').focus(); host({ type: 'trim', trim: { enabled: true, days: 14, megabytes: 60 } });
   assert.deepStrictEqual([says()[0], d.activeElement === $('#past input')], ['Trim transcripts over 60 MB to 14 days', true], 'nor does it take the keyboard');
   sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimChoice', on: false }]);
@@ -2310,6 +2314,10 @@ const cat = (list) => host({ type: 'past', tab: 'skills', failed: [], sessions: 
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list } },
   { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
 cat({ loading: true });
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['acme-core', 'core']], 'closed the first time');
+assert.strictEqual($$('#past .row')[0].querySelector('.tw').textContent, '▸');
+out.length = 0; $$('#past .row')[0].click();
+assert.deepStrictEqual([out.splice(0), $$('#past .row')[0].querySelector('.tw').textContent], [[], '▾'], 'its row opens it, and asks the host nothing');
 assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['Loading…', ''], ['acme-core', 'core']], 'while the list is fetched');
 cat({ error: 'HTTP 401' });
 assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ["Couldn't get the list: HTTP 401", ''], ['acme-core', 'core']], 'why there is none');
@@ -2337,6 +2345,19 @@ cat({ skills: [
   { name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' },
   { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' },
   { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
+// closed, all under it goes, an open group's skills too, and stays closed as the list comes again; the search still looks in it
+{
+  const node = () => $$('#past .row')[0], find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
+  assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'platform', 'dev', 'dev-a', 'tooling', 'acme-core']);
+  node().click();
+  assert.deepStrictEqual([items().map((r) => r[0]), node().querySelector('.tw').textContent], [["Acme's skills", 'acme-core'], '▸']);
+  cat({ skills: [{ name: 'tooling-b', version: '1.0.0', group: 'tooling', description: 'B tool.' }, { name: 'type-z', version: '2.1.0', group: 'platform', description: 'Zed types.' }, { name: 'dev-a', version: '0.3.0', group: 'dev', description: 'A for devs.' }] });
+  assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'acme-core']);
+  find('zed'); assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'platform', 'type-z'], 'found while closed');
+  find(''); assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'acme-core'], 'and closed again');
+  node().click();
+  assert.deepStrictEqual(items().map((r) => r[0]), ["Acme's skills", 'platform', 'dev', 'dev-a', 'tooling', 'acme-core'], 'opened again: its groups as they were');
+}
 const search = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
 search('zed');
 assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['platform', '1'], ['type-z', '2.1.0']], 'by description, in a group closed');
@@ -2367,6 +2388,47 @@ host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },
   { name: 'x', source: 'yours', description: '', file: '/x' }] });
 assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off: under its node');
+// off, its row has no twisty and opens nothing; turned on by the user it opens, so what came with it is seen; turned off it
+// is left as it was
+{
+  const send = (on) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
+    { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on, server: 'Acme MCP', note: '', listable: true, open: [], list: on ? { skills: [{ name: 'q', version: '1', group: 'g', description: '' }] } : null } }] });
+  const node = () => $$('#past .row')[0], names = () => items().map((r) => r[0]);
+  send(true); node().click(); assert.deepStrictEqual(names(), ["Acme's skills"], 'closed');
+  node().querySelector('button.sw').click(); send(false); send(true); assert.deepStrictEqual(names(), ["Acme's skills"], 'turning it off opens nothing');
+  send(false); assert.strictEqual(node().querySelector('.tw').textContent, ''); node().click(); send(true);
+  assert.deepStrictEqual(names(), ["Acme's skills"], 'a click on it while off opens nothing');
+  send(false); out.length = 0; node().querySelector('button.sw').click(); send(true);
+  assert.deepStrictEqual([out.splice(0), names()], [[{ type: 'catalogChoice', id: 'acme-mcp', on: true }], ["Acme's skills", 'g']], 'turned on: open');
+}
+// claude.ai's skills and each plugin's (Sean, 2026-12-24: "there will be 'anthropic-skills' parent node, then, the skill
+// under the node"): after the rest, under a node of their group's name, closed the first time, each by its own name
+{
+  const send = () => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
+    { name: 'anthropic-skills:docs', source: 'claude.ai', description: 'Living docs.', file: '/s/docs/SKILL.md', files: ['SKILL.md'], group: 'anthropic-skills' },
+    { name: 'anthropic-skills:pdf', source: 'claude.ai', description: 'Pages.', file: '/s/pdf/SKILL.md', files: ['SKILL.md', 'forms.md'], group: 'anthropic-skills' },
+    { name: 'mine', source: 'yours', description: '', file: '/m', files: ['SKILL.md'] },
+    { name: 'packs:plan', source: 'packs', description: 'Plans.', file: '/p/plan/SKILL.md', files: ['SKILL.md'], group: 'packs' }] });
+  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
+  const at = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t), tw = (t) => at(t).querySelector('.tw');
+  const open = [['mine', 'yours'], ['anthropic-skills', 'claude.ai · 2'], ['docs', ''], ['pdf', ''], ['packs', '1']];
+  send(); out.length = 0;
+  assert.deepStrictEqual([items(), tw('anthropic-skills').textContent], [[['mine', 'yours'], ['anthropic-skills', 'claude.ai · 2'], ['packs', '1']], '▸'], 'closed, with their count');
+  at('anthropic-skills').click();
+  assert.deepStrictEqual([items(), tw('anthropic-skills').textContent, tw('packs').textContent, out.splice(0)], [open, '▾', '▸', []], 'opened by its row: that one alone');
+  assert.strictEqual(at('docs').title, 'anthropic-skills:docs\nLiving docs.\n/s/docs/SKILL.md', 'its whole name on hover');
+  at('docs').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/s/docs/SKILL.md' }]);
+  tw('pdf').click(); assert.deepStrictEqual(files(), ['SKILL.md', 'forms.md'], 'its files under it');
+  const inset = (n) => window.getComputedStyle(n).paddingLeft;
+  assert.deepStrictEqual([at('mine'), at('anthropic-skills'), at('docs'), $$('#past .file').find(shown)].map(inset), ['4px', '4px', '16px', '38px'], 'set in under the node, its files under it');
+  send(); assert.deepStrictEqual([items(), files()], [open, ['SKILL.md', 'forms.md']], 'kept as the list comes again');
+  at('anthropic-skills').click(); assert.deepStrictEqual([items().length, files()], [3, []], 'closed, its skills\' files go too');
+  find('pages'); assert.deepStrictEqual(items(), [['anthropic-skills', 'claude.ai · 2'], ['pdf', '']], 'found by description in a closed node, under it');
+  find('packs:'); assert.deepStrictEqual(items(), [['packs', '1'], ['plan', '']], 'by the whole name, as a chat types it');
+  find('mine'); assert.deepStrictEqual(items(), [['mine', 'yours']], 'no node with nothing found under it');
+  find('');
+  assert.deepStrictEqual(items().length, 3, 'cleared: closed as before');
+}
 // the row right under the line hidden by the search, one further down found: the line stays
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },

@@ -2,7 +2,7 @@
 // "Needs you" (design note 621): its own polls of Jira and Confluence, the shared folder of records (needsStore.js),
 // the rules that make rows of them (needsYou.js), and this window's view (the sidebar's section and the badge). Rows
 // show only for the account this window shows, and only while the folder is that account's; only then does it write.
-const { LOOK_BACK_MS, ASSIGN_COMMENT_MS, ticketFacts, pageFacts, rowsOf, countsOf, badgeOf, clearPartial, isPerson } = require('./needsYou');
+const { LOOK_BACK_MS, ASSIGN_COMMENT_MS, ticketFacts, pageFacts, rowsOf, countsOf, badgeOf, isPerson } = require('./needsYou');
 const { mentionsOf } = require('./adf');
 
 const OVERLAP_MS = 60 * 1000;   // each poll reads a minute back past the last good one
@@ -38,6 +38,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   let pollOver = false;        // this window's first poll that wasn't stopped has ended
   let descriptionOff = false;  // the site refused `description ~ currentUser()`: skipped for the session
   let lastDrawn = null;        // the rows drawn at the last render (null: none shown), for the counts of rows that left
+  let known = new Map();       // the last render's records, by key; none while the folder isn't the account's shown
   let myPages = null;          // { meId, map: pageId → { title, url } }, from the first poll and each sweep
 
   // Needs you never breaks the tree, the tabs or the part's start: what it throws is logged, and the caller goes on
@@ -53,15 +54,16 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
       const records = store.records();
       const shows = ours();
       const rows = shows ? rowsOf(records, { confluenceOn: !!confluenceOn() }) : [];
+      known = new Map(shows ? records.map((r) => [r.key, r]) : []);
       onView({ rows, count: rows.length, checked: pollOver || records.length > 0, badge: badgeOf(rows) });
       const before = lastDrawn;
       lastDrawn = shows ? rows : null;
-      if (counts && shows) {
-        const byKey = new Map(records.map((r) => [r.key, r]));
-        for (const [name, key] of countsOf(before, rows, byKey)) counts.add(name, key);
-      }
+      if (counts && shows) for (const [name, key] of countsOf(before, rows, known)) counts.add(name, key);
     });
   }
+  /** A ticket's or a page's record as the last render had it, for its own line in the tree or in Mentions (note 621, "One
+   *  alert"); null with none, or while the folder isn't the account's shown. */
+  const record = (key) => known.get(key) || null;
   function show(meId) { shown = meId; render(); }
   function hide() { shown = null; pollOver = false; render(); }
 
@@ -111,37 +113,68 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     return { jira: one(at), conf: one(confAt) };
   }
 
-  /** One ticket's read. It covers every stored mention or comment it may drop; one it no longer yields is dropped. */
-  async function judgeTicket(s, key, from) {
+  /**
+   * What a ticket says since `sinceMs`, with what is stored that it no longer yields as `dropped`. `gap`: something from
+   * before then may wait on him too, and the record doesn't have it. The read dropped the newest mention or comment, and
+   * has none of that kind to put in its place; or the ticket became his report within the poll's own span, from
+   * `polledMs` on, and may have been his before that as well.
+   */
+  async function readTicket(s, key, issue, { stored, sinceMs, polledMs }) {
+    // both from a little before: what was said with a close or an assignment may be on the other side of the start. The
+    // history first: a change of his in it is then judged with all that was said by the time he made it
+    const from = iso(sinceMs - ASSIGN_COMMENT_MS);
+    const changelog = await s.wait(s.api.changelog(key, from));
+    const comments = await s.wait(s.api.commentsSince(key, from));
+    const p = ticketFacts({ issue, comments, changelog, meId: s.meId, since: iso(sinceMs), stored, hide: hideSecrets });
+    // kind-qualified: a mention edited out of a comment still there drops the mention; a deleted comment drops both
+    const dropped = new Set(p.dropped);
+    const had = new Set((stored && stored.dropped) || []);
+    let gap = false;
+    for (const k of ['mention', 'comment']) {
+      const f = stored && stored[k];
+      if (!f || had.has(k + ':' + f.id)) continue;
+      const got = p[k];
+      // a newer fact of the kind replaces it anyway
+      if (got && (got.id === f.id || ms(got.time) > ms(f.time))) continue;
+      dropped.add(k + ':' + f.id);
+      if (f.where === 'comment' && !comments.some((c) => c && c.id === f.id)) {
+        dropped.add('mention:' + f.id).add('comment:' + f.id);
+      }
+      if (!got) gap = true;
+    }
+    if (dropped.size) p.dropped = [...dropped];
+    const given = (e) => ms(e.created) >= polledMs && e.items.some((it) => it.field === 'reporter' && it.to === s.meId);
+    if (changelog.some(given)) gap = true;
+    return { p, gap };
+  }
+
+  /**
+   * One ticket's read. It covers every stored mention or comment it may drop. A record keeps only the newest of each, so
+   * one dropped with nothing to take its place may have hidden an older one still waiting on him; and what was asked just
+   * before his report was another's may be in none, as no poll looks for the ticket then. It is then (`gap`) read once
+   * more, back to what he last answered or cleared. One the mention search found (`mentioned`) is read that far at once,
+   * but for the 7 days a poll may span: an edit can add a mention of him to a comment made before the last poll.
+   */
+  async function judgeTicket(s, key, from, mentioned = false) {
     const rkey = 'jira:' + key;
     const stored = store.get(rkey);   // before the read: a fact another window stores later isn't this read's to drop
-    const begun = now();
+    const had = stored || {};
+    const times = (list) => list.map((t) => t && ms(t)).filter(Number.isFinite);
+    // nothing before his last comment (`said`: one this read found), clear or loss of the ticket can be a row, nor before
+    // the look-back's start
+    const answeredTo = (said) => Math.max(store.since() ?? now() - LOOK_BACK_MS, ...times([had.myComment, said, had.clearedAt, had.lostAt]));
     // back to the stored assignment too, so a reassignment away after it is in the history read, and to the stored
     // close, so it is read again with what its closer has said since
-    const kept = stored ? [stored.mention, stored.comment, stored.assigned, stored.closed].map((f) => f && ms(f.time)).filter(Number.isFinite) : [];
-    const sinceMs = Math.min(from, ...kept);
-    const since = iso(sinceMs);
+    const kept = times([had.mention, had.comment, had.assigned, had.closed].map((f) => f && f.time));
+    const sinceMs = Math.min(from, ...kept, ...(mentioned ? [Math.max(answeredTo(), now() - LOOK_BACK_MS)] : []));
     try {
       const issue = await s.wait(s.api.issueForNeeds(key));
-      // from a little before the history: what was said just before a close or an assignment is that row's text
-      const comments = await s.wait(s.api.commentsSince(key, iso(sinceMs - ASSIGN_COMMENT_MS)));
-      const changelog = await s.wait(s.api.changelog(key, since));
-      const p = ticketFacts({ issue, comments, changelog, meId: s.meId, since, dropped: stored && stored.dropped, hide: hideSecrets });
-      // kind-qualified: a mention edited out of a comment still there drops the mention; a deleted comment drops both
-      const dropped = new Set();
-      const had = new Set((stored && stored.dropped) || []);
-      for (const k of ['mention', 'comment']) {
-        const f = stored && stored[k];
-        if (!f || had.has(k + ':' + f.id)) continue;
-        const got = p[k];
-        // a newer fact of the kind replaces it anyway; one read before it existed can't say it's gone
-        if (ms(f.time) > begun || (got && (got.id === f.id || ms(got.time) > ms(f.time)))) continue;
-        dropped.add(k + ':' + f.id);
-        if (f.where === 'comment' && !comments.some((c) => c && c.id === f.id)) {
-          dropped.add('mention:' + f.id).add('comment:' + f.id);
-        }
+      const read = (start) => readTicket(s, key, issue, { stored, sinceMs: start, polledMs: from });
+      let { p, gap } = await read(sinceMs);
+      if (gap) {
+        const back = answeredTo(p.myComment);
+        if (back < sinceMs) ({ p } = await read(back));
       }
-      if (dropped.size) p.dropped = [...dropped];
       if (worth(stored, p)) s.put(p);
     } catch (e) { s.failed(e, rkey); }
   }
@@ -213,7 +246,8 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
         } else s.broke(e);
         continue;
       }
-      for (const h of hits) if (!done.has(h.key)) { done.add(h.key); await judgeTicket(s, h.key, from); }
+      const mentioned = q.startsWith('comment ~');
+      for (const h of hits) if (!done.has(h.key)) { done.add(h.key); await judgeTicket(s, h.key, from, mentioned); }
     }
     // a stored ticket of his that none of these returned waits for the sweep
   }
@@ -266,7 +300,8 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     } finally { render(); }
   }
 
-  /** Re-reads every record whose row shows, so an answer made elsewhere takes its row out. */
+  /** Re-reads every record whose row shows, so an answer made elsewhere takes its row out; and each page that still has a
+   *  mention lit in Mentions (`o.litPages`, their ids), so an answer to that one ends its line. */
   async function sweep(o) {
     if (!o.alive() || !claim(o.meId)) return;
     const s = session(o);
@@ -274,7 +309,9 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     try {
       const { from } = spans().jira;
       if (on) { try { await loadMyPages(s); } catch (e) { if (isStop(e)) throw e; log(e); } }
-      for (const r of rowsOf(store.records(), { confluenceOn: on })) {
+      const rows = rowsOf(store.records(), { confluenceOn: on });
+      const lit = [...new Set(on && o.litPages ? o.litPages() : [])].map((id) => store.get('conf:' + id));
+      for (const r of [...rows, ...lit.filter((p) => p && !rows.some((x) => x.key === p.key))]) {
         if (r.kind === 'jira') { await judgeTicket(s, r.id, from); continue; }
         const stored = store.get(r.key);
         const id = safeId(r.id);
@@ -325,28 +362,33 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
       const since = store.since();
       if (since === null) return;
       const stored = store.get('jira:' + issue.key);
-      const dropped = stored && stored.dropped;
-      const p = ticketFacts({ issue, comments, changelog: null, meId, since: iso(since), dropped, hide: hideSecrets });
+      const p = ticketFacts({ issue, comments, changelog: null, meId, since: iso(since), stored, hide: hideSecrets });
       if (worth(stored, p)) write(() => store.put(p));
     });
   }
 
-  /** He answered from a tab: the row goes at once, before a poll confirms it. */
+  /** He answered from a tab: the row goes at once, before a poll confirms it. A page's own tab has all its mentions in front
+   *  of him, so those the record has are answered, whichever thread he wrote in (needsYou.js's mentionOver). */
   function answered(kind, id, { comment } = {}) {
     safely(() => {
       const key = kind + ':' + id;
       const at = iso(now());
-      const partial = comment ? { key, myComment: at, myMove: at } : { key, myMove: at };
-      if (store.get(key) && ours()) write(() => store.put(partial));
+      const stored = store.get(key);
+      if (!stored || !ours()) return;
+      const partial = comment ? { key, myComment: at, myMove: at } : { key, myMove: at, moved: [at] };
+      if (kind === 'conf') partial.answered = [stored.mention, stored.bodySeen].filter(Boolean).map((f) => f.id);
+      write(() => store.put(partial));
     });
     render();
   }
 
-  /** Clear covers everything the record knows of: only a newer event brings the row back. */
-  function clear(key) {
+  /** Clear covers what its row showed as he clicked, and no more (`at`: the time of the last thing in it, rowsOf's `upTo`
+   *  or `time`): what a read has found since, or has found and no row showed, stays, and is a row next. When he clicked is
+   *  kept too, for what the ticket's own line shows and no record has (doneTo). */
+  function clear(key, at) {
     safely(() => {
-      const stored = store.get(key);
-      if (stored && ours()) write(() => store.put(clearPartial(stored)));
+      if (!store.get(key) || !ours()) return;
+      write(() => store.put({ key, clearedAt: iso(ms(at)), clickedAt: iso(now()) }));
     });
     render();
   }
@@ -354,7 +396,7 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   // another window's writes, and this one's, show within a second; a change never polls (polled.json wakes it too)
   const listening = store.onDidChange(() => render());
 
-  return { show, hide, claim, signedIn, poll, sweep, watched, fromComments, answered, clear, render, dispose: () => listening.dispose() };
+  return { show, hide, claim, signedIn, poll, sweep, watched, fromComments, answered, clear, record, render, dispose: () => listening.dispose() };
 }
 
 module.exports = { createNeedsCheck };

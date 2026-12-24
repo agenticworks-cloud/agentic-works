@@ -2,10 +2,11 @@
 // A big old Claude transcript, trimmed to its last days (note 280). Claude Code writes a session to one file,
 // <projects>/<folder>/<id>.jsonl, and only adds to it. As a tab's process starts on a session, the file is cut at the
 // newest compaction over so many days old: what came before goes to a file beside it named for the last day in it,
-// <id>.jsonl.until-2026-12-08, and the session's own file goes on with the rest, byte for byte. The agent is sent only what
-// follows the last compaction, so it sees what it did. The dated files are the session's parts: whatever reads a session's
-// history reads them too (readSession). They are found by its id in every project's folder: Claude Code moves the session's
-// own file when the session moves to another folder, a worktree's say, and they are put beside it again once a day (tidy).
+// <id>.jsonl.until-2026-12-08, and the session's own file goes on with the rest, byte for byte. It is cut again once there
+// are as many more days to move. The agent is sent only what follows the last compaction, so it sees what it did. The dated
+// files are the session's parts: whatever reads a session's history reads them too (readSession). They are found by its id
+// in every project's folder: Claude Code moves the session's own file when the session moves to another folder, a
+// worktree's say, and they are put beside it again once a day (tidy).
 //
 // No VS Code dependency, and no other part of this extension.
 const crypto = require('crypto');
@@ -163,7 +164,8 @@ async function mayCut(file, size, before) {
 }
 
 /**
- * Trims the transcript `file`, a session's own, when it is over `megabytes` and has a compaction over `days` old. Called
+ * Trims the transcript `file`, a session's own, when it is over `megabytes` and has a compaction over `days` old. One with
+ * a dated file waits until the next one has `days` days in it, so a session leaves one in so many days at most. Called
  * before a process starts on it. Null when there is nothing to do, or not now: another window is at it, or it was just written to.
  * Throws when it can't be done. Whichever way it goes, or stops, nothing is lost: the session's file is as it was, or trimmed
  * with what went from it in a dated file.
@@ -172,10 +174,14 @@ async function mayCut(file, size, before) {
  */
 async function trim(file, { enabled, days, megabytes }, { now = Date.now() } = {}) {
   const was = statOf(file), size = was ? Number(was.size) : 0, before = now - days * DAY;
-  if (!enabled || !OWN.test(path.basename(file)) || size <= megabytes * MB || !(await mayCut(file, size, before))) return null;
+  if (!enabled || !OWN.test(path.basename(file)) || size <= megabytes * MB) return null;
+  const last = (await keptOf(file)).at(-1);
+  /** Whether a dated file up to a time has `days` days in it, after the last one: by the days in their names. */
+  const enough = (ms) => !last || Date.parse(dayOf(ms)) - Date.parse(last.day) >= days * DAY;
+  if (!enough(before) || !(await mayCut(file, size, before))) return null;   // no cut is later than `before`
   const rows = []; let end = 0;
   for await (const line of linesOf(bytesOf(file, size))) rows.push(rowOf(line, end, end = Math.min(end + line.length + 1, size)));
-  const cut = placeToCut(rows, before); if (!cut) return null;
+  const cut = placeToCut(rows, before); if (!cut || !enough(cut.time)) return null;
 
   const mode = Number(was.mode) & 0o777, day = dayOf(cut.time), [lock, part, next] = ['trim', 'part', 'next'].map((n) => `${file}.${n}.tmp`);
   try { fs.closeSync(fs.openSync(lock, 'wx', 0o600)); } catch (err) { if (err.code === 'EEXIST') return null; throw err; }
@@ -190,10 +196,9 @@ async function trim(file, { enabled, days, megabytes }, { now = Date.now() } = {
     for (const f of [older, newer]) { await f.chmod(mode); await f.sync(); }   // on the disk before the whole one goes
     const { size: is } = await newer.stat();
     setWritten(part, cut.time); setWritten(next, Number(was.mtimeMs));   // the sessions list, and Claude Code's cleanup, go by when it was written
-    const n = 1 + Math.max(0, ...(await keptOf(file)).filter((p) => p.day === day).map((p) => p.n));   // after that day's others, whichever project's folder they are in
     // nothing is waited for between this look and the change
     if (!unchanged(statOf(file), was)) return null;
-    const dated = nameFor(file, day, n);
+    const dated = nameFor(file, day, 1);
     fs.renameSync(part, dated);
     // after any other error it may have been done all the same (a network disk whose answer was lost): the dated file stays
     try { fs.renameSync(next, file); } catch (err) { if (NOT_DONE.has(err.code)) remove(dated); throw err; }
@@ -210,7 +215,10 @@ async function trim(file, { enabled, days, megabytes }, { now = Date.now() } = {
 // ---- the dated files
 const projectsOf = (live) => path.dirname(path.dirname(live));
 
-/** The name for the `n`th part of a day, `-2` and so on after its first, or the first one after it that isn't taken, zipped or not. The numbers say their order. Only the holder of the session's lock names one. */
+/**
+ * The name for the `n`th part of a day, `-2` and so on after its first, or the first one after it that isn't taken, zipped
+ * or not. The numbers say their order: 1.1.56 could make more than one of a day. Only the holder of the session's lock names one.
+ */
 function nameFor(live, day, n) {
   for (;; n++) {
     const name = `${live}.until-${day}${n > 1 ? '-' + n : ''}`;

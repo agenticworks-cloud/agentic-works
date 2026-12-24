@@ -140,7 +140,7 @@ test('the view switched to: the filter has the focus, unless something in the pa
 // click came. A press is not the view switched to: the filter is left alone, and the click opens the chat.
 test('a press on a chat while the page has no focus: the filter does not take it, and the click opens the chat', () => {
   const p = page(), filter = p.d.querySelector('input.filter');
-  p.send(state({ signIn: null, account: { username: 'sean@example.com', method: 'editor' }, channels: 'off', chats: [row({ id: 'a', name: 'Ted Tran' }), row({ id: 'b', name: 'Ben Carter' })] }));
+  p.send(state({ signIn: null, account: { username: 'sean@example.com', method: 'editor' }, channels: 'off', chats: [row({ id: 'a', name: 'Ted Tran' }), row({ id: 'b', name: 'Ben Doe' })] }));
   const target = p.d.querySelectorAll('.chats .row')[1].querySelector('.name');
   target.dispatchEvent(new p.w.MouseEvent('mousedown', { bubbles: true }));
   p.w.dispatchEvent(new p.w.FocusEvent('focus'));   // the focus comes with the press, before the release
@@ -528,7 +528,7 @@ test('a chat row with a faceSrc draws a round avatar beside its name, centered o
   assert.ok(/\.row \.avatar[^{]*\{[^}]*border-radius:\s*50%/.test(CSS), 'round');
 });
 
-const need = (o) => Object.assign({ key: 'chat:n1', ref: { kind: 'chat', id: 'n1' }, name: 'Ben Carter', mention: false, preview: 'Can you look?', tooltip: 'Ben Carter: Can you look?\n11/17/2026, 11:00:00 AM' }, o);
+const need = (o) => Object.assign({ key: 'chat:n1', ref: { kind: 'chat', id: 'n1' }, name: 'Ben Doe', mention: false, preview: 'Can you look?', tooltip: 'Ben Doe: Can you look?\n11/17/2026, 11:00:00 AM', at: '2026-11-17T11:00:00Z' }, o);
 const needs = (rows, o) => Object.assign({ rows, count: rows.length, mentionsOnly: true, checked: true }, o);
 
 test('Needs you comes first, with its count and the switch on its line', () => {
@@ -538,11 +538,11 @@ test('Needs you comes first, with its count and the switch on its line', () => {
   assert.ok(heads[0].textContent.includes('Needs you'));
   assert.strictEqual(heads[0].querySelector('.needs-line').textContent, '2 · every new message');
   const rows = [...p.d.querySelectorAll('.needs .row')];
-  assert.deepStrictEqual(rows.map((r) => r.querySelector('.name').textContent), ['Ben Carter', 'Ops, Ana, Ben']);
+  assert.deepStrictEqual(rows.map((r) => r.querySelector('.name').textContent), ['Ben Doe', 'Ops, Ana, Ben']);
   assert.deepStrictEqual(rows.map((r) => !!r.querySelector('.at')), [false, true]);
   assert.ok(!rows[1].classList.contains('mention'), 'no pulse');
   assert.strictEqual(rows[1].querySelector('.preview mark').textContent, 'Sean Ahn');
-  assert.strictEqual(rows[0].title, 'Ben Carter: Can you look?\n11/17/2026, 11:00:00 AM');
+  assert.strictEqual(rows[0].title, 'Ben Doe: Can you look?\n11/17/2026, 11:00:00 AM');
 });
 
 test("a Needs you row's photo stands beside both its lines, as a chat row's does; one without has none", () => {
@@ -591,7 +591,7 @@ test('Checking… before the first check, then Nothing needs you.', () => {
   assert.strictEqual(p.d.querySelector('.needs-line').textContent, 'mentions only');
 });
 
-test('a click opens the row; Clear posts clear and opens nothing', () => {
+test("a click opens the row; Clear posts clear with the time of the row's message, and opens nothing", () => {
   const p = page();
   p.send(state({ needs: needs([need()]) }));
   p.d.querySelector('.needs .row').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
@@ -600,7 +600,7 @@ test('a click opens the row; Clear posts clear and opens nothing', () => {
   assert.deepStrictEqual([clear.title, clear.getAttribute('aria-label')], ['Clear: done, or not for me', 'Clear']);
   const opens = () => p.posted.filter((m) => m.type === 'open').length; const n = opens();
   clear.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
-  assert.deepStrictEqual([p.posted.at(-1), opens()], [{ type: 'clear', key: 'chat:n1' }, n]);
+  assert.deepStrictEqual([p.posted.at(-1), opens()], [{ type: 'clear', key: 'chat:n1', at: '2026-11-17T11:00:00Z' }, n]);
   assert.ok(/\.row \.clear[^{]*\{[^}]*visibility:\s*hidden/.test(CSS) && /\.row:hover \.clear/.test(CSS), 'Clear shows on hover');
 });
 
@@ -652,7 +652,7 @@ test('Enter on Clear posts clear once and opens nothing, though the row is selec
   p.key('Enter', clear);
   // a real button turns Enter into a click; jsdom doesn't
   clear.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
-  assert.deepStrictEqual(p.posted.filter((m) => m.type === 'clear' || m.type === 'open'), [{ type: 'clear', key: 'chat:n1' }]);
+  assert.deepStrictEqual(p.posted.filter((m) => m.type === 'clear' || m.type === 'open'), [{ type: 'clear', key: 'chat:n1', at: '2026-11-17T11:00:00Z' }]);
 });
 
 test('the tab in front selects its Chats row only, not its Needs you row', () => {
@@ -1010,7 +1010,7 @@ test('Needs me posts needsMe and opens nothing; Clear on a fold row posts clear'
   click(p, r.querySelector('button.needs-me'));
   assert.deepStrictEqual(p.posted.at(-1), { type: 'needsMe', key: 'chat:k', at: '2026-12-18T11:00:00Z' });
   click(p, r.querySelector('button.clear'));
-  assert.deepStrictEqual(p.posted.at(-1), { type: 'clear', key: 'chat:k' });
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'clear', key: 'chat:k', at: '2026-12-18T11:00:00Z' });
   assert.strictEqual(p.posted.filter((m) => m.type === 'open').length, 0);
 });
 
@@ -1046,7 +1046,7 @@ test('no folded rows: no Not for you line', () => {
   assert.strictEqual(p.d.querySelector('.fold-list').hidden, true);
 });
 
-test("the host: needsMe and clearAll reach their handlers; one without a key doesn't", () => {
+test("the host: clear, needsMe and clearAll reach their handlers; one without a key or a time doesn't", () => {
   require('./vscodeStub').install();
   const { Sidebar } = require('../src/sidebar');
   const sb = new Sidebar({ fsPath: '/x', path: '/x' });
@@ -1062,6 +1062,10 @@ test("the host: needsMe and clearAll reach their handlers; one without a key doe
   assert.deepStrictEqual(got.slice(0, 2), [['me', { key: 'chat:k', at: 'T' }], ['all', [{ key: 'a', at: 'T' }]]]);
   assert.strictEqual(got.length, 3);
   assert.strictEqual(got[2][1].length, 200);
+  got.length = 0;
+  sb.onClear((m) => got.push(m));
+  for (const m of [{ key: 'chat:k', at: 'T' }, { key: 'chat:k' }, { at: 'T' }, { key: 1, at: 'T' }, { key: 'chat:k', at: 1 }]) web.fn(Object.assign({ type: 'clear' }, m));
+  assert.deepStrictEqual(got, [{ key: 'chat:k', at: 'T' }]);
 });
 
 // the side bar dragged closed (note 101, 2026-12-20): the host hears when the view is at the side bar's

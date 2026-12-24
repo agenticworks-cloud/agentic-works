@@ -106,9 +106,10 @@ The mockups used real data and stay out of git.
 |          | › FILED BY ME        | Status ▾ Assignee ▾ …      |             |
 |          | [DEMO▾]              | Description (editable)     |             |
 |          | [Q3▾]     Mine | All | Comments + [new comment]   |             |
-|          | Mine › 12 › 14 Title |                            |             |
-|          | 31 Sub-task ◀ open   |                            |             |
-|          | 30 Sub-task          |                            |             |
+|          | Mine › DEMO-12 ›     |                            |             |
+|          | DEMO-14 Title        |                            |             |
+|          | DEMO-31 Sub… ◀ open  |                            |             |
+|          | DEMO-30 Sub-task     |                            |             |
 ```
 
 ### The sidebar
@@ -273,7 +274,8 @@ The tree shows one level at a time:
   Mine)*, then each key above, the last one with its title (the shared
   label stripped, as in the rows). The other epics, and the group
   headings, are hidden until Sean goes back up. Since 2026-12-21 the ›
-  is before the key, in a chip (see "A chip for each step", below).
+  is before the key, in a chip (see "A chip for each step", below), and
+  since 2026-12-24 every key is whole (see "Whole keys", below).
 - **Going back:** All or Mine goes to the top, a key to that level.
   The last title opens its ticket, as the row did (it didn't from
   2026-12-21 until 2026-12-22, below). Clicking any row still opens
@@ -287,7 +289,9 @@ The tree shows one level at a time:
   refreshes, Mine | All and reloads. When a ticket on it is gone, or
   has no children left, the view goes to the nearest level still there.
 - **Search** lists every match in the tree, wherever it is, flat and
-  in tree order, each after its path in grey (`12 › 14 ›`).
+  in tree order, each after its path in grey, `12 › 14 ›` (since
+  2026-12-24 in whole keys, and above the match where one line is too
+  short for both; see "Whole keys", below).
   Clicking the path, or a match's › (its chip since 2026-12-21),
   clears the search and goes there. Clearing the search goes back to
   the path shown before.
@@ -340,10 +344,11 @@ it 23 px in. Now:
   colour, so a see-through blue still hides the rows scrolling under
   it. Its words, its links too, are in the buttons' own colour
   (`button.foreground`, white), since a link's blue, a quiet grey or
-  the focus blue can't be read on it. A link is underlined on hover,
-  and the focus ring is in the words' colour *(builder's calls: the
-  buttons' blue is the one blue every default theme has, light or dark;
-  a theme with none, High Contrast, keeps the sidebar's colour)*.
+  the focus blue can't be read on it. A link is underlined on hover
+  (until 2026-12-23, below), and the focus ring is in the words' colour
+  *(builder's calls: the buttons' blue is the one blue every default
+  theme has, light or dark; a theme with none, High Contrast, keeps the
+  sidebar's colour)*.
 - **The rows under it** start where it starts, as the top level's and
   search's do.
 - **Nothing stands before a key:** the empty box went, so a row starts
@@ -445,8 +450,9 @@ Sean was in: he had to go up a level and click its row. Now:
   reading: "let's not do grey subject line links, only the ticket
   number is grey" was about its colour, not about whether it opens)*.
   Like the path row's chips it takes the hand pointer, is underlined
-  under the pointer and has a focus ring in its words' colour. It is
-  still cut short to fit and still shows the ticket's tooltip.
+  under the pointer (until 2026-12-23, below) and has a focus ring in
+  its words' colour. It is still cut short to fit and still shows the
+  ticket's tooltip.
 - **The grey key** still does nothing *(builder's call: he asked for
   the subject line, and "should not be clickable as it does not change
   anything" was about the key)*. A screen reader still hears it as
@@ -457,6 +463,66 @@ Checked in headless Chrome with a pointer and a keyboard, on made-up
 tickets; not yet seen in VS Code. Built on path-title-opens, from local
 main at `c4eccb73`, merged locally into main in `bc8b4d78` and included
 in 1.1.55.
+
+**The title's hover is a row's (2026-12-23).** *("why only the top
+ticket's subject has underline style of link when other ticket
+subjects are background change when hover over?")* On 2026-12-22 the
+title took the hover of the chips beside it, an underline, while a row
+below, which opens a ticket too, gets a background. Now:
+
+- **The title** gets a row's background under the pointer
+  (`list.hoverBackground`) and no underline: from 4 px before its words
+  to the sidebar's edge, as high as the line. Its words stay where they
+  were, as the button's margins give back what its padding takes. All
+  of that background opens the ticket, so the few pixels above, under
+  and after the title, which did nothing, now open it too.
+- **The grey key** stays out of the background, as it does nothing.
+- **All or Mine, and each blue key,** turn another blue, as the chips
+  in the rows do, and aren't underlined either. It is the buttons'
+  hover blue (`button.hoverBackground`) with 15% of the text's colour in
+  it *(builder's call: that blue alone is 3 steps of 255 from the
+  buttons' blue in VS Code's 2026 Dark, too few to see, and the same as
+  it in High Contrast)*.
+- **The title's focus ring** is drawn inside its edge *(builder's call:
+  the button now reaches the sidebar's edge, which would cut off a ring
+  outside it)*.
+- **In search,** the grey path before a match is still underlined under
+  the pointer *(not asked: it goes to a level and opens no ticket)*.
+
+Checked in headless Chrome with a pointer and a keyboard, on made-up
+tickets, at three widths and in eight of VS Code's themes; not yet seen
+in VS Code. Built on path-title-hover, from local main at `97c21bf84`,
+merged locally into main in `5617ec28` and included in 1.1.57.
+
+**Whole keys (2026-12-24).** *("do not skip project name in front of
+ticket number", of the folder Assigned to me)* A ticket of the selected
+project showed its number alone, to save width, beside other projects'
+whole keys: in the folders, whose tickets come from every project, the
+two kinds stood mixed. Now every key in the sidebar is whole,
+`DEMO-14`: in the folders, the tree, the path row, the path before a
+match in search, and Jira's results.
+
+A key of a seven-letter project takes some 50 px more. Two places had
+no room for that in a sidebar of Sean's width (about 314 px) or a
+narrower one, so they can take a second line *(builder's calls)*:
+
+- **The path row:** the grey key and its title go to a second line
+  together where they would get less than 170 px on the first, as they
+  do two levels down in such a project. The blue chips stay above them.
+  On one line, 230 px left the title nothing, and the title is what
+  opens the ticket he is in.
+- **Search:** a match goes under its path where it would get less than
+  240 px beside it. On one line, the two keys of a sub-task's path left
+  its title 9 px of the 314. A path is nearer to its own ticket than to
+  the row above it, and both lines are one row: they light up together
+  under the pointer, and a click on either does what it did. A path
+  wider than the sidebar is cut short.
+- **Where all of it fits,** each is on one line, as before.
+
+Checked in headless Chrome, on made-up tickets, at 170, 230, 314 and
+480 px; not yet seen in VS Code. Built on full-keys, from local main at
+`53e9e6ae`, merged locally into main in `45b31ba9` and included
+in 1.1.57.
 
 In Mine, an epic that is included always shows its whole tree: any
 epic with an item of Sean's in it appears with every task and
@@ -478,10 +544,9 @@ ignored, and `summary` is always shown.
   isn't indented: the rows under the path row start where it starts,
   and nothing stands before a row's key but a chip's › or its unseen
   room (see "The path row in blue" and "A chip for each step"; it was
-  8 px a level, then 12 px under the path row). A
-  ticket in the selected project shows only its number in the key
-  column (`14`). Tickets from other projects
-  (for example in Jira results) keep their full key.
+  8 px a level, then 12 px under the path row). A key is always whole,
+  `DEMO-14`; until 2026-12-24 a ticket in the selected project showed
+  only its number (see "Whole keys").
 - **Shared title labels are stripped** (Sean, 2026-11-20). When a
   parent's title starts with a label ending in a colon (for example
   `Acme Portal:`), a child whose title starts with the same label
@@ -693,7 +758,9 @@ shows a waiting tab and clicks the open one's row before VS Code has
 told that the open one is now behind. Its tab is then taken for one that
 waits, and closes. The two clicks have to come within a few milliseconds
 of each other, or in a remote window within a message's trip over the
-network. Built on jira-folders, with the folders.
+network. Email no longer has that limit: each of its tabs has a title of
+its own since, which tells the two apart (note 320, "After the
+extensions restart"). Built on jira-folders, with the folders.
 
 The tab's icon is the Activity Bar's two chevrons (Sean, 2026-12-01;
 before, VS Code's own). VS Code doesn't recolor tab icons for the theme,
@@ -1078,7 +1145,9 @@ in `a65ba1d0` and included in 1.1.55.
 
 Sean approved all of this section on 2026-11-19.
 
-There are three events. Each stays shown until Sean opens the ticket:
+There are three events. Each stays shown until Sean opens the ticket
+(since 2026-12-23, also until he clears or answers its row in Needs you:
+[note 621](621-needs-you.jira.md#one-alert-2026-12-23)):
 
 - **An @mention of Sean** in a comment or the description, by someone
   else. The ticket pulses, as mentions do in chirp.

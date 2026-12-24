@@ -81,13 +81,18 @@ function listFacts(chat, meId, since, hide = (t) => t) {
   return out;
 }
 
-/** The facts in a fetched batch of messages, in any order. */
+/** When a message asks something, by a question mark in it: its time, else null. */
+const askedAt = (m) => (asksQuestion(htmlToText(m.body && m.body.content)) ? m.createdDateTime : null);
+
+/** The facts in a fetched batch of messages, in any order. `asked`: his newest mention that holds a question, since a
+ *  verdict is only on the newest mention there was when it was made. */
 function messageFacts(messages, meId, since, hide = (t) => t) {
   const people = messages.filter(fromPerson);
   const time = (m) => m.createdDateTime;
   const theirs = people.filter((m) => m.from.user.id !== meId && ms(m.createdDateTime) >= since);
   const t = newest(theirs, time);
-  const mn = newest(theirs.filter((m) => mentionsUser(m, meId)), time);
+  const calls = theirs.filter((m) => mentionsUser(m, meId));
+  const mn = newest(calls, time);
   const mine = newest(people.filter((m) => m.from.user.id === meId), time);
   const judged = newest(messages.filter((m) => m && m.createdDateTime), time);
   return {
@@ -95,6 +100,7 @@ function messageFacts(messages, meId, since, hide = (t) => t) {
     mention: mn && factOf(mn, undefined, hide),
     mine: mine ? mine.createdDateTime : null,
     judged: judged ? judged.createdDateTime : null,
+    asked: calls.map(askedAt).reduce(later, null),
     gone: messages.filter(isDeleted).map((m) => m.id),
   };
 }
@@ -107,8 +113,12 @@ function needsRead(chat, stored, since) {
   // A deleted last message stays the preview with its id and time, so nothing newer would read the chat again: it is
   // read while that message still keeps one of the record's facts, at each poll until a read works
   if (isDeleted(p) && stored && [stored.theirs, stored.mention].some((f) => f && f.id === p.id)) return true;
-  if (chat.chatType === 'oneOnOne' && fromPerson(p)) return false;
   const judged = stored && stored.judged;
+  // the list has only the last message: with an ask of theirs still waiting, he may have answered before it
+  if (chat.chatType === 'oneOnOne' && fromPerson(p)) {
+    const asked = stored && stored.asked, done = stored && later(stored.mine, stored.cleared);
+    return !!asked && !(done && ms(done) >= ms(asked)) && ms(p.createdDateTime) > ms(later(judged, asked));
+  }
   return judged ? ms(p.createdDateTime) > ms(judged) : ms(p.createdDateTime) >= since;
 }
 
@@ -138,24 +148,120 @@ function merge(stored, incoming) {
   const vd = [s.verdict, incoming.verdict].filter(Boolean)
     .reduce((a, v) => (!a || !vnot(vrank(v), vrank(a)) ? v : a), null);
   const held = later(s.held, incoming.held);
+  const done = later(s.done, incoming.done);
+  // an ask outlives its verdict, which the one on a later message replaces
+  const asked = [s.asked, incoming.asked, askAt(s.verdict), askAt(incoming.verdict)].reduce(later, null);
+  const missed = keep('missed');
   return Object.assign({}, s, {
     key: keep('key'), kind: keep('kind'), id: keep('id'), teamId: keep('teamId'), name: keep('name'), face: keep('face'), faces: keep('faces'), meeting: keep('meeting'), hidden: keep('hidden'),
     theirs: pick('theirs'), mention: pick('mention'),
     mine: later(s.mine, incoming.mine), read: later(s.read, incoming.read), judged: later(s.judged, incoming.judged), cleared: later(s.cleared, incoming.cleared),
     gone,
-  }, tl ? { tldr: tl } : null, vd ? { verdict: vd } : null, held ? { held } : null);
+  }, tl ? { tldr: tl } : null, vd ? { verdict: vd } : null, held ? { held } : null, done ? { done } : null, asked ? { asked } : null, defined(s.missed) || defined(incoming.missed) ? { missed } : null);
 }
 
-/** Why a record is a row: { reason, message }, or null when it is not. */
+/** The time of the message a verdict says asks him something, or that holds a question; else null. */
+function askAt(v) {
+  return verdictShape(v) && (v.asks === true || v.question === true) ? v.for : null;
+}
+
+/**
+ * How far he has answered the message that puts a record there, and how far he has cleared it. A mention that was found
+ * only after he had written in another thread of its channel, or cleared its chat past it, isn't answered or cleared by
+ * that: `missed` is { id, mine } or { id, cleared }, its id and how far he was by then. It is a key of the record's own,
+ * not the mention's, since an older build in another window writes the mention its own way and keeps a key it doesn't know.
+ */
+const answeredTo = (r) => sinceMissed(r, 'mine');
+const clearedTo = (r) => sinceMissed(r, 'cleared');
+function sinceMissed(r, k) {
+  const by = r.missed && r.mention && r.missed.id === r.mention.id ? r.missed[k] : null;
+  return by && r[k] && ms(r[k]) <= ms(by) ? null : r[k];
+}
+
+/** The newest @mention of him among a chat's messages that a Clear covered unseen: after the row's message (`at`), and
+ *  no later than it went (`cleared`). Null with none. */
+function missedUnder(messages, meId, at, cleared) {
+  return newest(messages.filter((m) => fromPerson(m) && m.from.user.id !== meId && mentionsUser(m, meId)
+    && ms(m.createdDateTime) > ms(at) && ms(m.createdDateTime) <= ms(cleared)), (m) => m.createdDateTime);
+}
+
+/** Why a record is a row: { reason, message }, or null when it is not: nothing after what he answered, cleared, or is
+ *  done with (doneAt). */
 function reasonOf(r, { mentionsOnly, channelsOn }) {
   if (r.hidden) return null;
-  const since = later(r.mine, r.cleared);
+  const since = later(later(answeredTo(r), clearedTo(r)), r.done);
   if (r.kind === 'channel') return channelsOn && after(r.mention, since) ? { reason: 'mention', message: r.mention } : null;
   if (r.kind === 'oneOnOne') return after(r.theirs, since) ? { reason: 'spokeLast', message: r.theirs } : null;
   // a group: a mention stays until answered or cleared, whichever way the switch is set; reading doesn't take it out
   if (after(r.mention, since)) return { reason: 'mention', message: r.mention };
   if (!mentionsOnly && after(r.theirs, later(since, r.read))) return { reason: 'new', message: r.theirs };
   return null;
+}
+
+/**
+ * How far a row is over because he has read it (note 620, "One alert"): the time of the message that put it there, when
+ * he has read that far and the verdict on that message is that it asks nothing of him, or can't tell. Null while it
+ * isn't judged yet, and while anything waits for his answer or Clear: that message or an earlier one that asks him
+ * something or holds a question, or one he said Needs me for.
+ * @param {object} r a record
+ * @param {{ message: { time: string } }|null} why reasonOf's answer for it
+ */
+function doneAt(r, why) {
+  if (!why) return null;
+  const at = why.message.time, v = r.verdict;
+  const reached = (time, to) => !!time && ms(time) >= ms(to);
+  const waits = [r.asked, askAt(v), r.held].reduce(later, null);
+  // the row is there, so its own message isn't answered or cleared, wherever else he has written since (answeredTo)
+  if (!reached(r.read, at) || (waits && (reached(waits, at) || !reached(later(r.mine, r.cleared), waits)))) return null;
+  return verdictShape(v) && ms(v.for) === ms(at) ? at : null;
+}
+
+/**
+ * How far a chat's own line in Chats counts as read (note 620, "One alert"): Teams' read time, or what he cleared in
+ * Needs you when that is later. Once Teams' read time has reached what he cleared (Clear marks the chat read there),
+ * Teams' word stands alone again, so a chat he marks unread in Teams shows so here. It does too while a mention he had
+ * cleared past unseen waits.
+ * @param {object|null} r the chat's record
+ * @param {string} [read] Teams' read time in the chat list
+ */
+function readTo(r, read) {
+  if (!r || !clearedTo(r) || (r.read && ms(r.read) >= ms(r.cleared))) return read;
+  return later(read, r.cleared);
+}
+
+/**
+ * Whether one of the mentions that give a conversation's own line its @ is over: deleted, cleared that far, or in a chat
+ * answered or read that far. A channel's threads are answered and read one by one, so there that ends only the mention
+ * Needs you has. `flag` is { id, time, late }: one with no time (an older build's) takes the time of the mention Needs
+ * you has, when it is that one, else it stays until the conversation is opened; for `late`, see lateBy.
+ */
+function mentionOver(r, { id, time, late }) {
+  if (!r) return false;
+  if ((r.gone || []).includes(id)) return true;
+  const its = !!r.mention && r.mention.id === id;
+  const sent = time || (its ? r.mention.time : null);
+  const reached = (to) => !!sent && !!to && ms(to) >= ms(sent);
+  if (reached(its ? clearedTo(r) : r.cleared) && !(late && ms(r.cleared) <= ms(late))) return true;
+  return (its || r.kind !== 'channel') && (reached(answeredTo(r)) || reached(r.read));
+}
+
+/**
+ * How far he had cleared a channel when the search finds a mention in it that is no later: he can't have seen that one,
+ * so only a later Clear ends its @ (mentionOver). Null when he hadn't cleared that far, or it is the one Needs you had.
+ */
+function lateBy(r, { id, time }) {
+  return r && r.cleared && ms(r.cleared) >= ms(time) && !(r.mention && r.mention.id === id) ? r.cleared : null;
+}
+
+/**
+ * Whether what he cleared is all there is among some of a chat's messages: the record has nothing newer from a person,
+ * and neither have they, his own aside. An app's message or an event, which no row has, counts as cleared when his line
+ * already showed it (`shown`: the time of the last message there when he clicked).
+ */
+function clearedAll(messages, r, shown, meId) {
+  if (!r || !r.cleared || after(newestOf(r), r.cleared)) return false;
+  return messages.every((m) => (fromPerson(m) ? m.from.user.id === meId || ms(m.createdDateTime) <= ms(r.cleared)
+    : ms(m.createdDateTime) <= ms(later(r.cleared, shown))));
 }
 
 /** The rule a row is under, for the counts and the filter: oneOnOne, groupMention, channelMention or groupNew. */
@@ -281,8 +387,10 @@ function nameCalls(messages, meId, firstName, dayStart) {
  * day, so a row counts `in` on each day it is drawn), with `on` (the filter) the verdict on the row's message as
  * `down.<kind>` (no, and no question) or `up`, only on the day it was made (`today`, as counts.js's dayOf), so once for
  * each verdict (Ruling 14); then, for each row of `before` (the rows drawn last time; null: none) whose key and `at` are
- * no longer drawn, `cleared.<fold|up>` when its record's `cleared` reaches `at`, `answered.<fold|up>` when its `mine`
- * does, else nothing. The key is the row's key and `at`: no name or text.
+ * no longer drawn, `cleared.<fold|up>` when its record's `cleared` reaches `at`, else `answered.<fold|up>` when its
+ * `mine` does, else `read.<fold|up>` when its `done` does, else nothing. A row he read counts by its verdict, which it
+ * has by then, also in a window that drew it before that came: one row, one count. The key is the row's key and `at`: no
+ * name or text.
  * @param {Array|null} before
  * @param {Array} rows
  * @param {Map<string, object>} byKey the current records, by key
@@ -305,8 +413,9 @@ function countsOf(before, rows, byKey, { on = false, today = null } = {}) {
     const r = byKey.get(row.key);
     if (drawn.has(keyOf(row)) || !r) continue;
     const where = row.fold ? 'fold' : 'up';
-    if (reaches(r.cleared, row.at)) out.push([`teams.${row.rule}.cleared.${where}`, keyOf(row)]);
-    else if (reaches(r.mine, row.at)) out.push([`teams.${row.rule}.answered.${where}`, keyOf(row)]);
+    if (reaches(clearedTo(r), row.at)) out.push([`teams.${row.rule}.cleared.${where}`, keyOf(row)]);
+    else if (reaches(answeredTo(r), row.at)) out.push([`teams.${row.rule}.answered.${where}`, keyOf(row)]);
+    else if (reaches(r.done, row.at)) out.push([`teams.${row.rule}.read.${placeOf({ on, verdict: r.verdict, held: r.held, at: row.at })}`, keyOf(row)]);
   }
   return out;
 }
@@ -320,9 +429,13 @@ function badgeOf(rows) {
   return { value: n, tooltip: `${n} ${n === 1 ? 'chat needs' : 'chats need'} you: ${names.join('; ')}` };
 }
 
-/** Clearing a row covers the newest message the record knows of. */
-function clearedAt(r) {
-  return later(r.theirs && r.theirs.time, r.mention && r.mention.time);
+/**
+ * How far Clear goes on a row drawn for the message at `at`: that message, and the plain ones after it that the chat's
+ * own line showed too (`shown`: the time of the last message there; null: none to cover). Anything later he hasn't seen.
+ */
+function clearedAt(r, at, shown) {
+  const t = r.theirs && r.theirs.time;
+  return t && shown && ms(t) <= ms(shown) ? later(at, t) : at;
 }
 
-module.exports = { LOOK_BACK_MS, isDeleted, fromPerson, factOf, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, reasonOf, ruleOf, rowsOf, pageRow, badgeOf, clearedAt, asksQuestion, nameCalls, countsOf };
+module.exports = { LOOK_BACK_MS, later, isDeleted, fromPerson, factOf, askedAt, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, reasonOf, doneAt, readTo, mentionOver, lateBy, missedUnder, clearedAll, ruleOf, rowsOf, pageRow, badgeOf, clearedAt, asksQuestion, nameCalls, countsOf };

@@ -35,9 +35,21 @@ try {
   assert.deepStrictEqual(listSkills({ dir, home }), [
     { name: 'example-skill', source: 'this folder', description: 'An example skill.', file: proj, files: ['SKILL.md', 'references/reference.md', 'scripts/check.py'] },
     { name: 'notes', source: 'yours', description: 'My notes.', file: mine, files: ['SKILL.md'] },
-    { name: 'anthropic-skills:pptx', source: 'claude.ai', description: 'Slides.', file: synced, files: ['SKILL.md'] },
-    { name: 'trivialpowers:brainstorming', source: 'trivialpowers', description: 'Before creative work.', file: plug, files: ['SKILL.md'] },
+    { name: 'anthropic-skills:pptx', source: 'claude.ai', description: 'Slides.', file: synced, files: ['SKILL.md'], group: 'anthropic-skills' },
+    { name: 'trivialpowers:brainstorming', source: 'trivialpowers', description: 'Before creative work.', file: plug, files: ['SKILL.md'], group: 'trivialpowers' },
   ], 'this folder\'s, then yours, each with the files of its folder, SKILL.md first, then claude.ai\'s, then each enabled plugin\'s; a folder with no SKILL.md, and a plugin turned off, left out');
+  // claude.ai's, synced for each account signed in here: a name once, from the folder synced last (its mark, else its own
+  // time), whatever the folders' order; a skill only an older one has is listed too, and all of them by name
+  {
+    const h2 = path.join(tmp, 'accounts'), at = (id, name, text) => write(path.join(h2, 'skills', 'synced', id, name, 'SKILL.md'), md(name, text));
+    at('a_1', 'docs', 'old'); at('a_1', 'asks', 'only here'); at('b_2', 'docs', 'newest'); at('b_2', 'pdf', 'newest'); at('c_3', 'docs', 'older'); at('c_3', 'pdf', 'older');
+    const mark = (id, t) => fs.utimesSync(write(path.join(h2, 'skills', 'synced', id, '.last-complete-round'), 'x'), t, t);
+    mark('a_1', 1000); mark('b_2', 3000); fs.utimesSync(path.join(h2, 'skills', 'synced', 'c_3'), 2000, 2000);
+    const said = () => listSkills({ home: h2 }).map((x) => [x.name, x.description]);
+    assert.deepStrictEqual(said(), [['anthropic-skills:asks', 'only here'], ['anthropic-skills:docs', 'newest'], ['anthropic-skills:pdf', 'newest']]);
+    fs.utimesSync(path.join(h2, 'skills', 'synced', 'c_3'), 4000, 4000);
+    assert.deepStrictEqual(said().map((x) => x[1]), ['only here', 'older', 'older'], 'one with no mark: by its own time');
+  }
   assert.deepStrictEqual(listSkills({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home') }), [], 'nothing there: none, and no error');
 
   // ---- MCP servers: each config Claude Code reads, and Codex's; by name, what it runs or where it is, never its env

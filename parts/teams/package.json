@@ -201,7 +201,7 @@
         "teams.agentFiles": {
           "type": "boolean",
           "default": true,
-          "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open. Off: no files, and chirp.activeConversationFile returns nothing."
+          "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open; and the names of your chats to ~/.cache/agentic-works/chat-names.teams, so it can find one by its name. Off: no files, and chirp.activeConversationFile returns nothing."
         },
         "teams.needsYou.mentionsOnly": {
           "type": "boolean",

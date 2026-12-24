@@ -35,11 +35,11 @@ const TMP_VALUES = Object.fromEntries(FOLDER_ROWS.map(id => [id, id === 'read' |
 // a folder under home, as plain names (`*`: any one), and the names of the copies in it. Teams' chats and channels
 // (~/.cache/agentic-works/copies/teams), Jira's tickets and Confluence's pages (copies/jira), the Repos part's PR and
 // commit pages (copies/repos; note 521), and the Email part's threads (copies/email; note 320), with each part's
-// current item, and Teams' and Email's lists of what needs him (note 630), at the top of ~/.cache/agentic-works
-// (note 131). Then an older version's, which it keeps writing until its windows are reloaded: ~/.chirp, ~/.jay,
+// current item, Teams' and Email's lists of what needs him (note 630) and Teams' chat names (note 242), at the top of
+// ~/.cache/agentic-works (note 131). Then an older version's, which it keeps writing until its windows are reloaded: ~/.chirp, ~/.jay,
 // ~/.cache/agentic-works/repo-pages and ~/.cache/agentic-works/email
 const COPIES = [
-  ['.cache/agentic-works', /^current\.(teams|jira|confluence|email)$|^current-(pr|commit)\.md$|^needs-you\.(teams|email)$/],
+  ['.cache/agentic-works', /^current\.(teams|jira|confluence|email)$|^current-(pr|commit)\.md$|^needs-you\.(teams|email)$|^chat-names\.teams$/],
   ['.cache/agentic-works/copies/teams/chats', /\.teams$/], ['.cache/agentic-works/copies/teams/channels', /\.teams$/],
   ['.cache/agentic-works/copies/jira/issues', /\.jira$/], ['.cache/agentic-works/copies/jira/pages', /\.confluence$/],
   ['.cache/agentic-works/copies/email/threads', /\.email$/],

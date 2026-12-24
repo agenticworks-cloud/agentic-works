@@ -62,12 +62,6 @@ function moveToAdded(view, from, p) {
   view.continueIn(now.vendor, { sid: s.id, model: null, profile: now.id }).catch((e) => view.trace(`profiles: tab ${s.id.slice(0, 8)} could not go on to ${now.name}: ${(e && e.message) || e}`));
 }
 
-/** A profile just added from the "+" list, and connected: a tab opens on it, and none moves (note 221), under the name typed in that list, if one was. One removed since opens nothing. */
-function openAdded(view, p, name) {
-  if (!p || !view.profileOf(p.id)) { view.trace(`profiles: ${p && p.id} is no longer listed, so no tab opens on it`); return; }
-  view.addSession(p.vendor, { profile: p.id, name });
-}
-
 /**
  * What the panel's page is told in add mode (connectClaude.js, state.add): the names taken (Change…: but the profile's
  * own); whether ChatGPT's sign-in may be added (no profile has it) and whether ~/.codex holds a login Codex takes; the
@@ -142,8 +136,8 @@ async function addFromPanel(view, msg, ctx, post) {
   const name = String(msg.name == null ? '' : msg.name).trim();
   const wrong = P.nameError(view.profiles.list, name);   // the page checks it first; another window may have taken it since
   if (wrong) { say({ type: 'verdict', way: 'name', text: wrong, ok: false, canForce: false }); return; }
-  // the tab Add was asked from, and whether it came from the "+" list, with the name typed there: as Add started, though the panel turns meanwhile
-  const home = require('os').homedir(), id = P.newProfileId(), { from, open, tabName } = ctx.add;
+  // the tab Add was asked from: as Add started, though the panel turns meanwhile
+  const home = require('os').homedir(), id = P.newProfileId(), { from } = ctx.add;
   const own = (file) => `${PROFILE_ROOT}/${id}/${file}`;   // a file of the profile's own, as the list keeps it
   // saved, the panel told the new list, and the profile's own file, written for it, gone again if it can't be saved
   const save = (fields, file) => {
@@ -171,7 +165,7 @@ async function addFromPanel(view, msg, ctx, post) {
       return false;
     }
   };
-  const added = announce(view, say, at, { from, open, tabName }, name);
+  const added = announce(view, say, at, from, name);
   switch (`${vendor}:${way}`) {
     case 'claude:apiKey': case 'codex:openaiKey': {
       const key = String(msg.key || '').trim();   // a key pasted with spaces or a newline: trimmed before the check and the save
@@ -279,13 +273,13 @@ async function addFromPanel(view, msg, ctx, post) {
 
 /**
  * How the panel says profile `p` is added (`added(p, text, checked)`), under section `at`: the tab Add was asked from
- * (`from`) moved to it, or, Add asked from the "+" list (`open`), a tab opened on it, named `tabName`. Saved unchecked (`checked` false),
- * no tab moves, and the panel says so (R50), by the name it was added as (`name`).
+ * (`from`) moved to it. Saved unchecked (`checked` false), no tab moves, and the panel says so (R50), by the name it
+ * was added as (`name`).
  */
-function announce(view, say, at, { from, open, tabName }, name) {
+function announce(view, say, at, from, name) {
   return (p, text, checked = true) => {
     say({ type: 'added', way: at, text: checked || !from ? text : `${text} The tab it was added from stays where it is until ${name} is picked in its footer.` });
-    if (checked) { if (open) openAdded(view, p, tabName); else moveToAdded(view, from, p); }
+    if (checked) moveToAdded(view, from, p);
   };
 }
 
@@ -325,7 +319,7 @@ async function privateSignIn(view, msg, ctx, post) {
     return;
   }
   ctx.privateRetry = null;
-  const added = announce(view, say, 'signIn', ctx.add, p.name);
+  const added = announce(view, say, 'signIn', ctx.add.from, p.name);
   verdict('Sign in in the terminal that opened; this panel notes it when you are done.', true);
   const landed = await view.profileSignIn(id, { quiet: true, privateWindow: true });
   await signInOver(view, p, landed, ctx, { gone, say, verdict, added });
@@ -505,4 +499,4 @@ function removeAddedFile(file) {
   try { fs.rmSync(file, { force: true }); fs.rmdirSync(require('path').dirname(file)); } catch (_) { /* left: a folder with something else in it */ }
 }
 
-module.exports = { addSection, editable, lineForm, editSection, addState, editState, addFromPanel, privateSignIn, editFromPanel, settingsChange, tabsFollow, removeAddedFile, moveToAdded, openAdded };
+module.exports = { addSection, editable, lineForm, editSection, addState, editState, addFromPanel, privateSignIn, editFromPanel, settingsChange, tabsFollow, removeAddedFile, moveToAdded };

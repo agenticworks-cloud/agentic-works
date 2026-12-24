@@ -309,7 +309,7 @@ ${glyphCss}
   #past .trim:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
   #past .trim .t { flex: 1; cursor: pointer; }
   #past .trim + .settings { margin-top: 0; }
-  #past .row.cgroup { padding-left: 16px; }
+  #past .row.cgroup, #past .row.in { padding-left: 16px; }
   #past .row.cleaf, #past .row.cnote { padding-left: 28px; cursor: default; }
   #past .row.cnote .t { color: var(--vscode-descriptionForeground); }
   /* the line under the company's skill catalog (Sean, 2026-12-20) */
@@ -318,6 +318,7 @@ ${glyphCss}
   #past .row .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
   #past .row .tw:not(:empty) { cursor: pointer; }
   #past .file { padding: 2px 4px 2px 26px; border-radius: 3px; cursor: pointer; font-size: 12px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #past .file.in { padding-left: 38px; }
   #past .file:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
   #past .etabs { flex-wrap: wrap; gap: 2px; }
   #past .etab { font-size: 11px; padding: 2px 6px; border: none; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
@@ -790,6 +791,7 @@ ${glyphCss}
   const ETABS = [['sessions', 'Sessions'], ['skills', 'Skills'], ['rules', 'Rules'], ['mcp', 'MCP'], ['agents', 'Agents'], ['commands', 'Commands']];
   let pastFilter = '', etabOn = 'sessions', explorer = { sessions: [], failed: [] };
   const openNodes = new Set();   // the skills opened to show their files, by SKILL.md path
+  const CATALOG = ':catalog', nodeOpen = new Set();   // the Skills list's nodes that are open: the catalog's, and each group's by its name
   const groupOpen = new Map();   // the skill catalog's groups, open or closed, by name (note 101)
   let pastShow = null;           // the lists' search, run again as a catalog group is opened or closed
   function drawExplorer(m) {
@@ -821,14 +823,19 @@ ${glyphCss}
       // the catalog's skills the search finds, by group: their groups and the catalog's node are shown with them
       const hit = new Set();
       if (q) for (const r of rows.children) if (r.classList.contains('cleaf') && r.dataset.t.includes(q)) hit.add(r.dataset.g);
+      // the same for a group of the other skills (claude.ai's, a plugin's): its node is shown with those the search finds
+      const hitIn = new Set();
+      if (q) for (const r of rows.children) if (r.dataset.in && r.dataset.t.includes(q)) hitIn.add(r.dataset.in);
       for (const r of rows.children) {
         if (r.classList.contains('sep')) continue;
+        if (r.classList.contains('snode')) { r.hidden = !!q && !hitIn.has(r.dataset.node); continue; }
         if (r.classList.contains('file')) { r.hidden = !parent || parent.hidden || !openNodes.has(parent.dataset.f); continue; }
-        const under = !node || node.hidden;
+        const under = !node || node.hidden || (!q && !nodeOpen.has(CATALOG));
         if (r.classList.contains('cleaf')) { r.hidden = under || (q ? !r.dataset.t.includes(q) : !groupOpen.get(r.dataset.g)); continue; }
         if (r.classList.contains('cgroup')) { r.hidden = under || (!!q && !hit.has(r.dataset.g)); continue; }
         if (r.classList.contains('cnote')) { r.hidden = under || !!q; continue; }
-        parent = r; if (r.dataset.t !== undefined) r.hidden = !!q && !r.dataset.t.includes(q) && !(r.dataset.cat && hit.size);
+        parent = r; if (r.dataset.in) r.hidden = q ? !r.dataset.t.includes(q) : !nodeOpen.has(r.dataset.in);
+        else if (r.dataset.t !== undefined) r.hidden = !!q && !r.dataset.t.includes(q) && !(r.dataset.cat && hit.size);
         if (r.dataset.cat) node = r;
       }
       // the line under the catalog: shown while rows show on both sides of it
@@ -885,7 +892,7 @@ ${glyphCss}
   function trimRow() {
     const t = explorer.trim; if (!t || etabOn !== 'sessions') return null;
     const r = el('div', 'trim'), text = 'Trim transcripts over ' + t.megabytes + ' MB to ' + t.days + ' days', words = el('span', 't', text);
-    words.title = "A Claude session's transcript over " + t.megabytes + ' MB is trimmed to its last ' + t.days + ' days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files: nothing is lost. Click to change the days or the size.';
+    words.title = "A Claude session's transcript over " + t.megabytes + ' MB is trimmed to its last ' + t.days + ' days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files, at most one for every ' + t.days + ' days: nothing is lost. Click to change the days or the size.';
     words.addEventListener('click', () => vscode.postMessage({ type: 'trimSettings' }));
     r.append(words, mkSwitch(t.enabled, text, (on) => vscode.postMessage({ type: 'trimChoice', on })));
     return r;
@@ -902,22 +909,34 @@ ${glyphCss}
   function itemRows(rows, k) {
     const list = explorer[k] || [];
     // the company's skill catalog (note 101): first, a node with one switch for the whole set; Agentic Works registers its MCP
-    // server for Claude, or takes it out; a chat sees it from its next start. On, with a list, its skills under it by group.
+    // server for Claude, or takes it out; a chat sees it from its next start. On, with a list, its skills under it by group,
+    // closed until its row is clicked, or the user turns it on
     for (const x of k === 'skills' ? list.filter((y) => y.catalog) : []) {
       const c = x.catalog, l = c.on && c.list ? c.list : null;
       const r = el('div', 'row item' + (c.on ? '' : ' off')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = ''; r.dataset.cat = '1';
       r.title = [x.name, x.description].filter(Boolean).join('\\n');
-      r.append(el('span', 'tw', l ? '▾' : ''), el('span', 't', x.name), el('span', 'w', ['via ' + c.server, c.note].filter(Boolean).join(' · ')),
-        mkSwitch(!!c.on, x.name, (on) => vscode.postMessage({ type: 'catalogChoice', id: c.id, on })));
+      const tw = el('span', 'tw', l ? twisty(CATALOG) : '');
+      if (l) r.addEventListener('click', () => flipNode(CATALOG, tw));
+      r.append(tw, el('span', 't', x.name), el('span', 'w', ['via ' + c.server, c.note].filter(Boolean).join(' · ')),
+        mkSwitch(!!c.on, x.name, (on) => { if (on) nodeOpen.add(CATALOG); vscode.postMessage({ type: 'catalogChoice', id: c.id, on }); }));
       rows.append(r);
       if (l) catalogRows(rows, l, c.open || []);
     }
     // a line under it, so the rows below are plainly not the catalog's (Sean, 2026-12-20: "is agentic-works-items under …'s
     // skills or not? hard to tell, can we have a horizontal devider?"); drawPast's show hides it while a side shows nothing
     if (k === 'skills' && list.some((y) => y.catalog) && list.some((y) => !y.catalog)) rows.append(el('div', 'sep'));
-    for (const x of list) {
-      if (x.catalog) continue;
-      const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
+    // those with a group (claude.ai's, a plugin's) last, each group under a node of its name, closed until it is clicked
+    const rest = list.filter((x) => !x.catalog), groups = new Map();
+    for (const x of rest) if (x.group) { if (!groups.has(x.group)) groups.set(x.group, []); groups.get(x.group).push(x); }
+    let last = null;
+    for (const x of [...rest.filter((y) => !y.group), ...[...groups.values()].flat()]) {
+      if (x.group && x.group !== last) {
+        const g = last = x.group, n = el('div', 'row snode'), tw = el('span', 'tw', twisty(g)); n.dataset.node = g;
+        n.append(tw, el('span', 't', g), el('span', 'w', (x.source === g ? '' : x.source + ' · ') + groups.get(g).length));
+        n.addEventListener('click', () => flipNode(g, tw));
+        rows.append(n);
+      }
+      const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '') + (x.group ? ' in' : '')); if (x.group) r.dataset.in = x.group; r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
       r.title = [x.name, x.description, x.file ? x.file + (x.line ? ':' + x.line : '') : ''].filter(Boolean).join('\\n');
       // a skill of more than its SKILL.md is a node: the twisty shows its files under it, each to open
       const more = Array.isArray(x.files) && x.files.length > 1, kids = [];
@@ -926,13 +945,14 @@ ${glyphCss}
         // its switch: on is copied for Claude and Codex, off removed; a chat sees it from its next start
         r.append(tw, el('span', 't', x.name), el('span', 'w', [x.company.core ? 'core' : '', x.company.note].filter(Boolean).join(' · ')),
           mkSwitch(!!x.company.on, x.name, (on) => vscode.postMessage({ type: 'skillChoice', ids: [x.name], on })));
-      } else r.append(tw, el('span', 't', x.name), el('span', 'w' + (x.status ? ' st-' + String(x.status).replace(/[^a-z-]/gi, '') : ''), x.source + (x.status ? ' · ' + x.status : '')));
+      } else if (x.group) r.append(tw, el('span', 't', x.name.slice(x.group.length + 1)), el('span', 'w', ''));
+      else r.append(tw, el('span', 't', x.name), el('span', 'w' + (x.status ? ' st-' + String(x.status).replace(/[^a-z-]/gi, '') : ''), x.source + (x.status ? ' · ' + x.status : '')));
       if (x.file) r.addEventListener('click', () => vscode.postMessage({ type: 'open', target: x.file + (x.line ? '#L' + x.line : '') }));
       rows.append(r);
       if (more) {
         const dir = x.file.replace(/[\\/][^\\/]*$/, '');
         for (const f of x.files) {
-          const c = el('div', 'file', f); c.title = dir + '/' + f; c.hidden = !openNodes.has(x.file);
+          const c = el('div', 'file' + (x.group ? ' in' : ''), f); c.title = dir + '/' + f; c.hidden = !openNodes.has(x.file);
           c.addEventListener('click', () => vscode.postMessage({ type: 'open', target: dir + '/' + f }));
           kids.push(c); rows.append(c);
         }
@@ -946,6 +966,9 @@ ${glyphCss}
     }
     if (!list.length) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
   }
+  // a node of the Skills list: which way its twisty points, and a click on its row
+  function twisty(node) { return nodeOpen.has(node) ? '▾' : '▸'; }
+  function flipNode(node, tw) { if (!nodeOpen.delete(node)) nodeOpen.add(node); tw.textContent = twisty(node); if (pastShow) pastShow(); }
   // the catalog's skills under its node (note 101): while fetched, or why there are none, one line; else its groups, the
   // company's open ones first and the rest by name, each with its count, and under each its skills by name, with their
   // version and their description on hover. Every group is closed the first time, the company's too (Sean, 2026-12-19:
@@ -3236,7 +3259,7 @@ ${glyphCss}
     for (const o of models) sm.append(item(o.label, { hint: o.value, submenu: effortList(o, (effort) => go(o.value, effort)), pick: () => go(o.value, '') }));
   }
   // The list of profiles (note 230), from the pill: every profile, the tab's ticked, each with its mark and
-  // its way in grey; Add your own… last. A profile of the tab's vendor puts the tab on it (setProfile), from the next
+  // its way in grey; Add a profile… last. A profile of the tab's vendor puts the tab on it (setProfile), from the next
   // message, after a turn that runs. The other vendor's opens the models that profile would run (R41): the profile
   // itself goes on there with the model last used on it (model null, R37), a model with its default effort, › a model's
   // efforts; none while a turn runs.
@@ -3269,7 +3292,7 @@ ${glyphCss}
         };
         own(item(String(p.name), { mark, hint, title, disabled: busy, desc: wait, submenu: sub, pick: () => go(null, null) }), p, wait);
       }
-      const add = item('＋ Add your own…', { mark: null, pick: () => vscode.postMessage({ type: 'addProfile', sid: t.id }) });
+      const add = item('＋ Add a profile…', { mark: null, pick: () => vscode.postMessage({ type: 'addProfile', sid: t.id }) });
       add.classList.add('add'); m.append(add);
       // the plug at the end of its row (Sean, 2026-12-05: "can we have the connections(power plug) icon on the same line of
       // Add profile from the composer?"), while Agentic Works' Connections page is there: the page, at this tab's profile
@@ -3292,10 +3315,11 @@ ${glyphCss}
     return Object.prototype.hasOwnProperty.call(newTab, id) && Array.isArray(newTab[id]) && newTab[id].length ? newTab[id] : [{ value: '', label: 'default', efforts: [], defaultEffort: '' }];
   }
   // The "+" list (note 221): every profile, each with its models and their efforts, to open a tab on; a vendor with no
-  // profile keeps its row; Add your own… last. Never ticked, renamed or moved: nothing here is a tab's. Above them a box
-  // for the tab's name (Sean, 2026-12-22: "can we allow editing the tab name?"), which every pick takes with it, Add's
-  // too; Enter in it picks the first row. Left empty, the tab is named from its first message. typed: what a list
-  // drawn again had in it.
+  // profile keeps its row. Never ticked, renamed or moved: nothing here is a tab's; none is added here either (Sean,
+  // 2026-12-23: "it's confusing to understand what it does"), but from the list below the message box, or on the
+  // Connections page. Above them a box for the tab's name (Sean, 2026-12-22: "can we allow editing the tab name?"),
+  // which every pick takes with it; Enter in it picks the first row. Left empty, the tab is named from its first
+  // message. typed: what a list drawn again had in it.
   function newTabMenu(anchor, typed) {
     return openMenu('newtab', anchor, (m) => {
       m.classList.add('profiles', 'vendor');
@@ -3332,8 +3356,6 @@ ${glyphCss}
         row.dataset.id = String(p.id); m.append(row);
       }
       for (const kind of ['claude', 'codex']) if (!has[kind]) m.append(item(VNAME[kind] + ' tab', { mark: badge(kind), hint: 'no profile', pick: () => open({ type: 'new', kind }) }));
-      const add = item('＋ Add your own…', { mark: null, pick: () => open({ type: 'addProfile', open: true }) });
-      add.classList.add('add'); m.append(add);
       if (!recent) return;
       const all = item('All sessions…', { mark: el('span', '', '🔍'), title: 'Search, rename or delete any session of this folder', pick: () => vscode.postMessage({ type: 'history' }) });
       all.dataset.id = '+all'; m.append(el('div', 'msep'), el('div', 'h', 'Go back to'), all);
@@ -3450,7 +3472,7 @@ ${glyphCss}
       applyMeter();
     }
     // a message waits for this tab's profile to be picked, or a tab opens with none (R15, design 230: open on Add): the
-    // list, on the pill, unless it is open already, its ＋ Add your own… focused (R53)
+    // list, on the pill, unless it is open already, its ＋ Add a profile… focused (R53)
     else if (m.type === 'openProfiles') {
       const t = cur();
       if (t && t.id === m.sid && !(menu && menuOwner === 'profiles')) { const list = profileMenu($mp), add = list && list.querySelector('.it.add'); if (add) add.focus(); }

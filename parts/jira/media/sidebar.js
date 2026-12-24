@@ -269,7 +269,7 @@
   }
   function cellText(n, c, parentTitle) {
     switch (c) {
-      case 'key': return state.project && n.key.startsWith(state.project + '-') ? n.key.slice(state.project.length + 1) : orDash(n.key);
+      case 'key': return n.key;   // whole, the chosen project's too (Sean, 2026-12-24)
       case 'summary': return orDash(parentTitle === undefined ? n.summary : stripLabel(n.summary, parentTitle));
       case 'assignee': return n.mine ? 'me' : orDash(n.who);
       case 'status': return n.status && n.status !== 'To Do' ? n.status : '';   // To Do stays empty
@@ -312,14 +312,14 @@
   function setTwisty(tw, has, open) { tw.textContent = has ? '›' : ''; tw.classList.toggle('open', !!(has && open)); }
   function twistyEl(has, open) { const tw = el('span', 'twisty', ''); setTwisty(tw, has, open); return tw; }
 
-  const shortKey = (k) => (state.project && k.startsWith(state.project + '-') ? k.slice(state.project.length + 1) : k);
-  // A ticket's row in the tree. Where it has children its key is a chip, › before the number (drawn by the style
+  // A ticket's row in the tree. Where it has children its key is a chip, › before the key (drawn by the style
   // sheet), that goes down into it (Sean, 2026-12-21: "can we do background if one can drill down? … maybe having >
   // before each ticket number will be more intuitive??"); the rest of the row opens the ticket. On a list with a chip
-  // (`room`) a plain key keeps the same ›, unseen, so the numbers line up. Without a key column a cell of its own at
+  // (`room`) a plain key keeps the same ›, unseen, so the keys line up. Without a key column a cell of its own at
   // the row's start takes the chip or the room. Ancestors are the tickets above it. Under the path row the row isn't
   // indented: it starts where the path row starts (Sean, 2026-12-18). In search the row also shows them, quietly,
-  // before its key, and they go there too; a chip's › ends them.
+  // before its key, and they go there too; a chip's › ends them. There the row's own cells are one box, which goes
+  // under the path whole where the two don't fit on a line: whole keys (Sean, 2026-12-24) are long.
   function treeRow(n, parentTitle, ancestors, showPath, room) {
     const row = rowFor(n, parentTitle), up = ancestors.map((a) => a.key), has = n.children.length > 0;
     if (has || room) {
@@ -327,7 +327,10 @@
       if (has) { cell.classList.add('drill'); cell.dataset.toggle = [...up, n.key].join(','); cell.title = 'Show the tickets under ' + n.key; }
       else cell.classList.add('room');
     }
-    if (showPath && up.length) { const p = el('span', 'path', up.map(shortKey).join(' › ') + (has ? '' : ' ›')); p.dataset.path = up.join(','); row.prepend(p); }
+    if (showPath && up.length) {
+      const p = el('span', 'path', up.join(' › ') + (has ? '' : ' ›')), own = el('span', 'ticket');
+      p.dataset.path = up.join(','); own.append(...row.childNodes); row.append(p, own); row.classList.add('with-path');
+    }
     return row;
   }
   // every match anywhere in the tree, in tree order
@@ -337,12 +340,13 @@
       searchRows(n.children, q, [...ancestors, n], n.summary, out);
     }
   }
-  // The path row above the children shown (Sean, 2026-12-15; note 410): "All › 12 › 14 Build the widget". Each
-  // step is a chip of its own (Sean, 2026-12-21): the view's own name goes back to the top and a key back to it, in
-  // blue; the key you're in is grey and does nothing ("should not be clickable as it does not change anything"). Its
+  // The path row above the children shown (Sean, 2026-12-15; note 410): "All › DEMO-12 › DEMO-14 Build the widget".
+  // Each step is a chip of its own (Sean, 2026-12-21): the view's own name goes back to the top and a key back to it,
+  // in blue; the key you're in is grey and does nothing ("should not be clickable as it does not change anything"). Its
   // title after it opens that ticket, as a row's does (Sean, 2026-12-22: "[the key]'s subject line is not clickable
   // on the jira sidebar"): a button, so a key press reaches it too, in the row's text colour ("let's not do grey
-  // subject line links, only the ticket number is grey"), with its words cut short inside it.
+  // subject line links, only the ticket number is grey"), with its words cut short inside it. That key and its title
+  // are one box, which goes to a second line whole where it doesn't fit.
   function crumbRow(path) {
     const r = el('div', 'crumbs'); r.setAttribute('role', 'navigation'); r.setAttribute('aria-label', 'Path');
     const btn = (cls, text) => { const b = el('button', cls, text); b.type = 'button'; return b; };
@@ -350,11 +354,11 @@
     r.append(back(state.mode === 'mine' ? 'Mine' : 'All', 0));
     path.forEach((n, i) => {
       r.append(el('span', 'sep', '›'));
-      if (i < path.length - 1) { r.append(back(shortKey(n.key), i + 1)); return; }
-      const here = el('span', 'here', shortKey(n.key)); here.setAttribute('aria-current', 'location'); here.title = tooltip(n);
+      if (i < path.length - 1) { r.append(back(n.key, i + 1)); return; }
+      const here = el('span', 'here', n.key); here.setAttribute('aria-current', 'location'); here.title = tooltip(n);
       const name = btn('name'); name.dataset.open = n.key; name.title = here.title;
       name.append(el('span', 'title', i ? stripLabel(n.summary, path[i - 1].summary) : String(n.summary)));
-      r.append(here, name);
+      const own = el('span', 'ticket'); own.append(here, name); r.append(own);
     });
     return r;
   }
@@ -656,7 +660,7 @@
   }
   function needsRow(r) {
     const row = el('div', 'row needs-row'); row.setAttribute('role', 'option'); row.tabIndex = 0;
-    row.dataset.needs = r.key;
+    row.dataset.needs = r.key; row.dataset.at = r.upTo || r.time || '';
     const t = r.time ? new Date(r.time) : null;
     row.title = [r.by, firstLines(r.text), t && !isNaN(t) ? t.toLocaleString() : ''].filter(Boolean).join('\n');
     const face = el('span', 'avatar'); const ini = el('span', 'initials', initialsOf(r.by)); face.append(ini);
@@ -695,10 +699,12 @@
   function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); renderNeeds(); }
   needsHead.addEventListener('click', toggleNeeds);
   needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } });
+  /** Clear names the time of the last thing the row shows: it covers what he saw, not what came in since it was drawn. */
+  const clearNeeds = (row) => post({ type: 'needsClear', key: row.dataset.needs, at: row.dataset.at });
   needsList.addEventListener('click', (e) => {
     const row = e.target.closest && e.target.closest('.needs-row');
     if (!row) return;
-    if (e.target.closest('button.clear')) post({ type: 'needsClear', key: row.dataset.needs });
+    if (e.target.closest('button.clear')) clearNeeds(row);
     else post({ type: 'needsOpen', key: row.dataset.needs });
   });
   needsList.addEventListener('keydown', (e) => {
@@ -706,7 +712,8 @@
     const row = e.target.closest && e.target.closest('.needs-row');
     if (!row) return;
     e.preventDefault();
-    post({ type: e.target.classList && e.target.classList.contains('clear') ? 'needsClear' : 'needsOpen', key: row.dataset.needs });
+    if (e.target.classList && e.target.classList.contains('clear')) clearNeeds(row);
+    else post({ type: 'needsOpen', key: row.dataset.needs });
   });
 
   // Confluence off: always Jira, no switch, and the Confluence parts are not in the page at all

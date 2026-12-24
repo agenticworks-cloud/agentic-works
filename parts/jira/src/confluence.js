@@ -55,15 +55,19 @@ function createConfluence(http, auth) {
     return top;
   }
 
-  // every footer and inline comment of the page with all their replies, flat: { id, authorId, createdAt, adf }
+  // every footer and inline comment of the page with all their replies, flat: { id, thread, foot, authorId, createdAt, adf }:
+  // `thread` is the id of the comment that starts its thread, its own when it is that one, and `foot` whether the thread
+  // is at the page's foot, not on a piece of its text
   async function pageComments(pageId) {
     const out = []; const q = { 'body-format': FORMAT };
     for (const kind of ['footer', 'inline']) {
+      const add = (c, thread) => { const { id, authorId, createdAt, adf } = commentOf(kind)(c); out.push({ id, thread, foot: kind === 'footer', authorId, createdAt, adf }); };
       for (const c of await allPages(`/api/v2/pages/${encodeURIComponent(pageId)}/${kind}-comments`, q)) {
-        out.push(c, ...(await allPages(`/api/v2/${kind}-comments/${c.id}/children`, q)));
+        add(c, c.id);
+        for (const reply of await allPages(`/api/v2/${kind}-comments/${c.id}/children`, q)) add(reply, c.id);
       }
     }
-    return out.map((c) => { const x = commentOf('footer')(c); return { id: x.id, authorId: x.authorId, createdAt: x.createdAt, adf: x.adf }; });
+    return out;
   }
 
   const spaces = new Map(); const people = new Map();

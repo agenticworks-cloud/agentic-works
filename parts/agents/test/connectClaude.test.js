@@ -25,7 +25,7 @@ const shown = (el) => { for (let e = el; e && e !== d.body; e = e.parentElement)
 const ways = () => [...d.querySelectorAll('.way')].filter(shown).map((s) => s.dataset.way);
 const names = () => [...d.querySelectorAll('.way')].filter(shown).map((s) => s.querySelector('.name').textContent);
 // the two lines, word for word (R81): a tab's profile pill is where another way is added
-const SWITCH = "Using your own Claude subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add your own…; a Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock.";
+const SWITCH = "Using your own Claude subscription, an API key or Bedrock, or Codex? Click the profile pill in any tab's footer, then ＋ Add a profile…; a Codex tab's list adds a ChatGPT sign-in, an OpenAI API key or Bedrock.";
 const CODEX_ONLY = 'Only using Codex? Click Not Now, then open a Codex tab: its profile pill adds a ChatGPT sign-in, an OpenAI API key or Bedrock.';
 const awsShown = () => /AWS CLI|\.aws|aws sso|awscli/.test([...d.body.querySelectorAll('*')].filter((e) => shown(e) && !e.children.length).map((e) => e.textContent).join('\n'));
 

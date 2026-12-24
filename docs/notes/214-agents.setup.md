@@ -130,7 +130,7 @@ Perch's; 1–3, 26 and 27 are VS Code's.
 | 18 | The microphone | Dictation, once set up; it records on the local machine. |
 | 19 | Send | Stop while the tab works. |
 | 20 | The tab's mark | In the picture, the other vendor's, from before profiles. Now the icon of the tab's profile, as on its tab (4) but still, a picture that opens nothing: the pill (21) has the list. |
-| 21 | The profile pill | In the picture, `sub`, from before profiles. Now the tab's profile by name, ⚠ while it can't run: a list of every profile, both vendors', each choice this tab's own, and **＋ Add your own…**. A profile of the other vendor opens **Continue on** it: its models, each with its effort levels; the conversation is handed over as text. |
+| 21 | The profile pill | In the picture, `sub`, from before profiles. Now the tab's profile by name, ⚠ while it can't run: a list of every profile, both vendors', each choice this tab's own, and **＋ Add a profile…**. A profile of the other vendor opens **Continue on** it: its models, each with its effort levels; the conversation is handed over as text. |
 | 22 | **usage** | In the picture, a pill; taken out since, as the compact reading (25) opens the same panel: the profile, the plan as the vendor reports it, each window and when it was read, refresh or log in. |
 | 23 | **index** | Codebase search: the machine's switch, each folder's state and switch, and how far indexing is (`index 3/12`). |
 | 24 | **sub-agents** | This session's usage, thread by thread. After it there is now a pill for the chat's skill pack ([note 251](251-skills.packs.md)). |
@@ -147,8 +147,8 @@ agents on the logins on the machine with the workspace — Claude Code's
 (`~/.codex/auth.json`). It copies nothing; a fresh remote has neither.
 
 A tab whose vendor has no profile yet holds its first message, puts it
-back in the box, and opens the footer's list on **＋ Add your own…**.
-That, or **＋ Add a profile…** on the Connections page, opens **Add a
+back in the box, and opens the footer's list on **＋ Add a profile…**.
+That, there or on the Connections page, opens **Add a
 Profile**: a name, then the way, with its form and its check. The
 profile pill (21) opens the list of every profile, both vendors'. Each choice is **this tab's own**: two tabs can
 run on different profiles side by side, and `claude` in a terminal

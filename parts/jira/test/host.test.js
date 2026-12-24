@@ -7,6 +7,7 @@ const { install, memento, secrets } = require('./vscodeStub');
 const { oneTabPerKind } = require('../../../test/oneTabPerKind');
 const { ui, vscode } = install();
 const ext = require('../src/extension');
+const { createNeedsStore } = require('../src/needsStore');
 
 const SITE = 'https://example.atlassian.net';
 const ME = { accountId: 'acc-me', displayName: 'Ann Example' };
@@ -14,7 +15,7 @@ const OTHER = { accountId: 'acc-bo', displayName: 'Bo Sample' };
 function raw(key, o = {}) {
   return { key, id: key, fields: {
     summary: o.summary || `${key} title`, status: { name: 'To Do', statusCategory: { key: 'new' } },
-    assignee: o.assignee === undefined ? ME : o.assignee, reporter: OTHER,
+    assignee: o.assignee === undefined ? ME : o.assignee, reporter: o.reporter || OTHER,
     issuetype: o.epic ? { name: 'Epic', hierarchyLevel: 1 } : { name: 'Task', hierarchyLevel: 0 },
     parent: o.parent ? { key: o.parent } : undefined, labels: o.labels || [], description: o.description || null,
     created: '2027-01-01T00:00:00.000+0000', updated: o.updated || '2027-01-02T00:00:00.000+0000', lastViewed: o.lastViewed,
@@ -3128,7 +3129,13 @@ test('Needs you: needsOpen opens the ticket; needsClear clears', async () => {
   h.view.webview._receive({ type: 'needsOpen', key: 'jira:ACME-412' }); await settle();
   assert.ok(ui.panels.some((p) => p.viewType === 'jay.ticket' && keyOf(p) === NEEDS_KEY), 'its ticket tab');
   assert.strictEqual(needsOf(h).count, 1, 'opening answers nothing');
-  h.view.webview._receive({ type: 'needsClear', key: 'jira:ACME-412' }); await settle();
+  const kept = () => needsFiles(h).map((n) => fs.readFileSync(path.join(h.needsDir, n), 'utf8'));
+  const before = kept();
+  for (const at of [undefined, null, 5, '', 'soon']) h.view.webview._receive({ type: 'needsClear', key: 'jira:ACME-412', at });
+  h.view.webview._receive({ type: 'needsClear', key: 'ACME-412', at: NEEDS_AT }); await settle();
+  assert.strictEqual(needsOf(h).count, 1);
+  assert.deepStrictEqual(kept(), before, 'nothing is written without a key and the time its row showed');
+  clearRow(h, 'jira:ACME-412'); await settle();
   assert.strictEqual(needsOf(h).count, 0);
   assert.strictEqual(needsBadge().value, 0);
 });
@@ -3653,4 +3660,349 @@ test('a folder\'s ticket from outside the tree is marked as the tree\'s are, bol
   assert.deepStrictEqual(Object.keys(lastState(h.view).events), ['DEMO-1', 'DEMO-2', 'OTH-12']);
   setFolder(h, 'assigned', false);
   assert.deepStrictEqual(Object.keys(lastState(h.view).events), ['DEMO-1', 'DEMO-2'], 'shut: no row of its own to mark');
+});
+
+// ---- One alert (note 621): clearing or answering a row in Needs you ends the alert on its ticket's own line too, and in Mentions
+const BOT = { accountId: 'acc-bot', displayName: 'Automation', accountType: 'app' };
+/** ✓ on the row the page shows now, or showed in `st`. */
+function clearRow(h, key, st = lastState(h.view)) {
+  const r = st.needs.rows.find((x) => x.key === key);
+  h.view.webview._receive({ type: 'needsClear', key, at: r.upTo || r.time });
+}
+const ago = (h, seconds) => new Date(h.clock.t - seconds * 1000).toISOString();
+const said = (id, author, at, body = docOf([{ type: 'text', text: 'done' }])) => ({ id, author, created: at, updated: at, body });
+/** DEMO-2, under DEMO-1 in the tree, is read again with these comments, the last of them its update; `more` changed too. */
+async function reread(h, comments, o = {}, more = []) {
+  h.world.updated = [raw('DEMO-2', { parent: 'DEMO-1', assignee: OTHER, updated: comments.at(-1).created, ...o }), ...more];
+  h.world.comments = { ...h.world.comments, 'DEMO-2': comments };
+  await ui.commands['jay.refresh']();
+  await settle(80);
+}
+const lines = (st) => Object.keys(st.events).sort();   // the tickets whose lines are lit
+const mentionIds = (st) => st.conf.mentions.map((m) => m.id).sort();
+const otherWindow = (dir) => createNeedsStore({ dir, watch: () => ({ close() {}, on() {} }) });
+
+test("One alert: Clear ends the alert on the ticket's own line at once, and on the lines above it; a newer mention lights it again", async () => {
+  const h = start();
+  await settle();
+  h.clock.t += 120000;
+  const first = said('1', OTHER, ago(h, 30), mentionsMe);
+  await reread(h, [first]);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [['DEMO-1', 'DEMO-2'], 1]);
+  clearRow(h, 'jira:DEMO-2');
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [[], 0], 'at once');
+  await settle(250);
+  assert.deepStrictEqual(lines(lastState(h.view)), []);
+  assert.strictEqual(seenAt(h, 'DEMO-2'), null, 'cleared is not opened: seen.json also says which tickets he opened last');
+  h.clock.t += 120000;
+  await reread(h, [first, said('2', OTHER, ago(h, 30), mentionsMe)]);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [['DEMO-1', 'DEMO-2'], 1]);
+});
+
+test('One alert: Clear covers the row he saw: a mention read since the page was drawn stays, and lights its line', async () => {
+  const h = start();
+  await settle();
+  h.clock.t += 120000;
+  const first = said('1', OTHER, ago(h, 30), mentionsMe);
+  await reread(h, [first]);
+  const drawn = lastState(h.view);   // the page holds a new state while a mouse button is down
+  h.clock.t += 120000;
+  await reread(h, [first, said('2', OTHER, ago(h, 30), mentionsMe)]);
+  clearRow(h, 'jira:DEMO-2', drawn);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).rows.map((r) => r.time)], [['DEMO-1', 'DEMO-2'], [ago(h, 30)]]);
+  clearRow(h, 'jira:DEMO-2');
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [[], 0]);
+});
+
+test('One alert: a mention that an edit adds lights the line, though he had cleared or answered the comment by then', async () => {
+  const his = { parent: 'DEMO-1', assignee: ME };
+  for (const answers of [false, true]) {
+    const h = start({ world: { children: [raw('DEMO-2', his)] } });
+    await settle();
+    h.clock.t += 120000;
+    const talk = [said('1', OTHER, ago(h, 50))];
+    await reread(h, talk, his);
+    assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).rows.map((r) => r.why)], [['DEMO-1', 'DEMO-2'], ['comment']]);
+    if (answers) { talk.push(said('2', ME, ago(h, 30))); await reread(h, talk, his); } else clearRow(h, 'jira:DEMO-2');
+    assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [[], 0]);
+    h.clock.t += 120000;
+    talk[0] = { ...talk[0], updated: ago(h, 20), body: mentionsMe };
+    await reread(h, talk, { ...his, updated: ago(h, 20) });
+    assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [['DEMO-1', 'DEMO-2'], 0], 'an edit brings no row back');
+    h.api.dispose();
+  }
+});
+
+test("One alert: Clear covers all the ticket's line showed: an automation's comment since the row's, and an epic's mark as new", async () => {
+  const his = { parent: 'DEMO-1' };   // DEMO-2, his ticket
+  const h = start({ world: { children: [raw('DEMO-2', his)] } });
+  await settle();
+  h.clock.t += 120000;
+  const epic = raw('DEMO-9', { epic: true, updated: ago(h, 40) });
+  h.world.epics.DEMO.push(epic); h.world.mine = [raw('DEMO-2', his), epic];
+  h.world.changelog = { 'DEMO-9': [{ id: 'h1', author: OTHER, created: ago(h, 40), items: [{ field: 'assignee', from: null, to: ME.accountId }] }] };
+  // once more: Needs you's own read of the ticket, which tells an automation from a person as the tree's doesn't
+  const talk = [said('1', OTHER, ago(h, 30)), said('2', BOT, ago(h, 20))];
+  const read = async () => { await reread(h, talk, { assignee: ME }, [epic]); await ui.commands['jay.refresh'](); await settle(80); };
+  await read();
+  let st = lastState(h.view);
+  assert.deepStrictEqual(st.events, { 'DEMO-1': { mention: false, bold: true, newEpic: false }, 'DEMO-2': { mention: false, bold: true, newEpic: false },
+    'DEMO-9': { mention: false, bold: true, newEpic: true } });
+  assert.deepStrictEqual(needsOf(h).rows.map((r) => [r.key, r.why, r.time]), [['jira:DEMO-2', 'comment', ago(h, 30)], ['jira:DEMO-9', 'assigned', ago(h, 40)]]);
+  clearRow(h, 'jira:DEMO-9');
+  assert.deepStrictEqual(lines(lastState(h.view)), ['DEMO-1', 'DEMO-2'], 'its own line alone');
+  clearRow(h, 'jira:DEMO-2');
+  assert.deepStrictEqual(lines(lastState(h.view)), []);
+  // the automation's next one lights the line, as before; it is no row
+  h.clock.t += 120000;
+  talk.push(said('3', BOT, ago(h, 20)));
+  await read();
+  st = lastState(h.view);
+  assert.deepStrictEqual([lines(st), st.needs.count], [['DEMO-1', 'DEMO-2'], 0]);
+  // a comment on the epic is a row, and lights its line: the mark as new that he cleared doesn't come back with it
+  h.clock.t += 120000;
+  Object.assign(epic.fields, { updated: ago(h, 20) });
+  h.world.comments = { ...h.world.comments, 'DEMO-9': [said('9', OTHER, ago(h, 20))] };
+  await read();
+  st = lastState(h.view);
+  assert.deepStrictEqual([st.events['DEMO-9'], st.needs.rows.map((r) => [r.key, r.why])], [{ mention: false, bold: true, newEpic: false }, [['jira:DEMO-9', 'comment']]]);
+});
+
+test("One alert: his answer made in Jira itself ends the line's alert as that read finds it; a mention he had answered by then never lights it", async () => {
+  const h = start();
+  await settle();
+  h.clock.t += 120000;
+  const talk = [said('1', OTHER, ago(h, 30), mentionsMe)];
+  await reread(h, talk);
+  assert.deepStrictEqual(lines(lastState(h.view)), ['DEMO-1', 'DEMO-2']);
+  h.clock.t += 120000;
+  talk.push(said('2', ME, ago(h, 30)));
+  await reread(h, talk);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [[], 0]);
+  h.clock.t += 120000;
+  talk.push(said('3', OTHER, ago(h, 50), mentionsMe), said('4', ME, ago(h, 30)));
+  const n = statesOf(h.view).length;
+  await reread(h, talk, {}, [raw('DEMO-3', { parent: 'DEMO-1', assignee: OTHER, updated: ago(h, 30) })]);
+  await settle(250);
+  const drawn = statesOf(h.view).slice(n);
+  assert.ok(drawn.length > 0);
+  assert.deepStrictEqual(drawn.map(lines).filter((l) => l.length), [], 'not for a moment');
+});
+
+test("One alert: what his change in Jira answers leaves the ticket's line quiet; a question from before it is the row again, and keeps the line lit", async () => {
+  const BEN = { accountId: 'acc-ben', displayName: 'Ben Doe', accountType: 'atlassian' }, his = { parent: 'DEMO-1', assignee: ME, reporter: ME };
+  for (const asked of [true, false]) {
+    const h = start({ world: { children: [raw('DEMO-2', his)] } });
+    await settle();
+    h.clock.t += 600000;
+    // Ben gives it to him with a word; before that, someone else had asked something
+    const talk = [...(asked ? [said('1', OTHER, ago(h, 500), docOf([{ type: 'text', text: 'which account?' }]))] : []), said('2', BEN, ago(h, 50))];
+    const history = [{ id: 'h1', author: BEN, created: ago(h, 60), items: [{ field: 'assignee', from: null, to: ME.accountId }] }];
+    Object.assign(h.world, { changelog: { 'DEMO-2': history }, mine: [raw('DEMO-2', his)] });
+    // once more: Needs you's own read of the ticket, which has its history
+    const read = async (o) => { await reread(h, talk, { ...his, ...o }); await ui.commands['jay.refresh'](); await settle(80); };
+    const rows = () => needsOf(h).rows.map((r) => [r.why, r.text]);
+    await read();
+    assert.deepStrictEqual([lines(lastState(h.view)), rows()], [['DEMO-1', 'DEMO-2'], [['assigned', 'done']]]);
+    // he sets its status in Jira
+    h.clock.t += 120000;
+    history.push({ id: 'h2', author: ME, created: ago(h, 30), items: [{ field: 'status', from: '1', to: '3' }] });
+    await read({ updated: ago(h, 30) });
+    assert.deepStrictEqual([lines(lastState(h.view)), rows()], asked ? [['DEMO-1', 'DEMO-2'], [['comment', 'which account?']]] : [[], []]);
+    // and answers there
+    h.clock.t += 120000;
+    talk.push(said('3', ME, ago(h, 30)));
+    await read();
+    assert.deepStrictEqual([lines(lastState(h.view)), rows()], [[], []]);
+    h.api.dispose();
+  }
+});
+
+test("One alert: a Clear in another window ends the line's alert here too", async () => {
+  const h = start();
+  await settle();
+  h.clock.t += 120000;
+  await reread(h, [said('1', OTHER, ago(h, 30), mentionsMe)]);
+  assert.deepStrictEqual(lines(lastState(h.view)), ['DEMO-1', 'DEMO-2']);
+  otherWindow(h.needsDir).put({ key: 'jira:DEMO-2', clearedAt: ago(h, 30), clickedAt: ago(h, 0) });
+  await settle(400);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [[], 0]);
+});
+
+test("One alert: a Confluence mention cleared in Needs you leaves Mentions at once, in a comment or in the page's text; one Mentions finds only after the click never shows", async () => {
+  // Mentions' own search; Needs you's asks for the last minutes
+  const mentionsSearch = (p, u) => (p === '/rest/api/search' && u.searchParams.get('cql') === 'mention = currentUser() order by lastmodified desc' ? new Response('{}', { status: 500 }) : null);
+  const at = (h, s) => new Date(h.clock.t + s * 1000).toISOString();
+  for (const late of [false, true]) {
+    const world = confNeedsWorld(), [inComment] = world.mentionHits;
+    Object.assign(world.wikiPages, { '/api/v2/pages/1002/footer-comments': { results: [], _links: {} }, '/api/v2/pages/1002/inline-comments': { results: [], _links: {} } });
+    const h = start({ confluence: true, world: { ...world, mentionHits: [] } });
+    await settle(120);
+    if (late) h.world.wikiFail = mentionsSearch;
+    h.clock.t += 60000;
+    h.world.mentionHits = [chit('1002', { title: 'Plan', at: at(h, -20) }), inComment];
+    h.timers.fire(); await settle(120);
+    assert.deepStrictEqual(needsOf(h).rows.map((r) => r.key), ['conf:1002', 'conf:1001']);
+    assert.deepStrictEqual(mentionIds(lastState(h.view)), late ? [] : ['1002', '5001']);
+    clearRow(h, 'conf:1001');
+    assert.deepStrictEqual(mentionIds(lastState(h.view)), late ? [] : ['1002'], 'at once, and its own page alone');
+    clearRow(h, 'conf:1002');
+    const n = statesOf(h.view).length;
+    assert.deepStrictEqual(mentionIds(lastState(h.view)), []);
+    // the page is edited again, then Mentions looks
+    h.world.mentionHits = [chit('1002', { title: 'Plan', at: at(h, 30) }), inComment];
+    delete h.world.wikiFail;
+    h.clock.t += 60000;
+    h.timers.fire(); await settle(120);
+    assert.ok(statesOf(h.view).length > n);
+    assert.deepStrictEqual(statesOf(h.view).slice(n).map(mentionIds).filter((l) => l.length), []);
+    // a newer mention on a page he cleared shows in both
+    h.clock.t += 60000;
+    const newer = pageComment('5002', OTHER.accountId, mentionsMe);
+    newer.version.createdAt = at(h, -10);
+    h.world.wikiPages['/api/v2/pages/1001/footer-comments'].results.push(newer);
+    h.world.wikiPages['/api/v2/footer-comments/5002/children'] = { results: [], _links: {} };
+    h.world.mentionHits = [chit('5002', { type: 'comment', title: 'Re: Demo Home', container: '1001', at: at(h, -10) }), ...h.world.mentionHits];
+    h.timers.fire(); await settle(120);
+    assert.deepStrictEqual([needsOf(h).rows.map((r) => r.key), mentionIds(lastState(h.view))], [['conf:1001'], ['5002']]);
+    h.api.dispose();
+  }
+});
+
+test('One alert: a mention that only Mentions finds, after he cleared its page, is listed: nothing else has told him of it', async () => {
+  const world = confNeedsWorld(), [first] = world.mentionHits;
+  const h = start({ confluence: true, world: { ...world, mentionHits: [] } });
+  await settle(120);
+  h.clock.t += 60000;
+  h.world.mentionHits = [first];
+  h.timers.fire(); await settle(120);
+  clearRow(h, 'conf:1001');
+  assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [0, []]);
+  // in a reply to a reply, which Needs you doesn't read
+  h.clock.t += 60000;
+  h.world.mentionHits = [chit('5003', { type: 'comment', title: 'Re: Demo Home', container: '1001', at: ago(h, 10) }), first];
+  h.timers.fire(); await settle(120);
+  assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [0, ['5003']]);
+});
+
+test("One alert: on a page with two threads, his reply in Confluence ends the line of its own thread's mention alone, and his next one the other's", async () => {
+  const at = (h, s) => new Date(h.clock.t + s * 1000).toISOString();
+  const wrote = (id, who, when, body) => { const c = pageComment(id, who.accountId, body); c.version.createdAt = when; return c; };
+  const all = (results) => ({ results, _links: {} });
+  // each way round, and whether anything here had found the mentions before his first reply
+  for (const [first, second] of [[1, 2], [2, 1]]) for (const late of [false, true]) {
+    const h = start({ confluence: true, world: { ...confNeedsWorld(), mentionHits: [] } });
+    await settle(120);
+    h.clock.t += 60000;
+    // two such pages: the threads of 1001 are 10011 and 10012, those of 1002 are 10021 and 10022
+    const pages = ['1001', '1002'], ids = (...ns) => pages.flatMap((page) => ns.map((n) => page + n)), asked = [null, at(h, -50), at(h, -40)], replies = {};
+    for (const page of pages) {
+      h.world.wikiPages[`/api/v2/pages/${page}/footer-comments`] = all([1, 2].map((n) => wrote(page + n, OTHER, asked[n], mentionsMe)));
+      h.world.wikiPages[`/api/v2/pages/${page}/inline-comments`] = all([]);
+      for (const n of [1, 2]) {
+        h.world.wikiPages[`/api/v2/footer-comments/${page + n}/children`] = all(replies[page + n] = []);
+        h.world.mentionHits.push(chit(page + n, { type: 'comment', title: 'Re: a page', container: page, at: asked[n] }));
+      }
+    }
+    const reply = (n) => { for (const id of ids(n)) replies[id].push(wrote(id + '0', ME, at(h, -5), docOf([{ type: 'text', text: 'done' }]))); };
+    const look = async () => { h.clock.t += 60000; h.timers.fire(); await settle(200); };
+    const showing = () => [needsOf(h).count, mentionIds(lastState(h.view))], what = `thread ${first} first, ${late ? 'before' : 'after'} any look`;
+    if (late) reply(first);
+    await look();
+    // from here on Needs you's own search, which asks for the last minutes, has nothing of the pages: the sweep reads them
+    h.world.wikiFail = (p, u) => (p === '/rest/api/search' && / AND lastmodified >= /.test(u.searchParams.get('cql')) ? new Response('{"results":[]}') : null);
+    if (!late) {
+      assert.deepStrictEqual(showing(), [2, ids(1, 2)], what);
+      reply(first);
+      await look();
+    }
+    assert.deepStrictEqual(showing(), [0, ids(second)], what);
+    reply(second);
+    await look();
+    assert.deepStrictEqual(showing(), [0, []], what);
+    h.api.dispose();
+  }
+});
+
+test("One alert: his comment on the page's own tab here ends its mention's line, also when Mentions finds that only afterwards", async () => {
+  const h = start({ confluence: true, world: { ...confNeedsWorld(), mentionHits: [] } });
+  await settle(120);
+  h.world.wikiFail = (p, u) => (p === '/rest/api/search' && u.searchParams.get('cql') === 'mention = currentUser() order by lastmodified desc' ? new Response('{}', { status: 500 }) : null);
+  h.world.mentionHits = confNeedsWorld().mentionHits;
+  h.clock.t += 60000;
+  h.timers.fire(); await settle(120);
+  assert.deepStrictEqual([needsOf(h).rows.map((r) => r.commentId), mentionIds(lastState(h.view))], [['5001'], []]);
+  await ui.commands['jay.openPage'](PAGE_URL);
+  const panel = ui.panels.filter((p) => p.viewType === 'jay.page').at(-1);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  h.api.state.conf.writer = { pending: () => false, addComment: async () => ({ ok: true, value: {} }) };
+  panel.webview._receive({ type: 'comment', adf: docOf([{ type: 'text', text: 'done' }]) }); await settle();
+  panel.dispose();
+  assert.strictEqual(needsOf(h).count, 0);
+  const n = statesOf(h.view).length;
+  delete h.world.wikiFail;
+  h.clock.t += 60000;
+  h.timers.fire(); await settle(120);
+  assert.ok(statesOf(h.view).length > n);
+  assert.deepStrictEqual(statesOf(h.view).slice(n).map(mentionIds).filter((l) => l.length), []);
+});
+
+test('One alert: a Sign Out lights nothing he had cleared again, not for a moment', async () => {
+  const h = start({ confluence: true, world: { ...confNeedsWorld(), mentionHits: [] } });
+  await settle(120);
+  h.world.mentionHits = confNeedsWorld().mentionHits;
+  h.clock.t += 120000;
+  h.timers.fire();
+  await reread(h, [said('1', OTHER, ago(h, 30), mentionsMe)]);
+  await settle(120);
+  assert.deepStrictEqual([lines(lastState(h.view)), mentionIds(lastState(h.view))], [['DEMO-1', 'DEMO-2'], ['5001']]);
+  clearRow(h, 'jira:DEMO-2'); clearRow(h, 'conf:1001');
+  assert.deepStrictEqual([lines(lastState(h.view)), mentionIds(lastState(h.view))], [[], []]);
+  const n = statesOf(h.view).length;
+  await ui.commands['jay.signOut']();
+  await settle(250);
+  const drawn = statesOf(h.view).slice(n);
+  assert.ok(drawn.length > 0);
+  assert.deepStrictEqual(drawn.filter((st) => lines(st).length || (st.conf && st.conf.mentions && st.conf.mentions.length)), []);
+});
+
+test("One alert: with the folder another account's, the lines go by what he opened alone", async () => {
+  const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-config-'));
+  const theirs = otherWindow(path.join(configDir, 'jira', 'needs'));
+  theirs.account('acc-someone-else');
+  theirs.put({ key: 'jira:DEMO-2', kind: 'jira', id: 'DEMO-2', clearedAt: '2027-02-01T00:00:00.000Z', clickedAt: '2027-02-01T00:00:00.000Z' });
+  const h = start({ configDir });
+  await settle();
+  h.clock.t += 120000;
+  await reread(h, [said('1', OTHER, ago(h, 30), mentionsMe)]);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [['DEMO-1', 'DEMO-2'], 0]);
+});
+
+test('One alert: after a sign-in as another account, the lines follow that account\'s Clears', async () => {
+  const CY = { accountId: 'acc-cy', displayName: 'Cy Other', emailAddress: 'cy@example.com' };
+  const h = start({ stored: { 'jay.mode': 'all' } });   // none of the tickets is hers
+  await settle();
+  h.world.me = CY;
+  ui.setConfig('jira.site', SITE); await settle(80);
+  h.clock.t += 120000;
+  await reread(h, [said('1', OTHER, ago(h, 30), docOf([{ type: 'mention', attrs: { id: CY.accountId, text: '@Cy' } }]))]);
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [['DEMO-1', 'DEMO-2'], 1]);
+  clearRow(h, 'jira:DEMO-2');
+  assert.deepStrictEqual([lines(lastState(h.view)), needsOf(h).count], [[], 0]);
+});
+
+test("One alert: after a sign-in as another account, Mentions follows that account's Clears", async () => {
+  const CY = { accountId: 'acc-cy', displayName: 'Cy Other', emailAddress: 'cy@example.com' };
+  const world = confNeedsWorld(), found = world.mentionHits;
+  world.wikiPages['/api/v2/pages/1001/footer-comments'].results = [pageComment('5001', OTHER.accountId, docOf([{ type: 'mention', attrs: { id: CY.accountId, text: '@Cy' } }]))];
+  const h = start({ confluence: true, world: { ...world, mentionHits: [] } });
+  await settle(120);
+  h.world.me = CY;
+  ui.setConfig('jira.site', SITE); await settle(120);
+  h.clock.t += 60000;
+  h.world.mentionHits = found;
+  h.timers.fire(); await settle(120);
+  assert.deepStrictEqual([needsOf(h).rows.map((r) => r.key), mentionIds(lastState(h.view))], [['conf:1001'], ['5001']]);
+  clearRow(h, 'conf:1001');
+  assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [0, []]);
 });

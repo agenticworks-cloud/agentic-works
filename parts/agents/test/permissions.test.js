@@ -391,7 +391,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
     // the new places (note 131), the lists of what needs him (note 630) at the top beside the current files
     ...['teams', 'jira', 'confluence', 'email'].map((k) => `.cache/agentic-works/current.${k}`),
     '.cache/agentic-works/current-pr.md', '.cache/agentic-works/current-commit.md',
-    '.cache/agentic-works/needs-you.teams', '.cache/agentic-works/needs-you.email',
+    '.cache/agentic-works/needs-you.teams', '.cache/agentic-works/needs-you.email', '.cache/agentic-works/chat-names.teams',
     '.cache/agentic-works/copies/teams/chats/Mia Lee 0a1b2c.teams', '.cache/agentic-works/copies/teams/channels/Acme Works › General 3c4d5e.teams',
     '.cache/agentic-works/copies/jira/issues/ACME-12.jira', '.cache/agentic-works/copies/jira/pages/Team notes-1234.confluence',
     '.cache/agentic-works/copies/email/threads/Nightly job failed 0a1b2c.email',
@@ -405,6 +405,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
   for (const c of COPIES) assert.deepStrictEqual(ask('Read', { file_path: path.join(HA, c) }), yes, c);
   assert.deepStrictEqual(ask('Read', { file_path: '~/.chirp/chats/Mia Lee 0a1b2c.teams' }), yes, 'named from ~');
   assert.deepStrictEqual(ask('Grep', { pattern: 'Mia', path: chat }), yes, 'a search of one copy');
+  assert.deepStrictEqual(ask('Grep', { pattern: 'amber.?relay', path: '~/.cache/agentic-works/chat-names.teams', '-i': true, output_mode: 'content' }), yes, 'the search skill\x27s look at the chat names (note 242)');
   // listing the folders they are in: names only
   assert.deepStrictEqual(ask('Glob', { pattern: `${HA}/.chirp/chats/*0a1b2c*` }), yes, 'a Glob from their folder');
   assert.deepStrictEqual(ask('Glob', { pattern: '**/pr-*.md', path: `${HA}/.cache/agentic-works/repo-pages` }), yes, 'a Glob in it');
@@ -430,7 +431,7 @@ assert.strictEqual(P.describeAllowed('Bash', { command: 'ls /a' }, '/a', ''), 'B
     '.cache/agentic-works/copies/teams/old.teams', '.cache/agentic-works/copies/jira/issues/x.confluence', '.cache/agentic-works/copies/jira/pages/x.jira',
     '.cache/agentic-works/copies/repos/acme/pr-1.md', '.cache/agentic-works/copies/repos/acme/widgets/notes.md', '.cache/agentic-works/copies/email/threads/x.jira',
     // a list's name no part writes; and the lists where a build from before wrote them, which asked then too
-    '.cache/agentic-works/needs-you.jira', '.chirp/needs-you.teams', '.cache/agentic-works/email/needs-you.email']) {
+    '.cache/agentic-works/needs-you.jira', '.cache/agentic-works/chat-names.email', '.chirp/needs-you.teams', '.cache/agentic-works/email/needs-you.email']) {
     assert.strictEqual(ask('Read', { file_path: file(rel) }), null, rel);
   }
   assert.strictEqual(ask('Read', { file_path: `${HA}/.chirp/chats/not there.teams` }), null, 'not there');

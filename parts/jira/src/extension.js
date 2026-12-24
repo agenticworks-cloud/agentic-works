@@ -27,7 +27,7 @@ const { createNeedsCheck } = require('./needsCheck');
 const { createCounts } = require('./counts');
 const { hideText, holderFor } = require('./secretHide');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen');
-const { hideRecord } = require('./needsYou');
+const { hideRecord, doneTo, mentionOver } = require('./needsYou');
 
 const NEEDS_MS = 2 * 60 * 1000;    // Needs you's poll (note 621)
 const SWEEP_MS = 15 * 60 * 1000;   // and its sweep, which re-reads every row's ticket or page
@@ -232,12 +232,14 @@ function activate(context, deps = {}) {
   const counts = createCounts({ dir: path.join(configDir, 'jira', 'counts'), now });
   const needs = createNeedsCheck({
     store: needsStore, now, log, counts, confluenceOn: () => cfg('confluence.enabled', true) !== false, hideSecrets: hideShort,
+    // the tickets' own lines and Mentions follow the records too (note 621, "One alert"), so all of it is drawn again
     onView: (v) => {
       needsView = { rows: v.rows, count: v.count, checked: v.checked };
       badgeView.badge = v.badge;
-      sidebar.update({ needs: needsState() });
+      render();
     },
   });
+  const newEvents = () => createEvents({ file: seenFile, now, doneTo: (key) => doneTo(needs.record('jira:' + key)) });
   const loader = createLoader({ api: apiRef, cacheDir: path.join(copiesDir, 'cache'), now, fields: WITH_DESCRIPTION });
   // one list of the copies this window shows, for the tickets' and the pages' mirrors: each instance writes the whole file
   const copiesOpen = createCopiesOpen({ part: 'jira', dir: deps.copiesOpenDir || (deps.home ? path.join(deps.home, 'copies-open') : undefined) });
@@ -259,7 +261,8 @@ function activate(context, deps = {}) {
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
-    onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter() });
+    onWrote: (pageId) => needs.answered('conf', pageId, { comment: true }), onReady: () => needsPoller.kickAfter(),
+    mentionOver: (hit, found) => mentionOver(needs.record('conf:' + hit.pageId), hit, found) });
 
   // Copies written before they were hidden go, once (the copy files only: seen.json and the cache stay); then the copies
   // no window shows any more (a window that died with tabs open), before any tab loads
@@ -369,7 +372,7 @@ function activate(context, deps = {}) {
   /** The account this sign-in is. Someone else than before: what jay holds in memory was theirs (seen.json on disk is this machine's and stays). */
   function becomeAccount(accountId) {
     if (s.account && s.account !== accountId) {
-      Object.assign(s, { view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: createEvents({ file: seenFile, now }) });
+      Object.assign(s, { view: null, fresh: false, mineKeys: new Set(), mineOkAt: null, events: newEvents() });
       conf.forget();
     }
     s.account = accountId;
@@ -459,7 +462,7 @@ function activate(context, deps = {}) {
     s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn, replaced: replaced(auth) }), auth); s.cleared = false;
     conf.build(auth);
     Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
-    if (!s.events) s.events = createEvents({ file: seenFile, now });
+    if (!s.events) s.events = newEvents();
     // the same sign-in as last time: show who it was, its projects and the cached tree now; myself() confirms it in the background
     const last = lastSession();
     if (last && last.fingerprint === fingerprint && typeof last.accountId === 'string') {
@@ -601,13 +604,13 @@ function activate(context, deps = {}) {
     stopAll();
     // Needs you: Sign Out, here or in another window, empties the shared folder (a lost sign-in keeps it: needSignIn)
     try { needsStore.wipe(); } catch (e) { log(e); }
-    needs.hide();
     tickets.disposeAll(); atlassian.clear(); conf.signOut();
     Object.assign(s, { running: false, starting: false, auth: null, api: null, writer: null, me: null, session: null, events: null, view: null, fresh: false,
       projects: [], trusted: null, remembered: false, mineKeys: new Set(), mineOkAt: null, error: null, notes: {}, cleared: true });
     setSignedIn(false);
     Object.assign(me, { accountId: null, displayName: null });
     mirror.clearAll(); periods.clear();
+    needs.hide();   // it draws the view too: with no tree left, no line lights again for want of its record
     render();
   }
 
@@ -638,6 +641,7 @@ function activate(context, deps = {}) {
       s.events.observe(i, comments, { meId: me.accountId, mineKeys });
       needs.fromComments(i, comments, me.accountId);   // Needs you judges what this read already has
     }
+    if (issues.length) needs.render();   // now, not when the folder is heard: a mention he has answered lights no line
     return true;
   }
 
@@ -741,7 +745,7 @@ function activate(context, deps = {}) {
     const g0 = s.gen;
     await ensureSession();
     if (!live(g0)) return;
-    await needs.sweep(needsArgs(g0));
+    await needs.sweep({ ...needsArgs(g0), litPages: conf.litPages });
     // the watched count (note 610): once a 15-minute slot across windows, after a sweep that didn't throw
     if (live(g0) && counts.once('jira.watched.' + Math.floor(now() / 900000))) await needs.watched(needsArgs(g0));
   }
@@ -814,7 +818,11 @@ function activate(context, deps = {}) {
 
   sidebar.onMessage((m) => {
     if (m.type === 'needsOpen') { openNeeds(m.key); return; }
-    if (m.type === 'needsClear') { if (typeof m.key === 'string' && /^(jira|conf):/.test(m.key)) needs.clear(m.key); return; }
+    if (m.type === 'needsClear') {
+      // with the time its row showed: what came in since isn't covered (needsCheck.js, clear)
+      if (typeof m.key === 'string' && /^(jira|conf):/.test(m.key) && typeof m.at === 'string' && Date.parse(m.at)) needs.clear(m.key, m.at);
+      return;
+    }
     if (conf.message(m)) return;
     if (m.type === 'connections') { Promise.resolve(vscode.commands.executeCommand('agenticWorks.connections', { row: 'jira' })).catch(log); return; }
     if (m.type === 'signIn') { (userCfg('signIn.tokenFile', '') ? signInTokenFile() : signIn()).catch(log); return; }

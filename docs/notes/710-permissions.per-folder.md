@@ -287,8 +287,10 @@ note [521](521-repo-tab.branch-and-commits.md#chat)); the Email part each email 
 `~/.chirp`, `~/.jay`, `~/.cache/agentic-works/repo-pages` and `~/.cache/agentic-works/email`, and those count too while
 it may run. A chat opened by an item's **Ask** link (note [224](224-tab.open-chat.md)) reads its copy first. A copy
 hides what the secret check's rules find, and is deleted when the last tab showing its item closes, in any window; the
-one in front stays until another of its kind comes to the front (note [721](721-secrets.copies.md)). They are in home's
-own dot folders, which no workspace covers, so every read asked ([Asked](#asked)).
+one in front stays until another of its kind comes to the front (note [721](721-secrets.copies.md)). The lists of what
+needs him (note [630](630-needs-you.ready-ahead.md)) and of his chats' names (note
+[242](242-search.everywhere.md#chat-names)), beside the ones in front, count as copies too. They are in home's own dot
+folders, which no workspace covers, so every read asked ([Asked](#asked)).
 
 - **Reading them is reading from Jira, Confluence, Teams, …** *(builder's call; Sean agreed)*: that switch decides,
   since 1.1.38 the central one, in every tab ([Which switches are whose](#split)); until then the one of the workspace

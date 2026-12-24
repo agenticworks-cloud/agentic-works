@@ -89,9 +89,9 @@ the top of `~/.cache/agentic-works/`; the parts' other copies are in its `copies
 from a part that is off; a window where the part is still on writes its copy again when an item comes to the front
 there. Uninstalling Agentic Works removes the secret check on what tools return (its program, and its entries in
 Claude Code's `~/.claude/settings.json`), Agentic Works' own skill (unless you edited it), those six copies of the
-item in front and the lists of what needs you beside them (`needs-you.teams`, `needs-you.email`); the company's
-skills stay. Uninstall then deletes the old folders (`~/.chirp`, `~/.jay`, `~/.cache/perch`, `~/.cache/kestrel`,
-`~/.local/share/perch`) once nothing older is installed or running.
+item in front, and beside them the lists of what needs you (`needs-you.teams`, `needs-you.email`) and the names of
+your Teams chats (`chat-names.teams`); the company's skills stay. Uninstall then deletes the old folders (`~/.chirp`,
+`~/.jay`, `~/.cache/perch`, `~/.cache/kestrel`, `~/.local/share/perch`) once nothing older is installed or running.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,

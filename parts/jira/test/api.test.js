@@ -61,8 +61,16 @@ test('comments returns the newest 50 oldest-first with total', async () => {
   const r = await api.comments('DEMO-12');
   assert.deepStrictEqual(r.comments.map((c) => c.id), ['301', '302', '303']); assert.strictEqual(r.total, 3);
   assert.deepStrictEqual(calls[0].q, { orderBy: '-created', maxResults: 50 });
-  assert.deepStrictEqual(r.comments[0], { id: '301', author: { accountId: 'acc-sam', displayName: 'Sam Lee' }, created: '2026-01-07T10:00:00.000+0000', updated: '2026-01-07T10:00:00.000+0000', body: { type: 'doc', version: 1, content: [] } });
+  assert.deepStrictEqual(r.comments[0], { id: '301', author: { accountId: 'acc-sam', displayName: 'Sam Lee', accountType: undefined, avatar: null }, created: '2026-01-07T10:00:00.000+0000', updated: '2026-01-07T10:00:00.000+0000', body: { type: 'doc', version: 1, content: [] } });
   const c = await api.comment('DEMO-12', '9'); assert.strictEqual(c.id, '9'); assert.strictEqual(calls[1].p, '/rest/api/3/issue/DEMO-12/comment/9');
+});
+test('every read of a comment says whether its author is an app, and has their photo', async () => {
+  const c = { id: '5', author: { accountId: 'a1', displayName: 'Automation', accountType: 'app', avatarUrls: { '48x48': 'https://example.com/a1.png' } }, created: iso(5), updated: iso(5), body: { type: 'doc' } };
+  const { api } = mk([{ comments: [c], total: 1 }, { comments: [c], total: 1 }, c]);
+  const who = { accountId: 'a1', displayName: 'Automation', accountType: 'app', avatar: 'https://example.com/a1.png' };
+  assert.deepStrictEqual((await api.comments('ACME-1')).comments[0].author, who);
+  assert.deepStrictEqual((await api.commentsSince('ACME-1', iso(0)))[0].author, who);
+  assert.deepStrictEqual((await api.comment('ACME-1', '5')).author, who);
 });
 test('transitions marks hasScreen', async () => {
   const { api, calls } = mk([fx('transitions')]);

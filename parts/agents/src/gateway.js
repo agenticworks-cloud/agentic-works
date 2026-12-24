@@ -131,12 +131,13 @@ function gatewaySettings(env, baseUrl) {
 
 /**
  * What a pinned gateway also sets in settings.json and a tab off it must not keep: the model slots, which name the
- * gateway's own models (a gateway's login script may point the Opus, Sonnet and Haiku slots at its routes) that the
- * subscription and Bedrock refuse, and the gateway's switch-off of Anthropic's betas.
+ * gateway's own models (a gateway's login script may point the Opus, Sonnet, Haiku and Fable slots at its routes) that
+ * the subscription and Bedrock refuse, and the gateway's switch-off of Anthropic's betas. Claude Code has a slot for each
+ * of its aliases: test/gateway.test.js checks that none is missing here.
  */
 const OFF_GATEWAY_VARS = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL',
-  'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'];
+  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL',
+  'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'];
 
 /**
  * The switch a gateway's setup also throws, since a gateway serves none of it: Claude Code's side traffic (feature flags,
