@@ -35,8 +35,8 @@
 set -u
 
 # Agentic Works' version and its .vsix's SHA-256: written in by `make release`. A copy without them refuses the Agentic Works step.
-AGENTIC_WORKS_VERSION="1.1.55"
-AGENTIC_WORKS_SHA256="3d085fbf33a0a72352fcc374facd525f38014cec478e301aac48b1fb1a79847c"
+AGENTIC_WORKS_VERSION="1.1.56"
+AGENTIC_WORKS_SHA256="a66ba6b78a390fcad58e4a62099d23e6da31259d637e774b57cacabce5266ba8"
 AGENTIC_WORKS_ID="agenticworks.agentic-works"
 AGENTIC_WORKS_VSIX_URL=${AGENTIC_WORKS_INSTALL_VSIX_URL:-"https://github.com/agenticworks-cloud/agentic-works/releases/download/v$AGENTIC_WORKS_VERSION/agentic-works-$AGENTIC_WORKS_VERSION.vsix"}
 LATEST_INSTALLER="https://github.com/agenticworks-cloud/agentic-works/releases/latest/download/agentic-works-install.sh"
@@ -1777,7 +1777,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 EXIT_DONE, EXIT_ERROR, EXIT_SKIPPED = 0, 1, 2
 
@@ -1797,6 +1797,13 @@ WANTED_SETTINGS = {
 }
 # --codebase-search: the installer's question answered yes (default); added only when absent, like the rest
 CODEBASE_SEARCH = {"agents.codebaseIndex.enabled": True}
+# Written once, then the user's. VS Code takes a setting put back to its default (from a menu, the title bar's
+# right-click or the Settings editor) out of settings.json, which looks like one never written: the status bar and the
+# layout icons, turned back on, were hidden again by every update (found 2026-12-22; note 810). So the names of those
+# written, or found there, are kept in SETTINGS_RECORD, beside the settings.json they are about, and one gone since
+# stays gone. The rest is no matter of taste, and is put back when absent: the terminal's env and a Teams app.
+WRITTEN_ONCE = set(WANTED_SETTINGS) | set(CODEBASE_SEARCH)
+SETTINGS_RECORD = "globalStorage/agenticworks.agentic-works/installer.json"  # {"settings": [names]}
 # --teams-app <clientId>:<tenant>: a company's own Microsoft app for the Teams part's sign-in, added only when absent
 TEAMS_APP_KEYS = ("teams.signIn.clientId", "teams.signIn.tenant")
 TERMINAL_ENV_KEY = "terminal.integrated.env.linux"  # AGENTIC_WORKS_TERMINAL_BIN: its `code` first on the PATH
@@ -2101,9 +2108,10 @@ def extensions_dir() -> Path:
     return Path(override) if override else Path.home() / ".vscode" / "extensions"
 
 
-def merge_settings(text: str, wanted: dict, upgrade: Optional[dict] = None) -> Optional[str]:
-    """Add the wanted keys that are absent, and put the wanted value in place of one an earlier installer wrote
-    (upgrade: key -> that value, exactly; any other value is the user's); None when the text is not plain JSON (JSONC).
+def merge_settings(text: str, wanted: dict, upgrade: Optional[dict] = None, seen: Iterable[str] = ()) -> Optional[str]:
+    """Add the wanted keys that are absent, but not one seen there before (the user took it out: settings_seen), and
+    put the wanted value in place of one an earlier installer wrote (upgrade: key -> that value, exactly; any other
+    value is the user's); None when the text is not plain JSON (JSONC).
 
     When nothing changes the text is returned unchanged, so callers can detect a no-op by equality.
     """
@@ -2117,7 +2125,7 @@ def merge_settings(text: str, wanted: dict, upgrade: Optional[dict] = None) -> O
     else:
         data = {}
     old = upgrade or {}
-    missing = {k: v for k, v in wanted.items() if k not in data or (k in old and data[k] == old[k])}
+    missing = {k: v for k, v in wanted.items() if (k in old and data[k] == old[k] if k in data else k not in seen)}
     if not missing and text.strip():
         return text
     data.update(missing)
@@ -2162,6 +2170,56 @@ def _has_any(text: str, keys: tuple) -> bool:
     return isinstance(data, dict) and any(k in data for k in keys)
 
 
+def _kept(path: Path, name: str, kind: type) -> Union[dict, list, str]:
+    """What a JSON file keeps under name; an empty one of that kind when it keeps none, or can't be read."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")).get(name)
+    except (OSError, ValueError, AttributeError):
+        value = None
+    return value if isinstance(value, kind) else kind()
+
+
+def _own_choices() -> List[dict]:
+    """What Agentic Works noted as the user's own choices in this VS Code (src/companyChoices.js, note 822): since 1.1.55
+    in a record for each install, a profile or a browser, which names the User folder whose settings it is about; in
+    1.1.51 to 1.1.54 in one for every VS Code of the home, which names none."""
+    kept = Path.home() / ".config" / "agentic-works"
+
+    def about_this_one(record: Path) -> bool:
+        folder = _kept(record, "userDir", str)
+        try:
+            return not folder or os.path.samefile(folder, str(user_dir()))
+        except (OSError, ValueError):  # gone, or no path at all
+            return False
+
+    records = [kept / "own-choices.json"] + list((kept / "own-choices").glob("*.json"))
+    return [_kept(r, "chosen", dict) for r in records if about_this_one(r)]
+
+
+def settings_seen(record: Path, text: str) -> set:
+    """The WRITTEN_ONCE keys that settings.json (its text) has had: those the record names, and a look key for which
+    Agentic Works noted another value as the user's own choice, as an installer from before the record left none. None
+    for a settings.json deleted or without a word in it: it starts over. One left with `{}` doesn't: that is what
+    taking out every line of the look leaves."""
+    if not text.strip():
+        return set()
+    noted, chosen = _kept(record, "settings", list), _own_choices()
+    return {k for k in WRITTEN_ONCE if k in noted} | {
+        k for k, v in WANTED_SETTINGS.items() if any(c.get(k, v) != v for c in chosen)}
+
+
+def remember_settings(record: Path, keys: Iterable[str]) -> None:
+    """Write the record when it says something else. One that can't be written is only a line in the installer's log:
+    the settings are in, and the next run tries again."""
+    names = sorted(keys)
+    if _kept(record, "settings", list) == names:
+        return
+    try:
+        _write_atomic(record, json.dumps({"settings": names}, indent=4) + "\n")
+    except OSError as exc:
+        print(f"agentic-works-install-helper: {record}: {exc}", file=sys.stderr)
+
+
 REWRITE_MAX = 60.0  # seconds: the longest --rewrite waits
 
 
@@ -2172,13 +2230,15 @@ def _write_again(path: Path) -> None:
 
 
 def cmd_vscode_settings(args: argparse.Namespace) -> int:
-    """Merge the wanted keys into VS Code user settings.json without overwriting a key or rewriting JSONC.
+    """Merge the wanted keys into VS Code user settings.json without overwriting a key, writing one again that the user
+    put back to VS Code's default (WRITTEN_ONCE), or rewriting JSONC.
 
     --rewrite SECONDS, for the settings of a profile whose window VS Code opened during this run: that window misses a
     settings.json written before it watches the file, about a second after it opens (VS Code 1.129, 2026-11-28). So
     wait that long (the rest of the time the installer gives the window) and write the file though nothing in it
     changes; what is said stays what a run without it says."""
-    path = target_dir() / "settings.json"
+    folder = target_dir()
+    path, record = folder / "settings.json", folder / SETTINGS_RECORD
     wanted = dict(WANTED_SETTINGS)
     if args.codebase_search:
         wanted.update(CODEBASE_SEARCH)
@@ -2209,7 +2269,8 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
         # the two go together: either already set keeps both as they are, so an app never meets another's tenant
         if pair and not _has_any(text, TEAMS_APP_KEYS):
             wanted.update(pair)
-        merged = merge_settings(text, wanted, upgrade)
+        seen = settings_seen(record, text)
+        merged = merge_settings(text, wanted, upgrade, seen)
     except UnicodeDecodeError:
         merged = None
     if merged is None:
@@ -2219,14 +2280,21 @@ def cmd_vscode_settings(args: argparse.Namespace) -> int:
         for key, value in wanted.items():
             print(f"    {json.dumps(key)}: {json.dumps(value)},")
         return EXIT_SKIPPED
-    if merged == text:
-        if again:
-            _write_again(path)
-        print("already set")
-        return EXIT_DONE
-    _write_atomic(path, merged)
-    if args.codebase_search and "agents.codebaseIndex.enabled" not in json.loads(text.strip() or "{}"):
-        print("codebase search added")  # the installer's cue for its hint; a value already there was kept
+    now = json.loads(merged)
+    if merged != text:
+        _write_atomic(path, merged)
+    elif again:
+        _write_again(path)
+    remember_settings(record, seen | WRITTEN_ONCE.intersection(now))
+    # what the installer reads: whether the file had it all already, and what became of codebase search, if asked for
+    said = ["already set"] if merged == text else []
+    if args.codebase_search:
+        if now.get("agents.codebaseIndex.enabled") is not True:
+            said.append("codebase search left off")  # as the user turned it off; some setups ask for it at every run
+        elif not _has_any(text, tuple(CODEBASE_SEARCH)):
+            said.append("codebase search added")
+    if said:
+        print("; ".join(said))
     return EXIT_DONE
 
 
@@ -2732,7 +2800,7 @@ look_step() {  # $1 = step name, $2 = label, $3 = helper subcommand (and options
     return 0
   fi
   case $rc in
-    0) if [ "$HELPER_OUT" = "already set" ]; then step_end already; else step_end done "$4"; fi ;;
+    0) case $HELPER_OUT in "already set"*) step_end already ;; *) step_end done "$4" ;; esac ;;
     2)  # the reason is the first line; the lines after it (settings to add by hand) go under the step
       first=${HELPER_OUT%%$'\n'*}
       rest=""
@@ -2745,7 +2813,8 @@ look_step() {  # $1 = step name, $2 = label, $3 = helper subcommand (and options
   esac
 }
 
-apply_settings() {  # the look's keys, and codebase search when asked for, each only when absent; JSONC is left as it is
+apply_settings() {  # the look's keys, and codebase search when asked for, each once and only when absent; JSONC is left
+  # as it is
   local sub=vscode-settings settle=${AGENTIC_WORKS_INSTALL_SETTLE:-10} left
   [ "$CODEBASE_SEARCH" = 1 ] && sub="$sub --codebase-search"
   [ -n "$TEAMS_APP" ] && sub="$sub --teams-app $TEAMS_APP"  # checked by parse_args: no spaces in it
@@ -2759,9 +2828,12 @@ apply_settings() {  # the look's keys, and codebase search when asked for, each 
     sub="$sub --rewrite $left"
   fi
   look_step settings "Settings" "$sub" "added to settings.json" "couldn't write VS Code's settings; see $LOG"
-  if [ "$STEP_RESULT" = done ] && [ "$HELPER_OUT" = "codebase search added" ]; then
-    step_say "codebase search is on; to search by meaning too, run Agents: Install Codebase Search by Meaning in VS Code"
-  fi
+  case $STEP_RESULT:$HELPER_OUT in
+    done:"codebase search added")
+      step_say "codebase search is on; to search by meaning too, run Agents: Install Codebase Search by Meaning in VS Code" ;;
+    done:"codebase search left off"|already:*"; codebase search left off")
+      step_say "codebase search stays off, as it was turned off in VS Code; to turn it on, run Agents: Toggle Codebase Search there" ;;
+  esac
 }
 
 apply_icons() {  # the activity bar's icons, the editor title bar's buttons but Agents' two and the panel's Debug Console, only on a VS Code never started (its state.vscdb has no layout yet)
