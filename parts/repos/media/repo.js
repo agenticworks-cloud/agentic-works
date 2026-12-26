@@ -18,13 +18,14 @@
   const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
   const text = (h) => (typeof h === 'string' && h.trim() ? h : '');   // PR text, cleaned by the host
   const button = (attrs, label) => `<button type="button" class="link" ${attrs}>${label}</button>`;
-  // a button of the header drawn as an icon, named by its tooltip; the pins and Check Out's cloud as the sidebar draws
-  // them (media/page.js, which this page doesn't load: test/repoPage.test.js keeps the two alike)
+  // a button of the header drawn as an icon, named by its tooltip; the pins, Check Out's cloud and the ↓ as the sidebar
+  // draws them (media/page.js, which this page doesn't load: test/repoPage.test.js keeps the two alike)
   const icon = (attrs, title, drawn) => `<button type="button" class="link icon" ${attrs} title="${title}" aria-label="${title}">${drawn}</button>`;
   const svg = (body) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   const PIN = svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>');
   const UNPIN = svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>');
   const CLOUD = svg('<path d="M4.5 12.5a3 3 0 01-.3-6 4 4 0 017.6-.4 2.8 2.8 0 01.2 5.6"/><path d="M8 8v6M5.8 11.8L8 14l2.2-2.2"/>');
+  const DOWN = svg('<path d="M8 3v9.5M4.5 9L8 12.5 11.5 9"/>');
 
   /** When, as GitHub says it: "3 hours ago", "yesterday", "last week", then the date, with the year when not this one. */
   function ago(iso, now) {
@@ -47,22 +48,33 @@
   // after a verb: "commented 3 hours ago", "commented on Oct 19"
   const when = (iso, now) => { const a = ago(iso, now); return /^[A-Z]/.test(a) ? `on ${a}` : a; };
 
+  /** The ↓ of a copy GitHub has newer commits for, with how far behind it is; pulling… while it gets them. */
+  const pullLink = (b, copy) => (b.pulling ? '· pulling…' : button(`data-act="pullBranch" data-path="${esc(copy)}" title="Click to pull"`, DOWN + esc(b.text)));
+  /** Why the ↓ could not pull: the host's words, and the commits or files in the way, as the sidebar's box says it. */
+  function pullBox({ text, items, more, last }, copy) {
+    const each = [...items, ...(more ? [`and ${more} more`] : [])];
+    return `<div class="pullbox">${icon(`data-act="closePull" data-path="${esc(copy)}"`, 'Close', '×')}<div>${esc(text)}</div>`
+      + each.map((item) => `<div class="each">${esc(item)}</div>`).join('') + (last ? `<div>${esc(last)}</div>` : '') + '</div>';
+  }
+
   /**
-   * The repo, where it is checked out, and at the right its buttons: the chosen copy's pin and Check Out Another Copy,
-   * which its row in the sidebar had until they hid its branch (Sean, 2026-12-22), when the host says whether that copy
-   * is in Recent; then the refresh button and the repo on GitHub (not on a PR).
+   * The repo, where it is checked out, with the ↓ that pulls after its branch when GitHub has newer commits (note 510,
+   * "The arrow that pulls"), and at the right its buttons: the chosen copy's pin and Check Out Another Copy, which its
+   * row in the sidebar had until they hid its branch (Sean, 2026-12-22), when the host says whether that copy is in
+   * Recent; then the refresh button and the repo on GitHub (not on a PR). Under them, why the ↓ could not pull.
    */
   function headerHtml(header, onPr) {
     const h = header || {};
     const copies = Array.isArray(h.copies) ? h.copies : [];
     const place = String(h.place == null ? '' : h.place);
-    let where = `<span class="place">${esc(place)}</span>`;
+    const pull = h.behind ? ` ${pullLink(h.behind, h.copy)}` : '';
+    let where = `<span class="place">${esc(place)}${pull}</span>`;
     if (copies.length >= 2) {   // the chooser stands where the chosen copy's path was
       const chosen = copies.includes(h.copy) ? h.copy : null;
       const select = `<select class="copy" data-act="copy" title="Which copy" aria-label="Which copy">${copies.map((c) =>
         `<option value="${esc(c)}"${c === h.copy ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
       where = typeof chosen === 'string' && chosen && place.startsWith(chosen)
-        ? `<span class="place">${select}${esc(place.slice(chosen.length))}</span>` : where + select;
+        ? `<span class="place">${select}${esc(place.slice(chosen.length))}${pull}</span>` : where + select;
     }
     // the pin names its copy, as a switch does: a click on a page not drawn again yet is still that copy's
     const pin = h.pinned === true ? icon(`data-act="removeRecent" data-path="${esc(h.copy)}"`, 'Remove from Recent', UNPIN)
@@ -71,7 +83,8 @@
     return `<header class="head"><div class="name"><span class="repo">${esc(h.repo)}</span>${where}</div><div class="acts">`
       + (typeof h.pinned === 'boolean' ? pin + icon('data-act="checkout"', 'Check Out Another Copy', CLOUD) : '')
       + icon('data-act="refresh"', 'Read again', '⟳')
-      + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</div></header>';
+      + (onPr ? '' : button('data-act="github" data-what="repo"', 'Open on GitHub ↗')) + '</div>'
+      + (h.behind && h.behind.why ? pullBox(h.behind.why, h.copy) : '') + '</header>';
   }
 
   /**
@@ -287,6 +300,7 @@
   const WHICH = ['action', 'extra'];
   const WHAT = ['repo', 'pull', 'pulls', 'commits', 'commit'];
   const PLAIN = ['refresh', 'list', 'commits', 'chat', 'commitChat', 'permissions', 'search', 'central', 'checkout'];
+  const COPYS = ['copy', 'addRecent', 'removeRecent', 'pullBranch', 'closePull'];   // of one copy, by its path
   const SHA = /^[0-9a-f]{7,40}$/;   // a commit's hash, as src/repoCommits.js's isSha
   const whole = (v) => (typeof v === 'string' && /^\d{1,10}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : NaN);
 
@@ -299,7 +313,7 @@
     const act = d.act;
     if (act === 'pull') { const n = whole(d.number); return n >= 1 ? { type: 'pull', number: n } : null; }
     if (act === 'commit') return typeof d.sha === 'string' && SHA.test(d.sha) ? { type: 'commit', sha: d.sha } : null;
-    if (act === 'copy' || act === 'addRecent' || act === 'removeRecent') return typeof d.path === 'string' && d.path ? { type: act, path: d.path } : null;
+    if (COPYS.includes(act)) return typeof d.path === 'string' && d.path ? { type: act, path: d.path } : null;
     if (act === 'branch') return typeof d.name !== 'string' ? null : d.name ? { type: 'branch', name: d.name } : { type: 'otherBranch' };
     if (act === 'act') return WHICH.includes(d.which) ? { type: 'act', which: d.which } : null;
     if (act === 'github') return WHAT.includes(d.what) ? { type: 'github', what: d.what } : null;

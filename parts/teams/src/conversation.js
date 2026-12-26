@@ -2,18 +2,21 @@
 // Conversation tabs: each open chat or channel as a webview panel, polled while open, mirrored to ~/.cache/agentic-works/copies/teams, and (chats
 // only) marked read in Teams only while Sean can see it; and each message's More options: Reply with quote, Copy link,
 // and Delete with Undo; and its images and files, shown in the tab, with Download and Open (design 310, "A chat tab", "A
-// channel tab", "Read state", "More options on a message" and "Images and files").
+// channel tab", "Read state", "More options on a message" and "Images and files"). How a tab opens, and comes back after a
+// reload or a restart of the extensions, is itemTabs.js's.
 const vscode = require('vscode');
 const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const files = require('./files');
+const { createPictureTabs } = require('./pictureTab');
 const { textToHtml } = require('./html');
 const model = require('./model');
 const { createSender } = require('./sender');
 const { keepShown } = require('./deletions');
 const { quoteOf } = require('./quotes');
 const openChat = require('./openChat');
+const { createItemTabs } = require('./itemTabs');
 const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
 
 /** The page-side half of the Jira links, which the pages run (the host and the pages share one file). */
@@ -104,6 +107,7 @@ class Conversations {
    * @param o.api, o.g          Graph endpoints and transport
    * @param o.me()              Sean's { id, displayName } (a promise: fetched once)
    * @param o.meId()            his id if known yet, else null
+   * @param o.signedIn(), o.signedOut()  whether there is a sign-in to read with; whether he signed out himself
    * @param o.tenantId()        for markChatRead
    * @param o.getChat(id)       the chat as the last chat-list poll saw it, or undefined
    * @param o.getChannel(teamId, id)  { team, name } from the teams list, or undefined
@@ -123,6 +127,7 @@ class Conversations {
   constructor(o) {
     Object.assign(this, o);
     this.files = files.createFiles({ g: this.g });
+    this.pictures = createPictureTabs({ vscode, log: this.log });
     // the shared photos (extension.js makes the one): a photo arriving bumps the version, and the open tabs are posted
     // again once for a burst of them
     this.faceV = 0; this.faceTimer = null;
@@ -132,21 +137,39 @@ class Conversations {
       this.faceTimer = setTimeout(() => { this.faceTimer = null; this.repostFaces(); }, this.faceRepaintMs === undefined ? 100 : this.faceRepaintMs);
     }) : null;
     this.tabs = new Map();
+    // The page kept which conversation it was, who he was, what he had typed, and what he had sent and had no answer to: not
+    // shown after a Sign Out, nor to someone else signed in since (load, where who he is isn't known yet). The tab names
+    // the kind, not the conversation, which the page's header does; its icon is the Activity Bar's two people, in each kind
+    // of theme's colour (a tab's icon isn't recoloured for the theme)
+    this.items = createItemTabs({
+      vscode, viewType: VIEW_TYPE, kind: 'Teams', media: () => this.mediaDir(), roots: () => this.roots(), tabs: this.tabs, saved: this.saved,
+      icon: () => ({ light: vscode.Uri.joinPath(this.mediaDir(), 'teams-tab-light.svg'), dark: vscode.Uri.joinPath(this.mediaDir(), 'teams-tab-dark.svg') }),
+      attach: (panel, { data, me }, title) => this.attach(panel, data, title, me),
+      itemIn: (state) => (state && state.ref ? { id: keyOf(state.ref), data: state.ref, me: state.me } : null),
+      draftIn: ({ boxes = [], outs = [] }) => boxes.some((b) => b.text.trim() !== '') || outs.length > 0,
+      stateOf: ({ data }) => ({ ref: data }),
+      refused: ({ me }) => this.signedOut() || !!(me && this.meId() && me.id !== this.meId()),
+      canRead: () => this.signedIn(),
+    });
     this.front = null;   // the tab most recently in front
     this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
   }
 
-  /** What stops the photo re-posts. */
+  /**
+   * What stops the photo re-posts, and the pictures' tabs being followed; and a tab on its way to a left one's place
+   * goes (note 320).
+   */
   dispose() {
+    this.items.callOff();
+    this.pictures.dispose();
     if (this.offFaces) { const o = this.offFaces; this.offFaces = null; (o.dispose || o)(); }
     if (this.faceTimer) { clearTimeout(this.faceTimer); this.faceTimer = null; }
   }
 
+  mediaDir() { return vscode.Uri.joinPath(this.extensionUri, 'media'); }
+
   /** The webview may read the media folder and, for the photos, the cache folder. */
-  roots() {
-    const media = vscode.Uri.joinPath(this.extensionUri, 'media');
-    return this.faces && this.photosDir ? [media, vscode.Uri.file(this.photosDir)] : [media];
-  }
+  roots() { return this.faces && this.photosDir ? [this.mediaDir(), vscode.Uri.file(this.photosDir)] : [this.mediaDir()]; }
 
   /** A person's photo as the page can load it: the faces' file, its query changing when a photo arrives (same path). */
   faceSrcOf(tab, id, name) {
@@ -163,35 +186,15 @@ class Conversations {
     }
   }
 
-  // One conversation tab at a time: opening another closes the ones with no unsent text, so tabs don't pile up. A tab
-  // whose page has typed, unsent text (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, unless a tab has unsent text,
-  // maybe one of them: `others`, listed before the new tab opens (savedTabs.js; as Email's, note 320).
-  closeOthers(keep, others) {
-    for (const tab of [...this.tabs.values()]) {
-      if (tab.key !== keep && !tab.dirty && this.tabs.get(tab.key) === tab) tab.panel.dispose();
-    }
-    if (this.saved) this.saved.closeWaiting((id) => this.tabs.has(id), others);
+  // the tabs themselves (itemTabs.js): opened by a click, brought back by VS Code after a reload, or by the part as it starts
+  open(ref) {
+    const key = keyOf(ref), had = this.tabs.has(key);
+    const tab = this.items.open(key, this.named(ref));
+    if (!had) tab.picked = true; else if (tab.loaded) this.onOpened(key);
+    return tab;
   }
-
-  /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
-  open(ref, { preserveFocus = false } = {}) {
-    const key = keyOf(ref);
-    const tab = this.tabs.get(key);
-    const others = this.saved && this.saved.others(tab && tab.panel);
-    if (tab) { tab.panel.reveal(); if (!preserveFocus) this.closeOthers(key, others); if (tab.loaded) this.onOpened(key); return tab; }
-    const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, this.tabLabel(ref), where, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this.roots() });
-    const made = this.attach(panel, ref);
-    made.picked = !preserveFocus;
-    if (!preserveFocus) this.closeOthers(key, others);
-    return made;
-  }
-
-  restore(panel, state) {
-    if (!state || !state.ref || this.tabs.has(keyOf(state.ref))) { panel.dispose(); return; }   // no memory, or reopened already
-    this.attach(panel, state.ref);
-  }
+  restore(panel, state) { return this.items.restore(panel, state); }
+  start() { this.items.start(); }
 
   /** The ref with the names it needs, so a tab restored after a reload has a title before the lists load. */
   named(ref) {
@@ -208,33 +211,33 @@ class Conversations {
     if (r.kind === 'channel') return r.team && r.name ? `${r.team} › ${r.name}` : 'Teams channel';
     return r.name || 'Teams chat';
   }
-  /** The VS Code tab's label. One tab per kind, so it names the kind, not this chat (the page's header names the chat). */
-  tabLabel() { return 'Teams'; }
 
-  attach(panel, ref) {
+  /** A panel becomes the conversation's tab, by its own title (`ref` with its names: named). `me`: who typed what its page,
+   *  one that comes back, has kept. */
+  attach(panel, ref, title, me) {
     const key = keyOf(ref);
-    const tab = { key, ref: this.named(ref), panel, messages: [], next: null, pendingRead: false, loaded: false, poller: null,
+    const tab = { id: key, key, ref, me, panel, title, messages: [], next: null, pendingRead: false, loaded: false, poller: null,
+      // the page's messages, by its id for each: those being sent or looked for now, and of those not known to have gone
+      // out, when the first try began and whether Microsoft refused every one so far
+      sending: new Set(), attempts: new Map(),
       // Delete and Undo: by message key (see locate), the queue, Undos under way, holds over stale polls, copies from
       // before chirp's deletes and changes whose outcome is unknown; and whether Teams refused a delete in this channel
       deleting: new Map(), restoring: new Set(), deleteHolds: new Map(), beforeDelete: new Map(), unsure: new Set(), noDelete: false,
-      dirty: false,   // a box holds typed, unsent text: one-tab-per-kind keeps it open (a sent message is already in Teams)
+      // the page has typed text not sent, or a message that didn't go out: one-tab-per-kind keeps it open
+      dirty: false,
       // wasActive: as last seen, to tell the user making the tab active from other view changes. picked: the user opened
       // it, or made it active before its first load finished, so that load is in front whatever focus the window reports
       wasActive: !!panel.active, picked: false };
     this.tabs.set(key, tab);
-    panel.title = this.tabLabel(tab.ref);
-    if (this.saved) this.saved.opened(key, tab.ref, panel.title);
-    // the Activity Bar's two people, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
-    panel.iconPath = { light: vscode.Uri.joinPath(this.extensionUri, 'media', 'teams-tab-light.svg'),
-      dark: vscode.Uri.joinPath(this.extensionUri, 'media', 'teams-tab-dark.svg') };
     panel.webview.options = { enableScripts: true, localResourceRoots: this.roots() };
-    panel.webview.html = this.html(panel.webview);
+    panel.webview.html = this.html(panel.webview, title);
     panel.webview.onDidReceiveMessage((m) => this.receive(tab, m).catch((e) => this.log(e)));
     panel.onDidChangeViewState(() => {
       // VS Code makes a panel active only for the user's own move in this window: made active before it loaded, it is picked
       if (panel.active && !tab.wasActive && !tab.loaded) tab.picked = true;
       tab.wasActive = !!panel.active;
       if (panel.active) this.toFront(tab);
+      if (panel.active && tab.loaded) this.tellOpened(tab);
       if (panel.visible) { this.refreshLinkRules().catch((e) => this.log(e)); this.maybeMarkRead(tab).catch((e) => this.log(e)); }
     });
     panel.onDidDispose(() => {
@@ -249,22 +252,21 @@ class Conversations {
     return tab;
   }
 
-  html(webview) {
+  /** The conversation's page; `title`: its tab's own, under which it writes down what it holds. */
+  html(webview, title) {
     const nonce = crypto.randomBytes(16).toString('base64');
-    const media = vscode.Uri.joinPath(this.extensionUri, 'media');
-    const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'conversation.css'));
-    const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'conversation.js'));
-    const emoji = webview.asWebviewUri(vscode.Uri.joinPath(media, 'emoji-data.js'));
+    const its = (name) => webview.asWebviewUri(vscode.Uri.joinPath(this.mediaDir(), name));
     const csp = webview.cspSource;
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${emoji}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${its('conversation.css')}"></head><body ${this.items.attributes(title)}><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${its('emoji-data.js')}"></script><script nonce="${nonce}" src="${its('keptPage.js')}"></script><script nonce="${nonce}" src="${its('pastedImage.js')}"></script><script nonce="${nonce}" src="${its('conversation.js')}"></script></body></html>`;
   }
 
   async receive(tab, m) {
     if (!m) return;
-    if (m.type === 'dirty') { tab.dirty = !!m.on; if (this.saved && this.saved.dirtied) this.saved.dirtied(tab.key, tab.dirty); return; }
-    if (m.type === 'ready') return this.firstLoad(tab);
+    if (m.type === 'dirty') return this.items.unsent(tab, !!m.on);
+    if (m.type === 'typed') return this.items.typed(m.typed);
+    if (m.type === 'ready') { this.items.typed(m.typed); return this.firstLoad(tab); }
     if (m.type === 'older') return this.older(tab);
     if (m.type === 'openChat') return this.openChat(tab);
     if (m.type === 'askMessage') return this.askMessage(tab, m);
@@ -277,6 +279,7 @@ class Conversations {
       return;
     }
     if (m.type === 'send') return this.send(tab, m);
+    if (m.type === 'look') return this.look(tab, m);
     if (m.type === 'react') return this.react(tab, m);
     if (m.type === 'delete' || m.type === 'undoDelete') return this.deleteOrUndo(tab, m);
     if (m.type === 'copyLink') return this.copyLink(tab, m);
@@ -340,9 +343,9 @@ class Conversations {
   /**
    * Download: the file goes in ~/Downloads (made if missing) under a name not taken, and a note offers Show in folder.
    * Open: it goes in a new folder of its own under the temp folder, readable only by you, and opens: images and text in
-   * VS Code's own image preview and text editor, and a document on the files module's list with the system's app for
-   * it. Open for any other file is refused before its content is fetched, and says to use Download (the page offers no
-   * Open for it). Either way the content is written as it arrives, and a notification shows a name made safe as a file
+   * VS Code's own image preview, over the other editor groups (pictureTab.js), and text editor, and a document on the
+   * files module's list with the system's app for it. Open for any other file is refused before its content is fetched,
+   * and says to use Download (the page offers no Open for it). Either way the content is written as it arrives, and a notification shows a name made safe as a file
    * name is (files.safeName).
    */
   async saveMedia(tab, m) {
@@ -363,7 +366,8 @@ class Conversations {
     const file = vscode.Uri.file(s.path);
     if (m.open) {
       try {
-        if (VIEWERS[s.opener]) await vscode.commands.executeCommand('vscode.openWith', file, VIEWERS[s.opener]);
+        if (s.opener === 'image') await this.pictures.open(file, VIEWERS.image, tab.panel);
+        else if (VIEWERS[s.opener]) await vscode.commands.executeCommand('vscode.openWith', file, VIEWERS[s.opener]);
         else if (s.opener === 'app') await vscode.env.openExternal(file);
       } catch (e) {
         this.log(e);
@@ -470,12 +474,12 @@ class Conversations {
 
   async load(tab) {
     const me = await this.me();
+    if (tab.me && tab.me.id !== me.id) return tab.panel.dispose();   // someone else's words, who it is known only now
     const { items, next } = await this.fetchPage(tab);
     tab.messages = items.map((x) => keepShown(x)).filter(Boolean);
     tab.next = next;
     const conv = this.conv(tab);
     const chat = await this.checkChat(tab);
-    this.setTitle(tab, this.tabLabel(tab.ref));
     tab.header = this.headerOf(tab, conv, me.id);
     tab.panel.webview.postMessage({ type: 'init', ref: tab.ref, title: this.titleFor(tab.ref), members: conv.members || [], kind: conv.kind, me: { id: me.id }, canSend: this.canSend(tab), chat, people: this.people(tab, me.id), emoji: this.emojiPrefs() });
     tab.panel.webview.postMessage({ type: 'messages', reset: true, more: !!next, messages: tab.messages.map((x) => this.view(tab, x, me.id)) });
@@ -489,11 +493,12 @@ class Conversations {
       if (tab.panel.active && (picked || this.isFocused())) this.mirror.setCurrent(file);
       if (this.onFront) this.onFront(tab.ref);
     }
-    this.onOpened(tab.key);
+    // one brought back beside the tab he is in keeps its @, as it stays unread, until he goes to it
+    if (tab.panel.active || picked) this.tellOpened(tab);
     if (tab.ref.kind === 'chat') { const chat = this.getChat(tab.ref.id); tab.pendingRead = !chat || model.isUnread(chat, me.id); }
     tab.loaded = true;
     this.watchChat(tab);
-    await this.maybeMarkRead(tab);
+    await this.maybeMarkRead(tab, picked);
     if (!tab.poller) { tab.poller = this.addPoller(() => this.poll(tab.key), OPEN_TAB_MS); tab.poller.start(); }
   }
 
@@ -530,15 +535,7 @@ class Conversations {
     const h = this.headerOf(tab, conv, meId);
     if (h === tab.header) return;
     tab.header = h;
-    const v = JSON.parse(h);
-    this.setTitle(tab, this.tabLabel(tab.ref));   // the tab's label stays the kind; v.title (the new name) rides the header below
-    tab.panel.webview.postMessage(Object.assign({ type: 'header' }, v));
-  }
-
-  /** The tab's label, kept with it in the saved list: a tab restored after a reload is known by it (savedTabs.js). */
-  setTitle(tab, title) {
-    tab.panel.title = title;
-    if (this.saved) this.saved.retitled(tab.key, title);
+    tab.panel.webview.postMessage(Object.assign({ type: 'header' }, JSON.parse(h)));
   }
 
   /** New, edited and (for posts) newly replied-to messages since the last poll; then the held ones it didn't bring. */
@@ -585,48 +582,87 @@ class Conversations {
     this.mirror.write(this.conv(tab), tab.messages);
   }
 
-  /** Sends what Sean typed; the page shows it pending until this answers. */
+  /** Where a message from the tab's boxes goes: in a channel, `to` names the post it is a reply to, if it is one. */
+  targetOf(tab, to) {
+    const { kind, id, teamId } = tab.ref;
+    if (kind === 'chat') return { kind: 'chat', chatId: id };
+    return to && to.postId ? { kind: 'reply', teamId, channelId: id, postId: String(to.postId) } : { kind: 'post', teamId, channelId: id };
+  }
+
+  /**
+   * The message a quote names: one of the chat's, or the post a reply is under, or one of its replies. The tab's own copy;
+   * or Teams', of one the tab hasn't loaded: a page that comes back after a reload has the quote it had, and the tab the
+   * newest messages alone. null when it is deleted, or isn't one he can quote there; `noAnswer` when Teams doesn't say.
+   */
+  async quoted(tab, target, id, noAnswer) {
+    if (typeof id !== 'string' || !id || target.kind === 'post') return null;
+    const replyTo = target.kind === 'reply' && target.postId !== id ? target.postId : undefined;
+    const held = this.locate(tab, id, replyTo);
+    const m = held ? held.target : await this.fetchAgain(target.kind === 'chat' ? { ...target, id } : { ...target, kind: 'channel', id, postId: replyTo }, null, noAnswer);
+    return m && !m.deletedDateTime ? m : null;
+  }
+
+  /** Sends what Sean typed, with the images he pasted (sentImages.js); the page shows it pending until this answers. */
   async send(tab, m) {
     if (!this.canSend(tab)) return;
-    const me = await this.me();
     const text = String(m.text || '');
-    if (!text.trim()) return;
+    if (!text.trim() && !(m.images || []).length) return;
+    tab.sending.add(m.pendingId);
+    try { await this.sendNow(tab, m, text); } finally { tab.sending.delete(m.pendingId); }
+  }
+
+  async sendNow(tab, m, text) {
+    const me = await this.me();
     const sender = createSender({ api: this.api, g: this.g, meId: me.id, tenantId: this.tenantId() });
-    const postId = tab.ref.kind === 'channel' && m.target && m.target.postId;
-    const target = tab.ref.kind === 'chat' ? { kind: 'chat', chatId: tab.ref.id }
-      : postId ? { kind: 'reply', teamId: tab.ref.teamId, channelId: tab.ref.id, postId: String(postId) }
-        : { kind: 'post', teamId: tab.ref.teamId, channelId: tab.ref.id };
-    // a quote is checked against the tab's own copy: a chat message, or the target post or one of its replies
+    const target = this.targetOf(tab, m.target);
     let quote;
     if (m.quoteId != null) {
-      const q = m.quoteId;
-      const at = typeof q !== 'string' || !q ? null : tab.ref.kind === 'chat' ? this.locate(tab, q)
-        : postId ? (q === String(postId) ? this.locate(tab, q) : this.locate(tab, q, String(postId))) : null;
-      if (!at || at.target.deletedDateTime) {
-        tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: 'Not sent: the quoted message is gone.', retryable: false });
+      const noAnswer = {};
+      quote = await this.quoted(tab, target, m.quoteId, noAnswer);
+      if (!quote || quote === noAnswer) {
+        tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: quote ? "Not sent: couldn't read the quoted message." : 'Not sent: the quoted message is gone.', retryable: !!quote });
         return;
       }
-      quote = at.target;
     }
     // a Retry carries when the first attempt began, so the sender looks for that attempt before posting again, and
     // whether Microsoft refused every one so far
-    tab.attempts = tab.attempts || new Map();
     const tried = tab.attempts.get(m.pendingId) || null, began = Date.now();
     const picks = Array.isArray(m.mentions) ? m.mentions.filter((x) => x && typeof x.name === 'string' && typeof x.userId === 'string') : [];
-    const r = await sender.send(target, text, Object.assign({}, tried, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}));
-    if (r.ok) tab.attempts.delete(m.pendingId);
-    else tab.attempts.set(m.pendingId, { since: tried ? tried.since : began, refused: r.refused });
-    if (!r.ok) {
-      if (r.forbidden && tab.ref.kind === 'channel') tab.readOnly = true;
-      tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: r.forbidden && tab.ref.kind === 'channel' ? 'Teams refused posting here (403).' : r.error, retryable: !(r.forbidden && tab.ref.kind === 'channel') && r.retryable, forbidden: r.forbidden });
-      return;
-    }
-    const msg = r.message || {};
+    const r = await sender.send(target, text, Object.assign({}, tried, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}, { images: m.images }));
+    if (r.ok) { this.wentOut(tab, m.pendingId, target, r.message || {}, me.id); return; }
+    tab.attempts.set(m.pendingId, { since: tried ? tried.since : began, refused: r.refused });
+    if (r.forbidden && tab.ref.kind === 'channel') tab.readOnly = true;
+    tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: r.forbidden && tab.ref.kind === 'channel' ? 'Teams refused posting here (403).' : r.error, retryable: !(r.forbidden && tab.ref.kind === 'channel') && r.retryable, forbidden: r.forbidden });
+  }
+
+  /**
+   * A message he had sent, from a page that went before it had the answer: a reload, or a restart of the extensions. It is
+   * looked for in Teams, and never posted here: when it isn't there, that takes his Retry. One this host is still sending
+   * (the tab moved to a window of its own, where its page loads again) has its own answer coming.
+   * @param m { pendingId, text, ago: how long ago he sent it, in ms, images?: of each its size alone, target?: as a send's }
+   */
+  async look(tab, m) {
+    if (tab.sending.has(m.pendingId)) return;
+    if (!tab.attempts.has(m.pendingId)) tab.attempts.set(m.pendingId, { since: Date.now() - m.ago });
+    tab.sending.add(m.pendingId);
+    try {
+      const me = await this.me(), target = this.targetOf(tab, m.target);
+      const r = await createSender({ api: this.api, g: this.g, meId: me.id }).look(target, String(m.text), tab.attempts.get(m.pendingId).since, m.images);
+      if (!this.stillOpen(tab)) return;
+      if (r.ok) this.wentOut(tab, m.pendingId, target, r.message, me.id);
+      else tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: r.error, retryable: this.canSend(tab) && r.retryable });
+    } finally { tab.sending.delete(m.pendingId); }
+  }
+
+  /** A message he sent is in Teams: the tab holds it, its page shows it in place of the pending one, the files follow, and
+   *  Needs you hears of it. */
+  wentOut(tab, pendingId, target, msg, meId) {
+    tab.attempts.delete(pendingId);
     if (target.kind === 'reply') {
       const i = tab.messages.findIndex((x) => x.id === target.postId);
       if (i >= 0 && !tab.messages[i].replies.some((x) => x.id === msg.id)) tab.messages[i] = Object.assign({}, tab.messages[i], { replies: tab.messages[i].replies.concat([msg]) });
     } else if (msg.id && !tab.messages.some((x) => x.id === msg.id)) tab.messages.push(tab.ref.kind === 'channel' ? Object.assign({}, msg, { replies: [] }) : msg);
-    tab.panel.webview.postMessage({ type: 'sent', pendingId: m.pendingId, message: this.view(tab, msg, me.id) });
+    tab.panel.webview.postMessage({ type: 'sent', pendingId, message: this.view(tab, msg, meId) });
     this.mirror.write(this.conv(tab), tab.messages);
     // only once the tab shows it sent: a throw from Needs you would make a delivered message look unsent, and Retry
     // would post it again
@@ -965,13 +1001,22 @@ class Conversations {
     tab.panel.webview.postMessage({ type: 'copied', id: m.id });
   }
 
+  /** Said once for a tab: he has it open, and has gone to it. */
+  tellOpened(tab) {
+    if (tab.opened) return;
+    tab.opened = true;
+    this.onOpened(tab.key);
+  }
+
   /**
-   * Marks the chat read in Teams, only while its tab is on screen and the window has focus. Read up to the newest
-   * message the tab shows, in Teams' time: this machine's clock may run ahead. Teams keeps no read time for a channel:
-   * its tab is only told of (onChannelShown), with what it shows.
+   * Marks the chat read in Teams, only while its tab is on screen, the window has focus, and it is the tab he is in: the
+   * active one, which a click in it or on its tab makes it, or one he opened (`picked`) and left while it loaded. A chat
+   * that is merely on screen, beside the tab he works in, isn't read (Sean, 2026-12-24). Read up to the newest message
+   * the tab shows, in Teams' time: this machine's clock may run ahead. Teams keeps no read time for a channel: its tab
+   * is only told of (onChannelShown), with what it shows.
    */
-  async maybeMarkRead(tab) {
-    if (!tab.panel.visible || !this.isFocused()) return;
+  async maybeMarkRead(tab, picked = false) {
+    if (!tab.panel.visible || !this.isFocused() || !(tab.panel.active || picked)) return;
     if (tab.ref.kind === 'channel') { if (this.onChannelShown) this.onChannelShown(tab.key, (m) => this.showsMessage(tab, m)); return; }
     if (!tab.pendingRead) return;
     tab.pendingRead = false;
@@ -986,13 +1031,13 @@ class Conversations {
     return !!post && (post.id === id || (post.replies || []).slice(-REPLIES_SHOWN).some((r) => r.id === id));
   }
 
-  /** The channel tabs in front of him, told of again: the search may find a mention that its tab already shows. */
+  /** The channel tab he is in, told of again: the search may find a mention that its tab already shows. */
   channelsShown() {
     for (const tab of this.tabs.values()) if (tab.ref.kind === 'channel') this.maybeMarkRead(tab).catch((e) => this.log(e));
   }
 
-  /** The window has its focus back: chats on screen are marked read, and the conversation whose tab is the active one,
-   * once loaded, is brought to the front again, so the window used last wins (note 250). */
+  /** The window has its focus back: the chat whose tab he is in is marked read, and the conversation whose tab is the
+   * active one, once loaded, is brought to the front again, so the window used last wins (note 250). */
   onFocus() {
     for (const tab of this.tabs.values()) this.maybeMarkRead(tab).catch((e) => this.log(e));
     const active = [this.front, ...this.tabs.values()].find((t) => t && t.panel.active);
@@ -1006,8 +1051,10 @@ class Conversations {
     if (file) this.mirror.setCurrent(file);
   }
 
-  /** Closes every conversation tab (signing out). */
-  closeAll() { for (const tab of [...this.tabs.values()]) tab.panel.dispose(); this.files.clear(); }
+  /** Closes every conversation tab (the part is switched off). */
+  closeAll() { this.items.closeAll(); }
+  /** What they showed is no longer this window's (Sign Out, another account): they close and are forgotten. */
+  dropAll() { this.items.dropAll(); this.files.clear(); }
 
   /**
    * Every loaded tab's copy written again, as it holds its messages: a conversation's TL;DR came, changed or went (note

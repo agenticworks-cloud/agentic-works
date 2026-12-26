@@ -315,10 +315,10 @@ function activate(context, deps = {}) {
   const adding = new Map();   // email id → the sign-in whose Add rule of it is out: a second click reads nothing more
 
   /**
-   * Add rule (note 611) from an Inbox row's email, only while signed in with the folder this window's account's. The
-   * line says it is being added, then how it went: none when the email is in Needs you, and Microsoft out of reach
-   * when the sign-in of the click is over, as nothing was written. Only the result of the email and the sign-in that
-   * set the line changes it: one of another email, or of an earlier sign-in, leaves it alone.
+   * Add rule (note 611) from a row's email, the Inbox's or a search's, only while signed in with the folder this
+   * window's account's. The line says it is being added, then how it went: none when the email is in Needs you, and
+   * Microsoft out of reach when the sign-in of the click is over, as nothing was written. Only the result of the email
+   * and the sign-in that set the line changes it: one of another email, or of an earlier sign-in, leaves it alone.
    */
   async function addRuleFor(emailId) {
     const s = signIn;
@@ -409,8 +409,10 @@ function activate(context, deps = {}) {
     if (node.error === 'read') return { ...none, note: { text: kind === 'search' ? "Couldn't search." : NOTE_READ, retry: true } };
     if (node.error === 'words') return { ...none, note: { text: "Microsoft couldn't search for those words.", retry: false } };
     if (node.rows == null) return loading(kind === 'search' ? 'Searching…' : 'Loading emails…');
-    // Needs me (note 611): on the Inbox's rows, Focused or Other, whose thread isn't in Needs you or the fold
-    const ruleable = (m) => sel.key === 'inbox' && !inNeeds.has(m.conversationId);
+    // Needs me (note 611): on a row of an email in the Inbox, in its list (Focused or Other) or a search's, whose
+    // thread isn't in Needs you or the fold
+    const inbox = placed().find((n) => n.other);
+    const ruleable = (m) => !!inbox && m.parentFolderId === inbox.id && !inNeeds.has(m.conversationId);
     const rows = node.rows.map((m) => messageRow(m, { mine: folders.mine, now: now(), hide: hideShort, ruleable: ruleable(m) }));
     if (!rows.length && node.done) return { ...none, note: { text: kind === 'search' ? 'No emails found.' : 'Nothing here.', retry: false } };
     return { rows, more: !node.done, note: node.error === 'more' ? { text: "Couldn't read more.", retry: true } : null };
@@ -1013,12 +1015,7 @@ function activate(context, deps = {}) {
 
   // tabs closed by a switch-off are opened again when Email is switched on; a closing window keeps them as they are; one
   // left in a window that stayed, as the extensions restarted, comes back in a new tab
-  saved.restore({
-    isOpen: (id) => threads.tabs.has(id),
-    open: (e) => threads.open(e.data.conversationId, { preserveFocus: true }),
-    openTitles: () => threads.openTitles(),
-    back: (left) => threads.bringBack(left),
-  });
+  threads.start();
 
   current = {
     switchOff: () => { switchingOff = true; },

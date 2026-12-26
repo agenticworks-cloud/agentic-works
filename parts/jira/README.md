@@ -108,8 +108,10 @@ refreshes in the background.
 
 jay also shows Confluence, with the same sign-in. A `Jira | Confluence`
 switch at the top of the sidebar, under Needs you, picks the side. The
-Confluence side has a search box, a space box, your mentions, your pages
-and the space's page tree. Clicking a page opens it as a tab, where you
+Confluence side has a search box, your mentions, your pages and a folder
+with the pages of one space. The folder has the space's name: click the
+name, with its `▾`, to pick another space, and the arrow before it to
+open or close the folder. Clicking a page opens it as a tab, where you
 can read it, edit it and comment, for example on
 `https://example.atlassian.net/wiki/spaces/ENG/pages/12345`.
 
@@ -204,7 +206,9 @@ folders, in "Jira results" and on "Open KEY".
   value sends it.
 - **Title, description and comments:** edited in place, as formatted
   text. Nothing is sent until you press Save or Comment. You can edit
-  your own comments.
+  your own comments. What you haven't sent is still there after a reload
+  of the window, or a restart of the extensions, here and on a Confluence
+  page.
 - **Content jay can't edit,** such as tables, panels and images, is
   kept exactly as it is. You can move or delete it, but not edit
   inside it. A table is shown as a table, and the plain-text copy has
@@ -223,7 +227,8 @@ folders, in "Jira results" and on "Open KEY".
   in Jira since you opened it, jay doesn't save; it keeps your draft and
   offers Reload.
 - **Failures:** jay never resends a write by itself. Your draft is
-  kept, with Retry.
+  kept, with Retry. A comment you send again is looked for first, so it
+  isn't posted twice when only the answer was lost.
 
 ## Needs you
 

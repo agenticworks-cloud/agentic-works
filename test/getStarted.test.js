@@ -115,6 +115,10 @@ async function activateFirst(env, options = {}) {
 }
 
 const EXAMPLE = require('./fixtures/exampleCompany');
+// the steps of its tools, one each, in the file's order
+const TOOL_STEPS = ['tool:docs', 'tool:mail', 'tool:tickets'];
+// two of them keep the sign-in a part uses too: Example Mail Teams', Example Tickets Jira's
+const SHARED = Object.freeze({ 'teams.signIn.tokenFile': '~/.example-token.json', 'jira.signIn.tokenFile': '~/.t/credentials.json' });
 // a company file naming a sign-in profile (note 821), which needs the email section
 const SIGN_IN = { ...EXAMPLE, email: { domain: 'example.com' }, signIn: { name: 'Claude Enterprise' } };
 const expandHome = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
@@ -201,8 +205,9 @@ test('words and order from the company file; steps of a part that is off are hid
   const s = await pageSetup({ ...EXAMPLE, title: 'Example Works', steps: { gateway: 'Connect Example Gateway' } });
   const st = await s.stateOf();   // the last state posted after ready
   assert.strictEqual(st.title, 'Get started with Example Works');
-  // no email section and no signIn: neither step; GitHub just before the skill pack (note 821)
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts']);
+  // no email section and no signIn: neither step; GitHub just before the skill pack (note 821); each of the company's
+  // tools a step
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['claude', 'github', 'skillPack', ...TOOL_STEPS, 'teams', 'jira', 'codebase', 'parts']);
   assert.deepStrictEqual(st.steps.slice(0, 3).map((x) => x.name), ['Connect Example Gateway', 'Sign in to GitHub', 'Agentic Development Skill Pack']);
   assert.strictEqual(st.companySignIn, null, 'no sign-in step: nothing of it in the state');
   assert.deepStrictEqual(st.steps.map((x) => [x.done, x.waiting]), st.steps.map(() => [false, '']));
@@ -232,7 +237,7 @@ test('email: a step of its own, the first, when the company file asks; saved, ke
   const company = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL', example: 'first.last' }, steps: { email: 'Your work email' }, jira: { email: 'old@example.com' } };
   const s = await pageSetup(company);
   let st = await s.stateOf();
-  assert.deepStrictEqual(st.steps.map((x) => x.id), ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts']);
+  assert.deepStrictEqual(st.steps.map((x) => x.id), ['email', 'claude', 'github', 'skillPack', ...TOOL_STEPS, 'teams', 'jira', 'codebase', 'parts']);
   const step = st.steps.find((x) => x.id === 'email');
   assert.deepStrictEqual([step.name, step.done], ['Your work email', false]);
   assert.ok(step.details, 'it has details');
@@ -394,7 +399,7 @@ test("the company's sign-in step: after the email, before the gateway's, named f
   await s.extension.deactivate();
   // the Agents part off: hidden, as its other steps are
   s = await pageSetup(SIGN_IN, { 'agenticWorks.agents.enabled': false });
-  assert.deepStrictEqual((await s.stateOf()).steps.map((x) => x.id), ['email', 'github', 'tools', 'teams', 'jira', 'parts']);
+  assert.deepStrictEqual((await s.stateOf()).steps.map((x) => x.id), ['email', 'github', ...TOOL_STEPS, 'teams', 'jira', 'parts']);
   await s.extension.deactivate();
 });
 
@@ -406,7 +411,7 @@ test('without signIn: no sign-in step, and the walkthrough finishes without one'
   const file = path.join(dir, 'get-started-finished');
   process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
   const company = { ...EXAMPLE, email: { domain: 'example.com' } };
-  const all = ['email', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'codebase', 'parts'];
+  const all = ['email', 'claude', 'github', 'skillPack', ...TOOL_STEPS, 'teams', 'jira', 'codebase', 'parts'];
   const doneBut = (...left) => ({ 'agenticWorks.getStarted.done': Object.fromEntries(all.filter((id) => !left.includes(id)).map((id) => [id, true])) });
   try {
     let s = await pageSetup(company, {}, { ...doneBut('parts'), 'agenticWorks.getStarted.carriedOver': true });
@@ -863,11 +868,334 @@ test('the other signals: claude by perch.claudeConnected (or perch.gatewayReady 
   assert.strictEqual((await s.step('claude')).done, false, 'a company gateway: connected some other way is not it');
   await s.run('setContext', 'perch.gatewayReady', true);
   assert.strictEqual((await s.step('claude')).done, true);
+  // a tool: once its own row is connected, whatever the others are
   const [t] = s.fakes.made;
-  for (const id of ['docs', 'mail', 'tickets']) t.set(id, { state: 'connected' });
-  assert.strictEqual((await s.step('tools')).done, true);
+  const tools = async () => (await s.stateOf()).steps.filter((x) => x.tool).map((x) => [x.id, x.done]);
+  for (const state of ['unknown', 'checking', 'connecting', 'notConnected']) t.set('mail', { state });
+  assert.deepStrictEqual(await tools(), [['tool:docs', false], ['tool:mail', false], ['tool:tickets', false]]);
+  t.set('mail', { state: 'connected' });
+  assert.deepStrictEqual(await tools(), [['tool:docs', false], ['tool:mail', true], ['tool:tickets', false]]);
+  for (const id of ['docs', 'tickets']) t.set(id, { state: 'connected' });
+  assert.deepStrictEqual(await tools(), [['tool:docs', true], ['tool:mail', true], ['tool:tickets', true]]);
   assert.strictEqual(s.page.posted.filter((m) => m.type === 'rows').pop().rows.every((r) => r.state === 'connected'), true, 'each change of the rows posted');
+  t.set('mail', { state: 'notConnected' });
+  assert.deepStrictEqual((await tools())[1], ['tool:mail', true], 'kept done, as every step is: a connection lost later is the Connections page\'s');
   await s.extension.deactivate();
+});
+
+// Each of the company's tools is a step of its own (Sean, 2026-12-24: "having ... tools group and child steps in there
+// is confusing and we would make them independent steps"): before, one step held a row for each, done with the last
+test("each of the company's tools is a step of its own, in the file's order: its name, its row, its details", async () => {
+  const company = { ...EXAMPLE, title: 'Example Works', steps: { tools: 'Connect your Example tools' } };
+  let s = await pageSetup(company);
+  const st = await s.stateOf();
+  assert.deepStrictEqual(st.steps.filter((x) => x.tool).map((x) => [x.id, x.tool, x.name, x.done, x.waiting]), [
+    ['tool:docs', 'docs', 'Connect Example Docs', false, ''],
+    ['tool:mail', 'mail', 'Connect Example Mail', false, ''],
+    ['tool:tickets', 'tickets', 'Connect Example Tickets', false, '']]);
+  assert.ok(!st.steps.some((x) => x.id === 'tools'), 'no step for them all');
+  assert.ok(!st.steps.some((x) => x.name === 'Connect your Example tools'), "the name for them all is the Connections page's");
+  // its details are its own, by how it signs in
+  const details = (id) => st.steps.find((x) => x.id === id).details;
+  for (const [id, name, has, not] of [
+    ['tool:docs', 'Example Docs', ['Open the page', 'Check and save'], ['Copy code and open', 'own sign-in in a terminal']],
+    ['tool:mail', 'Example Mail', ['Copy code and open'], ['Check and save', 'own sign-in in a terminal']],
+    ['tool:tickets', 'Example Tickets', ['own sign-in in a terminal'], ['Check and save', 'Copy code and open']]]) {
+    assert.ok(details(id).startsWith(`<p><strong>${name}</strong> is one of the tools Example Works has set up for Claude`), details(id).slice(0, 200));
+    for (const w of has) assert.ok(details(id).includes(w), `${id}: ${w}`);
+    for (const w of not) assert.ok(!details(id).includes(w), `${id}: not ${w}`);
+  }
+  // no sign-in shared: nothing said of Teams or Jira, whose steps are there
+  assert.ok(!TOOL_STEPS.some((id) => /no step of its own/.test(details(id))));
+  assert.ok(st.steps.some((x) => x.id === 'teams') && st.steps.some((x) => x.id === 'jira'));
+  await s.extension.deactivate();
+  // the file's order, one tool alone, none; a company's note heads each tool's details; the button by its own name
+  const [docs, mail, tickets] = EXAMPLE.mcpServers;
+  const stepsOf = async (o) => { s = await pageSetup({ ...EXAMPLE, ...o }); const r = (await s.stateOf()).steps; await s.extension.deactivate(); return r; };
+  assert.deepStrictEqual((await stepsOf({ mcpServers: [tickets, docs, mail] })).filter((x) => x.tool).map((x) => x.id), ['tool:tickets', 'tool:docs', 'tool:mail']);
+  assert.deepStrictEqual((await stepsOf({ mcpServers: [mail] })).map((x) => x.id), ['claude', 'github', 'skillPack', 'tool:mail', 'teams', 'jira', 'codebase', 'parts']);
+  assert.deepStrictEqual((await stepsOf({ mcpServers: [] })).map((x) => x.id), ['claude', 'github', 'skillPack', 'teams', 'jira', 'codebase', 'parts']);
+  // one that is downloaded first says so, and no other; one without a name goes by its id, as its row does
+  const install = { github: { repo: 'example/mcp', assets: { 'linux-x64': 'mcp' } }, to: '~/.local/bin/example-mcp' };
+  const [first, unnamed] = (await stepsOf({ mcpServers: [{ ...mail, install }, { ...tickets, name: '' }] })).filter((x) => x.tool);
+  assert.deepStrictEqual([first, unnamed].map((x) => [x.name, x.details.includes('downloaded first')]), [['Connect Example Mail', true], ['Connect tickets', false]]);
+  assert.ok(unnamed.details.startsWith('<p><strong>tickets</strong> is one of the tools'), unnamed.details.slice(0, 100));
+  const named = { ...tickets, connect: { ...tickets.connect, button: 'Sign in with Example' } };
+  const noted = await stepsOf({ mcpServers: [docs, named], notes: { tools: 'Ask **the desk** about these.' } });
+  for (const id of ['tool:docs', 'tool:tickets']) assert.ok(noted.find((x) => x.id === id).details.startsWith('<p>Ask <strong>the desk</strong> about these.</p>'), id);
+  assert.ok(noted.find((x) => x.id === 'tool:tickets').details.includes('<strong>Sign in with Example</strong> runs'));
+  assert.ok(!noted.find((x) => x.id === 'github').details.includes('the desk'), 'only on the tools\' steps');
+  // no company file: no tools
+  s = await pageSetup(null);
+  assert.ok(!(await s.stateOf()).steps.some((x) => x.tool));
+  await s.extension.deactivate();
+});
+
+// Not Now is each tool's own
+test("Not Now on a tool's step ticks that step alone", async () => {
+  const start = async (...a) => {
+    const s = await pageSetup(...a);
+    s.done = async () => (await s.stateOf()).steps.filter((x) => x.done).map((x) => x.id);
+    return s;
+  };
+  let s = await start(EXAMPLE);
+  await s.page.receive({ type: 'notNow', step: 'tool:mail' });
+  assert.deepStrictEqual(await s.done(), ['tool:mail']);
+  assert.strictEqual(s.store.get('agenticWorks.getStarted.done')['tool:mail'], true, 'kept');
+  // no such tool, or the step there was for them all: nothing
+  const lines = s.ui.out.length;
+  for (const step of ['tool:nope', 'tool:', 'tools', 'docs', 'tool:docs ', undefined, null, 7]) await s.page.receive({ type: 'notNow', step });
+  assert.strictEqual(s.ui.out.length, lines, 'and no error: ' + s.ui.out.slice(lines).join('\n'));
+  assert.deepStrictEqual(await s.done(), ['tool:mail']);
+  assert.deepStrictEqual(Object.keys(s.store.get('agenticWorks.getStarted.done')), ['tool:mail']);
+  // another connected, the last put aside
+  s.fakes.made[0].set('docs', { state: 'connected' });
+  assert.deepStrictEqual(await s.done(), ['tool:docs', 'tool:mail']);
+  await s.page.receive({ type: 'notNow', step: 'tool:tickets' });
+  assert.deepStrictEqual(await s.done(), TOOL_STEPS);
+  await s.extension.deactivate();
+  // no company file: no tools
+  s = await start(null);
+  const said = s.ui.out.length;
+  await s.page.receive({ type: 'notNow', step: 'tool:docs' });
+  assert.deepStrictEqual([await s.done(), s.ui.out.slice(said)], [[], []]);
+  await s.extension.deactivate();
+  // a record that can't be kept is logged
+  s = await start(EXAMPLE);
+  s.store.update = async () => { throw new Error('disk full'); };
+  await s.page.receive({ type: 'notNow', step: 'tool:docs' }); await s.stateOf();
+  assert.ok(s.ui.out.some((l) => l.includes('could not record a step: disk full')), s.ui.out.join('\n'));
+  await s.extension.deactivate();
+  // the tools' steps left out by the company's short list: nothing to put aside
+  s = await start(EXAMPLE, { 'agenticWorks.getStarted.stepsOff': ['tools'] });
+  await s.page.receive({ type: 'notNow', step: 'tool:docs' });
+  assert.deepStrictEqual(await s.done(), []);
+  await s.extension.deactivate();
+});
+
+// One sign-in for a tool and a part (README, "One sign-in can serve two uses"): the tool's step stands for the part's,
+// which showed that same row a second time, and Jira's under the same name
+test("a tool whose sign-in is Teams' or Jira's too: its step stands for the part's, and says so", async () => {
+  const ids = async (s) => (await s.stateOf()).steps.map((x) => x.id);
+  let s = await pageSetup(EXAMPLE, { ...SHARED });   // its own copy: a part is switched off in it
+  assert.deepStrictEqual(await ids(s), ['claude', 'github', 'skillPack', ...TOOL_STEPS, 'codebase', 'parts']);
+  const details = async (id) => (await s.step(id)).details;
+  const teams = /<strong>Teams<\/strong> view[^<]*no step of its own/, jira = /<strong>Jira and Confluence<\/strong> view[^<]*no step of its own/;
+  const said = async () => { const r = []; for (const id of TOOL_STEPS) r.push([teams.test(await details(id)), jira.test(await details(id))]); return r; };
+  assert.deepStrictEqual(await said(), [[false, false], [true, false], [false, true]]);
+  // the part switched off: nothing said of its view; its tool, which is Claude's, stays
+  await setEnabled(s.ui, 'teams', false);
+  assert.deepStrictEqual([await ids(s), await said()], [['claude', 'github', 'skillPack', ...TOOL_STEPS, 'codebase', 'parts'], [[false, false], [false, false], [false, true]]]);
+  await s.extension.deactivate();
+  // one of the two alone; a file no tool keeps; no tool at all: the part's own step
+  for (const [config, company, steps] of [
+    [{ 'teams.signIn.tokenFile': '~/.example-token.json' }, EXAMPLE, ['jira']],
+    [{ 'jira.signIn.tokenFile': '~/.t/credentials.json' }, EXAMPLE, ['teams']],
+    [{ 'teams.signIn.tokenFile': '~/other.json', 'jira.signIn.tokenFile': '' }, EXAMPLE, ['teams', 'jira']],
+    [SHARED, { ...EXAMPLE, mcpServers: [EXAMPLE.mcpServers[0]] }, ['teams', 'jira']],
+    [SHARED, { ...EXAMPLE, mcpServers: [] }, ['teams', 'jira']],
+    [SHARED, null, ['teams', 'jira']]]) {
+    s = await pageSetup(company, config);
+    assert.deepStrictEqual((await ids(s)).filter((x) => x === 'teams' || x === 'jira'), steps, JSON.stringify(config));
+    await s.extension.deactivate();
+  }
+  // no other step, whatever its settings say; one tool can stand for both
+  s = await pageSetup(EXAMPLE, { 'github.signIn.tokenFile': '~/.example-token.json' });
+  assert.ok((await ids(s)).includes('github'));
+  await s.extension.deactivate();
+  s = await pageSetup(EXAMPLE, { ...SHARED, 'jira.signIn.tokenFile': SHARED['teams.signIn.tokenFile'] });
+  assert.deepStrictEqual([await ids(s), await said()], [['claude', 'github', 'skillPack', ...TOOL_STEPS, 'codebase', 'parts'], [[false, false], [true, true], [false, false]]]);
+  await s.extension.deactivate();
+  // the tools' steps left out by the company's short list: Teams' and Jira's are there, with the tool's row in them
+  s = await pageSetup(EXAMPLE, { ...SHARED, 'agenticWorks.getStarted.stepsOff': ['tools'] });
+  assert.deepStrictEqual(await ids(s), ['claude', 'github', 'skillPack', 'teams', 'jira', 'codebase', 'parts']);
+  assert.deepStrictEqual([(await s.stateOf()).teams.rowId, (await s.stateOf()).jira.rowId], ['mail', 'tickets']);
+  await s.extension.deactivate();
+  // the company's note for the part heads its tool's details, after the one for the tools
+  s = await pageSetup({ ...EXAMPLE, notes: { tools: 'About the tools.', teams: 'About **Teams**.', jira: 'About Jira.' } }, SHARED);
+  assert.ok((await details('tool:docs')).startsWith('<p>About the tools.</p>\n<p><strong>Example Docs</strong>'));
+  assert.ok((await details('tool:mail')).startsWith('<p>About the tools.</p>\n<p>About <strong>Teams</strong>.</p>\n<p><strong>Example Mail</strong>'));
+  assert.ok((await details('tool:tickets')).startsWith('<p>About the tools.</p>\n<p>About Jira.</p>\n<p><strong>Example Tickets</strong>'));
+  await s.extension.deactivate();
+});
+
+// the setting says which steps there are, so the page follows it
+test("a part's token file set or cleared while the page is open: the part's step goes or comes back at once", async () => {
+  const s = await pageSetup(EXAMPLE, {});
+  const parts = async () => (await s.stateOf()).steps.map((x) => x.id).filter((id) => id === 'teams' || id === 'jira');
+  const put = (key, value) => { s.ui.config[key] = value; s.ui.changeConfig([key]); };
+  for (const [key, left] of [['teams.signIn.tokenFile', ['jira']], ['jira.signIn.tokenFile', ['teams']]]) {
+    put(key, SHARED[key]);
+    assert.deepStrictEqual(await parts(), left, key);
+    put(key, '');
+    assert.deepStrictEqual(await parts(), ['teams', 'jira'], key);
+  }
+  await s.extension.deactivate();
+});
+
+test("a tool's step done on the page shows the view of the part it signs in, once; a tool that signs in none, no view", async () => {
+  const views = [];
+  const s = await pageSetup(EXAMPLE, SHARED);
+  for (const id of ['perch', 'gannet', 'chirp', 'jay', 'kestrel']) s.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+  await s.stateOf();
+  const [t] = s.fakes.made;
+  t.set('docs', { state: 'connected' }); await s.stateOf();
+  assert.deepStrictEqual(views, [], 'no part of its own');
+  // the part may read the sign-in before the tool's check has passed: its view comes with the tool's step, not twice
+  await s.run('setContext', 'chirp.signedIn', true); await s.stateOf();
+  assert.deepStrictEqual(views, []);
+  t.set('mail', { state: 'connected' }); await s.stateOf();
+  assert.deepStrictEqual(views, ['chirp']);
+  // or after it
+  t.set('tickets', { state: 'connected' }); await s.stateOf();
+  assert.deepStrictEqual(views, ['chirp', 'jay']);
+  const shown = s.page.reveals.length;
+  await s.run('setContext', 'jay.signedIn', true); await s.stateOf();
+  assert.deepStrictEqual([views, s.page.reveals.length], [['chirp', 'jay'], shown], 'the page keeps still too');
+  await s.extension.deactivate();
+  // put aside, or its part off: no view
+  const off = await pageSetup(EXAMPLE, { ...SHARED, 'agenticWorks.jira.enabled': false });
+  for (const id of ['chirp', 'jay']) off.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+  await off.stateOf();
+  await off.page.receive({ type: 'notNow', step: 'tool:mail' }); await off.stateOf();
+  off.fakes.made[0].set('tickets', { state: 'connected' }); await off.stateOf();
+  assert.deepStrictEqual(views, ['chirp', 'jay']);
+  await off.extension.deactivate();
+  // several done at once: the first one's that has a view; a tool that signs in both parts: Teams'
+  for (const [config, want] of [[SHARED, ['chirp']], [{ ...SHARED, 'teams.signIn.tokenFile': '' }, ['jay']], [{ ...SHARED, 'jira.signIn.tokenFile': SHARED['teams.signIn.tokenFile'] }, ['chirp']]]) {
+    const all = await pageSetup(EXAMPLE, config);
+    views.length = 0;
+    for (const id of ['chirp', 'jay']) all.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+    await all.stateOf();
+    const [tools] = all.fakes.made, rows = tools.rows().map((r) => ({ ...r, state: 'connected' }));
+    tools.rows = () => rows;
+    tools.set('docs', { state: 'connected' });
+    const { steps } = await all.stateOf();
+    assert.deepStrictEqual(views, want);
+    assert.deepStrictEqual(steps.filter((x) => x.done).map((x) => x.id), TOOL_STEPS, 'each of them ticked, by the one update');
+    await all.extension.deactivate();
+  }
+  // the last step of all: Repos, once. What a part says of its sign-in later shows nothing
+  const last = await pageSetup(EXAMPLE, SHARED, { 'agenticWorks.getStarted.done': Object.fromEntries(['claude', 'github', 'skillPack', 'tool:docs', 'tool:mail', 'codebase', 'parts'].map((id) => [id, true])) });
+  views.length = 0;
+  for (const id of ['gannet', 'chirp', 'jay']) last.ui.commands[`workbench.view.extension.${id}`] = () => { views.push(id); };
+  await last.stateOf();
+  last.fakes.made[0].set('tickets', { state: 'connected' }); await last.stateOf();
+  assert.deepStrictEqual(views, ['gannet']);
+  for (const key of ['chirp.signedIn', 'jay.signedIn']) { await last.run('setContext', key, true); await last.stateOf(); }
+  assert.deepStrictEqual(views, ['gannet']);
+  await last.extension.deactivate();
+});
+
+// The finish counts each tool's step, and no step the page hasn't: Teams' and Jira's, while a tool signs them in
+test("the walkthrough's finish: each tool's step counts, and not the part's step a tool stands for", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  const DONE = 'agenticWorks.getStarted.done', carried = { 'agenticWorks.getStarted.carriedOver': true };
+  const marks = (...ids) => ({ [DONE]: Object.fromEntries(ids.map((id) => [id, true])) });
+  try {
+    // Teams and Jira never signed in: no step asks for them
+    let s = await pageSetup(EXAMPLE, SHARED, { ...marks('claude', 'github', 'skillPack', 'codebase', 'parts'), ...carried });
+    for (const id of ['gannet', 'chirp', 'jay']) s.ui.commands[`workbench.view.extension.${id}`] = () => {};
+    for (const [i, step] of TOOL_STEPS.entries()) {
+      assert.strictEqual(fs.existsSync(file), false, `${TOOL_STEPS.length - i} left`);
+      if (i % 2) await s.page.receive({ type: 'notNow', step });
+      else s.fakes.made[0].set(step.slice(5), { state: 'connected' });
+      await s.stateOf();
+    }
+    assert.strictEqual(fs.existsSync(file), true, 'the last tool: finished');
+    await s.extension.deactivate();
+    fs.rmSync(file);
+    // no tool signs Teams in: its step counts
+    s = await pageSetup(EXAMPLE, { 'jira.signIn.tokenFile': '~/.t/credentials.json' }, { ...marks('claude', 'github', 'skillPack', 'codebase', 'parts', ...TOOL_STEPS), ...carried });
+    s.ui.commands['workbench.view.extension.gannet'] = () => {};
+    assert.strictEqual(fs.existsSync(file), false, 'Teams left');
+    await s.run('setContext', 'chirp.signedIn', true); await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), true);
+    await s.extension.deactivate();
+    fs.rmSync(file);
+    // the tools' steps left out by the company's short list: none counts, and Teams' and Jira's do
+    s = await pageSetup(EXAMPLE, { ...SHARED, 'agenticWorks.getStarted.stepsOff': ['tools'] }, { ...marks('claude', 'github', 'skillPack', 'codebase', 'parts', 'jira'), ...carried });
+    s.ui.commands['workbench.view.extension.gannet'] = () => {};
+    assert.strictEqual(fs.existsSync(file), false, 'Teams left');
+    await s.run('setContext', 'chirp.signedIn', true); await s.stateOf();
+    assert.strictEqual(fs.existsSync(file), true);
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
+});
+
+// An earlier build's record has one mark for the tools, `tools`: each tool's step takes it, once. Not a tool that now
+// stands for Teams' or Jira's step too while that step isn't done: nobody has done it or put it aside
+test("an earlier build's mark for all the tools becomes each tool's own", async () => {
+  const DONE = 'agenticWorks.getStarted.done';
+  const run = async (company, config, marks) => {
+    const s = await pageSetup(company, config, { [DONE]: Object.fromEntries(marks.map((id) => [id, true])) });
+    await s.stateOf();
+    const kept = Object.keys(s.store.get(DONE)).sort();
+    await s.extension.deactivate();
+    return kept;
+  };
+  assert.deepStrictEqual(await run(EXAMPLE, {}, ['tools', 'github']), ['github', ...TOOL_STEPS]);
+  assert.deepStrictEqual(await run(EXAMPLE, {}, ['github']), ['github'], 'none: nothing taken');
+  assert.deepStrictEqual(await run(EXAMPLE, SHARED, ['tools', 'teams', 'jira']), ['jira', 'teams', ...TOOL_STEPS], "Teams' and Jira's done: all three");
+  assert.deepStrictEqual(await run(EXAMPLE, SHARED, ['tools', 'jira']), ['jira', 'tool:docs', 'tool:tickets'], "Teams' left: its tool's too");
+  assert.deepStrictEqual(await run(EXAMPLE, SHARED, ['tools']), ['tool:docs']);
+  assert.deepStrictEqual(await run(EXAMPLE, { ...SHARED, 'agenticWorks.teams.enabled': false }, ['tools', 'jira']), ['jira', ...TOOL_STEPS], 'Teams off: nothing of it left');
+  assert.deepStrictEqual(await run(EXAMPLE, { ...SHARED, 'agenticWorks.getStarted.stepsOff': ['tools'] }, ['tools']), TOOL_STEPS, "Teams' and Jira's own steps are there");
+  // no valid company file: its tools aren't known, and the mark waits
+  assert.deepStrictEqual(await run(null, {}, ['tools']), ['tools']);
+  // taken once: a tool the company file adds later is not done
+  const s = await pageSetup({ ...EXAMPLE, mcpServers: EXAMPLE.mcpServers.slice(0, 2) }, {}, { [DONE]: { tools: true } });
+  await s.stateOf();
+  const kept = s.store.get(DONE);
+  await s.extension.deactivate();
+  const later = await pageSetup(EXAMPLE, {}, { [DONE]: kept });
+  assert.deepStrictEqual((await later.stateOf()).steps.filter((x) => x.tool).map((x) => x.done), [true, true, false]);
+  await later.extension.deactivate();
+});
+
+test("a start on an earlier build's record goes by the marks as carried over: whether it is finished, and opens the page", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, 'get-started-finished');
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  const start = async (marks, config = {}, inspect = {}) => {
+    const env = firstStartSetup({ ...SHARED, ...config });
+    Object.assign(env.ui.inspect, inspect);
+    const company = path.join(env.root, 'company.json');
+    fs.writeFileSync(company, JSON.stringify(EXAMPLE));
+    process.env.AGENTIC_WORKS_COMPANY_FILE = company;
+    env.store.map.set('agenticWorks.firstStart.done', true);
+    env.store.map.set('agenticWorks.getStarted.done', Object.fromEntries(marks.map((id) => [id, true])));
+    await activateFirst(env, { makeTools: fakeTools().makeTools });
+    const kept = Object.keys(env.store.get('agenticWorks.getStarted.done')).filter((id) => id.startsWith('tool:')).sort();
+    const r = { finished: fs.existsSync(file), opened: env.order.includes('page'), kept };
+    await env.extension.deactivate();
+    fs.rmSync(file, { force: true });
+    return r;
+  };
+  const others = ['claude', 'github', 'skillPack', 'codebase', 'parts', 'tools'];
+  try {
+    assert.deepStrictEqual(await start([...others, 'teams', 'jira']), { finished: true, opened: false, kept: TOOL_STEPS });
+    // Teams never signed in: its tool's step is left, a workspace that switches Teams off for itself or not; not so
+    // when the user has it off
+    const left = { finished: false, opened: true, kept: ['tool:docs', 'tool:tickets'] };
+    const off = { 'agenticWorks.teams.enabled': false };
+    assert.deepStrictEqual(await start([...others, 'jira']), left);
+    assert.deepStrictEqual(await start([...others, 'jira'], off, { 'agenticWorks.teams.enabled': { globalValue: true, workspaceValue: false } }), left);
+    assert.deepStrictEqual(await start([...others, 'jira'], off), { finished: true, opened: false, kept: TOOL_STEPS });
+    // the very first look at such a record has them already
+    const s = await pageSetup(EXAMPLE, SHARED);
+    s.store.map.set('agenticWorks.getStarted.done', Object.fromEntries([...others, 'teams', 'jira'].map((id) => [id, true])));
+    assert.strictEqual(s.agenticWorks.getStarted.unfinished(), false);
+    await s.extension.deactivate();
+  } finally {
+    delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED;
+  }
 });
 
 test('agents requests go to perch.connectClaude.request; a key never reaches the page or the log; Agents not running is said', async () => {
@@ -1623,12 +1951,12 @@ test('Not Now, Turn On, Done and All settings run the walkthrough\'s commands an
   await s.page.receive({ type: 'notNow', step: 'claude' });
   assert.deepStrictEqual(ran, ['agenticWorks.connectClaudeNotNow']);
   assert.strictEqual((await s.step('claude')).done, true);
-  await s.page.receive({ type: 'notNow', step: 'tools' });
+  for (const step of TOOL_STEPS) await s.page.receive({ type: 'notNow', step });
   await s.page.receive({ type: 'codebaseOn' });
   await s.page.receive({ type: 'openSettings' });
   await s.page.receive({ type: 'notNow', step: 'nope' });
-  assert.deepStrictEqual(ran.slice(1), ['agenticWorks.toolsNotNow', 'agenticWorks.codebaseSearchOn', 'agenticWorks.openSettings']);
-  assert.deepStrictEqual((await s.stateOf()).steps.filter((x) => x.done).map((x) => x.id), ['claude', 'tools', 'codebase', 'parts']);
+  assert.deepStrictEqual(ran.slice(1), ['agenticWorks.codebaseSearchOn', 'agenticWorks.openSettings'], "none for a tool's Not Now");
+  assert.deepStrictEqual((await s.stateOf()).steps.filter((x) => x.done).map((x) => x.id), ['claude', ...TOOL_STEPS, 'codebase', 'parts']);
   await s.extension.deactivate();
   const p = await pageSetup(null);
   await p.page.receive({ type: 'partsDone' });

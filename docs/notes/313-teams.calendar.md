@@ -13,6 +13,7 @@ The Teams part's own design is [note 310](310-teams.design.md), its sign-in [not
 [Settled while planning](#settled-while-planning-2026-12-17), and those made while building it in
 [Settled while building](#settled-while-building-2026-12-17). Meeting reminders, designed and built on 2026-12-18 (and the
 READMEs of [Teams](../../parts/teams/README.md#reminders) and [Agentic Works Audio](../../parts/agents/audio/README.md)), are in [Reminders](#reminders-designed-2026-12-18).
+Making a meeting, designed and built on 2026-12-25, is in [A new meeting](#a-new-meeting-2026-12-25).
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-17-teams-calendar.md`; the last commit that has it is
 `30941c71` (`git show 30941c71:docs/superpowers/plans/2026-12-17-teams-calendar.md`). There is no PR: works2 was merged
@@ -44,7 +45,8 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
 - **Goals:** see what's left today without leaving the editor; join a Teams meeting in one click; open the week or
   month in a tab when planning.
 - **Non-goals (v1):**
-  - Creating, moving, deleting, accepting or declining meetings: it only reads *(my call)*.
+  - Creating, moving, deleting, accepting or declining meetings: it only reads *(my call)*. *Creating was taken up on
+    2026-12-25:* [A new meeting](#a-new-meeting-2026-12-25). The rest still isn't here.
   - Other calendars: shared ones, other people's, extra calendars of his own. Only his main calendar.
   - Reminders or notices before a meeting starts. *Taken up on 2026-12-18:* [Reminders](#reminders-designed-2026-12-18).
   - The meeting itself, its video and screen sharing, in the main window. *Asked about and parked on 2026-12-18:*
@@ -52,7 +54,8 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
   - A pointer file for agents (like `~/.cache/agentic-works/current.teams`): agents already read the calendar
     through the ms365 MCP server.
 - **Anti-goals:** slowing or breaking the chats, or Teams' sign-in, which Email and the other parts share; changing
-  his calendar in any way; real names or meetings in tracked files (tests use Acme and example.com).
+  his calendar in any way (since 2026-12-25: but for a meeting he sends himself); real names or meetings in tracked
+  files (tests use Acme and example.com).
 
 ## What Sean sees
 
@@ -99,7 +102,11 @@ default, then?"; see [Changed after the merge](#changed-after-the-merge-2026-12-
 
 ### The Calendar tab (main window)
 
-**Week ↗** opens an editor tab, **Calendar**. There is only one: a second Week ↗ brings it forward *(my call)*.
+**Week ↗** opens an editor tab, **Calendar**. There is only one: a second Week ↗ brings it forward *(my call)*. Since
+2026-12-24 that holds after a reload too: a Calendar tab VS Code brought back and hasn't shown yet closes as Week ↗
+opens one. After VS Code's **Restart Extensions** the tab comes back by itself in about a second, with the week or month
+it showed, as a chat's does ([note 320](320-email.design.md), *After the extensions restart*). Before, its buttons did
+nothing then, and Week ↗ opened a second one. Week ↗ clicked within that second opens it at this week.
 
 - **The bar:** `‹ Today ›`, the range shown (`Dec 14 – 18, 2026`, or `December 2026`), and at the right a **Week |
   Month** toggle *(Sean)*. ‹ and › step a week or a month; Today goes back to the one holding today. The view last
@@ -162,8 +169,9 @@ default, then?"; see [Changed after the merge](#changed-after-the-merge-2026-12-
 
 ### Permission
 
-The calendar needs `Calendars.Read` only *(my call: it never changes the calendar)*. It follows Email's mail permission
-([note 320](320-email.design.md), *Mail permission*) rule for rule, with calendar for mail:
+The calendar needs `Calendars.Read` only *(my call: it never changes the calendar)*. New meeting asks for no more: it
+uses `Calendars.ReadWrite` where the sign-in has it already ([A new meeting](#a-new-meeting-2026-12-25)). It follows
+Email's mail permission ([note 320](320-email.design.md), *Mail permission*) rule for rule, with calendar for mail:
 
 - **Agentic Works' own app:** asked by name, behind **Allow calendar**, and not in the app's registration, so the
   admin approval link never asks a company for it. Mail's rules apply as they are *(my call)*:
@@ -188,8 +196,10 @@ The calendar needs `Calendars.Read` only *(my call: it never changes the calenda
 ### Signing out
 
 On Sign Out, or signing in as someone else, the Calendar tab closes and isn't brought back at the next reload, as
-Email's thread tabs are, since it holds that account's meetings *(my call)*. A Calendar tab VS Code brings back while
-Teams is signed out shows "Sign in to Teams to see the calendar." and reads nothing.
+Email's thread tabs are, since it holds that account's meetings *(my call)*. Since 2026-12-24 one that waits since a
+reload, with no page yet, closes too. A Calendar tab VS Code brings back while Teams is signed out shows "Sign in to
+Teams to see the calendar." and reads nothing. One left as the extensions restarted stays as it is until there is a
+sign-in.
 
 ### Settled while planning (2026-12-17)
 
@@ -566,6 +576,102 @@ All settled by the build ([Settled while building](#settled-while-building-2026-
 - How meetings at the same time split a week column.
 - How the Calendar tab's state is saved, and its code layout.
 - Tests: Graph faked, made-up meetings (Acme, example.com); the time zone and "now" injected.
+
+## A new meeting (2026-12-25)
+
+Built on branch new-meeting from local main at `0e7f9fdc1`; merged locally into main in `65b47023` and included
+in 1.1.58. Marked as above: *(Sean)* for what he said or agreed, *(my call)* for what I decided.
+
+### Why
+
+Sean: "on the teams calendar, we cannot create a new meeting currently right?" Right: it only read. Asked what a new
+meeting should have, he said "room matters". He approved the design as I put it to him, the parts below not marked as
+my call *(Sean: "yes")*.
+
+### What Sean sees
+
+- **New meeting**, a button in the Calendar tab's bar, opens a form at the right of the week or month (under it in a
+  narrow tab). A click on an empty slot of the week opens it at that half hour; with the form open, the click moves the
+  meeting there, as long as it was. The week shows the meeting being made as a dashed block.
+- **When:** the button starts it at the next half hour when today is in the range shown, at 9 AM of the first day in a
+  later range, and goes back to this week or month from one that is over *(my call)*. Half an hour long; the end moves
+  with the start. It ends the day it starts *(my call)*.
+- **People:** a name or part of one finds colleagues, and a whole email address is taken as typed, so someone outside
+  the company can be asked. Each one added says **busy**, **out of office** or **maybe busy** when they are at that
+  time.
+- **Room:** the rooms free for the whole time come first, those he meets in most at the top; then those not checked yet;
+  then the taken ones, greyed out, which can't be picked. Typing searches them all. A new time checks them again, and a
+  picked room that is taken then says so and stops the sending *(my call)*. The names are shown without the start they
+  share.
+- **Teams link:** on by default.
+- **Send** makes the meeting and invites the people and the room; with neither, the button says **Save**. Then the
+  form closes and the calendar is read again. What can't be sent says why in the form.
+- **The room's answer:** the meeting's card says "Waiting for Room-2 Elm" until the room accepts, and "Room-2 Elm
+  declined" if it doesn't. A room that declines within two minutes of the sending gives a VS Code warning too; the
+  meeting stands without it.
+- **×** closes the form and drops what it held. A reload keeps it, as does another range or view *(my call)*.
+- **Not here:** repeating meetings, all-day ones, a note in the invitation, and changing or cancelling a meeting: those
+  stay in Outlook. A room's size isn't shown (below).
+
+### Which sign-in can
+
+No one is asked for a new permission *(my call)*. A sign-in whose token lists `Calendars.ReadWrite` (Sean's token file
+does; a company's own app may) gets the form. With any other, Agentic Works' own app included, **New meeting** opens
+Outlook on the web's own form at that time, and a click on a slot does nothing. A 403 at the sending does the same from
+then on, until the token changes. Without calendar access, or signed out, there is no button.
+
+### The rooms
+
+- **Which ones:** a company names its rooms alike, so the setting `teams.calendar.rooms` says how the names start, such
+  as `Room-`; the company file fills it in with `teams.rooms`. Empty, the default, the form has no Room field.
+- **Why by name:** Graph's list of rooms (`/places/microsoft.graph.room`), which also has their sizes, needs
+  `Place.Read.All`, which only an admin can give. The older `findRooms` stops at 100 and mixes in shared calendars. The
+  directory (`/users`, filtered by how the name starts) had every room, with its address (tried 2026-12-25).
+- **Those he uses most:** counted from the places of his own meetings of the last 60 days. The list is kept for 12
+  hours in memory, for this account and this setting.
+- **Who is free:** `POST /me/calendar/getSchedule`, which reads although it is a POST. 20 addresses at a time, four
+  requests at once: for some 130 rooms it took 26 s the first time and 1 to 2 s after. So the form asks about his 20
+  most used first, and the rest once he looks at the list; the answers are kept while the time stays the same.
+
+### Sending
+
+- `POST /me/events`, with the room as an attendee of type `resource`, which is what books it, and as the location. The
+  times are in this computer's zone, or in UTC when Graph doesn't know the zone.
+- **Never twice:** the form's `key` goes as `transactionId`, so the same meeting sent again isn't made again. Any change
+  makes a new key. When no answer came, the form says the meeting may be made already, and to send it again as it is.
+- **The rooms' answers** are read with a small request of their own (`isOrganizer eq true`, `id` and `attendees`), only
+  when the range has a meeting he organizes, with a place, that isn't over. Everyone's attendees would have made the
+  calendar's own read some 40 times bigger. After a sending the meeting is looked at 5, 15, 40 and 120 s later,
+  until the room has answered. A failed read of the answers costs only the answers.
+
+```
+ page (form)              host (newMeeting.js)            Graph
+   | rooms ------------------>| GET /users, calendarView --->|
+   |<------- his most used 1st|<-----------------------------|
+   | busy (time, 20 rooms) -->| POST getSchedule ----------->|
+   |<------------ free / busy |<-----------------------------|
+   | send (key) ------------->| POST /me/events ------------>|--> people and room
+   |                          |            no answer: x      |
+   |<-- "may be made already" |                              |
+   | send (same key) -------->| POST /me/events ------------>|  (not made twice)
+   |<------------ sent, closes|<-----------------------------|
+   |                          | 5, 15, 40, 120 s: its room?->|
+   |<-- meetings read again --|<------- accepted / declined -|
+```
+
+### Where the code is
+
+`src/newMeeting.js` (what Graph is asked and told, and the form's host side), `media/newMeeting.js` (the form),
+`media/calendar.js` (the button, the slots, the dashed block, the card's room lines), `src/calendarTab.js` (passes the
+form's messages on) and `src/extension.js` (which sign-in can, and the rooms' answers in the calendar's read).
+
+### Known limits
+
+- Tried against the real calendar for reading only: the rooms, who is free, and a room's answer. No meeting was sent by
+  the build.
+- Someone whose calendar can't be read shows no mark, the same as someone free; a room then says "can't tell", and can
+  be picked.
+- A room declining later than two minutes shows in the meeting's card only.
 
 ## Parked: a meeting in the main window (2026-12-18)
 

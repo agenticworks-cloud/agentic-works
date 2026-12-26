@@ -21,6 +21,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import threading
@@ -36,7 +37,7 @@ DOWNLOAD = "https://code.visualstudio.com/download"
 
 # The system tools the script may use; everything else on PATH is a stub.
 SYSTEM = ("bash", "sh", "dirname", "uname", "mkdir", "chmod", "mv", "rm", "mktemp", "cat", "tr", "grep", "env",
-          "id", "sha256sum", "shasum", "sleep", "cp", "readlink")
+          "id", "sha256sum", "shasum", "sleep", "cp", "readlink", "ls")
 ALL_PRESENT = ("brew", "curl", "gpg", "code", "sudo", "apt-get", "dnf", "rpm", "gh", "python3", "xcode-select",
                "git", "claude")
 
@@ -55,6 +56,9 @@ WRITE_O = ('out="" prev=""; for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$
            '[ -z "$out" ] || echo "${CURL_BODY:-stub}" > "$out"\n')
 # code lists $CODE_EXTENSIONS (id@version words), notes when a .vsix it is given exists, and fails on $CODE_FAIL_ON.
 # code --version says $CODE_VERSION_SAYS first (1.129.1 unless set), as VS Code's CLI says its version, and starts nothing.
+# What the file $NOTE says when a window opens, and when a .vsix goes in, is kept in $NOTE_SAID.window and $NOTE_SAID.vsix,
+# and what `code` was given for that window in $NOTE_SAID.args, an argument a line; with $NOTE_CLOSED set the .vsix's
+# Agentic Works starts in that window at once, and removes the file and its folder.
 CODE = r"""case " $* " in
   *" --version "*) printf '%s\n' "${CODE_VERSION_SAYS-1.129.1}" 0123456789abcdef0123456789abcdef01234567 x64
     exit "${CODE_VERSION_RC:-0}" ;;
@@ -64,6 +68,11 @@ CODE = r"""case " $* " in
     done
     exit 0 ;;
 esac
+[ -z "${NOTE_SAID:-}" ] || case " $* " in *" --new-window "*) printf '%s\n' "$@" > "$NOTE_SAID.args" ;; esac
+if [ -f "${NOTE:-/nonexistent}" ]; then
+  case " $* " in *" --new-window "*) cat "$NOTE" > "$NOTE_SAID.window" ;; *.vsix*) cat "$NOTE" > "$NOTE_SAID.vsix"
+    [ -z "${NOTE_CLOSED:-}" ] || rm -r "${NOTE%/*}" ;; esac
+fi
 for a in "$@"; do case $a in *.vsix) [ -f "$a" ] && printf 'vsix-present %s\n' "$a" >> "$STUB_LOG"
   [ -z "${CODE_SLEEP:-}" ] || exec sleep "$CODE_SLEEP" ;; esac; done
 [ -n "${PROFILE_MADE:-}" ] && case " $* " in *" --new-window "*) : > "$PROFILE_MADE"
@@ -82,8 +91,8 @@ INSTALLS = ('case " $* " in *" install "*) for w in "$@"; do [ -f "${STUB_INSTAL
 # $PY_PROFILE_RC, or "already set" once $PROFILE_MADE exists (which `code --new-window` makes, as VS Code would).
 # vscode-profile --fill prints $PY_FILL_OUT ("filled") and exits $PY_FILL_RC; with --wait N it first gives
 # $PROFILE_MADE N seconds to be there, and skips (2) when it isn't. vscode-running exits $PY_RUNNING_RC (0: a `code`
-# run now opens its window in a VS Code already running). ai-icon prints $PY_AI_ICON_OUT (nothing: the company names no
-# mark) and exits $PY_AI_ICON_RC.
+# run now opens its window in a VS Code already running), and vscode-untrusted $PY_UNTRUSTED_RC (2: VS Code may trust the
+# folder). ai-icon prints $PY_AI_ICON_OUT (nothing: the company names no mark) and exits $PY_AI_ICON_RC.
 PYTHON3 = r"""[ -z "${AGENTIC_WORKS_VSCODE_USER_DIR:-}" ] || printf 'user-dir %s\n' "$AGENTIC_WORKS_VSCODE_USER_DIR" >> "$STUB_LOG"
 [ -z "${AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR:-}" ] || printf 'extensions-dir %s\n' "$AGENTIC_WORKS_VSCODE_EXTENSIONS_DIR" >> "$STUB_LOG"
 [ -z "${AGENTIC_WORKS_TERMINAL_BIN:-}" ] || printf 'terminal-bin %s\n' "$AGENTIC_WORKS_TERMINAL_BIN" >> "$STUB_LOG"
@@ -92,6 +101,7 @@ case "$*" in
   *vscode-no-onboarding*) echo added; exit 0 ;;
   *ai-icon*) [ -z "${PY_AI_ICON_OUT:-}" ] || printf '%s\n' "$PY_AI_ICON_OUT"; exit "${PY_AI_ICON_RC:-0}" ;;
   *vscode-running*) exit "${PY_RUNNING_RC:-0}" ;;
+  *vscode-untrusted*) exit "${PY_UNTRUSTED_RC:-2}" ;;
   *vscode-profile*--fill*)
     w=""; prev=""; for a in "$@"; do [ "$prev" = --wait ] && w=$a; prev=$a; done
     if [ -n "$w" ]; then
@@ -1677,7 +1687,8 @@ class TestProfile(_Served):
         rc, out = self.run_pipe(self.window_env(), "--profile", self.NAME, "--no-open", "--folder", str(folder),
                                 "--trust-folder")
         self.assertEqual(rc, 0, out)
-        self.assertIn(f"code --profile Acme Works --skip-welcome --disable-workspace-trust --new-window {folder}",
+        note = self.home / ".config" / "agentic-works" / "installing" / "Installing Acme Works"
+        self.assertIn(f"code --profile Acme Works --skip-welcome --disable-workspace-trust --new-window {folder} {note}",
                       self.code_calls())
 
     def test_the_windows_flags_wait_for_a_vscode_that_surely_runs(self) -> None:
@@ -1764,6 +1775,203 @@ class TestProfile(_Served):
         self.assertEqual(rc, 0, out)
         self.assertFalse(mark.exists())
         self.assertFalse([c for c in self.code_calls() if "--new-window" in c])
+
+    # The window that makes the profile opens before Agentic Works is in, and was empty until then, for a minute and more
+    # (Sean, 2026-12-24: "on first run, it showed empty screen"). A text file opens in it, which says what it waits for
+
+    def note_env(self, **extra: str) -> dict[str, str]:
+        """window_env, the note's path and words known to the stand-in for VS Code; a new folder for the window."""
+        self.note = self.home / ".config" / "agentic-works" / "installing" / "Installing Acme Works"
+        self.folder = self.tmp / "my works"
+        self.folder.mkdir(exist_ok=True)
+        return self.window_env(NOTE=str(self.note), NOTE_SAID=str(self.tmp / "said"), **extra)
+
+    def run_note(self, env: dict[str, str], *args: str) -> tuple[int, str]:
+        return self.run_pipe(env, "--profile", self.NAME, "--no-open", "--folder", str(self.folder), *args)
+
+    def said(self, when: str) -> str:
+        """What the note said then, "window" or "vsix"; "" when there was none. "args": what `code` was given."""
+        file = self.tmp / f"said.{when}"
+        return file.read_text() if file.exists() else ""
+
+    WAITS = "Acme Works is still being installed."
+    IN = "Acme Works is installed."
+    OUT = "Acme Works isn't installed: the installation ended before it was in."
+
+    def test_the_early_window_says_what_it_waits_for(self) -> None:
+        rc, out = self.run_note(self.note_env(), "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"code --profile Acme Works --skip-welcome --disable-workspace-trust --new-window {self.folder} {self.note}",
+                      self.code_calls())
+        self.assertEqual(self.said("args").splitlines()[-2:], [str(self.folder), str(self.note)], "each is one argument")
+        self.assertEqual(self.said("window").splitlines()[0], self.WAITS)
+        self.assertEqual(self.said("vsix"), self.said("window"), "until Agentic Works is in")
+        self.assertEqual(self.logged("vscode-untrusted"), [], "that window asks nothing: trust is off in it")
+        for line in self.said("window").splitlines():
+            self.assertLessEqual(len(line), 100, "an editor doesn't wrap it")
+
+    def test_nobody_may_write_to_the_note(self) -> None:
+        # VS Code asks before it saves what was typed in a file that can't be written to; and Agentic Works, which removes
+        # the note, tells it by this from a file of the person's own (src/installNote.js)
+        self.home = self.tmp / "a home"
+        self.home.mkdir()
+        rc, out = self.run_note(self.note_env(), "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.said("window").splitlines()[0], self.WAITS)
+        self.assertEqual(self.note.read_text().splitlines()[0], self.IN, "the run itself still brings it up to date")
+        modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in (self.note, self.note.parent, self.note.parent.parent)}
+        self.assertEqual(modes, {"Installing Acme Works": 0o400, "installing": 0o700, "agentic-works": 0o700})
+        self.assertEqual([p.name for p in self.home.iterdir()], [".config"], "nothing beside it")
+
+    def test_what_the_person_wrote_over_the_note_stays(self) -> None:
+        # VS Code asked, they went on, and VS Code made it a file that can be written to
+        for made in (False, True):
+            with self.subTest(profile_there=made):
+                env = self.note_env(CODE_FAIL_ON=".vsix")
+                self.note.parent.mkdir(parents=True, exist_ok=True)
+                self.note.write_text("the person's own words\n")
+                if made:
+                    (self.tmp / "made").touch()
+                rc, out = self.run_note(env, "--trust-folder")
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(self.note.read_text(), "the person's own words\n")
+                self.assertEqual(self.logged("Installing Acme Works"), [], "and no window is opened on it")
+
+    def test_a_run_that_ends_with_the_note_still_there_says_how_it_went(self) -> None:
+        # Agentic Works closes it as it starts in that window: still there, it hasn't
+        rc, out = self.run_note(self.note_env(), "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.note.read_text().splitlines()[0], self.IN)
+        self.assertIn("Reload Window", self.note.read_text())
+        self.assertNotIn("still being", self.note.read_text())
+
+    def test_a_run_that_ends_without_agentic_works_says_so_in_the_window(self) -> None:
+        rc, out = self.run_note(self.note_env(CODE_FAIL_ON=".vsix"), "--trust-folder")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.said("window").splitlines()[0], self.WAITS)
+        self.assertEqual(self.note.read_text().splitlines()[0], self.OUT)
+        self.assertIn("Run the same command there again.", self.note.read_text())
+
+    def test_a_step_that_fails_after_agentic_works_is_in_leaves_it_installed(self) -> None:
+        rc, out = self.run_note(self.note_env(PY_SETTINGS_RC="1"), "--trust-folder")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(self.note.read_text().splitlines()[0], self.IN)
+
+    def test_a_note_agentic_works_closed_stays_gone(self) -> None:
+        rc, out = self.run_note(self.note_env(NOTE_CLOSED="1"), "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.said("vsix").splitlines()[0], self.WAITS)
+        self.assertFalse(self.note.parent.exists())
+        self.assertNotIn("No such file", out)
+
+    def test_a_run_stopped_says_so_in_the_window(self) -> None:
+        # Ctrl-C, its terminal closed, or ended by another program, while VS Code installs Agentic Works
+        for stop in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(stop.name):
+                self.log.write_text("")
+                shutil.rmtree(self.home / ".config", ignore_errors=True)
+                (self.tmp / "made").unlink() if (self.tmp / "made").exists() else None
+                env = self.note_env(CODE_SLEEP="30")
+                proc = subprocess.Popen([shutil.which("bash"), str(self.script), "--profile", self.NAME, "--no-open", "--folder",
+                                         str(self.folder), "--trust-folder"], env=env, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+                try:
+                    until = time.monotonic() + 30
+                    while time.monotonic() < until and not self.logged("vsix-present"):
+                        time.sleep(0.05)
+                    self.assertTrue(self.logged("vsix-present"), "the .vsix never went in")
+                    self.assertEqual(self.note.read_text().splitlines()[0], self.WAITS)
+                    os.killpg(proc.pid, stop)
+                    out = proc.communicate(timeout=30)[0].decode()
+                finally:
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.communicate()
+                self.assertNotEqual(proc.returncode, 0, out)
+                self.assertEqual(self.note.read_text().splitlines()[0], self.OUT)
+
+    def test_no_note_where_vs_code_would_ask_about_it(self) -> None:
+        # in a window whose folder VS Code trusts, it asks before it opens a file from elsewhere
+        env = self.note_env()
+        rc, out = self.run_note(env)
+        self.assertEqual(rc, 0, out)
+        lines = self.stub_log()
+        self.assertIn(f"code --profile Acme Works --skip-welcome --new-window {self.folder}", lines)
+        self.assertEqual([line for line in lines if "vscode-untrusted" in line], [f"python3 {HELPER} vscode-untrusted {self.folder}"])
+        self.assertLess(_index(lines, "vscode-untrusted"), _index(lines, "--new-window"))
+        self.assertFalse(self.note.parent.exists())
+
+    def test_a_folder_vs_code_doesnt_trust_gets_the_note(self) -> None:
+        rc, out = self.run_note(self.note_env(PY_UNTRUSTED_RC="0"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"code --profile Acme Works --skip-welcome --new-window {self.folder} {self.note}", self.code_calls())
+        self.assertEqual(self.said("window").splitlines()[0], self.WAITS)
+
+    def test_no_note_without_a_folder_or_a_vscode_that_surely_runs(self) -> None:
+        # with no folder a file from elsewhere puts the whole window in Restricted Mode; and a VS Code being started
+        # reads the trust written for the folder, and would ask
+        env = self.note_env(PY_UNTRUSTED_RC="0")
+        rc, out = self.run_pipe(env, "--profile", self.NAME, "--no-open")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("code --profile Acme Works --skip-welcome --new-window", self.code_calls())
+        self.assertEqual(self.logged("vscode-untrusted"), [])
+        for extra in ({"PY_RUNNING_RC": "2"}, {"CODE_VERSION_SAYS": ""}):
+            for args in ((), ("--trust-folder",)):
+                with self.subTest((extra, args)):
+                    self.log.write_text("")
+                    (self.tmp / "made").unlink()
+                    rc, out = self.run_note({**env, **extra}, *args)
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn(f"code --profile Acme Works --new-window {self.folder}", self.code_calls())
+        self.assertFalse(self.note.parent.exists())
+
+    def test_no_note_with_vscode_closed_or_in_a_dry_run(self) -> None:
+        self.note_env()
+        for args in ((), ("--dry-run",)):
+            rc, out = self.run_note(self.profile_env(PY_PROFILE_OUT="made"), "--trust-folder", *args)
+            self.assertEqual(rc, 0, out)
+            self.assertFalse((self.home / ".config").exists())
+
+    def check_no_note(self, words: str) -> None:
+        """The note can't be written: the window opens without it, and what went wrong is in the log, not on the screen."""
+        for extra, ends in (({}, 0), ({"CODE_FAIL_ON": ".vsix"}, 1)):  # the log is kept when a step fails
+            (self.tmp / "made").unlink() if (self.tmp / "made").exists() else None
+            rc, out = self.run_note(self.note_env(**extra), "--trust-folder")
+            self.assertEqual(rc, ends, out)
+            self.assertEqual(self.said("args").splitlines()[-1], str(self.folder))
+            self.assertNotIn(words, out)
+        kept = re.search(r"^Details of what failed: (.+)$", out, re.M)
+        self.assertTrue(kept, out)
+        self.assertIn(words.lower(), Path(kept.group(1)).read_text().lower())
+
+    def test_a_note_whose_folder_cant_be_made_isnt_given(self) -> None:
+        (self.home / ".config").mkdir()
+        (self.home / ".config" / "agentic-works").write_text("a file, where the folder goes")
+        self.check_no_note("mkdir")
+
+    def test_a_note_that_cant_be_written_isnt_given(self) -> None:
+        note = self.home / ".config" / "agentic-works" / "installing" / "Installing Acme Works"
+        note.mkdir(parents=True)  # a folder, where the file goes
+        self.check_no_note("Is a directory")
+
+    def test_a_rerun_brings_the_note_of_the_run_before_up_to_date(self) -> None:
+        # that window may still be open, saying that Agentic Works isn't installed
+        env = self.note_env()
+        self.note.parent.mkdir(parents=True)
+        self.note.write_text(f"{self.OUT}\n")
+        self.note.chmod(0o400)
+        (self.tmp / "made").touch()
+        rc, out = self.run_note(env, "--trust-folder")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("  ✓ Profile Acme Works (already)", out)
+        self.assertEqual(self.said("vsix").splitlines()[0], self.WAITS)
+        self.assertEqual(self.note.read_text().splitlines()[0], self.IN)
+        # a dry run says nothing in it
+        self.note.unlink()
+        self.note.write_text(f"{self.OUT}\n")
+        self.note.chmod(0o400)
+        rc, out = self.run_note(env, "--trust-folder", "--dry-run")
+        self.assertEqual((rc, self.note.read_text()), (0, f"{self.OUT}\n"), out)
 
     def test_folder_must_be_a_folder(self) -> None:
         for args in (["--folder", str(self.tmp / "nowhere")], ["--folder", "relative"], ["--folder"],

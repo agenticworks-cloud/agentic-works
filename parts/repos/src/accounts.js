@@ -6,20 +6,33 @@ const { GitHubError } = require('./github.js');
 
 const HOST = 'github.com';
 const SCOPES = ['repo'];
+const DRAIN_MS = 200;   // what a program printed last is read in this once it has ended
 
-/** Runs a program without a shell: { code, stdout, stderr }; rejects only when it cannot start (e.g. ENOENT). */
-function runProcess(cmd, args, opts = {}) {
+/**
+ * Runs a program without a shell: { code, stdout, stderr }; rejects only when it cannot start (e.g. ENOENT) or was stopped.
+ * `input`: what it reads; `drop`: what it prints is not kept, for more than a string can hold; `atExit`: it is over when the
+ * program is, though another it left running, as a git hook can, still holds its output open; `signal` stops it, and the
+ * programs it started with it (not on Windows), as the one git has talk to GitHub would go on.
+ */
+function runProcess(cmd, args, { input, drop = false, atExit = false, ...opts } = {}) {
   return new Promise((resolve, reject) => {
+    const { signal } = opts, group = !!signal && process.platform !== 'win32';
     let child;
-    try { child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts }); } catch (e) { reject(e); return; }
-    let stdout = '', stderr = '';
+    try { child = spawn(cmd, args, { stdio: [input === undefined ? 'ignore' : 'pipe', drop ? 'ignore' : 'pipe', 'pipe'], detached: group, ...opts }); } catch (e) { reject(e); return; }
+    if (group) {
+      const stop = () => { try { process.kill(-child.pid); } catch { /* none of them is left */ } };
+      signal.addEventListener('abort', stop);
+      child.on('close', () => signal.removeEventListener('abort', stop));
+    }
+    let stdout = '', stderr = '', done = false;   // once done, what one left running prints is read, so that it can go on, and not kept
+    if (child.stdin) child.stdin.on('error', () => {}).end(input);   // one that ends early leaves some unread
     // decoded as a whole: a character cut between two reads of the pipe is not two broken halves
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (d) => { stdout += d; });
-    child.stderr.on('data', (d) => { stderr += d; });
+    if (child.stdout) child.stdout.setEncoding('utf8').on('data', (d) => { if (!done) stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { if (!done) stderr += d; });
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    const over = (code) => { done = true; resolve({ code, stdout, stderr }); };
+    child.on('close', over);
+    if (atExit) child.on('exit', (code) => setTimeout(over, DRAIN_MS, code));
   });
 }
 

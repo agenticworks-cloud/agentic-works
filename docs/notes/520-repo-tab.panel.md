@@ -186,7 +186,7 @@ value by name, and they hear when it comes and goes: `src/services.js`, [note 32
   one in a chat tab's title bar asks Claude or Codex in a quick pick (`pickNew()`), and the one in the Perch view
   draws a menu of its own. *(Since 1.1.38 both open a list of the profiles: [note 221](221-tab.new-fork-and-copy.md).)*
   A tab says nowhere which folder it works in.
-- The two lists of past chats, the Perch view's Sessions tab (`sendPast`) and **Agents: Sessions…** (`pickSession`),
+- The two lists of past chats, the Perch view's Sessions tab (`sendPast`) and **Agents: Sessions…** (`listed`),
   read one folder: `listSessions({ dir: cwd() })`, the window's first. `resumeSession` reopens a chat in the window's
   folder. Claude Code keeps chats per folder, so a chat can only be resumed where it ran.
 - Chat tabs open in a group of their own (`column()`), and a group that holds only chats is locked so that files open
@@ -276,7 +276,9 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   a repo that is not checked out; at the right, a refresh button and **Open on GitHub ↗**, which opens the repo. On
   a PR's page the header has no **Open on GitHub ↗**, since the PR's own row has one *(builder's call)*. Since
   2026-12-22 the chosen copy's pin and **Check Out Another Copy** come before them, on every page, and in a narrow tab
-  the buttons go to a line of their own under the name (note 510, as above).
+  the buttons go to a line of their own under the name (note 510, as above). Since 2026-12-24 a ↓ stands after the
+  copy's branch while GitHub has newer commits for it, with how many, and a click pulls them (note 510, "The arrow that
+  pulls").
 - **The links** under the header: **PRs**, **Commits** and **Settings** *(Sean)*. Every repo's tab has the row,
   checked out or not, with a branch on a line of its own under it, at the row's right until 2026-12-15; Settings was to
   join it on a repo that is checked out in stage 2. This replaces "a repo that is not checked out has no row of links"

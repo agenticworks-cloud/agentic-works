@@ -29,6 +29,8 @@ const { setCompanyGitAddress } = require('./gitIdentity');
 const { GithubSignIn, DEVICE_URL } = require('./githubSignIn');
 const { dropWindowClassName } = require('./windowClass');
 const { publishCompany } = require('./publishCommand');
+const { offUntilTrusted, showNotice } = require('./off');
+const { closeInstallNote } = require('./installNote');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -795,6 +797,30 @@ class AgenticWorks {
 let agenticWorks = null;
 // set by deactivate: an activate still waiting on the company's location then starts nothing
 let closed = false;
+let off = null;   // in a folder VS Code doesn't trust: what src/off.js does until it does
+
+// an editor tab had the focus's group
+const editorActive = () => { try { return !!vscode.window.tabGroups.activeTabGroup.activeTab; } catch (_) { return false; } };
+
+// the words Edit and Preview in a Markdown file's tab row (docs/notes/105-markdown.md): VS Code's own switch of the
+// same tab between the rendered page and the text. It came with 1.119; a VS Code without it gets the older command
+// nearest to it: the text editor in the same tab, and the preview in a tab of its own. Only that command missing
+// means an older VS Code; any other failure is the command's own to report. Returns the two registrations: they work in
+// a folder VS Code doesn't trust too, where Agentic Works' default still opens the rendered page (src/off.js)
+function markdownCommands() {
+  const orOlder = (id, older) => async () => {
+    try {
+      await vscode.commands.executeCommand(id);
+    } catch (err) {
+      if (!err || err.message !== `command '${id}' not found`) throw err;
+      await vscode.commands.executeCommand(older);
+    }
+  };
+  return [
+    vscode.commands.registerCommand('agenticWorks.markdownEdit', orOlder('markdown.reopenAsSource', 'workbench.action.reopenTextEditor')),
+    vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')),
+  ];
+}
 
 // The accounts gh is signed in to on github.com, from `gh auth status` (argv, no shell); [] when none or no gh.
 function defaultGhLogins() {
@@ -807,32 +833,24 @@ function defaultGhLogins() {
   });
 }
 
-// Starts Agentic Works in this window, and returns its object for the tests (activate gives VS Code nothing).
-// `options`: for tests, Agentic Works' constructor options, and the Connections page's clock and timers (`now`,
-// `timers`; VS Code passes the context alone)
-function start(context, options = {}) {
-  dropWindowClassName();  // the dock: the launcher's name for its windows, gone before Agentic Works starts anything
+function outputChannel(context) {
   const output = vscode.window.createOutputChannel('Agentic Works');
   context.subscriptions.push(output);
+  return output;
+}
+
+// Starts Agentic Works in this window, and returns its object for the tests (activate gives VS Code nothing).
+// `options`: `output`, activate's output channel; and for tests, Agentic Works' constructor options, and the Connections
+// page's clock and timers (`now`, `timers`; VS Code passes the context alone)
+function start(context, options = {}) {
+  dropWindowClassName();  // the dock: the launcher's name for its windows, gone before Agentic Works starts anything
+  const output = options.output || outputChannel(context);
   const r = new AgenticWorks(context, readParts(context.extensionPath), output, options);
   agenticWorks = r;
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => r.onConfigChange(e)));
   // Agentic Works' own, whatever parts are on: the Settings page filtered to this extension's switches and the parts' settings
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:agenticworks.agentic-works')));
-  // the words Edit and Preview in a Markdown file's tab row (docs/notes/105-markdown.md): VS Code's own switch of the
-  // same tab between the rendered page and the text. It came with 1.119; a VS Code without it gets the older command
-  // nearest to it: the text editor in the same tab, and the preview in a tab of its own. Only that command missing
-  // means an older VS Code; any other failure is the command's own to report.
-  const orOlder = (id, older) => async () => {
-    try {
-      await vscode.commands.executeCommand(id);
-    } catch (err) {
-      if (!err || err.message !== `command '${id}' not found`) throw err;
-      await vscode.commands.executeCommand(older);
-    }
-  };
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownEdit', orOlder('markdown.reopenAsSource', 'workbench.action.reopenTextEditor')));
-  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.markdownPreview', orOlder('markdown.reopenAsPreview', 'markdown.showPreview')));
+  context.subscriptions.push(...markdownCommands());
   // the Get started page (the walkthrough stays on VS Code's Welcome page), at a step when one is asked for ({ step }:
   // the Agents part's Open Get Started, from its warning that no company email is saved; note 821)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', (opts) => {
@@ -985,7 +1003,7 @@ function start(context, options = {}) {
     state: context.workspaceState || memoryState(),
     run: (id) => vscode.commands.executeCommand(id),
     isOn: (container) => { const id = SIDE_BAR_PARTS[container]; return r.parts.has(id) && r.state(id) === 'on'; },
-    editorActive: () => { try { return !!vscode.window.tabGroups.activeTabGroup.activeTab; } catch (_) { return false; } },
+    editorActive,
     keep: () => { try { return vscode.workspace.getConfiguration('agenticWorks').get('sideBar.keep') === true; } catch (_) { return false; } },
     log: (l) => r.log(l),
   });
@@ -1007,6 +1025,8 @@ function start(context, options = {}) {
   r.activityBarApplied = r.ready.then(() => r.applyActivityBar()).catch((err) => r.log(`Activity bar: ${errorText(err)}`));
   // after the parts have started, and not awaited here: activation does not wait for it
   r.firstStarted = r.ready.then(() => r.firstStart()).catch((err) => r.log(`Agentic Works first start failed: ${errorText(err)}`));
+  // its pages open, the note of its installation goes (src/installNote.js); not awaited
+  r.firstStarted.then(() => closeInstallNote({ vscode, home: os.homedir(), log: (l) => r.log(l) }));
   // then the side bar's last view; the first start's own opening of the Perch view wins. Not awaited; for tests
   r.sideBarRestored = r.firstStarted.then(() => r.sideBar.restore({ skip: !!r.openedPerch }))
     .catch((err) => r.log(`Agentic Works could not reopen the side bar's view: ${errorText(err)}`));
@@ -1050,20 +1070,34 @@ function companySyncState(r, options = {}) {
 
 // VS Code gives what activate returns to any extension that asks (vscode.extensions.getExtension(…).exports), so it
 // returns nothing: Agentic Works' object holds the context, with the secret storage where the Teams part keeps a
-// sign-in code's tokens (docs/notes/101, 2026-12-06). With agenticWorks.companySource set, the company's file is read
-// from its location first, waited on for at most 3 s (src/companySource.js, note 822): activate then returns a promise
-// of nothing, and the start goes on with the copy there is whatever happens.
+// sign-in code's tokens (docs/notes/101, 2026-12-06). In a folder VS Code doesn't trust nothing starts until it does:
+// Agentic Works only says so (src/off.js), and reads the company file in the home for its title, nothing in the folder.
 function activate(context, options) {
   closed = false;
+  const output = outputChannel(context);
+  const opts = { ...options, output };
+  if (vscode.workspace.isTrusted) return begin(context, opts);
+  const company = readCompany(companyFile());
+  off = offUntilTrusted({ vscode, state: context.workspaceState || memoryState(), name: (company.ok && company.company.title) || 'Agentic Works',
+    editorActive, only: markdownCommands(), begin: () => begin(context, opts), log: (l) => output.appendLine(l), timers: opts.timers });
+  return undefined;
+}
+
+// The window's start. With agenticWorks.companySource set, the company's file is read from its location first, waited on
+// for at most 3 s (src/companySource.js, note 822): it then returns a promise of nothing, and the start goes on with the
+// copy there is whatever happens.
+function begin(context, opts) {
+  // the notice's keys, set until now in a folder that has just been trusted, and left over in one that was trusted while
+  // its window's extensions were stopped
+  showNotice(vscode, false).catch((err) => opts.output.appendLine(`Agentic Works could not take back that it is off: ${errorText(err)}`));
   let source = '';
   try {
     source = String(vscode.workspace.getConfiguration('agenticWorks').get('companySource', '') || '').trim();
   } catch (_) { /* no setting: no location */ }
   if (!source) {
-    start(context, options);
+    start(context, opts);
     return undefined;
   }
-  const opts = options || {};
   return syncAtStart({ source, home: os.homedir(), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.companyWait !== undefined ? { wait: opts.companyWait } : {}) })
     .catch((err) => ({ result: { state: 'unreachable', reason: errorText(err) }, done: null }))
     .then(({ result, done }) => {
@@ -1074,6 +1108,8 @@ function activate(context, options) {
 
 async function deactivate() {
   closed = true;
+  if (off) off.dispose();
+  off = null;
   if (!agenticWorks) return;
   const r = agenticWorks;
   agenticWorks = null;

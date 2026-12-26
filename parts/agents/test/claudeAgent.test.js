@@ -907,70 +907,87 @@ const refusals = (async () => {
     assert.deepStrictEqual(launchSettings({ pluginSettings: plug }), plug, 'with no backend settings: just enabledPlugins');
     assert.deepStrictEqual(headlessLaunch({ signIn: true, pluginSettings: plug }).settings, { ...Gateway.signInSettings(), ...plug });
   }
-  // ---- each Claude way's process runs on its own way's credentials only, and none on Vertex (R83). What this process
-  // exports that would put it on something else is cleared, in the environment the process is given and in its settings,
-  // which rank above ~/.claude/settings.json's env block (Claude Code applies settings over the environment). A blank is
-  // no secret and goes in both; a key or a gateway file's token goes in the environment only. The exports are this
-  // test's own, as a process would inherit them: process.env is left alone
+  // ---- each Claude way's process runs on its own way's credentials only, and on its own way's cloud or none (R83). What
+  // this process exports that would put it on something else is cleared, in the environment the process is given and in its
+  // settings, which rank above ~/.claude/settings.json's env block (Claude Code applies settings over the environment). A
+  // blank is no secret and goes in both; a key or a gateway file's token goes in the environment only. The exports are
+  // this test's own, as a process would inherit them: process.env is left alone
   {
     const { claudeLaunchOf } = require('../src/profileLaunch.js'), { ClaudeAgent, headlessLaunch, launchSettings } = require('../src/claudeAgent.js');
     const { loadClaudeModels } = require('../src/models.js');
+    // every switch Claude Code has for where it runs, each on
+    const SWITCHES = ['BEDROCK', 'MANTLE', 'VERTEX', 'FOUNDRY', 'ANTHROPIC_AWS', 'ANTHROPIC_GOOGLE_CLOUD', 'GATEWAY'];
     const EXPORTED = { PATH: '/usr/bin', ANTHROPIC_API_KEY: 'sk-ant-exported-0000', ANTHROPIC_AUTH_TOKEN: 'exported-token-0000', CLAUDE_CODE_OAUTH_TOKEN: 'exported-oauth-0000',
-      ANTHROPIC_BASE_URL: 'https://elsewhere.acme.example', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_BEDROCK: '1' };
+      ANTHROPIC_BASE_URL: 'https://elsewhere.acme.example', ...Object.fromEntries(SWITCHES.map((s) => ['CLAUDE_CODE_USE_' + s, '1'])) };
     const SECRETS = ['sk-ant-exported-0000', 'exported-token-0000', 'exported-oauth-0000', 'sk-ant-profile-0000', 'gw-file-token-0000', 'gw-file-key-0000'];
-    const VARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_BEDROCK'];
+    const VARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
     // a value this test did not give is not printed, should one come from this machine's environment
     const KNOWN = new Set(['', '0', '1', 'https://gw.acme.example', ...Object.values(EXPORTED), ...SECRETS]);
     const pick = (o) => Object.fromEntries(VARS.filter((k) => k in o).map((k) => [k, KNOWN.has(o[k]) ? o[k] : '(not this test\'s)']));
+    // the switches that are on in it, and those it says nothing of
+    const on = (o) => SWITCHES.filter((s) => o['CLAUDE_CODE_USE_' + s] === '1'), unsaid = (o) => SWITCHES.filter((s) => !('CLAUDE_CODE_USE_' + s in o));
     let gwVars;
-    const ctx = (o) => Object.assign({ home: '/h', machinePinned: () => false, readKey: () => 'sk-ant-profile-0000', gateway: () => ({ ok: true, vars: gwVars }), companyGateway: () => null }, o);
+    const ctx = (o) => Object.assign({ home: '/h', env: {}, settingsEnv: () => ({}), machinePinned: () => false, readKey: () => 'sk-ant-profile-0000', gateway: () => ({ ok: true, vars: gwVars }), companyGateway: () => null }, o);
     // a process's environment and settings, for the profile, as a headless run beside its tab is given them
     const given = (profile, { pinned = false, baseUrl } = {}) => {
       const { opts } = claudeLaunchOf(profile, ctx({ machinePinned: () => pinned }));
       const h = headlessLaunch(opts, baseUrl, EXPORTED);
       const json = JSON.stringify(h.settings);
       for (const v of SECRETS) assert(!json.includes(v), `${profile.way}: no key or token in its settings, an argument of the process`);
-      return { opts, env: pick(h.env), settings: pick(h.settings.env), helper: h.settings.apiKeyHelper };
+      return { opts, env: pick(h.env), settings: pick(h.settings.env), helper: h.settings.apiKeyHelper, clouds: { env: on(h.env), settings: on(h.settings.env), unsaid: unsaid(h.settings.env) } };
     };
+    const NOWHERE_ELSE = { env: [], settings: [], unsaid: [] };   // every switch off in both, and none left to ~/.claude/settings.json
     const MINE = { id: 'p-1', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' };
     const KEY = { id: 'k', vendor: 'claude', way: 'apiKey', keyFile: '~/.config/agentic-works/anthropic-key' };
     const GW = { id: 'g', vendor: 'claude', way: 'gateway', gatewayFile: '~/g.env' };
     const BED = { id: 'b', vendor: 'claude', way: 'bedrock', aws: { region: 'eu-west-1' } };
 
-    // a sign-in: no exported key or token outranks its login; Vertex off, and its settings put Bedrock off and leave no
-    // gateway's address
+    // a sign-in: no exported key or token outranks its login; every cloud off, and its settings leave no gateway's address
     let r = given(MINE);
-    assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://elsewhere.acme.example', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_BEDROCK: '1' }, 'a sign-in\'s environment');
-    assert.deepStrictEqual([r.settings, r.helper], [{ ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_BEDROCK: '0' }, ''], 'a sign-in\'s settings');
+    assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://elsewhere.acme.example' }, 'a sign-in\'s environment');
+    assert.deepStrictEqual([r.settings, r.helper], [{ ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '' }, ''], 'a sign-in\'s settings');
+    assert.deepStrictEqual(r.clouds, NOWHERE_ELSE, 'a sign-in: on its account, not on a cloud the machine has switched on');
 
-    // an Anthropic API key: its own key, and no other token, gateway address, helper or Vertex beside it, so the key goes
+    // an Anthropic API key: its own key, and no other token, gateway address, helper or cloud beside it, so the key goes
     // only to Anthropic's API, whatever the environment or settings.json say; pinned machine or not
     for (const pinned of [false, true]) {
       r = given(KEY, { pinned });
-      assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: 'sk-ant-profile-0000', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_BEDROCK: '1' }, `an API key's environment (pinned: ${pinned})`);
-      assert.deepStrictEqual([r.settings, r.helper], [{ ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_BEDROCK: '0' }, ''], `an API key's settings (pinned: ${pinned})`);
+      assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: 'sk-ant-profile-0000', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '' }, `an API key's environment (pinned: ${pinned})`);
+      assert.deepStrictEqual([r.settings, r.helper], [{ ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '' }, ''], `an API key's settings (pinned: ${pinned})`);
+      assert.deepStrictEqual(r.clouds, NOWHERE_ELSE, `an API key: on Anthropic's API (pinned: ${pinned})`);
     }
 
     // a gateway: the file's token in the environment only; the token variable it does not set blanked, and claude.ai's
-    // token, so neither rides along to the gateway (the relay forwards every header); Vertex off
+    // token, so neither rides along to the gateway (the relay forwards every header); every cloud off. Claude Code's
+    // switch for a gateway of its own kind is the machine's, or the file's: the tab goes to its own gateway either way
     gwVars = { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 'gw-file-token-0000' };
     r = given(GW, { baseUrl: 'https://gw.acme.example' });
-    assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: 'gw-file-token-0000', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_BEDROCK: '0' }, 'a gateway\'s environment');
-    assert.deepStrictEqual([r.settings, r.helper], [{ ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_BEDROCK: '0' }, undefined], 'a gateway\'s settings: its file\'s token left out');
+    assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: 'gw-file-token-0000', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example' }, 'a gateway\'s environment');
+    assert.deepStrictEqual([r.settings, r.helper], [{ ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example' }, undefined], 'a gateway\'s settings: its file\'s token left out');
+    assert.deepStrictEqual(r.clouds, { env: ['GATEWAY'], settings: [], unsaid: ['GATEWAY'] }, 'a gateway: on it, not on a cloud');
     // a file with the other token, and a Vertex switch of its own, which it keeps
     gwVars = { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_API_KEY: 'gw-file-key-0000', CLAUDE_CODE_USE_VERTEX: '1' };
     r = given(GW, { baseUrl: 'https://gw.acme.example' });
-    assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: 'gw-file-key-0000', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_BEDROCK: '0' }, 'a gateway file\'s own values kept');
-    assert.deepStrictEqual(r.settings, { ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_BEDROCK: '0' });
+    assert.deepStrictEqual(r.env, { ANTHROPIC_API_KEY: 'gw-file-key-0000', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example' }, 'a gateway file\'s own values kept');
+    assert.deepStrictEqual(r.settings, { ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: 'https://gw.acme.example' });
+    assert.deepStrictEqual(r.clouds, { env: ['VERTEX', 'GATEWAY'], settings: ['VERTEX'], unsaid: ['GATEWAY'] }, 'the cloud the file itself switches on, and no other');
     // claude.ai's token is never passed on, though a file names it
     gwVars = { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 'gw-file-token-0000', CLAUDE_CODE_OAUTH_TOKEN: 'exported-oauth-0000' };
     assert.strictEqual(given(GW, { baseUrl: 'https://gw.acme.example' }).env.CLAUDE_CODE_OAUTH_TOKEN, '', 'CLAUDE_CODE_OAUTH_TOKEN is only ever set to \'\'');
 
-    // Bedrock: on Bedrock, not Vertex
+    // Bedrock: on Bedrock, and on no other cloud nor a gateway of Claude Code's own kind. Its second endpoint, Mantle, is
+    // the machine's to switch on
     for (const pinned of [false, true]) {
       r = given(BED, { pinned });
-      assert.deepStrictEqual([r.env.CLAUDE_CODE_USE_VERTEX, r.settings.CLAUDE_CODE_USE_VERTEX, r.settings.CLAUDE_CODE_USE_BEDROCK], ['0', '0', '1'], `Bedrock's environment and settings (pinned: ${pinned})`);
+      assert.deepStrictEqual(r.clouds, { env: ['BEDROCK', 'MANTLE'], settings: ['BEDROCK'], unsaid: ['MANTLE'] }, `Bedrock's environment and settings (pinned: ${pinned})`);
     }
+    // and on the models ~/.claude/settings.json names: its settings rank above that file, so they carry them
+    const models = (file) => {
+      const { env } = headlessLaunch(claudeLaunchOf(BED, ctx({ settingsEnv: () => file })).opts, undefined, {}).settings;
+      return [env.ANTHROPIC_MODEL, env.ANTHROPIC_DEFAULT_OPUS_MODEL, env.AWS_REGION];
+    };
+    assert.deepStrictEqual(models({ ANTHROPIC_MODEL: 'us.anthropic.claude-opus-4-8' }), ['us.anthropic.claude-opus-4-8', '', 'eu-west-1'], 'the one the file names');
+    assert.deepStrictEqual(models({ ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_MODEL: 'acme-opus', ANTHROPIC_DEFAULT_OPUS_MODEL: 'acme-opus' }), ['', '', 'eu-west-1'], 'a gateway\'s names cleared');
 
     // the tab's own process is given what a headless run is; and a profile's model list, loaded with its process's
     // launch, the same environment and settings. Compared without printing them: they hold this machine's environment
@@ -985,7 +1002,7 @@ const refusals = (async () => {
       const h = headlessLaunch(opts);
       assert(same(seen[0].env, Object.assign({}, h.env, { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', AW_SECRET_WINDOW: String(process.pid) })) && same(seen[0].settings, h.settings), `${p.way}: the tab's process is given the same environment and settings`);
       assert(same(seen[1].env, h.env) && same(seen[1].settings, h.settings), `${p.way}: its model list is loaded with the same environment and settings`);
-      assert.deepStrictEqual([seen[0].env.CLAUDE_CODE_USE_VERTEX, seen[1].env.CLAUDE_CODE_USE_VERTEX], ['0', '0'], `${p.way}: Vertex off`);
+      assert.deepStrictEqual(seen.map((o) => [o.env.CLAUDE_CODE_USE_VERTEX, o.settings.env.CLAUDE_CODE_USE_FOUNDRY]), [['0', '0'], ['0', '0']], `${p.way}: Vertex and Foundry off`);
     }
   }
   // ---- an org that refuses another account's session (note 230). Claude Code's own words, under its code session_owner
@@ -1470,6 +1487,22 @@ const refusals = (async () => {
     assert.deepStrictEqual([r.flags, r.fast().slice(1)], [[], []], 'an ended process');
     await r.agent.setFast(false);
     assert.deepStrictEqual([r.flags, r.fast().slice(1)], [[], []], 'each change while it is ended');
+    // nor its model, effort or mode, which the Agent SDK refuses then, in these words. While it runs, a change of one that
+    // is refused is said
+    {
+      const asked = [], refuse = (what, why) => async (v) => { asked.push([what, v]); throw new Error(why); };
+      const calls = (why) => ({ setModel: refuse('model', why), applyFlagSettings: refuse('flags', why), setPermissionMode: refuse('mode', why) });
+      const change = async () => { await r.agent.setModel('opus'); await r.agent.setEffort('low'); await r.agent.setPermissionMode('plan'); };
+      r = start({});
+      Object.assign(r.agent.query, calls('not now'));
+      await change();
+      assert.deepStrictEqual([asked.splice(0), r.events.filter((e) => e.kind === 'error').map((e) => e.text)], [[['model', 'opus'], ['flags', { effortLevel: 'low' }], ['mode', 'plan']], ['could not set model: not now', 'could not set effort: not now', 'could not set mode: not now']]);
+      await r.end();
+      Object.assign(r.agent.query, calls('Query closed before response received'));
+      const n = r.events.length;
+      await change();
+      assert.deepStrictEqual([asked, r.events.slice(n)], [[], []]);
+    }
 
     // a change Claude Code does not take: said as its own event, with its words, for the tab to say once; it claims no
     // state, which the next turn says

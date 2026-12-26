@@ -37,7 +37,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       if (cmd === 'gh' && args[1] === 'token') return { code: 0, stdout: 'gho_test\n', stderr: '' };
       return runProcess(cmd, args);
     };
-    const fetch = async () => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => [] });
+    const fetch = async () => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => [] });
     const ext = require('../src/extension.js');
     // never this machine's own /git: a test that wants extra directories passes them
     const activateWith = ext.activateWith;
@@ -459,7 +459,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       // seanahn was hidden above; here GitHub lists seanahn/perch, so the page's rows reach its checkouts
       await vscode.workspace.getConfiguration('repos').update('hiddenAccounts', [], vscode.ConfigurationTarget.Global);
       const ghRepos = [{ full_name: 'seanahn/perch', owner: { login: 'seanahn' }, name: 'perch', clone_url: bare, html_url: 'https://github.com/seanahn/perch', default_branch: 'main' }];
-      const fetchB = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/user\/repos/.test(String(url)) ? ghRepos : []) });
+      const fetchB = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => (/\/user\/repos/.test(String(url)) ? ghRepos : []) });
       await ext.activateWith(c, { run, fetch: fetchB, home: hB });
       const st = ext._state();
 
@@ -603,7 +603,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const c = seed(ctx('storeM'), 'repos.directoriesDefaulted', true);
       opts.folders = [path.join(tmp, 'ws')];
       const ghRepos = [{ full_name: 'seanahn/perch', owner: { login: 'seanahn' }, name: 'perch', clone_url: bare, html_url: 'https://github.com/seanahn/perch', default_branch: 'main' }];
-      const fetchM = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/user\/repos/.test(String(url)) ? ghRepos : []) });
+      const fetchM = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => (/\/user\/repos/.test(String(url)) ? ghRepos : []) });
       await ext.activateWith(c, { run, fetch: fetchM, home: hM });
       const st = ext._state();
       await st.workspaces.add(gh2);
@@ -793,7 +793,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         { full_name: 'seanahn/perch', owner: { login: 'seanahn' }, name: 'perch', clone_url: bare, html_url: 'https://github.com/seanahn/perch', default_branch: 'main' },
         { full_name: 'contoso/hub', owner: { login: 'contoso' }, name: 'hub', clone_url: bare, html_url: 'https://github.com/contoso/hub', default_branch: 'main' },
       ];
-      const fetchN = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/user\/repos/.test(String(url)) ? ghRepos : []) });
+      const fetchN = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => (/\/user\/repos/.test(String(url)) ? ghRepos : []) });
       await ext.activateWith(c, { run, fetch: fetchN, home: hN });
       const st = ext._state();
       const nf = () => machine(c)['gannet.newFolders'] || [];
@@ -1208,7 +1208,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const SHA = '4e2f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b';
       const runR = async (cmd, args) => (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com'
         ? { code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' } : run(cmd, args));
-      const fetchR = async (url) => ({ status: 200, ok: true, headers: { get: () => null },
+      const fetchR = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '',
         json: async () => (url === 'https://api.github.com/repos/acme/widgets' ? { full_name: 'acme/widgets', default_branch: 'main' }
           : url === 'https://api.github.com/repos/acme/widgets/branches/main' ? { name: 'main' }
             : url === `https://api.github.com/repos/acme/widgets/commits/${SHA}` ? { sha: SHA, author: { login: 'lee' }, html_url: `https://github.com/acme/widgets/commit/${SHA}`,
@@ -1278,7 +1278,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         ? { code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' } : run(cmd, args));
       const listed = [{ full_name: 'Acme/Widgets', owner: { login: 'Acme' }, name: 'Widgets', clone_url: bare,
         html_url: 'https://github.com/Acme/Widgets', default_branch: 'main' }];
-      const fetchP = async (url) => ({ status: 200, ok: true, headers: { get: () => null },
+      const fetchP = async (url) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '',
         json: async () => (/\/user\/repos/.test(String(url)) ? listed : []) });
       const workspaceState = makeMemento();
       const c = { globalState: makeMemento(), workspaceState, subscriptions: [],
@@ -1311,7 +1311,7 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
         ? { code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' } : run(cmd, args));
       const row = (owner, name) => ({ full_name: `${owner}/${name}`, owner: { login: owner }, name, clone_url: `https://github.com/${owner}/${name}.git`,
         html_url: `https://github.com/${owner}/${name}`, default_branch: 'main' });
-      const fetchK = async (u) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => (/\/user\/repos/.test(String(u)) ? [row('acme', 'widgets')] : []) });
+      const fetchK = async (u) => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => '', json: async () => (/\/user\/repos/.test(String(u)) ? [row('acme', 'widgets')] : []) });
       const c = seed(ctx('storeK'), 'gannet.workspaces', [dirK]);
       await ext.activateWith(c, { run: runK, fetch: fetchK, home: hK });
       const st = ext._state();
@@ -1391,6 +1391,77 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       back.dispose();
       for (const d of c2.subscriptions.splice(0)) d.dispose();
       await ext.deactivate();
+    }
+
+    // the ↓ that pulls (note 510, "The arrow that pulls"): a copy's row and its repo's tab say the same of it, from one
+    // store that asks GitHub once for both; a click in either gets the commits as the account the repo is listed under,
+    // though origin's address is an SSH one
+    {
+      const HTTPS = 'https://github.com/acme/widgets.git', SSH = 'git@github.com:acme/widgets.git';
+      const hD = path.join(t, 'hD'), dirD = path.join(hD, 'code'), copy = path.join(dirD, 'widgets');
+      const hub = path.join(t, 'widgets.git'), lee = path.join(t, 'lee-widgets');
+      fs.mkdirSync(dirD, { recursive: true });
+      sh(`git clone -q --bare "${src}" "${hub}" && git clone -q "${hub}" "${lee}" && git clone -q "${hub}" "${copy}" && git -C "${copy}" remote set-url origin ${SSH}`, t);
+      const headOf = (dir) => sh('git rev-parse main', dir).trim();
+      const push = (msg) => sh(`git commit -q --allow-empty -m ${msg} && git push -q origin main`, lee);
+      const was = headOf(copy);
+      push('two'); push('three');
+      // the bare repo in GitHub's place: what is sent to acme/widgets over HTTPS goes there, and git may use no protocol
+      // but its own files, so nothing here reaches the network
+      const signedIn = [];
+      const runD = (cmd, args, o = {}) => {
+        if (cmd === 'gh' && args.join(' ') === 'auth status --hostname github.com') return Promise.resolve({ code: 0, stdout: 'Logged in to github.com account lee (keyring)\n', stderr: '' });
+        if (cmd !== 'git') return run(cmd, args);
+        const env = { ...(o.env || process.env), GIT_ALLOW_PROTOCOL: 'file' };
+        for (const [k, v] of Object.entries(env)) if (/^GIT_CONFIG_KEY_/.test(k) && v === `url.${HTTPS}.insteadOf`) env[k] = `url.${hub}.insteadOf`;
+        if (args.includes('fetch')) signedIn.push(Object.values(env).includes('Authorization: Basic ' + Buffer.from('x-access-token:gho_test').toString('base64')));
+        return runProcess(cmd, args, { ...o, env });
+      };
+      const asked = [];
+      const fetchD = async (u) => {
+        const at = new URL(String(u)).pathname, between = (/\/compare\/(\w+)\.\.\.(\w+)$/.exec(at) || []).slice(1);
+        if (between.length || at.includes('/commits/heads/')) asked.push(at);
+        return { status: 200, ok: true, headers: { get: () => null }, text: async () => headOf(hub),
+          json: async () => (at === '/user/repos' ? [{ full_name: 'acme/widgets', owner: { login: 'acme' }, name: 'widgets', clone_url: HTTPS, html_url: 'https://github.com/acme/widgets', default_branch: 'main' }]
+            : between.length ? { ahead_by: Number(sh(`git rev-list --count ${between.join('..')}`, hub)) } : []) };
+      };
+      vscode.accounts.length = 0;   // gh's lee only
+      const c = seed(ctx('storeD'), 'gannet.workspaces', [dirD]);
+      await ext.activateWith(c, { run: runD, fetch: fetchD, home: hD });
+      const store = ext._state().sidebar.behind;
+      const until = async (what, ok) => { for (let i = 0; i < 1000 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(ok(), what); };
+      const view = vscode._resolveView('gannet.main');
+      const rowOf = (label) => view._posted.filter((m) => m.type === 'rows').flatMap((m) => m.rows).filter((r) => r.label === label).at(-1);
+      const inSidebar = () => { const m = view._posted.filter((x) => x.type === 'behind' && x.root === copy).at(-1); return m && m.behind && m.behind.text; };
+      await view._send({ type: 'ready' });
+      await until('the owner', () => rowOf('acme'));
+      await view._send({ type: 'expand', id: rowOf('acme').id });
+      await until('the ↓ in the sidebar', () => inSidebar());
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee', copy }), 'shown');
+      const tab = rec.panels.at(-1);
+      const inTab = () => { const { behind } = tab.webview.posted.filter((m) => m.view).at(-1).view.header; return behind && behind.text; };
+      assert.deepStrictEqual([inSidebar(), inTab()], ['2 commits behind', '2 commits behind']);
+      assert.deepStrictEqual(asked, ['/repos/acme/widgets/commits/heads/main', `/repos/acme/widgets/compare/${was}...${headOf(hub)}`], 'GitHub, asked once for both');
+      await tab.webview._send({ type: 'pullBranch', path: copy });
+      assert.deepStrictEqual([headOf(copy), inSidebar(), inTab()], [headOf(hub), null, undefined], 'clicked in the tab: gone from both');
+      // ⟳ asks at once, the page asking for its rows again after it, and the row's own ↓ does the same
+      push('four');
+      await vscode.commands.executeCommand('gannet.refresh');
+      await view._send({ type: 'ready' });
+      await view._send({ type: 'expand', id: rowOf('acme').id });
+      await until('the ↓ in both again', () => inSidebar() && inTab());
+      assert.deepStrictEqual([inSidebar(), inTab()], ['1 commit behind', '1 commit behind']);
+      await view._send({ type: 'act', act: 'pullBranch', id: rowOf('widgets').id });
+      assert.deepStrictEqual([headOf(copy), inSidebar(), inTab()], [headOf(hub), null, undefined], 'clicked in the sidebar: gone from both');
+      assert.deepStrictEqual(signedIn, [true, true], 'each fetch signed in as the account');
+      // it stops with the extension: GitHub is asked nothing more
+      tab.dispose();
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      await ext.deactivate();
+      const n = asked.length;
+      push('five');
+      store.refresh(); await store.look(copy, 'lee');
+      assert.deepStrictEqual([asked.length, store.last(copy)], [n, null]);
     }
 
     // the Connections page's question (note 110): gannet.connectionState answers the GitHub row from the last read and the

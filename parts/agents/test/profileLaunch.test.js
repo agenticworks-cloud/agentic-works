@@ -2,13 +2,14 @@
 // A profile as a process's settings: nothing here runs claude or codex, or touches a real home.
 const assert = require('assert');
 const { claudeLaunchOf, codexLaunchOf, profileReady, SIGN_IN_CLEARS, SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY } = require('../src/profileLaunch.js');
+const { cloudSwitches } = require('../src/gateway.js');
 
 const gw = { ok: true, vars: { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 't' } };
-const ctx = { home: '/h', gateway: () => gw, companyGateway: () => null, machinePinned: () => false, codexBedrock: () => ({ region: 'us-west-2' }),
+const ctx = { home: '/h', env: {}, settingsEnv: () => ({}), gateway: () => gw, companyGateway: () => null, machinePinned: () => false, codexBedrock: () => ({ region: 'us-west-2' }),
   readKey: (f) => (f.endsWith('anthropic-key') ? 'sk-ant-x' : f.endsWith('openai-key') ? 'sk-o' : '') };
 
 const own = claudeLaunchOf({ id: 'p-1', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' }, ctx);
-assert.deepStrictEqual(own.opts.env, { CLAUDE_CONFIG_DIR: '/h/.config/agentic-works/profiles/p-1/claude', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', CLAUDE_CODE_USE_VERTEX: '0' });
+assert.deepStrictEqual(own.opts.env, { CLAUDE_CONFIG_DIR: '/h/.config/agentic-works/profiles/p-1/claude', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ...cloudSwitches(false) });
 assert.strictEqual(own.opts.signIn, true);
 assert.strictEqual(own.backend, 'signIn');
 assert.deepStrictEqual(SIGN_IN_CLEARS, ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']);
@@ -24,7 +25,7 @@ assert.strictEqual(pinnedSignIn.opts.offGateway, undefined, 'signInSettings cove
 
 const key = { id: 'k', vendor: 'claude', way: 'apiKey', keyFile: '~/.config/agentic-works/anthropic-key' };
 // its key, and nothing that would send it elsewhere or another credential in its place (R83); its settings say the same
-assert.deepStrictEqual(claudeLaunchOf(key, ctx).opts.env, { ANTHROPIC_API_KEY: 'sk-ant-x', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '', CLAUDE_CODE_USE_VERTEX: '0' });
+assert.deepStrictEqual(claudeLaunchOf(key, ctx).opts.env, { ANTHROPIC_API_KEY: 'sk-ant-x', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '', ...cloudSwitches(false) });
 assert.deepStrictEqual([claudeLaunchOf(key, ctx).opts.backend, claudeLaunchOf(key, ctx).opts.apiKey], [{ bedrock: false }, true]);
 assert.deepStrictEqual(claudeLaunchOf(key, Object.assign({}, ctx, { machinePinned: () => true })).opts.offGateway, { bedrock: false });
 assert.strictEqual(own.opts.apiKey, undefined, 'a sign-in is no API key');
@@ -43,8 +44,22 @@ assert.strictEqual(withCompany.opts.gateway.candidates.length, 2, 'the company\'
 
 const bed = claudeLaunchOf({ id: 'b', vendor: 'claude', way: 'bedrock', aws: { profile: 'dev', region: 'eu-west-1' } }, ctx);
 assert.deepStrictEqual(bed.opts.backend, { bedrock: true, aws: { profile: 'dev', region: 'eu-west-1' } });
-assert.deepStrictEqual(bed.opts.env, { CLAUDE_CODE_USE_VERTEX: '0' }, 'Bedrock, not Vertex');
+assert.deepStrictEqual(bed.opts.env, cloudSwitches(true), 'on Bedrock, and on no other cloud');
 assert.deepStrictEqual(claudeLaunchOf({ id: 'b', vendor: 'claude', way: 'bedrock', aws: { region: 'r' } }, Object.assign({}, ctx, { machinePinned: () => true })).opts.offGateway, { bedrock: true, aws: { region: 'r' } });
+// on Bedrock, with the models ~/.claude/settings.json names for it (Gateway.bedrockNames), as terminal claude runs them
+const NAMES = { ANTHROPIC_MODEL: 'us.anthropic.claude-opus-4-8', ANTHROPIC_DEFAULT_OPUS_MODEL: 'us.anthropic.claude-opus-4-8' };
+const named = (profile, c) => claudeLaunchOf(profile, Object.assign({}, ctx, { settingsEnv: () => Object.assign({ AWS_REGION: 'us-west-2' }, NAMES) }, c)).opts;
+const BED = { id: 'b', vendor: 'claude', way: 'bedrock', aws: { profile: 'dev', region: 'eu-west-1' } };
+assert.deepStrictEqual(named(BED).backend, { bedrock: true, names: NAMES, aws: BED.aws }, 'the models it names, beside the profile and region');
+assert.deepStrictEqual(named({ id: 'b', vendor: 'claude', way: 'bedrock' }).backend, { bedrock: true, names: NAMES }, 'with the machine\'s own AWS settings too');
+assert.deepStrictEqual(named(BED, { env: { ANTHROPIC_BASE_URL: 'https://gw.acme.example' } }).backend, { bedrock: true, aws: BED.aws }, 'none beside a gateway the machine exports, whose names they are');
+const offPin = named(BED, { machinePinned: () => true });
+assert.deepStrictEqual([offPin.backend, offPin.offGateway], [undefined, { bedrock: true, aws: BED.aws }], 'nor off a pinned one');
+assert.deepStrictEqual(named(BED, { settingsEnv: () => null }).backend, { bedrock: true, aws: BED.aws }, 'nor while the file can\'t be read, half saved say');
+// no other way's process has them: the file isn't asked
+for (const profile of [{ id: 'p-2', vendor: 'claude', way: 'signIn', folder: '~/.claude' }, key, { id: 'g', vendor: 'claude', way: 'gateway', gatewayFile: '~/g.env' }]) {
+  named(profile, { settingsEnv: () => { throw new Error(`${profile.way}: asked what the file names`); } });
+}
 
 assert.deepStrictEqual(codexLaunchOf({ id: 'c', vendor: 'codex', way: 'chatgpt' }, ctx), { backend: 'chatgpt' });
 assert.deepStrictEqual(codexLaunchOf({ id: 'o', vendor: 'codex', way: 'openaiKey', keyFile: '~/.config/agentic-works/openai-key' }, ctx), { backend: 'api', apiKey: 'sk-o' });

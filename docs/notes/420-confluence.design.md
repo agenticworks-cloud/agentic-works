@@ -35,7 +35,7 @@ has no Confluence view, which is why this lives in jay.
 
 - A Jira | Confluence switch in jay's sidebar.
 - A Confluence side modelled on Confluence's own left panel: a space
-  box, a title search, and the space's page tree.
+  picker, a title search, and the space's page tree.
 - Pages open in a tab, readable, editable in place, with comments.
 - Links to Confluence pages open in jay instead of the browser: in
   Claude's replies in perch, and in Jira tickets.
@@ -82,10 +82,6 @@ The Jira side is unchanged. The Confluence side has, top to bottom:
     under "Confluence results", as on the Jira side.
   - A pasted Confluence URL, including a short link `/wiki/x/…`,
     offers "Open this page".
-- **A space box,** like the project box:
-  - type-to-filter by space key or name;
-  - the 5 most recently used spaces first;
-  - personal spaces included *(builder's call)*.
 - **Mentions,** a small section that shows only when there are
   unseen mentions (see "Mentions").
 - **My pages** (Sean): the pages Sean created, in any space, newest
@@ -98,9 +94,11 @@ The Jira side is unchanged. The Confluence side has, top to bottom:
   - Each row shows the title and space. Its tooltip shows the full title
     and the space only; the listing has no author or date, and fetching
     them per row would cost a request each *(ruling during the build)*.
-- **The page tree** of the chosen space, nested as in Confluence:
-  folders, pages and their children. It is collapsible like My pages
-  and open by default *(builder's call)*.
+- **The space's folder:** the pages of the chosen space, nested as in
+  Confluence: folders, pages and their children. It is collapsible like
+  My pages and open by default *(builder's call)*. Its heading,
+  `⌄ DEMO SPACE ▾`, also picks the space ("The space is picked in its
+  folder", below).
   - Top-level items load with the space. Children load when a branch is
     expanded, since a space can hold thousands of pages.
   - The loaded part is cached under `~/.cache/agentic-works/copies/jira/cache/` per space, owned by
@@ -113,6 +111,52 @@ Recent and Starred, as in Confluence's own panel, are useful but wait
 for later *(builder's call)*. Recent came in 1.1.32: the 10 pages viewed
 last, dropped down under the empty search box as on the Jira side (410,
 "Closing the Recent list"). Starred hasn't.
+
+**The space is picked in its folder (2026-12-25).** *(Sean, with a
+screenshot: "confluence sidebar, atm, we have space/project dropdown,
+then my pages , the space/project folder, like [its name], don't we want
+to move the dropdown to the folder, combining them together?"; then
+"yes" to what follows.)* Until then a space box, like the Jira side's
+project box, stood between the search box and Mentions. It was above My
+pages as if it filtered them, though those are his pages in every space,
+and it said the folder's name again. Now the folder's heading does both:
+
+- **The name, with its ▾,** opens the list of spaces, as the name of a
+  repository's branch opens its branches in Repos. A box takes the
+  name's place: Sean types to filter by key or name. The 5 most recently
+  used spaces come first, and personal spaces are in the list too
+  *(builder's call)*.
+- **The arrow,** and the rest of the heading, open and close the folder.
+  The name no longer does.
+- **After a pick** the folder opens if it was closed, also when he picks
+  the space it already has *(builder's call)*.
+- **Enter picks and Esc closes the list,** and the focus goes to the
+  name. A click elsewhere closes it too, and the focus isn't taken back
+  *(builder's call)*.
+- **With no space yet** the heading says `PICK A SPACE ▾`. It has no
+  arrow, and a click anywhere on it opens the list *(builder's call)*.
+- **The space's key** shows in the list, and when he points at the name.
+- **A state that comes while the list is open** keeps it open, with what
+  he has typed, and "Loading…" waits until it closes *(builder's call)*.
+  So the heading stays in the page from one state to the next, while the
+  rows around it are made anew.
+- **What it costs** (told before he said yes): with My pages open, the
+  space is picked under its rows, 25 at first, and not near the top.
+- **The Jira side keeps its project box** (told too): it is right above
+  the tickets it changes, and nothing there says its name again.
+- **Known limits:** a click on a row under the open list closes the list
+  and the rows move up, so that click opens nothing, as with the project
+  box. My pages' heading still loses the keyboard's focus when a state
+  comes.
+
+Needs you's arrow, on both sides, was drawn on the first letter of its
+name, as My pages' was until 1.1.22. It is now drawn as the other
+headings' are, clear of the name and over the start of its rows.
+
+Checked by the page and host tests, in headless Chrome with a mouse and
+keys at 170, 230 and 314 px, and in a throwaway VS Code against a made-up
+Confluence. Built on space-folder, from local main at `0e7f9fdc1`,
+merged locally into main in `ff8176f6` and included in 1.1.58.
 
 ## The page tab
 
@@ -129,6 +173,34 @@ Code brought back but hasn't shown, as the ticket tab does with Jira's
 (note 410, "The ticket tab", where the rule and its exceptions are, and
 the fix of 2026-12-23: at times the clean-up closed the new tab itself,
 so that a click on a page opened nothing).
+
+**What he typed comes back (2026-12-24)**, after a window reload and
+after VS Code's **Restart Extensions**, as on a ticket (note 410, under
+the same words; how, in [note 320](320-email.design.md), "After the
+extensions restart"). The page keeps what he typed in the title and the
+body, which are one draft with the version it started from, in each
+comment he is editing, in each reply, and in the new comment.
+
+- **Changed in Confluence since he started:** a draft of the page comes
+  back with "Confluence now has:" when the page has a later version by
+  then, and a comment he was editing when it says something else.
+- **While the page can't be read,** the new comment is at the top of the
+  tab with the rest, as its box shows only once the page has loaded. So it
+  is with a sign-in that has no Confluence. A tab left as the extensions
+  restarted stays as it is until Confluence has answered.
+- **A comment or a reply he sent that has no answer yet,** or was told had
+  failed, is looked for among the page's comments, which are all loaded:
+  the comment among those on the page, the reply among those in its
+  thread. If it isn't there, its box says "Not sent". As he sends it
+  again it is looked for once more, so it isn't posted twice (410, "On
+  failure").
+- **An edit of a comment that is gone since,** or a reply to it, is shown
+  after the other comments, for him to copy the text. Such an edit used to
+  stay open and not be shown. What he had typed on a page that takes no
+  comments any more is shown too.
+- **Known limit:** on a very long page each key takes longer, as the whole
+  page is written down each time: about 2 ms at 100 KB, 6 at 300 KB and
+  20 at 1 MB (headless Chrome, on Sean's machine).
 
 - **Header:** the space › parent path, the title, the author, and when
   it was last updated, by whom. An "Open in Confluence" link.
@@ -427,7 +499,8 @@ Saving an edit when someone saved first:
 
 Comments follow 410's comment rules: one write at a time, and a
 timeout is checked by looking for Sean's own text among the newest
-comments (or the edited comment's version), never by resending.
+comments (or the edited comment's version), never by resending. A new
+one that Sean sends again is looked for first (2026-12-24).
 
 ## How it is built (builder's calls, to settle at plan time)
 

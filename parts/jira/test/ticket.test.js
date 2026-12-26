@@ -90,6 +90,9 @@ test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, bef
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+  // keptPage.js, which the page's own script asks what the tab held, before that one
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="[^"]*\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
+    ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map((f) => [nonce, f]));
 });
 
 test('open fetches, renders, writes the file, records seen and sets current when focused', async () => {
@@ -97,7 +100,7 @@ test('open fetches, renders, writes the file, records seen and sets current when
   const s = setup({ issues: [iss('DEMO-1', { parentKey: 'DEMO-5', summary: 'Fix the <b>thing</b>' }), epic, iss('DEMO-2', { parentKey: 'DEMO-5' })] });
   const panel = await opened(s);
   assert.strictEqual(panel.viewType, 'jay.ticket');
-  assert.strictEqual(panel.title, 'Jira', 'one ticket tab, so its label names the kind; the page shows the key');
+  assert.strictEqual(panel.title, 'Jira\u2064', 'one ticket tab, so its label names the kind (with a mark that shows as nothing); the page shows the key');
   assert.match(panel.webview.html, /Content-Security-Policy/);
   assert.match(panel.webview.html, /script-src 'nonce-/);
   assert.match(panel.webview.html, /prosemirror\.js/);
@@ -233,6 +236,9 @@ test('refreshVisible re-renders on change, posts stale while editing', async () 
   await s.tickets.refreshVisible();
   assert.strictEqual(posted(panel, 'render').length, 2, 'editing: no re-render');
   assert.strictEqual(posted(panel, 'stale').length, 1);
+  panel.webview._receive({ type: 'editing', on: false });
+  await s.tickets.refreshVisible();
+  assert.deepStrictEqual([posted(panel, 'render').at(-1).issue.summary, posted(panel, 'stale').length], ['Again', 1], 'done editing');
 });
 
 test('save message goes through writer and re-renders on ok', async () => {
@@ -281,10 +287,11 @@ test('transitions, user search, comments and pickers go to the right calls', asy
   panel.webview._receive({ type: 'transition', id: '31' }); await settle();
   panel.webview._receive({ type: 'set', field: 'labels', value: ['a', 'b'] }); await settle();
   panel.webview._receive({ type: 'comment', adf: doc('c') }); await settle();
+  panel.webview._receive({ type: 'comment', adf: doc('c'), since: 5 }); await settle();
   panel.webview._receive({ type: 'editComment', id: '10', adf: doc('d'), base: doc('hi') }); await settle();
   assert.deepStrictEqual(s.w.calls, [
     ['transition', 'DEMO-1', '31'], ['setField', 'DEMO-1', 'labels', ['a', 'b']],
-    ['addComment', 'DEMO-1', doc('c')], ['editComment', 'DEMO-1', '10', doc('d'), doc('hi')],
+    ['addComment', 'DEMO-1', doc('c'), undefined], ['addComment', 'DEMO-1', doc('c'), 5], ['editComment', 'DEMO-1', '10', doc('d'), doc('hi')],
   ]);
   panel.webview._receive({ type: 'openExternal' }); await settle();
   assert.deepStrictEqual(ui.opened, [browseUrl('DEMO-1')]);
@@ -362,7 +369,7 @@ test('serializer restores a tab from its saved state', async () => {
   const s = setup();
   const panel = vscode.window.createWebviewPanel('jay.ticket', 'DEMO-1', 1, {});
   await ui.serializer.deserializeWebviewPanel(panel, { key: 'DEMO-1' });
-  assert.strictEqual(panel.title, 'Jira', 'a tab kept from before, labelled with its key, takes the kind label');
+  assert.strictEqual(panel.title, 'Jira\u2064', 'a tab kept from before, labelled with its key, takes the kind label');
   panel.webview._receive({ type: 'ready' }); await settle();
   assert.strictEqual(posted(panel, 'render').length, 1);
   s.tickets.disposeAll();
@@ -664,10 +671,11 @@ test('a restored tab in a window reporting no focus leaves current.jira alone, a
   assert.strictEqual(lines().length, 1, 'not again on every reload');
 });
 
-test('a reload in a window reporting no focus does not take current.jira back, even for a tab the user opened', async () => {
+test('a reload in a window reporting no focus does not take current.jira back, even for a tab the user opened, and clicked again', async () => {
   const s = setup();
   ui.focused = false;
   await opened(s);
+  s.tickets.open('DEMO-1');
   assert.match(s.current(), /DEMO-1:/);
   // the user moved to another window, which wrote its own ticket there
   fs.writeFileSync(path.join(s.dir, 'current.jira'), '# Jira Task DEMO-7: elsewhere\n# https://example.atlassian.net/browse/DEMO-7\n');

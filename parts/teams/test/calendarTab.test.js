@@ -5,9 +5,12 @@ require('../../../test/ownTemp');   // what this file makes in the temp folder g
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
+const { inTabs } = require('../../../test/oneTabPerKind');
 const { ui, vscode } = install();
 const { createCalendarTab, VIEW_TYPE } = require('../src/calendarTab');
 const ext = require('../src/extension');
+
+const TITLE = 'Calendar\u2064';   // the kind, and a character that shows as nothing: a title of its own (savedTabs.js)
 
 const local = (day, h = 0, min = 0, month = 11, year = 2026) => new Date(year, month, day, h, min);
 const NOW = local(17, 10, 15).getTime();   // Thursday, December 17, 2026
@@ -38,7 +41,7 @@ function tabWith(o = {}) {
     vscode, context: { extensionUri: { fsPath: path.join(__dirname, '..') } },
     read: async (from, to) => { reads.push([from.getTime(), to.getTime()]); return h.answer(from, to); },
     openMeeting: async (id) => { opened.push(id); }, joinMeeting: async (id) => { joined.push(id); },
-    now: () => NOW, signedIn: () => h.signedIn, timers,
+    now: () => NOW, signedIn: () => h.signedIn, timers, handOverMs: o.handOverMs,
   });
   made.push(h.tab);
   return h;
@@ -51,10 +54,14 @@ test('open twice gives one panel; Week ↗ reveals it', async () => {
   const { tab } = tabWith();
   tab.open();
   const [panel] = calendarPanels();
-  assert.deepStrictEqual([panel.viewType, panel.title], ['chirp.calendar', 'Calendar']);
+  assert.deepStrictEqual([panel.viewType, panel.title, path.basename(panel.iconPath.fsPath)], ['chirp.calendar', TITLE, 'meeting.svg']);
   assert.deepStrictEqual([panel.options.enableScripts, panel.options.retainContextWhenHidden], [true, true]);
-  assert.match(panel.webview.html, /Content-Security-Policy[^>]*script-src 'nonce-[^']+'/);
-  assert.match(panel.webview.html, /calendar\.js/); assert.match(panel.webview.html, /calendar\.css/); assert.match(panel.webview.html, /bell\.js[^]*calendar\.js/);
+  const { html } = panel.webview, [, nonce] = /Content-Security-Policy[^>]*script-src 'nonce-([^']+)'/.exec(html);
+  assert.match(html, /calendar\.css/);
+  // keptPage.js, which the page's own script asks what the tab held, before that one
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], path.basename(s[2])]),
+    ['bell.js', 'keptPage.js', 'newMeeting.js', 'calendar.js'].map((f) => [nonce, f]));
+  assert.ok(html.includes(`<body data-kind="chirp.calendar" data-tab="${TITLE}"`), 'and its page writes down under its title');
   tab.open();
   assert.strictEqual(calendarPanels().length, 1, 'one Calendar tab');
   assert.strictEqual(panel.revealed, 1, 'the second open brings it forward');
@@ -78,7 +85,7 @@ test('show reads its range: a week Mon–Sun, a month its Sunday-started weeks',
   assert.deepStrictEqual(h.reads, [], 'ready alone reads nothing: the page says what it shows');
   await show(panel, 'week', '2026-12-14');
   assert.deepStrictEqual(h.reads.at(-1), [local(14).getTime(), local(21).getTime()], 'Monday to the next Monday');
-  assert.deepStrictEqual(lastMeetings(panel), { type: 'meetings', view: 'week', start: '2026-12-14', now: NOW, error: null, signedIn: true,
+  assert.deepStrictEqual(lastMeetings(panel), { type: 'meetings', view: 'week', start: '2026-12-14', now: NOW, error: null, signedIn: true, create: null,
     meetings: [{ id: 'okr', title: 'OKR weekly review', start: local(17, 10).getTime(), end: local(17, 10, 30).getTime(), allDay: false, day: null,
       place: 'Room 4B', online: true, organizer: 'Bo Example', response: 'accepted', joinable: true, bell: null }] }, 'no joinUrl or webLink: the host keeps them');
   await show(panel, 'week', '2026-12-20');
@@ -116,6 +123,15 @@ test('refresh and the 5-minute read only while visible', async () => {
   assert.strictEqual(h.timers.count(300000), 0, 'closed: no timer left');
 });
 
+test('as Teams stops the tab stays, with no timer left and nothing more read for its page', async () => {
+  const h = tabWith(); h.tab.open(); const [panel] = calendarPanels();
+  await show(panel, 'week', '2026-12-14');
+  h.tab.dispose();
+  assert.deepStrictEqual([panel.disposed, h.timers.count(300000)], [false, 0]);
+  await show(panel, 'week', '2026-12-21');
+  assert.strictEqual(h.reads.length, 1);
+});
+
 test('a failed read sends the meetings kept and the error', async () => {
   const h = tabWith(); h.tab.open(); const [panel] = calendarPanels();
   await show(panel, 'week', '2026-12-14');
@@ -142,14 +158,14 @@ test('sign out closes it; restored while signed out it reads nothing', async () 
   // the tab alone: signed out, a show reads nothing and says so
   const u = tabWith({ signedIn: false });
   const back = vscode.window.createWebviewPanel(VIEW_TYPE, 'Calendar', 1, {});
-  u.tab.restore(back, { view: 'month', start: '2026-12-01' });
+  u.tab.restore(back);
   await show(back, 'month', '2026-12-01');
   assert.deepStrictEqual(u.reads, []);
   assert.deepStrictEqual([lastMeetings(back).signedIn, lastMeetings(back).meetings], [false, []]);
   u.signedIn = true; await u.tab.refresh();
   assert.deepStrictEqual([u.reads.length, lastMeetings(back).signedIn], [1, true], 'signed in again: it reads');
   const twice = vscode.window.createWebviewPanel(VIEW_TYPE, 'Calendar', 1, {});
-  u.tab.restore(twice, { view: 'week', start: '2026-12-14' });
+  u.tab.restore(twice);
   assert.strictEqual(twice.disposed, true, 'one Calendar tab: a second restored is closed');
   back.dispose();
   // through the host
@@ -167,7 +183,112 @@ test('sign out closes it; restored while signed out it reads nothing', async () 
   await ui.serializers[VIEW_TYPE].deserializeWebviewPanel(restored, { view: 'week', start: '2026-12-14' });
   restored.webview._receive({ type: 'ready' }); await show(restored, 'week', '2026-12-14');
   assert.strictEqual(calReads(h).length, out, 'nothing read');
-  assert.deepStrictEqual([lastMeetings(restored).signedIn, lastMeetings(restored).meetings], [false, []]);
+  assert.deepStrictEqual([lastMeetings(restored).signedIn, lastMeetings(restored).meetings, lastMeetings(restored).create], [false, [], null]);
+});
+
+// ---- the tab among VS Code's own: one at a time, and back by itself after the extensions restart (note 320)
+{
+  const THIS_WEEK = { view: 'week', start: '2026-12-14' }, NOVEMBER = { view: 'month', start: '2026-11-01' };
+  const READ_THIS_WEEK = [local(14).getTime(), local(21).getTime()], READ_NOVEMBER = [local(1, 0, 0, 10).getTime(), local(6).getTime()];
+  const inWindow = new Map();   // what its pages wrote down there, by their tabs' titles
+  const attribute = (panel, name) => (new RegExp(`<body[^>]* data-${name}="([^"]*)"`).exec(panel.webview.html) || [])[1];
+  /** What calendar.js and keptPage.js do as the page goes to a range: keep it in its tab, write it down, and tell the host. */
+  const goes = (panel, to) => { panel.holds = to; inWindow.set(attribute(panel, 'tab'), to); panel.webview._receive({ type: 'show', ...to }); };
+  let h, signedIn;
+  const begin = (wait) => { for (const p of ui.panels) p.dispose(); ui.panels.length = 0; h = tabWith({ handOverMs: wait, signedIn }); h.tab.start(); };
+  const k = {
+    what: 'the Calendar', label: 'Calendar', viewType: VIEW_TYPE, vscode, ui,
+    labelBeside: (labels) => 'Calendar' + '\u2064'.repeat(labels.length + 1),
+    start: async (wait) => { inWindow.clear(); signedIn = true; begin(wait); },
+    stop: async () => { h.tab.dispose(); },
+    reload: async (wait) => { h.tab.dispose(); begin(wait); },
+    open: async () => { h.tab.open(); },
+    restore: async (_, panel) => { panel.holds = NOVEMBER; h.tab.restore(panel); },
+    loads(panel) {
+      const was = attribute(panel, 'was');
+      if (was === undefined) { panel.webview._receive({ type: 'ready' }); goes(panel, panel.holds || THIS_WEEK); return; }
+      panel.holds = inWindow.get(was);
+      panel.webview._receive({ type: 'was', state: panel.holds || null });
+    },
+    hears() {},
+  };
+  const each = inTabs(test, k);
+  const goesToNovember = async (t) => { goes(ui.panels.at(-1), NOVEMBER); await t.told(); };
+
+  each('open as the extensions restart comes back by itself, in its place, with the range it showed', 0,
+    [['opened 2*'], ['another view*']], async (t) => {
+      t.tabs.put(2, 'another view'); await t.opened(); await goesToNovember(t);
+      await t.restarts(); await t.waited();
+      assert.deepStrictEqual([t.tabs.list(), h.reads, t.tabs.took], [[['opened 2*'], ['another view*']], [READ_NOVEMBER], false], 'read once, and the cursor stays');
+      await t.click();   // Week ↗: it is the one Calendar
+    });
+
+  each('behind a file as the extensions restart comes back once he turns to it', 0,
+    [['file', 'opened 2*'], []], async (t) => {
+      await t.opened(); t.tabs.put(1, 'file');
+      await t.restarts(); await t.waited();
+      assert.deepStrictEqual(t.tabs.list(), [['opened 1', 'file*'], []]);
+      t.tabs.turnsTo('opened 1'); await t.waited();
+    });
+
+  each('open as the extensions restart, the sign-in lost: it is left as it is, its meetings to be read, until there is one', 0,
+    [['opened 2*'], []], async (t) => {
+      await t.opened(); await goesToNovember(t); signedIn = false;
+      await t.restarts(); await t.waited(); await t.waited();
+      assert.deepStrictEqual([t.tabs.list(), ui.panels.length], [[['opened 1*'], []], 0], 'and no new one was tried');
+      h.signedIn = true; await t.waited();
+      assert.deepStrictEqual(h.reads, [READ_NOVEMBER]);
+    });
+
+  each('open as the extensions restart from a version whose page wrote nothing down comes back with this week', 0,
+    [['opened 2*'], []], async (t) => {
+      await t.opened(); await goesToNovember(t); t.tabs.labelled('opened 1'); inWindow.clear();
+      await t.restarts(); await t.waited();
+      assert.deepStrictEqual(h.reads, [READ_THIS_WEEK]);
+    });
+
+  each('open as the extensions restart, and opened again at once: the one left goes', 3,
+    [['opened 2*'], []], async (t) => { await t.opened(); await t.restarts(); await t.click(); });
+
+  each('waiting to be shown since a reload, and opened again: the one that waits goes', 3,
+    [['file', 'opened 2*'], []], async (t) => { await t.opened(); t.tabs.put(1, 'file'); await t.reloads(); await t.click(); });
+
+  each('in front, opened again, stays, and one that waits beside it goes', 2,
+    [['opened 1*'], []], async (t) => { await t.opened(); t.tabs.put(2, 'waiting', k); await t.click(); });
+
+  each('waiting to be shown since a reload, shown, is as it was', 0,
+    [['opened 1*'], []], async (t) => {
+      await t.opened(); await t.reloads(); await t.shows('opened 1');
+      assert.deepStrictEqual([ui.panels.at(-1).title, h.reads], [TITLE, [READ_NOVEMBER]]);
+    });
+
+  for (const [what, how] of [['left as the extensions restarted', 'restarts'], ['waiting to be shown since a reload', 'reloads']]) {
+    each(`${what}, goes as he signs out or switches the calendar off`, 0,
+      [['file*'], []], async (t) => { await t.opened(); t.tabs.put(1, 'file'); await t[how](); h.tab.close(); await t.told(); });
+  }
+
+  each('stopping as a new one is on its way to its place: that one goes, and the one left stays for the next start', 0,
+    [['opened 1*'], []], async (t) => { await t.opened(); await t.restarts(); await t.passes(); h.tab.dispose(); await t.told(); });
+}
+
+test('as Teams starts, a Calendar tab left as the extensions restarted comes back; with the setting off none does', async () => {
+  try {
+    for (const on of [true, false]) {
+      ui.panels.length = 0; ui.resetTabs();
+      Object.assign(ui.openTab({ label: TITLE, viewType: VIEW_TYPE }), { isActive: true });
+      ui.config['teams.calendar.show'] = on;
+      const h = host({ handOverMs: 10 }); ui.resolveSidebar(); await settle(60);
+      const [panel, ...more] = calendarPanels();
+      assert.deepStrictEqual([!!panel, more], [on, []]);
+      if (on) {
+        assert.strictEqual(path.basename((panel.iconPath || {}).fsPath || ''), 'meeting.svg', 'with its icon from the start');
+        panel.webview._receive({ type: 'was', state: { view: 'month', start: '2026-12-01' } }); await settle();
+        assert.match(panel.webview.html, /calendar\.js/);
+        assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [], 'and the one left closes');
+      }
+      h.api.dispose(); running.splice(running.indexOf(h), 1);
+    }
+  } finally { delete ui.config['teams.calendar.show']; ui.resetTabs(); }
 });
 
 test('the setting off closes it', async () => {
@@ -272,6 +393,69 @@ test('a sign-in reads the tab once, also when it changes the calendar access', a
   assert.deepStrictEqual(lastMeetings(panel).meetings.map((m) => m.id), ['okr', 'sat']);
 });
 
+test('New meeting: made by a sign-in that may, read back with its room\'s answer, and a room that declines is told', async () => {
+  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read Calendars.ReadWrite' }) }); ui.resolveSidebar(); await settle();
+  const inRoom = (id, day, response) => event(id, local(day, 9), 30, { location: { displayName: 'Room-2 Elm' }, responseStatus: { response } }); h.made = [inRoom('theirs', 18, 'accepted'), inRoom('over', 15, 'organizer')];
+  await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); await show(panel, 'week', '2026-12-14');
+  const last = (type) => panel.webview.posted.filter((m) => m.type === type).at(-1), say = async (m) => { panel.webview._receive(m); await settle(); };
+  assert.strictEqual(lastMeetings(panel).create, 'here');
+  assert.strictEqual(calReads(h).filter((c) => c.path.includes('isOrganizer')).length, 0, 'he organizes none still to come: no answers read');
+  await say({ type: 'rooms' }); assert.strictEqual(last('rooms').rooms, null, 'no setting, no rooms');
+  ui.setConfig('teams.calendar.rooms', ' Room- '); await say({ type: 'rooms' }); assert.deepStrictEqual([last('rooms').rooms, last('rooms').prefix], [[{ name: 'Room-2 Elm', mail: 'elm@example.com' }], 'Room-']);
+  await say({ type: 'findPeople', query: 'be' }); assert.deepStrictEqual(last('people').people.map((x) => x.name), ['Ben Doe'], 'not himself');
+  const meeting = { title: 'Plan', start: local(18, 9).getTime(), end: local(18, 9, 30).getTime(), zone: 'UTC', people: [], room: { name: 'Room-2 Elm', mail: 'elm@example.com' }, online: true, key: 'k' };
+  const today = () => calReads(h).filter((c) => c.path.includes('startDateTime=' + local(17).toISOString())).length, before = today();
+  await say({ type: 'send', meeting }); assert.strictEqual(today(), before + 1, 'Today too'); assert.deepStrictEqual(last('sent'), { type: 'sent', key: 'k', error: null });
+  assert.strictEqual(h.fetch.calls.find((c) => c.path === '/me/events').body.subject, 'Plan');
+  const mine = () => lastMeetings(panel).meetings.find((m) => m.id === 'mine');
+  assert.deepStrictEqual(mine().rooms, [{ name: 'Room-2 Elm', answer: 'waiting' }], 'on the calendar at once');
+  h.roomSays = 'declined'; h.timers.fire(5000); await settle(40);
+  assert.deepStrictEqual([mine().rooms[0].answer, ui.out.filter((l) => l.startsWith('warning: Room-2 Elm declined')).length], ['declined', 1]);
+  h.noAnswers = true; await say({ type: 'refresh' }); assert.deepStrictEqual([mine().title, mine().rooms, lastMeetings(panel).error], ['Plan', undefined, null], 'the answers out of reach cost only themselves');
+  h.refuseNew = true; await say({ type: 'send', meeting: { ...meeting, key: 'k2' } });
+  assert.deepStrictEqual([last('sent').error, lastMeetings(panel).create], ["This sign-in can't create meetings.", 'outlook'], 'refused, whatever its token says: Outlook from then on');
+  ui.setConfig('teams.calendar.rooms', '');
+});
+
+test('New meeting: another account\'s rooms are read for it; the first one\'s aren\'t offered', async () => {
+  const token = (oid) => JWT({ oid, tid: 'tid', scp: 'Chat.ReadWrite User.Read Calendars.ReadWrite' });
+  const h = host({ accessToken: token('me') }); ui.setConfig('teams.calendar.rooms', 'Room-'); ui.resolveSidebar(); await settle();
+  /** The Calendar opened, the form's rooms asked for: how often they have been read. */
+  const reads = async () => {
+    await ui.commands['chirp.openCalendar'](); const panel = calendarPanels().at(-1); await show(panel, 'week', '2026-12-14'); panel.webview._receive({ type: 'rooms' }); await settle();
+    assert.ok(panel.webview.posted.some((m) => m.type === 'rooms' && m.rooms.length)); return h.fetch.calls.filter((c) => c.path.startsWith('/users?')).length;
+  };
+  assert.deepStrictEqual([await reads(), await reads()], [1, 1], 'kept for the same one');
+  const other = path.join(path.dirname(ui.config['teams.signIn.tokenFile']), 'other.json');
+  fs.writeFileSync(other, JSON.stringify({ access_token: token('other'), refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+  ui.setConfig('teams.signIn.tokenFile', other); await settle(60);
+  assert.strictEqual(await reads(), 2); ui.setConfig('teams.calendar.rooms', '');
+});
+
+test('New meeting: as Teams stops, no look at a room\'s answer is left', async () => {
+  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read Calendars.ReadWrite' }) }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); await show(panel, 'week', '2026-12-14');
+  const polls = h.timers.count(5000);
+  panel.webview._receive({ type: 'send', meeting: { title: 'Plan', start: local(18, 9).getTime(), end: local(18, 10).getTime(), zone: 'UTC', people: [], room: { name: 'Room-2 Elm', mail: 'elm@example.com' }, online: true, key: 'k' } }); await settle();
+  assert.strictEqual(h.timers.count(5000), polls + 1); h.api.dispose(); running.splice(running.indexOf(h), 1); assert.strictEqual(h.timers.count(5000), 0);
+});
+
+test('New meeting: Outlook\'s form for a sign-in that only reads; nothing without access or signed out', async () => {
+  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read Calendars.Read' }) }); ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); await show(panel, 'week', '2026-12-14');
+  assert.strictEqual(lastMeetings(panel).create, 'outlook');
+  panel.webview._receive({ type: 'newInOutlook', start: NOW, end: NOW + 1800000 }); await settle(); assert.match(ui.opened.at(-1), /^https:\/\/outlook\.office\.com\/calendar\//);
+  h.refuse = true; panel.webview._receive({ type: 'refresh' }); await settle(); assert.strictEqual(lastMeetings(panel).create, null);
+  const out = tabWith({ signedIn: false }); out.tab.open(); const p = calendarPanels().at(-1); await show(p, 'week', '2026-12-14'); assert.strictEqual(lastMeetings(p).create, null);
+});
+
+test('an answer for a form whose tab has closed goes nowhere', async () => {
+  let answer; const tab = createCalendarTab({ vscode, context: { extensionUri: { fsPath: path.join(__dirname, '..') } }, read: async () => [], openMeeting: async () => {}, joinMeeting: async () => {}, now: () => NOW, signedIn: () => true, timers: fakeTimers(),
+    newMeeting: { mode: () => 'here', receive: (m, post) => { answer = post; } } }); made.push(tab);
+  tab.open(); const panel = calendarPanels().at(-1); panel.webview._receive({ type: 'rooms' }); answer({ type: 'rooms', rooms: null }); const n = panel.webview.posted.length;
+  assert.strictEqual(panel.webview.posted.at(-1).type, 'rooms'); panel.dispose(); answer({ type: 'rooms', rooms: null }); assert.strictEqual(panel.webview.posted.length, n);
+});
+
 // ---- a small host: the token-file sign-in and a Graph that answers the calls the host makes at start, and the calendar
 const JWT = (payload) => ['{"alg":"none"}', JSON.stringify(payload), 's'].map((x, i) => (i < 2 ? Buffer.from(x).toString('base64url') : x)).join('.');
 const ME = { id: 'me', displayName: 'Ann Sample' };
@@ -292,13 +476,22 @@ function graph(h) {
   const ok = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
   const fetch = async (url, init) => {
     const u = new URL(url), p = decodeURIComponent(u.pathname.replace('/v1.0', '')) + u.search;
-    calls.push({ method: init.method, path: p });
+    calls.push({ method: init.method, path: p, body: init.body && JSON.parse(init.body) });
     if (p === '/me') return ok(ME);
     if (p.startsWith('/me/calendarView?')) {
       if (h.refuse) return new Response('{}', { status: 403 });
+      if (u.search.includes('isOrganizer')) return h.noAnswers ? new Response('{}', { status: 500 }) : ok({ value: [{ id: 'mine', attendees: [{ type: 'resource', emailAddress: { name: 'Room-2 Elm' }, status: { response: h.roomSays || 'none' } }] }] });
       const q = new URLSearchParams(u.search), from = Date.parse(q.get('startDateTime')), to = Date.parse(q.get('endDateTime'));
-      return ok({ value: EVENTS.filter((ev) => Date.parse(ev.start.dateTime + 'Z') < to && Date.parse(ev.end.dateTime + 'Z') > from) });
+      return ok({ value: [...EVENTS, ...(h.made || [])].filter((ev) => Date.parse(ev.start.dateTime + 'Z') < to && Date.parse(ev.end.dateTime + 'Z') > from) });
     }
+    if (p === '/me/events' && init.method === 'POST') {
+      if (h.refuseNew) return new Response('{}', { status: 403 });
+      h.made = [event('mine', local(18, 9), 30, { subject: 'Plan', location: { displayName: 'Room-2 Elm' }, responseStatus: { response: 'organizer' } })];
+      return ok({ id: 'mine' });
+    }
+    if (p.startsWith('/me/events/mine')) return ok({ attendees: [{ type: 'resource', emailAddress: { name: 'Room-2 Elm' }, status: { response: h.roomSays || 'none' } }] });
+    if (p.startsWith('/users?') && p.includes('givenName')) return ok({ value: [{ ...ME, mail: 'ann@example.com' }, { id: 'b', displayName: 'Ben Doe', mail: 'ben@example.com' }] });
+    if (p.startsWith('/users?')) return ok({ value: [{ id: 'r', displayName: 'Room-2 Elm', mail: 'elm@example.com' }] });
     if (p.startsWith('/me/chats') || p === '/me/joinedTeams') return ok({ value: [] });
     return new Response('{}', { status: 404 });
   };
@@ -307,7 +500,8 @@ function graph(h) {
 }
 const running = [];
 const calReads = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/calendarView?'));
-/** o.accessToken: the token file's token ('a', which lists no scopes, counts as holding the calendar). */
+/** o.accessToken: the token file's token ('a', which lists no scopes, counts as holding the calendar). o.handOverMs: the
+ *  wait for VS Code to give a tab in front its page. */
 function host(o = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-cal-'));
   const tokenFile = path.join(dir, 'token.json');
@@ -320,7 +514,7 @@ function host(o = {}) {
   const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: memento(), workspaceState: memento(), subscriptions: [] };
   const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'),
     watchFile: () => {}, unwatchFile: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config'),
-    now: () => NOW, setTimeout: timers.set, clearTimeout: timers.clear });
+    now: () => NOW, setTimeout: timers.set, clearTimeout: timers.clear, handOverMs: o.handOverMs });
   Object.assign(h, { api, fetch, timers });
   running.push(h);
   return h;

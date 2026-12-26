@@ -59,8 +59,9 @@ class AsyncQueue {
  * @param {{target: string, candidates?: string[], key?: string}} [opts.gateway]  run the process through a relay to this base URL, so each
  *   response's model is seen (events of kind `relay`); with candidates (a company's addresses), to the first of them that
  *   answers as the process starts, said in an event of kind `gatewayResolved`, else to `target` (resolveGatewayTarget)
- * @param {{bedrock: boolean, aws?: {region?: string, profile?: string}}} [opts.backend]  a backend of this tab's own (API / Bedrock, or the
- *   subscription or an Anthropic API key), as the process's settings, whatever the window's file says; on Bedrock, the region and profile
+ * @param {{bedrock: boolean, names?: Record<string,string>, aws?: {region?: string, profile?: string}}} [opts.backend]  a backend of this
+ *   tab's own (API / Bedrock, or the subscription or an Anthropic API key), as the process's settings, whatever the window's file says; on
+ *   Bedrock, the models that file names for it (gateway.bedrockNames), and the region and profile
  * @param {boolean} [opts.apiKey]                     an Anthropic API key's process (its key in `env`): its settings clear whatever
  *   would send the key elsewhere, or another credential in its place (gateway.apiKeySettings)
  * @param {boolean} [opts.signIn]                     a sign-in's process: its settings let nothing outrank its login (gateway.signInSettings)
@@ -505,14 +506,15 @@ class ClaudeAgent {
     try { await this.query.stopTask(String(id)); return { ok: true }; } catch (err) { return { ok: false, why: String((err && err.message) || err) }; }
   }
   // The selectors in the panel already show mode, effort, and model, so a successful change is silent. One made before the
-  // process is there (its session's transcript is being trimmed, or a gateway's addresses asked) is how it starts.
+  // process is there (its session's transcript is being trimmed, or a gateway's addresses asked) is how it starts, and one
+  // that has ended is asked nothing: the next starts so.
   async setPermissionMode(mode) {
-    if (!this.query) { this.opts.permissionMode = mode; return; }
+    if (!this.query || this.ended) { this.opts.permissionMode = mode; return; }
     try { await this.query.setPermissionMode(mode); } catch (err) { this.emit({ kind: 'error', text: 'could not set mode: ' + String(err.message || err) }); }
   }
   /** Live, session-scoped: the same layer /effort uses. An empty value returns to the model's default. */
   async setEffort(level) {
-    if (!this.query) { this.opts.effort = level; return; }
+    if (!this.query || this.ended) { this.opts.effort = level; return; }
     try { await this.query.applyFlagSettings({ effortLevel: level || null }); } catch (err) { this.emit({ kind: 'error', text: 'could not set effort: ' + String(err.message || err) }); }
   }
   /**
@@ -551,7 +553,7 @@ class ClaudeAgent {
    * ANTHROPIC_MODEL or the settings' model, which only decide what a session starts on.
    */
   async setModel(model) {
-    if (!this.query) { this.opts.model = model; return; }
+    if (!this.query || this.ended) { this.opts.model = model; return; }
     try { await this.query.setModel(model || undefined); } catch (err) { this.emit({ kind: 'error', text: 'could not set model: ' + String(err.message || err) }); return; }
     this._context();
   }
@@ -1004,7 +1006,7 @@ function backendSettings(opts, baseUrl, inherited) {
     : opts.gateway ? gatewaySettings(opts.env, baseUrl)
     : opts.apiKey ? apiKeySettings(!!opts.offGateway, inherited)
     : opts.offGateway ? offGatewaySettings(opts.offGateway.bedrock, inherited, opts.offGateway.aws)
-    : opts.backend ? ownBackendSettings(opts.backend.bedrock, inherited, opts.backend.aws) : null;
+    : opts.backend ? ownBackendSettings(opts.backend.bedrock, inherited, opts.backend.aws, opts.backend.names) : null;
 }
 
 /**

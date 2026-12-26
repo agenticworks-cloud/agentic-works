@@ -176,7 +176,9 @@ The chat Ask opens:
 
 - **A chat:** what came after his last message in it, or, when he hasn't written among the newest, the newest
   messages, up to about 8,000 characters, the newest kept. Teams reads the newest 50 messages for it, as the
-  conversation's tab does *(my call)*. A channel: the post that mentions him and its replies.
+  conversation's tab does *(my call)*. A channel: the post that mentions him and its replies. Since 2026-12-24 his own
+  last message goes with them, marked as his, to understand them by
+  ([note 620](620-needs-you.teams.md#one-to-ones-and-what-counts-as-read-2026-12-24)).
 - **An email thread:** the emails since his last reply, each one's own part (Microsoft's `uniqueBody`, which leaves out
   the quoted history, as the thread's tab and its copy have it), up to the same 8,000 characters.
 - **Secrets hidden first,** as in the records: `[secret hidden: <rule>]`, with no handle, since the run can use

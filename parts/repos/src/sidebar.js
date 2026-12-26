@@ -10,6 +10,7 @@ const { pageHtml } = require('./page.js');
 const B = require('./branches.js');
 const { searchFiles } = require('./fileSearch.js');
 const { rowsOf } = require('./localRows.js');
+const { headLabelOf } = require('./localRepos.js');
 const Rn = require('./renaming.js');
 const { within } = require('./deleting.js');
 const NOT_THERE = 'It is not there any more.';
@@ -20,6 +21,7 @@ const AGENTS_SWITCH = 'agenticWorks.agents.enabled';
 const GIT_COLOURS = 'git.decorations.enabled';
 const COLOUR_SWITCHES = [GIT_COLOURS, 'explorer.decorations.colors', 'explorer.decorations.badges'];
 const REDRAW_MS = 300;   // a workspace line's "N changed" is drawn again this long after its count moves
+const LOOK_EVERY_MS = 60000;   // the copies whose rows show are looked at this often for GitHub's newer commits (behind.js asks when it is time)
 const CONNECTIONS = 'agenticWorks.connections';   // the root's Connections page (note 110); this part never requires the root
 // a folder name the page sends back: one name, not a path
 const WS_ID = 'w:';   // the id of a workspace directory's own tree: w:<path>
@@ -53,14 +55,16 @@ function excludeSettings(vscode) {
 }
 
 class GannetSidebar {
-  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, listFolders = null, lost = () => false, run = null, search = searchFiles, rules = () => ({}), renameFile = async () => false, git = null, watch = null, log = () => {} }) {
+  constructor({ vscode, tree, workspaces, home, extensionUri, checkName = null, listFolders = null, lost = () => false, run = null, search = searchFiles, rules = () => ({}), renameFile = async () => false, git = null, watch = null, behind = null, lookMs = LOOK_EVERY_MS, log = () => {} }) {
     // run: the git runner (cmd, args, opts), for a repo row's branch drop-down; none, no drop-down answers
     // rules: what checkRename is given (renaming.js); renameFile(from, to): VS Code's rename, true when it went
     // git: the asker (gitAsk.js), whose one run per checkout gives its colours and its line's "N changed"; none, no
     // git is asked
     // watch(onChange): makes the watch (gitWatch.js) on the checkouts with a row open; none, nothing is watched
+    // behind: how far each copy is behind GitHub, the pull its row's ↓ runs and the drop-down's fetch (behind.js); none,
+    // there is no ↓ and no fetch
     // log(text): hears a redraw of the git colours that failed, a bug (note 510)
-    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName, listFolders, lost, run, search, rules, renameFile, git, log });
+    Object.assign(this, { vscode, tree, workspaces, home, extensionUri, checkName, listFolders, lost, run, search, rules, renameFile, git, behind, log });
     // whether the root lists the Connections command: asked once and kept, asked again after the extensions change
     this.commands = null;
     this.shownLink = false;   // whether the page was last told to show the link
@@ -87,6 +91,14 @@ class GannetSidebar {
     this.openRoots = new Map();
     this.watcher = watch ? watch((root, change) => this.watched(root, change)) : null;
     this.watching = [];   // the checkouts the watch has now
+    // the copies whose rows have a place for the ↓, by the id of the row they are under: folder -> the account it is
+    // listed under and the branch its row says (null for a copy's own row, which says none); and those whose state the
+    // page was told since it was drawn (note 510, "The arrow that pulls")
+    this.copiesUnder = new Map();
+    this.told = new Set();
+    this.behindSubs = !behind ? [] : [behind.onChange((dir) => this.tellBehind(dir)), behind.onPulled((dir) => this.gitAfter([dir]))];
+    this.lookTimer = behind ? setInterval(() => this.lookShown(), lookMs) : null;
+    if (this.lookTimer && this.lookTimer.unref) this.lookTimer.unref();
     // the window's focus coming back asks git again about the checkouts whose lines show (note 510): only a change from
     // away to focused, as VS Code also tells of a change of `active` alone; focused when it is not known
     const win = vscode.window;
@@ -95,10 +107,10 @@ class GannetSidebar {
       ? win.onDidChangeWindowState((s) => {
         const back = !!(s && s.focused) && !this.windowFocused;
         this.windowFocused = !!(s && s.focused);
-        if (back) this.gitFocus();
+        if (back) { this.gitFocus(); this.lookShown(); }
       }) : null;
     tree.onDidChangeTreeData(() => {
-      this.store.clear(); this.listed.clear(); this.listedUnder.clear();
+      this.store.clear(); this.listed.clear(); this.listedUnder.clear(); this.copiesUnder.clear();
       this.post({ type: 'reset' });
     });
     // the PRs part's switch sets the title of the button on every repo's line that opens its tab, PRs and Commits or
@@ -161,6 +173,9 @@ class GannetSidebar {
     this.watcher = null;
     if (this.focusSub) this.focusSub.dispose();
     this.focusSub = null;
+    for (const sub of this.behindSubs) sub.dispose();
+    this.behindSubs = [];
+    clearInterval(this.lookTimer);
     clearTimeout(this.redrawTimer);
     this.redrawTimer = null;
     this.moved.clear();
@@ -205,7 +220,7 @@ class GannetSidebar {
     const on = this.shown(), had = this.watching;
     if (this.git) this.git.setActive(on);
     this.updateWatch();
-    if (on) this.gitFocus(); else this.unwatched(had);
+    if (on) { this.gitFocus(); this.lookShown(); } else this.unwatched(had);
   }
 
   /** The watch stopped, the view hidden or gone: a change in the checkouts it had now goes unseen, so each is asked,
@@ -214,12 +229,61 @@ class GannetSidebar {
   unwatched(had) { if (this.git) for (const root of had) this.git.ask(root, 'watch'); }
 
   /** A parent's rows to the page, then git asked about the checkouts they show, and the watch set again for the open
-   *  rows drawn (one drawn again may be in another checkout now); every rows message goes through it. */
+   *  rows drawn (one drawn again may be in another checkout now); every rows message goes through it. How far behind
+   *  GitHub their copies are goes first, so that a row is drawn with its ↓. */
   postRows(parent, rows) {
+    this.behindFor(parent, rows);
     this.post({ type: 'rows', parent, rows });
     this.gitFor(parent, rows);
     this.updateWatch();
   }
+
+  /** The rows under `parent` read and sent again; one that fails (a bug) is logged. */
+  async drawAgain(parent) {
+    try {
+      const rows = await this.store.children(parent);
+      if (rows) this.postRows(parent, rows);
+    } catch (e) { this.redrawFailed(parent, e); }
+  }
+
+  /**
+   * The copies among a parent's rows, a repo row's one copy and a copy's own row, are that parent's now: the page is told
+   * how far behind GitHub each is when it hasn't been, and each is looked at (behind.js; note 510, "The arrow that
+   * pulls"). A workspace's lines and new folders have no ↓.
+   */
+  behindFor(parent, rows) {
+    if (!this.behind) return;
+    const copies = new Map();
+    for (const { id, git: g, branch } of rows) {
+      const node = g ? this.store.node(id) : null;
+      if (node && (node.kind === 'repo' || node.kind === 'checkout')) copies.set(g.root, { login: node.account.login, branch });
+    }
+    this.copiesUnder.set(parent, copies);
+    for (const [dir, { login }] of copies) {
+      if (!this.told.has(dir) && this.behind.last(dir)) this.tellBehind(dir);
+      this.behind.look(dir, login);
+    }
+  }
+
+  /** How far behind a copy is, to the page: null takes its ↓ away. */
+  tellBehind(dir) { this.post({ type: 'behind', root: dir, behind: this.behind.last(dir) }); this.told.add(dir); }
+
+  /**
+   * Every minute, the window's focus back or the view shown: the copies whose rows show are looked at, and rows that say
+   * a branch their copy is no longer on, switched in a terminal, are drawn again. Nothing while the view is hidden.
+   */
+  lookShown() {
+    if (!this.shown()) return;
+    const open = new Set(this.openIds);
+    for (const [parent, copies] of this.copiesUnder) {
+      if (!open.has(parent)) continue;
+      for (const [dir, { login }] of copies) this.behind.look(dir, login);
+      if ([...copies].some(([dir, copy]) => this.switched(dir, copy))) this.drawAgain(parent);
+    }
+  }
+
+  /** Whether a copy is on another branch than its row says. */
+  switched(dir, { branch }) { return !!branch && branch !== headLabelOf(dir); }
 
   /**
    * The checkouts a parent's rows show (each row's own, and the one a checkout inside another sits in) are listed now,
@@ -250,7 +314,8 @@ class GannetSidebar {
    * An answer from git (the asker's onAnswer), success or failure. For a checkout whose folder went (deleted or renamed
    * while git ran) it is forgotten, and a page showing its rows is told to drop their colours. One that comes while no
    * row shows the checkout (the tree being drawn again) is kept for the rows' next listing, which sends it. Else it
-   * goes to the page, and a count that moved has its folder drawn again, REDRAW_MS later (note 510).
+   * goes to the page, and a count that moved has its folder drawn again, REDRAW_MS later (note 510). What made git run
+   * may have been a pull, a fetch or a switch in a terminal, so a copy's ↓ and its row's branch are read again too.
    */
   gitAnswered(root, map, prev) {
     if (!fs.existsSync(root)) {
@@ -258,10 +323,12 @@ class GannetSidebar {
       if (this.listed.delete(root)) this.post({ type: 'git', root, map: null });
       return;
     }
+    if (this.behind) this.behind.recount(root);
     if (!this.listed.has(root)) { this.sent.delete(root); return; }
     this.post({ type: 'git', root, map });
     this.sent.add(root);
     if ((map?.count ?? null) !== (prev?.count ?? null)) this.redrawSoon(path.dirname(root));
+    for (const [parent, copies] of this.copiesUnder) if (copies.has(root) && this.switched(root, copies.get(root))) this.drawAgain(parent);
   }
 
   /** A folder's rows drawn again REDRAW_MS from now, with those of every folder asked for meanwhile, each once; one
@@ -292,8 +359,11 @@ class GannetSidebar {
     }
   }
 
-  /** ⟳: git's waits end, so each checkout listed after it is asked at once (gitAsk.js). */
-  gitRefresh() { if (this.git) this.git.refresh(); }
+  /** ⟳: git's waits end, so each checkout listed after it is asked at once (gitAsk.js), and GitHub about each copy. */
+  gitRefresh() {
+    if (this.git) this.git.refresh();
+    if (this.behind) this.behind.refresh();
+  }
 
   /**
    * The window's focus back, or the view shown: each checkout listed whose line shows (listed under a row the page has
@@ -573,7 +643,7 @@ class GannetSidebar {
     switch (m.type) {
       case 'ready': {
         this.cancelSearch();
-        this.sent.clear();   // a page drawn again holds no colours: each checkout's go to it again with its rows
+        this.sent.clear(); this.told.clear();   // a page drawn again holds no colours and no ↓: each checkout's go to it again with its rows
         await this.hasConnections();
         this.postFeatures();   // first, so the first rows drawn have their buttons
         this.refreshWorkspaces();
@@ -635,6 +705,12 @@ class GannetSidebar {
           const copies = this.tree.checkouts ? this.copiesOf(node) : [];
           await cmd('gannet.openRepoPanel', { repo: node.repo.fullName, account: node.account.login, ...(copies.length === 1 && typeof copies[0].path === 'string' ? { copy: copies[0].path } : {}) });
         }
+        // the ↓ of a repo row's one copy, or of a copy's own row, and the × of the box saying why it could not pull
+        else if (node && this.behind && (node.kind === 'repo' || node.kind === 'checkout') && (m.act === 'pullBranch' || m.act === 'closePull')) {
+          const dir = this.listingDir(node);
+          if (!dir) return;
+          if (m.act === 'closePull') this.behind.close(dir); else await this.behind.pull(dir, { login: node.account.login, at: m.id });
+        }
         return;
       }
       // the Delete… box's buttons, for the box open (its token says which)
@@ -644,7 +720,8 @@ class GannetSidebar {
         if (!dir || (m.query != null && typeof m.query !== 'string')) return;
         const query = m.query || '';
         if (m.type === 'branchFetch') {
-          const f = await B.fetchOrigin(this.run, dir);
+          if (!this.behind) return;
+          const f = await this.behind.fetch(dir, this.store.node(m.id).account.login);
           this.post({ type: 'branchFetched', id: m.id, query, error: f.ok ? null : f.error });
         }
         try { this.post({ type: 'branchList', id: m.id, ...(await B.listBranches(this.run, dir, query)) }); } catch (e) {
@@ -659,6 +736,7 @@ class GannetSidebar {
         const r = await B.switchBranch(this.run, dir, m.kind, m.name);
         if (!r.ok) { this.post({ type: 'branchError', id: m.id, error: r.error }); return; }
         this.post({ type: 'branchDone', id: m.id });
+        if (this.behind) this.behind.recount(dir);
         await this.redrawRepo(node.repo.fullName, dir);
         return;
       }

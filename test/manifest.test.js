@@ -94,14 +94,15 @@ test('union keeps every id', () => {
 test('when added', () => {
   const m = buildManifest(fixture());
   const views = m.contributes.views.b;
-  assert.strictEqual(views[0].when, 'config.agenticWorks.b.enabled && !agenticWorks.b.failed && (foo)');
-  assert.strictEqual(views[1].when, 'config.agenticWorks.b.enabled && !agenticWorks.b.failed');
-  assert.strictEqual(m.contributes.views.a[0].when, 'config.agenticWorks.a.enabled && !agenticWorks.a.failed');
+  // the part's switch, no failed start, and not a folder VS Code doesn't trust (docs/notes/101, 2026-12-24)
+  assert.strictEqual(views[0].when, 'config.agenticWorks.b.enabled && !agenticWorks.b.failed && !agenticWorks.off && (foo)');
+  assert.strictEqual(views[1].when, 'config.agenticWorks.b.enabled && !agenticWorks.b.failed && !agenticWorks.off');
+  assert.strictEqual(m.contributes.views.a[0].when, 'config.agenticWorks.a.enabled && !agenticWorks.a.failed && !agenticWorks.off');
   assert.deepStrictEqual(
     m.contributes.menus['view/title'].map((e) => e.when),
-    ['config.agenticWorks.a.enabled && !agenticWorks.a.failed && (view == a.view)', 'config.agenticWorks.a.enabled && !agenticWorks.a.failed && (view == a.view)'],
+    ['config.agenticWorks.a.enabled && !agenticWorks.a.failed && !agenticWorks.off && (view == a.view)', 'config.agenticWorks.a.enabled && !agenticWorks.a.failed && !agenticWorks.off && (view == a.view)'],
   );
-  assert.deepStrictEqual(m.contributes.keybindings.map((k) => k.when), ['config.agenticWorks.a.enabled && !agenticWorks.a.failed', 'config.agenticWorks.a.enabled && !agenticWorks.a.failed && (editorFocus)']);
+  assert.deepStrictEqual(m.contributes.keybindings.map((k) => k.when), ['config.agenticWorks.a.enabled && !agenticWorks.a.failed && !agenticWorks.off', 'config.agenticWorks.a.enabled && !agenticWorks.a.failed && !agenticWorks.off && (editorFocus)']);
   // VS Code ignores `when` on view containers; they hide when all their views are hidden.
   assert.strictEqual(m.contributes.viewsContainers.panel[0].when, undefined);
 });
@@ -109,14 +110,14 @@ test('when added', () => {
 test('viewsWelcome entries are gated like views', () => {
   const m = buildManifest(fixture());
   assert.strictEqual(m.contributes.viewsWelcome[0].when,
-    'config.agenticWorks.b.enabled && !agenticWorks.b.failed && (foo)');
+    'config.agenticWorks.b.enabled && !agenticWorks.b.failed && !agenticWorks.off && (foo)');
 });
 
 test('every part command is gated in the Command Palette', () => {
   const m = buildManifest(fixture());
   assert.deepStrictEqual(m.contributes.menus.commandPalette, [
-    { command: 'a.x', when: 'config.agenticWorks.a.enabled && !agenticWorks.a.failed' },
-    { command: 'b.y', when: 'config.agenticWorks.b.enabled && !agenticWorks.b.failed' },
+    { command: 'a.x', when: 'config.agenticWorks.a.enabled && !agenticWorks.a.failed && !agenticWorks.off' },
+    { command: 'b.y', when: 'config.agenticWorks.b.enabled && !agenticWorks.b.failed && !agenticWorks.off' },
   ]);
 });
 
@@ -241,17 +242,18 @@ test('real tree builds', () => {
     assert.ok(m.activationEvents.includes(`onWebviewPanel:${type}`), type);
   }
   // Every view and menu entry carries its part's switch; every icon path exists.
-  const switches = parts.map((p) => `config.agenticWorks.${p.id}.enabled && !agenticWorks.${p.id}.failed`);
-  // (agenticWorks.* commands are Agentic Works' own, in no part's switch: agenticWorks.openSettings is asserted in its own test)
+  const switches = parts.map((p) => `config.agenticWorks.${p.id}.enabled && !agenticWorks.${p.id}.failed && !agenticWorks.off`);
+  // (agenticWorks.* commands are Agentic Works' own, in no part's switch: agenticWorks.openSettings is asserted in its
+  // own test; so is its one view, with its words: the notice in a folder VS Code doesn't trust)
   const own = (command) => /^agenticWorks\./.test(command || '');
-  const entries = [...Object.values(m.contributes.views).flat(), ...Object.values(m.contributes.menus).flat(), ...(m.contributes.viewsWelcome || [])].filter((e) => !own(e.command));
+  const entries = [...Object.values(m.contributes.views).flat(), ...Object.values(m.contributes.menus).flat(), ...(m.contributes.viewsWelcome || [])].filter((e) => !own(e.command || e.view || e.id));
   for (const e of entries) assert.ok(switches.some((s) => e.when.startsWith(s)), JSON.stringify(e));
   // Every command of a part is gated in the Command Palette by that part's switch.
   // (a command's part is the one whose package.json contributes it: command ids kept the parts' old names)
   const owner = Object.fromEntries(parts.flatMap((p) => (JSON.parse(fs.readFileSync(path.join(p.dir, 'package.json'), 'utf8')).contributes.commands || []).map((c) => [c.command, p.id])));
   for (const { command } of m.contributes.commands.filter((c) => !own(c.command))) {
     const id = owner[command];
-    const want = `config.agenticWorks.${id}.enabled && !agenticWorks.${id}.failed`;
+    const want = `config.agenticWorks.${id}.enabled && !agenticWorks.${id}.failed && !agenticWorks.off`;
     const entries = m.contributes.menus.commandPalette.filter((e) => e.command === command);
     assert.ok(entries.length && entries.every((e) => e.when.startsWith(want)), `${command} gated by ${want}`);
   }
@@ -281,7 +283,35 @@ test('agenticWorks.openSettings is Agentic Works\' own: in no part\'s switch, on
   assert.deepStrictEqual(m.contributes.menus['view/title'].filter((e) => e.command === 'agenticWorks.openSettings'), [
     { command: 'agenticWorks.openSettings', when: 'view == perch.main', group: 'navigation@99' },
   ]);
-  assert.deepStrictEqual(m.contributes.menus.commandPalette.filter((e) => e.command === 'agenticWorks.openSettings'), [], 'always in the Command Palette');
+  assert.deepStrictEqual(m.contributes.menus.commandPalette.filter((e) => e.command === 'agenticWorks.openSettings'), [{ command: 'agenticWorks.openSettings', when: '!agenticWorks.off' }], 'in the Command Palette whatever parts are on');
+});
+
+// A folder VS Code doesn't trust (docs/notes/101, 2026-12-24): VS Code starts an extension there only when its manifest
+// says it may be, and every entry that isn't hidden then would do nothing. `agenticWorks.off` is set by src/off.js in
+// such a window only. VS Code's own `isWorkspaceTrusted` is false for a moment at every start, in a trusted folder too:
+// a view that carries it goes for that moment, and the side bar with it, to the Explorer for good.
+test('in a folder VS Code doesn\'t trust: Agentic Works starts, and shows its notice and nothing else', () => {
+  const m = buildManifest(root);
+  assert.deepStrictEqual(m.capabilities, { untrustedWorkspaces: { supported: 'limited', description: 'Everything is off until you trust the folder.' } });
+  assert.deepStrictEqual(m.contributes.views.perch.map((v) => v.id), ['perch.main', 'agenticWorks.notice'], 'in the container of the AI icon');
+  assert.deepStrictEqual(m.contributes.views.perch[1], { id: 'agenticWorks.notice', name: 'Off', when: 'agenticWorks.offNotice' });
+  assert.deepStrictEqual(m.contributes.viewsWelcome, [{
+    view: 'agenticWorks.notice',
+    contents: "VS Code doesn't trust this folder yet, so everything here is off.\n[Trust This Folder…](command:workbench.trust.manage)\nTrust it if you know where its files come from. Everything starts at once.",
+  }]);
+  // what stays: the notice, and Edit and Preview on a Markdown file, which Agentic Works' own default opens rendered
+  const stays = new Set(['agenticWorks.notice', 'agenticWorks.markdownEdit', 'agenticWorks.markdownPreview']);
+  const { views, menus, keybindings, walkthroughs } = m.contributes;
+  const { commandPalette, ...bars } = menus;
+  const hidden = (e) => e.when === 'false' || /(^|&& )!agenticWorks\.off($| &&)/.test(e.when);
+  const shown = (entries) => entries.filter((e) => !hidden(e)).map((e) => e.command || e.id);
+  assert.deepStrictEqual(shown([...Object.values(views).flat(), ...walkthroughs]).filter((id) => !stays.has(id)), []);
+  // (Settings' button is on the Sessions view's title bar, which goes with that view)
+  assert.deepStrictEqual(shown(Object.values(bars).flat().filter((e) => e.when !== 'view == perch.main')).filter((id) => !stays.has(id)), []);
+  assert.deepStrictEqual(shown([...keybindings, ...commandPalette]), []);
+  for (const { command } of m.contributes.commands) assert.ok(commandPalette.some((e) => e.command === command), `${command}: without an entry it is always in the Command Palette`);
+  // only the walkthrough may go for that moment
+  assert.doesNotMatch(JSON.stringify({ ...m.contributes, walkthroughs: walkthroughs.map((w) => w.steps) }), /isWorkspaceTrust/);
 });
 
 test('agentic-works.contributes.json merges without a part switch and may not clash with a part', () => {
@@ -292,6 +322,11 @@ test('agentic-works.contributes.json merges without a part switch and may not cl
   const m = buildManifest(dir);
   assert.ok(m.contributes.commands.some((c) => c.command === 'agenticWorks.x'));
   assert.ok(m.contributes.menus['view/title'].some((e) => e.command === 'agenticWorks.x' && e.when === 'view == a.view'));
+  assert.deepStrictEqual(m.contributes.menus.commandPalette.filter((e) => e.command === 'agenticWorks.x'), [{ command: 'agenticWorks.x', when: '!agenticWorks.off' }], 'in the Command Palette, but not in a folder VS Code doesn\'t trust');
+  const said = fixture((t) => (t['agentic-works.contributes.json'] = {
+    commands: [{ command: 'agenticWorks.x', title: 'Agentic Works: X' }], menus: { commandPalette: [{ command: 'agenticWorks.x', when: 'false' }] },
+  }));
+  assert.deepStrictEqual(buildManifest(said).contributes.menus.commandPalette.filter((e) => e.command === 'agenticWorks.x'), [{ command: 'agenticWorks.x', when: 'false' }], 'an entry of its own stays the only one');
   const clash = fixture((t) => (t['agentic-works.contributes.json'] = { commands: [{ command: 'a.x', title: 'again' }] }));
   assert.throws(() => buildManifest(clash), /duplicate command id a\.x/);
   const odd = fixture((t) => (t['agentic-works.contributes.json'] = { grammars: [] }));
@@ -357,7 +392,9 @@ test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown 
   const m = buildManifest(root);
   const [w] = m.contributes.walkthroughs;
   assert.strictEqual(m.contributes.walkthroughs.length, 1);
-  assert.strictEqual(w.id, 'agenticWorks.getStarted');
+  // VS Code may open it by itself as it installs Agentic Works, before src/off.js has said that it is off: VS Code's own
+  // key says from the first that the folder isn't trusted
+  assert.deepStrictEqual([w.id, w.when], ['agenticWorks.getStarted', 'isWorkspaceTrusted && !agenticWorks.off']);
   const when = Object.fromEntries(w.steps.map((s) => [s.id, s.when]));
   assert.deepStrictEqual(when, {
     companySignIn: 'agenticWorks.companySignIn && config.agenticWorks.agents.enabled && !agenticWorks.agents.failed',
@@ -515,7 +552,7 @@ test("an agent tab's title bar has the + and no Sessions… icon, which is in it
 // the Claude row; shown only while the part has found Agentic Works' command, just before Settings, never in the palette
 test('the agents sidebar links to the Connections page while Agentic Works is there', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  const on = 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed';
+  const on = 'config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off';
   assert.deepStrictEqual(pkg.contributes.commands.filter((c) => c.command === 'perch.connections'), [{ command: 'perch.connections', title: 'Connections', icon: '$(plug)' }]);
   assert.deepStrictEqual(pkg.contributes.menus['view/title'].filter((e) => e.command === 'perch.connections'), [
     { command: 'perch.connections', when: `${on} && (view == perch.main && perch.connectionsPage)`, group: 'navigation@98' },

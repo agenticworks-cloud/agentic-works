@@ -32,6 +32,12 @@
 // through the Agents part (perch.companySignIn, quiet: the step says its own line). While it waits, the step says so
 // and where its page opened (perch.companySignInOpened); then the answer's line, a refusal's with Sign In in a Private
 // Window when offered. It is ticked once that profile is signed in (perch.companySignedIn), or with Not Now.
+// Each of the company's tools (its file's mcpServers) is a step of its own, `tool:` and its id, in the file's order:
+// its row (src/toolsRows.js), its details, its Not Now, ticked once that row is connected. Until 2026-12-24 one step,
+// `tools`, held them all, done with the last of them (Sean: "having ... tools group and child steps in there is
+// confusing and we would make them independent steps"); `tools` is still what stands for them in the order below, in
+// stepsOff, in the company file's notes and in the details' files. A tool whose sign-in Teams or Jira uses too (their
+// signIn.tokenFile is the file it writes) stands for that part's step, which isn't shown (signedInBy).
 // Once every step the user's choices call for has been done or Not Now'd (a part's steps while the user's own switch
 // for it is on, whatever this workspace says and whether it started; the others while shown), the walkthrough is
 // finished on this machine (finishedFile), for every app, profile and window here; from then on Agentic Works opens
@@ -80,6 +86,9 @@ const ORDER_COMPANY = ['email', 'companySignIn', 'claude', 'github', 'skillPack'
   'parts'];
 const ORDER_AGENTIC_WORKS = ['claude', 'skillPack', 'teams', 'jira', 'github', 'codebase', 'parts'];
 const STEP_IDS = [...new Set([...ORDER_COMPANY, ...ORDER_AGENTIC_WORKS])];
+// a company tool's step: this, then its id in the company file; and the tool of a step's id, '' for any other step
+const TOOL = 'tool:';
+const toolOf = (id) => (typeof id === 'string' && id.startsWith(TOOL) ? id.slice(TOOL.length) : '');
 const NAMES = {
   github: 'Sign in to GitHub', skillPack: 'Agentic Development Skill Pack', teams: 'Sign in to Teams', jira: 'Connect Jira and Confluence',
   codebase: 'Search your code by meaning', parts: 'Choose your parts',
@@ -92,7 +101,7 @@ const VIEW_OF = { github: ['repos', 'gannet'], companySignIn: ['agents', 'perch'
   skillPack: ['agents', 'perch'], teams: ['teams', 'chirp'], jira: ['jira', 'jay'] };
 const FINISHED_VIEW = ['repos', 'gannet'];
 const NOT_NOW = { companySignIn: 'agenticWorks.companySignInNotNow', claude: 'agenticWorks.connectClaudeNotNow',
-  tools: 'agenticWorks.toolsNotNow', codebase: 'agenticWorks.codebaseSearchNotNow' };
+  codebase: 'agenticWorks.codebaseSearchNotNow' };
 // GitHub's sign-in, by its phase (src/githubSignIn.js)
 const WAIT_GITHUB = { starting: "Starting GitHub's sign-in…", code: 'Copy the code, then enter it on GitHub in your browser.',
   // gh waits on a code this page has none of to show (a wording of gh's not known here): gh from 2.101 copies the
@@ -232,6 +241,18 @@ class GetStarted {
   // the company file names a sign-in profile (signIn, note 821): the sign-in step is shown, with the Agents part on
   hasSignIn() { const c = this.company(); return !!(c && c.signIn); }
 
+  // the steps there can be, in order: the company's tools where `tools` stands
+  order() {
+    const c = this.company();
+    return c ? ORDER_COMPANY.flatMap((id) => (id === 'tools' ? c.mcpServers.map((s) => TOOL + s.id) : [id])) : ORDER_AGENTIC_WORKS;
+  }
+
+  // the tool whose step stands for Teams' or Jira's, its sign-in being that part's too; '' for none, or while the
+  // company's short list leaves the tools' steps out
+  signedInBy(id) { return (id === 'teams' || id === 'jira') && !stepsOff(this.vscode).includes('tools') ? this.signIn.rowFor(id) : ''; }
+  // and the parts, of those on, that a tool's step stands for
+  partsOf(tool) { return ['teams', 'jira'].filter((id) => this.on(id) && this.signedInBy(id) === tool); }
+
   // Each step's signal now
   signals() {
     const ctx = (k) => this.ctx(k);
@@ -242,7 +263,7 @@ class GetStarted {
       companySignIn: ctx('perch.companySignedIn'),
       claude: c && c.gateway ? ctx('perch.gatewayReady') : ctx('perch.claudeConnected'),
       skillPack: ctx('perch.skillPackChosen'),
-      tools: !!(tools && tools.allConnected()),
+      ...Object.fromEntries((tools ? tools.rows() : []).map((r) => [TOOL + r.id, r.state === 'connected'])),
       teams: ctx('chirp.signedIn'),
       jira: ctx('jay.signedIn'),
       codebase: this.vscode.workspace.getConfiguration('agents').inspect('codebaseIndex.enabled')?.globalValue === true,
@@ -252,6 +273,9 @@ class GetStarted {
   }
 
   done() { return { ...(this.store.get(DONE_KEY) || {}) }; }
+  keepDone(done) {
+    Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
+  }
 
   markDone(...ids) { return this.mark(ids, true); }
 
@@ -262,20 +286,23 @@ class GetStarted {
     const fresh = ids.filter((id) => !done[id]);
     if (!fresh.length) return done;
     for (const id of fresh) done[id] = true;
-    Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
+    this.keepDone(done);
     if (this.panel && this.watching) this.showViewFor(fresh, done);
     if (finish) this.noteFinished(done);
     return done;
   }
 
   // Only for steps done while the page is open, after it first showed (those done before switch nothing), and really
-  // done (not Not Now'd): the side bar shows the first one's view, or Repos once no step is left; then the page takes the keyboard back.
+  // done (not Not Now'd): the side bar shows the first one's view (a tool's step, that of the part it signs in), or
+  // Repos once no step is left; then the page takes the keyboard back. A step the page hasn't shows nothing: Teams'
+  // own signal, where a tool's step stands for Teams'.
   showViewFor(fresh, done) {
-    const order = this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS;
-    const finished = !order.some((id) => this.shown(id) && !done[id]);
+    const seen = fresh.filter((id) => this.shown(id));
+    if (!seen.length) return;
+    const viewOf = (id) => VIEW_OF[toolOf(id) ? this.partsOf(toolOf(id))[0] : id];
     const really = this.signals();   // done, not Not Now'd
-    const id = order.find((x) => fresh.includes(x) && really[x] && VIEW_OF[x] && this.on(VIEW_OF[x][0]));
-    const view = finished && this.on(FINISHED_VIEW[0]) ? FINISHED_VIEW : id ? VIEW_OF[id] : null;
+    const id = this.order().find((x) => seen.includes(x) && really[x] && viewOf(x) && this.on(viewOf(x)[0]));
+    const view = !this.left(done).length && this.on(FINISHED_VIEW[0]) ? FINISHED_VIEW : id ? viewOf(id) : null;
     if (!view) return;
     const panel = this.panel;
     Promise.resolve(this.vscode.commands.executeCommand(`workbench.view.extension.${view[1]}`))
@@ -292,12 +319,26 @@ class GetStarted {
     const done = this.done();
     if (!done.claude) return;
     delete done.claude;
-    Promise.resolve(this.store.update(DONE_KEY, done)).catch((err) => this.log(`Get started: could not record a step: ${errorMessage(err)}`));
+    this.keepDone(done);
+  }
+
+  // The record of a build with one step for all the tools has one mark for them, `tools`: each tool's step takes it,
+  // once. Not a tool whose step now stands for Teams' or Jira's too, while that one, called for by the user's switch,
+  // was neither done nor put aside. The mark waits while there is no valid company file to say which tools.
+  splitToolsMark() {
+    const done = this.done();
+    const c = this.company();
+    if (!done.tools || !c) return;
+    delete done.tools;
+    const left = ['teams', 'jira'].filter((id) => this.onForUser(id) && !done[id]).map((id) => this.signedInBy(id));
+    for (const s of c.mcpServers) if (!left.includes(s.id)) done[TOOL + s.id] = true;
+    this.keepDone(done);
   }
 
   // Every step whose signal is true is recorded done; done is cleared only for Connect's gateway step, by a refused key
   noteDone() {
     this.forgetGatewaySteps();
+    this.splitToolsMark();
     const s = this.signals();
     return this.markDone(...Object.keys(s).filter((id) => s[id]));
   }
@@ -315,11 +356,9 @@ class GetStarted {
 
   // the steps left in `done` for the record: as shown, but with each part as the user switched it (onForUser), so that
   // a part that failed to start, or that this workspace switches off, still has its steps counted, and one only this
-  // workspace switches on has none; the sign-in step only while the company file names its profile
+  // workspace switches on has none
   leftForUser(done) {
-    return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS)
-      .filter((id) => !done[id] && !stepsOff(this.vscode).includes(id) && (id !== 'companySignIn' || this.hasSignIn())
-        && (PART_OF[id] ? this.onForUser(PART_OF[id]) : this.shown(id)));
+    return this.order().filter((id) => !done[id] && this.offered(id) && (!PART_OF[id] || this.onForUser(PART_OF[id])));
   }
 
   // Done or All settings: Choose your parts is done, and the finish looked for even when a switch did the step, as the
@@ -406,17 +445,21 @@ class GetStarted {
       .catch((err) => this.log(`Get started: could not record whether git was set: ${errorMessage(err)}`));
   }
 
-  shown(id) {
-    if (stepsOff(this.vscode).includes(id)) return false;   // the company's short list (note 822)
-    if (id === 'tools') return this.agenticWorks.hasTools();
-    if (id === 'email') { const c = this.company(); return !!(c && c.email); }
-    if (id === 'parts') return true;
-    if (id === 'companySignIn' && !this.hasSignIn()) return false;
-    return this.on(PART_OF[id]);
+  // the setup has this step, whatever its part's switch says
+  offered(id) {
+    const c = this.company();
+    const tool = toolOf(id);
+    if (stepsOff(this.vscode).includes(tool ? 'tools' : id)) return false;   // the company's short list (note 822)
+    if (tool) return !!c && c.mcpServers.some((s) => s.id === tool);
+    if (id === 'email') return !!(c && c.email);
+    if (id === 'companySignIn') return this.hasSignIn();
+    return !this.signedInBy(id);
   }
+  // and its part, if it has one, is on here
+  shown(id) { return this.offered(id) && (!PART_OF[id] || this.on(PART_OF[id])); }
 
   // the steps shown and neither done nor Not Now'd in `done`
-  left(done) { return (this.company() ? ORDER_COMPANY : ORDER_AGENTIC_WORKS).filter((id) => this.shown(id) && !done[id]); }
+  left(done) { return this.order().filter((id) => this.shown(id) && !done[id]); }
 
   // a step left: Agentic Works reopens the page at each start until there is none, while the walkthrough isn't finished
   // on this machine (finished(), which its first start looks at before this)
@@ -432,7 +475,6 @@ class GetStarted {
       email: (c && c.steps.email) || 'Your email',
       companySignIn: (c && c.steps.signIn) || `Sign in to ${profile}`,
       claude: (c && c.steps.gateway) || 'Connect Claude',
-      tools: (c && c.steps.tools) || 'Connect your tools',
     };
     const gwName = (c && c.gateway && c.gateway.name) || '';
     const gh = this.agenticWorks.github ? this.agenticWorks.github.flow.state : null;
@@ -443,9 +485,12 @@ class GetStarted {
     // the details in the company file's words; the gateway step's are the company gateway's while one is named
     const words = { gateway: gwName, title: str(c && c.title), skillPack: (c && c.skillPack && SKILL_PACK_LABELS[c.skillPack.default]) || '',
       signIn: profile };
-    const steps = (c ? ORDER_COMPANY : ORDER_AGENTIC_WORKS).filter((id) => this.shown(id))
-      .map((id) => ({ id, name: names[id], done: !!done[id], waiting: waiting[id] || '',
-        details: stepDetails(id, { companyGateway: !!gwName, words, note: c && c.notes ? c.notes[id] : '' }) }));
+    const steps = this.order().filter((id) => this.shown(id)).map((id) => {
+      const s = toolOf(id) ? c.mcpServers.find((x) => x.id === toolOf(id)) : null;
+      if (s) return { id, tool: s.id, name: `Connect ${s.name || s.id}`, done: !!done[id], waiting: '', details: this.toolDetails(s, words) };
+      return { id, name: names[id], done: !!done[id], waiting: waiting[id] || '',
+        details: stepDetails(id, { companyGateway: !!gwName, words, note: c && c.notes ? c.notes[id] : '' }) };
+    });
     return {
       title: `Get started with ${(c && c.title) || 'Agentic Works'}`,
       steps,
@@ -454,6 +499,16 @@ class GetStarted {
       ...signIn,
       parts: [...this.agenticWorks.parts.values()].map((e) => ({ id: e.part.id, title: e.part.title, on: this.agenticWorks.isEnabled(e.part.id) })),
     };
+  }
+
+  // A tool's details, by how it signs in (connect.kind), whether its program is downloaded first (install) and the
+  // parts it signs in; the company's notes, for the tools and for those parts, head them (one not given joins as '')
+  toolDetails(server, words) {
+    const { notes } = this.company();
+    const parts = this.partsOf(server.id);
+    return stepDetails('tools', { words: { ...words, tool: server.name || server.id, button: server.connect.button },
+      when: [server.connect.kind, ...(server.install ? ['install'] : []), ...parts],
+      note: ['tools', ...parts].map((id) => notes[id]).join('\n\n') });
   }
 
   // The sign-in step's control: its Sign In out, where its page opened (the Agents part's word, while it waits), and
@@ -554,7 +609,7 @@ class GetStarted {
           break;
         }
         case 'notNow':
-          if ((m.step === 'email' || m.step === 'skillPack') && this.shown(m.step)) {
+          if ((m.step === 'email' || m.step === 'skillPack' || toolOf(m.step)) && this.shown(m.step)) {
             this.markDone(m.step); this.refresh();
             // the walkthrough's skill pack step is done by that context, as a pick sets it (note 251): Not Now leaves Trivialpowers
             if (m.step === 'skillPack') await Promise.resolve().then(() => run('setContext', 'perch.skillPackChosen', true)).catch(() => { /* an older VS Code */ });

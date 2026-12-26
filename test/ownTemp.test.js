@@ -75,5 +75,6 @@ test('Ctrl-C ends the command, and what it had made goes too', { skip: process.p
 test('make test runs every test through it', () => {
   const make = fs.readFileSync(path.join(__dirname, '..', 'Makefile'), 'utf8');
   assert.match(make, /^test:\n\t@?node test\/ownTemp\.js \$\(MAKE\) --no-print-directory test-each\n(?!\t)/m);
-  assert.match(make, /^test-each:\n\t@for t in .*test\/\*\.test\.js/m);
+  // each part's packages first: one that can't be brought up to date stops the run
+  assert.match(make, /^test-each:\n\t@for p in \$\(PARTS\); do \(cd \$\$p && npm install --silent\) \|\| exit 1; done\n\t@node test\/runAll\.js\n\tnode scripts\/build-manifest\.js --check\n(?!\t)/m);
 });

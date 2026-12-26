@@ -273,8 +273,20 @@ function ruleOf(r, reason) {
 }
 
 /**
+ * Whether a sure no may put a row in the fold: any kind for a mention or a group chat's message; in a one-to-one, where
+ * whoever writes writes to him, only a thanks or an ok, with nothing else of theirs waiting to be read (`more`:
+ * moreThanThanks). Any other stays up until he has read it (Sean, 2026-12-24).
+ */
+const mayFold = (rule, v) => rule !== 'oneOnOne' || (v.kind === 'thanks' && v.more !== true);
+
+/** Where a row goes, 'fold' or 'up': ahead.js's placeOf, with a one-to-one's own rule (mayFold). */
+function rowPlace(rule, o) {
+  return placeOf(o) === 'fold' && mayFold(rule, o.verdict) ? 'fold' : 'up';
+}
+
+/**
  * The rows, newest message first. With `fold`, a row whose verdict is sure it asks nothing is `fold: true`, with the
- * verdict's `kind` (ahead.js's placeOf); its TL;DR is the one that reaches the message that put the row there.
+ * verdict's `kind` (rowPlace); its TL;DR is the one that reaches the message that put the row there.
  */
 function rowsOf(records, { mentionsOnly, channelsOn, channelName, tldr = false, fold = false }) {
   const rows = [];
@@ -283,7 +295,8 @@ function rowsOf(records, { mentionsOnly, channelsOn, channelName, tldr = false, 
     if (!why) continue;
     const channel = r.kind === 'channel';
     const at = why.message.time;
-    const folded = placeOf({ on: fold, verdict: r.verdict, held: r.held, at }) === 'fold';
+    const rule = ruleOf(r, why);
+    const folded = rowPlace(rule, { on: fold, verdict: r.verdict, held: r.held, at }) === 'fold';
     rows.push({
       key: r.key,
       kind: folded ? r.verdict.kind : null,
@@ -296,7 +309,7 @@ function rowsOf(records, { mentionsOnly, channelsOn, channelName, tldr = false, 
       message: why.message,
       newest: newestOf(r),
       tldr: tldr ? tldrOf(r, why.message) : null,
-      rule: ruleOf(r, why),
+      rule,
       at,
       fold: folded,
     });
@@ -352,6 +365,34 @@ function tldrMessages(messages, meId, hide, reasonId = null) {
     .sort((a, b) => ms(a.time) - ms(b.time));
 }
 
+/** His newest message among the people, { time, text }, hidden: what theirs answer, for the run to read them by. Null
+ *  with none, or no text in it. */
+function lastOfHis(messages, meId, hide) {
+  const mine = newest(messages.filter((m) => fromPerson(m) && m.from.user.id === meId), (m) => m.createdDateTime || '');
+  const text = mine ? hide(htmlToText(mine.body && mine.body.content)).trim() : '';
+  return text ? { time: mine.createdDateTime, text } : null;
+}
+
+/** Whether a message brings something to look at: a link, a picture or a file. A quoted message is none. */
+const carries = (m) => /https?:\/\/|www\./i.test(String((m.body && m.body.content) || ''))
+  || (m.attachments || []).some((a) => a && a.contentType !== 'messageReference');
+
+/**
+ * Whether a one-to-one's thanks (the message `id`) isn't all there is for him to read: another message of theirs since
+ * his last that he hasn't read, or a link, a picture or a file in the thanks itself. The run judges that one message, so
+ * without this "thanks!" sent after a link would take the link out of Needs you with it. One that the verdict kept
+ * before found a plain thanks doesn't count.
+ * @param {{ id: string, read: string|null, verdict: object|null }} o the record's read time, and its verdict before this
+ */
+function moreThanThanks(messages, meId, { id, read, verdict }) {
+  const people = messages.filter(fromPerson);
+  const mine = newest(people.filter((m) => m.from.user.id === meId), (m) => m.createdDateTime || '');
+  const plain = verdictShape(verdict) && verdict.kind === 'thanks' && verdict.question !== true && verdict.more !== true;
+  const seen = [mine && mine.createdDateTime, read, plain ? verdict.for : null].reduce(later, null);
+  return people.some((m) => m.from.user.id !== meId
+    && (m.id === id ? carries(m) : !seen || ms(m.createdDateTime) > ms(seen)));
+}
+
 /** Whether a message asks a question: a `?` or `？` once links (`https?://…`, `www.…`, up to white space) are taken out. */
 function asksQuestion(text) {
   return /[?？]/.test(String(text).replace(/https?:\/\/\S+/gi, ' ').replace(/www\.\S+/gi, ' '));
@@ -385,7 +426,7 @@ function nameCalls(messages, meId, firstName, dayStart) {
 /**
  * The counts of one view (note 610), as [name, key] pairs: `teams.<rule>.in` for each row (counts.js keeps a key once a
  * day, so a row counts `in` on each day it is drawn), with `on` (the filter) the verdict on the row's message as
- * `down.<kind>` (no, and no question) or `up`, only on the day it was made (`today`, as counts.js's dayOf), so once for
+ * `down.<kind>` (no, no question, and a kind that may fold: mayFold) or `up`, only on the day it was made (`today`, as counts.js's dayOf), so once for
  * each verdict (Ruling 14); then, for each row of `before` (the rows drawn last time; null: none) whose key and `at` are
  * no longer drawn, `cleared.<fold|up>` when its record's `cleared` reaches `at`, else `answered.<fold|up>` when its
  * `mine` does, else `read.<fold|up>` when its `done` does, else nothing. A row he read counts by its verdict, which it
@@ -404,7 +445,7 @@ function countsOf(before, rows, byKey, { on = false, today = null } = {}) {
     const v = on && byKey.get(row.key) && byKey.get(row.key).verdict;
     if (!on || !verdictShape(v) || ms(v.for) !== ms(row.at) || dayOf(ms(v.at)) !== today) continue;
     const by = v.by === 'codex' ? '.codex' : '';   // the model that judged, when it was Codex
-    out.push([v.asks === false && v.question !== true ? `teams.${row.rule}${by}.down.${v.kind}` : `teams.${row.rule}${by}.up`, keyOf(row)]);
+    out.push([v.asks === false && v.question !== true && mayFold(row.rule, v) ? `teams.${row.rule}${by}.down.${v.kind}` : `teams.${row.rule}${by}.up`, keyOf(row)]);
   }
   if (!before) return out;
   const drawn = new Set(rows.map(keyOf));
@@ -415,7 +456,7 @@ function countsOf(before, rows, byKey, { on = false, today = null } = {}) {
     const where = row.fold ? 'fold' : 'up';
     if (reaches(clearedTo(r), row.at)) out.push([`teams.${row.rule}.cleared.${where}`, keyOf(row)]);
     else if (reaches(answeredTo(r), row.at)) out.push([`teams.${row.rule}.answered.${where}`, keyOf(row)]);
-    else if (reaches(r.done, row.at)) out.push([`teams.${row.rule}.read.${placeOf({ on, verdict: r.verdict, held: r.held, at: row.at })}`, keyOf(row)]);
+    else if (reaches(r.done, row.at)) out.push([`teams.${row.rule}.read.${rowPlace(row.rule, { on, verdict: r.verdict, held: r.held, at: row.at })}`, keyOf(row)]);
   }
   return out;
 }
@@ -438,4 +479,4 @@ function clearedAt(r, at, shown) {
   return t && shown && ms(t) <= ms(shown) ? later(at, t) : at;
 }
 
-module.exports = { LOOK_BACK_MS, later, isDeleted, fromPerson, factOf, askedAt, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, reasonOf, doneAt, readTo, mentionOver, lateBy, missedUnder, clearedAll, ruleOf, rowsOf, pageRow, badgeOf, clearedAt, asksQuestion, nameCalls, countsOf };
+module.exports = { LOOK_BACK_MS, later, isDeleted, fromPerson, factOf, askedAt, hideRecord, listFacts, messageFacts, needsRead, merge, newestOf, tldrOf, tldrMessages, lastOfHis, moreThanThanks, reasonOf, doneAt, readTo, mentionOver, lateBy, missedUnder, clearedAll, ruleOf, rowPlace, rowsOf, pageRow, badgeOf, clearedAt, asksQuestion, nameCalls, countsOf };

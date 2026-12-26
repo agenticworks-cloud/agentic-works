@@ -178,8 +178,9 @@ Add → **Anthropic API key**: paste the key. It is checked with
 Anthropic, then kept in a file of the profile's own, readable by you
 alone. The key Connect Claude saves, in
 `~/.config/agentic-works/anthropic-key`, is a profile too. A tab on it
-runs on that key alone: an exported token, `ANTHROPIC_BASE_URL` or an
-`apiKeyHelper` in `~/.claude/settings.json` doesn't change where it goes.
+runs on that key alone: an exported token, `ANTHROPIC_BASE_URL`, another
+cloud's switch or an `apiKeyHelper` in `~/.claude/settings.json` doesn't
+change where it goes.
 
 ### Claude, Amazon Bedrock
 
@@ -187,10 +188,22 @@ Add → **Bedrock**: an AWS profile and region, checked with the AWS CLI's
 list of Anthropic models (**Save anyway** saves it unchecked when the
 CLI is missing). The credentials are on the workspace machine: an AWS
 profile or `~/.aws` credentials, or `AWS_*` variables (an exported
-`ANTHROPIC_API_KEY` isn't one). Models go in the
-`env` block of `~/.claude/settings.json` (`ANTHROPIC_MODEL`, and the
-small/fast model if you use one). With no credentials, the first
-message is held back, and the note opens that file.
+`ANTHROPIC_API_KEY` isn't one). With none, the first message is held
+back, and the note opens `~/.claude/settings.json`.
+
+If the account hasn't Claude Code's default models, name the ones it has
+in the `env` block of that file: `ANTHROPIC_MODEL` for the default,
+`ANTHROPIC_DEFAULT_OPUS_MODEL` and the like for what "Opus" and the
+others mean, `ANTHROPIC_DEFAULT_HAIKU_MODEL` for small work too, and
+`CLAUDE_CODE_SUBAGENT_MODEL` for sub-agents. Name Opus's with the
+default: a running tab put back on default asks for Opus. The names are
+for every Bedrock profile; with profiles in two parts of the world, leave
+out the region's prefix (`claude-opus-4-8`, not
+`us.anthropic.claude-opus-4-8`), and Claude Code adds each one's.
+
+An open tab restarts for a change with its next message, and its model
+menu follows. Names in a file that also sets up a gateway or another
+cloud are for that, and Bedrock tabs take none of them.
 
 ### Claude, through a gateway
 

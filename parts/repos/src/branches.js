@@ -4,18 +4,26 @@
 // is typed, and whether what is typed could be a new branch. Switching, creating and fetching run git in the checkout
 // with an argument list, never a shell. A name the page sends is taken only when this side lists it again (or, for a
 // new branch, when git says it is a valid name), so the page can never make git take an option or another ref.
+const { UNSEEN } = require('./signIn.js');
 
 const REMOTE_ROWS = 20;     // the remote-tracking branches shown at most, of those whose name holds what is typed
 const ERROR_LINES = 3;      // the lines of git's stderr shown when a switch or fetch fails
 const HEADS = 'refs/heads/', ORIGIN = 'refs/remotes/origin/';
+// for a git that is given a token: the programs of the copy's own that git runs by itself would see it, its hooks, the one
+// that says which files changed, and those that run when git tidies up after a fetch, which can go on for long after it
+const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'maintenance.auto=false'];
+// the lines of a failed fetch that don't say why: where it fetched from, each branch that came, and one that didn't when
+// the line before gives the reason
+const NO_REASON = /^(From | [ *+\-t=] )|\(unable to update local ref\)$/;
 
 const git = async (run, dir, args, opts) => {
   try { return await run('git', ['-C', dir, ...args], opts); } catch (e) { return { code: -1, stdout: '', stderr: (e && e.message) || String(e) }; }
 };
 
-/** The first lines of what git said, for the drop-down; something when it said nothing. */
-function gitError(res, fallback = 'git failed') {
-  const lines = String((res && res.stderr) || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+/** The first lines of what git said, for the drop-down, but for those that match `skip`; something when it said nothing.
+ *  git writes its progress over itself in one line: what it wrote there last is that line. */
+function gitError(res, fallback = 'git failed', skip = /^$/) {
+  const lines = String((res && res.stderr) || '').split(/\r?\n/).map((l) => l.slice(l.lastIndexOf('\r') + 1)).filter((l) => !skip.test(l)).map((l) => l.trim()).filter(Boolean);
   return lines.length ? lines.slice(0, ERROR_LINES).join('\n') : `${fallback}${res && res.code != null ? ` (exit ${res.code})` : ''}`;
 }
 
@@ -93,10 +101,19 @@ async function switchBranch(run, dir, kind, name) {
   return res.code === 0 ? { ok: true } : { ok: false, error: gitError(res, 'git switch failed') };
 }
 
-/** `git fetch origin`, never asking for a password in a terminal no one sees. Returns { ok } or { ok: false, error }. */
-async function fetchOrigin(run, dir) {
-  const res = await git(run, dir, ['fetch', 'origin'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  return res.code === 0 ? { ok: true } : { ok: false, error: gitError(res, 'git fetch failed') };
+/**
+ * `git fetch origin`, which never asks for a password (UNSEEN); `branch`, one of origin's, comes too when the copy's settings
+ * leave it out. `as` (signIn.js) signs it in as an account: then none of the copy's hooks run, which would see the token,
+ * and submodules stay as they are, being other repos the sign-in is not for; without it git goes by its own settings.
+ * `signal` stops it. Returns { ok } or { ok: false, error }.
+ */
+async function fetchOrigin(run, dir, { as = null, branch = '', signal } = {}) {
+  const args = [...(as ? NO_HOOKS : []), ...(branch ? ['-c', `remote.origin.fetch=+${HEADS}${branch}:${ORIGIN}${branch}`] : []),
+    'fetch', ...(as ? ['--no-recurse-submodules'] : []), 'origin'];
+  const res = await git(run, dir, args, { env: as ? as.env : { ...process.env, ...UNSEEN }, signal });
+  if (res.code === 0) return { ok: true };
+  const error = gitError(res, 'git fetch failed', NO_REASON);
+  return { ok: false, error: as ? as.mask(error) : error };
 }
 
-module.exports = { listBranches, switchBranch, fetchOrigin, validName, gitError, REMOTE_ROWS, ERROR_LINES };
+module.exports = { listBranches, switchBranch, fetchOrigin, validName, git, gitError, HEADS, ORIGIN, NO_HOOKS, REMOTE_ROWS, ERROR_LINES };

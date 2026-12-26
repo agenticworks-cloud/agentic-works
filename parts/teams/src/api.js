@@ -1,7 +1,8 @@
 'use strict';
 // The Teams endpoints chirp uses (design 310, "Polling and mentions" and "Sending"). Each takes the graph from graph.js.
 const e = encodeURIComponent;
-const html = (content) => ({ body: { contentType: 'html', content } });
+/** A message to send: its html, and each list of `more` (mentions, attachments, hostedContents) that has something in it. */
+const html = (content, more = {}) => Object.assign({ body: { contentType: 'html', content } }, Object.fromEntries(Object.entries(more).filter(([, list]) => list && list.length)));
 const chan = (teamId, channelId) => `/teams/${e(teamId)}/channels/${e(channelId)}`;
 
 /** Who is signed in: the id, the display name, the first name (null when Graph has none) and the address (the principal name when there is no mail). */
@@ -30,7 +31,8 @@ async function chatMessages(g, chatId, { top = 50, next } = {}) {
 }
 
 const markChatRead = (g, chatId, meId, tenantId) => g.post(`/chats/${e(chatId)}/markChatReadForUser`, { user: { id: meId, tenantId } });
-const sendChatMessage = (g, chatId, content, mentions) => g.post(`/chats/${e(chatId)}/messages`, mentions && mentions.length ? Object.assign(html(content), { mentions }) : html(content));
+/** In each of the four that send, `hostedContents` are the images in the message (sentImages.js), when it has any. */
+const sendChatMessage = (g, chatId, content, mentions, hostedContents) => g.post(`/chats/${e(chatId)}/messages`, html(content, { mentions, hostedContents }));
 
 async function joinedTeams(g) { const r = await g.get('/me/joinedTeams'); return (r && r.value) || []; }
 async function channels(g, teamId) { const r = await g.get(`/teams/${e(teamId)}/channels`); return (r && r.value) || []; }
@@ -41,15 +43,15 @@ async function channelMessages(g, teamId, channelId, { top = 20, next } = {}) {
   return { posts: (r && r.value) || [], next: (r && r['@odata.nextLink']) || null };
 }
 
-const postChannelMessage = (g, teamId, channelId, content) => g.post(`${chan(teamId, channelId)}/messages`, html(content));
+const postChannelMessage = (g, teamId, channelId, content, hostedContents) => g.post(`${chan(teamId, channelId)}/messages`, html(content, { hostedContents }));
 /** A reply with attachments (a message reference, for a quote) goes in the body only when given. */
-const replyToPost = (g, teamId, channelId, postId, content, attachments) => g.post(`${chan(teamId, channelId)}/messages/${e(postId)}/replies`, attachments ? Object.assign(html(content), { attachments }) : html(content));
+const replyToPost = (g, teamId, channelId, postId, content, attachments, hostedContents) => g.post(`${chan(teamId, channelId)}/messages/${e(postId)}/replies`, html(content, { attachments, hostedContents }));
 
 /** One chat message, by id. */
 const chatMessage = (g, chatId, id) => g.get(`/chats/${e(chatId)}/messages/${e(id)}`);
 
 /** A chat reply that quotes `quotedId`. Mentions go in only when given. */
-const replyWithQuote = (g, chatId, quotedId, content, mentions) => g.post(`/chats/${e(chatId)}/messages/replyWithQuote`, { messageIds: [quotedId], replyMessage: mentions && mentions.length ? Object.assign(html(content), { mentions }) : html(content) });
+const replyWithQuote = (g, chatId, quotedId, content, mentions, hostedContents) => g.post(`/chats/${e(chatId)}/messages/replyWithQuote`, { messageIds: [quotedId], replyMessage: html(content, { mentions, hostedContents }) });
 
 /** Soft-deletes a message, or restores it with `undo`. A chat message is deleted through its user; a channel post or reply through its team channel. */
 function softDelete(g, ref, { undo = false } = {}) {

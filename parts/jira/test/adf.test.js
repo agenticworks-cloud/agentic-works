@@ -115,6 +115,23 @@ test('sameAdf is false for real differences', () => {
   assert.ok(!sameAdf(txt(), txt([{ type: 'strong' }])));
   assert.ok(!sameAdf(txt([{ type: 'strong' }]), txt([{ type: 'strong' }, { type: 'em' }])));
 });
+// a write is read back, or looked for, by its words: the site stores a mention with more than was sent, and with the name
+// its account has by then (the pages' own comparison is media/ticketEditor.js's)
+test('sameAdf takes a mention for its account, and a numbered list to start at 1 unless it says otherwise', () => {
+  const men = (attrs) => doc({ type: 'paragraph', content: [{ type: 'text', text: 'Ask ' }, { type: 'mention', attrs: { id: 'acc-alex', text: '@Alex Kim', ...attrs } }] });
+  for (const more of [{ accessLevel: '' }, { accessLevel: 'CONTAINER', userType: 'DEFAULT' }, { text: '@Alex Kim (away)' }]) assert.ok(sameAdf(men(), men(more)), JSON.stringify(more));
+  assert.ok(!sameAdf(men(), men({ id: 'acc-sam' })));
+  assert.ok(!sameAdf(doc({ type: 'paragraph', content: [{ type: 'mention' }] }), men()), 'one of nobody');
+  const list = (o) => doc({ type: 'orderedList', ...o, content: [{ type: 'listItem', content: [para('a')] }] });
+  assert.ok(sameAdf(list({ attrs: { order: 1 } }), list()));
+  assert.ok(!sameAdf(list({ attrs: { order: 3 } }), list()));
+});
+test('sameAdf takes an empty list, as the editor writes an empty line, for none', () => {
+  const line = (o) => doc(para('a'), { type: 'paragraph', ...o }), marked = (marks) => doc({ type: 'paragraph', content: [{ type: 'text', text: 'a', marks }, { type: 'text', text: 'b' }] });
+  assert.ok(sameAdf(line({ content: [] }), line()));
+  assert.ok(sameAdf(marked([]), doc(para('ab'))));
+  assert.ok(!sameAdf(line(), doc(para('a'))), 'the empty line itself counts');
+});
 test('toText survives a date without a usable timestamp', () => {
   const d = (attrs) => doc({ type: 'paragraph', content: [{ type: 'text', text: 'on ' }, { type: 'date', ...(attrs ? { attrs } : {}) }] });
   assert.strictEqual(toText(d()), 'on [date]');

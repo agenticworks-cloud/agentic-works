@@ -8,8 +8,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isFilterEntry, unwrapEntry } = require('./mcpFiltered');
+const { OWN_SKILL_IDS } = require('./company');
 
 const HEAD_BYTES = 8192;
+const OWN = 'agentic-works';   // the group of Agentic Works' own skills, whose names begin with it
 
 /** The name and description a SKILL.md gives in its front matter: plain, quoted, or a folded or literal block. */
 function skillHead(text) {
@@ -78,14 +80,14 @@ function syncedSkills(root) {
 
 /**
  * Every skill Claude Code loads for a folder, grouped by where it comes from: the folder's, the user's, claude.ai's, then
- * each enabled plugin's, each group by name. `group`: the name before the colon, of claude.ai's and the plugins' (the
- * Skills list shows them under a node of that name).
+ * each enabled plugin's, each group by name. `group`: the name before the colon, of claude.ai's and the plugins', and
+ * agentic-works for its own, copied among the user's (the Skills list shows them under a node of that name).
  * @returns {{ name: string, source: string, description: string, file: string, group?: string }[]}
  */
 function listSkills({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
   const out = [];
   if (dir) out.push(...inFolder(path.join(dir, '.claude', 'skills'), 'this folder'));
-  out.push(...inFolder(path.join(home, 'skills'), 'yours'));
+  out.push(...inFolder(path.join(home, 'skills'), 'yours').map((x) => (OWN_SKILL_IDS.includes(x.name) ? { ...x, source: OWN, group: OWN } : x)));
   out.push(...syncedSkills(path.join(home, 'skills', 'synced')));
   for (const p of plugins(home)) out.push(...inFolder(path.join(p.root, 'skills'), p.name, p.name));
   return out;

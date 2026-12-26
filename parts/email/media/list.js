@@ -101,7 +101,7 @@
 
   // Your own rules (note 611). The line under a row's subject that the page opened: Add rule's ({ add: the email's id })
   // or a rule's ({ rule: the thread's id }), one at a time, kept through every state while its row can still have it.
-  // The extension's line (state.ruleLine, how Add rule went) is drawn on its Inbox row while none of these is open
+  // The extension's line (state.ruleLine, how Add rule went) is drawn on its row while none of these is open
   let openLine = null;
   let last = null;        // the state drawn, drawn again when a line opens or closes
   // The line drawn ({ el, key, opener }) and each row's button that opens one, by the key of its line. A line with the

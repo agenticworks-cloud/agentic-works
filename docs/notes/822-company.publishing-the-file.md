@@ -228,7 +228,9 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   row (that row filter is in `Connections.shown()`, `src/connections.js`). `[]` is a company value, every step shown;
   no `stepsOff` is no value, so a company can clear a list it gave before. *(my call)* The secret check's step is gone
   since 1.1.53: `secrets` is still read, and leaves nothing out. The company's sign-in step
-  ([note 821](821-company.two-claude-profiles.md)) has a Not Now too, and can't be left out.
+  ([note 821](821-company.two-claude-profiles.md)) has a Not Now too, and can't be left out. `tools` leaves out the
+  step of every one of the company's tools, each a step of its own since 2026-12-24
+  ([note 101](101-agentic-works.md)); one tool's step alone can't be left out *(my call)*.
 - **New settings,** all declared in `scripts/build-manifest.js`'s `OWN_SETTINGS`: the manifest builder refuses
   settings in `agentic-works.contributes.json`, and the Agents part's own hold only `agents.`-prefixed keys. *(my
   call)* Per person: `agenticWorks.agents.claudeTabButton` and `agenticWorks.agents.codexTabButton` (true by default;

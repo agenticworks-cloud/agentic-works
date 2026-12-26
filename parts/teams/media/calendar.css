@@ -14,6 +14,12 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .bar .toggle button[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .signed-out { padding: 16px; color: var(--vscode-descriptionForeground); }
 
+/* the week or the month, and the form for a new meeting beside it */
+.main { flex: 1; min-height: 0; display: flex; }
+.views { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.bar .create { margin-left: auto; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.bar .create:hover { background: var(--vscode-button-hoverBackground); }
+
 /* the week */
 .week-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .week-head, .allday-row, .cols { display: flex; }
@@ -67,3 +73,43 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .mday .date { display: inline-block; padding: 0 4px; margin-bottom: 2px; }
 .mline { padding: 0 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
 .mday .more { padding: 0 4px; font-size: 12px; color: var(--vscode-textLink-foreground); }
+
+/* a new meeting (newMeeting.js) */
+.slots .col { cursor: cell; }
+.block.draft { left: 0; right: 0; pointer-events: none; opacity: 0.85; border: 1px dashed var(--vscode-focusBorder); border-left: 3px solid var(--vscode-focusBorder); z-index: 1; }
+.new-meeting { flex: none; box-sizing: border-box; width: 300px; max-width: 60%; min-width: 0; margin: 0; padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+  border: none; border-left: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+.new-meeting.away { display: none; }
+.new-meeting .form-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+.new-meeting .close, .new-meeting .remove { padding: 0 4px; color: inherit; background: transparent; }
+.new-meeting .field { display: flex; flex-direction: column; gap: 4px; }
+.new-meeting .label, .new-meeting .hint { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.new-meeting input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; min-width: 0; padding: 3px 6px; font: inherit; color-scheme: light dark;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+body.vscode-dark .new-meeting input, body.vscode-high-contrast:not(.vscode-high-contrast-light) .new-meeting input { color-scheme: dark; }
+body.vscode-light .new-meeting input, body.vscode-high-contrast-light .new-meeting input { color-scheme: light; }
+.new-meeting input:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.new-meeting input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.new-meeting .times { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.new-meeting .times .date { flex: 1 0 100%; }
+.new-meeting .times .from, .new-meeting .times .to { flex: 1; width: auto; }
+.new-meeting .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.new-meeting .chips:empty { display: none; }
+.new-meeting .chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; box-sizing: border-box; padding: 1px 2px 1px 6px; font-size: 12px; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
+.new-meeting .chip > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.new-meeting .chip .note { flex: none; font-size: 11px; }
+.new-meeting .chip.taken { color: var(--vscode-inputValidation-warningForeground, var(--vscode-foreground)); background: var(--vscode-inputValidation-warningBackground, transparent); box-shadow: inset 0 0 0 1px var(--vscode-inputValidation-warningBorder, var(--vscode-focusBorder)); }
+.new-meeting .list { max-height: 220px; overflow-y: auto; border: 1px solid var(--vscode-widget-border, var(--vscode-focusBorder)); border-top: none; background: var(--vscode-editorWidget-background); }
+.new-meeting .row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 6px; cursor: pointer; font-size: 12px; }
+.new-meeting .row .text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.new-meeting .row .note { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); }
+.new-meeting .row:hover { background: var(--vscode-list-hoverBackground); }
+.new-meeting .row.at { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
+.new-meeting .row.at .note { color: inherit; }
+.new-meeting .row.off { cursor: default; opacity: 0.5; }
+.new-meeting .check { display: flex; align-items: center; gap: 4px; }
+.new-meeting .form-error { color: var(--vscode-errorForeground); font-size: 12px; overflow-wrap: anywhere; }
+.new-meeting .form-error:empty { display: none; }
+.new-meeting .send { padding: 4px 8px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.new-meeting .send:hover { background: var(--vscode-button-hoverBackground); }
+.new-meeting:disabled { opacity: 0.7; }

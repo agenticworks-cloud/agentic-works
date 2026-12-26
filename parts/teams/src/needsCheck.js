@@ -2,8 +2,8 @@
 // "Needs you" (design note 620): between the folder of records every window shares (needsStore.js), the rules that make
 // rows of them (needsYou.js), and this window's view (the sidebar's section and the Teams icon's badge). The rows show
 // only for the account this window shows, and only while the folder is that account's.
-const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, askedAt, reasonOf, doneAt, ruleOf, tldrOf, countsOf, missedUnder, LOOK_BACK_MS } = require('./needsYou');
-const { placeOf, verdictShape } = require('./ahead');
+const { listFacts, messageFacts, needsRead, merge, rowsOf, pageRow, badgeOf, clearedAt, isDeleted, fromPerson, factOf, askedAt, reasonOf, doneAt, ruleOf, rowPlace, tldrOf, countsOf, missedUnder, LOOK_BACK_MS } = require('./needsYou');
+const { verdictShape } = require('./ahead');
 const { dayOf } = require('./counts');
 
 /**
@@ -328,7 +328,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
       safely(() => {
         const stored = store.get(key);
         const why = stored && reasonAt(stored, at);
-        if (why && placeOf({ on: foldOn(), verdict: stored.verdict, held: stored.held, at: why.message.time }) === 'fold' && clearTo(stored, at)) cleared.push(key);
+        if (why && rowPlace(ruleOf(stored, why), { on: foldOn(), verdict: stored.verdict, held: stored.held, at: why.message.time }) === 'fold' && clearTo(stored, at)) cleared.push(key);
       });
     }
     render();

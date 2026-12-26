@@ -721,13 +721,14 @@ tab back with no page until it is shown, so opening a ticket didn't
 close it. Opening a ticket now closes those waiting Jira tabs too, all
 but the new one in front, and forgets them, as Email's thread tab does
 (note 320); a page tab does the same for waiting Confluence tabs (note
-420), and neither touches the other's. Each tab's saved entry keeps
-whether its page has an editor open, and while an entry with no page may
-have had one, or an open tab has one, no waiting tab is closed, since
-all are labelled alike *(as Email's, until 2026-12-23)*. What is typed in
-an editor doesn't outlast a reload, so a tab shown again after one has no
-editor open, whatever its entry kept. Built on works7 (2026-12-17),
-merged locally into main in `5cdf8e9d` and included in 1.1.47. A mutation
+420), and neither touches the other's. Each tab's saved entry kept
+whether its page had an editor open, and while an entry with no page
+might have had one, or an open tab had one, no waiting tab was closed,
+since all were labelled alike. What was typed in an editor didn't outlast
+a reload, so a tab shown again after one had no editor open, whatever its
+entry kept. Both have changed since (*What he typed comes back*, below).
+Built on works7 (2026-12-17), merged locally into main in `5cdf8e9d` and
+included in 1.1.47. A mutation
 check at the merge found three of its rules untested, and their tests were
 added on main the same day: the new tab in front is not closed; an open
 page with an editor keeps the waiting page tabs; and a tab opened within
@@ -758,9 +759,50 @@ shows a waiting tab and clicks the open one's row before VS Code has
 told that the open one is now behind. Its tab is then taken for one that
 waits, and closes. The two clicks have to come within a few milliseconds
 of each other, or in a remote window within a message's trip over the
-network. Email no longer has that limit: each of its tabs has a title of
-its own since, which tells the two apart (note 320, "After the
+network. None of the four has that limit since 2026-12-24: each tab has a
+title of its own, which tells the two apart (note 320, "After the
 extensions restart"). Built on jira-folders, with the folders.
+
+**What he typed comes back (2026-12-24)** *(Sean's "yes" to fixing here
+what was fixed in Email; how, my calls, in the build)*. The page kept only
+which ticket it showed, so a window reload lost what he was writing in it.
+After VS Code's **Restart Extensions** the tab looked alive and wasn't,
+and as he opened the next ticket it closed, his text with it. Now the page
+keeps, as he types, what he has typed in it: the title, the description,
+each comment he is editing, and the new comment, each with the text it
+started from. A tab that waits is known by its label if there is any, so
+it stays as others open. After a restart of the extensions the tab comes
+back by itself in about a second. All this is as an email's: how, and what
+it can't do, is in [note 320](320-email.design.md), "A draft in a waiting
+tab" and "After the extensions restart".
+
+- **What he had typed in is open again** as the ticket loads, without the
+  cursor in it. What says the same as Jira by then isn't: its Save went
+  through. The last of the comments that were open is brought into view.
+- **An editor he only opened,** with nothing typed, isn't open again. It
+  still keeps its tab while other tickets open, but not when the ticket's
+  other tab, one that waited, comes back with text in it.
+- **A text changed in Jira since he started his** is shown with it, under
+  "Jira now has:", as after the Reload that a refused Save offers. So it
+  is too when he had pressed that Reload before the page went. Save then
+  puts his in its place.
+- **While the ticket can't be read** (not yet, offline, or no sign-in),
+  what he typed is at the top of the tab, under "What you typed in the
+  description" and the like, for him to copy. A new comment is in its box.
+- **A new comment he sent that has no answer yet,** or was told had
+  failed, is looked for among the ticket's comments (the 50 newest): one
+  of his with the same words, newer than any there was as he sent it. If
+  it's there, the box is empty again. If not, the box still has it, with
+  "Not sent", or with what was said of it before. It is never sent again
+  by itself, and as he sends it again it is looked for once more ("On
+  failure", below).
+- **A tab that comes back after a Sign Out** closes, and is forgotten,
+  whichever window he signed out in. One left as the extensions restarted
+  stays as it is until there is a sign-in to read its ticket with.
+- **Not kept:** the line of a Save that failed or was refused, and a due
+  date or labels not entered yet.
+- **The Comment button** and Ctrl+Enter wait until the ticket has loaded:
+  a comment brought back was there to send before that.
 
 The tab's icon is the Activity Bar's two chevrons (Sean, 2026-12-01;
 before, VS Code's own). VS Code doesn't recolor tab icons for the theme,
@@ -959,7 +1001,10 @@ current Jira text shown beside it. jay never merges on its own.
   comment, a label, or Sean's own transition *(builder's call)*.
 - The field is compared after normalizing away what Jira adds when it
   stores ADF, such as `localId`s and empty attributes *(builder's
-  call)*.
+  call)*. Since 2026-12-24 also what Jira knows of an account mentioned
+  (its name), that a numbered list starts at 1, and an empty list, which
+  the editor writes for an empty line. A comment with any of these wasn't
+  known again after a timeout.
 - After any successful write, the tab adopts the value Jira returns as
   its new "loaded" value. If that read-back fails, the tab re-reads
   before the next save.
@@ -982,6 +1027,15 @@ current Jira text shown beside it. jay never merges on its own.
   write as failed, with Retry. A write is never resent automatically.
 - **429 or 5xx on a write:** shown as failed, with Retry. 429 says
   when to try again, from `Retry-After`.
+- **A new comment sent again** *(2026-12-24)*, by Retry, or by its button
+  with the text as it was, is looked for before anything is sent: the
+  first try may have gone out and only its answer been lost. One of
+  Sean's with the same words, newer than any there was at the first try,
+  is that one, and the comment is done. While the comments can't be read,
+  nothing is sent and the failure is shown, with Retry. Before this, a
+  Retry could post it twice. A text he has typed on since is a new
+  comment. The same goes for a comment and a reply on a Confluence page
+  (420).
 - **400, 403, 404 or 409** show Jira's message.
 - The draft is never lost on any failure.
 
@@ -1582,7 +1636,9 @@ and its failure handling), `events.js` (seen and events), `mirror.js`
 and `extension.js` (wiring and polling). Page scripts are
 `media/sidebar.js`, `media/ticket.js`, `media/ticketEditor.js` and
 `media/adfPm.js`. Added since: `folders.js` (Assigned to me and Filed by
-me), `atlassian.js` (the Atlassian extension's view), `savedTabs.js` (the open tabs, kept), `front.js` and
+me), `atlassian.js` (the Atlassian extension's view), `savedTabs.js` and
+`itemTabs.js`, with `media/keptPage.js` (the open tabs, kept;
+[320](320-email.design.md)), `front.js` and
 `frontTime.js` (the ticket in front, and since when), `openChat.js`
 ([224](224-tab.open-chat.md)), `jiraLinks.js`
 ([411](411-jira.links.md)), `needsYou.js`, `needsCheck.js` and

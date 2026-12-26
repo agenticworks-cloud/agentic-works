@@ -6,14 +6,18 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const BELL = fs.readFileSync(path.join(__dirname, '..', 'media', 'bell.js'), 'utf8');
+const KEPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');
+const FORM = fs.readFileSync(path.join(__dirname, '..', 'media', 'newMeeting.js'), 'utf8');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
 
-// opts.now: the page's clock (epoch ms), moved with p.at(ms); opts.saved: the state a reload starts from. The page's
-// setInterval is recorded, never run: p.tick() runs the minute timers once.
+// opts.now: the page's clock (epoch ms), moved with p.at(ms); opts.saved: the state a reload starts from; opts.storages:
+// { sessionStorage, localStorage }, refused without. The page's setInterval is recorded, never run: p.tick() runs the
+// minute timers once.
 function page(opts = {}) {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+  const dom = new JSDOM('<!doctype html><body data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"></body>', { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = opts.saved;
+  for (const [name, value] of Object.entries(opts.storages || {})) Object.defineProperty(w, name, { configurable: true, value });
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = JSON.parse(JSON.stringify(s)); } });
   const clock = { now: opts.now == null ? T(17, 10, 15) : opts.now }, timers = [];
   w.Date.now = () => clock.now;
@@ -23,7 +27,7 @@ function page(opts = {}) {
   const later = [], delays = [];
   w.setTimeout = (fn, ms) => { later.push(fn); delays.push(ms); return later.length; };
   w.clearTimeout = (id) => { if (id) later[id - 1] = null; };
-  w.eval(BELL); w.eval(SCRIPT);
+  w.eval(BELL); w.eval(KEPT); w.eval(FORM); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const at = (ms) => { clock.now = ms; };
   const tick = () => { for (const t of timers) if (t.ms === 60000) t.fn(); };
@@ -42,7 +46,7 @@ const HOUR = 48;   // the week view's pixels an hour (calendar.js)
 test('the bar: ‹ Today › the range, and Week | Month; the toggle posts show', () => {
   const p = page();
   assert.deepStrictEqual(p.posted.slice(0, 2), [{ type: 'ready' }, { type: 'show', view: 'week', start: '2026-12-14' }]);
-  assert.deepStrictEqual(all(p, '.bar button').map((b) => b.textContent), ['‹', 'Today', '›', '↻', 'Week', 'Month']);
+  assert.deepStrictEqual(all(p, '.bar button').map((b) => b.textContent), ['‹', 'Today', '›', 'New meeting', '↻', 'Week', 'Month']);
   assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 14 – 18, 2026');
   assert.deepStrictEqual([q(p, 'button.week').getAttribute('aria-pressed'), q(p, 'button.month').getAttribute('aria-pressed')], ['true', 'false']);
   click(p, q(p, 'button.month'));
@@ -373,6 +377,14 @@ test('the view and start are kept across reloads; first time Week', () => {
   assert.deepStrictEqual([r.d.querySelector('.month-view').hidden, r.d.querySelector('.bar .range').textContent], [false, 'November 2026']);
   const bad = page({ saved: { view: 'day', start: 'soon' } });
   assert.deepStrictEqual(shows(bad), [{ type: 'show', view: 'week', start: '2026-12-14' }], 'a state it does not know: Week, this week');
+});
+
+test('the view and start are written down in the window too, for the tab that takes its place after the extensions restart (note 320)', () => {
+  const { sessionStorage, localStorage } = new JSDOM('', { url: 'https://example.com/' }).window, p = page({ storages: { sessionStorage, localStorage } });
+  const written = () => [sessionStorage, localStorage].map((s) => Object.fromEntries(Object.entries(s)));
+  assert.deepStrictEqual(written(), [{ 'chirp.calendar:Calendar': '{"view":"week","start":"2026-12-14"}' }, {}], 'and no mark of anything typed');
+  click(p, q(p, 'button.month')); click(p, q(p, 'button.prev'));
+  assert.deepStrictEqual(written(), [{ 'chirp.calendar:Calendar': '{"view":"month","start":"2026-11-01"}' }, {}]);
 });
 
 test("at midnight today's mark moves", () => {

@@ -92,8 +92,9 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    nothing lands in the user's own profile. With VS Code closed, the helper makes the profile, with the user's
    settings, keybindings, tasks and snippets copied in. With VS Code open, a window opened on the name makes it (on
    `--folder <dir>` when given; with `--trust-folder`, not in Restricted Mode), and the helper puts the user's
-   settings and the look in as VS Code makes it. Lines: `✓ Profile Acme Works (made, with your settings)`,
-   `✓ Profile Acme Works (already)`, `✓ Profile Acme Works (made in a window VS Code opened on it, with your
+   settings and the look in as VS Code makes it. Since 2026-12-24 a text file in that window says that Agentic Works is
+   still being installed (*A note in the early window*, below). Lines: `✓ Profile Acme Works (made, with your
+   settings)`, `✓ Profile Acme Works (already)`, `✓ Profile Acme Works (made in a window VS Code opened on it, with your
    settings; on <folder>)`, `✗ Profile Acme Works: VS Code didn't make it in the window opened on it; quit VS Code
    and rerun`, `✗ Profile Acme Works: couldn't make it; see <log>`. Why it is done this way, and what was found about
    VS Code's instances, windows and trusted folders on the way: *A profile of its own, and how VS Code's instances
@@ -329,10 +330,12 @@ Each GitHub release of `agenticworks-cloud/agentic-works` carries two assets: `a
    the same; there is no setting). The panel's other tabs are VS Code's to show; entries already there stay, and a
    value that isn't that JSON is left alone. The checklist line reads "activity bar, editor title bar and panel
    trimmed". *(Sean, 2026-11-29)*
-   In the same step, on that same never-started VS Code, the first window is made maximized: `windowsState` in
-   `User/globalStorage/storage.json` (mode 0 with a size to un-maximize to), only when absent. A fresh install
-   otherwise opens a window about 60% of the screen, too narrow for the walkthrough's detail column beside the side
-   bar *(Sean, 2026-11-24; tried on Ubuntu/X11: without it 60%, with it maximized)*.
+   In the same step, and so once, the first window is made maximized: a fresh install otherwise opens one about 60%
+   of the screen, too narrow for the walkthrough's detail column beside the side bar. On that same never-started VS
+   Code, `windowsState` is added to `User/globalStorage/storage.json` (mode 0 with a size to un-maximize to), only
+   when absent *(Sean, 2026-11-24; tried on Ubuntu/X11: without it 60%, with it maximized)*. For a profile just made
+   in a VS Code used before, the last window's state there is made maximized (*The first window's size*, below)
+   *(Sean, 2026-12-24)*.
    "VS Code is running" means the VS Code of this user data directory: its `code.lock` names a live process. A scan
    for any `code` process skipped the step whenever another VS Code was open, as in every test run beside one's own
    (2026-11-24).
@@ -711,9 +714,17 @@ stands. The installer's and the tests' comments say it right from 1.1.13.
   count for a window opened afterwards; after a quit and a start with no option, the same folder opened trusted.
 - **When it is written** *(code; not tried)*. When the user trusts or distrusts a folder, VS Code stores the whole
   list it holds under the key (`saveTrustInfo`), so an entry written beside it since it started is gone.
-- **What Restricted Mode does to Agentic Works** *(seen)*. VS Code leaves it off: an extension with code that doesn't
-  declare `capabilities.untrustedWorkspaces` in its `package.json` is off in an untrusted folder. So no Get started,
-  and VS Code shows its own walkthrough instead.
+- **Whether VS Code asks** *(seen on 1.148, 2026-12-24)*. Not by itself, since 1.126 (June 2026):
+  `security.workspace.trust.startupPrompt` is `never`, where it was `once`. A folder it doesn't trust opens in
+  Restricted Mode with a thin banner (`security.workspace.trust.banner`), and the command "Workspaces: Manage Workspace
+  Trust" opens the page with the Trust button. Those settings are for the whole application: VS Code reads them from the
+  user's own `settings.json` only, not from a profile's. It does ask before it opens a file from outside in a window
+  whose folder it trusts ("Do you want to allow untrusted files in this workspace?").
+- **What Restricted Mode does to Agentic Works** *(seen)*. Up to 1.1.57 VS Code leaves it off: an extension with code
+  that doesn't declare `capabilities.untrustedWorkspaces` in its `package.json` is off in an untrusted folder. So no
+  Get started, and VS Code shows its own walkthrough instead. Since then (`works8`, merged locally into main in
+  `376740ca` and included in 1.1.58) it says that it is off, with a button to trust the folder:
+  [note 101](101-agentic-works.md#a-folder-vs-code-doesnt-trust-2026-12-24).
 
 ### Profiles
 
@@ -737,6 +748,77 @@ On a brand-new home's first VS Code, a "Welcome to VS Code" window asks to sign 
 `settings.json`, whatever profile the window is on *(seen: the welcome shows without the line there, and not with
 it)*. `--skip-welcome` stops it too, with VS Code's startup page and its own walkthrough, for the window that gets
 the option *(code)*.
+
+### The first window's size
+
+VS Code keeps its windows' places and sizes in `windowsState` in `User/globalStorage/storage.json`, whatever profile
+they are on, and a new window gets the first of these that applies *(code; seen on 1.148)*:
+
+1. for a folder or a workspace listed in `openedWindows`, the state listed;
+2. with no other window open, the last window's state (`lastActiveWindow`);
+3. VS Code's own size, in the middle of the screen (1440x900 on a folder, 1200x800 without one), or what
+   `window.newWindowDimensions` says. That setting is for the whole application, and for this VS Code reads only the
+   user's own `settings.json`: in a profile's it does nothing.
+
+A quit writes the last window, and lists the windows only when two or more were open. A plain start reopens the last
+one and those listed. A Mac's maximized window is written as a normal one of that size *(code)*.
+
+So a profile's first window opened at the size of the person's last window in a VS Code used before and closed, and
+opens at VS Code's own size in one that is open. Since 2026-12-24 the Icons step makes `lastActiveWindow` maximized, at
+the place and size it had, and lists that window as it was when it isn't listed. The profile's first window opens
+maximized (2), and the person's own come back at their own sizes (1), also when the person starts VS Code before the
+setup does.
+
+- **Not the setup's folder, listed as a maximized window.** A plain start reopens what is listed. A person who started
+  VS Code before the setup did got that folder in a window on their own profile, and the setup's
+  `code --profile NAME DIR` then went to that window: nothing opened on the profile *(tried)*.
+- **VS Code open: as before.** Only the setting in the user's own `settings.json` would maximize that window, and with
+  it every new window of theirs.
+
+*(Sean, 2026-12-24: "is it possible to maximize the vscode when it's first time ever installation", then yes to it for
+VS Code closed; my call: the last window's state rather than the folder's)* Built on branch `first-window-mac`, from
+local main at `a9eb48a1`, merged locally into main in `d7fa28ac` and included in 1.1.58.
+
+### A note in the early window (2026-12-24)
+
+With VS Code open, the window that makes the profile is there before Agentic Works is in: empty, with no word, for half
+a minute to a minute and more, while the extensions are downloaded *(24 to 75 s here)*. Somebody's first run of a
+company's build looked broken for that *(Sean, 2026-12-24: "on first run, it showed empty screen")*, and he approved a
+fix by which "the early window explains itself: it says [the product] is still being installed". Built on `works8`,
+from local main at `ee6b3eba`, merged locally into main in `376740ca` and included in 1.1.58.
+
+- **A text file opens in that window**, beside the folder, in a tab with its name: `Installing Acme Works` (the
+  profile's), in `~/.config/agentic-works/installing/`. It says:
+
+  ```
+  Acme Works is still being installed.
+
+  Leave this window open: Acme Works starts in it by itself, in a minute or two.
+  The terminal where you started the installation shows how far it is.
+  ```
+
+- **Agentic Works closes the tab** once its first start has opened its own pages, and removes the file, its line in
+  File > Open Recent and its folder (`src/installNote.js`). In a folder VS Code doesn't trust it does so once its notice
+  is up. Only the window that shows the note does this: a run may still be going on, and says in the note how it went. A
+  note whose tab was closed by hand goes a day later, at any window's start.
+- **What the person writes is never taken for ours.** The installer lets nobody write to the note (mode 0400). While
+  something is typed in it, its tab stays. VS Code asks before it saves that, with Auto Save on too *(seen)*: "Failed to
+  save 'Installing Acme Works': File is read-only", with a button Overwrite. That button lets the user write to the file
+  from then on *(code)*, so it is theirs, and neither Agentic Works nor a later run touches it. Nor does either touch
+  another file there: VS Code proposes the note's folder for a new file that is saved in that window *(seen)*.
+- **The file doesn't go on saying what is no longer so.** A run that ends with the file still there writes it anew, and
+  VS Code shows the new text by itself *(seen)*: that Acme Works isn't installed, that the terminal says why, and to run
+  the same command again; or, with Agentic Works in, how to reload the window. A run that is stopped does the same
+  (Ctrl-C, or its terminal closed). The next run, with that window still open, has it say again that Acme Works is being
+  installed.
+- **Not where VS Code would ask.** In a window whose folder VS Code trusts, a file from outside brings up a question
+  (*Trusted folders*, above). A window with no folder it puts in Restricted Mode *(seen)*. So the file goes along only
+  with `--folder`, when the window gets `--disable-workspace-trust` or the helper's `vscode-untrusted` says that VS Code
+  surely doesn't trust the folder. That reads both of VS Code's lists; where there is none, or one that can't be read,
+  it says that VS Code may. In any other window nothing opens, as before.
+
+*(my calls: a file and its tab; its place and its words; the three ends; nothing where VS Code would ask; nobody may
+write to it; the day)*
 
 ### What the installer does with it
 
@@ -796,9 +878,10 @@ window opened on the name. In order:
    <version>`, which works out the socket's name as VS Code does, in the installer's own environment, and connects
    to it, waiting 2 s at most (VS Code takes no notice of a connection opened and closed, *seen*). Something
    answers: the window gets `--skip-welcome`, and `--disable-workspace-trust` when `--folder` and `--trust-folder`
-   were given. Nothing answers, `code` gives no version, or `VSCODE_PORTABLE`, `VSCODE_APPDATA` or `VSCODE_DEV` is
-   set (other data): neither option, and the window opens as it did before 1.1.12.
-3. `code [options] --profile NAME --new-window DIR`, run behind; the window mark is made.
+   were given; and the note is written, if the window may have it (*A note in the early window*, above). Nothing
+   answers, `code` gives no version, or `VSCODE_PORTABLE`, `VSCODE_APPDATA` or `VSCODE_DEV` is set (other data):
+   neither option and no note, and the window opens as it did before 1.1.12.
+3. `code [options] --profile NAME --new-window DIR [note]`, run behind; the window mark is made.
 4. Beside it, `vscode-profile NAME --fill --look --wait 30`. Every 0.01 s it looks for the one new folder under
    `User/profiles` that `storage.json` doesn't list yet, and writes `settings.json` into it: the user's own, with
    the look's keys added where absent. That is before the window reads it. Once the profile is listed, it copies
@@ -806,12 +889,12 @@ window opened on the name. In order:
    folder, the file is taken back. No profile within 30 s (`AGENTIC_WORKS_INSTALL_PROFILE_WAIT`): the step fails,
    `VS Code didn't make it in the window opened on it; quit VS Code and rerun`.
 5. The extensions go in with `code --profile NAME --install-extension`, on the files, and Agentic Works starts in
-   the open window: Get started.
+   the open window: Get started. The note's tab closes, and its file goes.
 6. The Settings step writes the profile's `settings.json` once more (`vscode-settings --rewrite <seconds>`), not
    before the window has had 10 s (`AGENTIC_WORKS_INSTALL_SETTLE`): a window that missed the early write reads this
    one.
 7. Nothing else is opened: not by the installer, which opened that window, and not by the setup, which finds the
-   mark.
+   mark. A note that is still there as the run ends says how it went.
 
 ```
  installer                                 helper                   VS Code (running)        new window
@@ -827,9 +910,10 @@ window opened on the name. In order:
      |                                        |<-- accepted ----------------|                     |
      |<-- 0: running -------------------------|                             |                     |
      | [0] opts = --skip-welcome              |                             |                     |
-     |     --disable-workspace-trust          |                             |                     |
-     | [2, or no V] opts = none               |                             |                     |
-     |-- code [opts] --profile NAME --new-window DIR & -------------------->|                     |
+     |     --disable-workspace-trust;         |                             |                     |
+     |     writes NOTE                        |                             |                     |
+     | [2, or no V] opts = none, no NOTE      |                             |                     |
+     |-- code [opts] --profile NAME --new-window DIR [NOTE] & ------------->|                     |
      | makes the window mark                  |                             |                     |
      |-- vscode-profile NAME --fill --look -->|                             |                     |
      |                                        |                             | makes NAME: a new   |
@@ -842,7 +926,8 @@ window opened on the name. In order:
      |                                        |                             |                     | options = [opts]:
      |                                        |                             |                     | not Restricted, no
      |                                        |                             |                     | welcome; it reads
-     |                                        |                             |                     | settings.json
+     |                                        |                             |                     | settings.json, and
+     |                                        |                             |                     | shows NOTE in a tab
      |                                        | sees NAME listed: copies    |                     |
      |                                        | keybindings, tasks and      |                     |
      |                                        | snippets                    |                     |
@@ -852,7 +937,8 @@ window opened on the name. In order:
      |   (cli.js, on the files)               |                             |                     |
      |                                        |                             |                     | Agentic Works starts
      |                                        |                             |                     | with no reload: Get
-     |                                        |                             |                     | started
+     |                                        |                             |                     | started; closes
+     |                                        |                             |                     | NOTE and removes it
      |-- vscode-settings --rewrite S -------->|                             |                     |
      |                                        | after S s: settings.json    |                     |
      |                                        | written again               |                     |
@@ -904,8 +990,29 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
   started with neither option. A lock left naming another process: the same. VS Code open but out of `code`'s reach
   (another `XDG_RUNTIME_DIR`): neither option in any process.
 - After the release, 2026-11-28: the table in *Which options a window gets*.
+- The first window's size, 2026-12-24, under Xvfb with VS Code 1.148.0 and throwaway homes, by the state VS Code logs
+  for each window. A VS Code never started, and one closed with one window open or with two: the profile's first window
+  maximized, and the person's own folder, opened after it, at its own size. The person starting VS Code first: their
+  windows as they were, and the profile's at VS Code's own size. Not tried on a Mac.
+- The note, 2026-12-24, under Xvfb with VS Code 1.148.0 and throwaway homes: the installer run as on a Mac beside an
+  open VS Code, the `.vsix` coming slowly from a local server.
+  - With `--trust-folder`: the note was in the window 1.5 s after the run started, with no question and no banner. Then
+    came Get started, and 0.2 s later the tab was closed and the file gone.
+  - A folder VS Code doesn't trust, without `--trust-folder`: the note, with no question; then Agentic Works' notice
+    (note 101), the tab closed, the file gone. A folder it trusts: no note and no question.
+  - A download that failed, and Ctrl-C: the text changed as the run ended. Run again with that window open: "still being
+    installed", then Get started. VS Code quit first, and started after the second run: its windows came back, the
+    note's tab closed, and the note was gone from File > Open Recent.
+  - Words typed over the note, with Auto Save on: VS Code asked, and the tab, the words and a new file saved beside the
+    note were all there at the end.
+  - Another window of Agentic Works started while a run was going on: the note stayed, and said how the run ended.
+  - Not tried on a Mac. The installer's tests, run whole with bash 3.2.57, a Mac's version: all pass.
 - In the tests (`installer/test/`): the socket's name for a version, a data folder and a runtime folder; a socket
-  that answers, one nobody listens on, a lock alone; the Profile step's lines; the options given and not given.
+  that answers, one nobody listens on, a lock alone; the Profile step's lines; the options given and not given; the
+  windows' states after the Icons step, and those it leaves alone; the note given and not given, its words while a run
+  goes on and after one that ended, failed or was stopped, and VS Code's lists of trusted folders. The tab and the file
+  going, and what stays: `test/installNote.test.js` and `test/off.test.js`. 113 deliberate breaks of the note's code,
+  one at a time: each fails one of them.
 
 ### Left
 
@@ -916,11 +1023,22 @@ window opened from inside it. The socket is VS Code's own test for the hand-over
 - A VS Code out of `code`'s reach: `code` starts a second one on the same data, as before 1.1.12. The installer
   can't tell that from a lock a crash left, where all goes well, so it says nothing.
 - A rerun beside a running VS Code: the profile is there, so the installer opens no window, and the setup's own, with
-  no option, opens in Restricted Mode unless VS Code has started since the folder was trusted.
+  no option, opens in Restricted Mode unless VS Code has started since the folder was trusted. Agentic Works then says
+  that it is off, with a button to trust the folder (note 101).
+- A window without the note is as empty as before until Agentic Works is in: one opened with no `--folder`, or on a
+  folder VS Code trusts already and the setup doesn't vouch for.
+- With `--trust-folder`, and the folder already open in a window that trusts it: VS Code opens no other window on it. It
+  sends the note to that one, and asks about it there. The Profile step fails then, as before the note, and says to quit
+  VS Code and run it again *(seen)*.
+- A run that is killed outright, or a Mac that loses its power, leaves the note saying that Acme Works is still being
+  installed, until the next run or until Agentic Works starts in that window.
 - With `--skip settings` there is no second write of `settings.json`, so settings that went in late show only after
   a reload.
 - The Icons step is still skipped while VS Code runs. The user's snippets aren't copied where VS Code made the
   profile's snippets folder first.
+- The profile's first window isn't maximized when VS Code is open: during the run, or by the time the setup's `code`
+  comes. Nor when the last window was on a screen that is gone and two or more are left: VS Code drops that state
+  *(code)*.
 - Not tried: the snap's VS Code (it is given a runtime folder of its own, so the helper should find no socket and the
   window open with neither option); a portable VS Code (other data than the installer writes to); macOS (the socket's
   place and the `open -a` start are from the code).

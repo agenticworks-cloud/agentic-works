@@ -3385,7 +3385,7 @@ const holdById = (graph) => {
 const line = (emailId, kind, text, retry = false) => ({ emailId, kind, text, retry });
 const UNREACHABLE = "Couldn't reach Microsoft: no rule was added.";
 
-test('Needs me is on Inbox rows, Focused and Other; not on his own, a draft, a meeting message, a thread in Needs you or the fold, another folder, or a search', async () => {
+test('Needs me is on Inbox rows, Focused and Other, and in a search on those in the Inbox; not on his own, a draft, a meeting message, a thread in Needs you or the fold, or another folder', async () => {
   const graph = newsGraph();
   const news = graph.threads['conv-n'][0];
   const budget = inbound('up1');
@@ -3400,7 +3400,8 @@ test('Needs me is on Inbox rows, Focused and Other; not on his own, a draft, a m
   ];
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('archive', 'Archive')];
   graph.folderMessages = { 'folder-inbox': rows, 'folder-archive': [inFolder('archive', 'x1', { from: STATION })] };
-  graph.found = [station('f1')];
+  // an older one filed away before one in the Inbox: each row by its own folder
+  graph.found = [inFolder('archive', 'fa', { from: STATION, subject: SUBJECT }), station('f1'), station('f2', { inferenceClassification: 'other' }), ...rows.slice(1, 6), station('fn', { parentFolderId: undefined })];
   graph.messages = [news, budget];
   const w = boot({ offered: true, graph });
   try {
@@ -3417,7 +3418,38 @@ test('Needs me is on Inbox rows, Focused and Other; not on his own, a draft, a m
     assert.deepStrictEqual(rowNeeds(w), [['conv-x1', false]], 'another folder');
     await search(w, 'rate');
     await settle();
-    assert.deepStrictEqual(rowNeeds(w), [['conv-f1', false]], 'a search');
+    assert.deepStrictEqual(rowNeeds(w), [['conv-fa', false], ['conv-f1', true], ['conv-f2', true], ['conv-own', false], ['conv-draft', false], ['conv-meet', false], ['conv-up1', false], ['conv-n', false], ['conv-fn', false]], 'a search');
+    assert.deepStrictEqual(w.rows()[1].ruleOf, { address: 'notifications@acmecharge.example', subject: SUBJECT });
+  } finally { w.stop(); }
+});
+
+test('Needs me is on no search row while the folder list has no Inbox: which folder a row is in tells nothing', async () => {
+  const graph = fakeGraph();
+  graph.folders = [mailFolder('archive', 'Archive')];
+  graph.found = [station('f1'), station('fn', { parentFolderId: undefined })];
+  const w = boot({ offered: true, graph });
+  try {
+    await settle();
+    await search(w, 'rate');
+    await settle();
+    assert.deepStrictEqual(rowNeeds(w), [['conv-f1', false], ['conv-fn', false]]);
+  } finally { w.stop(); }
+});
+
+test('Add rule on a search row (Sean, 2026-12-24: "even the need me button does not show up"): the rule is made, the email is in Needs you, and the search stays', async () => {
+  const w = await ruleWindow([station('s1'), station('s2')]);
+  try {
+    w.graph.found = [station('s2'), station('s1')];
+    await search(w, 'rate');
+    await settle();
+    assert.deepStrictEqual(rowNeeds(w), [['conv-s2', true], ['conv-s1', true]]);
+    const release = holdById(w.graph);
+    await addRuleTo(w, 's1');
+    assert.deepStrictEqual(w.page().ruleLine, line('s1', 'adding', 'Adding the rule…'));
+    await release();
+    assert.deepStrictEqual(rulesIn(w).map((r) => [r.address, r.subject]), [['notifications@acmecharge.example', SUBJECT]]);
+    assert.deepStrictEqual([upIds(w), w.page().ruleLine, w.page().pick.key], [['conv-s1'], null, 'search']);
+    assert.deepStrictEqual(rowNeeds(w), [['conv-s2', true], ['conv-s1', false]], 'in Needs you: no Needs me');
   } finally { w.stop(); }
 });
 

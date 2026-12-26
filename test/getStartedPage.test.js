@@ -24,6 +24,8 @@ const open = () => [...d.querySelectorAll('.step.open')].map((s) => s.dataset.id
 const button = (el, text) => [...el.querySelectorAll('button')].find((b) => b.textContent === text && shown(b));
 const st = (o) => Object.assign({ title: 'Get started with Agentic Works', steps: [], claude: { companyGateway: '' }, github: { logins: [] }, teams: { rowId: '' }, jira: { rowId: '', site: '', email: '', form: true }, parts: [] }, o);
 const S = (id, name, done = false, waiting = '') => ({ id, name, done, waiting });
+// a step for one of the company's tools: `tool`, its id, says whose row the step holds
+const T = (tool, name, done = false) => ({ ...S('tool:' + tool, name, done), tool });
 
 assert.deepStrictEqual(out, [{ type: 'ready' }], 'the page asks for its state');
 assert.strictEqual(d.title, 'Get started');
@@ -133,7 +135,7 @@ assert.ok(shown(ghNote) && step('github').textContent.includes('Signed in as oct
 
 // ---- no company gateway: the four ways inline
 out.length = 0;
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
 const c = step('claude');
 assert.deepStrictEqual(open(), ['claude']);
 for (const name of ['An LLM gateway', 'Claude subscription', 'Anthropic API key', 'AWS Bedrock']) assert.ok(c.textContent.includes(name), name);
@@ -189,10 +191,10 @@ host({ type: 'agents', replies: [] });
 button(c, 'Log In').click();
 assert.deepStrictEqual(out.pop(), { type: 'agents', request: { type: 'subscription' } });
 // the host says the login is waiting at once (Claude's login answers only once it ends), and clears it with the answer
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', false, 'Signing in to Claude in the terminal…'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', false, 'Signing in to Claude in the terminal…'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
 assert.strictEqual(c.querySelector('.waiting').textContent, 'Signing in to Claude in the terminal…');
 assert.ok(shown(c.querySelector('.waiting')));
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
 assert.ok(!shown(c.querySelector('.waiting')));
 // its login refused, where a private window can be opened (note 230): Log In in a Private Window, beside Log In
 const sub = c.querySelector('.way[data-way="subscription"]');
@@ -250,7 +252,7 @@ assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'claude' });
 // step"): a step of that id, from a host of before, gets no New Claude Tab, New Codex Tab or Open Claude Tab, and no
 // "Hello" typed in a tab
 for (const agents of [{ autoTab: false, openTab: false }, { autoTab: true, openTab: true }]) {
-  host({ type: 'state', state: st({ claude: { companyGateway: 'Example Gateway' }, agents, steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+  host({ type: 'state', state: st({ claude: { companyGateway: 'Example Gateway' }, agents, steps: [S('claude', 'Connect Claude', true), S('agents', 'Talk to Claude or Codex'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
   assert.ok(open().includes('agents'), 'open, the first not done');
   for (const name of ['New Claude Tab', 'New Codex Tab', 'Open Claude Tab']) assert.ok(!button(step('agents'), name), name);
   assert.ok(!d.body.textContent.includes('Hello'), 'no "Hello"');
@@ -262,7 +264,7 @@ assert.deepStrictEqual(out.pop(), { type: 'codebaseOn' });
 button(step('codebase'), 'Not Now').click();
 assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'codebase' });
 // skill pack: the packs in place, asked for as the step first opens; one chosen, Use This Pack
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
 {
   const sp = step('skillPack');
   assert.ok(!out.some((m) => m.type === 'skillPacks'), 'not asked while closed');
@@ -305,26 +307,36 @@ host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skil
   button(sp, 'Not Now').click();
   assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'skillPack' });
 }
-// tools: every row, Not Now
+// one of the company's tools: its step holds its row and no other's, without the name (the step has it), and Not Now is
+// its own (Sean, 2026-12-24: each tool a step; before, one step held every row)
 const row = (o) => Object.assign({ id: 'x', name: 'X', about: '', kind: 'none', page: '', state: 'notConnected', reason: '', prompt: null, conflict: false, signedIn: false }, o);
 const mail = row({ id: 'mail', name: 'Example Mail', kind: 'mcpTool', state: 'connecting', prompt: { text: 'Enter code ABCD', url: 'https://login.example.com/device', code: 'ABCD' } });
-const docs = row({ id: 'docs', name: 'Example Docs', kind: 'tokenPage' });
+const docs = row({ id: 'docs', name: 'Example Docs', about: 'Pages and guides.', kind: 'tokenPage' });
+const docsStep = step('tool:docs');
+const rowsIn = (el) => [...el.querySelectorAll('.tool')].map((t) => t.dataset.id);
+assert.deepStrictEqual(rowsIn(docsStep), [], 'no rows yet');
 host({ type: 'rows', rows: [mail, docs] });
-step('tools').querySelector('.name').click();
-assert.deepStrictEqual([...step('tools').querySelectorAll('.tool')].map((t) => t.dataset.id), ['mail', 'docs']);
-const docsToken = step('tools').querySelector('.tool[data-id="docs"] input[type=password]');
+docsStep.querySelector('.name').click();
+assert.deepStrictEqual(rowsIn(docsStep), ['docs'], 'its own row alone');
+assert.ok(!shown(docsStep.querySelector('.tool .name')) && shown(docsStep.querySelector('.tool .about')), 'its name is the step\'s, once');
+assert.ok(docsStep.querySelector('.count').hidden, 'one row: nothing to count');
+const docsToken = docsStep.querySelector('.tool input[type=password]');
 docsToken.value = ' tok ';
+host({ type: 'rows', rows: [mail, { ...docs, reason: 'x' }] });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude'), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
+assert.strictEqual(docsStep.querySelector('.tool input[type=password]'), docsToken, 'the same box after later rows and a state: what is typed stays');
+assert.strictEqual(docsToken.value, ' tok ');
 docsToken.dispatchEvent(new w.Event('input'));   // typed or pasted: Check and save waits for a token
-button(step('tools').querySelector('.tool[data-id="docs"]'), 'Check and save').click();
+button(docsStep, 'Check and save').click();
 assert.deepStrictEqual(out.pop(), { type: 'tool', message: { type: 'token', id: 'docs', token: 'tok' } });
 assert.strictEqual(docsToken.value, '');
-button(step('tools'), 'Not Now').click();
-assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'tools' });
+button(docsStep, 'Not Now').click();
+assert.deepStrictEqual(out.pop(), { type: 'notNow', step: 'tool:docs' });
 // a step done moves the open one on; one opened by hand stays open
-host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', true), S('skillPack', 'Agentic Development Skill Pack'), S('tools', 'Connect your tools'), S('codebase', 'Search your code')] }) });
+host({ type: 'state', state: st({ steps: [S('claude', 'Connect Claude', true), S('skillPack', 'Agentic Development Skill Pack'), T('docs', 'Connect Example Docs'), S('codebase', 'Search your code')] }) });
 assert.ok(!open().includes('claude'), 'done: it closes');
 assert.ok(open().includes('skillPack'), 'the next not done opens');
-assert.ok(open().includes('tools') && open().includes('codebase'), 'opened by hand: kept');
+assert.ok(open().includes('tool:docs') && open().includes('codebase'), 'opened by hand: kept');
 // a step opened by hand closes once it is done, even while the first not done is another
 host({ type: 'state', state: st({ steps: [S('github', 'GitHub'), S('claude', 'Gateway'), S('skillPack', 'Skill pack')] }) });
 step('claude').querySelector('.name').click();
@@ -410,6 +422,24 @@ host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, s
 host({ type: 'state', state: st({ steps: [] }) });
 host({ type: 'state', state: st({ email: { domain: 'example.com', value: 'saved@example.com' }, steps: [S('email', 'Your work email', true)] }) });
 assert.strictEqual(step('email').querySelector('input[name=email]').value, 'saved@example.com');
+// every box that is typed into has the page's look, whatever its type: this one, an email box, had the browser's own,
+// short, and white in a dark theme. Read from the rules that apply to it, as jsdom works out no border or font of them
+{
+  host({ type: 'state', state: st({ email: { domain: 'example.com', value: '' }, steps: [S('email', 'Your work email'), S('jira', 'Sign in to Jira')] }) });
+  const LOOK = { width: '100%', 'box-sizing': 'border-box', padding: '4px 6px', font: 'inherit', color: 'var(--vscode-input-foreground)', background: 'var(--vscode-input-background)',
+    border: '1px solid var(--vscode-input-border, var(--vscode-panel-border))', 'border-color': '', 'border-radius': '2px', outline: 'none' };
+  const rules = (i) => [...d.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r.selectorText && i.matches(r.selectorText));
+  const look = (i) => Object.fromEntries(Object.keys(LOOK).map((p) => [p, rules(i).map((r) => r.style.getPropertyValue(p)).filter(Boolean).pop() || '']));
+  const typed = [...d.querySelectorAll('.step input')].filter((i) => !['radio', 'checkbox'].includes(i.type));
+  assert.deepStrictEqual(typed.map((i) => i.type), ['email', 'text', 'text', 'password']);
+  for (const i of typed) {
+    i.blur();
+    assert.deepStrictEqual(look(i), LOOK, `the ${i.type} box, ${i.name}`);
+    i.focus();
+    assert.deepStrictEqual(look(i), { ...LOOK, 'border-color': 'var(--vscode-focusBorder)' }, `the ${i.type} box, ${i.name}, typed into`);
+    i.blur();
+  }
+}
 
 // ---- the company's sign-in step (note 821): Sign In and Not Now; Sign In in a Private Window only when the host
 // offers it; the answer's line, read out; while it waits, the host's waiting line and nothing to press
@@ -685,11 +715,11 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id), ['steps', 'details'], 'the details after the steps: under them when narrow');
   assert.ok(!shown(aside), 'no state yet: no details');
   const three = (o = {}) => st({ steps: [D('github', 'Sign in to GitHub', true, '<p>github text <a href="https://cli.github.com/">cli.github.com</a></p>'),
-    D('tools', o.toolsName || 'Connect your tools', !!o.toolsDone), D('parts', 'Choose your parts')] });
+    { ...D('tool:docs', o.docsName || 'Connect Example Docs', !!o.docsDone, '<p>docs text</p>'), tool: 'docs' }, D('parts', 'Choose your parts')] });
   send({ type: 'state', state: three() });
   assert.ok(shown(aside));
-  assert.strictEqual(heading(), 'Connect your tools', 'before any click: the step opened for being the first not done');
-  assert.strictEqual(aside.querySelector('.detailsText').innerHTML, '<p>tools text</p>', 'the host\'s text as it is');
+  assert.strictEqual(heading(), 'Connect Example Docs', 'before any click: the step opened for being the first not done');
+  assert.strictEqual(aside.querySelector('.detailsText').innerHTML, '<p>docs text</p>', 'the host\'s text as it is');
   assert.strictEqual(aside.querySelector('h2').textContent, heading(), 'a heading with the step\'s name');
   // a click on a step's name, opening it or closing it
   at('github').querySelector('.name').click();
@@ -701,17 +731,17 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   // a click anywhere in a step; Enter on a name
   at('parts').click();
   assert.strictEqual(heading(), 'Choose your parts');
-  at('tools').querySelector('.name').dispatchEvent(new pw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  assert.strictEqual(heading(), 'Connect your tools');
+  at('tool:docs').querySelector('.name').dispatchEvent(new pw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.strictEqual(heading(), 'Connect Example Docs');
   // a later state keeps it, with that state's name; once it is done, the details follow the next open step
-  send({ type: 'state', state: three({ toolsName: 'Connect Example tools' }) });
-  assert.strictEqual(heading(), 'Connect Example tools');
-  send({ type: 'state', state: three({ toolsName: 'Connect Example tools', toolsDone: true }) });
+  send({ type: 'state', state: three({ docsName: 'Connect Example Pages' }) });
+  assert.strictEqual(heading(), 'Connect Example Pages');
+  send({ type: 'state', state: three({ docsName: 'Connect Example Pages', docsDone: true }) });
   assert.strictEqual(heading(), 'Choose your parts', 'done: the details move on');
   // the clicked step gone: the one opened for being the first not done, then (all done) the first
   send({ type: 'state', state: st({ steps: [D('github', 'Sign in to GitHub', true), D('parts', 'Choose your parts')] }) });
   assert.strictEqual(heading(), 'Choose your parts');
-  send({ type: 'state', state: st({ steps: [three().steps[0], D('tools', 'Connect your tools', true)] }) });
+  send({ type: 'state', state: st({ steps: three({ docsDone: true }).steps.slice(0, 2) }) });
   assert.strictEqual(heading(), 'Sign in to GitHub');
   // a link is VS Code's to open (2026-12-05, after the same in a Teams tab). VS Code's own handling of a click in a
   // webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick): on the page's window, after the page's
@@ -756,6 +786,90 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   send({ type: 'openStep', step: 'nope' });
   send({ type: 'openStep', step: 7 });
   assert.deepStrictEqual(now(), [['email', 'companySignIn'], 'Your email', '<p>email text</p>']);
+}
+
+// ---- one of the company's tools done: the step the page opens next comes into view, and when that is a tool's too its
+// first control has the focus, so that the next sign-in is at hand (Sean, 2026-12-21, when one step held them all: "it
+// says connected but it's not moving on"). Nothing moves while the user is in another step, and the page takes no focus
+// it hasn't got (a terminal's, another tab's)
+{
+  const DOCS = T('docs', 'Connect Example Docs'), MAIL = T('mail', 'Connect Example Mail'), TICKETS = T('tickets', 'Connect Example Tickets');
+  const PARTS = S('parts', 'Choose your parts'), GITHUB = S('github', 'Sign in to GitHub'), JIRA = S('jira', 'Sign in to Jira');
+  const done = (x) => ({ ...x, done: true });
+  const three = [docs, row({ id: 'mail', name: 'Example Mail', kind: 'mcpTool', button: 'Sign in with Example' }), row({ id: 'tickets', name: 'Example Tickets', kind: 'command' })];
+  // a page of its own, its rows there before its steps; `went`: the steps brought into view, and how (the focus itself
+  // scrolls nothing, which would cut the smooth scroll short: `jumped`)
+  const fresh = (steps, { focused = true, rows = three } = {}) => {
+    const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(win) { win.acquireVsCodeApi = () => ({ postMessage: () => {} }); } });
+    const pw = page.window, pd = pw.document, went = [], jumped = [];
+    pw.HTMLElement.prototype.scrollIntoView = function (o) { went.push([this.dataset.id, `${o.block}, ${o.behavior}`]); };
+    const focus = pw.HTMLElement.prototype.focus;
+    pw.HTMLButtonElement.prototype.focus = function (o) { if (!o || !o.preventScroll) jumped.push(this.textContent); focus.call(this, o); };
+    pd.hasFocus = () => focused;
+    const send = (m) => pw.dispatchEvent(new pw.MessageEvent('message', { data: m }));
+    const show = (...xs) => send({ type: 'state', state: st({ steps: xs }) });
+    const at = (id) => pd.querySelector(`.step[data-id="${id}"]`);
+    send({ type: 'rows', rows });
+    show(...steps);
+    return { went, jumped, show, at, focus: () => pd.activeElement, opened: () => [...pd.querySelectorAll('.step.open')].map((x) => x.dataset.id) };
+  };
+  const token = (p) => p.at('tool:docs').querySelector('input[type=password]');
+  // a state that changes nothing moves nothing; then the tool done, the focus in its own box
+  let p = fresh([DOCS, MAIL, TICKETS, PARTS]);
+  assert.deepStrictEqual([rowsIn(p.at('tool:docs')), rowsIn(p.at('tool:mail')), rowsIn(p.at('tool:tickets'))], [['docs'], ['mail'], ['tickets']], 'each step its own row');
+  token(p).focus();
+  p.show(DOCS, MAIL, TICKETS, PARTS);
+  assert.ok(!p.went.length && p.focus() === token(p), 'nothing done: nothing moves');
+  p.show(done(DOCS), MAIL, TICKETS, PARTS);
+  assert.deepStrictEqual([p.opened(), p.went], [['tool:mail'], [['tool:mail', 'nearest, smooth']]]);
+  assert.ok(p.at('tool:mail').contains(p.focus()) && p.focus().textContent === 'Sign in with Example', "the next one's sign-in is ready to press");
+  p.show(done(DOCS), done(MAIL), TICKETS, PARTS);
+  assert.deepStrictEqual([p.went.length, p.at('tool:tickets').contains(p.focus()), p.jumped], [2, true, []], 'and on to the next');
+  // the last of them: the next step is no tool's. It comes into view; its box or button isn't taken for the user
+  p.show(done(DOCS), done(MAIL), done(TICKETS), PARTS);
+  assert.deepStrictEqual([p.opened(), p.went[2], p.at('parts').contains(p.focus())], [['parts'], ['parts', 'nearest, smooth'], false]);
+  // the last step of all: nowhere to go
+  p = fresh([DOCS]);
+  p.show(done(DOCS));
+  assert.deepStrictEqual([p.opened(), p.went], [[], []]);
+  // two done at once, the focus in either: on to the third
+  for (const id of ['tool:docs', 'tool:mail']) {
+    p = fresh([DOCS, MAIL, TICKETS]);
+    p.at('tool:mail').querySelector('.name').click();
+    p.at(id).querySelector('.tool button').focus();
+    p.show(done(DOCS), done(MAIL), TICKETS);
+    assert.deepStrictEqual([p.went, p.at('tool:tickets').contains(p.focus())], [[['tool:tickets', 'nearest, smooth']], true], id);
+  }
+  // no focus in the page yet (the button pressed was disabled as it ran): the next one's all the same
+  p = fresh([DOCS, MAIL]);
+  p.show(done(DOCS), MAIL);
+  assert.ok(p.went.length === 1 && p.at('tool:mail').contains(p.focus()));
+  // the next one's row being checked: nothing of it to press yet, and Not Now, which would put it aside, isn't offered
+  p = fresh([DOCS, MAIL], { rows: [three[0], { ...three[1], state: 'checking' }] });
+  p.show(done(DOCS), MAIL);
+  assert.deepStrictEqual([p.went.length, p.at('tool:mail').contains(p.focus())], [1, false]);
+  // the page without the focus: the step comes into view alone
+  p = fresh([DOCS, MAIL], { focused: false });
+  p.show(done(DOCS), MAIL);
+  assert.deepStrictEqual([p.went.length, p.at('tool:mail').contains(p.focus())], [1, false]);
+  // the user in another step, opened by hand: the next one opens, and nothing moves
+  p = fresh([DOCS, MAIL, JIRA]);
+  p.at('jira').querySelector('.name').click();
+  const site = p.at('jira').querySelector('input[name=site]');
+  site.focus();
+  p.show(done(DOCS), MAIL, JIRA);
+  assert.deepStrictEqual([p.opened(), p.went, p.focus() === site], [['tool:mail', 'jira'], [], true]);
+  // done while an earlier step is still the open one: that one stays, and nothing moves
+  p = fresh([GITHUB, DOCS, MAIL]);
+  p.at('tool:docs').querySelector('.name').click();
+  p.show(GITHUB, done(DOCS), MAIL);
+  assert.deepStrictEqual([p.opened(), p.went], [['github'], []]);
+  // another kind of step done, or a tool's step newly the first left (one before it gone): as before, nothing moves
+  p.show(done(GITHUB), done(DOCS), MAIL);
+  assert.deepStrictEqual([p.opened(), p.went], [['tool:mail'], []]);
+  p = fresh([GITHUB, done(DOCS), MAIL]);
+  p.show(done(DOCS), MAIL);
+  assert.deepStrictEqual([p.opened(), p.went, p.at('tool:mail').contains(p.focus())], [['tool:mail'], [], false]);
 }
 
 console.log('getStartedPage.test.js passed');

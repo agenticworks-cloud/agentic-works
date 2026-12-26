@@ -149,6 +149,13 @@ test('old transcripts trimmed: each choice in plain words, and in the file (note
   assert.deepStrictEqual(off.published().json.trimTranscripts, { enabled: false });
 });
 
+test("how the meeting rooms' names start: in plain words, and in the file beside the rest of teams (note 313)", async () => {
+  const s = setup({ company: { name: 'Acme', teams: { codeCommand: ['/bin/x'] } }, chosen: { 'teams.calendar.rooms': 'Room-' } });
+  await s.run();
+  assert.deepStrictEqual(s.picks[CHANGES].items.map((i) => i.label), ["Meeting rooms' names start with: Room-"]);
+  assert.deepStrictEqual(s.published().json.teams, { codeCommand: ['/bin/x'], rooms: 'Room-' });
+});
+
 test('Escape at any question writes nothing, and asks nothing more', async () => {
   const chosen = { [JIRA]: false };
   const full = (s) => {

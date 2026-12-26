@@ -7,6 +7,7 @@
   const d = document;
   const HOUR = 48;          // the week view's pixels an hour (calendar.css: .cols is 24 of them)
   const SHORT = 20;         // a week block shorter than this (minutes) gets one small line that fits it
+  const SLOT_MS = 1800000;  // a click in the week, and a new meeting's first time, fall on the half hour
   const HIDE_MS = 200;      // the card waits this long after the mouse leaves, so it can move onto the card
   const MONTH_LINES = 3;    // a month day's lines: all its meetings when they fit, else one less and +N more
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -29,13 +30,20 @@
     return list.filter((m) => m.start < to && m.end > from).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
   };
   const details = (m) => [m.title, m.allDay ? 'All day' : `${clock(m.start)}–${clock(m.end)}`, m.place, m.organizer && `Organizer: ${m.organizer}`,
-    m.online ? 'Online meeting' : 'Not an online meeting', ANSWER[m.response]].filter(Boolean).join('\n');
+    m.online ? 'Online meeting' : 'Not an online meeting', ANSWER[m.response],
+    ...(m.rooms || []).filter((r) => r.answer !== 'accepted').map((r) => (r.answer === 'declined' ? `${r.name} declined` : `Waiting for ${r.name}`))].filter(Boolean).join('\n');
 
-  // what's shown, kept across reloads; the first time, this week
+  // what's shown, kept across reloads and a restart of the extensions (keptPage.js), with nothing he typed in it; the
+  // first time, this week
+  const kept = self.keepPage(vscode, () => false);
   const valid = (s) => !!s && (s.view === 'week' || s.view === 'month') && /^\d{4}-\d{2}-\d{2}$/.test(String(s.start));
-  let saved = valid(vscode.getState()) ? vscode.getState() : { view: 'week', start: iso(monday(today())) };
-  vscode.setState(saved);
-  let state = { meetings: [], error: null, signedIn: true };
+  let saved = valid(kept.state) ? { view: kept.state.view, start: kept.state.start } : { view: 'week', start: iso(monday(today())) };
+  // create: 'here' (the form), 'outlook' (its own, on the web, for a sign-in that can't create meetings) or null (neither)
+  let state = { meetings: [], error: null, signedIn: true, create: null };
+  // the form for a new meeting (newMeeting.js), its words kept with the range, so a reload brings them back
+  const form = self.newMeetingForm({ d, el, post: (m) => vscode.postMessage(m), changed: () => { keep(); if (saved.view === 'week') renderWeek(); }, kept: valid(kept.state) ? kept.state.draft : null });
+  const keep = () => kept.keep(form.held() ? { ...saved, draft: form.held() } : saved);
+  keep();
   let scrollPending = true;   // a new week shown opens at 8 AM, or now when that's later today
 
   const bar = el('div', 'bar');
@@ -45,16 +53,18 @@
   const weekBtn = el('button', 'week', 'Week'), monthBtn = el('button', 'month', 'Month');
   const toggle = el('span', 'toggle'); toggle.append(weekBtn, monthBtn);
   prev.title = 'Back'; next.title = 'Forward';
-  bar.append(prev, todayBtn, next, range, error, refresh, toggle);
+  const create = el('button', 'create', 'New meeting'); create.hidden = true;
+  bar.append(prev, todayBtn, next, range, error, create, refresh, toggle);
   const signedOut = el('div', 'signed-out', 'Sign in to Teams to see the calendar.');
   const weekView = el('div', 'week-view'), monthView = el('div', 'month-view');
-  d.body.append(bar, signedOut, weekView, monthView);
+  const main = el('div', 'main'), views = el('div', 'views'); views.append(weekView, monthView);
+  d.body.append(bar, signedOut, main);
   const card = el('div', 'card'); card.hidden = true; card.setAttribute('role', 'dialog'); d.body.append(card);
 
   /** Shows a view and range, keeps it, and asks the host for its meetings. */
   function go(view, start) {
     saved = { view, start: iso(view === 'month' ? firstOf(dayOf(start)) : monday(dayOf(start))) };
-    vscode.setState(saved);
+    keep();
     scrollPending = true;
     render();
     vscode.postMessage({ type: 'show', view: saved.view, start: saved.start });
@@ -74,6 +84,15 @@
     if (a.getFullYear() !== b.getFullYear()) return `${short(a)}, ${a.getFullYear()} – ${short(b)}, ${b.getFullYear()}`;
     if (a.getMonth() !== b.getMonth()) return `${short(a)} – ${short(b)}, ${b.getFullYear()}`;
     return `${short(a)} – ${b.getDate()}, ${b.getFullYear()}`;
+  }
+
+  /** The next half hour when the range shown holds today, else 9 AM of its first day. A range that is over gives way to
+   *  today's. */
+  function firstSlot() {
+    const s = dayOf(saved.start), t = today(), to = saved.view === 'month' ? new Date(s.getFullYear(), s.getMonth() + 1, 1) : plus(s, 7);
+    if (t >= to) go(saved.view, iso(t));
+    if (t < s) return new Date(s.getFullYear(), s.getMonth(), s.getDate(), 9).getTime();
+    return (Math.floor(Date.now() / SLOT_MS) + 1) * SLOT_MS;
   }
 
   /** Overlapping meetings side by side: each gets a column in its group of overlaps, and the group's column count. */
@@ -172,6 +191,12 @@
         Object.assign(b.style, { top: `${(x.top / 60) * HOUR}px`, height: `${((x.bottom - x.top) / 60) * HOUR}px`, left: `${(x.col / x.cols) * 100}%`, width: `${100 / x.cols}%` });
         col.append(b);
       }
+      const slot = state.create === 'here' && form.slot();
+      if (slot && slot.start >= from && slot.start < plus(day, 1).getTime()) {
+        const b = el('div', 'block draft'); b.append(el('span', 'title', slot.title));
+        Object.assign(b.style, { top: `${((slot.start - from) / 3600000) * HOUR}px`, height: `${(Math.max(slot.end - slot.start, 900000) / 3600000) * HOUR}px` });
+        col.append(b);
+      }
       if (isToday(day)) { const line = el('div', 'now-line'); line.style.top = `${((now - from) / 3600000) * HOUR}px`; col.append(line); }
       cols.append(col);
     }
@@ -216,7 +241,9 @@
 
   function render() {
     const inView = state.signedIn;
-    signedOut.hidden = inView; bar.hidden = !inView;
+    signedOut.hidden = inView; bar.hidden = !inView; main.hidden = !inView;
+    create.hidden = !state.create; create.title = state.create === 'outlook' ? "In Outlook on the web: this sign-in can't create meetings" : '';
+    form.root.classList.toggle('away', state.create !== 'here'); weekView.classList.toggle('slots', state.create === 'here');
     weekView.hidden = !inView || saved.view !== 'week'; monthView.hidden = !inView || saved.view !== 'month';
     weekBtn.setAttribute('aria-pressed', String(saved.view === 'week')); monthBtn.setAttribute('aria-pressed', String(saved.view === 'month'));
     error.textContent = state.error || '';
@@ -231,6 +258,10 @@
     if (t === next) return step(1);
     if (t === todayBtn) return go(saved.view, iso(today()));
     if (t === refresh) return vscode.postMessage({ type: 'refresh' });
+    if (t === create) {
+      const at = firstSlot();
+      return state.create === 'here' ? form.open(at) : vscode.postMessage({ type: 'newInOutlook', start: at, end: at + SLOT_MS });
+    }
     if (t === weekBtn) return toView('week');
     if (t === monthBtn) return toView('month');
     if (t.closest('.card')) {   // its buttons post; the rest of it opens nothing
@@ -244,6 +275,12 @@
     if (hit) return vscode.postMessage({ type: 'openMeeting', id: hit.dataset.meeting });
     const day = t.closest('.mday');
     if (day) return go('week', day.dataset.day);
+    // an empty slot of the week: a new meeting there, or the one being made moves there
+    if (t.classList.contains('col') && state.create === 'here') {
+      const s = dayOf(t.dataset.day), half = Math.max(0, Math.min(47, Math.floor((e.clientY - t.getBoundingClientRect().top) / (HOUR / 2))));
+      const at = new Date(s.getFullYear(), s.getMonth(), s.getDate(), Math.floor(half / 2), (half % 2) * 30).getTime();
+      return form.isOpen() ? form.moveTo(at) : form.open(at);
+    }
   });
   d.addEventListener('mouseover', (e) => {
     const t = e.target;
@@ -275,13 +312,16 @@
 
   window.addEventListener('message', (e) => {
     const m = e.data;
-    if (!m || m.type !== 'meetings') return;
-    state = { meetings: Array.isArray(m.meetings) ? m.meetings : [], error: m.error || null, signedIn: m.signedIn !== false };
+    if (!m) return;
+    if (m.type !== 'meetings') return form.receive(m);
+    state = { meetings: Array.isArray(m.meetings) ? m.meetings : [], error: m.error || null, signedIn: m.signedIn !== false, create: m.create === 'here' || m.create === 'outlook' ? m.create : null };
     render();
+    if (state.create === 'here') form.ready();
   });
   // the minute: the now line, and at midnight today's mark, move without asking the host
   setInterval(render, 60000);
 
+  main.append(views, form.root);
   render();
   vscode.postMessage({ type: 'ready' });
   vscode.postMessage({ type: 'show', view: saved.view, start: saved.start });

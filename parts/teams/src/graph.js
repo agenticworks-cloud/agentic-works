@@ -5,6 +5,7 @@ const { Readable } = require('stream');
 const { Offline } = require('./tokenStore');
 
 const BASE = 'https://graph.microsoft.com/v1.0';
+const SLOW_LINE = 50;   // characters a millisecond: the time a body is given to go out, besides timeoutMs, for the 4 MB a message with images can be
 
 class GraphError extends Error {
   constructor(status, code, message, retryAfterMs) { super(message || `Graph error ${status}`); this.name = 'GraphError'; this.status = status; this.code = code || null; this.retryAfterMs = retryAfterMs; }
@@ -16,12 +17,13 @@ class TooBig extends Error { constructor(size) { super(`${size} bytes is too big
 function createGraph({ tokens, fetch, timeoutMs = 30000 }) {
   /** `token` null: none is sent. `redirect` 'manual': a redirect comes back as it is, for bytes to follow. */
   async function once(method, url, body, token, redirect) {
+    const sent = body === undefined ? undefined : JSON.stringify(body);
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const timer = setTimeout(() => ctl.abort(), timeoutMs + (sent ? sent.length / SLOW_LINE : 0));
     const headers = token == null ? {} : { Authorization: `Bearer ${token}` };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (sent !== undefined) headers['Content-Type'] = 'application/json';
     try {
-      return await fetch(url, Object.assign({ method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal }, redirect ? { redirect } : {}));
+      return await fetch(url, Object.assign({ method, headers, body: sent, signal: ctl.signal }, redirect ? { redirect } : {}));
     } catch (e) {
       if (ctl.signal.aborted) throw new GraphTimeout();
       throw new Offline();

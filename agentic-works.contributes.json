@@ -159,11 +159,27 @@
       }
     ]
   },
+  "views": {
+    "perch": [
+      {
+        "id": "agenticWorks.notice",
+        "name": "Off",
+        "when": "agenticWorks.offNotice"
+      }
+    ]
+  },
+  "viewsWelcome": [
+    {
+      "view": "agenticWorks.notice",
+      "contents": "VS Code doesn't trust this folder yet, so everything here is off.\n[Trust This Folder…](command:workbench.trust.manage)\nTrust it if you know where its files come from. Everything starts at once."
+    }
+  ],
   "walkthroughs": [
     {
       "id": "agenticWorks.getStarted",
       "title": "Get started with Agentic Works",
       "description": "Claude and Codex tabs, Teams, Jira and Confluence, and your pull requests, in one place.",
+      "when": "isWorkspaceTrusted && !agenticWorks.off",
       "steps": [
         {
           "id": "companySignIn",

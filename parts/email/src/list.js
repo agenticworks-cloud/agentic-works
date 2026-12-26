@@ -110,8 +110,9 @@ function countsOf(before, records, byId, { on = false, today = null } = {}) {
   return out;
 }
 
-/** A folder's or the search's message as the page's row. His own and a draft name who they go to. `ruleable` (an Inbox
- *  row): the row has Needs me, with what a rule would keep, unless it is his, a draft, a meeting's or from no address. */
+/** A folder's or the search's message as the page's row. His own and a draft name who they go to. `ruleable` (its
+ *  email is in the Inbox): the row has Needs me, with what a rule would keep, unless it is his, a draft, a meeting's or
+ *  from no address. */
 function messageRow(m, { mine, now, hide = (t) => t, ruleable = false }) {
   const yours = !!m.isDraft || fromHim(m, mine);
   let name = person(m.from);

@@ -16,6 +16,7 @@ const company = {
   parts: { agents: true, email: true, jira: true, pullRequests: true, repos: false, teams: true },
   statusBar: false, newTabs: { claude: true, codex: false }, stepsOff: ['a', 'b'],
   trimTranscripts: { enabled: true, days: 14, megabytes: 50 },
+  teams: { rooms: 'Room-' },
 };
 const empty = () => ({ chosen: {}, written: {} });
 // a record; one of an install names the User folder of its VS Code, the one all shared before names none
@@ -30,7 +31,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
     'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.agents.enabled',
     'agenticWorks.email.enabled', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.jira.enabled',
     'agenticWorks.pullRequests.enabled', REPOS, 'agenticWorks.teams.enabled',
-    'agents.trimTranscripts.days', 'agents.trimTranscripts.enabled', 'agents.trimTranscripts.megabytes', 'workbench.statusBar.visible']);
+    'agents.trimTranscripts.days', 'agents.trimTranscripts.enabled', 'agents.trimTranscripts.megabytes', 'teams.calendar.rooms', 'workbench.statusBar.visible']);
   assert.strictEqual(companyValue(company, REPOS), false);
   assert.strictEqual(companyValue(company, 'workbench.statusBar.visible'), false);
   assert.strictEqual(companyValue(company, 'agenticWorks.agents.codexTabButton'), false);
@@ -65,7 +66,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   for (const key of Object.keys(TRACKED)) {
     const at = companyField(key);
     assert.ok(at, `${key} has a field`);
-    const value = key.endsWith('stepsOff') ? ['codebase'] : key === 'activityBar' ? ['explorer', 'ai'] : /days|megabytes/.test(key) ? 30 : true;
+    const value = key.endsWith('stepsOff') ? ['codebase'] : key === 'activityBar' ? ['explorer', 'ai'] : /days|megabytes/.test(key) ? 30 : key.endsWith('rooms') ? 'Room-' : true;
     const c = {};
     let o = c;
     at.slice(0, -1).forEach((k) => { o = o[k] = {}; });
@@ -297,7 +298,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   calls.length = 0;
   const values = { [REPOS]: true, 'workbench.statusBar.visible': true, 'agenticWorks.agents.codexTabButton': false,
     'agenticWorks.agents.claudeTabButton': true, 'agenticWorks.agents.enabled': true, 'agenticWorks.email.enabled': true,
-    'agents.trimTranscripts.enabled': true, 'agents.trimTranscripts.days': 14, 'agents.trimTranscripts.megabytes': 50,
+    'agents.trimTranscripts.enabled': true, 'agents.trimTranscripts.days': 14, 'agents.trimTranscripts.megabytes': 50, 'teams.calendar.rooms': 'Room-',
     'agenticWorks.jira.enabled': true, 'agenticWorks.pullRequests.enabled': true, 'agenticWorks.teams.enabled': true,
     'agenticWorks.getStarted.stepsOff': [] };
   d = await apply(empty(), company, {

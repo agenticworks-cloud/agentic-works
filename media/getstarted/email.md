@@ -5,7 +5,7 @@ Saving ticks this step. The address stays on this computer, in Agentic Works' ow
 no one. It goes only to the tools {{title}} set up, when they open a sign-in window:
 
 - **Get a key**, in the gateway step, gets it for its sign-in.
-- **Connect your tools** passes it to the sign-ins it runs.
+- The steps that connect those tools pass it to the sign-ins they run.
 - The Jira form starts with it.
 
 You still sign in yourself each time: the address only saves you typing it. Only an address ending in the company's

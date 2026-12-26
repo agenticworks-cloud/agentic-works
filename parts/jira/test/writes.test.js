@@ -82,7 +82,7 @@ test('comment timeout finds own comment and reports saved', async () => {
 test('comment timeout without own comment is failed, sent once', async () => {
   const other = { id: '8', author: { accountId: 'x' }, created: new Date(NOW - 1000).toISOString(), body: doc('hi') };
   const old = { id: '7', author: { accountId: 'me' }, created: new Date(NOW - 6 * 60000).toISOString(), body: doc('hi') };
-  const f = fake({ addComment: [new Timeout()], comments: [{ comments: [old, other], total: 2 }] });
+  const f = fake({ addComment: [new Timeout()], comments: [{ comments: [], total: 0 }, { comments: [old, other], total: 2 }] });
   const r = await w(f).addComment('DEMO-1', doc('hi'));
   assert.deepStrictEqual([r.ok, r.kind], [false, 'failed']); assert.strictEqual(f.count('addComment'), 1);
 });
@@ -102,6 +102,29 @@ test('snapshot read failing does not block the write', async () => {
   const fresh = { id: '6', author: { accountId: 'me' }, created: new Date(NOW).toISOString(), body: doc('hi') };
   const f = fake({ addComment: [fresh], comments: [new Offline()] });
   assert.strictEqual((await w(f).addComment('DEMO-1', doc('hi'))).ok, true);
+});
+// ---- a comment sent again, by Retry or by its button: the first try may have gone out, its answer lost
+const SINCE = NOW - 60000;   // the newest comment there was at the first try
+const there = (id, after, o) => ({ id, author: { accountId: 'me' }, created: new Date(SINCE + after).toISOString(), body: doc('hi'), ...o });
+const again = async (script, since = SINCE) => { const f = fake(script); return [await w(f).addComment('DEMO-1', doc('hi'), since), f.count('addComment')]; };
+const OTHERS = [there('1', 0), there('2', 1000, { author: { accountId: 'x' } }), there('3', 1000, { author: null }), there('4', 1000, { body: doc('ho') })];
+test('a comment sent again is looked for first: his, with its words, since the first try, and nothing is sent', async () => {
+  const his = there('9', 1000);
+  assert.deepStrictEqual(await again({ comments: [{ comments: [...OTHERS, his] }], addComment: [{ id: '10' }] }), [{ ok: true, value: his }, 0]);
+  assert.deepStrictEqual(await again({ comments: [{ comments: [his] }], addComment: [{ id: '10' }] }, 0), [{ ok: true, value: his }, 0], 'there was none at the first try');
+});
+test('a comment sent again goes out when the first try is not there, and is read back as any', async () => {
+  for (const c of OTHERS) {
+    assert.deepStrictEqual(await again({ comments: [{ comments: [c] }], addComment: [{ id: '10' }] }), [{ ok: true, value: { id: '10' } }, 1], c.id);
+    assert.deepStrictEqual(await again({ comments: [{ comments: [c] }], addComment: [new Timeout()] }), [{ ok: false, kind: 'failed', message: 'Timed out; not confirmed' }, 1], c.id);
+  }
+});
+test("a comment sent again isn't, while the first try can't be looked for; nor is it said not to be sent", async () => {
+  for (const since of [SINCE, 0]) assert.deepStrictEqual(await again({ comments: [new Offline()], addComment: [{ id: '10' }] }, since), [{ ok: false, kind: 'failed', message: 'Offline' }, 0]);
+});
+test('a first try is not looked for: the same words again are another comment', async () => {
+  const f = fake({ comments: [{ comments: [there('9', 1000)] }], addComment: [{ id: '10' }] });
+  assert.deepStrictEqual([await w(f).addComment('DEMO-1', doc('hi')), f.count('addComment')], [{ ok: true, value: { id: '10' } }, 1]);
 });
 test('labels read-back compares as sets', async () => {
   const f = fake({ setFields: [new Timeout()], field: [['b', 'a']] });

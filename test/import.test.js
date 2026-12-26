@@ -76,6 +76,7 @@ assert.deepStrictEqual({ ...agenticWorks, version: undefined }, {
   repository: 'https://github.com/agenticworks-cloud/agentic-works',
   icon: 'media/icon.png',
   extensionKind: ['workspace'],
+  capabilities: { untrustedWorkspaces: { supported: 'limited', description: 'Everything is off until you trust the folder.' } },
   categories: ['AI', 'Chat'],
   scripts: { 'vscode:uninstall': 'node ./src/uninstall.js' },
 });

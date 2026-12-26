@@ -469,6 +469,8 @@ What would make it a failure even if it works:
   - for a chat, whether it is a one-to-one, a group chat or a meeting's chat;
   - for each email, who else it went to ("to you alone", "to you and 12 others", "you on CC"), read with the
     thread's emails, with no other call;
+  - in Teams, since 2026-12-24 *(Sean)*, his own last message, which theirs follow, marked `←`, so that something he
+    asked for and now has can count as waiting on him;
   - in Email, his name too, not only his address, from the `/me` Email asks already (note 630's *Known limits*).
 - **What is kept:** the verdict comes after the TL;DR's lines, on a line of its own in a fixed form, and is taken off
   before they are cut. An answer without a readable verdict keeps its TL;DR and gives none. Of the verdict, only the
@@ -481,7 +483,14 @@ What would make it a failure even if it works:
 #### Which rows go to the fold
 
 - **A row is in the fold** while the newest verdict on the message that put it there is no, and he hasn't said Needs
-  me for that message. An email a rule of his own let in never is ([note 611](611-needs-you.your-own-rule.md)).
+  me for that message. In a one-to-one only a plain thanks or ok folds (next). An email a rule of his own let in never
+  is ([note 611](611-needs-you.your-own-rule.md)).
+- **A one-to-one stays in Needs you, with the badge, until he has read it** *(Sean, 2026-12-24)*, whatever kind of no
+  its verdict gives, but for a thanks or an ok: whoever writes there writes to him alone. An FYI, a file or "nothing
+  asked of you" no longer folds. A thanks folds only when it is all there is to read *(my call)*: not while another
+  message of theirs since his last is unread, nor with a link, a picture or a file in it. The run judges the newest
+  message alone, so a link sent just before "thanks!" would go to the fold with it
+  ([note 620](620-needs-you.teams.md#one-to-ones-and-what-counts-as-read-2026-12-24)).
 - **A newer message that puts the row there is judged afresh,** and the row is in Needs you until its verdict comes:
   a newer message from the other person in a one-to-one, a newer @mention, a newer message of the others in a group
   chat with mentions only off, or a newer email of the thread that counts.
@@ -706,6 +715,11 @@ Made while planning the build (2026-12-18), each my call, for Sean to check. A c
   an answer someone waits for from them", <him> being how the run names him (his name in Teams; in Email his name and
   address, or his address alone); then the three forms with the kinds, and "Say no only when you are sure; when in
   doubt, say unsure." *(As built: this said "you" for him, where the run's words name him and say "them".)*
+- **His last message** *(2026-12-24)*: with one, the question's list ends "an answer someone waits for from them; or
+  something they asked for in their message marked ← that has now come, for them to look at", and a line before it says
+  the message is there only to understand the others by: "leave it out of the TL;DR, and nothing <him> said, offered or
+  promised in it waits on <him> by itself." Without that, a small model tried on made-up chats took "sounds good",
+  after his "I will send the numbers on Monday", for a yes. With no last message the prompt is as before.
 - **The marks:** the message that put the row there has `→` before its time; an email's audience is inside its time's
   brackets, `[2026-12-17 13:41, to you and 12 others]`. Neither a sender's name nor a message's text can fake them:
   names come after the brackets, and a text's lines are indented.
@@ -714,7 +728,8 @@ Made while planning the build (2026-12-18), each my call, for Sean to check. A c
   it is asked for a verdict, and his name in Email only while the filter is on. *(As built: Email names him before the
   Agents part knows whether the run will be judged.)*
 - **The records:** a verdict is `{ asks, kind, for, at }`, `for` the time of the message it judged, and in Teams
-  `question` too; Needs me is `held`, that message's time. In Teams two windows' writes merge: the verdict on the
+  `question` too, and for a one-to-one's thanks that isn't all there is to read, `more` (2026-12-24); Needs me is
+  `held`, that message's time. In Teams two windows' writes merge: the verdict on the
   later message, then the later made; the later `held`. *(As built: Email writes each as it writes a TL;DR, reading the
   email's record and writing it back, and a check's write keeps both. Since [note 631](631-needs-you.on-codex.md) a
   verdict also has `by`, `claude` or `codex`: which one judged.)*

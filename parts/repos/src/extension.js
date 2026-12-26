@@ -31,6 +31,7 @@ const D = require('./deleting.js');
 const { createDeleteBox } = require('./deleteBox.js');
 const { createGitAsker } = require('./gitAsk.js');
 const { createGitWatcher } = require('./gitWatch.js');
+const { createBehind } = require('./behind.js');
 
 let state = null;
 
@@ -86,6 +87,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
   const pagesDir = path.join(sharedDir, 'copies', 'repos');
   const currentFiles = Object.values(CURRENT).map((n) => path.join(sharedDir, n));
   context.subscriptions.push({ dispose: () => { holder.releaseAll(); holder.dispose(); copiesOpen.dispose(); } });
+  // how far each copy is behind GitHub, and the pull its ↓ runs (note 510, "The arrow that pulls"): one store for the
+  // sidebar's rows and the repos' tabs
+  const behind = createBehind({ run, clientFor, accounts, now, log });
   // a repo's tab (note 520): made before the slow starts below, so a tab VS Code brings back gets its page sooner. Its
   // branch is read with this part's GitHub client and kept per repo under home, and the page it shows is written there
   // for the chat (note 521). The PR lists it reads are kept in this part's storage folder, so that a tab with none to
@@ -101,8 +105,9 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       pin: async (login, repo, dir, on) => { await (on ? tree.pin(login, repo, [dir]) : tree.unpin(login, repo, [dir])); tree.redraw(); },
       checkOut: (login, repo) => checkOut({ account: { login }, repo: tree.listedIn(login, repo) }),
     },
+    behind,
   });
-  context.subscriptions.push(panels);
+  context.subscriptions.push(panels, behind);
   // Pages written before they were hidden go, once (the page files under copies/repos and the two current files; the
   // shared folder's other files are the other parts'); then the pages no window shows any more (a window that died with
   // tabs open), before any tab loads
@@ -252,6 +257,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     // the checkouts with a row open, watched while the sidebar shows; what git's last answer lists as ignored asks
     // nothing when it changes (note 510)
     watch: (onChange) => createGitWatcher({ vscode, onChange, answerOf: (root) => git.last(root) }),
+    behind,
     log,   // a redraw of the git colours that failed: a bug, to the Repos output channel as the asker's are
     // what Rename… may act on (renaming.js): Delete's roots, and what Repos lists and the window has open
     rules: () => ({

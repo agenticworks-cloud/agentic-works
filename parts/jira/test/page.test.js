@@ -10,6 +10,7 @@ const { createPages, VIEW_TYPE } = require('../src/page');
 const { createPageMirror } = require('../src/pageMirror');
 
 const SITE = 'https://example.atlassian.net';
+const LABEL = 'Confluence\u2064';   // a tab's: its kind, with a mark that shows as nothing for a title of its own
 const doc = (t) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
 const ME = { accountId: 'acc-ann', displayName: 'Ann Example' };
 const pg = (o = {}) => ({
@@ -93,6 +94,9 @@ test('the page runs the link rules (jiraLinks.js, note 411) under its nonce, bef
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+  // keptPage.js, which the page's own script asks what the tab held, before that one
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="[^"]*\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
+    ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map((f) => [nonce, f]));
 });
 
 test('open creates one panel labelled Confluence, renders it and writes the agent file', async () => {
@@ -100,7 +104,7 @@ test('open creates one panel labelled Confluence, renders it and writes the agen
   const panel = await opened(s);
   assert.strictEqual(panel.viewType, VIEW_TYPE);
   assert.strictEqual(VIEW_TYPE, 'jay.page');
-  assert.strictEqual(panel.title, 'Confluence', 'one page tab, so its label names the kind; the page shows its title');
+  assert.strictEqual(panel.title, LABEL, 'one page tab, so its label names the kind (with a mark that shows as nothing); the page shows its title');
   assert.strictEqual(panel.options.retainContextWhenHidden, true);
   assert.match(panel.webview.html, /script-src 'nonce-/);
   assert.match(panel.webview.html, /page\.js/);
@@ -167,7 +171,7 @@ test('the 30 s refresh: unchanged posts nothing, new while editing posts stale, 
   await s.pages.refreshVisible();
   assert.strictEqual(posted(panel, 'render').length, 2);
   assert.strictEqual(posted(panel, 'render')[1].page.title, 'Renamed');
-  assert.strictEqual(panel.title, 'Confluence', 'a renamed page keeps the kind label');
+  assert.strictEqual(panel.title, LABEL, 'a renamed page keeps the kind label');
   assert.match(fs.readFileSync(s.file, 'utf8'), /Renamed/);
 });
 
@@ -257,12 +261,15 @@ test('comments, replies and comment edits go to the writer under their ops', asy
   const s = setup();
   const panel = await opened(s);
   panel.webview._receive({ type: 'comment', adf: doc('c') }); await settle();
+  panel.webview._receive({ type: 'comment', adf: doc('c'), since: 5 }); await settle();
   panel.webview._receive({ type: 'reply', parentId: 'i1', kind: 'inline', adf: doc('r') }); await settle();
+  panel.webview._receive({ type: 'reply', parentId: 'i1', kind: 'inline', adf: doc('r'), since: 6 }); await settle();
   panel.webview._receive({ type: 'editComment', id: 'c2', kind: 'footer', adf: doc('e'), base: 1, loaded: doc('Thanks') }); await settle();
   panel.webview._receive({ type: 'editComment', id: 'nope', kind: 'footer', adf: doc('e'), base: 1, loaded: doc('x') }); await settle();
   assert.deepStrictEqual(s.w.calls, [
-    ['addComment', '1001', doc('c')], ['reply', '1001', 'i1', 'inline', doc('r')], ['editComment', '1001', 'c2', 'footer', doc('e'), 1, doc('Thanks')]]);
-  assert.deepStrictEqual(posted(panel, 'pending').map((m) => m.op), ['comment', 'reply:i1', 'comment:c2']);
+    ['addComment', '1001', doc('c'), undefined], ['addComment', '1001', doc('c'), 5],
+    ['reply', '1001', 'i1', 'inline', doc('r'), undefined], ['reply', '1001', 'i1', 'inline', doc('r'), 6], ['editComment', '1001', 'c2', 'footer', doc('e'), 1, doc('Thanks')]]);
+  assert.deepStrictEqual(posted(panel, 'pending').map((m) => m.op), ['comment', 'comment', 'reply:i1', 'reply:i1', 'comment:c2']);
   assert.deepStrictEqual(posted(panel, 'result').pop(), { type: 'result', op: 'comment:nope', result: { ok: false, kind: 'rejected', message: 'That comment is no longer loaded; reload', value: null } });
 });
 
@@ -386,10 +393,10 @@ test('a tab waiting for sign-in loads on resumeWaiting; the serializer restores 
   assert.ok(panel.disposed);
   const restored = vscode.window.createWebviewPanel('jay.page', 'Demo Home', 1, {});
   await ui.serializer.deserializeWebviewPanel(restored, { pageId: '1001' });
-  assert.strictEqual(restored.title, 'Confluence', 'a tab kept from before, labelled with its title, takes the kind label');
+  assert.strictEqual(restored.title, LABEL, 'a tab kept from before, labelled with its title, takes the kind label');
   restored.webview._receive({ type: 'ready' }); await settle();
   assert.strictEqual(posted(restored, 'render').length, 1);
-  assert.strictEqual(restored.title, 'Confluence', 'and keeps it once the page loads');
+  assert.strictEqual(restored.title, LABEL, 'and keeps it once the page loads');
   const bad = vscode.window.createWebviewPanel('jay.page', 'x', 1, {});
   await ui.serializer.deserializeWebviewPanel(bad, { pageId: 'x/../1' });
   assert.ok(bad.disposed);
@@ -522,6 +529,19 @@ test('page tabs: the user opening or picking a tab makes it current whatever foc
   p1._setView(false, false);
   p1._setView(true, true);
   assert.match(s.current(), /page 1001/, 'made active by the user');
+});
+
+test('page tabs: a reload in a window reporting no focus does not take current.confluence back, even for a tab the user opened, and clicked again', async () => {
+  const s = setup();
+  ui.focused = false;
+  await opened(s);
+  await s.pages.open('1001');
+  assert.match(s.current(), /page 1001/);
+  fs.writeFileSync(path.join(s.dir, 'current.confluence'), "another window's page, which the user moved to\n");
+  bump(s, { title: 'Renamed' });
+  await s.pages.refreshVisible();
+  assert.match(fs.readFileSync(s.file, 'utf8'), /Renamed/);
+  assert.match(s.current(), /another window's page/);
 });
 
 test('page tabs: frontFile says once why it has no file', async () => {

@@ -9,7 +9,6 @@
   const post = (m) => vscode.postMessage(m);
 
   let data = null;          // the last render message
-  let lastEditing = false;
   let nextRequest = 1;
   const waiting = new Map(); // requestId -> callback(users)
 
@@ -80,25 +79,85 @@
     if (loadedOnce) for (const c of h.controls()) c.disabled = false;
     if (h.after) h.after();
     if (r && !r.ok && h.reset) h.reset();
+    changed();
     if (!r) return;
     if (r.kind === 'busy') { say(h.msg(), r.message || 'Another change to this ticket is still being saved'); return; }
     if (r.ok) { say(h.msg(), ''); h.ok(r.value); return; }
     if (r.kind === 'conflict') say(h.msg(), r.message || 'Changed in Jira since you opened it', { cls: 'reload', label: 'Reload', run: () => { h.rebaseNext = true; reload(); } });
-    else if (r.kind === 'failed') say(h.msg(), r.message || 'Failed', { cls: 'retry', label: 'Retry', run: () => h.retry() });
+    // lastSent: none when it answers the page before this one, whose Save this isn't
+    else if (r.kind === 'failed') say(h.msg(), r.message || 'Failed', h.lastSent && { cls: 'retry', label: 'Retry', run: () => h.retry() });
     else say(h.msg(), r.message || 'Jira rejected the change');
   }
   /** Sends a write and remembers it, so Retry resends exactly the same thing. The op counts as pending from here, so a
-   * second click or Enter before the host's `pending` arrives sends nothing; the host always answers with a result. */
+   * second click or Enter before the host's `pending` arrives sends nothing; the host always answers with a result, unless
+   * the extensions restart first. The time of the newest comment there is at the first try stays with it (`sent`): by that
+   * a new one that went out is known, here (lookForSent) and to the host, which looks for it before it sends it again
+   * (`since`). */
   function send(h, m) {
     if (h.busy) return;
-    h.lastSent = m; h.busy = true;
+    h.busy = true;
+    h.sent = m.since === undefined ? Math.max(0, ...comments().map(timeOf)) : m.since;
+    h.lastSent = m.type === 'comment' ? { ...m, since: h.sent } : m;
     for (const c of h.controls()) c.disabled = true;
+    changed();
     post(m);
   }
 
-  function updateEditing() {
-    const on = !!(title.editing || desc.editor || commentEdits.size || (newComment.editor && !newComment.editor.isEmpty()));
-    if (on !== lastEditing) { lastEditing = on; post({ type: 'editing', on }); }
+  // ---- what he typed here, kept for the page that takes this one's place (keptPage.js; design 410, "The ticket tab") ----
+  const { key } = document.body.dataset;   // the ticket's
+  const unsent = (open) => !!(open.title || open.desc || open.edits || open.comment);
+  const kept = self.keepPage(vscode, unsent);
+  // what the page before this one had: `before` is opened again at the first render, and the new comment is in its box
+  // from the start
+  let { comment: writtenComment, ...before } = kept.state || {};
+  // What the host knows of this page. `editing`: an editor is open, so the tab stays as he opens another ticket, and isn't
+  // drawn anew as this one changes in Jira. `unsent`: he typed something, which is kept. A page that comes back says both
+  // in any case: its tab may have been left saying another thing.
+  const told = kept.state ? {} : { editing: false, unsent: false };
+  const tell = (type, on) => { if (on !== told[type]) { told[type] = on; post({ type, on }); } };
+  /** Called whenever something opens, closes or changes. A text he typed in is kept with what it started from (`from`),
+   *  though its base has moved since, by a Reload that showed him Jira's text: the next page is to show it to him too. */
+  function changed() {
+    const edits = [...commentEdits].filter(([, h]) => h.typed);
+    const open = {
+      title: titleH.typed ? { text: titleInput.value, base: titleH.from } : undefined,
+      desc: descH.typed ? { adf: desc.editor.toAdf(), base: descH.from } : undefined,
+      edits: edits.length ? Object.fromEntries(edits.map(([id, h]) => [id, { adf: h.editor.toAdf(), base: h.from }])) : undefined,
+      comment: newComment.editor.isEmpty() ? undefined : { adf: newComment.editor.toAdf(), sent: newH.sent },
+      ...before,
+    };
+    kept.keep({ key, ...open });
+    tell('editing', unsent(open) || textHandlers().some((h) => h.editing()));
+    tell('unsent', unsent(open));
+  }
+  /** At the first render: what the page before had is open again, but for what Jira says by now, its save having gone
+   *  through. One that started from another text than Jira has now gets that beside it, as by a conflict's Reload. The
+   *  focus stays where it is. */
+  function reopen() {
+    const { title: t, desc: d, edits = {} } = before, { issue } = data;
+    before = {};
+    if (t && t.text.trim() !== issue.summary) openTitle(t);
+    if (d && !E.sameAdf(d.adf, issue.description)) openDesc(d);
+    for (const [id, edit] of Object.entries(edits)) {
+      const now = comments().find((c) => c.id === id);
+      if (!now || !E.sameAdf(edit.adf, now.body)) openComment(id, edit);
+    }
+    for (const h of textHandlers()) if (h.editing()) { h.typed = true; h.rebaseNext = !h.same(h.from, h.current(data)); }
+  }
+  const comments = () => data.comments || [];
+  const timeOf = (c) => Date.parse(c.created) || 0;
+  /** A comment that was sent, with no answer (the extensions restarted) or told to have failed (Jira may have it all the
+   *  same): it is among the comments by now, one of his with its words, newer than any there was when he sent it
+   *  (`sent`), or it did not go out. */
+  function lookForSent() {
+    if (newH.sent === undefined || newH.busy) return;
+    const adf = newComment.editor.toAdf(), his = (c) => !meId() || (!!c.author && c.author.accountId === meId());
+    if (comments().some((c) => timeOf(c) > newH.sent && his(c) && E.sameAdf(c.body, adf))) { say(newMsg, ''); newH.ok(); } else if (newMsg.hidden) say(newMsg, 'Not sent');
+  }
+  /** A comment that is open again is below what a page starts with: the last of them is brought into view. */
+  function showReopened() {
+    const last = [...commentsSec.querySelectorAll('.jay-editor')].filter((e) => !newBox.contains(e) || !newComment.editor.isEmpty()).pop();
+    if (last) last.scrollIntoView({ block: 'center' });
   }
 
   // ---- skeleton ----
@@ -132,7 +191,13 @@
   const showChat = (on) => { chatFooter.hidden = !on; };
   /** What the host said of the chat, beside the link, until the next render. */
   const sayChat = (t) => { chatNote.textContent = t || ''; chatNote.hidden = !t; };
-  document.body.append(banner, header, fields, descSec, childrenSec, pagesSec, commentsSec, chatFooter);
+  // what the page before this one had, until the ticket is drawn with it: for him to copy, should it not be read any more
+  const held = el('section', 'held');
+  const hold = (where, text) => held.append(el('h2', '', `What you typed in ${where}`), text);
+  if (before.title) hold('the title', el('p', '', before.title.text));
+  if (before.desc) hold('the description', drawAdf(before.desc.adf));
+  for (const { adf } of Object.values(before.edits || {})) hold('a comment', drawAdf(adf));
+  document.body.append(banner, held, header, fields, descSec, childrenSec, pagesSec, commentsSec, chatFooter);
 
   function showBanner(text, reload) {
     clear(banner);
@@ -155,24 +220,28 @@
   const titleTheirs = theirsBlock();
   titleEdit.append(titleInput, titleSave, titleCancel, titleMsg, titleTheirs.el);
   titleBox.append(titleView, titleEdit);
-  const titleEmpty = () => !titleInput.value.trim();
-  titleInput.addEventListener('input', () => { titleSave.disabled = !!titleH.busy || titleEmpty(); });
+  const titleReady = () => { titleSave.disabled = !!titleH.busy || !titleInput.value.trim(); };
+  titleInput.addEventListener('input', () => { titleH.typed = true; titleReady(); changed(); });
   titleInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); saveTitle(); } else if (e.key === 'Escape') { e.preventDefault(); endTitle(); }
   });
+  function openTitle({ text, base }) {
+    title.editing = true; titleH.from = titleH.base = base; titleInput.value = text; titleReady();
+    titleView.hidden = true; titleEdit.hidden = false;
+  }
   function startTitle() {
     if (!data || title.editing) return;
-    title.editing = true; titleH.base = data.issue.summary; titleInput.value = data.issue.summary || ''; titleSave.disabled = titleEmpty();
-    titleView.hidden = true; titleEdit.hidden = false; titleInput.focus(); updateEditing();
+    openTitle({ text: data.issue.summary || '', base: data.issue.summary });
+    titleInput.focus(); changed();
   }
-  function endTitle() { titleTheirs.hide(); titleH.rebaseNext = false; title.editing = false; titleView.hidden = false; titleEdit.hidden = true; say(titleMsg, ''); updateEditing(); }
+  function endTitle() { titleTheirs.hide(); titleH.rebaseNext = false; title.editing = false; titleH.typed = false; titleView.hidden = false; titleEdit.hidden = true; say(titleMsg, ''); changed(); }
   function saveTitle() {
     const v = titleInput.value.trim();
     if (!v || title.busy) return;
     send(titleH, { type: 'save', field: 'summary', value: v, base: titleH.base });
   }
-  const titleH = { controls: () => [titleSave, titleCancel, titleInput], msg: () => titleMsg, ok: endTitle, retry: () => send(titleH, titleH.lastSent), after: () => { titleSave.disabled = titleEmpty(); },
-    theirs: titleTheirs, current: (m) => m.issue.summary, editing: () => title.editing, show: (v) => el('span', 'text', v || '') };
+  const titleH = { controls: () => [titleSave, titleCancel, titleInput], msg: () => titleMsg, ok: endTitle, retry: () => send(titleH, titleH.lastSent), after: titleReady,
+    theirs: titleTheirs, current: (m) => m.issue.summary, same: (a, b) => a === b, editing: () => title.editing, show: (v) => el('span', 'text', v || '') };
   handlers.set('summary', titleH);
   Object.defineProperty(title, 'busy', { get: () => titleH.busy });
 
@@ -325,24 +394,28 @@
   const descMsg = el('div', 'status-msg'); descMsg.hidden = true;
   const descTheirs = theirsBlock();
   descSec.append(descEdit, descBody, descTheirs.el, descEditHost, descControls, descMsg);
+  function openDesc({ adf, base }) {
+    descH.from = descH.base = base;
+    desc.editor = E.createEditor(descEditHost, adf, { onSubmit: saveDesc, onCancel: () => { if (!descH.busy) endDesc(); }, onChange: () => { descH.typed = true; changed(); }, searchUsers: (q, cb) => searchUsers(q, false, cb), onOpenJira: openJira });
+    descBody.hidden = true; descEdit.hidden = true; descControls.hidden = false;
+  }
   function startDesc() {
     if (desc.editor || !data) return;
-    descH.base = data.issue.description == null ? null : data.issue.description;
-    desc.editor = E.createEditor(descEditHost, data.issue.description, { onSubmit: saveDesc, onCancel: () => { if (!descH.busy) endDesc(); }, searchUsers: (q, cb) => searchUsers(q, false, cb), onOpenJira: openJira });
-    descBody.hidden = true; descEdit.hidden = true; descControls.hidden = false;
+    const adf = data.issue.description == null ? null : data.issue.description;
+    openDesc({ adf, base: adf });
     desc.editor.view.focus();
-    updateEditing();
+    changed();
   }
   function endDesc() {
     if (!desc.editor) return;
     descTheirs.hide(); descH.rebaseNext = false;
-    desc.editor.destroy(); desc.editor = null;
+    desc.editor.destroy(); desc.editor = null; descH.typed = false;
     descBody.hidden = false; descEdit.hidden = false; descControls.hidden = true; say(descMsg, '');
-    updateEditing();
+    changed();
   }
   function saveDesc() { if (desc.editor && !descH.busy) send(descH, { type: 'save', field: 'description', value: desc.editor.toAdf(), base: descH.base }); }
   const descH = { controls: () => [descSave, descCancel], msg: () => descMsg, ok: endDesc, retry: () => send(descH, descH.lastSent),
-    theirs: descTheirs, editing: () => !!desc.editor, current: (m) => (m.issue.description == null ? null : m.issue.description),
+    theirs: descTheirs, editing: () => !!desc.editor, current: (m) => (m.issue.description == null ? null : m.issue.description), same: E.sameAdf,
     show: (v) => (v ? drawAdf(v) : el('p', 'none', 'No description')) };
   handlers.set('description', descH);
 
@@ -353,31 +426,35 @@
   commentsSec.append(commentsList, newBox);
   const commentEdits = new Map();   // comment id -> handler with .editor and .box (the element holding the editor)
 
-  function startComment(c) {
-    if (commentEdits.has(c.id)) return;
+  function openComment(id, { adf, base }) {
     const box = el('div', 'comment-edit');
-    const save = button('save', 'Save', () => { if (!h.busy) send(h, { type: 'editComment', id: c.id, adf: h.editor.toAdf(), base: h.base }); });
+    const save = button('save', 'Save', () => { if (!h.busy) send(h, { type: 'editComment', id, adf: h.editor.toAdf(), base: h.base }); });
     const cancel = button('cancel', 'Cancel', () => end());
     const msg = el('div', 'status-msg'); msg.hidden = true;
     const theirs = theirsBlock();
     const h = {
-      theirs, editing: () => commentEdits.has(c.id), show: (v) => drawAdf(v),
-      current: (m) => { const x = (m.comments || []).find((y) => y.id === c.id); return x ? x.body : undefined; },
-      box, base: c.body, controls: () => [save, cancel], msg: () => msg, retry: () => send(h, h.lastSent), ok: () => end(),
+      theirs, editing: () => commentEdits.has(id), show: (v) => drawAdf(v),
+      current: (m) => { const x = (m.comments || []).find((y) => y.id === id); return x ? x.body : undefined; }, same: E.sameAdf,
+      box, base, from: base, controls: () => [save, cancel], msg: () => msg, retry: () => send(h, h.lastSent), ok: () => end(),
       after: () => { save.disabled = h.editor.isEmpty(); },
     };
-    const end = () => { if (!commentEdits.has(c.id)) return; h.editor.destroy(); commentEdits.delete(c.id); drawComments(); updateEditing(); };
-    h.editor = E.createEditor(box, c.body, {
+    const end = () => { if (!commentEdits.has(id)) return; h.editor.destroy(); commentEdits.delete(id); drawComments(); changed(); };
+    h.editor = E.createEditor(box, adf, {
       onSubmit: () => save.click(), onCancel: () => { if (!h.busy) end(); }, onOpenJira: openJira, searchUsers: (q, cb) => searchUsers(q, false, cb),
-      onChange: () => { save.disabled = h.busy || h.editor.isEmpty(); },
+      onChange: () => { h.typed = true; save.disabled = h.busy || h.editor.isEmpty(); changed(); },
     });
     const controls = el('div', 'controls'); controls.append(save, cancel);
     box.insertBefore(theirs.el, box.firstChild);
     box.append(controls, msg);
-    commentEdits.set(c.id, h);
+    h.after();
+    commentEdits.set(id, h);
+  }
+  function startComment(c) {
+    if (commentEdits.has(c.id)) return;
+    openComment(c.id, { adf: c.body, base: c.body });
     drawComments();
-    h.editor.view.focus();
-    updateEditing();
+    commentEdits.get(c.id).editor.view.focus();
+    changed();
   }
 
   function commentEl(c) {
@@ -413,23 +490,28 @@
   const newComment = { editor: null };
   const commentBtn = button('comment-btn', 'Comment', () => sendComment());
   const newMsg = el('div', 'status-msg'); newMsg.hidden = true;
-  function makeNewEditor() {
-    newComment.editor = E.createEditor(newHost, null, {
+  const commentReady = () => { commentBtn.disabled = !data || !!newH.busy || newComment.editor.isEmpty(); };
+  /** `written`: the comment of the page before this one, { adf, sent }. */
+  function makeNewEditor({ adf = null, sent } = {}) {
+    newComment.editor = E.createEditor(newHost, adf, {
       onSubmit: () => sendComment(), onOpenJira: openJira, searchUsers: (q, cb) => searchUsers(q, false, cb),
-      onChange: () => { commentBtn.disabled = !!newH.busy || newComment.editor.isEmpty(); updateEditing(); },
+      onChange: () => { newH.sent = undefined; commentReady(); changed(); },
     });
-    commentBtn.disabled = true;
+    newH.sent = sent;
+    commentReady();
   }
   const newHost = el('div', 'editor-host');
   newBox.append(newHost, commentBtn, newMsg);
-  function sendComment() { if (!newH.busy && !newComment.editor.isEmpty()) send(newH, { type: 'comment', adf: newComment.editor.toAdf() }); }
+  // by its button or Ctrl+Enter, which does no more than the button would
+  function sendComment() {
+    if (!commentBtn.disabled) send(newH, { type: 'comment', adf: newComment.editor.toAdf(), ...(newH.sent !== undefined && { since: newH.sent }) });
+  }
   const newH = {
-    controls: () => [commentBtn], msg: () => newMsg, retry: () => send(newH, newH.lastSent),
-    after: () => { commentBtn.disabled = newComment.editor.isEmpty(); },
-    ok: () => { newComment.editor.destroy(); makeNewEditor(); updateEditing(); },
+    controls: () => [commentBtn], msg: () => newMsg, retry: () => send(newH, newH.lastSent), after: commentReady,
+    ok: () => { newComment.editor.destroy(); makeNewEditor(); changed(); },
   };
   handlers.set('comment', newH);
-  makeNewEditor();
+  makeNewEditor(writtenComment);
 
   // ---- Confluence pages the ticket references (host sends { url, title }; text only) ----
   function drawPages(list) {
@@ -478,8 +560,7 @@
 
   function render(m) {
     data = m;
-    const issue = m.issue;
-    vscode.setState({ key: issue.key });
+    const issue = m.issue, first = !loadedOnce;
     banner.hidden = true;
     drawPath(m.path);
     showChat(m.chat === true); sayChat('');
@@ -490,13 +571,16 @@
     clear(descBody);
     if (issue.description) descBody.appendChild(drawAdf(issue.description));
     else descBody.appendChild(el('p', 'none', 'No description'));
-    if (!loadedOnce) {
+    if (first) {
       loadedOnce = true;
       titleEditBtn.disabled = false; descEdit.disabled = false;
       for (const [op, controls] of Object.entries(fieldControls)) if (!fieldH[op].busy) for (const c of controls) c.disabled = false;
+      commentReady();
+      held.remove(); reopen();
     }
-    // Drafts keep the base they started from. Only the Reload on a draft's own conflict moves its base to what Jira has
-    // now, and shows Sean that version beside his draft, so he never overwrites text he hasn't seen.
+    // Drafts keep the base they started from. Only the Reload on a draft's own conflict, or its coming back over another
+    // text than that, moves its base to what Jira has now, and shows Sean that version beside his draft, so he never
+    // overwrites text he hasn't seen.
     for (const h of textHandlers()) {
       if (!h.rebaseNext) continue;
       h.rebaseNext = false;
@@ -509,6 +593,9 @@
     drawChildren(m.children, !!issue.isEpic);
     drawPages(m.pages);
     drawComments();
+    lookForSent();
+    changed();
+    if (first) showReopened();
     post({ type: 'getTransitions' });
   }
 
@@ -539,8 +626,11 @@
         break;
       case 'transitions': transitions = Array.isArray(m.list) ? m.list : []; drawStatus(); break;
       case 'users': { const cb = waiting.get(m.requestId); if (cb) { waiting.delete(m.requestId); cb(m.users || []); } break; }
+      case 'typed': post({ type: 'typed', typed: kept.typed() }); break;
     }
   });
 
-  post({ type: 'ready' });
+  changed();
+  const typed = kept.typed();
+  post({ type: 'ready', ...(typed.length ? { typed } : {}) });
 })();

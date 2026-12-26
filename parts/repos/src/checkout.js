@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const childProcess = require('child_process');
 const { parseOrigin, originOf, expandHome, isDir, partialOf } = require('./localRepos.js');
+const { signIn } = require('./signIn.js');
 
 const KEY = 'credential.https://github.com';
 
@@ -52,16 +53,8 @@ function createCheckout({ run, spawn = childProcess.spawn, local, accounts, help
   let queue = Promise.resolve();
 
   function clone(url, dest, token, cancel, onProgress) {
-    const secret = Buffer.from('x-access-token:' + token).toString('base64');
-    const mask = (s) => String(s).split(secret).join('***').split(token).join('***');
+    const { env, mask } = signIn(token);
     return new Promise((resolve, reject) => {
-      // the sign-in goes in git's environment (not argv, which other users can read), scoped to github.com, and the
-      // machine's own credential helpers are switched off so the clone never quietly runs as another account
-      const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-      const n = Number(env.GIT_CONFIG_COUNT) || 0;
-      const pairs = [['http.https://github.com/.extraHeader', `Authorization: Basic ${secret}`], ['credential.helper', '']];
-      pairs.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${n + i}`] = k; env[`GIT_CONFIG_VALUE_${n + i}`] = v; });
-      env.GIT_CONFIG_COUNT = String(n + pairs.length);
       const child = spawn('git', ['clone', '--progress', url, dest], { stdio: ['ignore', 'pipe', 'pipe'], env });
       let stderr = '', cancelled = false;
       const sub = cancel && cancel.onCancellationRequested(() => { cancelled = true; child.kill(); });
@@ -98,6 +91,8 @@ function createCheckout({ run, spawn = childProcess.spawn, local, accounts, help
     fs.rmSync(partial, { recursive: true, force: true });
     try {
       await clone(repo.cloneUrl, partial, token, cancel, onProgress);
+      // Git LFS, told by the user to go on without a file it can't download, logs what git was given, the sign-in too
+      fs.rmSync(path.join(partial, '.git', 'lfs', 'logs'), { recursive: true, force: true });
       fs.renameSync(partial, target);
     } catch (e) {
       fs.rmSync(partial, { recursive: true, force: true });

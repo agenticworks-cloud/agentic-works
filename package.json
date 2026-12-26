@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.57",
+  "version": "1.1.58",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -14,6 +14,12 @@
   "extensionKind": [
     "workspace"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Everything is off until you trust the folder."
+    }
+  },
   "categories": [
     "AI",
     "Chat"
@@ -78,7 +84,12 @@
           "type": "webview",
           "id": "perch.main",
           "name": "Sessions",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
+        },
+        {
+          "id": "agenticWorks.notice",
+          "name": "Off",
+          "when": "agenticWorks.offNotice"
         }
       ],
       "pigeon": [
@@ -86,12 +97,12 @@
           "id": "pigeon.list",
           "name": "Email",
           "type": "webview",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off"
         },
         {
           "id": "pigeon.badge",
           "name": "Badge",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (false)"
         }
       ],
       "jay": [
@@ -99,12 +110,12 @@
           "type": "webview",
           "id": "jay.sidebar",
           "name": "Jira",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off"
         },
         {
           "id": "jay.badge",
           "name": "Needs you",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         }
       ],
       "kestrel": [
@@ -112,7 +123,7 @@
           "type": "webview",
           "id": "kestrel.prs",
           "name": "PRs",
-          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed"
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.off"
         }
       ],
       "gannet": [
@@ -120,7 +131,7 @@
           "type": "webview",
           "id": "gannet.main",
           "name": "",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off"
         }
       ],
       "chirp": [
@@ -128,12 +139,12 @@
           "type": "webview",
           "id": "chirp.sidebar",
           "name": "Chats and Channels",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "id": "chirp.badge",
           "name": "Badge",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (false)"
         }
       ]
     },
@@ -617,6 +628,10 @@
         "title": "Teams: Active Conversation File"
       },
       {
+        "command": "chirp.closePicture",
+        "title": "Close"
+      },
+      {
         "command": "chirp.signIn",
         "title": "Teams: Sign In",
         "icon": "$(sign-in)"
@@ -752,463 +767,467 @@
       "commandPalette": [
         {
           "command": "perch.renameClickedTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.insertText",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.setTopic",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (config.agents.topic.enabled)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (config.agents.topic.enabled)"
         },
         {
           "command": "perch.notePrMerged",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.findPrSession",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.openPrSession",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.openItemChat",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.makeItemLines",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.itemLinesReady",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.connectClaude.request",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.sessionCount",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.openFirstTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.companyEmailSaved",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.companySignIn",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.connections",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.newInSidebar",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (false)"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "perch.open",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.permissions.open",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.newClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.setUpGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.connectClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.chooseSkillPack",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.newCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.stop",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.closeTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.handoff",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.continueInCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.continueInClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.sessions",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.renameTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.refreshModels",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.meter.refresh",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.meter.login",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.new",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.moveToEditor",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.moveToSidebar",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.moveAllToEditor",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.moveAllToSidebar",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.codebaseIndex.toggle",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.codebaseIndex.pause",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.codebaseIndex.install",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.clearSecretExceptions",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.removeSecretExceptions",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.secretCheck.offForFolder",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.secretCheck.onForFolder",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.voice.setup",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.voice.toggle",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.voice.cancel",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "perch.voice.unload",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
         },
         {
           "command": "pigeon.search",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (pigeon.state == ready)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (pigeon.state == ready)"
         },
         {
           "command": "pigeon.rules",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (pigeon.state == ready)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (pigeon.state == ready)"
         },
         {
           "command": "pigeon.switchTeamsOn",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "pigeon.signIn",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "pigeon.allowMail",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "pigeon.clear",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "pigeon.closeSearch",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (false)"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "pigeon.refresh",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed"
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off"
         },
         {
           "command": "jay.activeIssueFile",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.openTicket",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.signInWith",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.projectKeys",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.openPage",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.siteUrl",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.activePageFile",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.linkRules",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (false)"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "jay.refresh",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off"
         },
         {
           "command": "jay.signIn",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off"
         },
         {
           "command": "jay.signOut",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off"
         },
         {
           "command": "jay.focusSearch",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off"
         },
         {
           "command": "jay.useAtlassianView",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed"
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off"
         },
         {
           "command": "kestrel.watch",
-          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && (false)"
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "kestrel.refresh",
-          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed"
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.off"
         },
         {
           "command": "gannet.openCentralPermissions",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (config.agenticWorks.agents.enabled)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (config.agenticWorks.agents.enabled)"
         },
         {
           "command": "gannet.hideAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.hideOwner",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.signIn",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.checkout",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.checkoutTo",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.openOnGitHub",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.revealLocal",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.addToWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.pushAs",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.openFile",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.openUrl",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.removeWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.revealWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.newFolder",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.moveNewFolder",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.forgetNewFolder",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.delete",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.deleteLocalCopy",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.rename",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.addToChat",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.showOwner",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.addToRecent",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.removeFromRecent",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.showAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (false)"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "gannet.addAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off"
         },
         {
           "command": "gannet.refresh",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off"
         },
         {
           "command": "gannet.addWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed"
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.activeConversationFile",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (false)"
+        },
+        {
+          "command": "chirp.closePicture",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "chirp.copyCode",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "chirp.signInCode",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (false)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (false)"
         },
         {
           "command": "chirp.openCalendar",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (config.teams.calendar.show)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (config.teams.calendar.show)"
         },
         {
           "command": "chirp.countEveryMessage",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (config.teams.needsYou.mentionsOnly)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (config.teams.needsYou.mentionsOnly)"
         },
         {
           "command": "chirp.countMentionsOnly",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (!config.teams.needsYou.mentionsOnly)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (!config.teams.needsYou.mentionsOnly)"
         },
         {
           "command": "chirp.refresh",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.focusFilter",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.signIn",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.signOut",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.enableChannels",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.cancelSignIn",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.copyAdminLink",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "chirp.useCompanyApp",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off"
         },
         {
           "command": "agenticWorks.codebaseSearchNotNow",
@@ -1261,157 +1280,185 @@
         {
           "command": "agenticWorks.markdownPreview",
           "when": "false"
+        },
+        {
+          "command": "agenticWorks.openSettings",
+          "when": "!agenticWorks.off"
+        },
+        {
+          "command": "agenticWorks.getStarted",
+          "when": "!agenticWorks.off"
+        },
+        {
+          "command": "agenticWorks.connections",
+          "when": "!agenticWorks.off"
+        },
+        {
+          "command": "agenticWorks.publishCompany",
+          "when": "!agenticWorks.off"
+        },
+        {
+          "command": "agenticWorks.githubSignIn",
+          "when": "!agenticWorks.off"
+        },
+        {
+          "command": "agenticWorks.codebaseSearchOn",
+          "when": "!agenticWorks.off"
+        },
+        {
+          "command": "agenticWorks.connectTools",
+          "when": "!agenticWorks.off"
         }
       ],
       "view/title": [
         {
           "command": "perch.permissions.open",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "4_permissions@1"
         },
         {
           "command": "perch.handoff",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "1_new@5"
         },
         {
           "command": "perch.continueInCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "1_new@6"
         },
         {
           "command": "perch.continueInClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "1_new@7"
         },
         {
           "command": "perch.renameTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "1_new@4"
         },
         {
           "command": "perch.setTopic",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && config.agents.topic.enabled)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main && config.agents.topic.enabled)",
           "group": "1_new@4"
         },
         {
           "command": "perch.newClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && agenticWorks.claudeTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main && agenticWorks.claudeTabButton)",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && perch.gateway && agenticWorks.claudeTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main && perch.gateway && agenticWorks.claudeTabButton)",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && agenticWorks.codexTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main && agenticWorks.codexTabButton)",
           "group": "1_new@2"
         },
         {
           "command": "perch.closeTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "1_new@3"
         },
         {
           "command": "perch.refreshModels",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "2_models@1"
         },
         {
           "command": "perch.meter.refresh",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "3_meter@2"
         },
         {
           "command": "perch.moveToEditor",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "2_models@2"
         },
         {
           "command": "perch.moveAllToEditor",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "2_models@3"
         },
         {
           "command": "perch.newInSidebar",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main)",
           "group": "navigation@97"
         },
         {
           "command": "perch.connections",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (view == perch.main && perch.connectionsPage)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (view == perch.main && perch.connectionsPage)",
           "group": "navigation@98"
         },
         {
           "command": "pigeon.search",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (view == pigeon.list && pigeon.state == ready)",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (view == pigeon.list && pigeon.state == ready)",
           "group": "navigation@1"
         },
         {
           "command": "pigeon.refresh",
-          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && (view == pigeon.list && pigeon.state == ready)",
+          "when": "config.agenticWorks.email.enabled && !agenticWorks.email.failed && !agenticWorks.off && (view == pigeon.list && pigeon.state == ready)",
           "group": "navigation@2"
         },
         {
           "command": "jay.refresh",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (view == jay.sidebar)",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (view == jay.sidebar)",
           "group": "navigation@1"
         },
         {
           "command": "jay.signIn",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (view == jay.sidebar)",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (view == jay.sidebar)",
           "group": "2_account@1"
         },
         {
           "command": "jay.signOut",
-          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && (view == jay.sidebar)",
+          "when": "config.agenticWorks.jira.enabled && !agenticWorks.jira.failed && !agenticWorks.off && (view == jay.sidebar)",
           "group": "2_account@2"
         },
         {
           "command": "kestrel.refresh",
-          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && (view == kestrel.prs)",
+          "when": "config.agenticWorks.pullRequests.enabled && !agenticWorks.pullRequests.failed && !agenticWorks.off && (view == kestrel.prs)",
           "group": "navigation@1"
         },
         {
           "command": "gannet.addAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (view == gannet.main)",
           "group": "navigation@1"
         },
         {
           "command": "gannet.refresh",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (view == gannet.main)",
           "group": "navigation@2"
         },
         {
           "command": "gannet.openCentralPermissions",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (view == gannet.main && config.agenticWorks.agents.enabled)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (view == gannet.main && config.agenticWorks.agents.enabled)",
           "group": "navigation@3"
         },
         {
           "command": "chirp.countEveryMessage",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar && config.teams.needsYou.mentionsOnly)",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar && config.teams.needsYou.mentionsOnly)",
           "group": "1_needs@1"
         },
         {
           "command": "chirp.countMentionsOnly",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar && !config.teams.needsYou.mentionsOnly)",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar && !config.teams.needsYou.mentionsOnly)",
           "group": "1_needs@1"
         },
         {
           "command": "chirp.refresh",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar)",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar)",
           "group": "navigation@1"
         },
         {
           "command": "chirp.signIn",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar)",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar)",
           "group": "2_account@1"
         },
         {
           "command": "chirp.signOut",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && (view == chirp.sidebar)",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar)",
           "group": "2_account@2"
         },
         {
@@ -1423,75 +1470,80 @@
       "editor/title/context": [
         {
           "command": "perch.renameClickedTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.session-/)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (resourceScheme == 'webview-panel' && resourcePath =~ /webview-perch\\.session-/)",
           "group": "1_agents@1"
         }
       ],
       "editor/title": [
         {
           "command": "perch.new",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "navigation@1"
         },
         {
           "command": "perch.handoff",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "2_move@2"
         },
         {
           "command": "perch.continueInCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "2_move@6"
         },
         {
           "command": "perch.continueInClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "2_move@7"
         },
         {
           "command": "perch.sessions",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "1_new@4"
         },
         {
           "command": "perch.renameTab",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "1_new@3"
         },
         {
           "command": "perch.setTopic",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && config.agents.topic.enabled)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && config.agents.topic.enabled)",
           "group": "1_new@3"
         },
         {
           "command": "perch.newClaude",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && agenticWorks.claudeTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && agenticWorks.claudeTabButton)",
           "group": "1_new@1"
         },
         {
           "command": "perch.newClaudeGateway",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && perch.gateway && agenticWorks.claudeTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && perch.gateway && agenticWorks.claudeTabButton)",
           "group": "1_new@11"
         },
         {
           "command": "perch.newCodex",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session' && agenticWorks.codexTabButton)",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session' && agenticWorks.codexTabButton)",
           "group": "1_new@2"
         },
         {
           "command": "perch.moveToSidebar",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "2_move@1"
         },
         {
           "command": "perch.refreshModels",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "3_models@1"
         },
         {
           "command": "perch.meter.refresh",
-          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && (activeWebviewPanelId == 'perch.session')",
+          "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off && (activeWebviewPanelId == 'perch.session')",
           "group": "4_meter@2"
+        },
+        {
+          "command": "chirp.closePicture",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (activeCustomEditorId == imagePreview.previewEditor && resourcePath =~ /\\/agentic-works-files-[^\\/]+\\/[^\\/]+$/)",
+          "group": "navigation@100"
         },
         {
           "command": "agenticWorks.markdownEdit",
@@ -1507,97 +1559,97 @@
       "webview/context": [
         {
           "command": "gannet.checkout",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
           "group": "1_checkout@1"
         },
         {
           "command": "gannet.checkoutTo",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
           "group": "1_checkout@2"
         },
         {
           "command": "gannet.revealLocal",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
           "group": "1_checkout@3"
         },
         {
           "command": "gannet.addToWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^((repo|checkout)-local|newfolder$)/)",
           "group": "1_checkout@4"
         },
         {
           "command": "gannet.moveNewFolder",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == newfolder)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == newfolder)",
           "group": "3_newfolder@1"
         },
         {
           "command": "gannet.forgetNewFolder",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == newfolder)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == newfolder)",
           "group": "3_newfolder@2"
         },
         {
           "command": "gannet.pushAs",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /-local-foreign$/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /-local-foreign$/)",
           "group": "1_checkout@5"
         },
         {
           "command": "gannet.addToRecent",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'add')",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'add')",
           "group": "1_recent@1"
         },
         {
           "command": "gannet.removeFromRecent",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'remove')",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && gannetPin == 'remove')",
           "group": "1_recent@1"
         },
         {
           "command": "gannet.removeWorkspace",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'workspace')",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'workspace')",
           "group": "1_list@1"
         },
         {
           "command": "gannet.openOnGitHub",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^repo-/)",
           "group": "2_github@1"
         },
         {
           "command": "gannet.hideAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^account-/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^account-/)",
           "group": "1_account@1"
         },
         {
           "command": "gannet.hideOwner",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == owner)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == owner)",
           "group": "1_account@2"
         },
         {
           "command": "gannet.showOwner",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-owner)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-owner)",
           "group": "1_account@1"
         },
         {
           "command": "gannet.showAccount",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-account)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem == hidden-account)",
           "group": "1_account@1"
         },
         {
           "command": "gannet.addToChat",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^ws-(dir|file)$/ && !gannetMany)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^ws-(dir|file)$/ && !gannetMany)",
           "group": "8_chat@1"
         },
         {
           "command": "gannet.rename",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(ws|disk)-(dir|file)$/ && !gannetMany)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(ws|disk)-(dir|file)$/ && !gannetMany)",
           "group": "9_delete@1"
         },
         {
           "command": "gannet.delete",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(ws|disk)-(dir|file)$|^newfolder$/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(ws|disk)-(dir|file)$|^newfolder$/)",
           "group": "9_delete@2"
         },
         {
           "command": "gannet.deleteLocalCopy",
-          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(checkout|repo)-local/)",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (webviewId == 'gannet.main' && webviewSection == 'row' && viewItem =~ /^(checkout|repo)-local/)",
           "group": "9_delete@2"
         }
       ]
@@ -1618,7 +1670,13 @@
         "command": "perch.open",
         "key": "ctrl+alt+p",
         "mac": "cmd+alt+p",
-        "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed"
+        "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "agenticWorks.notice",
+        "contents": "VS Code doesn't trust this folder yet, so everything here is off.\n[Trust This Folder…](command:workbench.trust.manage)\nTrust it if you know where its files come from. Everything starts at once."
       }
     ],
     "walkthroughs": [
@@ -1626,6 +1684,7 @@
         "id": "agenticWorks.getStarted",
         "title": "Get started with Agentic Works",
         "description": "Claude and Codex tabs, Teams, Jira and Confluence, and your pull requests, in one place.",
+        "when": "isWorkspaceTrusted && !agenticWorks.off",
         "steps": [
           {
             "id": "companySignIn",
@@ -2381,6 +2440,11 @@
             "type": "boolean",
             "default": true,
             "description": "Show today's meetings in the Teams sidebar and the Calendar tab. Off, Teams never asks for calendar access."
+          },
+          "teams.calendar.rooms": {
+            "type": "string",
+            "default": "",
+            "markdownDescription": "How the names of your company's meeting rooms start in its directory, such as `Room-`: the Calendar tab's **New meeting** then offers them, the free ones first. Empty: no rooms to pick from."
           },
           "teams.calendar.remind": {
             "type": "boolean",

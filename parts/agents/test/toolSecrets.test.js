@@ -231,21 +231,23 @@ for (const [cmd, reason] of [['FOO=$(date) vault read secret/x', store('vault re
   ['N=$((1+2)) vault read secret/x', store('vault read')], ['X=$(basename $(pwd)) vault read secret/x', store('vault read')]])
   assert.deepStrictEqual(ask(cmd), { decision: 'ask', reason }, cmd);
 // a kept field is compared with every value in time that follows the field's length, whatever the values' number and
-// lengths: 1,000 values of distinct lengths, 30,000 values, each beside a long url; 10,000 kept urls beside 10,000 values
+// lengths: 1,000 values of distinct lengths, 30,000 values, each beside a long url; 20,000 kept urls beside 20,000 values
 const longUrl = ('https://acme.example/?q=' + 'pw1x'.repeat(2000)).slice(0, 8000);
 const lengths = Array.from({ length: 1000 }, (_, i) => 'password: pw' + i + 'x' + 'k'.repeat(20 + i)).join('\n');   // 24 to 1,025 characters each
-const records = lines.slice(0, 10000).map((text, i) => ({ type: 'text', text, url: 'https://acme.example/r/' + i }));
-const timed = (f) => { const t = Date.now(), r = f(); return [r, Date.now() - t]; };
+const records = lines.slice(0, 20000).map((text, i) => ({ type: 'text', text, url: 'https://acme.example/r/' + i }));
+// processor time, not the clock's: these only compute, and other test files run beside this one. They take 0.1 to 0.5 s;
+// the first took 4.5 s when the time grew with the values' lengths, and the third takes 5 s value by value
+const timed = (f) => { const t = process.cpuUsage(), r = f(), { user, system } = process.cpuUsage(t); return [r, Math.round((user + system) / 1000)]; };
 let ms;
 [c, ms] = timed(() => T.checkOutput('WebFetch', { result: lengths, url: longUrl }, on));
 assert.deepStrictEqual([c.kind, c.found.length, c.output.url], ['withhold', 1000, longUrl]);
-assert.ok(ms < 500, `1,000 values of distinct lengths checked in ${ms} ms`);
+assert.ok(ms < 1500, `1,000 values of distinct lengths checked in ${ms} ms`);
 [c, ms] = timed(() => T.checkOutput('WebFetch', { result: thirty, url: longUrl }, on));
 assert.deepStrictEqual([c.kind, c.found.length, c.output.url], ['withhold', 29999, longUrl]);
-assert.ok(ms < 500, `30,000 values checked in ${ms} ms`);
+assert.ok(ms < 1500, `30,000 values checked in ${ms} ms`);
 [c, ms] = timed(() => T.checkOutput('mcp__acme__list', records, on));
 assert.deepStrictEqual([c.kind, c.output[2]], ['withhold', { type: 'text', text: '', url: 'https://acme.example/r/2' }]);
-assert.ok(ms < 500, `10,000 kept urls checked in ${ms} ms`);
+assert.ok(ms < 1500, `20,000 kept urls checked in ${ms} ms`);
 // ... and a kept field is emptied for a value that starts inside the start of another (acme-pw-2222x holds pw-2222x),
 // one that ends inside it (zeta-pq-9990 holds eta-pq), and one that is all of the field
 c = T.checkOutput('mcp__acme__x', { text: j('password: ', 'acme-pw-1111 secret: ', 'pw-2222x token: ', 'zeta-pq-9999 pwd: ', 'eta-pq'),

@@ -274,5 +274,17 @@
     };
   }
 
-  window.jayEditor = { renderAdf, createEditor, el };
+  /** What an ADF says, whatever the site adds to one it stores (localIds, what it knows of an account mentioned, that a
+   *  numbered list starts at 1), leaves out (an empty list) or puts in another order. */
+  const said = (adf) => JSON.stringify(toAdf(fromAdf(adf)), (_, v) => {
+    if (Array.isArray(v)) return v.length ? v : undefined;
+    if (!isObj(v)) return v;
+    if (v.type === 'mention') return `mention of ${v.attrs.id}`;
+    const names = Object.keys(v).filter((name) => name !== 'localId' && !(name === 'order' && v.order === 1)).sort();
+    return names.length ? Object.fromEntries(names.map((name) => [name, v[name]])) : undefined;
+  });
+  /** Whether two texts say the same. */
+  const sameAdf = (a, b) => { try { return said(a) === said(b); } catch (_) { return false; /* one of them isn't ADF */ } };
+
+  window.jayEditor = { renderAdf, createEditor, sameAdf, el };
 })();

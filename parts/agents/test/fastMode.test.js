@@ -666,6 +666,49 @@ const WAITS = { on: 'Fast mode starts when this turn ends. ' + COST, off: 'Fast 
     r.perch.dispose();
   }
 
+  // ---- a tab that moves to another profile once its turn is over (note 213): fast mode turned on meanwhile is for the
+  // next process, on the account it moves to. The one it leaves isn't told: a message queued in it would be billed for
+  // it, to the account left. Nor is what that one says of itself a word on the tab's. Off, it is told, as ever
+  {
+    const cat = { defaultModel: { label: 'Sonnet 5.6', model: 'claude-sonnet-resolved', description: 'Balanced', efforts: FOUR, defaultEffort: '' }, models: claude.models, commands: [] };
+    const r = install(undefined, { catalogs: { claude: cat } }); await flush();
+    const w = fakeView(); r.registered['perch.main'].resolveWebviewView(w.view); w.fire({ type: 'ready' }); await flush();
+    w.fire({ type: 'new', kind: 'claude' }); const id = w.lastTabs().active, home = w.tab(id).profile.id, to = r.perch.profileIdForWay('bedrock');
+    const choose = (mod, effort) => w.fire({ type: 'setChoice', sid: id, model: mod, effort }), toggle = (on) => w.fire({ type: 'setFast', sid: id, value: on }), move = (p) => w.fire({ type: 'setProfile', sid: id, id: p });
+    const said = () => w.events(id).filter((ev) => ev.kind === 'note' && /^Fast mode/.test(ev.text)).map((ev) => ev.text);
+    let read = 0;
+    /** The tab's fast mode, as chosen and as its process says it stands; and, since last read here, what process `p` was told and what was said of it */
+    const now = (p) => { const lines = said().slice(read); read += lines.length; return [w.tab(id).fast, w.tab(id).fastState, told(p), lines]; };
+    choose('fable', 'high');
+    w.fire({ type: 'send', sid: id, text: 'hold this turn' }); const p = last();
+    move(to); await flush();
+    choose('opus', 'low'); toggle(true);
+    assert.deepStrictEqual(now(p), [true, '', [], [WAITS.on]]);
+    for (const state of ['off', 'on']) {
+      p.emit({ kind: 'fast', state, why: '' }); p.emit({ kind: 'model', id: 'claude-haiku-resolved' });   // which draws the tab
+      assert.deepStrictEqual(now(p), [true, '', [], []], state);
+    }
+    choose('fable', 'low');
+    assert.deepStrictEqual(now(p), [true, '', [], []], 'kept, on another model that has it too');
+    choose('', 'low');
+    assert.deepStrictEqual(now(p), [false, '', [['fast', false]], [WAITS.off]], 'not on default there, which is Sonnet, whatever this process runs');
+    choose('opus', 'low'); toggle(true); now(p);
+    p.emit({ kind: 'fast', state: '', why: 'error', text: 'not now' });
+    assert.deepStrictEqual(now(p), [true, '', [], [unsure(' (not now)')]], 'a turn-off it did not take is said, as ever');
+    w.fire({ type: 'send', sid: id, text: 'and this' }); p.finish(); await flush(); await flush();
+    assert.deepStrictEqual([p.sent.length, p.disposed, now(p)], [2, true, [true, '', [], []]]);
+    w.fire({ type: 'send', sid: id, text: 'go on' }); await flush(); const q = last();
+    assert.deepStrictEqual([q !== p, q.o.model, q.o.effort, q.o.fast], [true, 'opus', 'low', true], 'the next process starts with it');
+    // the move called off: the tab stays with its process, both at standard speed; and it is told again from then on
+    w.fire({ type: 'send', sid: id, text: 'hold this one' });
+    move(home); await flush(); choose('opus', 'low'); toggle(true); now(q);
+    move(to); await flush();
+    assert.deepStrictEqual(now(q), [false, '', [['fast', false]], [WAITS.off]]);
+    toggle(true);
+    assert.deepStrictEqual(now(q), [true, '', [['fast', true]], [WAITS.on]]);
+    r.perch.dispose();
+  }
+
   // ---- a profile with a model list of its own (a sign-in in a folder of its own): the subscription's stands in until
   // its own has come; when that has no fast mode for the tab's model, the tab lets it go: saved so, and its process told
   {
@@ -691,6 +734,60 @@ const WAITS = { on: 'Fast mode starts when this turn ends. ' + COST, off: 'Fast 
     await flush(); await flush();
     assert.deepStrictEqual([w.tab('f').fast, 'fast' in saved('f', r), told(p), told(p0)], [false, false, [['fast', false]], []]);
     assert.deepStrictEqual(w.events('f').filter((ev) => ev.kind === 'note' && /^Fast mode/.test(ev.text)).map((ev) => ev.text), [NEXT, WAITS.off], 'its turn still runs, and goes on as it began: said');
+    r.perch.dispose();
+  }
+  // a reload with tabs saved in fast mode, at an effort: the subscription's list comes first, with fewer efforts and no
+  // fast mode. A tab on it lets go of both, one whose profile is gone too. One with a list of its own on its way (a
+  // folder of its own, an API key) is not judged by the one that stands in, whatever happens to it meanwhile, nor as
+  // another profile's comes, but by its own; a pick made from the one that stands in is judged by that
+  {
+    const HOME_P = { id: 'p-0', name: 'claude (personal)', vendor: 'claude', way: 'signIn', folder: '~/.claude' };
+    const WORK = { id: 'p-1', name: 'Work', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' };
+    const KEY = { id: 'p-5', name: 'Anthropic API key', vendor: 'claude', way: 'apiKey', keyFile: path.join(process.env.HOME, 'fast-key') };
+    fs.writeFileSync(KEY.keyFile, 'sk-ant-fast\n');
+    const on = (id, p, more) => Object.assign({ id, kind: 'claude', title: id, titled: true, location: 'sidebar', profile: p.id, model: 'opus', effort: 'max', fast: true }, more);
+    const less = (e) => { const o = Object.assign({}, e, { efforts: ['low', 'high'] }); delete o.fast; return o; };
+    const LESS = { defaultModel: less(claude.defaultModel), models: claude.models.map(less), commands: [] };
+    const come = {}, held = (which) => new Promise((res) => { come[which] = async (cat) => { res(cat); await flush(); await flush(); }; });
+    // Codex has one list for all its profiles, Bedrock's too: its tab is held to that as it comes
+    const CODEX_BED = { id: 'p-b', name: 'Codex on Bedrock', vendor: 'codex', way: 'bedrock' };
+    const x9 = { id: 'x9', kind: 'codex', title: 'x9', titled: true, location: 'sidebar', profile: CODEX_BED.id, model: 'gpt-5.5', effort: 'minimal' };
+    const r = install({ [STATE]: { active: 'h', counters: { claude: 7, codex: 1 }, sessions: [on('g', { id: 'p-gone' }), on('h', HOME_P), on('w', WORK), on('k', KEY), on('d', KEY, { model: '' }), on('m', KEY), on('c', KEY), x9] } },
+      { profiles: { version: 1, profiles: [HOME_P, WORK, KEY, CODEX_BED], last: { claude: 'p-0', codex: null } },
+        globals: { [CHOICES]: { 'p-5': { model: 'fable', effort: 'max' } } },
+        catalogs: { claude: (o) => held(o.env.CLAUDE_CONFIG_DIR ? 'work' : o.env.ANTHROPIC_API_KEY ? 'key' : 'window') } }); await flush();
+    const w = fakeView(); r.registered['perch.main'].resolveWebviewView(w.view); w.fire({ type: 'ready' }); await flush(); await flush();
+    assert.deepStrictEqual(Object.keys(come).sort(), ['key', 'window', 'work'], 'each list is asked for');
+    assert.deepStrictEqual([w.tab('x9').model, w.tab('x9').effort, saved('x9', r).effort], ['gpt-5.5', '', ''], 'an effort GPT-5.5 doesn\'t take there: gone');
+    const KEPT = ['max', true, true], GONE = ['', false, false];
+    const one = (id) => [w.tab(id).effort, w.tab(id).fast, saved(id, r).fast === true], how = () => ['g', 'h', 'w', 'k'].map(one);
+    await come.window(LESS);
+    assert.deepStrictEqual(how(), [GONE, GONE, KEPT, KEPT], 'the subscription\'s: the tabs on it let both go');
+    // no tab asks before its list is on its way; one that did would find it not here, as on the way
+    assert.strictEqual(r.perch.standsIn(Object.assign({}, KEY, { id: 'p-6' })), true, 'a key whose list nobody has asked for');
+    // the key's own still on its way: a process started, and let go
+    w.fire({ type: 'send', sid: 'k', text: 'hi' }); await flush(); const pk = last();
+    r.perch.get('k').restart();
+    assert.deepStrictEqual([pk.o.effort, pk.o.fast, pk.disposed, one('k'), saved('k', r).effort], ['max', true, true, KEPT, 'max'], 'its process goes: the tab keeps both');
+    // on default, one that says which model that is: a model with fewer in the list that stands in
+    w.fire({ type: 'send', sid: 'd', text: 'hi' }); await flush(); const pd = last();
+    pd.emit({ kind: 'model', id: 'claude-haiku-resolved' });
+    assert.deepStrictEqual([one('d'), told(pd)], [KEPT, []], 'its process says it runs Haiku: nothing is said of what that takes yet');
+    // a tab made on the key, on what was last chosen there
+    w.fire({ type: 'new', kind: 'claude', profile: 'p-5' }); const made = w.lastTabs().active;
+    assert.deepStrictEqual([w.tab(made).profile.id, w.tab(made).model, w.tab(made).effort], ['p-5', 'fable', 'max']);
+    // an effort Claude Code has no word for is none of any list's, as with no list at all
+    r.perch.get(made).effort = 'most'; r.perch.get(made).reconcile();
+    assert.strictEqual(r.perch.get(made).effort, '');
+    // a pick is made from the list that stands in, and is held to what it offers
+    w.fire({ type: 'setModel', sid: 'm', value: 'haiku' });
+    w.fire({ type: 'setChoice', sid: 'c', model: 'sonnet', effort: 'max' });
+    assert.deepStrictEqual([one('m'), one('c')], [GONE, GONE], 'no effort, or not that one, and no fast mode there');
+    await come.work(LESS);
+    assert.deepStrictEqual(how(), [GONE, GONE, GONE, KEPT], 'Work\'s: Work\'s tab does');
+    await come.key(claude);
+    assert.deepStrictEqual(how(), [GONE, GONE, GONE, KEPT], 'the key\'s, which has both: kept');
+    assert.deepStrictEqual([one('d'), told(pd)], [GONE, [['effort', ''], ['fast', false]]], 'Haiku has neither there: both go, and its process is told');
     r.perch.dispose();
   }
 

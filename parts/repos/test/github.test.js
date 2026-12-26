@@ -155,6 +155,45 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
     assert.strictEqual((await rejects(createClient({ fetch: fakeFetch(() => response(500, { message: 'boom' })), token: async () => TOKEN })
       .hasBranch('acme', 'widgets', 'main'))).kind, 'other');
   }
+  // branchTip, for the ↓ on a repo's row: the branch's newest commit, asked with the one had here, so that nothing new is
+  // a 304 (which GitHub doesn't count); null for a branch GitHub hasn't, or a repo it hasn't
+  {
+    const HAVE = 'a'.repeat(40), NEW = 'b'.repeat(40);
+    const f = fakeFetch(() => response(304, ''));
+    const tip = (fetch, name, have) => createClient({ fetch, token: async () => TOKEN }).branchTip('acme', 'widgets', name, have);
+    assert.strictEqual(await tip(f, 'release/2026.1', HAVE), HAVE, '304: the one had here is still the newest');
+    assert.strictEqual(f.calls[0].url, 'https://api.github.com/repos/acme/widgets/commits/heads/release/2026.1', 'by its ref, the slash kept: a tag of the name is another');
+    const h = f.calls[0].opts.headers;
+    assert.deepStrictEqual([h.Accept, h['If-None-Match'], h.Authorization], ['application/vnd.github.sha', `"${HAVE}"`, 'Bearer ' + TOKEN]);
+    assert.strictEqual(await tip(fakeFetch(() => response(200, NEW + '\n')), 'develop', HAVE), NEW);
+    await tip(f, 'feat/#12', HAVE);
+    assert.ok(f.calls[1].url.endsWith('/commits/heads/feat/%2312'), 'a # in its name is not the end of the address');
+    // with none had here, it is asked with no condition, and a 304 nothing asked for is an error, never an answer
+    const plain = fakeFetch(() => response(200, NEW));
+    assert.strictEqual(await tip(plain, 'develop'), NEW);
+    assert.ok(!('If-None-Match' in plain.calls[0].opts.headers));
+    assert.strictEqual((await rejects(tip(fakeFetch(() => response(304, '')), 'develop'))).status, 304);
+    // no such branch is a 422, no such repo a 404, an empty one a 409
+    for (const [status, message] of [[422, 'No commit found for SHA: heads/gone'], [404, 'Not Found'], [409, 'Git Repository is empty.']]) {
+      assert.strictEqual(await tip(fakeFetch(() => response(status, { message })), 'gone', HAVE), null, String(status));
+    }
+    // anything else is an error of its kind; an answer that is no commit is none
+    for (const [status, kind] of [[401, 'auth'], [429, 'rate'], [500, 'other']]) assert.strictEqual((await rejects(tip(fakeFetch(() => response(status, { message: 'x' })), 'develop', HAVE))).kind, kind);
+    const odd = await rejects(tip(fakeFetch(() => response(200, '<html>sign in</html>')), 'develop', HAVE));
+    assert.deepStrictEqual([odd.kind, odd.status], ['other', 200]);
+  }
+  // commitsAhead: how many commits `head` has that `base` hasn't, as GitHub counts them, asked with no files or commits of
+  // theirs (its second page); null when it doesn't know one of them
+  {
+    const A = 'a'.repeat(40), B = 'b'.repeat(40);
+    const ahead = (fetch) => createClient({ fetch, token: async () => TOKEN }).commitsAhead('acme', 'widgets', A, B);
+    const f = fakeFetch(() => response(200, { status: 'ahead', ahead_by: 117, behind_by: 0, total_commits: 117, commits: [] }));
+    assert.strictEqual(await ahead(f), 117);
+    assert.strictEqual(f.calls[0].url, `https://api.github.com/repos/acme/widgets/compare/${A}...${B}?per_page=1&page=2`);
+    assert.strictEqual(await ahead(fakeFetch(() => response(404, { message: 'Not Found' }))), null, 'a commit GitHub has never seen');
+    assert.strictEqual(await ahead(fakeFetch(() => response(200, {}))), null, 'an answer with no count');
+    assert.strictEqual((await rejects(ahead(fakeFetch(() => response(500, { message: 'boom' }))))).kind, 'other');
+  }
   // listBranches, behind Another branch…: every page, in GitHub's order, the names git accepts only, at most max
   {
     const page2 = 'https://api.github.com/repos/acme/widgets/branches?per_page=100&page=2';

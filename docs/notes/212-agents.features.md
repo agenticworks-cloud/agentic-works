@@ -143,9 +143,11 @@ said, the mark going being all there is.
 (`supportsFastMode`, kept as `fast` on the catalog's entries by `src/models.js`): on 2026-12-22,
 Fable 5.2, Opus 5.5 and Opus 5. None on Bedrock, and none on a gateway, whose list is not Claude
 Code's. A sign-in has its own list: the window's on `~/.claude`, and one loaded for it in a folder
-of its own. An Anthropic API key's tabs choose from the window's list too (`profileCatalog`),
-which is not asked of the key's organization: the toggle can show where the key is refused fast
-mode, which is then said (below), or be missing where the key would have it.
+of its own. An Anthropic API key has its own too, loaded on that key (`profileCatalog`; until
+2026-12-24 its tabs chose from the window's). Whether Claude Code leaves fast mode out of that list
+for a key whose organization has none isn't known: only a made-up key was tried, where Anthropic
+couldn't be asked. So the toggle can still show where the key is refused fast mode, which is then
+said (below).
 
 **The tab's own.** Fast mode belongs to the tab (`Session.fast`). It is saved with the tab, so it
 comes back after a reload with the tab's model and effort. It is no part of the profile's choice
@@ -177,7 +179,12 @@ things read in the Claude Code 2.1.321 program shape this, none tried against th
   The program's handler does not read so, and the agent then passed on a stale `off` from a turn
   begun before a click, which the tab took for a refusal.)
 
-A process that has ended is asked nothing: the next one starts as the tab has it.
+A process that has ended is asked nothing: the next one starts as the tab has it. Nor is one the tab
+leaves told that fast mode is on (another profile picked during a turn, `Session.leaving`): a turn
+queued in it would run fast on the account left, and be billed there. The next process starts with
+it, and what the one left says of fast mode is no word on the tab's, save that it could not turn it
+off ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 8; until 2026-12-24 it
+was told, and its refusal turned off the tab's).
 
 **How it stands.** Claude Code says how fast mode stands on `system`/`init`, the first message of
 each turn, and on each `result` (`fast_mode_state`: `on`, `cooldown`, `off`, with
@@ -252,11 +259,13 @@ mode on an API key it reads low. On a subscription fast mode is billed to usage 
 footer shows that spend only for a plan with no window ([note 230](230-profiles.how-a-tab-connects.md)): for a plan
 with windows it is not in the footer.
 
-**A model list that changes.** When a tab's list comes, or comes again, without fast mode for the
-tab's model (a profile's own list, after the subscription's stood in for it; `Agents: Refresh
-Model Lists`), the tab lets fast mode go, saved so, its process is told, and where a turn runs it
-is said (above). Until a list has come, a saved tab is as it was saved. A list open in the page is
-not drawn again while it is open.
+**A model list that changes.** When a tab's own list comes, or comes again (`Agents: Refresh Model
+Lists`, or its profile changed), without fast mode for the tab's model, the tab lets fast mode go,
+saved so, its process is told, and where a turn runs it is said (above). Until that list has come, a
+tab keeps the fast mode, and the effort, it had: the window's list, which stands in for a profile's
+own until then, judges only a model picked from it. Until 2026-12-24 it also decided what a saved tab
+kept, so a tab on a sign-in in a folder of its own could lose both at a reload, where the account on
+`~/.claude` has less. A list open in the page is not drawn again while it is open.
 
 ### The cache clock
 
@@ -1076,7 +1085,7 @@ it: SECURITY.md's [What leaves the machine](../../SECURITY.md#what-leaves-the-ma
 | Data | Destination |
 | --- | --- |
 | Conversations | Each vendor, through its own agent |
-| Each agent's own side traffic (feature flags, telemetry, error reports, update checks) | Its vendor, as the agent is configured. Perch changes that in one case: a Claude tab on the subscription, taken off a gateway the machine pins, runs without the gateway's switch-off of that traffic, because with the switch on Claude Code lists out-of-date models ([Backend-correct tabs, 5](213-agents.quality-and-open-work.md#backend-correct-tabs-0655-subscription--gateway--api-first-class)). A switch the machine's own environment exports is kept |
+| Each agent's own side traffic (feature flags, telemetry, error reports, update checks) | Its vendor, as the agent is configured. Perch changes that in one case: a Claude tab on the subscription runs without a switch-off of that traffic in `~/.claude/settings.json`, as a gateway's setup puts there, because with the switch on Claude Code lists out-of-date models ([Backend-correct tabs, 5](213-agents.quality-and-open-work.md#backend-correct-tabs-0655-subscription--gateway--api-first-class)). Where that file pins a gateway, so do a tab on an API key and the process that reads the window's list of models. A switch the machine's own environment exports is kept |
 | Usage query | Anthropic |
 | Audio | Nowhere. From the UI machine to the workspace machine over VS Code's connection, and no further |
 | Codex usage, cost-mode figures | Nowhere |

@@ -31,9 +31,9 @@ function mapError(e, phase, product = 'Jira') {
   return fail('failed', (e && e.message) || 'Failed');
 }
 
-// The shared guard: exclusive per key (flag set before any await) and a guarded send that never resends.
+// The shared guard: exclusive per key (flag set before any await), a guarded send that never resends, and a new comment.
 // `noun` is only for the busy message; `map(e)` may turn a known error into a Result before mapError.
-function makeGuard({ product = 'Jira', noun = 'ticket' } = {}) {
+function makeGuard({ product = 'Jira', noun = 'ticket', now = Date.now } = {}) {
   const busy = new Set();
 
   // Runs fn as the only write to key. The flag is set before any await and cleared in finally.
@@ -63,11 +63,38 @@ function makeGuard({ product = 'Jira', noun = 'ticket' } = {}) {
     return done(sent);
   }
 
-  return { busy, exclusive, guarded };
+  /**
+   * A new comment, or a reply.
+   * @param o.since    of one sent again, by Retry or by its button: the time of the newest comment there was at its first
+   *                   try, in ms. That one may have gone out, its answer lost: with one of his with its words there since
+   *                   then nothing is sent, nor while that can't be looked up.
+   * @param o.those()  reads the comments it would be among: { id, … }
+   * @param o.his(c)   whether one of them is his, with its words
+   * @param o.at(c)    when one was made, as the site gives it
+   * @param o.send()   sends it
+   */
+  const add = (key, { since, those, his, at, send }) => exclusive(key, async () => {
+    let before = new Set();
+    try {
+      const list = await those(), out = since !== undefined && list.find((c) => his(c) && Date.parse(at(c)) > since);
+      if (out) return { ok: true, value: out };
+      before = new Set(list.map((c) => c.id));
+    } catch (e) { if (since !== undefined) return mapError(e, 'write', product); /* a first try goes out with no snapshot */ }
+    return guarded({
+      send,
+      verify: async () => {
+        const hit = (await those()).find((c) => !before.has(c.id) && his(c) && Math.abs(now() - Date.parse(at(c))) <= OWN_COMMENT_WINDOW_MS);
+        return hit ? { ok: true, value: hit } : null;
+      },
+      done: (c) => ({ ok: true, value: c }),
+    });
+  });
+
+  return { busy, exclusive, guarded, add };
 }
 
-function createWriter({ api, meId, now = Date.now }) {
-  const { busy, exclusive, guarded } = makeGuard();
+function createWriter({ api, meId, now }) {
+  const { busy, exclusive, guarded, add } = makeGuard({ now });
 
   const readBack = async (fn) => { try { return await fn(); } catch (_) { return null; } };
   const conflict = () => fail('conflict', 'Changed in Jira since you opened it');
@@ -85,25 +112,10 @@ function createWriter({ api, meId, now = Date.now }) {
       }));
     },
 
-    addComment(key, adf) {
-      return exclusive(key, async () => {
-        let before = new Set();
-        try { before = new Set((await api.comments(key)).comments.map((c) => c.id)); } catch (_) { /* proceed with no snapshot */ }
-        return guarded({
-        send: () => api.addComment(key, adf),
-        verify: async () => {
-          const { comments } = await api.comments(key);
-          const t = now();
-          const hit = comments.find((c) => {
-            const age = t - Date.parse(c.created);
-            return !before.has(c.id) && c.author && c.author.accountId === meId && Math.abs(age) <= OWN_COMMENT_WINDOW_MS && sameAdf(c.body, adf);
-          });
-          return hit ? { ok: true, value: hit } : null;
-        },
-        done: (c) => ({ ok: true, value: c }),
-        });
-      });
-    },
+    addComment: (key, adf, since) => add(key, {
+      since, those: async () => (await api.comments(key)).comments, send: () => api.addComment(key, adf),
+      his: (c) => !!c.author && c.author.accountId === meId && sameAdf(c.body, adf), at: (c) => c.created,
+    }),
 
     editComment(key, id, adf, loadedBody) {
       return exclusive(key, () => guarded({
@@ -141,4 +153,4 @@ function createWriter({ api, meId, now = Date.now }) {
   };
 }
 
-module.exports = { createWriter, makeGuard, mapError, fail, OWN_COMMENT_WINDOW_MS };
+module.exports = { createWriter, makeGuard, mapError, fail };

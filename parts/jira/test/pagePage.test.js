@@ -3,9 +3,10 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
+const { keptDrafts, shown, sendTo } = require('./keptDrafts');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'page.js'].map(read)];
+const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map(read)];
 const SITE = 'https://example.atlassian.net';
 const RULES = { site: SITE, pages: true, projects: ['PLAT'] };
 
@@ -44,19 +45,27 @@ function vscodeOpens(w) {
   return opened;
 }
 
-function page() {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
-  const w = dom.window; const posted = []; let saved;
+/** The page as the host makes it, its Confluence page, its tab's title and its workspace's word (`here`) on the body.
+ *  `state`: what VS Code kept for it over a reload; `storage` and `shared`: what the window, and every window, keeps for
+ *  its pages, refused without. */
+function page({ state, tab = 'Confluence', here = 'w1', storage, shared } = {}) {
+  const dom = new JSDOM(`<!doctype html><body data-kind="jay.page" data-tab="${tab}" data-here="${here}" data-page="1001"></body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window; const posted = []; const scrolled = []; let saved = state;
+  if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
+  if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
+  w.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };   // jsdom has no layout, nor this
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   for (const s of SCRIPTS) w.eval(s);
-  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+  const send = sendTo(w);
   const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   const of = (type) => posted.filter((m) => m.type === type);
-  return { w, d: w.document, posted, send, click, of, saved: () => saved, q: (s) => w.document.querySelector(s), opened };
+  return { w, d: w.document, posted, send, click, of, saved: () => saved, q: (s) => w.document.querySelector(s), opened, scrolled };
 }
 const viewIn = (el) => el.querySelector('.jay-editor').pmView;
 const typeInto = (view, text) => view.dispatch(view.state.tr.insertText(text));
+/** Has an editor of one paragraph say `text`. */
+const retype = (view, text) => view.dispatch(view.state.tr.insertText(text, 1, view.state.doc.content.size - 1));
 
 test('the header shows the path, title, author and updated time, and Open in Confluence', () => {
   const x = page();
@@ -285,7 +294,7 @@ test('no Confluence text through innerHTML: an <img onerror> title and names sta
   assert.match(x.q('.body').textContent, /<script>/);
   x.click(x.q('.page-edit'));
   assert.strictEqual(x.q('.title-input').value, evil);
-  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(SCRIPTS[3]), 'the page script never uses innerHTML');
+  assert.ok(!SCRIPTS.slice(2).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
 });
 
 const cm = (id, who, text, o = {}) => ({ id, kind: 'footer', authorId: who, createdAt: '2026-11-02T10:00:00.000Z', version: 1, adf: doc(p(t(text))), replies: [], ...o });
@@ -339,7 +348,7 @@ test('adding a comment posts comment { adf }, pending disables it, ok clears the
   assert.match(box.querySelector('.status-msg').textContent, /Offline/);
   assert.match(viewIn(box).state.doc.textContent, /Hi team/, 'the draft is kept');
   x.click(box.querySelector('.retry'));
-  assert.deepStrictEqual(x.of('comment')[1], x.of('comment')[0]);
+  assert.deepStrictEqual(x.of('comment')[1], { ...x.of('comment')[0], since: 0 }, 'the same, for the host to look for first');
   x.send({ type: 'result', op: 'comment', result: { ok: true, value: {} } });
   assert.strictEqual(viewIn(box).state.doc.textContent, '');
   assert.deepStrictEqual(x.of('editing').pop(), { type: 'editing', on: false });
@@ -525,4 +534,105 @@ test('open chat: the footer shows only with chat: true, clicks post openChat, no
   y.send(render());
   y.send({ type: 'chat', chat: true });
   assert.strictEqual(y.d.querySelector('.footer').hidden, false);
+});
+
+// ---- what he has open in the tab outlasts its page
+const words = (text) => doc(p(t(text)));
+/** The page's comments: Bo's with a reply of Ann's under it, and inline, one of hers and one of Bo's. `o`: other words in
+ *  one, by its id, and so its next version; null for the comment gone. `under`: one more reply, by the comment it is under. */
+function withComments(o = {}, under = {}) {
+  const c = (id, who, version, text, more) => (o[id] === null ? [] : [cm(id, who, o[id] || text, { ...more, version: o[id] ? version + 1 : version, replies: [...((more && more.replies) || []), ...(under[id] || [])] })]);
+  return {
+    footer: c('c1', 'acc-bo', 1, 'Looks good', { replies: c('c2', 'acc-ann', 3, 'Thanks') }),
+    inline: [...c('i1', 'acc-ann', 5, 'Mine inline', { kind: 'inline', quote: 'Hi' }), ...c('i2', 'acc-bo', 1, 'Typo?', { kind: 'inline', quote: 'Yo' })],
+  };
+}
+const one = (sel) => (x) => x.q(sel);
+/** A text in an editor, `box` its element, with its buttons in the same `part` of the page. */
+const inEditor = (box, part, button = '.save') => ({
+  box, type: (x, text) => retype(box(x).pmView, text), said: (x) => box(x).pmView.state.doc.textContent,
+  button: (x) => box(x).closest(part).querySelector(button), close: (x) => x.click(box(x).closest(part).querySelector('.cancel')),
+});
+const WHO = { him: 'acc-ann', other: 'acc-bo', nobody: null };
+/** The page with one more comment: under the comment `id`, or, with none, a new one. */
+const oneMore = (id, kind) => ({ text, by = 'him', at, adf = words(text) }) => {
+  const c = cm('c99', WHO[by], text, { kind, createdAt: at, adf });
+  if (id) return withComments({}, { [id]: [c] });
+  const all = withComments(); return { ...all, footer: [...all.footer, c] };
+};
+const V13 = { number: 13, authorId: 'acc-bo', createdAt: '2026-11-03T10:00:00.000Z' };
+const editOf = (id, kind, base, was) => ({
+  ...inEditor(one(`[data-comment-id="${id}"] .comment-edit .jay-editor`), '.comment-edit'), op: 'comment:' + id, start: (x) => x.click(x.q(`[data-comment-id="${id}"] .edit`)),
+  kept: (text) => ({ edits: { [id]: { adf: words(text), base, loaded: words(was), kind } } }),
+  sent: (text, over) => ({ type: 'editComment', id, kind, adf: words(text), base: over ? base + 1 : base, loaded: words(over || was) }),
+  has: (text) => withComments({ [id]: text }), gone: withComments({ [id]: null }),
+});
+const replyTo = (id, kind) => ({
+  ...inEditor(one(`[data-comment-id="${id}"] .comment-reply .jay-editor`), '.comment-reply'), op: 'reply:' + id, start: (x) => x.click(x.q(`[data-comment-id="${id}"] .reply-btn`)),
+  kept: (text) => ({ replies: { [id]: { adf: words(text), kind } } }), sent: (text) => ({ type: 'reply', parentId: id, kind, adf: words(text) }),
+  gone: withComments({ [id]: null }), landed: oneMore(id, kind), elsewhere: oneMore(null, 'footer'),
+});
+const KINDS = {
+  "the page's title": {
+    op: 'page', atTop: true, apart: true, box: one('.title-edit'), start: (x) => x.click(x.q('.page-edit')),
+    type: (x, text) => { x.q('.title-input').value = text; x.q('.title-input').dispatchEvent(new x.w.Event('input', { bubbles: true })); }, said: (x) => x.q('.title-input').value,
+    button: one('.page-body .save'), close: (x) => x.click(x.q('.page-body .cancel')), trimmed: true,
+    kept: (text) => ({ page: { title: text, adf: pg().adf, base: 12 } }), has: (text) => ({ page: { title: text, version: V13 } }),
+    sent: (text, over) => ({ type: 'save', title: text, adf: pg().adf, base: over ? 13 : 12 }),
+  },
+  "the page's text": {
+    ...inEditor(one('.page-body .jay-editor'), '.page-body'), op: 'page', atTop: true, blank: true, start: (x) => x.click(x.q('.page-edit')),
+    kept: (text) => ({ page: { title: 'Demo Home', adf: words(text), base: 12 } }), has: (text) => ({ page: { adf: words(text), version: V13 } }),
+    sent: (text, over) => ({ type: 'save', title: 'Demo Home', adf: words(text), base: over ? 13 : 12 }),
+  },
+  'a comment of hers': editOf('c2', 'footer', 3, 'Thanks'), 'an inline comment of hers': editOf('i1', 'inline', 5, 'Mine inline'),
+  'a reply': replyTo('c1', 'footer'), 'a reply to an inline comment': replyTo('i2', 'inline'),
+  'a new comment': {
+    ...inEditor(one('.new-comment .jay-editor'), '.new-comment', '.comment-btn'), op: 'comment', close: (x) => retype(x.q('.new-comment .jay-editor').pmView, ''),
+    kept: (text) => ({ comment: { adf: words(text) } }), sent: (text) => ({ type: 'comment', adf: words(text) }), landed: oneMore(null, 'footer'), elsewhere: oneMore('c1', 'footer'),
+  },
+};
+keptDrafts({
+  page, render: (o) => render({ ...withComments(), ...o }), bare: { footer: [], inline: [] }, item: { pageId: '1001' }, viewType: 'jay.page', kinds: KINDS,
+  theirs: { block: '.confluence-now', line: "Reloaded. Your draft is kept; Confluence's current version is shown with it. Save to apply your draft." },
+});
+
+test("a comment's Reload shows what Confluence answers, not what was there as another box is opened or closed meanwhile", () => {
+  const k = KINDS['a comment of hers'], other = KINDS['a reply'], x = page(), beside = () => shown(x.q('.comment-edit .confluence-now'));
+  x.send(render(withComments())); k.start(x); k.type(x, 'Half a sentence'); x.click(k.button(x));
+  x.send({ type: 'result', op: k.op, result: { ok: false, kind: 'conflict', message: 'Changed in Confluence since you opened it' } });
+  x.click(x.q('.comment-edit .reload'));
+  for (const what of ['start', 'close']) { other[what](x); assert.strictEqual(beside(), false, what); }
+  x.send(render(k.has('Theirs by now')));
+  assert.strictEqual(beside(), true);
+  assert.match(x.q('.comment-edit .confluence-now').textContent, /Theirs by now/);
+  x.click(k.button(x));
+  assert.deepStrictEqual(x.of('editComment').at(-1), k.sent('Half a sentence', 'Theirs by now'));
+});
+
+test('what was typed comes back on a page that is read-only by now, for it to be copied', () => {
+  for (const [name, k] of Object.entries(KINDS)) {
+    const x = page({ state: { pageId: '1001', ...k.kept('Half a sentence') } });
+    x.send(render({ ...withComments(), editable: false, readOnlyReason: "This sign-in can't edit Confluence" }));
+    assert.deepStrictEqual([shown(k.box(x)), k.said(x)], [true, 'Half a sentence'], name);
+    k.close(x);
+    x.send(render({ ...withComments(), editable: false, readOnlyReason: "This sign-in can't edit Confluence" }));
+    assert.deepStrictEqual([shown(k.box(x)), x.q('.page-edit').hidden, x.d.querySelectorAll('.reply-btn, .edit').length], [false, true, 0], name);
+  }
+});
+
+test('a draft begun from the version his own save had just made comes back as it was while Confluence still gives the one before', () => {
+  const x = page({ state: { pageId: '1001', page: { title: 'Demo Home', adf: words('Half a sentence'), base: 13 } } }); x.send(render());
+  assert.deepStrictEqual([shown(x.q('.confluence-now')), shown(x.q('.page-body .status-msg'))], [false, false]);
+  x.click(x.q('.page-body .save'));
+  assert.deepStrictEqual(x.of('save'), [{ type: 'save', title: 'Demo Home', adf: words('Half a sentence'), base: 13 }]);
+});
+
+test("while the page can't be read, what was typed is under a word on where", () => {
+  const box = (text) => ({ adf: words(text), base: 1, loaded: null, kind: 'footer' });
+  const x = page({ state: { pageId: '1001', page: { title: 'A title', adf: words('A text'), base: 12 }, edits: { c2: box('An edit'), i1: box('Another edit') }, replies: { c1: box('A reply'), i2: box('Another') }, comment: { adf: words('A comment') } } });
+  assert.deepStrictEqual([...x.q('.held').children].map((e) => e.textContent),
+    ['What you typed in the page', 'A title', 'A text', 'What you typed in a comment', 'An edit', 'What you typed in a comment', 'Another edit',
+      'What you typed in a reply', 'A reply', 'What you typed in a reply', 'Another', 'What you typed in a new comment', 'A comment']);
+  assert.deepStrictEqual([...x.d.body.children].slice(0, 2).map((e) => e.className), ['banner', 'held'], 'below what is said of the page');
 });

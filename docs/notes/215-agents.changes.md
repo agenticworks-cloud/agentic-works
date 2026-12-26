@@ -20,6 +20,7 @@ built and why, what was measured, and what is still open. Gannet's are in note [
 | [A session that moved into a worktree loads after a restart](#moved) | 2026-12-01: "when the sessin name has slash, it does not load up properly on restart of works" | `claudeWhere` in `src/sessionStore.js` |
 | [Claude Code's own commands go as typed, and IDE context is no name](#renamed) | 2026-12-01: not asked; found in a session's record, and built on his "yes" | `builtinCommand` in `src/models.js`, `send` in `src/extension.js`, `claudeTitle` in `src/sessionStore.js` |
 | [Each task in the background can be stopped on its own](#one-task) | 2026-12-18: "do we have no way to stop background work?" | `stopTask` in `src/claudeAgent.js` and `src/extension.js`, `taskList` in `src/webview.js` |
+| [A file named in a message is a link](220-tab.ui.md#files-named) (in note 220; works10, merged locally into main in `472a15b2` and included in 1.1.58) | 2026-12-25: "a referece to a file like /tmp/aw-space-folder.png, can we make it clickable" | `src/fileLinks.js`, `findFiles` in `src/extension.js` |
 
 A **card** is a prompt Claude Code waits on: a permission request (Allow, Always, Deny) or a question (its choices,
 or Skip). A "no" is Deny or Skip. The first change is about Claude tabs only: a Codex tab has no card that its turn
@@ -385,6 +386,7 @@ Perch still doesn't declare `perTaskStopAffordance`, so Stop does what the table
 | **A card docked until it is answered has not run in a VS Code window, nor with a real sub-agent's card** | The page and the host are tested against jsdom and a stand-in for VS Code (2026-12-22). That a process ending on its own takes its cards back is read in the Agent SDK's code (0.3.321), not run |
 | **No message was written in a Perch tab with a rendered file in front** | What the tabs report was read in a real window ([above](#rendered)), and the code is tested against a stand-in that reports the same. Perch itself was switched off in that window |
 | **Whether this is what Sean saw** | His own cancelled question was not found in the session records looked through (this machine, a remote one, the test home), so the match between the run above and his report is inferred |
+| **A file named in a message has not been clicked in a VS Code window, nor on a Mac or Windows** | The page ran in headless Chromium, and the host against a stand-in for VS Code (2026-12-25) |
 | **A PDF link** | Only a `.png` is tested. What a PDF opens in depends on what the window has for PDFs |
 | **A session that moved into a worktree is not in its folder's list of past sessions** | The list is the folder's records and its repository's worktrees', as the Agent SDK gives it, and as Claude Code's own list has it. The session [above](#moved) is listed from the repository's folder only (2026-12-01). An open tab on it is not affected |
 | **A restarted tab on a moved session has not run in a VS Code window** | The lookup ran against the real Agent SDK and Claude Code's real records, from the folder a tab asks from, but not through a reloaded window |

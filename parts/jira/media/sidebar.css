@@ -123,6 +123,22 @@ button.signin { margin: 8px; }
 .section.toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .section.toggle .loading { margin-left: 6px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--vscode-descriptionForeground); animation: pulse 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .section.toggle .loading { animation: none; } }
+/* the space's heading (Sean, 2026-12-25), where the space is picked too: its arrow is a button, and so is its name with
+   its ▾, which opens the list of spaces in its place. They look as the heading does, and stand where My pages' arrow
+   and name do. The name's button, which gets a background under the pointer, as a branch's does in Repos, reaches a
+   little past its words on each side; their rings are inside them, as the arrow is at the side bar's edge. A long name
+   is cut short, never its ▾, which is from another font: with that font's line it would make the heading higher. The
+   box ends where the search box above it does */
+.space-head button { padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; }
+.space-head button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.space-fold { margin-right: -3px; }
+.space-fold .twisty { margin-right: 0; }
+.space-fold:disabled { visibility: hidden; }
+.space-head .space-name { display: flex; align-items: baseline; min-width: 0; margin: -2px -3px; padding: 2px 3px; }
+.space-head .space-name:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+.space-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-head .caret { flex: none; margin-left: 4px; line-height: 1; }
+.space-head .picker { flex: 1; min-width: 0; margin-right: -4px; font-weight: 400; letter-spacing: normal; text-transform: none; cursor: default; }
 .row.more, .row.open-url { padding-left: 12px; color: var(--vscode-textLink-foreground); }
 .row.more.depth1 { padding-left: 20px; }
 .row.more.depth2 { padding-left: 28px; }
@@ -150,9 +166,10 @@ button.signin { margin: 8px; }
 .recent .col-summary, .recent .col-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: inherit; }
 .recent .col-ago { margin-left: auto; }
 
-/* Needs you */
-.section.needs-head { cursor: pointer; }
-.section .needs-line { margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+/* Needs you: its arrow over the start of its rows, and the gap that keeps its name off the arrow (it had none until
+   2026-12-25, and the arrow was on the name's first letter) */
+.section.needs-head { cursor: pointer; display: flex; gap: 6px; align-items: baseline; padding-left: 8px; }
+.section .needs-line { font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
 .row.needs-row { align-items: flex-start; }
 .needs-row .avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .needs-row .avatar img { width: 100%; height: 100%; object-fit: cover; }

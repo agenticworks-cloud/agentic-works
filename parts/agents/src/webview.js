@@ -10,6 +10,7 @@ const { WAY_LABELS } = require('./profiles');
 const { typed: typedTopic, TYPED } = require('./topic');
 const { FAST_COST } = require('./models');
 const { MENU, listLeft, besideRow } = require('./menuPlace');
+const { fileLinks } = require('./fileLinks');
 
 // which links are the Jira part's (note 411): this file's source is written into the page, which gets `self.jiraLinks`
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
@@ -208,6 +209,7 @@ ${glyphCss}
   .cp:hover { color: var(--vscode-foreground); }
   .tool { position: relative; }
   .md pre code { background: none; padding: 0; font-size: 12px; }
+  a.file { color: var(--vscode-textLink-foreground); text-decoration: none; } a.file:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
   .md a { color: var(--vscode-textLink-foreground); text-decoration: none; } .md a:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
   a.jira-key { color: var(--vscode-textLink-foreground); text-decoration: none; } a.jira-key:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
   .md blockquote { padding: 0 0 0 10px; border-left: 3px solid var(--vscode-textBlockQuote-border, var(--vscode-panel-border)); color: var(--vscode-descriptionForeground); }
@@ -302,6 +304,11 @@ ${glyphCss}
   #past .row:hover { background: var(--vscode-list-hoverBackground); }
   #past .row .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .row .w { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  /* the company's skill catalog: where a narrow side bar has no room for the whole row, the end of its line is cut, the
+     server's name, and the row's own name last of all. Its share of what is missing (1) comes to nothing beside 99999;
+     beside 1000 it was a fiftieth of a pixel, enough to cut it */
+  #past .row[data-cat] .t { flex-basis: auto; }
+  #past .row[data-cat] .w { flex: 0 99999 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .none { padding: 4px; }
   #past .settings { margin-top: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer; color: var(--vscode-descriptionForeground); }
   #past .settings:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
@@ -340,6 +347,25 @@ ${glyphCss}
     color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; outline: none; }
   .pop input.newname:focus { border-color: var(--vscode-focusBorder); }
   .pop input.newname::placeholder { color: var(--vscode-input-placeholderForeground); }
+
+  /* every session, in the "+" list's place (showAll): the way back and the search above, the sessions scrolling under them */
+  .pop.showall { display: flex; flex-direction: column; overflow: hidden; }
+  .pop.showall > :not(.allbox) { display: none; }
+  .allbox { display: flex; flex-direction: column; min-height: 0; }
+  .allbox .allhead { display: flex; align-items: center; flex: none; }
+  .allbox .allhead button { flex: none; width: 22px; height: 24px; margin-top: 2px; padding: 0; font: inherit; font-size: 16px; line-height: 20px; border: none; border-radius: 4px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
+  .allbox .allhead button:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+  .allbox .allhead input.newname { flex: 1; width: auto; min-width: 0; }
+  .allbox .list { overflow-y: auto; min-height: 0; max-height: 420px; }
+  .pop.profiles .it .ren svg { width: 11px; height: 11px; vertical-align: -1px; }
+  /* a row's ✎ and bin take no room till it is pointed at or has the focus: the names are cut enough as it is */
+  .allbox .it .ren { display: none; }
+  .allbox .it:hover .ren, .allbox .it:focus .ren { display: inline-block; }
+  .allbox .it.asking { cursor: default; }
+  .allbox .it.asking .ren { display: none; }
+  .allbox .sure button { font: inherit; margin: 3px 6px 1px 0; padding: 0 7px; border: none; border-radius: 3px; cursor: pointer; color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); background: var(--vscode-button-secondaryBackground, var(--vscode-toolbar-hoverBackground)); }
+  .allbox .sure button.yes { color: var(--vscode-button-foreground); background: var(--vscode-errorForeground); }
+  .allbox .sure button:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 
   /* composer: the message on top, the tools in a row beneath. Each kind of tab takes its own vendor's look. */
   #composer { --accent: #D97757; margin: 0 8px 4px; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 10px; background: var(--vscode-input-background); flex: none; display: flex; flex-direction: column; }
@@ -560,6 +586,7 @@ ${glyphCss}
     .code .cp, .tool .cp { opacity: 1; }
     #past .row .fork, #past .row .rename { visibility: visible; }
     .pop.profiles .it .ren { visibility: visible; }
+    .allbox .it .ren { display: inline-block; }
   }
 
   /* last on purpose: an author display rule (.pane is flex) would otherwise override the hidden attribute */
@@ -641,6 +668,8 @@ ${glyphCss}
   // the "+" list's "Go back to", in an editor tab: { rows, failed } as the host's recent gives them, rows null until then;
   // null in the sidebar, whose sessions are listed under its +
   let recent = null;
+  // every session, in that list's place (showAll): as recent, and end, how to end a rename or a question in one of its rows
+  let all = null;
   // a row of it pressed, and dragged once the pointer has moved (pressRow); the moves sent that the host hasn't answered
   // yet, and the last of them it could not save (profileMoved), the list not drawn over them; and whether Agentic Works'
   // Connections page is there, for the plug on Add's row
@@ -681,6 +710,7 @@ ${glyphCss}
     ring: '<svg viewBox="0 0 16 16"><circle class="track" cx="8" cy="8" r="6" fill="none"/><circle class="fill" cx="8" cy="8" r="6" fill="none" stroke-linecap="round"/></svg>',
     fork: '<svg viewBox="0 0 16 16"><circle cx="4.500" cy="3.500" r="1.600"/><circle cx="11.500" cy="3.500" r="1.600"/><circle cx="8" cy="12.500" r="1.600"/><path d="M4.500 5.100v1.400a1.500 1.500 0 0 0 1.500 1.500h4a1.500 1.500 0 0 0 1.500-1.500V5.100M8 8v2.900"/></svg>',
     copy: '<svg viewBox="0 0 16 16"><rect x="5.500" y="5.500" width="8" height="8" rx="1.500"/><path d="M10.500 3.500v-.5a1 1 0 0 0-1-1H3.500a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg>',
+    bin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4"/></svg>',
     plug: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.5v3M10 1.5v3"/><path d="M4 4.5h8V7a4 4 0 0 1-8 0z"/><path d="M8 11v3.5"/></svg>',
   };
   const MODES = {
@@ -697,6 +727,9 @@ ${glyphCss}
   ${renderMarkdown.toString()}
   const openTarget = (target) => vscode.postMessage({ type: 'open', target });
   const drawn = (text) => renderMarkdown(text, document, openTarget);
+  ${fileLinks.toString()}
+  // the files named in a message, each a link once the host has said it is there (note 220)
+  const fileMarks = fileLinks(document, (sid, paths) => vscode.postMessage({ type: 'findFiles', sid, paths }), openTarget);
   ${LINKS_SOURCE}
   // the Jira part's link rules, from the host: its projects' ticket keys in what is said open the ticket there, and a plain
   // click on a link to its site's tickets (and pages, while it shows them) opens it there too, going no further than the
@@ -744,7 +777,7 @@ ${glyphCss}
     if (str(i.file_path) || str(i.path) || str(i.notebook_path)) {
       const where = str(i.file_path) || str(i.path) || str(i.notebook_path);
       const at = i.offset ? ':' + i.offset + (i.limit ? '-' + (i.offset + i.limit) : '') : '';
-      return { title: name + (str(i.pattern) ? ' · ' + str(i.pattern) : ''), body: where + at, mono: true };
+      return { title: name + (str(i.pattern) ? ' · ' + str(i.pattern) : ''), body: where + at, mono: true, file: true };
     }
     if (str(i.pattern)) return { title: name, body: str(i.pattern) + (str(i.glob) ? '  (' + str(i.glob) + ')' : ''), mono: true };
     if (str(i.url)) return { title: name, body: str(i.url), mono: true };
@@ -914,10 +947,10 @@ ${glyphCss}
     for (const x of k === 'skills' ? list.filter((y) => y.catalog) : []) {
       const c = x.catalog, l = c.on && c.list ? c.list : null;
       const r = el('div', 'row item' + (c.on ? '' : ' off')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = ''; r.dataset.cat = '1';
-      r.title = [x.name, x.description].filter(Boolean).join('\\n');
+      r.title = [x.name, c.note, x.description].filter(Boolean).join('\\n');
       const tw = el('span', 'tw', l ? twisty(CATALOG) : '');
       if (l) r.addEventListener('click', () => flipNode(CATALOG, tw));
-      r.append(tw, el('span', 't', x.name), el('span', 'w', ['via ' + c.server, c.note].filter(Boolean).join(' · ')),
+      r.append(tw, el('span', 't', x.name), el('span', 'w', [c.note, 'via ' + c.server].filter(Boolean).join(' · ')),
         mkSwitch(!!c.on, x.name, (on) => { if (on) nodeOpen.add(CATALOG); vscode.postMessage({ type: 'catalogChoice', id: c.id, on }); }));
       rows.append(r);
       if (l) catalogRows(rows, l, c.open || []);
@@ -2352,8 +2385,8 @@ ${glyphCss}
   }
   function moveMenuItem(n, by) {
     // the rows that take the focus: those that can be picked, and a profile's a turn disables, which can still be renamed;
-    // and the "+" list's name box, above its rows
-    const box = n.closest('.pop'), rows = box ? [...box.querySelectorAll(':scope > .it, :scope > .newname')].filter((r) => r.tabIndex >= 0) : [];
+    // and the "+" list's name box, above its rows; with every session in its place (showAll), its search box and theirs
+    const box = n.closest('.pop'), every = n.closest('.allbox'), rows = every ? [...every.querySelectorAll('.find, .it')].filter((r) => !r.hidden) : box ? [...box.querySelectorAll(':scope > .it, :scope > .newname')].filter((r) => r.tabIndex >= 0) : [];
     const at = rows.indexOf(n); if (at < 0 || !rows.length) return;
     rows[(at + by + rows.length) % rows.length].focus();
   }
@@ -2377,7 +2410,7 @@ ${glyphCss}
     if (o.desc) n.append(el('span', 'd', o.desc));
     // a click in a row: its pick, but for a disabled row, or one whose name is being typed (renamable); either way the
     // click stays in the list
-    n.addEventListener('click', (e) => { e.stopPropagation(); if (o.disabled || n.classList.contains('editing')) return; closeMenu(); o.pick(); });
+    n.addEventListener('click', (e) => { e.stopPropagation(); if (o.disabled || n.classList.contains('editing') || n.classList.contains('asking')) return; if (!o.stay) closeMenu(); o.pick(); });
     n.addEventListener('keydown', (e) => {
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey) { e.preventDefault(); e.stopPropagation(); moveMenuItem(n, e.key === 'ArrowDown' ? 1 : -1); }   // with Alt, a profile's row moves (movable)
       else if ((e.key === 'ArrowLeft' || e.key === 'Escape') && n.closest('#submenu2')) { e.preventDefault(); e.stopPropagation(); closeSubmenu2(true); }
@@ -2463,7 +2496,7 @@ ${glyphCss}
   // opens it at the top right, the host asking (openNewTab) as for the editor tab's + (Sean, 2026-12-12)
   $add.addEventListener('click', (e) => { e.stopPropagation(); openNewTabMenu($add); });
   document.addEventListener('click', closeMenu);
-  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (submenu2) closeSubmenu2(true); else if (submenu) closeSubmenu(true); else if (menu) closeMenu(true); else if (dictating() && e.target !== $input) vscode.postMessage({ type: 'voiceCancel' }); });
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (submenu2) closeSubmenu2(true); else if (submenu) closeSubmenu(true); else if (allBox()) leaveAll(); else if (menu) closeMenu(true); else if (dictating() && e.target !== $input) vscode.postMessage({ type: 'voiceCancel' }); });
   window.addEventListener('resize', () => closeSubmenu());
   // from the keyboard, Enter or Space: the list, its name box focused
   $add.addEventListener('keydown', (e) => {
@@ -2569,7 +2602,7 @@ ${glyphCss}
           d.append(t);
         }
         if (thumbs.length) { const row = el('div', 'pics'); for (const t of thumbs) { const i = document.createElement('img'); i.src = t; i.alt = 'pasted image'; i.title = 'Click to see it larger'; i.addEventListener('click', () => { i.classList.toggle('big'); i.title = i.classList.contains('big') ? 'Click to shrink it' : 'Click to see it larger'; }); row.append(i); } d.append(row); }
-        d.promptText = m.text || ''; d.append(linkified(m.text)); ticketed(d); break; }
+        d.promptText = m.text || ''; d.append(linkified(m.text)); fileMarks.mark(sid, d); ticketed(d); break; }
       // a TL;DR made ahead, which Ask drew (note 630): his message "TL;DR", with what was read as its tag (as
       // attached files are named), and the lines as its answer, as plain text. One drawn and not sent yet (p.tldr)
       // gives way to it. It is no message of his: nothing for the box's history, no turn's work, no answer to copy
@@ -2579,16 +2612,17 @@ ${glyphCss}
         const a = add(p, 'assistant', ''); for (const l of Array.isArray(m.lines) ? m.lines : []) a.append(el('div', null, String(l)));
         p.tldr = [u, a]; break; }
       case 'delta': if (!p.live) p.live = add(p, 'assistant md live', ''); news(p); p.liveText += m.text; p.live.textContent = ''; p.live.append(drawn(p.liveText)); copyable(p.live); ticketed(p.live); break;
-      case 'text': { endLive(p); if (!m.sub) p.answer = m.text; const d = add(p, 'assistant md', ''); d.append(drawn(m.text)); copyable(d); ticketed(d); break; }
+      case 'text': { endLive(p); if (!m.sub) p.answer = m.text; const d = add(p, 'assistant md', ''); d.append(drawn(m.text)); copyable(d); fileMarks.mark(sid, d); ticketed(d); break; }
       case 'thinking': endLive(p); add(p, 'thinking', m.text.length > 400 ? m.text.slice(0, 400) + '…' : m.text); break;
       case 'tool_use': { endLive(p); if (m.name === 'AskUserQuestion' && m.input && Array.isArray(m.input.questions)) { answered(add(p, 'ask done', ''), m.input.questions, null); break; }   // the question itself follows, or its answers did
         // a call said again once it is known in full (a Codex web search, on completing) is drawn again in its own place
         const tv = toolView(m.name, m.input), was = m.update && m.id ? p.tools[m.id] : null, d = was || add(p, 'tool', '');
         if (was) d.textContent = '';
-        d.append(el('span', 'name', tv.title + (m.status ? ' · ' + m.status : '')), el('div', 'in' + (tv.mono ? ' mono' : ''), tv.body), copyButton(() => (tv.copy !== undefined ? tv.copy : commandOf(m.input)))); if (m.id) p.tools[m.id] = d; break; }
+        d.append(el('span', 'name', tv.title + (m.status ? ' · ' + m.status : '')), el('div', 'in' + (tv.mono ? ' mono' : ''), tv.body), copyButton(() => (tv.copy !== undefined ? tv.copy : commandOf(m.input)))); if (m.id) p.tools[m.id] = d; d.file = !!tv.file; break; }
       case 'tool_result': {
         const d = add(p, 'toolres' + (m.isError ? ' err' : ''), (m.text || '(no output)') + (m.truncated ? '\\n…' : ''));
         const a = p.tools[m.id]; if (a && a.nextSibling !== d) a.after(d);
+        if (a && a.file && !m.isError) fileMarks.whole(sid, a.querySelector('.in'));   // now, not at the call: a file it writes was not there yet
         if (d.scrollHeight > d.clientHeight + 1 || (m.text || '').split('\\n').length > 8) d.classList.add('more');
         d.addEventListener('click', () => { if (d.classList.contains('more') && !String(window.getSelection && window.getSelection()).length) d.classList.toggle('open'); });
         break;
@@ -3357,15 +3391,15 @@ ${glyphCss}
       }
       for (const kind of ['claude', 'codex']) if (!has[kind]) m.append(item(VNAME[kind] + ' tab', { mark: badge(kind), hint: 'no profile', pick: () => open({ type: 'new', kind }) }));
       if (!recent) return;
-      const all = item('All sessions…', { mark: el('span', '', '🔍'), title: 'Search, rename or delete any session of this folder', pick: () => vscode.postMessage({ type: 'history' }) });
-      all.dataset.id = '+all'; m.append(el('div', 'msep'), el('div', 'h', 'Go back to'), all);
-      recentRows(m, all);
+      const every = item('All sessions…', { mark: el('span', '', '🔍'), title: 'Search, rename or delete any session of this folder', stay: true, pick: showAll });
+      every.dataset.id = '+all'; m.append(el('div', 'msep'), el('div', 'h', 'Go back to'), every);
+      recentRows(m, every);
     });
   }
-  /** The sessions to go back to in the "+" list m, before its row all: what recent has now, in place of what was drawn. */
-  function recentRows(m, all) {
+  /** The sessions to go back to in the "+" list m, before its row every: what recent has now, in place of what was drawn. */
+  function recentRows(m, every) {
     for (const n of m.querySelectorAll(':scope > .past')) n.remove();
-    const put = (n) => { n.classList.add('past'); m.insertBefore(n, all); }, note = (text) => put(el('div', 'note', text));
+    const put = (n) => { n.classList.add('past'); m.insertBefore(n, every); }, note = (text) => put(el('div', 'note', text));
     if (!recent.rows) { note('Reading…'); return; }
     for (const p of recent.rows) {
       const title = p.title || '(untitled)', row = item(title, { mark: badge(p.kind), hint: p.when || '', title, pick: () => vscode.postMessage({ type: 'openRecent', key: p.key }) });
@@ -3381,8 +3415,148 @@ ${glyphCss}
     if (menuOwner !== 'newtab') return;
     // as wide as it opened, where it was placed: a long name is cut, and doesn't push it past the window's edge
     // (rounded up: a fraction less would cut the profile's name that made it so wide)
-    menu.style.boxSizing = 'border-box'; menu.style.width = Math.ceil(menu.getBoundingClientRect().width) + 'px';
+    keepWidth();
     recentRows(menu, menu.querySelector('[data-id="+all"]'));
+  }
+  function keepWidth() { const w = menu.getBoundingClientRect().width; if (w > 0) { menu.style.boxSizing = 'border-box'; menu.style.width = Math.ceil(w) + 'px'; } }
+  /**
+   * All sessions…, in the "+" list's place (Sean, 2026-12-24, of VS Code's box at the top of the window: "ugly. can we do
+   * in place?"), just as wide: ‹ back, a box to search, and every session of the folder, asked of the host each time. The
+   * list under it stays as it was, the name typed too, for ‹ or Escape. A row opens its session, or the tab it is open in;
+   * its ✎ (F2) makes its name a field, and its bin (Delete) asks in the row.
+   */
+  const allBox = () => (menu && menuOwner === 'newtab' ? menu.querySelector('.allbox') : null);
+  function showAll() {
+    if (!menu || menuOwner !== 'newtab' || allBox()) return;
+    closeSubmenu(); keepWidth();
+    all = { rows: null, failed: [], end: null };
+    const box = el('div', 'allbox'), head = el('div', 'allhead'), back = el('button', '', '‹'), find = el('input', 'newname find');
+    back.type = 'button'; back.title = 'Back'; back.setAttribute('aria-label', 'Back');
+    back.addEventListener('click', leaveAll);
+    find.type = 'text'; find.spellcheck = false; find.placeholder = 'Search sessions…'; find.setAttribute('aria-label', 'Search sessions');
+    find.addEventListener('input', findAll);
+    find.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') return;   // the page's: back to the list
+      e.stopPropagation();
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey) { e.preventDefault(); moveMenuItem(find, e.key === 'ArrowDown' ? 1 : -1); }
+      else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const first = [...box.querySelectorAll('.it')].find((r) => !r.hidden); if (first) first.click(); }
+    });
+    box.addEventListener('click', (e) => e.stopPropagation());   // none in it closes the list
+    head.append(back, find); box.append(head, el('div', 'list'));
+    menu.append(box); menu.classList.add('showall'); menu.scrollTop = 0;
+    drawAll(); find.focus();
+    vscode.postMessage({ type: 'allSessions' });
+  }
+  /** Back to the "+" list, its All sessions… row focused; drawn again if the profiles changed meanwhile (followNewTab). */
+  function leaveAll() {
+    const box = allBox(); if (!box) return;
+    box.remove(); menu.classList.remove('showall'); all = null;
+    menu.querySelector('[data-id="+all"]').focus();
+    followNewTab();
+  }
+  function gotAll(m) {
+    if (!allBox()) return;
+    all.rows = m.rows || []; all.failed = m.failed || [];
+    drawAll();
+  }
+  function drawAll() {
+    const list = allBox().querySelector('.list'), note = (text) => { const n = el('div', 'note', text); list.append(n); return n; };
+    list.textContent = ''; all.end = null;
+    if (!all.rows) { note('Reading…'); return; }
+    for (const p of all.rows) list.append(allRow(p));
+    note('No session matches.').classList.add('nomatch');
+    if (all.failed.length) note('The sessions of ' + all.failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ') + ' could not be read.');
+    else if (!all.rows.length) note('No past sessions in this folder.');
+    findAll();
+  }
+  /** Those with every word typed in their name, their agent's or "open". */
+  function findAll() {
+    const box = allBox(), words = box.querySelector('.find').value.toLowerCase().split(' ').filter(Boolean), none = box.querySelector('.nomatch');
+    if (!all.rows) return;
+    let shown = 0;
+    for (const r of box.querySelectorAll('.it')) { r.hidden = !words.every((w) => r.dataset.t.includes(w)); if (!r.hidden) shown++; }
+    none.hidden = shown > 0 || !all.rows.length;
+  }
+  const keyed = (key) => [...allBox().querySelectorAll('.it')].find((r) => r.dataset.id === 'all:' + key);
+  function allRow(p) {
+    const name = () => p.title || '(untitled)';
+    const row = item(name(), { mark: badge(p.kind), hint: [p.open ? 'open' : '', p.when].filter(Boolean).join(' · '), pick: () => vscode.postMessage({ type: 'openRecent', key: p.key }) });
+    const l = row.querySelector('.l'), nm = el('span', 'nm'), pen = el('button', 'ren', '✎'), bin = el('button', 'ren');
+    row.dataset.id = 'all:' + p.key; row.setAttribute('aria-keyshortcuts', 'F2 Delete');
+    row.named = () => { l.textContent = name(); row.title = name() + '\\n' + p.how; row.dataset.t = [name(), p.how, p.open ? 'open' : ''].join(' ').toLowerCase(); };
+    row.named();
+    bin.innerHTML = SVG.bin; pen.title = 'Rename this session (F2)'; bin.title = 'Delete this session (Delete)';
+    for (const b of [pen, bin]) { b.type = 'button'; b.tabIndex = -1; b.setAttribute('aria-hidden', 'true'); }
+    l.replaceWith(nm); nm.append(l, pen, bin);
+    /** One row at a time: what another is asking or has half typed goes, unsaved. */
+    const begin = (cls, end) => { if (all.end) all.end(); row.classList.add(cls); all.end = () => { all.end = null; row.classList.remove(cls); rowLine(row, ''); if (end) end(); }; };
+    const rename = () => {
+      const f = el('input'); f.type = 'text'; f.value = name(); f.maxLength = TYPED; f.spellcheck = false; f.setAttribute('aria-label', 'New name for ' + name());
+      begin('editing', () => f.remove());
+      nm.append(f); rowLine(row, 'Enter saves · Escape cancels');
+      f.addEventListener('click', (e) => e.stopPropagation());
+      // its keys are its own: not the row's, nor the list's Escape
+      f.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key !== 'Escape' && (e.key !== 'Enter' || e.isComposing)) return;
+        e.preventDefault();
+        const typed = f.value.trim();
+        if (e.key === 'Enter' && !typed) { rowLine(row, 'A name cannot be empty.', true); return; }
+        all.end(); row.focus();
+        if (e.key === 'Enter' && typed !== name()) { l.textContent = typed; vscode.postMessage({ type: 'renameListed', key: p.key, title: typed }); }
+      });
+      f.focus(); f.select();
+    };
+    row.ask = () => {
+      const vendor = p.kind === 'claude' ? 'Claude Code' : 'Codex';
+      begin('asking'); rowLine(row, 'Delete for good?' + (p.tab ? ' Its tab closes too.' : ''));
+      const d = row.querySelector(':scope > .d'), yes = el('button', 'yes', 'Delete'), no = el('button', '', 'Cancel');
+      const btns = el('div', 'sure'); btns.append(yes, no); d.append(btns); yes.type = no.type = 'button';
+      yes.title = vendor + "'s record of this session is removed from this machine and cannot be brought back.";
+      no.addEventListener('click', (e) => { e.stopPropagation(); all.end(); row.focus(); });
+      yes.addEventListener('click', (e) => {
+        e.stopPropagation(); all.end();
+        row.classList.add('asking'); rowLine(row, 'Deleting…'); row.focus();   // no click opens it till the host has answered (gotListed)
+        vscode.postMessage({ type: 'deleteListed', key: p.key, tab: !!p.tab });
+      });
+      d.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') { e.preventDefault(); no.click(); }
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); (e.target === yes ? no : yes).focus(); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.target.click(); }
+      });
+      no.focus();
+    };
+    const idle = () => !row.classList.contains('asking') && !row.classList.contains('editing');
+    pen.addEventListener('click', (e) => { e.stopPropagation(); if (idle()) rename(); });
+    bin.addEventListener('click', (e) => { e.stopPropagation(); if (idle()) row.ask(); });
+    row.addEventListener('keydown', (e) => { if (e.target !== row || (e.key !== 'F2' && e.key !== 'Delete') || !idle()) return; e.preventDefault(); e.stopPropagation(); if (e.key === 'F2') rename(); else row.ask(); });
+    return row;
+  }
+  /**
+   * What the host did with a rename or a delete there: { key, title } named so, { key, gone } deleted, { key, ask } a tab
+   * was opened on it since, so it is asked about again; error, why it couldn't be. The sessions to go back to follow.
+   */
+  function gotListed(m) {
+    if (recent && recent.rows) {
+      if (m.gone) recent.rows = recent.rows.filter((r) => r.key !== m.key);
+      else for (const r of recent.rows) if (r.key === m.key && m.title !== undefined) r.title = m.title;
+      if (menuOwner === 'newtab') recentRows(menu, menu.querySelector('[data-id="+all"]'));
+    }
+    if (!allBox() || !all.rows) return;
+    const p = all.rows.find((r) => r.key === m.key), row = keyed(m.key); if (!p) return;
+    if (m.gone) {
+      const had = row.contains(document.activeElement);
+      all.rows = all.rows.filter((r) => r !== p); row.remove(); findAll();
+      if (!all.rows.length) drawAll();
+      if (had) allBox().querySelector('.find').focus();
+      return;
+    }
+    if (m.title !== undefined) { p.title = m.title; row.named(); }
+    if (row.classList.contains('asking') && m.title === undefined) { row.classList.remove('asking'); rowLine(row, ''); }
+    if (m.ask) { p.tab = p.open = true; row.ask(); }
+    else if (m.error && row.querySelector('.sure')) { all.end(); rowLine(row, m.error.charAt(0).toUpperCase() + m.error.slice(1), true); row.focus(); }   // a rename that failed, the bin pressed since
+    else if (m.error) rowLine(row, m.error.charAt(0).toUpperCase() + m.error.slice(1), true);
   }
   /** The "+" list, opened by the user: its name box has the focus. back: with the sessions to go back to. */
   function openNewTabMenu(anchor, back) { recent = back ? { rows: null, failed: [] } : null; const m = newTabMenu(anchor); if (m) m.querySelector('.newname').focus(); return m; }
@@ -3392,7 +3566,7 @@ ${glyphCss}
    * profile's models.
    */
   function followNewTab() {
-    if (!menu || menuOwner !== 'newtab') return;
+    if (!menu || menuOwner !== 'newtab' || allBox()) return;   // with every session in its place, once back (leaveAll)
     const focused = (sel) => !!(document.activeElement && document.activeElement.closest(sel));
     if (JSON.stringify(profiles) !== newTabDrawn) {
       const anchor = menuAnchor, inside = focused('#menu, #submenu, #submenu2');
@@ -3453,8 +3627,11 @@ ${glyphCss}
   window.addEventListener('message', (e) => {
     const m = e.data; if (!m) return;
     if (m.type === 'tabs') { if (Array.isArray(m.profiles)) profiles = m.profiles; if (m.newTab && typeof m.newTab === 'object' && !Array.isArray(m.newTab)) newTab = m.newTab; applyTabs(m.tabs, m.active, m.single); forgetClosed(); followList(); followNewTab(); }
-    if (m.type === 'openNewTab') { const was = document.activeElement; if (openNewTabMenu($('nt-anchor'), m.recent === true)) ntBefore = was; }   // the editor title bar's "+": the page has no tab strip
+    // the editor title bar's "+": the page has no tab strip; all: Agents: Sessions…, every session in the list at once
+    if (m.type === 'openNewTab') { const was = document.activeElement; if (m.all) closeMenu(); if (openNewTabMenu($('nt-anchor'), m.recent === true)) { ntBefore = was; if (m.all) showAll(); } }
     if (m.type === 'recent') gotRecent(m);
+    if (m.type === 'allSessions') gotAll(m);
+    if (m.type === 'listed') gotListed(m);
     if (m.type === 'forkDone') { const p = panes.get(m.sid); if (p) for (const b of p.log.querySelectorAll('.acts .fork')) if (b.forkAt === m.at) b.disabled = false; }
     if (m.type === 'past') drawExplorer(m);
     else if (m.type === 'rules') { explorer.rules = m.rules || []; if (!$('past').hidden) drawPast(); }
@@ -3493,6 +3670,7 @@ ${glyphCss}
       for (const [sid, t] of Object.entries(m.perTab && typeof m.perTab === 'object' ? m.perTab : {})) if (t && typeof t === 'object') perTab[sid] = { enabled: t.enabled !== false, ignore: strs(t.ignore) };
       secretCfg = { enabled: m.enabled !== false, ignore: strs(m.ignore), allowed: new Set(Array.isArray(m.allowed) ? m.allowed : []), perTab };
     }
+    else if (m.type === 'foundFiles') { const p = panes.get(m.sid); if (p) fileMarks.found(p.log, Array.isArray(m.asked) ? m.asked : [], m.files || {}); }
     else if (m.type === 'linkRules') {
       const r = m.rules && typeof m.rules === 'object' ? m.rules : {};
       linkRules = { site: typeof r.site === 'string' ? r.site : null, pages: r.pages === true, projects: Array.isArray(r.projects) ? r.projects : [] };

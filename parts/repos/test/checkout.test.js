@@ -101,6 +101,21 @@ async function rejects(p) { try { await p; } catch (e) { return e; } throw new E
       assert.deepStrictEqual(local.checkoutsOf('seanahn/perch').map((c) => [c.path, c.login]), [[target, 'seanahn'], [second, 'contoso-sean']]);
     }
 
+    // Git LFS, told by the user to go on without a file it can't download, writes what git was given in a log, the sign-in
+    // too: here a git that leaves one, and the copy has none of it
+    {
+      let logged = false;   // whether the log had the sign-in in it: without, a copy that has none of it says nothing
+      const spawn = (cmd, args, o) => {
+        const child = childProcess.spawn(cmd, args, o), logs = path.join(args.at(-1), '.git', 'lfs', 'logs');
+        const given = Object.entries(o.env).filter(([k]) => k.startsWith('GIT_')).map((e) => e.join('=')).join('\n');
+        child.prependListener('close', () => { fs.mkdirSync(logs, { recursive: true }); fs.writeFileSync(path.join(logs, 'a.log'), given); logged = given.includes(B64); });
+        return child;
+      };
+      const { path: target } = await make(spawn).co.checkout({ repo, account: { login: 'lee', source: 'gh' }, folder: path.join(tmp, 'logged') });
+      const files = fs.readdirSync(target, { recursive: true }).map((f) => path.join(target, f)).filter((f) => fs.statSync(f).isFile());
+      assert.deepStrictEqual([logged, files.length > 5, files.filter((f) => fs.readFileSync(f, 'latin1').includes(B64))], [true, true, []]);
+    }
+
     // resuming a checkout whose clone was already renamed into place: set up and remembered, never cloned again
     {
       const folder = path.join(tmp, 'resume');

@@ -18,23 +18,17 @@ deps: manifest
 	@# Agentic Works Audio is excluded from the .vsix; its tests (run by Perch's test-offline) need these
 	cd parts/agents/audio && npm ci --silent
 
-## Offline tests: Agentic Works' own, then each part's, then the manifest is checked against the parts. They run in a
-## temp folder of the run's own, and one that leaves something in it fails the run (note 101)
+## Offline tests: Agentic Works' own and each part's, several files at a time (JOBS=<n> says how many), then the
+## manifest is checked against the parts. They run in a temp folder of the run's own, and one that leaves something in it
+## fails the run (note 101)
 test:
 	@node test/ownTemp.js $(MAKE) --no-print-directory test-each
 
+## First each part's packages, in case its lockfile has changed since
 test-each: export AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = 1
 test-each:
-	@for t in $(filter-out test/package.test.js,$(wildcard test/*.test.js)); do node $$t || exit 1; done
-	@for t in $(wildcard .github/security-review/test/*.test.js); do node $$t || exit 1; done
-	@for t in $(wildcard .github/dependency-audit/test/*.test.js); do node $$t || exit 1; done
-	@for t in $(wildcard .github/publish/test/*.test.js); do node $$t || exit 1; done
-	$(MAKE) -C parts/agents test-offline
-	$(MAKE) -C parts/teams test
-	$(MAKE) -C parts/email test
-	$(MAKE) -C parts/jira test
-	$(MAKE) -C parts/pull-requests test
-	$(MAKE) -C parts/repos test-offline
+	@for p in $(PARTS); do (cd $$p && npm install --silent) || exit 1; done
+	@node test/runAll.js
 	node scripts/build-manifest.js --check
 
 ## Perch's tests, including one tiny live turn through each agent (uses your real logins)

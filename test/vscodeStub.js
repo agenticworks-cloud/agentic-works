@@ -6,6 +6,9 @@
 // Agentic Works opens are in ui.panels (each with .posted, the messages sent to its page, and .receive(m), a message from the
 // page, resolving once the host's listeners have; made in front, active and visible, and .setActive(on) puts it in front
 // or behind another tab, firing onDidChangeViewState); env.openExternal goes to ui.opened, the clipboard to ui.clipboard.
+// Tree views are in ui.trees, by id, and .show(on) shows or hides one. The folder is trusted; ui.distrust() before a start
+// makes it one VS Code doesn't trust, ui.grantTrust() is its Trust button, and ui.changeExtensions() is VS Code turning
+// another extension on or off.
 const Module = require('module');
 const os = require('os');
 const path = require('path');
@@ -21,7 +24,7 @@ function install() {
   // "Teams off" and "Jira off" among their choices (2026-12-23)
   if (!os.homedir().startsWith(os.tmpdir() + path.sep)) throw new Error('a test that starts Agentic Works needs a home of its own: set process.env.HOME to a new temp folder first');
   process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';   // Agentic Works then refuses to start without a stubbed ghLogins (never this machine's gh)
-  const ui = { config: {}, contexts: {}, errors: [], out: [], shown: 0, commands: {}, errorChoice: undefined, failSetContext: 0, serializers: {}, inspect: {}, updates: [], reads: [], failUpdate: null, sent: [], asyncSetContext: false, applied: Promise.resolve(), panels: [], opened: [], clipboard: [] };
+  const ui = { config: {}, contexts: {}, errors: [], out: [], shown: 0, commands: {}, errorChoice: undefined, failSetContext: 0, serializers: {}, inspect: {}, updates: [], reads: [], failUpdate: null, sent: [], asyncSetContext: false, applied: Promise.resolve(), panels: [], opened: [], clipboard: [], channels: [] };
   const configChange = new Emitter();
   const terminalClose = new Emitter();
   // a terminal closing, as when its shell exits; closeListeners: how many onDidCloseTerminal listeners are left
@@ -32,6 +35,12 @@ function install() {
   ui.endExecution = (terminal, exitCode) => executionEnd.fire({ terminal, exitCode });
   ui.endListeners = () => executionEnd.fns.length;
   ui.changeConfig = (keys) => configChange.fire({ affectsConfiguration: (s) => keys.some((k) => k === s || k.startsWith(s + '.')) });
+  const trustGranted = new Emitter();
+  const extensionsChange = new Emitter();
+  ui.trees = {};
+  ui.distrust = () => { vscode.workspace.isTrusted = false; };
+  ui.grantTrust = () => { vscode.workspace.isTrusted = true; trustGranted.fire(); };
+  ui.changeExtensions = () => extensionsChange.fire();
   const Uri = {
     parse: (s) => ({ scheme: String(s).split(':')[0], toString: () => String(s) }),
     file: (p) => ({ fsPath: p, path: p, scheme: 'file', toString: () => 'file://' + p }),
@@ -79,7 +88,7 @@ function install() {
         ui.panels.push(panel);
         return panel;
       },
-      createOutputChannel: (name) => ({ name, appendLine: (l) => ui.out.push(l), show() { ui.shown++; }, dispose() {} }),
+      createOutputChannel: (name) => { ui.channels.push(name); return { name, appendLine: (l) => ui.out.push(l), show() { ui.shown++; }, dispose() {} }; },
       onDidCloseTerminal: terminalClose.event,
       onDidEndTerminalShellExecution: executionEnd.event,
       createTerminal: (opts) => {
@@ -93,6 +102,17 @@ function install() {
         return Promise.resolve(typeof ui.infoChoice === 'function' ? ui.infoChoice(m, items) : ui.infoChoice);
       },
       showErrorMessage: (m, ...items) => { ui.errors.push({ message: m, items }); return Promise.resolve(ui.errorChoice); },
+      createTreeView: (id, options) => {
+        const visibility = new Emitter();
+        const tree = {
+          id, options, title: undefined, visible: false, disposed: false,
+          onDidChangeVisibility: visibility.event,
+          show(on) { tree.visible = on; visibility.fire({ visible: on }); },
+          dispose() { tree.disposed = true; },
+        };
+        ui.trees[id] = tree;
+        return tree;
+      },
       registerWebviewPanelSerializer: (viewType, z) => {
         if (ui.serializers[viewType]) throw new Error(`A serializer for '${viewType}' is already registered`);
         ui.serializers[viewType] = z;
@@ -141,7 +161,10 @@ function install() {
         },
       }),
       onDidChangeConfiguration: configChange.event,
+      isTrusted: true,
+      onDidGrantWorkspaceTrust: trustGranted.event,
     },
+    extensions: { onDidChange: extensionsChange.event, getExtension: () => undefined },
   };
   Module._load = function (request, ...rest) {
     if (request === 'vscode') return vscode;

@@ -6,7 +6,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { fakeVscode, installVscode, makeMemento, Uri } = require('./stubs');
+const { fakeVscode, installVscode, makeMemento, fakeBehind, Uri } = require('./stubs');
 
 const vs = fakeVscode();
 installVscode(vs);
@@ -2642,6 +2642,113 @@ async function until(what, ok) {
       assert.deepStrictEqual(head(q), [WIDGETS2, true], what);
       early.dispose(); q.dispose();
     }
+  }
+
+  // the ↓ that pulls (note 510, "The arrow that pulls"), beside the chosen copy's branch: the header says how far behind
+  // GitHub that copy is, as the store does (behind.js), and a click pulls the copy its page was drawn for
+  {
+    reset();
+    const b = fakeBehind(), did = () => b.calls.splice(0);
+    const make = (o = {}) => createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, behind: b, pollMs: 1e9, ...o });
+    const page = async (inst, open) => { await open(inst); const p = rec.panels.at(-1); await until('its page', () => posts(p).length && body(p).kind !== 'reading'); return p; };
+    const opened = (inst, spec) => page(inst, () => inst.open(spec));
+    const shown = (p) => lastView(p).header.behind;
+    const says = (o = {}) => ({ branch: 'main', text: '3 commits behind', pulling: false, why: null, at: null, ...o });
+    const drawn = (o = {}) => ({ text: '3 commits behind', pulling: false, why: null, ...o });
+    const inst = make();
+    const p = await opened(inst, { repo: 'acme/widgets', account: 'lee' });
+    assert.deepStrictEqual(did(), [['look', WIDGETS, 'lee']], 'looked at as the tab opens');
+    assert.deepStrictEqual(lastView(p).header, HEADER, 'nothing to get: no arrow');
+    // what the store then learns is drawn at once, the view under it as it was; of another copy, nothing is
+    const under = body(p);
+    let n = posts(p).length;
+    b.say(WIDGETS, says());
+    assert.deepStrictEqual([posts(p).length - n, lastView(p).header, body(p)], [1, { ...HEADER, behind: drawn() }, under]);
+    b.say(WIDGETS2, says({ branch: 'token-cache', text: '1 commit behind' }));
+    assert.strictEqual(posts(p).length - n, 1);
+    // the click: this tab's account, whatever the message says; then what comes of it
+    await send(p, { type: 'pullBranch', path: WIDGETS, login: 'mina', at: 'x' });
+    assert.deepStrictEqual(did(), [['pull', WIDGETS, { login: 'lee', at: 'tab' }]]);
+    b.say(WIDGETS, says({ pulling: true, at: 'tab' }));
+    assert.deepStrictEqual(shown(p), drawn({ pulling: true }));
+    const why = { text: 'Not pulled: 1 file you changed would be overwritten.', items: ['a.txt'], more: 0, last: 'Nothing here was changed.' };
+    b.say(WIDGETS, says({ why, at: 'tab' }));
+    assert.deepStrictEqual(shown(p), drawn({ why }));
+    await send(p, { type: 'closePull', path: WIDGETS });
+    assert.deepStrictEqual(did(), [['close', WIDGETS]]);
+    // why the sidebar's ↓ could not is said there, not here
+    b.say(WIDGETS, says({ why, at: 'a row' }));
+    assert.deepStrictEqual(shown(p), drawn());
+    // on a page too
+    await send(p, { type: 'pull', number: 45 });
+    await until('the PR', () => body(p).kind === 'pull');
+    assert.deepStrictEqual(shown(p), drawn());
+    // another copy picked is looked at, and has its own; a click on a page not drawn again yet is still its own copy's
+    did();
+    await send(p, { type: 'copy', path: WIDGETS2 });
+    assert.deepStrictEqual([did(), shown(p)], [[['look', WIDGETS2, 'lee']], drawn({ text: '1 commit behind' })]);
+    await send(p, { type: 'pullBranch', path: WIDGETS });
+    assert.deepStrictEqual(did(), [['pull', WIDGETS, { login: 'lee', at: 'tab' }]]);
+    // none of the repo's copies: nothing
+    for (const at of [undefined, 5, '/elsewhere', root]) for (const type of ['pullBranch', 'closePull']) await send(p, { type, path: at });
+    assert.deepStrictEqual(did(), []);
+    // a copy no longer on the branch that was counted, switched in a terminal: no arrow beside the new one
+    copyAt(WIDGETS2, 'other'); inst.recheck();
+    assert.deepStrictEqual([lastView(p).header.place, shown(p)], [`${WIDGETS2} · other`, undefined]);
+    copyAt(WIDGETS2, 'token-cache'); inst.recheck();
+    assert.deepStrictEqual(shown(p), drawn({ text: '1 commit behind' }));
+    // and none once there is nothing left to get
+    b.say(WIDGETS2, null);
+    assert.ok(!('behind' in lastView(p).header));
+    // ⟳ makes it time to ask GitHub, and looks; shown again, or by its row's button, the tab looks; not as it is hidden
+    did();
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(did(), [['refresh'], ['look', WIDGETS2, 'lee']]);
+    p._setVisible(false);
+    assert.deepStrictEqual(did(), []);
+    p._setVisible(true);
+    assert.deepStrictEqual(did(), [['look', WIDGETS2, 'lee']]);
+    p.reveal = () => {};   // in view already: VS Code says nothing of it
+    await inst.open({ repo: 'acme/widgets', account: 'mina', copy: WIDGETS });
+    assert.deepStrictEqual(did(), [['look', WIDGETS, 'mina']]);
+    // a tab for a repo with no copy here looks at nothing, and one with no account names none
+    const none = await opened(inst, { repo: 'acme/gears', account: 'lee' });
+    await send(none, { type: 'refresh' });
+    assert.deepStrictEqual(did(), [['refresh']]);
+    none.dispose(); p.dispose();
+    const noone = await opened(inst, { repo: 'acme/widgets', view: 'permissions' });
+    await send(noone, { type: 'pullBranch', path: WIDGETS });
+    assert.deepStrictEqual(did(), [['look', WIDGETS, null], ['pull', WIDGETS, { login: null, at: 'tab' }]]);
+    // the part stopped: no longer told
+    n = posts(noone).length;
+    inst.dispose(); b.say(WIDGETS, says());
+    assert.deepStrictEqual([posts(noone).length, b.heardBy()], [n, 0]);
+    noone.dispose();
+    // tabs made without it have no arrow, and a click on one does nothing
+    const plain = make({ behind: null });
+    const bare = await opened(plain, { repo: 'acme/widgets', account: 'lee' });
+    assert.deepStrictEqual(lastView(bare).header, HEADER);
+    await send(bare, { type: 'pullBranch', path: WIDGETS });
+    await send(bare, { type: 'refresh' });
+    assert.deepStrictEqual(did(), []);
+    bare.dispose(); plain.dispose();
+    // back after a reload, and by the minute while it is in view
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const polled = make({ pollMs: 10 });
+    const q = await page(polled, async () => {
+      const panel = vs.window.createWebviewPanel('gannet.repo', 'widgets', 1, {});
+      await rec.serializers['gannet.repo'].deserializeWebviewPanel(panel, { repo: 'acme/widgets', view: 'commits' });
+    });
+    assert.deepStrictEqual(b.calls[0], ['look', WIDGETS, null]);
+    did();
+    await until('looked at twice more', () => b.calls.length >= 2);
+    q._setVisible(false); did(); await wait(40);
+    assert.deepStrictEqual(did(), [], 'hidden: not looked at');
+    q.visible = true;   // in view again, VS Code saying nothing
+    await until('looked at by the minute', () => b.calls.length >= 1);
+    polled.dispose(); did(); await wait(40);
+    assert.deepStrictEqual(did(), []);
+    q.dispose();
   }
 
   fs.rmSync(root, { recursive: true, force: true });

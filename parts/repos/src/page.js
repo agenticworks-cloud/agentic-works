@@ -147,6 +147,18 @@ const CSS = `
   .brname { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .brarrow { flex: none; white-space: pre; }
   .branch:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+  /* the ↓ that pulls (note 510): there whenever GitHub has newer commits, not only on a hover, and never cut. The branch's
+     name gives it its room, down to a letter, and only then a long name; on a copy's own row the path does, which fills the
+     row and so has the ↓ at the end */
+  .behind { flex: none; width: 16px; height: 22px; display: inline-flex; align-items: center; padding: 0; margin: 0; border: 0; border-radius: 3px;
+    background: none; color: var(--vscode-textLink-foreground); cursor: pointer; }
+  .behind:hover { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+  .label.long.pulls { flex-shrink: 1; }
+  .label.fill { flex: 1 1 auto; }
+  /* why it could not, under its row */
+  .pullbox { overflow-wrap: anywhere; user-select: text; cursor: default; }
+  .pullbox .act { float: right; padding: 0; margin: 0 -4px 0 2px; }
+  .pullbox .item { padding-left: 8px; }
   /* the drop-down, as the Delete… box: a bordered box under the row, its left edge under the row's icon */
   .brmenu { margin: 2px 4px 6px; padding: 4px 0; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35)));
     border-radius: 4px; background: var(--vscode-editorWidget-background, transparent); color: var(--vscode-editorWidget-foreground, inherit);
@@ -173,12 +185,12 @@ const CSS = `
   /* on a row with a branch the button's empty place stays, its dot in it, so its names are cut as they are at rest */
   #sticky .branch ~ .acts { display: inline-flex !important; visibility: hidden; }
   #sticky .branch ~ .acts ~ .gbadge { margin-left: -22px; visibility: visible; }
-  #sticky .branch { pointer-events: none; }   /* a pinned row only scrolls to its row */
+  #sticky .branch, #sticky .behind { pointer-events: none; }   /* a pinned row only scrolls to its row */
   .row.selected { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
   #tree:focus .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
   /* a selected row in the focused tree takes the selection's colour for its name and its letter or dot, as the
      Explorer's; unfocused, the git colour stays, as VS Code's. Only this list takes the focus */
-  #tree:focus .row.selected > .label, #tree:focus .row.selected > .gbadge { color: inherit; }
+  #tree:focus .row.selected > .label, #tree:focus .row.selected > .gbadge, #tree:focus .row.selected > .behind { color: inherit; }
   #tree:focus .row.focused { outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder)); outline-offset: -1px; }
 `;
 

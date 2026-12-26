@@ -1149,6 +1149,20 @@ const crows = (p) => [...ctree(p).querySelectorAll('.row[data-id]')].map((r) => 
 const crow = (p, id) => ctree(p).querySelector(`.row[data-id="${id}"]`);
 const csearch = (p, text) => { const i = p.d.querySelector('input.conf-search'); i.value = text; i.dispatchEvent(new p.w.Event('input', { bubbles: true })); };
 const sent = (p, type) => p.posted.filter((m) => m.type === type);
+// the space's folder: its heading holds the arrow, the space's name with its ▾ and, in the name's place while a space is
+// being picked, the box with its list
+const shead = (p) => p.d.querySelector('.section[data-section="tree"]');
+const sfold = (p) => shead(p).querySelector('.space-fold'), sname = (p) => shead(p).querySelector('.space-name');
+const sbox = (p) => p.d.querySelector('input.space'), slist = (p) => p.d.querySelector('.space-list');
+const sopts = (p) => [...slist(p).querySelectorAll('[role=option]')].map((o) => o.dataset.key);
+const typeSpace = (p, text) => { const i = sbox(p); i.value = text; i.dispatchEvent(new p.w.Event('input', { bubbles: true })); };
+const pressIn = (p, e, key) => { const ev = new p.w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); e.dispatchEvent(ev); return ev; };
+const visible = (e) => !!e && e.isConnected && !e.closest('[hidden]');
+/** What shows of the space's heading: [the name, the box, the list]. */
+const picking = (p) => [sname(p), sbox(p), slist(p)].map(visible);
+const PICKING = [false, true, true], NAMED = [true, false, false];
+/** A heading's words as they show, without its arrow and its ▾. */
+const headText = (h) => [...h.childNodes].filter((n) => !n.hidden).map((n) => n.textContent).join('').replace(/^›|▾$/g, '');
 
 test('switch: shown above the account line when Confluence is on, aria-pressed on the current side, a click posts setSide', () => {
   const p = page(); p.send(state({ side: 'jira', confluenceEnabled: true, conf: confData() }));
@@ -1187,42 +1201,198 @@ test('regression: the Jira side DOM is unchanged by the Confluence keys', () => 
   assert.strictEqual(e.d.body.innerHTML, a.d.body.innerHTML);
 });
 
-test('Confluence side: the account line, search, space box, then the sections in order; no Mine | All', () => {
+test('Confluence side: the account line, search, then the sections in order; no box for the space, no Mine | All', () => {
   const p = page(); p.send(cstate({ account: 'Signed in as ann@example.com (API token)', mentions: [{ id: 'm1', pageId: '1001', title: 'Handbook', byName: 'Bo Sample', at: null, lit: true }] }));
   assert.strictEqual(acct(p).textContent, 'Signed in as ann@example.com (API token)');
   assert.ok(p.d.querySelector('.tree:not(.conf-tree)').hidden); assert.ok(p.d.querySelector('.controls:not(.conf-controls)').hidden);
   assert.strictEqual(mode(p).closest('[hidden]'), p.d.querySelector('.controls:not(.conf-controls)'));
-  const s = p.d.querySelector('input.conf-search'), sp = p.d.querySelector('input.space');
-  assert.strictEqual(s.placeholder, 'Search pages'); assert.strictEqual(sp.placeholder, 'Pick a space');
-  assert.strictEqual(s.compareDocumentPosition(sp) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, p.w.Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.strictEqual(sp.value, 'DEMO — Demo space');
-  const heads = [...ctree(p).querySelectorAll('.section')].map((h) => h.textContent.replace(/^[›⌄]/, ''));
-  assert.deepStrictEqual(heads, ['Mentions', 'My pages', 'Demo space']);
+  assert.deepStrictEqual([...p.d.querySelectorAll('.conf-controls input')].map((i) => i.placeholder), ['Search pages']);
+  assert.deepStrictEqual([...p.d.querySelectorAll('input')].filter(visible).map((i) => i.placeholder), ['Search pages']);
+  assert.deepStrictEqual([...ctree(p).querySelectorAll('.section')].map(headText), ['Mentions', 'My pages', 'Demo space']);
 });
 
-test('space box: the shared combobox (roles, Recent first, type-to-filter by key or name, Enter posts setSpace)', () => {
+// ---- the space's folder (note 420, "The sidebar"; Sean, 2026-12-25: "don't we want to move the dropdown to the folder,
+// combining them together?")
+test("the space's folder: an arrow, the space's name and a ▾; pointing at the name shows its key", () => {
   const p = page(); p.send(cstate());
-  const sp = p.d.querySelector('input.space'), list = p.d.getElementById(sp.getAttribute('aria-controls'));
-  assert.strictEqual(sp.getAttribute('role'), 'combobox'); assert.strictEqual(list.getAttribute('role'), 'listbox');
-  sp.focus();
-  const o = () => [...list.querySelectorAll('.option')].map((x) => x.dataset.key);
-  assert.deepStrictEqual(o(), ['OPS', 'DEMO', '~ann']);
-  assert.deepStrictEqual([...list.querySelectorAll('.section')].map((h) => h.textContent), ['Recent', 'All spaces']);
-  sp.value = 'ann'; sp.dispatchEvent(new p.w.Event('input'));
-  assert.deepStrictEqual(o(), ['~ann']);
-  sp.value = 'op'; sp.dispatchEvent(new p.w.Event('input'));
-  assert.deepStrictEqual(o(), ['OPS']);
-  sp.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  assert.deepStrictEqual(sent(p, 'setSpace'), [{ type: 'setSpace', key: 'OPS' }]);
-  sp.value = 'zzz'; sp.dispatchEvent(new p.w.Event('input'));
-  assert.strictEqual(list.querySelector('.empty').textContent, 'No matching spaces');
+  assert.deepStrictEqual([...shead(p).children].filter(visible), [sfold(p), sname(p)]);
+  assert.deepStrictEqual([...sname(p).children].map((e) => e.textContent), ['Demo space', '▾']);
+  assert.strictEqual(sname(p).title, 'DEMO — Demo space\nPick another space');
+  // both are buttons, which a key press reaches; the heading around them no longer is one
+  assert.deepStrictEqual([sfold(p), sname(p)].map((b) => [b.tagName, b.type]), [['BUTTON', 'button'], ['BUTTON', 'button']]);
+  assert.deepStrictEqual([shead(p).getAttribute('role'), shead(p).hasAttribute('tabindex'), shead(p).hasAttribute('aria-expanded')], [null, false, false]);
+  assert.deepStrictEqual([sfold(p).getAttribute('aria-expanded'), sfold(p).getAttribute('aria-label')], ['true', 'Pages in Demo space']);
+  assert.strictEqual(sname(p).getAttribute('aria-haspopup'), 'listbox');
+  assert.strictEqual(sname(p).querySelector('.caret').getAttribute('aria-hidden'), 'true');
 });
 
-test('space box: a stored key before its space loads shows the key; no space asks to pick one', () => {
-  const p = page(); p.send(cstate({ space: { key: 'DEMO', name: null }, spaces: [], roots: [], items: {} }));
-  assert.strictEqual(p.d.querySelector('input.space').value, 'DEMO');
-  p.send(cstate({ space: null, roots: [], items: {} }));
-  assert.ok(ctree(p).textContent.includes('Pick a space'));
+test('the name and its ▾ open the list of spaces in their place, the focus in its box; nothing is picked or folded', () => {
+  for (const at of ['.space-label', '.caret']) {
+    const p = page(), seen = []; p.w.Element.prototype.scrollIntoView = function (o) { seen.push([this, o.block]); };
+    p.send(cstate()); p.posted.length = 0;
+    assert.deepStrictEqual(picking(p), NAMED);
+    sname(p).querySelector(at).click();
+    assert.deepStrictEqual(picking(p), PICKING, at);
+    assert.ok(visible(sfold(p)), 'the arrow stays');
+    assert.strictEqual(sbox(p).closest('.section'), shead(p), "in the folder's heading");
+    // what is in the box is selected: the first letter typed replaces it
+    assert.strictEqual(p.d.activeElement, sbox(p));
+    assert.deepStrictEqual([sbox(p).value, sbox(p).selectionStart, sbox(p).selectionEnd], ['DEMO — Demo space', 0, 'DEMO — Demo space'.length]);
+    assert.deepStrictEqual(seen, [[sbox(p).parentNode, 'nearest']], 'brought into view, its list too: the folder can be far down');
+    assert.ok(sbox(p).parentNode.contains(slist(p)));
+    assert.deepStrictEqual(p.posted, []);
+  }
+});
+
+test('its box is the shared combobox: roles, Recent first, type to filter by key or name', () => {
+  const p = page(); p.send(cstate()); sname(p).click();
+  assert.deepStrictEqual([sbox(p).getAttribute('role'), sbox(p).getAttribute('aria-expanded'), sbox(p).placeholder], ['combobox', 'true', 'Pick a space']);
+  assert.deepStrictEqual([slist(p).getAttribute('role'), slist(p).id], ['listbox', sbox(p).getAttribute('aria-controls')]);
+  assert.deepStrictEqual(sopts(p), ['OPS', 'DEMO', '~ann']);
+  assert.deepStrictEqual([...slist(p).querySelectorAll('.section')].map((h) => h.textContent), ['Recent', 'All spaces']);
+  typeSpace(p, 'ann'); assert.deepStrictEqual(sopts(p), ['~ann']);
+  typeSpace(p, 'op'); assert.deepStrictEqual(sopts(p), ['OPS']);
+});
+
+test("the project box, which is always there, has nobody to tell that its list closed", () => {
+  const p = page(), errors = []; p.w.addEventListener('error', (e) => { errors.push(e.message); e.preventDefault(); });
+  p.send(state()); const i = p.d.querySelector('input.project');
+  i.focus(); pressIn(p, i, 'Escape'); i.blur(); i.focus(); pressIn(p, i, 'Enter');
+  assert.deepStrictEqual([errors, visible(i)], [[], true]);
+  assert.strictEqual(sent(p, 'setProject').length, 1);
+});
+
+test("the arrow and the rest of the heading fold the folder; the name, the box and its list don't", () => {
+  const p = page(); p.send(cstate({ loading: { spaces: false, tree: true, mine: false } })); p.posted.length = 0;
+  assert.deepStrictEqual([...shead(p).children].filter(visible), [sfold(p), sname(p), shead(p).querySelector('.loading')]);
+  for (const e of [sfold(p).querySelector('.twisty'), sfold(p), shead(p), shead(p).querySelector('.loading')]) e.click();
+  assert.deepStrictEqual(p.posted, Array(4).fill({ type: 'toggleSection', name: 'tree' }));
+  p.posted.length = 0;
+  sname(p).click(); sbox(p).click(); slist(p).querySelector('.section').click();
+  assert.deepStrictEqual(p.posted, []);
+  slist(p).querySelector('.option').click();
+  assert.deepStrictEqual(p.posted, [{ type: 'setSpace', key: 'OPS' }]);
+});
+
+test('Escape closes the list and the focus goes to the name; leaving closes it and takes no focus; neither picks or folds', () => {
+  const p = page(); p.send(cstate()); p.posted.length = 0;
+  sname(p).click(); typeSpace(p, 'op'); pressIn(p, sbox(p), 'Escape');
+  assert.deepStrictEqual(picking(p), NAMED); assert.strictEqual(p.d.activeElement, sname(p));
+  // opened again it is whole: nothing is left of what was typed
+  sname(p).click();
+  assert.deepStrictEqual([sbox(p).value, sopts(p)], ['DEMO — Demo space', ['OPS', 'DEMO', '~ann']]);
+  const search = p.d.querySelector('input.conf-search'), took = []; sname(p).addEventListener('focus', () => took.push('name'));
+  search.focus();
+  assert.deepStrictEqual(picking(p), NAMED); assert.strictEqual(p.d.activeElement, search);
+  // the whole view left, as for the editor: the box loses the focus to nothing in the page
+  sname(p).click(); sbox(p).dispatchEvent(new p.w.Event('blur'));
+  assert.deepStrictEqual(picking(p), NAMED); assert.strictEqual(p.d.activeElement, p.d.body);
+  assert.deepStrictEqual(took, []);
+  assert.deepStrictEqual([...sent(p, 'setSpace'), ...sent(p, 'toggleSection')], []);
+});
+
+test('Enter picks the lit space and the focus goes to the name; a click picks one and the focus stays away; each once', () => {
+  const p = page(); p.send(cstate()); p.posted.length = 0;
+  sname(p).click(); pressIn(p, sbox(p), 'ArrowDown'); pressIn(p, sbox(p), 'ArrowDown'); pressIn(p, sbox(p), 'Enter');
+  assert.deepStrictEqual(p.posted, [{ type: 'setSpace', key: '~ann' }]);
+  assert.deepStrictEqual(picking(p), NAMED); assert.strictEqual(p.d.activeElement, sname(p));
+  p.posted.length = 0;
+  sname(p).click(); slist(p).querySelector('[data-key="OPS"]').click();
+  assert.deepStrictEqual(p.posted, [{ type: 'setSpace', key: 'OPS' }]);
+  assert.deepStrictEqual(picking(p), NAMED); assert.strictEqual(p.d.activeElement, p.d.body);
+});
+
+// the folder's keys, Enter and Space, are its buttons' own: a space typed in the box folded it, had the heading listened
+test('in the box a space is a space, and Enter with nothing found leaves the list open', () => {
+  const p = page(); p.send(cstate()); sname(p).click(); p.posted.length = 0;
+  assert.strictEqual(pressIn(p, sbox(p), ' ').defaultPrevented, false);
+  typeSpace(p, 'demo s'); assert.deepStrictEqual(sopts(p), ['DEMO']);
+  typeSpace(p, 'zzz'); assert.strictEqual(slist(p).querySelector('.empty').textContent, 'No matching spaces');
+  pressIn(p, sbox(p), 'Enter');
+  assert.deepStrictEqual(picking(p), PICKING); assert.deepStrictEqual(p.posted, []);
+});
+
+test('a state that comes while the list is open leaves the box, the focus, what is typed and the lit space', () => {
+  const spaces = [...confData().spaces, { key: 'OPA', name: 'Open air', type: 'global' }];
+  const p = page(); p.send(cstate({ spaces }));
+  sname(p).click(); typeSpace(p, 'op'); pressIn(p, sbox(p), 'ArrowDown');
+  const box = sbox(p), lit = () => slist(p).querySelector('.option.active').dataset.key;
+  assert.deepStrictEqual([sopts(p), lit()], [['OPA', 'OPS'], 'OPS']);
+  p.send(cstate({ spaces: [...spaces, { key: 'OPB', name: 'Open bay', type: 'global' }], open: { mine: true, tree: false }, loading: { spaces: true, tree: true, mine: true } }));
+  assert.strictEqual(sbox(p), box); assert.strictEqual(p.d.activeElement, box);
+  assert.deepStrictEqual(picking(p), PICKING);
+  assert.deepStrictEqual([box.value, sopts(p), lit()], ['op', ['OPA', 'OPB', 'OPS'], 'OPS']);
+});
+
+test("the parts keep their order at every state: what is above the space's heading goes above it, its pages and the results under it", () => {
+  const p = page(), full = cstate({ mentions: [{ id: 'm1', pageId: '1001', title: 'Handbook', byName: 'Bo Sample', at: null, lit: true }],
+    open: { mine: true, tree: true }, mine: { items: [{ id: '2001', title: 'My notes', spaceKey: 'OPS' }], hasMore: false } });
+  const parts = () => [...ctree(p).children].map((e) => e.dataset.section || e.dataset.mention || e.dataset.id || e.textContent);
+  p.send(cstate()); assert.deepStrictEqual(parts(), ['mine', 'tree', '1001', '1002', '1003']);
+  const head = shead(p);
+  for (let i = 0; i < 2; i++) { p.send(full); assert.deepStrictEqual(parts(), ['Mentions', 'm1', 'mine', '2001', 'tree', '1001', '1002', '1003']); }
+  assert.strictEqual(shead(p), head, 'one heading, kept in the page');
+  csearch(p, 'road'); p.advance(400);
+  const id = sent(p, 'confSearch').pop().id, found = (o) => { p.send({ type: 'confSearchResults', id, query: 'road', ...o }); return parts().slice(parts().indexOf('tree') + 1); };
+  // a result that is above already, in the folder or in My pages, isn't listed twice
+  const known = [{ id: '1003', title: 'Roadmap', spaceKey: 'DEMO' }, { id: '2001', title: 'My notes', spaceKey: 'OPS' }];
+  assert.deepStrictEqual(found({ items: [...known, { id: '3001', title: 'Road trip', spaceKey: 'OPS' }] }), ['1003', 'Confluence results', '3001']);
+  assert.deepStrictEqual(parts().slice(0, 5), ['Mentions', 'm1', 'mine', '2001', 'tree']);
+  assert.deepStrictEqual(found({ items: known }), ['1003', 'Confluence results', 'No other matches']);
+  assert.deepStrictEqual(found({ error: 'Confluence search failed' }), ['1003', 'Confluence results', 'Confluence search failed']);
+});
+
+test("a folder with no pages to show says why, under its heading; More is for all of it, not for a search's matches", () => {
+  const p = page(), under = () => { const all = [...ctree(p).children]; return all.slice(all.indexOf(shead(p)) + 1).map((e) => e.textContent); };
+  p.send(cstate({ roots: [], items: {}, loading: { spaces: false, tree: true, mine: false } })); assert.deepStrictEqual(under(), ['Loading…']);
+  p.send(cstate({ roots: [], items: {} })); assert.deepStrictEqual(under(), ['Nothing here']);
+  p.send(cstate({ rootsHasMore: true })); assert.strictEqual(under().length, 4); assert.ok(ctree(p).lastElementChild.matches('.row.more[data-more="root"]'));
+  csearch(p, 'road'); assert.deepStrictEqual([crows(p), ctree(p).querySelector('.row.more')], [['1003'], null]);
+  csearch(p, 'zz'); assert.deepStrictEqual(under(), ['No matches']);
+});
+
+test('no space picked yet: the heading says Pick a space, with no arrow and nothing under it; a click anywhere on it opens the list', () => {
+  for (const at of [shead, sname]) {
+    const p = page(); p.send(cstate({ space: null, roots: [], items: {} })); p.posted.length = 0;
+    assert.strictEqual(headText(shead(p)), 'Pick a space');
+    assert.deepStrictEqual([sfold(p).disabled, sfold(p).textContent, sname(p).title], [true, '', '']);
+    assert.strictEqual(shead(p).nextElementSibling, null);
+    at(p).click();
+    assert.deepStrictEqual(picking(p), PICKING); assert.strictEqual(p.d.activeElement, sbox(p));
+    assert.strictEqual(sbox(p).value, ''); assert.deepStrictEqual(p.posted, []);
+    // and with one picked the arrow is there
+    p.send(cstate());
+    assert.deepStrictEqual([sfold(p).disabled, sfold(p).textContent], [false, '›']);
+  }
+  // My pages has pages without one, and folds as ever
+  const p = page(); p.send(cstate({ space: null, roots: [], items: {} })); p.posted.length = 0;
+  ctree(p).querySelector('[data-section="mine"]').click();
+  assert.deepStrictEqual([picking(p), p.posted], [NAMED, [{ type: 'toggleSection', name: 'mine' }]]);
+});
+
+test("while a space loads its heading has the name the list has for it, else its key", () => {
+  const p = page(); p.send(cstate({ space: { key: 'OPS', name: null }, roots: [], items: {} }));
+  assert.deepStrictEqual([headText(shead(p)), sname(p).title], ['Operations', 'OPS — Operations\nPick another space']);
+  p.send(cstate({ space: { key: 'OPS', name: null }, spaces: [], roots: [], items: {} }));
+  assert.deepStrictEqual([headText(shead(p)), sname(p).title], ['OPS', 'OPS\nPick another space']);
+  sname(p).click(); assert.strictEqual(sbox(p).value, 'OPS');
+});
+
+test('the list goes with its folder: signed out, on the Jira side or with no Confluence at all, it is closed when the folder is back', () => {
+  for (const away of [cstate({}, { signedIn: false }), state({ side: 'jira', confluenceEnabled: true, conf: confData() }), state()]) {
+    const p = page(); p.send(cstate()); sname(p).click(); typeSpace(p, 'op');
+    p.send(away); assert.strictEqual(p.d.querySelector('input.space'), null);
+    p.send(cstate()); assert.deepStrictEqual(picking(p), NAMED);
+    sname(p).click(); assert.deepStrictEqual([picking(p), sopts(p)], [PICKING, ['OPS', 'DEMO', '~ann']]);
+  }
+});
+
+test('the arrow and the name keep the focus when a state comes', () => {
+  const p = page(); p.send(cstate());
+  for (const b of [sfold(p), sname(p)]) {
+    b.focus(); p.send(cstate({ open: { mine: false, tree: false } })); p.send(cstate());
+    assert.strictEqual(p.d.activeElement, b);
+  }
 });
 
 test('Mentions: only with mentions; rows pulse, show title and who, and post openMention', () => {
@@ -1253,22 +1423,24 @@ test('My pages: collapsed by default; the header toggles; open lists pages with 
   assert.deepStrictEqual(sent(p, 'openPage'), [{ type: 'openPage', id: '2001' }]);
   ctree(p).querySelector('.row.more[data-more="mine"]').click();
   assert.deepStrictEqual(sent(p, 'moreMine'), [{ type: 'moreMine' }]);
-  head().dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  assert.strictEqual(sent(p, 'toggleSection').length, 2);
+  // Enter and Space fold it too, and do nothing else: a space would move the view down
+  p.posted.length = 0;
+  assert.deepStrictEqual(['Enter', ' ', 'a'].map((key) => pressIn(p, head(), key).defaultPrevented), [true, true, false]);
+  assert.deepStrictEqual(p.posted, Array(2).fill({ type: 'toggleSection', name: 'mine' }));
 });
 
-test('page tree: open by default under the space name; rows show the title with a tooltip; the header toggles', () => {
+test('page tree: open by default under the space name; rows show the title with a tooltip; its folder shut, no page and its name still picks', () => {
   const p = page(); p.send(cstate());
-  const head = ctree(p).querySelector('.section[data-section="tree"]');
-  assert.strictEqual(head.getAttribute('aria-expanded'), 'true');
+  const arrow = () => [sfold(p).getAttribute('aria-expanded'), sfold(p).querySelector('.twisty').classList.contains('open')];
+  assert.deepStrictEqual(arrow(), ['true', true]);
   assert.deepStrictEqual(crows(p), ['1001', '1002', '1003']);
   const r = crow(p, '1001');
   assert.strictEqual(r.querySelector('.col-title').textContent, 'Handbook');
   assert.ok(r.getAttribute('title').includes('Handbook'));
-  head.click();
-  assert.deepStrictEqual(sent(p, 'toggleSection'), [{ type: 'toggleSection', name: 'tree' }]);
-  p.send(cstate({ open: { mine: false, tree: false } }));
-  assert.deepStrictEqual(crows(p), []);
+  p.send(cstate({ open: { mine: false, tree: false }, rootsHasMore: true }));
+  assert.deepStrictEqual(arrow(), ['false', false]);
+  assert.strictEqual(shead(p).nextElementSibling, null);
+  sname(p).click(); assert.deepStrictEqual(picking(p), PICKING);
 });
 
 test('page tree: a twisty on an unloaded item posts expandPage once; a loaded one opens locally and stays open across updates', () => {
@@ -1306,7 +1478,7 @@ test('page tree: More rows post morePages for an item and for the top level', ()
 
 test('page tree: loading and note', () => {
   const p = page(); p.send(cstate({ roots: [], items: {}, loading: { spaces: false, tree: true, mine: false }, note: "This sign-in can't use Confluence yet" }));
-  assert.ok(ctree(p).textContent.includes('Loading…'));
+  assert.ok(visible(shead(p).querySelector('.loading')));
   assert.strictEqual(p.d.querySelector('.note').textContent, "This sign-in can't use Confluence yet");
   assert.ok(!p.d.querySelector('.note').hidden);
 });
@@ -1368,7 +1540,8 @@ test('Confluence text goes in as text only', () => {
   }));
   csearch(p, 'img'); p.advance(400);
   p.send({ type: 'confSearchResults', id: sent(p, 'confSearch').pop().id, query: 'img', items: [{ id: '3001', title: bad, spaceKey: bad }] });
-  p.d.querySelector('input.space').focus();
+  assert.strictEqual(headText(shead(p)), bad);
+  sname(p).click();
   assert.strictEqual(p.d.querySelector('img'), null);
   assert.strictEqual(crow(p, '1001').querySelector('.col-title').textContent, bad);
   assert.strictEqual(crow(p, '3001').querySelector('.col-title').textContent, bad);
@@ -1416,15 +1589,22 @@ test('the CSS hides [hidden] over any display rule, so the Confluence side shows
 test('while the space tree or My pages loads, its section header says so, even with rows already shown', () => {
   const p = page();
   const head = (name) => p.d.querySelector(`.section.toggle[data-section="${name}"]`);
+  const loading = (name) => visible(head(name).querySelector('.loading'));
   p.send(cstate({ loading: { spaces: false, tree: true, mine: false } }));
-  assert.ok(head('tree').querySelector('.loading'), 'the tree header shows it is loading');
+  assert.ok(loading('tree'), 'the tree header shows it is loading');
   assert.strictEqual(head('tree').querySelector('.loading').textContent, 'Loading…');
+  assert.strictEqual(head('tree').getAttribute('aria-busy'), 'true');
+  // in a narrow side bar the box needs the room
+  sname(p).click(); assert.ok(!loading('tree'), 'not beside the open box');
+  p.send(cstate({ loading: { spaces: false, tree: true, mine: false } })); assert.ok(!loading('tree'), 'nor when a state comes then');
+  pressIn(p, sbox(p), 'Escape'); assert.ok(loading('tree'));
   p.send(cstate({ loading: { spaces: false, tree: false, mine: false } }));
-  assert.strictEqual(head('tree').querySelector('.loading'), null, 'and stops once it has loaded');
+  assert.ok(!loading('tree'), 'and stops once it has loaded');
+  assert.strictEqual(head('tree').hasAttribute('aria-busy'), false);
   p.send(cstate({ open: { mine: true, tree: true }, loading: { spaces: false, tree: false, mine: true } }));
-  assert.ok(head('mine').querySelector('.loading'), 'My pages too');
+  assert.ok(loading('mine'), 'My pages too');
   p.send(cstate({ loading: { spaces: false, tree: true, mine: false }, open: { mine: false, tree: false } }));
-  assert.ok(head('tree').querySelector('.loading'), 'a collapsed section shows it too');
+  assert.ok(loading('tree'), 'a collapsed section shows it too');
 });
 
 test('twisties share one fixed-width box: open is a class, the glyph is the same, a leaf is an empty box', () => {
@@ -1458,6 +1638,67 @@ test('css: a section\'s name sits clear of its arrow, in line with the titles of
   const row = textAt(rule('.row'), px(rule('.row.depth0'), 'padding-left'));
   assert.ok(head >= px(tw, 'width'), `the name starts after the arrow's ${px(tw, 'width')}px box, not at ${head}px`);
   assert.strictEqual(head, row, 'where a top-level page\'s title starts');
+});
+
+/** The style sheet put in the page: a function that gives an element's own px for a property, and one for its words. */
+function styled(p) {
+  const sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  const css = (e, prop) => p.w.getComputedStyle(e)[prop];
+  return { css, px: (e, prop) => parseFloat(css(e, prop)) || 0 };
+}
+
+test("with the style sheet, the space's arrow and name stand where My pages' do", () => {
+  const p = page(), { css, px } = styled(p); p.send(cstate());
+  const mine = ctree(p).querySelector('[data-section="mine"]'), head = shead(p);
+  // a gap counts only in a flex box
+  assert.deepStrictEqual([mine, head].map((h) => css(h, 'display')), ['flex', 'flex']);
+  const sum = (e, ...props) => props.reduce((n, prop) => n + px(e, prop), 0);
+  const arrow = (h) => { const tw = h.querySelector('.twisty'); return [px(h, 'paddingLeft'), tw]; };
+  const [mineAt, mineTw] = arrow(mine), [headAt, headTw] = arrow(head);
+  const mineName = mineAt + sum(mineTw, 'width', 'marginRight') + px(mine, 'gap');
+  const headArrow = headAt + sum(sfold(p), 'marginLeft', 'paddingLeft');
+  const headName = headArrow + sum(headTw, 'width', 'marginRight') + sum(sfold(p), 'paddingRight', 'marginRight') + px(head, 'gap') + sum(sname(p), 'marginLeft', 'paddingLeft');
+  assert.deepStrictEqual([headArrow, headName], [mineAt, mineName]);
+  assert.strictEqual(headName, 11);
+});
+
+// in Chrome the arrow's ring was a sliver at the side bar's edge, a click just over the name's words folded the folder, and
+// the ▾ made the heading a pixel higher than My pages'
+test("css: the space's arrow has a whole ring, its name takes a click close over and under its words, and its heading is as high as My pages'", () => {
+  const p = page(), { css, px } = styled(p); p.send(cstate());
+  const head = shead(p), name = sname(p);
+  // the -3px after an arrow stands after its button here: in it, the button would be that much narrower than its arrow
+  assert.deepStrictEqual([px(sfold(p), 'marginRight'), px(sfold(p).querySelector('.twisty'), 'marginRight')], [-3, 0]);
+  assert.match(cssRule('.space-head button:focus-visible'), /outline-offset: -1px/, 'the arrow starts at the edge');
+  // what the name has over and under its words doesn't make the heading higher, nor does it reach the row below
+  assert.deepStrictEqual(['Top', 'Bottom'].map((s) => [px(name, 'padding' + s), px(name, 'margin' + s)]), [[2, -2], [2, -2]]);
+  assert.ok(px(name, 'paddingBottom') <= px(head, 'paddingBottom'));
+  // the ▾ comes from another font, whose lines are higher
+  assert.strictEqual(css(name.querySelector('.caret'), 'lineHeight'), '1');
+  assert.strictEqual(css(name, 'alignItems'), 'baseline', 'the ▾ on the line its words are on');
+});
+
+test("css: a long space's name is cut short, never its ▾; its box and list have a box's own words, not the heading's capitals", () => {
+  const p = page(), { css, px } = styled(p); p.send(cstate());
+  const label = sname(p).querySelector('.space-label');
+  assert.deepStrictEqual(['overflow', 'textOverflow', 'whiteSpace'].map((x) => css(label, x)), ['hidden', 'ellipsis', 'nowrap']);
+  // a flex box is no narrower than its words unless it may be: the button, then the words in it
+  for (const e of [sname(p), label]) assert.match(css(e, 'minWidth'), /^0(px)?$/, e.className);
+  assert.strictEqual(css(sname(p), 'display'), 'flex');
+  assert.match(cssRule('.space-head .caret'), /flex: none; margin-left: 4px/);
+  assert.match(cssRule('.space-fold:disabled'), /visibility: hidden/, 'with no space the arrow goes and its room stays');
+  const picker = sbox(p).parentNode;
+  assert.deepStrictEqual(['fontWeight', 'letterSpacing', 'textTransform'].map((x) => css(picker, x)), ['400', 'normal', 'none']);
+  assert.match(css(picker, 'minWidth'), /^0(px)?$/);
+  // it takes what the arrow leaves of the row, as far as the search box above it goes; only its spaces are to be clicked
+  assert.match(cssRule('.space-head .picker'), /(^|[ ;])flex: 1;/);
+  assert.strictEqual(px(shead(p), 'paddingRight') + px(picker, 'marginRight'), px(p.d.querySelector('.conf-controls'), 'paddingRight'));
+  assert.strictEqual(css(picker, 'cursor'), 'default');
+  // the name looks as the heading does, not as a button; under the pointer it gets the background a branch's gets in Repos
+  for (const x of ['font', 'letter-spacing', 'text-transform', 'color']) assert.match(cssRule('.space-head button'), new RegExp(`(^|[ ;])${x}: inherit`));
+  assert.match(cssRule('.space-head button'), /background: none/);
+  assert.match(cssRule('.space-head .space-name:hover'), /background: var\(--vscode-toolbar-hoverBackground, var\(--vscode-list-hoverBackground\)\)/);
+  assert.match(cssRule('.space-head button:focus-visible'), /outline: 1px solid var\(--vscode-focusBorder\)/);
 });
 
 // ---- the root's Connections page (note 110): a link while the view shows a lost connection
@@ -1700,6 +1941,20 @@ test('count on the heading; Nothing needs you.; Checking… before the first pol
   assert.strictEqual(p.d.querySelector('.needs-line').textContent, '');
   p.send(state({ needs: needs([], { checked: false }) }));
   assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'Checking…');
+});
+
+// the arrow was on the name's first letter, as My pages' had been until 1.1.22 (in Sean's screenshot of 2026-12-25)
+test("Needs you's arrow is the other headings', clear of its name and over the start of its rows, on both sides", () => {
+  for (const send of [state, (o) => cstate({}, o)]) {
+    const p = page(), { css, px } = styled(p); p.send(send({ needs: needs([nrow()]) }));
+    const h = p.d.querySelector('.needs-head'), tw = h.querySelector('.twisty'), line = h.querySelector('.needs-line');
+    assert.deepStrictEqual([tw.textContent, tw.classList.contains('open')], ['›', true]);
+    const arrow = px(h, 'paddingLeft'), name = arrow + px(tw, 'width') + px(tw, 'marginRight') + px(h, 'gap');
+    assert.deepStrictEqual(['display', 'alignItems', 'cursor'].map((x) => css(h, x)), ['flex', 'baseline', 'pointer']);   // a gap counts only in a flex box
+    assert.deepStrictEqual([arrow, name], [px(p.d.querySelector('.needs-row'), 'paddingLeft'), 19]);
+    assert.strictEqual(px(h, 'gap') + px(line, 'marginLeft'), 6, 'the count as far from the name as it was');
+    h.click(); assert.deepStrictEqual([tw.textContent, tw.classList.contains('open')], ['›', false]);
+  }
 });
 
 test('the heading folds with a click, Enter and Space, and stays folded across updates', () => {

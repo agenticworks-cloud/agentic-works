@@ -476,7 +476,9 @@ Made while planning on 2026-11-18. All count as *(builder's call)*.
   them off with the reason shown.
 - **Changing a `teams.signIn.*` setting** stops polling and signs in again
   with the new method, silently if it already has a session.
-- **Sign Out also closes the open conversation tabs.**
+- **Sign Out also closes the open conversation tabs,** and since
+  2026-12-24 those that wait since a reload, with no page yet
+  ([note 310](310-teams.design.md), "A chat tab").
 - **The sidebar's states and their exact text:**
   - signed out: **Sign in to Microsoft**;
   - waiting: "Waiting for sign-in in the browser…" with **Cancel**;

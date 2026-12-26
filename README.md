@@ -8,8 +8,8 @@ One VS Code extension with six parts:
   tab with a reply box. It signs in with Teams' Microsoft sign-in.
 - **Jira & Confluence**: tickets and pages in tabs, with the space tree and your own work in the sidebar.
 - **PRs**: your open pull requests in a panel tab, with their checks and reviews, and the chat that made each one.
-- **Repos**: your GitHub accounts' repos in the sidebar, to browse on GitHub, check out where you keep them, and push
-  as the account they belong to.
+- **Repos**: your GitHub accounts' repos in the sidebar, to browse on GitHub, check out where you keep them, and pull
+  and push as the account they belong to.
 
 Agents (the Perch icon), Teams, Email, Jira & Confluence and Repos (the GitHub icon) each have their own icon in the
 activity bar; PRs is a tab in the bottom panel. Each part but Email was a separate extension before (Perch, chirp,
@@ -113,13 +113,14 @@ the same level (user, workspace or folder), unless the new one is already set th
 On its very first start Agentic Works opens the PRs tab once and then a terminal, so the bottom panel shows, and its
 **Get started** page in an editor tab. Open the page again any time with **Agentic Works: Get Started** in the Command Palette. It is Agentic Works' own
 page, with each step's controls in place. A step shows while its part is on. Without a company file the steps run:
-Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub, Search your code by meaning, Choose your parts. With one: Your email, Sign in to <the company's
-sign-in profile>, Connect Claude, Sign in to GitHub, Agentic Development Skill Pack, Connect your tools, Sign in to
-Teams, Connect Jira and Confluence, Search your code by meaning, Choose your parts. Your
-email appears only when the company file has an `email`, the sign-in only when it has a `signIn`
-([note 821](docs/notes/821-company.two-claude-profiles.md)), and Connect your tools only when it lists at
-least one `mcpServers` entry. The first step not yet done is open, the others closed with their tick, and a step once
-done stays done. VS Code's own walkthrough is still there as a fallback, on the Welcome page.
+Connect Claude, Agentic Development Skill Pack, Sign in to Teams, Connect Jira and Confluence, Sign in to GitHub,
+Search your code by meaning, Choose your parts. With one: Your email, Sign in to <the company's sign-in profile>,
+Connect Claude, Sign in to GitHub, Agentic Development Skill Pack, a Connect step for each of the company's tools (its
+`mcpServers`, in the file's order), Sign in to Teams, Connect Jira and Confluence, Search your code by meaning, Choose
+your parts. Your email appears only when the company file has an `email`, and the sign-in only when it has a `signIn`
+([note 821](docs/notes/821-company.two-claude-profiles.md)). A tool whose sign-in is the one Teams or Jira uses stands
+for that step too, which then isn't shown. The first step not yet done is open, the others closed with their tick, and
+a step once done stays done. VS Code's own walkthrough is still there as a fallback, on the Welcome page.
 
 Until every step shown has been done or dismissed with Not Now, each start opens the page again. Once they all have,
 the walkthrough is finished on that machine, for good: it is recorded in `~/.config/agentic-works/get-started-finished`,
@@ -128,8 +129,9 @@ shows on the Connections page. Delete the file and the page comes back at each s
 or dismissed again.
 
 While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, the
-company's sign-in, Connect Claude and the skill pack show Perch, Teams and Jira their own. Not Now doesn't, nor does a
-step done before the page opened. When the last step is done the side bar shows Repos. The page keeps the keyboard.
+company's sign-in, Connect Claude and the skill pack show Perch, Teams and Jira their own, and so does a tool's step
+that stands for one of those two. Not Now doesn't, nor does a step done before the page opened. When the last step is
+done the side bar shows Repos. The page keeps the keyboard.
 
 **Agentic Works: Connections**, also in the Command Palette, is the page to come back to when a connection has dropped.
 It shows a row for each connection of the parts that are on (Claude, GitHub, your tools, Teams, Jira and Confluence,
@@ -155,12 +157,15 @@ files. Required keys are marked **required**.
 
 - `name` (**required**): the company's name.
 - `title` (optional): a non-empty string; the Get started page reads "Get started with <title>" (default Agentic Works).
-- `steps` (optional): `email`, `signIn`, `gateway` and `tools`, each an optional non-empty string naming that step of
-  the Get started page (defaults Your email, Sign in to <`signIn`'s name>, Connect Claude, Connect your tools). A `talk`
-  is still checked the same way, so an older file keeps loading, and names nothing: the talk step is gone.
+- `steps` (optional): `email`, `signIn`, `gateway` and `tools`, each an optional non-empty string. The first three name
+  that step of the Get started page (defaults Your email, Sign in to <`signIn`'s name>, Connect Claude). `tools` names
+  the tools' row on the Connections page (default Connect your tools): on Get started each tool has its own step, named
+  Connect and the tool's `name`. A `talk` is still checked the same way, so an older file keeps loading, and names
+  nothing: the talk step is gone.
 - `notes` (optional): the company's own text at the top of a step's details, such as how its people get GitHub
   access: keys `github`, `email`, `signIn`, `gateway`, `tools`, `teams`, `jira`, `secrets`, `codebase`, `parts`; each
-  markdown of up to 2000 characters, rendered like Agentic Works' own (escaped, https links only). A bad one is ignored
+  markdown of up to 2000 characters, rendered like Agentic Works' own (escaped, https links only). The `tools` one is on
+  every tool's step, and the `teams` or `jira` one on the tool's step that stands for that part's. A bad one is ignored
   with a note. A `talk` note is still read, and shown nowhere.
 - `email` (optional): `domain` (**required**, such as `example.com`), `env` (an upper-case environment variable
   name, not one the system uses) and `example` (the name part shown in grey before `@<domain>`, such as `first.last`;
@@ -203,8 +208,8 @@ files. Required keys are marked **required**.
   `pullRequests`, `repos`, `teams`, each true or false. `statusBar` (optional): true shows VS Code's status bar,
   false hides it. `newTabs` (optional): `{ "claude": false }` hides the New Claude Tab buttons and menu entries, and
   `codex` Codex's. `stepsOff` (optional): Get started steps left out, from `email`, `secrets`, `skillPack`,
-  `claude`, `tools` and `codebase`; a step left out isn't shown, doesn't count, and has no Connections row.
-  `trimTranscripts` (optional): whether a big old Claude transcript is trimmed to its last days
+  `claude`, `tools` (every tool's step) and `codebase`; a step left out isn't shown, doesn't count, and has no
+  Connections row. `trimTranscripts` (optional): whether a big old Claude transcript is trimmed to its last days
   ([note 280](docs/notes/280-sessions.trim-transcripts.md)), such as
   `{ "enabled": true, "days": 14, "megabytes": 50 }`. Each of the three can be left out: it is off without `enabled`,
   `days` is 7, which is the least it can be, and `megabytes` 20, with 5 the least. All of these go to the matching
@@ -232,14 +237,17 @@ files. Required keys are marked **required**.
   carries `email`: it is each person's own. A user-level
   `jira.site` setting wins over the file's site. Never a token: any other key is ignored. Unlike the rest of the
   file, a bad value here is dropped with a note in the Agentic Works output channel, and the rest of the file still loads.
-- `teams` (optional): `codeCommand`, a non-empty array of strings, the program and its arguments, its first word an
-  absolute path or starting with `~/`. It names a program that opens Microsoft's page for the Teams sign-in code in a
-  browser the company's other sign-ins share, so Microsoft doesn't ask the person to sign in again. The Get started
-  page's **Copy code & open** copies the code and runs the program (no shell, no input or output, at most 20 minutes).
-  The page's URL is its last argument, and the code is in `AGENTIC_WORKS_DEVICE_CODE`, never on its command line, so
-  the program can fill it in. It is stopped once the code stops waiting (signed in, cancelled or run out). Exit 0, or
-  2 when the window was closed, ends quietly. If the program can't be started or fails, Microsoft's page opens in the
-  browser instead. A bad value is dropped with a note, as `jira`'s is.
+- `teams` (optional): `codeCommand` and `rooms`. `codeCommand` is a non-empty array of strings, the program and its
+  arguments, its first word an absolute path or starting with `~/`. It names a program that opens Microsoft's page for
+  the Teams sign-in code in a browser the company's other sign-ins share, so Microsoft doesn't ask the person to sign in
+  again. The Get started page's **Copy code & open** copies the code and runs the program (no shell, no input or output,
+  at most 20 minutes). The page's URL is its last argument, and the code is in `AGENTIC_WORKS_DEVICE_CODE`, never on its
+  command line, so the program can fill it in. It is stopped once the code stops waiting (signed in, cancelled or run
+  out). Exit 0, or 2 when the window was closed, ends quietly. If the program can't be started or fails, Microsoft's
+  page opens in the browser instead. `rooms`, text of 1 to 100 characters, says how the names of the company's meeting
+  rooms start in its directory, such as `"Room-"`: the Calendar tab's **New meeting** then offers them. It fills in the
+  setting `teams.calendar.rooms`, whose own value wins. Each is optional, and a bad value is dropped with a note, as
+  `jira`'s is.
 - `signIn` (optional; it needs `email`): a second Claude profile from the company, beside the gateway's, signed in on
   the address the email step saves, such as the company's Claude Enterprise. `name` (**required**: 1 to 200
   characters, not the company's `name`, which the gateway's profile has) names it. `browserCommand` (optional: a
@@ -369,18 +377,20 @@ files. Required keys are marked **required**.
 What Agentic Works does with it (the design and what was built: [note 101](docs/notes/101-agentic-works.md), the 0.4 and 0.5 bullets under Follow-ups):
 
 - **Your email**, with `email`, is the Get started page's first step, and, with `signIn`, the company's sign-in comes
-  next, since it signs in with that address. **Sign in to GitHub** comes just after Connect Claude, before Connect
-  your tools (without a company file it comes later), since a server's `install` downloads through that sign-in.
-- The page's heading reads "Get started with" and the company's `title`; its email, sign-in, Claude and tools steps are
-  named by `steps.email`, `steps.signIn`, `steps.gateway` and `steps.tools`.
+  next, since it signs in with that address. **Sign in to GitHub** comes just after Connect Claude, before the tools'
+  steps (without a company file it comes later), since a server's `install` downloads through that sign-in.
+- The page's heading reads "Get started with" and the company's `title`; its email, sign-in and Claude steps are named
+  by `steps.email`, `steps.signIn` and `steps.gateway`, and each tool's by the tool's `name`.
 - **Connect Claude** offers the company's gateway only. The other ways (a Claude subscription, an Anthropic API key,
   AWS Bedrock, and Codex's ChatGPT login, OpenAI API key or Bedrock) are a tab's footer away, whenever the person
   likes. With `gateway.terminal`, `claude` in the terminal uses the same connection, and its address in `~/.claude/settings.json` follows whichever of `baseUrls` answers.
-- **Connect your tools** lists each MCP server, signs it in the way `connect` says, checks it, and registers it with
-  Claude Code.
+- Each MCP server has a step of its own, **Connect** and its `name`, which signs it in the way `connect` says, checks
+  it, and registers it with Claude Code. **Agentic Works: Connect Your Tools** and the Connections page have them all
+  in one list.
 
 One sign-in can serve two uses: point `teams.signIn.tokenFile` or `jira.signIn.tokenFile` at the file the matching
-server's sign-in writes, and the Teams or Jira step ticks by itself after Connect your tools.
+server's sign-in writes (its `doneWhen.file`). That server's step then stands for the Teams or Jira one, which isn't
+shown: signing in there does both.
 
 **Publish** makes the company file from a person's own setup
 ([note 822](docs/notes/822-company.publishing-the-file.md)). From its first start, each install keeps track of
@@ -421,12 +431,13 @@ answer the standalone-four uninstall for the user. It refuses a machine it wasn'
 
 ```sh
 make deps       # npm ci for Agentic Works and every part
-make test       # Agentic Works' tests, then each part's, then a check that package.json matches the parts
+make test       # Agentic Works' tests and each part's, then a check that package.json matches the parts
 make install    # symlink this checkout into your VS Code extension folders; then reload the window
 make package    # build agentic-works-<version>.vsix
 ```
 
-`make test-live` adds the Agents part's live tests, one tiny turn through each agent with your real logins.
+`make test` runs up to eight test files at a time, half as many as the machine has cores; `make test JOBS=1` runs them
+one by one. `make test-live` adds the Agents part's live tests, one tiny turn through each agent with your real logins.
 
 ## Adding a part
 
@@ -437,7 +448,8 @@ A part is a folder under `parts/` with a `part.json` beside its own `package.jso
 ```
 
 Run `make manifest`: the root `package.json` is generated from the parts (never edit it by hand), and the new
-part gets its switch and its views with no other file edited. Then `make test`.
+part gets its switch and its views with no other file edited. Then `make test`, which finds the part's tests by the
+`test:offline` script in its `package.json`, or else its `test` script.
 
 ## Companion extensions
 

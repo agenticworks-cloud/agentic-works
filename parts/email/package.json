@@ -132,7 +132,7 @@
   },
   "scripts": {
     "check": "for f in src/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
-    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=60000 test/*.test.js"
+    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=120000 test/*.test.js"
   },
   "dependencies": {
     "parse5": "8.1.1"

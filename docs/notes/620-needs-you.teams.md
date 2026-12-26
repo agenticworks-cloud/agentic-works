@@ -681,9 +681,9 @@ messages it was for.
   chat's new messages, as before. A row that left by being read stays out when one of those is switched off later.
 - **A newer message that counts brings the row back,** and is judged afresh.
 - **Its TL;DR stays in Ask and in the chat's copy,** since he has just opened the chat. A cleared row's goes, as before.
-- **A channel has no read time in Teams.** Its mention counts as read when the channel's tab is in front of him and
-  shows it: a post, or one of the last two replies, which a post's card shows unasked. For a reply farther up its
-  thread the row waits for his answer or Clear.
+- **A channel has no read time in Teams.** Its mention counts as read when the channel's tab is the one he is in
+  (since 2026-12-24; before, on screen) and shows it: a post, or one of the last two replies, which a post's card shows
+  unasked. For a reply farther up its thread the row waits for his answer or Clear.
 - **The counts** have `teams.<rule>.read.up` and `teams.<rule>.read.fold` for a row that left this way
   ([note 610](610-needs-you.rules.md#built)). Which of the two goes by its verdict, not by where this window had drawn
   it, so two windows that heard the verdict at different times count it alike. A group chat's new messages, which always
@@ -757,6 +757,81 @@ host's takes about a minute.
   before: only the answer to the mention Needs you has is looked for.
 - **Two polls side by side** (Refresh beside the poller's own) can show a line bold without its number and @ for a
   moment.
+
+## One-to-ones, and what counts as read (2026-12-24)
+
+*(Sean: "[someone] sent me 2 links. however, no alert or needs you told me that. if it's 1 to 1 chat, don't we want to
+treat alert or needs you differently?", then "yes" to the three changes below.)*
+
+Built on the branch `one-to-one`, from local main at `7c5ac2f60`, merged locally into main in `2f5e46e6` and included
+in 1.1.58.
+
+**Why.** Both links raised no alert, for three reasons that came together:
+
+- the small model judged each "an FYI", since neither asked anything, so the row went to *Not for you*, out of the
+  badge;
+- the chat was open on screen, so it was marked read within the minute, and a read row that asks nothing leaves. That
+  its tab was beside the one he worked in is my inference: the records don't say;
+- the model is handed only what others wrote after his last message, so it never saw that he had asked for them.
+
+That day 14 one-to-one messages had come in, 7 had gone to *Not for you*, and 6 of those had left it as read.
+
+**The rules** *(Sean)*:
+
+1. **A one-to-one stays in Needs you, with the badge, until he has read it.** Only a plain thanks or ok still goes to
+   *Not for you* ([note 610](610-needs-you.rules.md), *Which rows go to the fold*).
+2. **A chat on screen isn't read until he goes to it,** by a click in it or on its tab; group chats too. Until then it
+   is bold, its row stays, and whoever wrote doesn't see "Seen".
+3. **The model also sees his own last message.** Something he asked for that has come can then count as waiting on
+   him, and its row stays after he has read it, until he answers or clears it.
+
+Reading still ends the alert of a message that asks nothing (*One alert*, above).
+
+**How** *(my calls)*:
+
+- **"Goes to it" is VS Code's active tab:** a click anywhere in the chat makes its tab the active one. The chat he is in
+  is read as messages come, as before, also with the focus in the side bar or a terminal. The window must have the
+  focus.
+- **One he opened and left while it loaded** is read as it loads, since he opened it.
+- **A chat or channel VS Code brings back on screen beside another tab,** after a reload, keeps its @ and its row too.
+- **A channel's tab follows the same rule:** its mention is read when he goes to the tab, not when it is on screen.
+- **A thanks isn't plain** while another message of theirs since his last is unread, or with a link, a picture or a file
+  in it. It is worked out when the verdict comes and kept with it (`more`). An earlier message already judged a plain
+  thanks doesn't count, so "great" then "thanks!" folds.
+- **The counts:** a one-to-one's no that doesn't fold counts as `up`, and as `read.up` once read.
+- **His last message** goes to the run apart from theirs (`last`), its secrets hidden, its first 1,000 characters. It
+  isn't counted in "2 messages read", nor in the 8,000 characters. In a channel it is his last in that thread. An
+  older Agents part ignores it.
+
+```
+ Graph                    Teams part                       Agents part (the run)
+   |  (Ben's chat is on screen, beside the tab Sean works in)   |
+   |-- Ben: a link ------------->|                              |
+   |                             | row in Needs you, line bold, badge 1
+   |<-- GET its newest 50 -------|                              |
+   |-- messages ---------------->|-- Ben's, and Sean's last --->|
+   |                             |<-- TL;DR, and a verdict -----|
+   |                             | no, an FYI: the row stays up |
+   |                             | [no, a thanks, and nothing else unread: to Not for you]
+   |                             | [no answer: the row stays up, not judged]
+   |   (Sean clicks in the chat) |                              |
+   |<-- mark read for Sean ------| line quiet                   |
+   |                             | no, or unsure: the row goes  |
+   |                             | [yes: it stays until he answers or clears it]
+```
+
+**Where it is:** `needsYou.js`: `mayFold` and `rowPlace` (the fold), `moreThanThanks`, `lastOfHis`. `conversation.js`:
+`maybeMarkRead` and `tellOpened`. In the Agents part, `itemLines.js`'s `prompt`.
+
+**Known limits:**
+
+- **More rows in Needs you,** and one click on a chat he only watches from the side *(both told to Sean)*.
+- **With an older build in another window,** a verdict that window kept has no `more`, and that window still marks a
+  chat read while it is on screen.
+- **Rows judged before the update** follow the new rule at once: one-to-ones in *Not for you* that he hasn't read come
+  back up, but for a thanks.
+- **An accepted offer** ("I can review it", then "ok great, thank you!") went either way when tried: a yes keeps the row
+  until he answers or clears it.
 
 ## Later
 

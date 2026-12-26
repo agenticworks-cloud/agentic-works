@@ -16,7 +16,7 @@ function timers() {
 function make(o = {}) {
   const state = o.state || memento(o.init);
   const t = timers(); const ran = []; const logs = [];
-  const mem = new SideBarMemory({ state, setTimer: t.set, clearTimer: t.clear, log: (l) => logs.push(l),
+  const mem = new SideBarMemory({ state, setTimer: t.set, clearTimer: t.clear, log: (l) => logs.push(l), key: o.key, containers: o.containers,
     run: async (id) => { ran.push(id); if (o.fail) throw new Error('no such command'); },
     isOn: o.isOn || (() => true), editorActive: o.editorActive || (() => false), keep: () => !!o.keep });
   return { mem, state, t, ran, logs };
@@ -119,6 +119,23 @@ test('at a start: a command that fails is logged, and nothing throws', async () 
   const s = make({ init: { [KEY]: 'perch' }, fail: true });
   const done = s.mem.restore(); s.t.run(); await done;
   assert.ok(s.logs.some((l) => /could not reopen the side bar's view: .*no such command/.test(l)), s.logs.join('\n'));
+});
+
+// The notice in a folder VS Code doesn't trust (src/off.js; docs/notes/101, 2026-12-24) is remembered as the five views
+// are, in a record of its own
+test('another record, for other views: the five and their record are left alone', async () => {
+  const own = { key: 'x.last', containers: { 'x.view': 'x' } };
+  const s = make({ ...own, init: { [KEY]: 'jay' } });
+  s.mem.shown('x.view', true);
+  assert.deepStrictEqual([s.state.get('x.last'), last(s)], ['x', 'jay']);
+  s.mem.shown('chirp.sidebar', true);
+  assert.deepStrictEqual([s.state.get('x.last'), last(s)], ['x', 'jay'], 'not a view of this one');
+  s.mem.shown('x.view', false);
+  s.t.run();
+  assert.deepStrictEqual([s.state.get('x.last'), last(s)], ['none', 'jay']);
+  const r = make({ ...own, init: { 'x.last': 'x', [KEY]: 'jay' } });
+  const done = r.mem.restore(); r.t.run(); await done;
+  assert.deepStrictEqual(r.ran, ['workbench.view.extension.x']);
 });
 
 // The side bar dragged closed (docs/notes/101, 2026-12-20): a view that hides while its page says it is at VS Code's

@@ -94,19 +94,34 @@ function readGateway(file) {
   return { file, exists: true, ok: !error, error, vars };
 }
 
-/** Vertex off: no Claude profile runs on it, whatever the environment or ~/.claude/settings.json say. */
-const OFF_VERTEX = { CLAUDE_CODE_USE_VERTEX: '0' };
+/** The clouds no Claude profile runs on, each switched off: Claude Code goes to one that is on, whatever else it is given. */
+const OTHER_CLOUDS = { CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_FOUNDRY: '0', CLAUDE_CODE_USE_ANTHROPIC_AWS: '0', CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0' };
+/** Every cloud off: those and Bedrock, whose second switch adds its other endpoint. */
+const NO_CLOUD = Object.assign({ CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_MANTLE: '0' }, OTHER_CLOUDS);
+
+/**
+ * The switches that keep a process not on a gateway where its profile is, on Bedrock or with Anthropic, whatever the
+ * environment or ~/.claude/settings.json say: they go in its environment and in its settings. Claude Code's own gateway
+ * switch is off too: with an address and a token it goes before every cloud. Bedrock's second switch stays as the machine
+ * has it. test/gateway.test.js checks that none of Claude Code's is missing here.
+ * @param {boolean} bedrock  true for API / Bedrock, false for a sign-in or an API key
+ * @returns {Record<string,string>}
+ */
+function cloudSwitches(bedrock) {
+  return Object.assign({ CLAUDE_CODE_USE_GATEWAY: '0' }, OTHER_CLOUDS, bedrock ? { CLAUDE_CODE_USE_BEDROCK: '1' } : NO_CLOUD);
+}
+
 /** Claude Code's claude.ai token: Agentic Works only ever sets it to ''. */
 const OAUTH_VAR = 'CLAUDE_CODE_OAUTH_TOKEN';
 
 /**
- * The variables a tab's process is given: the file's, and Bedrock and Vertex turned off unless the file says otherwise,
- * since a gateway speaks the Anthropic protocol. The token variable the file does not set is blanked, and claude.ai's
- * token always is: the relay forwards every header unchanged, so an exported key or token would ride along to the gateway.
+ * The variables a tab's process is given: the file's, and every cloud turned off unless the file says otherwise, since a
+ * gateway speaks the Anthropic protocol. The token variable the file does not set is blanked, and claude.ai's token
+ * always is: the relay forwards every header unchanged, so an exported key or token would ride along to the gateway.
  */
 function gatewayEnv(vars) {
   const v = vars || {};
-  const env = Object.assign({ CLAUDE_CODE_USE_BEDROCK: '0' }, OFF_VERTEX, v);
+  const env = Object.assign({}, NO_CLOUD, v);
   for (const k of TOKEN_VARS) if (!v[k]) env[k] = '';
   env[OAUTH_VAR] = '';
   return env;
@@ -146,25 +161,46 @@ const OFF_GATEWAY_VARS = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTH
  * "Fable" among them still 5.1 the day after 5.2, where the same login without the switch listed thirteen, 5.2 included.
  * It is cleared with '': Claude Code read '0' as on too. A tab on API / Bedrock keeps the file's value: its list does not
  * depend on the switch, and its conversations do not go to Anthropic, so nothing is gained by sending Anthropic the rest.
- * (docs/notes/213-agents.quality-and-open-work.md, Backend-correct tabs, 5.)
+ * The window's own list, loaded in every window, keeps the file's value too, unless a gateway is pinned (extension.js,
+ * loadWindowCatalog). (docs/notes/213-agents.quality-and-open-work.md, Backend-correct tabs, 5 and 7.)
  */
 const TRAFFIC_VAR = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC';
 
+/** Whether a switch is on, as Claude Code reads one (2.1.321). */
+const isOn = (v) => ['1', 'true', 'yes', 'on'].includes(String(v).trim().toLowerCase());
+
+/**
+ * What ~/.claude/settings.json gives a tab on Bedrock of OFF_GATEWAY_VARS: the models it names, and its betas switch.
+ * None where the machine's Claude Code is set up for another backend, a gateway or another cloud: the names are that
+ * one's then, and Bedrock refuses them. Any other, Claude Code runs there: Bedrock's ids and ARNs, the aliases, and
+ * Anthropic's own names, for which it has Bedrock's (tried with 2.1.321).
+ * @param {Record<string,unknown>} file  the file's env block, which Claude Code applies over the environment
+ * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
+ * @returns {Record<string,string>}
+ */
+function bedrockNames(file, inherited = process.env) {
+  const env = Object.assign({}, inherited, file);
+  if (env[URL_VAR] || Object.keys(OTHER_CLOUDS).some((k) => isOn(env[k]))) return {};
+  return Object.fromEntries(OFF_GATEWAY_VARS.filter((k) => k in file).map((k) => [k, String(file[k])]));
+}
+
 /**
  * Settings that put one tab on a backend of its own, whatever ~/.claude/settings.json says for the window: command-line
- * settings rank above the file, so CLAUDE_CODE_USE_BEDROCK given here decides, and Vertex is off. The model slots are set
- * as offGatewaySettings sets them, for the same reason: a Bedrock id the file pins for the window is no name the
- * subscription knows.
+ * settings rank above the file, so the switches given here decide (cloudSwitches). The model slots are set as
+ * offGatewaySettings sets them, for the same reason: a Bedrock id the file pins for the window is no name the
+ * subscription knows. On Bedrock, those the file gives for it (`names`) go over the machine's exports.
  * @param {boolean} bedrock  true for API / Bedrock, false for the subscription
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @param {{ region?: string, profile?: string }} [aws]  Bedrock's region and profile, as Connect Claude saved them: set
  *   as AWS_REGION and AWS_PROFILE when given
+ * @param {Record<string,string>} [names]  on Bedrock, what the file names for it (bedrockNames)
  * @returns {{ env: Record<string,string> }}
  */
-function ownBackendSettings(bedrock, inherited = process.env, aws = {}) {
-  const env = Object.assign({ CLAUDE_CODE_USE_BEDROCK: bedrock ? '1' : '0' }, OFF_VERTEX);
+function ownBackendSettings(bedrock, inherited = process.env, aws = {}, names = {}) {
+  const env = cloudSwitches(bedrock);
+  const machine = Object.assign({}, inherited, names);
   for (const k of OFF_GATEWAY_VARS) {
-    const v = typeof inherited[k] === 'string' ? inherited[k] : '';
+    const v = typeof machine[k] === 'string' ? machine[k] : '';
     env[k] = (bedrock || !PROVIDER_MODEL.test(v)) ? v : '';
   }
   return { env: Object.assign(env, awsEnv(aws)) };
@@ -181,11 +217,12 @@ function awsEnv(aws) {
 /**
  * Settings that take a Claude tab OFF a gateway the machine pins in ~/.claude/settings.json for every Claude Code
  * (ANTHROPIC_BASE_URL + an apiKeyHelper). Command-line settings rank above the file, so empty values clear the pin
- * (verified 2026-10-22: the CLI then left the gateway), and Vertex is off. The model is cleared too — the gateway's own name for a model
- * is not one a subscription or Bedrock knows, and would 400 — and so are the model slots
- * (OFF_GATEWAY_VARS): each goes back to what this process inherited, the machine's own export, when that suits the backend
- * (a Bedrock id such as us.anthropic.claude-sonnet-4-6 only on Bedrock), else to '', Claude Code's default. On the
- * subscription the gateway's traffic switch (TRAFFIC_VAR) goes back the same way: to the machine's own export, else to ''.
+ * (verified 2026-10-22: the CLI then left the gateway), and the switches say where it runs instead (cloudSwitches). The
+ * model is cleared too — the gateway's own name for a model is not one a subscription or Bedrock knows, and would 400 —
+ * and so are the model slots (OFF_GATEWAY_VARS): each goes back to what this process inherited, the machine's own export,
+ * when that suits the backend (a Bedrock id such as us.anthropic.claude-sonnet-4-6 only on Bedrock), else to '', Claude
+ * Code's default. On the subscription the gateway's traffic switch (TRAFFIC_VAR) goes back the same way: to the machine's
+ * own export, else to ''.
  * @param {boolean} bedrock  true for API / Bedrock, false for the subscription
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @param {{ region?: string, profile?: string }} [aws]  Bedrock's region and profile, as Connect Claude saved them: set
@@ -193,7 +230,7 @@ function awsEnv(aws) {
  * @returns {{ env: Record<string,string>, apiKeyHelper: string, model: string }}
  */
 function offGatewaySettings(bedrock, inherited = process.env, aws = {}) {
-  const env = Object.assign({ CLAUDE_CODE_USE_BEDROCK: bedrock ? '1' : '0' }, OFF_VERTEX, { ANTHROPIC_BASE_URL: '' });
+  const env = Object.assign(cloudSwitches(bedrock), { ANTHROPIC_BASE_URL: '' });
   for (const k of OFF_GATEWAY_VARS) {
     const v = typeof inherited[k] === 'string' ? inherited[k] : '';
     env[k] = (bedrock || !PROVIDER_MODEL.test(v)) ? v : '';
@@ -616,4 +653,4 @@ function formState(gw) {
   return { file: gw ? gw.file : '', exists: !!(gw && gw.exists), ok: !!(gw && gw.ok), baseUrl: v[URL_VAR] || '', tokenSet: TOKEN_VARS.some((k) => v[k]), models };
 }
 
-module.exports = { checkGatewayKey, normalBaseUrl, isOneOf, writeAtomic, writeSecretFile, saveKeyFiles, MODEL_VARS, formModels, shellQuote, tokenVar, updateEnvText, checkForm, saveGateway, formState, DEFAULT_FILE, URL_VAR, TOKEN_VARS, TEMPLATE, expandHome, tildePath, gatewayFile, parseEnvFile, readGateway, OFF_VERTEX, API_KEY_CLEARS, gatewayEnv, gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, ownBackendSettings, gatewayModels, gatewayCatalog, gatewayModelName, isModelVar, fitModels, fitNote, fetchGatewayModels, describe, createTemplate };
+module.exports = { checkGatewayKey, normalBaseUrl, isOneOf, writeAtomic, writeSecretFile, saveKeyFiles, MODEL_VARS, formModels, shellQuote, tokenVar, updateEnvText, checkForm, saveGateway, formState, DEFAULT_FILE, URL_VAR, TOKEN_VARS, TEMPLATE, expandHome, tildePath, gatewayFile, parseEnvFile, readGateway, cloudSwitches, TRAFFIC_VAR, API_KEY_CLEARS, gatewayEnv, gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, bedrockNames, ownBackendSettings, gatewayModels, gatewayCatalog, gatewayModelName, isModelVar, fitModels, fitNote, fetchGatewayModels, describe, createTemplate };

@@ -44,6 +44,8 @@
     loading: DB.LOADING,   // svg('<path d="M8 2a6 6 0 106 6"/>'), the Delete… box's spinner too
     pin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5"/>'),
     unpin: svg('<path d="M6 2.5h4M7 2.5v4L4.5 9h7L9 6.5v-4M8 9v4.5M2.5 2.5l11 11"/>'),
+    // GitHub has newer commits: a click gets them
+    down: svg('<path d="M8 3v9.5M4.5 9L8 12.5 11.5 9"/>'),
     // a repo's tab: a small window, a box with a bar under its top edge
     panel: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 5.5h12"/>'),
     // Delete…: a bin, as Explorer's
@@ -99,13 +101,40 @@
   }
   const pinOf = (row) => PINS[pinPlaceOf(row)] || '';
 
+  const COPY_ROW = /^checkout-local/;
+  /**
+   * How far behind GitHub a row says its copy is (note 510, "The arrow that pulls"): of `behind`, folder -> what the host
+   * says of that copy, the one for the copy whose own row it is, or for the one copy of a repo's row, on the branch that
+   * row says. null: the row has no ↓.
+   */
+  function behindOf(row, behind) {
+    const b = row.git && behind.get(row.git.root);
+    return b && (COPY_ROW.test(row.contextValue || '') || b.branch === row.branch) ? b : null;
+  }
+  /** The ↓ on a row, a spinner while it pulls. A copy's own row says no branch, so the hover does. */
+  function pullButton(row, { branch, text, pulling }) {
+    const title = pulling ? 'Pulling…' : `${row.branch ? '' : `${branch}: `}${text}. Click to pull.`;
+    return `<button class="behind" data-act="pullBranch" title="${esc(title)}">${pulling ? `<span class="spin">${ICONS.loading}</span>` : ICONS.down}</button>`;
+  }
+  /** Why the ↓ of `row` could not pull, or null: said under the row that was clicked alone. */
+  const whyOf = (row, b) => (b && b.at === row.id ? b.why : null);
+  /** The box that says so, under the row: the host's words, and the commits or files in the way. */
+  function pullBoxHtml(row, b, indent) {
+    const why = whyOf(row, b);
+    if (!why) return '';
+    const { text, items, more, last } = why;
+    return `<div class="hint error pullbox" data-at="${esc(row.id)}" style="margin-left: ${indent}px"><button class="act" data-act="closePull" title="Close">${ICONS.close}</button><div>${esc(text)}</div>`
+      + [...items, ...(more ? [`and ${more} more`] : [])].map((item) => `<div class="item">${esc(item)}</div>`).join('') + (last ? `<div>${esc(last)}</div>` : '') + '</div>';
+  }
+
   /**
    * features: what the host says the page may draw beyond the rows; `prs`, whether the PRs part is on, `agents`, whether
    * the Agents part is: the repo line's button is titled for the pages it opens, from PRs, Commits and Permissions
    * (note 710 #repotab).
    */
-  /** `base`: the indent before depth 0's arrow; a workspace's rows start under the workspace's own arrow. */
-  function rowHtml(row, depth, { open = false, loading = false, focused = false, selected = false, many = false, base = 4, renaming = null, deco = null } = {}, features = {}) {
+  /** `base`: the indent before depth 0's arrow; a workspace's rows start under the workspace's own arrow. `behind`: how far
+   *  behind GitHub the row says its copy is (behindOf). */
+  function rowHtml(row, depth, { open = false, loading = false, focused = false, selected = false, many = false, base = 4, renaming = null, deco = null, behind = null } = {}, features = {}) {
     // a checkout's file or folder as Explorer colours it: its name in the git colour (`colors`), the letter or dot at the
     // row's end (`badges`; the badge keeps its colour with `colors` off)
     const git = features.git && deco && !renaming ? features.git : null;
@@ -120,8 +149,11 @@
     const pages = [features.prs === false ? '' : 'PRs', 'Commits', features.agents === true && here ? 'Permissions' : ''].filter(Boolean);
     const panelButton = `<button class="act" data-act="panel" title="${pages.length > 1 ? pages.slice(0, -1).join(', ') + ' and ' + pages.at(-1) : pages[0]}">${ICONS.panel}</button>`;
     const repoActs = here ? panelButton : `${pinOf(row)}${panelButton}<button class="act" data-act="checkout" title="Check Out">${ICONS.cloud}</button>`;
+    // the ↓: right after a repo's branch; on a copy's own row at its end, after the buttons a hover shows, so that it stays
+    // where it is when they come: the path takes the row's free room
+    const pull = behind ? pullButton(row, behind) : '';
     // beside a branch, a long name is cut short before the branch, down to about its first eight letters (src/page.js)
-    const long = row.branch && String(row.label).length > 9 ? ' long' : '';
+    const long = row.branch && String(row.label).length > 9 ? ` long${pull && ' pulls'}` : pull && !row.branch ? ' fill' : '';
     // a copy row's shield (note 710 #repotab): its repo's tab on Permissions, while the Agents part is on; a repo row
     // has none
     const shield = features.agents === true && /^checkout-local(-foreign)?$/.test(row.contextValue || '') ? `<button class="act" data-act="permissions" title="Permissions">${ICONS.shield}</button>` : '';
@@ -141,7 +173,7 @@
       + (renaming ? `<input class="rename" type="text" spellcheck="false" value="${esc(renaming.typed)}"${renaming.busy ? ' readonly' : ''} aria-label="New name for ${esc(row.label)}">`
         : `<span class="label${long}">${esc(row.label)}</span>${row.description ? `<span class="desc">${esc(row.description)}</span>` : ''}`)
       // a repo checked out once: its branch, a label that opens the branch drop-down under the row; its ▾ is never cut off
-      + (!renaming && row.branch ? `<span class="branch" data-act="branch" role="button" title="Switch branch"><span class="brname">${esc(row.branch)}</span><span class="brarrow"> ▾</span></span>` : '')
+      + (!renaming && row.branch ? `<span class="branch" data-act="branch" role="button" title="Switch branch"><span class="brname">${esc(row.branch)}</span><span class="brarrow"> ▾</span></span>${pull}` : '')
       + (!renaming && /^repo-/.test(row.contextValue || '') ? `<span class="acts">${repoActs}</span>` : '')
       // the pin matches a repo's (icon = the action, not the state): a shown owner's slashed pin hides it, a hidden
       // owner or account's plain pin brings it back (Sean, 2026-12-10: "use pin/unpin icons for everything")
@@ -151,6 +183,7 @@
       // say Delete recursively…", 2026-12-02); it acts on the selection when the row is in it (note 510). A copy's pin goes
       // before its bin, in one group: two groups would share the row's free space, the first left partway (2026-12-05)
       + (!renaming && (BINS[row.contextValue] || copyPin) ? `<span class="acts">${copyPin}${BINS[row.contextValue] ? `<button class="act" data-act="delete" title="${BINS[row.contextValue]}">${ICONS.trash}</button>` : ''}</span>` : '')
+      + (row.branch ? '' : pull)
       + gitBadge
       + '</div>';
   }
@@ -511,7 +544,7 @@
     win.addEventListener('resize', say); say();
   }
 
-  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, branchItems, firstSel, branchKey, branchMenuHtml, rowHtml, decoOf, openIdsOf, dropGone, frameDraw, workspacesHtml, deleteBoxHtml, renameLineHtml, canDelete, NAME_ROWS, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf, searchFilesHtml, narrowWatch };
+  const api = { esc, ICONS, WS, FOLDER_ROWS, loadingHtml, branchItems, firstSel, branchKey, branchMenuHtml, rowHtml, behindOf, pullBoxHtml, decoOf, openIdsOf, dropGone, frameDraw, workspacesHtml, deleteBoxHtml, renameLineHtml, canDelete, NAME_ROWS, folderMatches, folderHint, connectionsHtml, visible, stickyChain, move, canDrop, placeOf, searchFilesHtml, narrowWatch };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
 
   // ---- in the webview ----
@@ -536,7 +569,8 @@
   let sel = saved.sel || S.EMPTY;
   const parents = new Map(saved.parents || []);
   const gitMaps = new Map();   // checkout root -> its ColourMap, from the host; kept across a reset
-  // the colours drawn at most once a frame: a burst of answers (a listing's, the view shown again) draws the rows once
+  const behind = new Map();    // a copy's folder -> how far behind GitHub it is (behind.js), the same
+  // both drawn at most once a frame: a burst of answers (a listing's, the view shown again) draws the rows once
   const gitDraw = frameDraw(() => render(), {
     frame: typeof requestAnimationFrame === 'function' ? (fn) => requestAnimationFrame(fn) : null,
     cancelFrame: (id) => cancelAnimationFrame(id),
@@ -787,7 +821,7 @@
   function endNaming() { if (naming) { naming = null; drawWs(); } }
 
   function render() {
-    gitDraw.drawn();   // this draw has every colour the page holds: one put off is dropped
+    gitDraw.drawn();   // this draw has every colour and ↓ the page holds: one put off is dropped
     if (ren && !byId.has(ren.id)) ren = null;   // its row is gone
     drawWs();
     $conn.innerHTML = connectionsHtml(features);
@@ -799,9 +833,10 @@
     const input = $tree.querySelector('input.brfilter');
     const had = input && document.activeElement === input ? [input.selectionStart, input.selectionEnd] : null;
     const delHad = inDelBox(document.activeElement), at = delAt(), renHad = renameHad($tree), rn = renState();
-    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { deco: decoFor(row), open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus, selected: picked.has(row.id), many: picked.has(row.id) && sel.ids.length > 1, renaming: rn && rn.id === row.id ? rn : null }, features)
+    $tree.innerHTML = list.map(({ row, depth }) => rowHtml(row, depth, { deco: decoFor(row), behind: behindOf(row, behind), open: open.has(row.id), loading: loading.has(row.id), focused: row.id === focus, selected: picked.has(row.id), many: picked.has(row.id) && sel.ids.length > 1, renaming: rn && rn.id === row.id ? rn : null }, features)
       + (rn && rn.id === row.id ? renameLineHtml(rn.text, rn.error, depth * 8 + 22) : '')
       + (menu && menu.id === row.id ? branchMenuHtml(menu, depth * 8 + 20) : '')
+      + pullBoxHtml(row, behindOf(row, behind), depth * 8 + 22)
       + (del && at === row.id ? deleteBoxHtml(del.box, { typed: del.typed, more: del.more, indent: depth * 8 + 22 }) : '')).join('');
     putDelFocus($tree, delHad);
     putRenameFocus($tree, renHad);
@@ -834,7 +869,7 @@
     const key = chain.map((i) => shownList[i].row.id).join('\n');
     if (key === stickyKey) return;
     stickyKey = key;
-    $sticky.innerHTML = chain.length ? '<div class="rows">' + chain.map((i) => rowHtml(shownList[i].row, shownList[i].depth, { deco: decoFor(shownList[i].row), open: true, selected: sel.ids.includes(shownList[i].row.id), many: sel.ids.includes(shownList[i].row.id) && sel.ids.length > 1 }, features)
+    $sticky.innerHTML = chain.length ? '<div class="rows">' + chain.map((i) => rowHtml(shownList[i].row, shownList[i].depth, { deco: decoFor(shownList[i].row), behind: behindOf(shownList[i].row, behind), open: true, selected: sel.ids.includes(shownList[i].row.id), many: sel.ids.includes(shownList[i].row.id) && sel.ids.length > 1 }, features)
       .replace(' draggable="true"', '').replace(' data-drop="1"', '').replace(/<span class="acts"><button class="act" data-act="delete"[^>]*>.*?<\/button><\/span>/, '')).join('') + '</div>' : '';
   }
   $browser.addEventListener('scroll', () => { if (!stickyRaf) stickyRaf = requestAnimationFrame(() => { stickyRaf = 0; drawSticky(); }); }, { passive: true });
@@ -879,6 +914,7 @@
     else if (m.type === 'features') { features = { prs: m.prs !== false, agents: m.agents === true, connections: m.connections === true,
       git: m.git && typeof m.git === 'object' ? { colors: m.git.colors !== false, badges: m.git.badges !== false } : null }; render(); }
     else if (m.type === 'git') { if (m.map) gitMaps.set(m.root, m.map); else gitMaps.delete(m.root); gitDraw.ask(); }
+    else if (m.type === 'behind') { if (m.behind) behind.set(m.root, m.behind); else behind.delete(m.root); gitDraw.ask(); }
     else if (m.type === 'workspaces') {
       dropGone([asked, loading], wsItems, m.items || []);   // a line gone: opened once it is back, it is listed
       wsItems = m.items || []; wsIn = true;
@@ -1004,9 +1040,17 @@
     vscode.postMessage({ type: 'branchSwitch', id: menu.id, kind: it.kind, name: it.name });
   }
 
+  // a box saying why a row's ↓ could not pull: the host lets go of it, and the tree has the focus again
+  function closePull(id) {
+    vscode.postMessage({ type: 'act', act: 'closePull', id });
+    $tree.focus({ preventScroll: true });
+  }
+
   $tree.addEventListener('click', (e) => {
     if (e.target.closest('input.rename, .rnline')) return;
     if (e.target.closest('.delbox')) { delClick(e); return; }
+    const why = e.target.closest('.pullbox');
+    if (why && e.target.closest('[data-act]')) { closePull(why.dataset.at); return; }
     const inMenu = e.target.closest('.brmenu');
     if (inMenu) {
       const o = e.target.closest('.bropt');
@@ -1020,7 +1064,12 @@
     const act = e.target.closest('[data-act]');
     if (act && act.dataset.act === 'branch') { e.stopPropagation(); openMenu(id); return; }
     if (act && act.dataset.act === 'delete') { e.stopPropagation(); binDelete(id, treeOrder()); return; }
-    if (act) { e.stopPropagation(); vscode.postMessage({ type: 'act', act: act.dataset.act, id }); return; }
+    if (act) {
+      e.stopPropagation();
+      vscode.postMessage({ type: 'act', act: act.dataset.act, id });
+      if (act.dataset.act === 'pullBranch') $tree.focus({ preventScroll: true });   // for Escape, should a box come of it
+      return;
+    }
     const opens = clickRow(id, e, treeOrder());
     if (opens) activate(id);
     render();
@@ -1055,6 +1104,10 @@
     }
     const open = openSet();
     const list = visible(roots, kids, open);
+    // Escape closes the boxes that say why a ↓ could not pull; any other key in one is the browser's: Enter on its ×
+    const whys = e.key === 'Escape' ? list.filter(({ row }) => whyOf(row, behindOf(row, behind))) : [];
+    if (whys.length) { e.preventDefault(); for (const { row } of whys) closePull(row.id); return; }
+    if (e.target.closest('.pullbox')) return;
     const k = S.treeKey(e.key, { shift: e.shiftKey, meta: e.metaKey }, { sel, focus, order: list.map((v) => v.row.id), rows: byId, place });
     if (k) {
       e.preventDefault();

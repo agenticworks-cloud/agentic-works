@@ -179,7 +179,8 @@ The code as it was before this build:
   makes sense to show the into and the dropdown branch name as the next line?" *(built on works3, merged locally into
   main in `e1298ea1` and included in 1.1.45)*.
 - **It decides which PRs and commits the tab shows, and nothing else** *(Sean)*. Picking one never touches the
-  folder, and the header's line changes only as the folder does.
+  folder, and the header's line changes only as the folder does. *(Since 2026-12-24 that line also has the ↓ that pulls
+  the folder's own branch, whichever the tab shows: note [510](510-repos.design.md), "The arrow that pulls".)*
 - **The same on every repo,** checked out or not *(Sean)*.
 - **Kept per repo** *(Sean: "per repo, the last branch the user switched to is checked in to somewhere in
   filesystem"; "when the panel is closed and opened up later, the panel should be on the branch")*: in

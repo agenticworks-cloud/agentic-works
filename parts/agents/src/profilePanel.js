@@ -469,9 +469,10 @@ function settingsChange(view, was, msg) {
  * session on the profile as it is, as a change of codebase search does (searchChanged); each says so. A Codex tab's next
  * turn is given its profile's key as it is then (Session.syncCodexLaunch). A gateway's file saved any other way (the
  * gateway form, another window, by hand) is not told here: each tab on it sees the change as its next message is sent
- * (Session.gatewayChanged).
+ * (Session.gatewayChanged). A Claude profile's own model list, loaded with what it was before, goes too (modelsFollow).
  */
 function tabsFollow(view, p) {
+  view.modelsFollow(p);
   for (const s of view.sessions) {
     if (s.kind !== 'claude' || s.profile !== p.id || !s.agent) continue;
     if (s.busy) {

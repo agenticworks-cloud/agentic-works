@@ -1578,6 +1578,9 @@ test('a company context key that cannot be set is logged', async () => {
 // Connect Your Tools: a fake Tools (makeTools, Agentic Works' constructor option) whose rows follow the company file's servers
 const EXAMPLE = require('./fixtures/exampleCompany');
 const expandHome = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+// Get started's record with every step done, each of the company's tools' own among them
+const everyStepDone = (company) => Object.fromEntries(['email', 'companySignIn', 'claude', 'github', 'skillPack', ...(company ? company.mcpServers.map((s) => `tool:${s.id}`) : []),
+  'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
 function fakeTools() {
   const made = [];
   const makeTools = ({ company, onChange }) => {
@@ -1614,8 +1617,7 @@ async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = fakeS
   const env = company ? withCompanyFile(company) : setup();
   Object.assign(env.ui.config, config);
   // first start already recorded and every step done: the Get started page would open a panel of its own
-  const allDone = Object.fromEntries(['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
-  const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone, ...saved };
+  const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': everyStepDone(company), ...saved };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
   const fakes = fakeTools();
   const agenticWorks = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: gh.spawn });
@@ -1908,8 +1910,7 @@ test("a shared Teams row's Copy code & open runs the company's code helper", asy
   const startCodeCommand = (argv, { env }) => { started.push({ argv, code: env.AGENTIC_WORKS_DEVICE_CODE }); return { done: new Promise(() => {}), stop: () => stops.push(argv) }; };
   const env = withCompanyFile(ACME);
   Object.assign(env.ui.config, ACME_CONFIG);
-  const allDone = Object.fromEntries(['email', 'companySignIn', 'claude', 'github', 'skillPack', 'tools', 'teams', 'jira', 'secrets', 'codebase', 'parts'].map((id) => [id, true]));
-  const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': allDone };
+  const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': everyStepDone(ACME) };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
   const fakes = fakeTools();
   const aw = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: fakeSpawn().spawn, startCodeCommand });
@@ -2015,7 +2016,7 @@ test('a window closed while the location is read starts nothing', () => withComp
   await p;
   for (let i = 0; i < 20; i++) await tick();
   assert.deepStrictEqual(activated(), [], 'no part started');
-  assert.strictEqual(base.subscriptions.length, 0, 'nothing registered');
+  assert.strictEqual(base.subscriptions.length, 1, 'nothing registered but the output channel');
 }));
 
 test("the company's location answering late: the version it brings is kept for the Connections page", async () => {

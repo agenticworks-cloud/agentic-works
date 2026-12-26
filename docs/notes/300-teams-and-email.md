@@ -9,7 +9,8 @@ signs in with Teams' sign-in. What waits on the user in either is in [600](600-n
   knows which one is open, sending, and a message's options
 - [311](311-teams.sign-in.md) — the ways to sign in to Microsoft, and the permissions each asks for
 - [312](312-teams.setup.md) — a guide: setting it up
-- [313](313-teams.calendar.md) — today's calendar in the sidebar, the week and the month in a tab, and meeting reminders
+- [313](313-teams.calendar.md) — today's calendar in the sidebar, the week and the month in a tab, meeting reminders,
+  and making a meeting with its room
 
 ## Email
 

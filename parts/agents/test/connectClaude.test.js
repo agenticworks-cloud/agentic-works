@@ -149,6 +149,16 @@ assert.strictEqual(awsShown(), false, 'Bedrock not picked: no AWS text');
 // each way posts the name with it, trimmed, and its own fields
 // a Claude sign-in asks for its account's email beside the name, and Sign In… sends it (note 230)
 assert.deepStrictEqual([shown($('addAccount')), d.querySelector('label[for="addAccount"]').textContent, $('addAccount').placeholder], [true, 'Account email', 'you@example.com']);
+// every box has the page's look, whatever its type: the email one had the browser's own, short, and white in a dark
+// theme, as Get started's had. Read from the rules that apply to it, as jsdom works out no border or font of them
+{
+  const rules = (e) => [...d.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r.selectorText && e.matches(r.selectorText));
+  const look = (e) => ['width', 'box-sizing', 'padding', 'font', 'color', 'background', 'border', 'border-radius', 'outline']
+    .map((p) => rules(e).map((r) => r.style.getPropertyValue(p)).filter(Boolean).pop() || '');
+  const boxes = [...d.querySelectorAll('input, select')].filter((e) => !['checkbox', 'radio'].includes(e.type));
+  assert.deepStrictEqual([...new Set(boxes.map((e) => e.type))].sort(), ['email', 'password', 'select-one', 'text']);
+  for (const e of boxes) assert.deepStrictEqual(look(e), ['100%', 'border-box', '4px 6px', 'inherit', 'var(--vscode-input-foreground)', 'var(--vscode-input-background)', '1px solid var(--vscode-input-border, var(--vscode-panel-border))', '2px', 'none'], e.id);
+}
 field('addName', '  Work ');
 field('addAccount', 'dev@acme.example');
 $('addSignIn').click();

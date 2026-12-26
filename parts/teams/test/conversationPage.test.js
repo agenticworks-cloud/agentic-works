@@ -5,6 +5,8 @@ const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.js'), 'utf8');
+const KEPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');   // loaded before the page script
+const PASTED = fs.readFileSync(path.join(__dirname, '..', 'media', 'pastedImage.js'), 'utf8');   // and this one
 const LINKS = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');   // the host inlines it before the page script
 const CSS =fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.css'), 'utf8');
 
@@ -21,16 +23,26 @@ function vscodeOpens(w) {
   return opened;
 }
 
-function page() {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
-  const w = dom.window, posted = []; let saved;
+/** Sends a page the host's messages. What a listener of the page's own throws, jsdom would only print: it is thrown here. */
+function sendTo(w) {
+  const threw = []; w.addEventListener('error', (e) => threw.push(e.error));
+  return (data) => { w.dispatchEvent(new w.MessageEvent('message', { data })); if (threw.length) throw threw[0]; };
+}
+
+/** The page as the host makes it, its tab's title and its workspace's word (`here`) on the body. `state`: what VS Code kept
+ *  for it over a reload; `storage` and `shared`: what the window, and every window, keeps for its pages, refused without. */
+function page({ state, tab = 'Teams', here = 'w1', storage, shared } = {}) {
+  const dom = new JSDOM(`<!doctype html><body data-kind="chirp.conversation" data-tab="${tab}" data-here="${here}"></body>`, { runScripts: 'outside-only' });
+  const w = dom.window, posted = []; let saved = state;
+  if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
+  if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
-  w.eval(LINKS); w.eval(SCRIPT);
-  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+  w.eval(LINKS); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
+  const send = sendTo(w);
   return { w, d: w.document, posted, send, saved: () => saved, opened };
 }
-const m = (id, o) => Object.assign({ id, from: 'Ben Carter', mine: false, time: '2026-11-18T15:52:00Z', html: 'hi', reactions: [], attachments: [] }, o);
+const m = (id, o) => Object.assign({ id, from: 'Ben Doe', mine: false, time: '2026-11-18T15:52:00Z', html: 'hi', reactions: [], attachments: [] }, o);
 const INIT = { type: 'init', ref: { kind: 'chat', id: 'c1' }, title: 'Design Team Chat', members: ['Sean Ahn', 'Mia Torres'], kind: 'chat' };
 
 test('init: header, saved state, ready posted first', () => {
@@ -48,7 +60,7 @@ test('renders oldest first and own on the right', () => {
   const msgs = [...p.d.querySelectorAll('.messages .msg')];
   assert.deepStrictEqual(msgs.map((x) => x.querySelector('.body').textContent), ['first', 'second']);
   assert.deepStrictEqual(msgs.map((x) => x.classList.contains('mine')), [false, true]);
-  assert.strictEqual(msgs[0].querySelector('.sender').textContent, 'Ben Carter');
+  assert.strictEqual(msgs[0].querySelector('.sender').textContent, 'Ben Doe');
   assert.ok(msgs[0].querySelector('.time').textContent.length > 0);
   p.send({ type: 'messages', messages: [m('3', { html: 'third' })] });
   assert.deepStrictEqual([...p.d.querySelectorAll('.messages .msg .body')].map((x) => x.textContent), ['first', 'second', 'third'], 'new messages append');
@@ -142,6 +154,7 @@ test('Enter sends, Shift+Enter is newline', () => {
   const ta = p.d.querySelector('.composer textarea');
   assert.strictEqual(ta.disabled, false);
   ta.value = 'line one'; key(p, 'Enter', { shiftKey: true });
+  key(p, 'Enter', { isComposing: true });   // it ends a word of an input method
   assert.strictEqual(p.posted.filter((x) => x.type === 'send').length, 0);
   ta.value = '   '; key(p, 'Enter');
   assert.strictEqual(p.posted.filter((x) => x.type === 'send').length, 0, 'blank text is not sent');
@@ -246,14 +259,14 @@ test('a reply being typed survives its card being redrawn', () => {
   const p = page(); p.send(Object.assign({}, CINIT, { canSend: true }));
   p.send({ type: 'messages', reset: true, messages: [m('p1', { replies: [] })] });
   const box = p.d.querySelector('.card .reply textarea');
-  box.value = 'half a thought';
+  box.value = 'half a thought'; box.focus();
   p.send({ type: 'messages', messages: [m('p1', { replies: [m('r1', { html: 'someone replied' })] })] });
   const after = p.d.querySelector('.card .reply textarea');
   assert.strictEqual(after.value, 'half a thought');
-  assert.strictEqual(after, box, 'the same box, so focus stays too');
-  box.value = 'sent now'; box.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.ok(after === box && p.d.activeElement === box, 'the same box, and he can go on typing in it');
+  for (const text of ['sent now', 'and more']) { box.value = text; box.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }
   p.send({ type: 'messages', messages: [m('p1', { replies: [m('r1', { html: 'someone replied' }), m('r2', { html: 'another' })] })] });
-  assert.ok(p.d.querySelector('.card .replies .msg.pending'), 'a pending reply stays until it is answered');
+  assert.deepStrictEqual([...p.d.querySelectorAll('.card .replies .msg.pending .body')].map((b) => b.textContent), ['sent now', 'and more'], 'pending replies stay until they are answered');
 });
 
 test('a load error shows in the tab', () => {
@@ -333,20 +346,20 @@ test('an attachment click says it is an attachment', () => {
 
 test('hovering a reaction shows who reacted', () => {
   const p = page(); p.send(INIT);
-  p.send({ type: 'messages', reset: true, messages: [m('1', { reactions: [{ emoji: '👍', count: 2, who: 'Like: Ben Carter, You' }] })] });
+  p.send({ type: 'messages', reset: true, messages: [m('1', { reactions: [{ emoji: '👍', count: 2, who: 'Like: Ben Doe, You' }] })] });
   const r = p.d.querySelector('.reactions .reaction');
   assert.strictEqual(r.textContent, '👍 2');
-  assert.strictEqual(r.getAttribute('title'), 'Like: Ben Carter, You');
+  assert.strictEqual(r.getAttribute('title'), 'Like: Ben Doe, You');
 });
 
 // ---- reactions: chips toggle mine, a hover bar of quick ones, and a picker with every emoji
 const EMOJI_DATA = fs.readFileSync(path.join(__dirname, '..', 'media', 'emoji-data.js'), 'utf8');
 function emojiPage() {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
+  const dom = new JSDOM('<!doctype html><body data-kind="chirp.conversation" data-tab="Teams" data-here="w1"></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, posted = [];
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(JSON.parse(JSON.stringify(x))), getState: () => undefined, setState: () => {} });
-  w.eval(LINKS); w.eval(EMOJI_DATA); w.eval(SCRIPT);
-  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+  w.eval(LINKS); w.eval(EMOJI_DATA); w.eval(KEPT); w.eval(SCRIPT);
+  const send = sendTo(w);
   return { w, d: w.document, posted, send };
 }
 const reacts = (p) => p.posted.filter((x) => x.type === 'react');
@@ -549,7 +562,7 @@ test('Reply with quote: a card above the chat\'s box; × drops it; another quote
   pick(more(p, a), 'Reply with quote');
   const ta = p.d.querySelector('.composer textarea'), card = p.d.querySelector('.composer > .quote');
   assert.strictEqual(card.nextElementSibling, ta, 'right above the box');
-  assert.deepStrictEqual([card.querySelector('.sender').textContent, card.querySelector('.quote-text').textContent], ['Ben Carter', 'are you all ok?']);
+  assert.deepStrictEqual([card.querySelector('.sender').textContent, card.querySelector('.quote-text').textContent], ['Ben Doe', 'are you all ok?']);
   assert.ok(card.querySelector('.time').textContent.length > 0);
   assert.strictEqual(p.d.activeElement, ta);
   pick(more(p, b), 'Reply with quote');
@@ -581,7 +594,7 @@ test('Enter sends the text with its quote; the pending message shows the card; R
   p.d.querySelector('.composer textarea').value = 'yes'; key(p, 'Enter');
   const s = p.posted.filter((x) => x.type === 'send').at(-1);
   assert.deepStrictEqual([s.text, s.quoteId], ['yes', '1']);
-  assert.strictEqual(p.d.querySelector('.msg.pending .quote .sender').textContent, 'Ben Carter');
+  assert.strictEqual(p.d.querySelector('.msg.pending .quote .sender').textContent, 'Ben Doe');
   assert.strictEqual(p.d.querySelector('.composer .quote'), null, 'the box is clear again');
   p.send({ type: 'failed', pendingId: s.pendingId, error: 'Not sent (no answer from Teams)', retryable: true });
   p.d.querySelector('.msg.pending button.retry').click();
@@ -773,7 +786,7 @@ test('in a channel, a tapped reply is its own: its post isn\'t tapped with it, a
 // ---- images and files (design 310, "Images and files")
 /** A page with a fake IntersectionObserver: io.show(node) scrolls a watched node into view. */
 function pageWithIO() {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' });
+  const dom = new JSDOM('<!doctype html><body data-kind="chirp.conversation" data-tab="Teams" data-here="w1"></body>', { runScripts: 'outside-only' });
   const w = dom.window, posted = [];
   const io = { watched: new Set() };
   w.IntersectionObserver = class {
@@ -785,8 +798,8 @@ function pageWithIO() {
   io.showAll = () => { for (const n of [...io.watched]) if (n.isConnected) io.show(n); };
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(JSON.parse(JSON.stringify(x))), getState: () => undefined, setState: () => {} });
-  w.eval(LINKS); w.eval(SCRIPT);
-  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+  w.eval(LINKS); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
+  const send = sendTo(w);
   return { w, d: w.document, posted, send, io, opened };
 }
 const H1 = 'https://graph.microsoft.com/v1.0/chats/c1/messages/1/hostedContents/h1/$value';
@@ -932,7 +945,7 @@ test('a click on a quote goes to the quoted message when the tab has it, and mar
   const p = page(); p.send(INIT);
   const scrolled = [];
   p.w.Element.prototype.scrollIntoView = function () { scrolled.push(this.dataset.id); };
-  const q = (id) => ({ id, from: 'Ben Carter', time: '2026-11-18T15:52:00Z', text: 'look at this 📷' });
+  const q = (id) => ({ id, from: 'Ben Doe', time: '2026-11-18T15:52:00Z', text: 'look at this 📷' });
   p.send({ type: 'messages', reset: true, messages: [m('1', { html: 'look at this' }), m('2', { html: 'yes', quote: q('1') }), m('3', { html: 'and', quote: q('999') })] });
   const [, two, three] = p.d.querySelectorAll('.msg');
   const card = two.querySelector('.quote');
@@ -1031,4 +1044,470 @@ test('a quote card\'s text holds no ticket link', () => {
   p.send({ type: 'messages', reset: true, messages: [m('1', { html: '<attachment id="9"></attachment><p>ok</p>', quote: { id: '9', from: 'Jordan Lee', time: null, text: 'is PLAT-9 done?' } })] });
   assert.strictEqual(p.d.querySelector('.quote-text').textContent, 'is PLAT-9 done?');
   assert.strictEqual(p.d.querySelector('.quote-text a'), null);
+});
+
+// ---- what the page holds, over a reload and a restart of the extensions (note 310, "After a reload"; note 320, "After the
+// extensions restart"): text not sent, and a message sent whose answer the page has not heard
+/** What a window keeps for its pages, or every window: each page made with it has the same. */
+const store = () => new JSDOM('', { url: 'https://example.com/' }).window.sessionStorage;
+const plain = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+const CHAT = { ...INIT, canSend: true, people: PEOPLE }, CHANNEL = { ...CINIT, canSend: true };
+const QUESTION = { id: '1', from: 'Ben Doe', time: '2026-11-18T15:52:00Z', text: 'the question' };
+const post = (id, o) => m(id, { replies: [], ...o });
+const loads = (p, ...messages) => p.send({ type: 'messages', reset: true, more: true, messages });
+const shown = (init, ...messages) => { const p = page(); p.send(init); loads(p, ...messages); return p; };
+/** The page made again, with what VS Code kept for it. */
+const again = (p) => page({ state: plain(p.saved()) });
+const said = (p, type) => p.posted.filter((x) => x.type === type);
+const mainBox = (p) => p.d.querySelector('.composer textarea');
+const cardOf = (p, id) => p.d.querySelector(`.card[data-id="${id}"]`);
+const replyBox = (p, id) => cardOf(p, id).querySelector(':scope > .reply textarea');
+const cards = (p) => [...p.d.querySelectorAll('.messages > .card')].map((c) => c.dataset.id);
+const bodies = (box, which = '.msg') => [...box.querySelectorAll(which + ' .body')].map((b) => b.textContent);
+/** Types a message and sends it: what the host is asked. */
+const sendIn = (p, ta, text) => { typeIn(p, ta, text); keyOn(p, ta, 'Enter'); return said(p, 'send').at(-1); };
+const went = (p, { pendingId, text }, id) => p.send({ type: 'sent', pendingId, message: m(id, { mine: true, html: text }) });
+const failed = (p, { pendingId }) => p.send({ type: 'failed', pendingId, error: 'Not sent', retryable: true });
+const quotes = (p, box) => pick(more(p, box), 'Reply with quote');
+/** The elements the page scrolls into view from now on. */
+const scrolls = (p) => { const to = []; p.w.Element.prototype.scrollIntoView = function () { to.push(this); }; return to; };
+
+test('what he types is kept as he types it, with its quote and the names he picked, until it is cleared or sent', () => {
+  const storage = store(), p = page({ storage }); p.send(CHAT); loads(p, m('1', { html: '<p>the</p><p>question</p>' }));
+  const ta = mainBox(p), picks = [{ name: 'Priya Shah', userId: 'p' }];
+  const held = () => { const { ref, ...rest } = plain(p.saved()); assert.deepStrictEqual([ref, JSON.parse(storage.getItem('chirp.conversation:Teams'))], [INIT.ref, { ref, ...rest }]); return rest; };
+  typeIn(p, ta, 'hello @pri');
+  assert.deepStrictEqual(held(), { boxes: [{ text: 'hello @pri', picks: [] }] });
+  keyOn(p, ta, 'Enter');
+  assert.deepStrictEqual(held(), { boxes: [{ text: 'hello @Priya Shah ', picks }] });
+  quotes(p, p.d.querySelector('.msg'));
+  assert.deepStrictEqual(held(), { boxes: [{ text: 'hello @Priya Shah ', picks, quote: QUESTION }] });
+  typeIn(p, ta, '');
+  assert.deepStrictEqual(held().boxes.map((b) => [b.text, b.quote]), [['', QUESTION]], 'the quote alone');
+  p.d.querySelector('.composer .quote button.drop').click();
+  assert.deepStrictEqual(held(), {});
+  typeIn(p, ta, ' \n');
+  assert.deepStrictEqual(held(), {}, 'blank');
+  const s = sendIn(p, ta, 'hello'), { outs: [{ at, ...out }], ...rest } = held();
+  assert.deepStrictEqual([out, rest, Math.round((Date.now() - at) / 60000)], [{ pendingId: s.pendingId, text: 'hello', mentions: [] }, {}, 0], 'until the host has answered it');
+  went(p, s, '2');
+  assert.deepStrictEqual(held(), {});
+});
+
+test("in a channel each box's text is kept with the post it is under, the one he typed in last at the end", () => {
+  const p = shown(CHANNEL, post('p1', { html: '<p>first</p><p>post</p>' }), post('p2', { from: 'Mia Torres', html: 'x'.repeat(300) }));
+  typeIn(p, replyBox(p, 'p1'), 'one'); typeIn(p, replyBox(p, 'p2'), 'two'); typeIn(p, mainBox(p), 'a post'); typeIn(p, replyBox(p, 'p1'), 'one more');
+  const { time } = QUESTION;
+  assert.deepStrictEqual(plain(p.saved()), { ref: CINIT.ref, boxes: [{ text: 'two', picks: [], post: { id: 'p2', from: 'Mia Torres', time, text: 'x'.repeat(120) } },
+    { text: 'a post', picks: [] }, { text: 'one more', picks: [], post: { id: 'p1', from: 'Ben Doe', time, text: 'first post' } }] });
+});
+
+test('a page that comes back has the text in its box at once, with its quote; sent, the quote and the names he picked go with it, and none with the next', () => {
+  const left = shown(CHAT, m('1', { html: 'the question' })), adds = (p, text) => typeIn(p, mainBox(p), mainBox(p).value + text), picks = (p, some) => { adds(p, some); keyOn(p, mainBox(p), 'Enter'); };
+  picks(left, '@pri'); picks(left, '@mi');
+  quotes(left, left.d.querySelector('.msg'));
+  const p = again(left), ta = mainBox(p), quote = () => p.d.querySelector('.composer > .quote');
+  assert.deepStrictEqual([ta.value, quote().querySelector('.quote-text').textContent, quote().nextElementSibling === ta, p.d.activeElement === ta], ['@Priya Shah @Mia Torres ', 'the question', true, false]);
+  p.send(CHAT); loads(p, m('2'));
+  assert.deepStrictEqual(plain(p.saved()), plain(left.saved()));
+  picks(p, '@jo'); adds(p, 'yes'); keyOn(p, ta, 'Enter');
+  const [{ text, mentions, quoteId }] = said(p, 'send');
+  assert.deepStrictEqual([text, mentions.map((x) => x.userId), quoteId, ta.value, quote()], ['@Priya Shah @Mia Torres @Jordan Lee yes', ['p', 'm', 'j'], '1', '', null]);
+  assert.deepStrictEqual(sendIn(p, ta, '@Priya Shah again').mentions, [], 'not picked this time');
+});
+
+test('a page keeps who typed in it, also as it comes back and has yet to hear who he is now', () => {
+  const me = { id: 'me' }, left = shown({ ...CHAT, me }, m('1', { html: 'the question' }));
+  typeIn(left, mainBox(left), 'yes'); quotes(left, left.d.querySelector('.msg'));
+  const p = again(left);
+  p.d.querySelector('.composer .quote button.drop').click();
+  assert.deepStrictEqual([plain(left.saved()).me, plain(p.saved())], [me, { ref: INIT.ref, me, boxes: [{ text: 'yes', picks: [] }] }]);
+});
+
+test('a quote that came back can be dropped, and the text stays', () => {
+  const p = page({ state: { ref: INIT.ref, boxes: [{ text: 'yes', picks: [], quote: QUESTION }] } }); p.send(CHAT); loads(p, m('1'));
+  p.d.querySelector('.composer .quote button.drop').click();
+  assert.deepStrictEqual([plain(p.saved()).boxes, mainBox(p).value, p.d.activeElement === mainBox(p)], [[{ text: 'yes', picks: [] }], 'yes', true]);
+});
+
+test('half-typed replies come back in the boxes of their posts, the one he typed in last in view', () => {
+  const all = ['p1', 'p2', 'p3'].map((id) => post(id)), left = shown(CHANNEL, ...all);
+  typeIn(left, replyBox(left, 'p2'), 'to two'); typeIn(left, replyBox(left, 'p1'), 'to one'); typeIn(left, mainBox(left), 'a post');
+  sendIn(left, replyBox(left, 'p3'), 'on its way');
+  const p = again(left), into = scrolls(p); p.send(CHANNEL); loads(p, ...all);
+  assert.deepStrictEqual([...p.d.querySelectorAll('textarea')].map((t) => [t.value, t.disabled]), [['to one', false], ['to two', false], ['', false], ['a post', false]]);
+  assert.deepStrictEqual([into.length, into[0] === replyBox(p, 'p1')], [1, true]);
+  assert.deepStrictEqual(plain(p.saved()), plain(left.saved()));
+});
+
+test('a half-typed reply to a post not loaded comes back in a card that says which; sent, it shows there; the post, once loaded, takes the place of what the card had', () => {
+  const left = shown(CHANNEL, post('p1', { html: 'first post', replies: [m('r1', { html: 'a reply' })] }));
+  quotes(left, left.d.querySelector('.replies .msg'));
+  typeIn(left, replyBox(left, 'p1'), 'agreed');
+  const p = again(left); p.send(CHANNEL); loads(p, post('p8'), post('p9'));
+  const card = cardOf(p, 'p1'), box = replyBox(p, 'p1');
+  assert.deepStrictEqual(cards(p), ['p1', 'p8', 'p9'], 'it is older than those loaded');
+  assert.deepStrictEqual([...card.querySelectorAll(':scope > .quote .sender, :scope > .quote .quote-text')].map((x) => x.textContent), ['Ben Doe', 'first post']);
+  assert.deepStrictEqual([box.value, box.disabled, box.placeholder, card.querySelector('.reply .quote-text').textContent], ['agreed', false, 'Reply', 'a reply']);
+  keyOn(p, box, 'Enter');
+  const [s] = said(p, 'send');
+  assert.deepStrictEqual([s.target, s.quoteId, bodies(card, '.replies .msg.pending')], [{ postId: 'p1' }, 'r1', ['agreed']]);
+  went(p, s, 's1');
+  assert.deepStrictEqual([bodies(card, '.replies .msg:not(.pending)'), card.querySelector('.react-bar')], [['agreed'], null], 'with none of what needs its post: no hover bar');
+  sendIn(p, box, 'and more'); typeIn(p, box, 'half a thought'); box.focus();
+  p.send({ type: 'older', more: false, messages: [post('p0'), post('p1', { html: 'first post', replies: [m('r1', { html: 'a reply' }), m('s1', { mine: true, html: 'agreed' })] }), post('p2')] });
+  assert.deepStrictEqual(cards(p), ['p0', 'p1', 'p2', 'p8', 'p9'], 'among the posts');
+  assert.deepStrictEqual([cardOf(p, 'p1') === card, replyBox(p, 'p1') === box, box.value, p.d.activeElement === box], [true, true, 'half a thought', true]);
+  assert.deepStrictEqual([card.querySelector(':scope > .quote'), bodies(card)], [null, ['first post', 'a reply', 'agreed', 'and more']]);
+  p.send({ type: 'messages', messages: [post('p1', { html: 'first post, edited' }), post('p10')] });
+  assert.deepStrictEqual([cards(p), bodies(card, '.post')], [['p0', 'p1', 'p2', 'p8', 'p9', 'p10'], ['first post, edited']], 'from then on it is one like the others');
+});
+
+/** A page that comes back with a half-typed reply in the box of each of these posts, the last one typed in last. */
+const halfTyped = (...ids) => page({ state: { ref: CINIT.ref, boxes: ids.map((id) => ({ text: 'half', picks: [], post: { ...QUESTION, id } })) } });
+/** The page's list with a layout, as jsdom has none: each thing in it is 100 px high, a card's box at its end, and 10 px more for each message in a card. */
+function laidOut(p) {
+  const list = p.d.querySelector('.messages'), height = (these) => these.reduce((n, x) => n + 100 + 10 * x.querySelectorAll('.msg').length, 0);
+  p.w.Element.prototype.getBoundingClientRect = function () { const these = [...list.children]; return { top: height(these.slice(0, these.indexOf(this.closest('.card')) + 1)) - 50 - list.scrollTop }; };
+  Object.defineProperty(list, 'scrollHeight', { get: () => height([...list.children]) });
+  return list;
+}
+
+test('older posts come in above what he is reading, which stays where it is: the first one there, or the box in the card whose post comes with them, the topmost of two', () => {
+  const all = ['p0', 'p1', 'p2', 'p3'];
+  for (const [typedIn, older, stays] of [[[], all, 'p8'], [['p1'], all, 'p1'], [['p1'], ['p2', 'p3'], 'p1'], [['p1', 'p3'], all, 'p3'], [['p3', 'p1'], all, 'p1']]) {
+    const p = halfTyped(...typedIn), list = laidOut(p);
+    p.send(CHANNEL); loads(p, post('p8'), post('p9'));
+    assert.strictEqual(list.scrollTop, list.scrollHeight, 'at the end as it loads');
+    list.scrollTop = 0;
+    const top = () => replyBox(p, stays).getBoundingClientRect().top, was = top();
+    p.send({ type: 'older', more: false, messages: older.map((id) => post(id)) });
+    assert.deepStrictEqual([top(), list.scrollTop > 0], [was, true], `${typedIn} and ${older}`);
+  }
+});
+
+test('a post not loaded that a poll brings, as one with a new reply, is shown in the card he has for it, which goes to its place once the older ones come', () => {
+  const p = halfTyped('p1'); p.send(CHANNEL); loads(p, post('p8'), post('p9'));
+  const card = cardOf(p, 'p1'), box = replyBox(p, 'p1'), p1 = post('p1', { html: 'first post', replies: [m('r1', { html: 'a reply' })] }); box.focus();
+  p.send({ type: 'messages', messages: [p1, post('p10')] });
+  assert.deepStrictEqual([cards(p), bodies(card), [...card.children].map((x) => x.classList[0])], [['p1', 'p8', 'p9', 'p10'], ['first post', 'a reply'], ['msg', 'replies', 'reply']]);
+  p.send({ type: 'older', more: false, messages: [post('p0'), p1, post('p2')] });
+  assert.deepStrictEqual(cards(p), ['p0', 'p1', 'p2', 'p8', 'p9', 'p10']);
+  assert.deepStrictEqual([replyBox(p, 'p1') === box, box.value, p.d.activeElement === box], [true, 'half', true]);
+});
+
+test('one that a poll brings and he has no card for is last, and stays there as older ones come, as does what he is reading', () => {
+  const p = page(), list = laidOut(p); p.send(CHANNEL); loads(p, post('p8'), post('p9'));
+  p.send({ type: 'messages', messages: [post('p1')] }); list.scrollTop = 0;
+  const top = () => replyBox(p, 'p8').getBoundingClientRect().top, was = top();
+  p.send({ type: 'older', more: false, messages: [post('p0'), post('p1'), post('p2')] });
+  assert.deepStrictEqual([cards(p), top()], [['p0', 'p2', 'p8', 'p9', 'p1'], was]);
+});
+
+test('a message he sends shows at the end, which comes into view; a reply shows under its post, and the list stays where it is', () => {
+  const p = shown(CHANNEL, post('p1'), post('p2')), list = laidOut(p);
+  for (const [box, at] of [[replyBox(p, 'p1'), () => 7], [mainBox(p), () => list.scrollHeight]]) { list.scrollTop = 7; sendIn(p, box, 'hello'); assert.strictEqual(list.scrollTop, at()); }
+});
+
+test('messages whose answer the page had not heard come back as on their way, and are asked after once the chat has loaded; none is sent again but by Retry', () => {
+  const left = shown(CHAT, m('1', { html: 'the question' })), ta = mainBox(left);
+  quotes(left, left.d.querySelector('.msg'));
+  typeIn(left, ta, '@pri'); keyOn(left, ta, 'Enter');
+  const a = sendIn(left, ta, ta.value + 'yes'), b = sendIn(left, ta, 'and more');
+  const DAY = 24 * 3600000, state = plain(left.saved()); state.outs[0].at -= DAY;
+  const p = page({ state }); p.send(CHAT);
+  assert.deepStrictEqual(said(p, 'look'), []);
+  loads(p, m('1', { html: 'the question', time: new Date(state.outs[0].at).toISOString() }));
+  assert.deepStrictEqual([bodies(p.d), bodies(p.d, '.msg.mine.pending'), p.d.querySelector('.msg.pending .quote-text').textContent], [['the question', a.text, 'and more'], [a.text, 'and more'], 'the question']);
+  const [asked, sentThen] = [...p.d.querySelectorAll('.msg > .meta .time')].map((x) => x.textContent);
+  assert.ok(asked === sentThen && asked, 'with the time he sent it');
+  assert.deepStrictEqual(said(p, 'look').map(({ ago, ...x }) => [x, Math.round(ago / DAY)]),
+    [[{ type: 'look', pendingId: a.pendingId, text: a.text }, 1], [{ type: 'look', pendingId: b.pendingId, text: 'and more' }, 0]]);
+  went(p, b, 's2'); failed(p, a);
+  assert.deepStrictEqual([bodies(p.d, '.msg:not(.pending)'), bodies(p.d, '.msg.pending'), said(p, 'send')], [['the question', 'and more'], [a.text], []]);
+  assert.deepStrictEqual(plain(p.saved()).outs, [state.outs[0]]);
+  p.d.querySelector('.msg.pending button.retry').click();
+  assert.deepStrictEqual([said(p, 'send'), a.quoteId, a.mentions.length], [[a], '1', 1], 'as it was the first time');
+});
+
+test('in a channel each comes back in its place: under its post, in a card for one not loaded, or among the posts', () => {
+  const left = shown(CHANNEL, post('p1', { html: 'first post' }), post('p2'));
+  const sent = [sendIn(left, replyBox(left, 'p1'), 'to one'), sendIn(left, replyBox(left, 'p2'), 'to two'), sendIn(left, mainBox(left), 'a post')];
+  const p = again(left), into = scrolls(p); p.send(CHANNEL); loads(p, post('p2'), post('p3'));
+  const places = () => [bodies(cardOf(p, 'p1'), '.replies .msg'), bodies(cardOf(p, 'p2'), '.replies .msg'), p.d.querySelector('.messages').lastElementChild.querySelector('.body').textContent];
+  assert.deepStrictEqual([places(), cards(p)], [[['to one'], ['to two'], 'a post'], ['p1', 'p2', 'p3']]);
+  assert.deepStrictEqual(said(p, 'look').map((x) => [x.pendingId, x.target]), [[sent[0].pendingId, { postId: 'p1' }], [sent[1].pendingId, { postId: 'p2' }], [sent[2].pendingId, undefined]]);
+  assert.deepStrictEqual([into.length, into[0] === cardOf(p, 'p2').querySelector('.msg.pending')], [1, true], 'the last reply in view');
+  typeIn(p, replyBox(p, 'p1'), 'and one more');
+  assert.deepStrictEqual(plain(p.saved()).boxes, [{ text: 'and one more', picks: [], post: { ...QUESTION, id: 'p1', text: 'first post' } }], 'he can reply in that card');
+  typeIn(p, replyBox(p, 'p1'), '');
+  sent.forEach((s, i) => went(p, s, 's' + i));
+  assert.deepStrictEqual([places(), cards(p), p.d.querySelector('.pending'), plain(p.saved())], [[['to one'], ['to two'], 'a post'], ['p1', 'p2', 'p3', 's2'], null, { ref: CINIT.ref }]);
+});
+
+test('a message that failed keeps the tab as unsent text does, until it has gone out; one on its way for the first time does not', () => {
+  const p = shown(CHAT, m('1')), told = () => said(p, 'dirty').map((x) => x.on);
+  const a = sendIn(p, mainBox(p), 'one');
+  assert.deepStrictEqual(told(), [true, false], 'typed, then sent');
+  failed(p, a);
+  assert.deepStrictEqual(told(), [true, false, true]);
+  went(p, sendIn(p, mainBox(p), 'two'), '2');
+  p.d.querySelector('button.retry').click();
+  assert.deepStrictEqual(told(), [true, false, true], 'the other sent, and this one tried again');
+  went(p, a, '3'); failed(p, a);
+  assert.deepStrictEqual(told(), [true, false, true, false], 'whatever comes after that');
+});
+
+test('a page that comes back says first whether it has unsent text in it; a new one has nothing to say', () => {
+  const boxes = [{ text: ' \n', picks: [], quote: QUESTION }, { text: 'half', picks: [], post: { ...QUESTION, id: 'p1' } }];
+  for (const [held, on] of [[{}, false], [{ boxes: boxes.slice(0, 1) }, false], [{ boxes }, true], [{ outs: [{ pendingId: 'p', at: 1, text: 'hello', mentions: [] }] }, true]]) {
+    assert.deepStrictEqual(page({ state: { ref: CINIT.ref, ...held }, storage: store() }).posted, [{ type: 'dirty', on }, { type: 'ready', ...(on ? { typed: ['Teams'] } : {}) }]);
+  }
+  assert.deepStrictEqual(page({ storage: store() }).posted, [{ type: 'ready' }]);
+});
+
+test('ready, and the answer when the host asks, name the tabs whose pages hold text not sent, or a message nobody has answered', () => {
+  const shared = store(), left = page({ tab: 'left', shared }), p = page({ shared });
+  left.send(CHAT);
+  const answer = () => { p.send({ type: 'typed' }); return p.posted.at(-1); };
+  assert.deepStrictEqual(answer(), { type: 'typed', typed: [] });
+  typeIn(left, mainBox(left), 'hello');
+  assert.deepStrictEqual([answer(), page({ tab: 'new', shared }).posted], [{ type: 'typed', typed: ['left'] }, [{ type: 'ready', typed: ['left'] }]]);
+  keyOn(left, mainBox(left), 'Enter');
+  assert.deepStrictEqual(answer(), { type: 'typed', typed: ['left'] });
+  went(left, said(left, 'send')[0], '1');
+  assert.deepStrictEqual(answer(), { type: 'typed', typed: [] });
+});
+
+test('an answer that comes before the chat has loaded: a message that went out is not asked after, one that failed is', () => {
+  const outs = ['a', 'b'].map((pendingId) => ({ pendingId, at: Date.now(), text: 'message ' + pendingId, mentions: [] }));
+  const p = page({ state: { ref: INIT.ref, outs } }); p.send(CHAT);
+  went(p, outs[0], 's1'); failed(p, outs[1]);
+  loads(p, m('s1', { mine: true, html: 'message a' }));
+  assert.deepStrictEqual([bodies(p.d), bodies(p.d, '.pending'), p.d.querySelector('.error'), said(p, 'look').map((x) => x.pendingId)], [['message a', 'message b'], ['message b'], null, ['b']]);
+  assert.deepStrictEqual(said(p, 'dirty').map((x) => x.on), [true], 'that one still keeps the tab');
+});
+
+test('loaded a second time, the page has each still, once, and asks again after one it has no word of', () => {
+  const p = shown(CHANNEL, post('p1', { html: 'first post' }), post('p2'));
+  const a = sendIn(p, replyBox(p, 'p1'), 'failed'); failed(p, a);
+  sendIn(p, mainBox(p), 'on its way'); typeIn(p, replyBox(p, 'p1'), 'half');
+  for (let i = 0; i < 2; i++) loads(p, post('p2'));
+  p.send({ type: 'messages', messages: [post('p2')] });   // a poll's: nothing is asked again
+  assert.deepStrictEqual([cards(p), bodies(p.d, '.pending'), replyBox(p, 'p1').value], [['p1', 'p2'], ['failed', 'on its way'], 'half']);
+  assert.deepStrictEqual(said(p, 'look').map((x) => x.pendingId), [a.pendingId, a.pendingId], 'the other is on its way for the first time');
+  failed(p, a); failed(p, a);
+  assert.strictEqual(p.d.querySelectorAll('.error').length, 1);
+});
+
+// ---- images he pastes into a box (note 310, "An image he pastes"). A file's bytes here are its name, so that a test can
+// tell which one is where
+const LOST = 'Image not kept: paste it again';
+const until = async (is) => { for (let i = 0; i < 400 && !is(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(is(), String(is)); };
+/** Lets the page read pictures, which jsdom can't: each is 800 by 400, and one named broken.png can't be read. With
+ *  `later`, each waits for the test to call its turn there. */
+function canRead(p, later) {
+  p.w.createImageBitmap = async (file) => {
+    if (later) await new Promise((go) => later.push(go));
+    if (file.name === 'broken.png') throw new Error('The source image could not be decoded.');
+    return { width: 800, height: 400, close() {} };
+  };
+  return p;
+}
+const image = (name) => ({ type: 'image/png', data: Buffer.from(name).toString('base64'), width: 800, height: 400, size: name.length });
+const nameOf = (img) => Buffer.from(img.src.split(',')[1], 'base64').toString();
+const names = (box) => [...box.querySelectorAll('img.inline')].map(nameOf);
+/** Pastes files by their names; whether the page took the paste, which is the box's own otherwise. */
+function pasteIn(p, ta, ...files) {
+  const e = new p.w.Event('paste', { bubbles: true, cancelable: true });
+  const items = files.map((name) => new p.w.File([name], name, { type: name.endsWith('.pdf') ? 'application/pdf' : 'image/png' })).map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f }));
+  e.clipboardData = { items, getData: () => (files.length ? '' : 'some text') };
+  ta.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+/** What is above a box: each image by its name, else the words there. */
+const above = (ta) => { const row = ta.parentElement.querySelector(':scope > .pasted'); return row.hidden ? [] : [...row.children].map((x) => (x.querySelector('img') ? nameOf(x.querySelector('img')) : x.firstChild.textContent)); };
+const allRead = (p) => until(() => ![...p.d.querySelectorAll('textarea')].some((ta) => above(ta).includes('…')));
+const paste = async (p, ta, ...files) => { pasteIn(p, ta, ...files); await allRead(p); };
+const dropOf = (ta, i) => ta.parentElement.querySelectorAll('.pasted button.drop')[i];
+
+test('an image he pastes shows above the box, and Enter sends it with the text, or by itself; its message shows it at once', async () => {
+  const p = canRead(shown(CHAT, m('1'))), ta = mainBox(p);
+  assert.deepStrictEqual([pasteIn(p, ta), above(ta)], [false, []], "text is the box's own");
+  assert.deepStrictEqual([pasteIn(p, ta, 'a.png', 'b.png'), above(ta)], [true, ['…', '…']]);
+  await allRead(p);
+  assert.deepStrictEqual(above(ta), ['a.png', 'b.png']);
+  const s = sendIn(p, ta, 'a < b');
+  assert.deepStrictEqual([s.text, s.images, ta.value, above(ta)], ['a < b', [image('a.png'), image('b.png')], '', []]);
+  await paste(p, ta, 'c.png');
+  for (const [blank, i] of [['', 1], [' \n', 2]]) {
+    if (i === 2) await paste(p, ta, 'c.png');
+    const { text, images } = sendIn(p, ta, blank);
+    assert.deepStrictEqual([text, images, said(p, 'send').length], ['', [image('c.png')], i + 1]);
+  }
+  const pending = [...p.d.querySelectorAll('.msg.pending')];
+  assert.deepStrictEqual(pending.map((x) => [x.querySelector('.body').textContent, x.querySelectorAll('.body br').length, names(x)]), [['a < b', 2, ['a.png', 'b.png']], ['', 0, ['c.png']], ['', 0, ['c.png']]], 'with no Download on it: the host has yet to have it');
+  assert.deepStrictEqual(said(p, 'media'), []);
+});
+
+test('it goes with the post or the reply whose box he pasted it into, with a quote there too; × takes one out', async () => {
+  const p = canRead(shown(CHANNEL, post('p1', { html: 'the question' }), post('p2'))), box = replyBox(p, 'p1');
+  await paste(p, box, 'a.png', 'b.png');
+  quotes(p, cardOf(p, 'p1').querySelector('.post'));
+  await paste(p, mainBox(p), 'c.png');
+  assert.deepStrictEqual([box, replyBox(p, 'p2'), mainBox(p)].map(above), [['a.png', 'b.png'], [], ['c.png']]);
+  mainBox(p).focus(); dropOf(box, 0).click();
+  assert.deepStrictEqual([above(box), p.d.activeElement === box, box.previousElementSibling.className], [['b.png'], true, 'quote']);
+  keyOn(p, box, 'Enter'); keyOn(p, mainBox(p), 'Enter');
+  assert.deepStrictEqual(said(p, 'send').map((x) => [x.target, x.quoteId, x.images]), [[{ postId: 'p1' }, 'p1', [image('b.png')]], [undefined, undefined, [image('c.png')]]]);
+  await paste(p, box, 'd.png'); dropOf(box, 0).click(); keyOn(p, box, 'Enter');
+  assert.deepStrictEqual([above(box), said(p, 'send').length], [[], 2], 'nothing left to send');
+});
+
+test('Enter while an image is still being read sends the message once it is, with one pasted meanwhile, and only once', async () => {
+  const later = [], p = canRead(shown(CHAT, m('1')), later), ta = mainBox(p), next = async () => { await until(() => later.length); later.shift()(); };
+  pasteIn(p, ta, 'a.png'); typeIn(p, ta, 'look'); keyOn(p, ta, 'Enter'); keyOn(p, ta, 'Enter');
+  assert.deepStrictEqual([said(p, 'send'), ta.readOnly, ta.value], [[], true, 'look'], 'what he types now would be lost');
+  pasteIn(p, ta, 'b.png');
+  await next(); await until(() => above(ta).includes('a.png'));
+  assert.deepStrictEqual(said(p, 'send'), []);
+  await next(); await until(() => said(p, 'send').length);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual([said(p, 'send').map((x) => [x.text, x.images]), ta.readOnly, ta.value, above(ta)], [[['look', [image('a.png'), image('b.png')]]], false, '', []]);
+});
+
+test("one that can't go is left out with the reason, and an Enter that waited for it doesn't send the rest", async () => {
+  const p = canRead(shown(CHAT, m('1'))), ta = mainBox(p);
+  pasteIn(p, ta, 'broken.png'); typeIn(p, ta, 'look'); keyOn(p, ta, 'Enter');
+  await until(() => !ta.readOnly);
+  assert.deepStrictEqual([above(ta), ta.value, said(p, 'send')], [["This image can't be read"], 'look', []]);
+  await paste(p, ta, 'a.png', 'report.pdf');
+  assert.deepStrictEqual(above(ta), ['a.png', 'Only PNG, JPEG, GIF and WebP images can be pasted here']);
+  keyOn(p, ta, 'Enter');
+  assert.deepStrictEqual([said(p, 'send').map((x) => x.images), above(ta)], [[[image('a.png')]], []]);
+});
+
+test("one he takes out while it is being read is gone: it doesn't come back, nor does a word on it, and an Enter that waited for it sends nothing", async () => {
+  const later = [], p = canRead(shown(CHAT, m('1')), later), ta = mainBox(p);
+  for (const name of ['a.png', 'broken.png']) {
+    pasteIn(p, ta, name); typeIn(p, ta, 'look'); keyOn(p, ta, 'Enter'); await until(() => later.length);
+    dropOf(ta, 0).click(); later.shift()(); await until(() => !ta.readOnly);
+    assert.deepStrictEqual([above(ta), ta.value, said(p, 'send')], [[], 'look', []], name);
+  }
+  typeIn(p, ta, '');
+  assert.deepStrictEqual(plain(p.saved()), { ref: INIT.ref });
+});
+
+test('each image has the room those before it in its message leave, of the 4 MB Teams takes', async () => {
+  const p = canRead(shown(CHANNEL, post('p1'))), rooms = [], read = p.w.readImage;
+  p.w.readImage = (file, room) => { rooms.push([file.name, 4e6 - room]); return read(file, room); };
+  await paste(p, mainBox(p), 'one.png', 'two.png'); await paste(p, mainBox(p), 'three.png'); await paste(p, replyBox(p, 'p1'), 'four.png');
+  assert.deepStrictEqual(rooms, [['one.png', 0], ['two.png', 12], ['three.png', 24], ['four.png', 0]]);
+});
+
+test('sent, its images stay as they are, now with Download and Open: the host is asked only for those the page has not got', async () => {
+  const p = canRead(shown(CHAT, m('1'))), ta = mainBox(p), sent = (s, id, ...urls) => { p.send({ type: 'sent', pendingId: s.pendingId, message: m(id, { mine: true, html: urls.map((u) => `<img src="${u}">`).join(''), images: urls }) }); return p.d.querySelector(`.msg[data-id="${id}"]`); };
+  await paste(p, ta, 'a.png', 'b.png'); const one = sent(sendIn(p, ta, ''), '2', H1, H2);
+  assert.deepStrictEqual([names(one), [...one.querySelectorAll('.media-actions button')].map((b) => b.textContent), said(p, 'media')], [['a.png', 'b.png'], ['Download', 'Open', 'Download', 'Open'], []]);
+  p.send({ type: 'messages', messages: [m('2', { mine: true, html: `edited <img src="${H1}"><img src="${H2}">`, images: [H1, H2] })] });
+  assert.deepStrictEqual([names(p.d.querySelector('.msg[data-id="2"]')), said(p, 'media')], [['a.png', 'b.png'], []], 'also drawn again');
+  await paste(p, ta, 'c.png'); const other = sent(sendIn(p, ta, ''), '3', H1, H2);
+  assert.deepStrictEqual([names(other), said(p, 'media').map((x) => [x.id, x.index])], [[], [['3', 0], ['3', 1]]], "not as many as he sent: which is which can't be told");
+});
+
+test('a sent reply keeps its images too, under its post; with that not loaded, no Download, until it is', async () => {
+  const p = canRead(halfTyped('p1')); p.send(CHANNEL); loads(p, post('p2'));
+  const reply = (id) => m(id, { mine: true, html: `<img src="${H1}">`, images: [H1] }), shows = (id) => { const x = p.d.querySelector(`.msg[data-id="${id}"]`); return [names(x), x.querySelectorAll('.media-actions').length]; };
+  for (const [postId, id] of [['p1', 'r1'], ['p2', 'r2']]) {
+    await paste(p, replyBox(p, postId), id + '.png');
+    p.send({ type: 'sent', pendingId: sendIn(p, replyBox(p, postId), '').pendingId, message: reply(id) });
+  }
+  assert.deepStrictEqual([shows('r1'), shows('r2')], [[['r1.png'], 0], [['r2.png'], 1]]);
+  p.send({ type: 'older', more: false, messages: [post('p1', { replies: [reply('r1')] })] });
+  assert.deepStrictEqual([shows('r1'), said(p, 'media')], [[['r1.png'], 1], []]);
+});
+
+test('Retry sends its images again', async () => {
+  const p = canRead(shown(CHAT, m('1'))), ta = mainBox(p);
+  await paste(p, ta, 'a.png'); const s = sendIn(p, ta, 'look'); failed(p, s);
+  p.d.querySelector('button.retry').click();
+  assert.deepStrictEqual([said(p, 'send'), s.images], [[s, s], [image('a.png')]]);
+  loads(p, m('1'));
+  assert.deepStrictEqual(names(p.d.querySelector('.msg.pending')), ['a.png'], 'the chat loaded a second time');
+});
+
+test("an image counts as typed; over a reload only its size is kept, and its place says to paste it again: it isn't sent without", async () => {
+  const storage = store(), left = canRead(page({ storage })), box = mainBox(left); left.send(CHAT); loads(left, m('1'));
+  await paste(left, box, 'a.png', 'bb.png');
+  const kept = { ref: INIT.ref, boxes: [{ text: '', picks: [], images: [{ size: 5 }, { size: 6 }] }] };
+  assert.deepStrictEqual([plain(left.saved()), JSON.parse(storage.getItem('chirp.conversation:Teams')), said(left, 'dirty').map((x) => x.on)], [kept, kept, [true]]);
+  left.send({ type: 'typed' });
+  assert.deepStrictEqual(left.posted.at(-1), { type: 'typed', typed: ['Teams'] });
+  const p = canRead(again(left)), ta = mainBox(p); p.send(CHAT); loads(p, m('1'));
+  assert.deepStrictEqual([p.posted[0], above(ta), plain(p.saved())], [{ type: 'dirty', on: true }, [LOST, LOST], kept]);
+  typeIn(p, ta, 'look'); keyOn(p, ta, 'Enter');
+  assert.deepStrictEqual([said(p, 'send'), ta.value, above(ta)], [[], 'look', [LOST, LOST, 'Paste the image again, or remove it, to send this']]);
+  await paste(p, ta, 'c.png');
+  assert.deepStrictEqual(above(ta), ['c.png', LOST], "in the first one's place");
+  dropOf(ta, 1).click(); keyOn(p, ta, 'Enter');
+  assert.deepStrictEqual(said(p, 'send').map((x) => [x.text, x.images]), [['look', [image('c.png')]]]);
+});
+
+test("a message with images that nobody answered is asked after by their sizes; if it didn't go out it can only be removed, as they are gone", async () => {
+  const left = canRead(shown(CHAT, m('1'))); await paste(left, mainBox(left), 'a.png');
+  const s = sendIn(left, mainBox(left), 'look'), t = sendIn(left, mainBox(left), 'no image');
+  assert.deepStrictEqual(plain(left.saved()).outs.map((x) => x.images), [[{ size: 5 }], undefined]);
+  const p = again(left); p.send(CHAT); loads(p, m('1'));
+  assert.deepStrictEqual([bodies(p.d, '.pending'), said(p, 'media'), said(p, 'look').map((x) => [x.text, x.images])], [['look[image]', 'no image'], [], [['look', [{ size: 5 }]], ['no image', undefined]]]);
+  failed(p, s); failed(p, t);
+  const says = () => [...p.d.querySelectorAll('.pending .error')].map((x) => [x.firstChild.textContent, x.querySelector('button').textContent]);
+  assert.deepStrictEqual(says(), [["Not sent. It can't be sent again: a pasted image isn't kept over a reload.", 'Remove'], ['Not sent', 'Retry']]);
+  p.d.querySelector('.error button').click();
+  assert.deepStrictEqual([bodies(p.d), plain(p.saved()).outs.map((x) => x.text), said(p, 'dirty').map((x) => x.on)], [['hi', 'no image'], ['no image'], [true]]);
+  went(p, t, '2'); failed(p, s);
+  assert.deepStrictEqual([bodies(p.d), plain(p.saved()), said(p, 'dirty').map((x) => x.on)], [['hi', 'no image'], { ref: INIT.ref }, [true, false]]);
+});
+
+test('one found in Teams after a reload shows the images Teams has, as the page has them no more', async () => {
+  const left = canRead(shown(CHAT, m('1'))); await paste(left, mainBox(left), 'a.png');
+  const s = sendIn(left, mainBox(left), 'look'), p = again(left); p.send(CHAT); loads(p, m('1'));
+  p.send({ type: 'sent', pendingId: s.pendingId, message: m('2', { mine: true, html: `look<br><img src="${H1}">`, images: [H1] }) });
+  assert.deepStrictEqual([names(p.d.querySelector('.msg[data-id="2"]')), said(p, 'media').map((x) => [x.id, x.index])], [[], [['2', 0]]]);
+});
+
+test('the end of the list stays in view as he sends an image, in a reply too, and as it gets its height, on its way and once sent; not if he has scrolled up', async () => {
+  const p = canRead(shown(CHANNEL, post('p1'))), list = p.d.querySelector('.messages'); let loaded = 0;
+  const height = () => 1000 + 50 * list.querySelectorAll('.msg').length + loaded;
+  Object.defineProperty(list, 'scrollHeight', { get: height });
+  const send = async (ta) => { await paste(p, ta, 'a.png'); return sendIn(p, ta, ''); };
+  const goes = (s, id) => p.send({ type: 'sent', pendingId: s.pendingId, message: post(id, { mine: true, html: `<img src="${H1}">`, images: [H1] }) });
+  const grows = (of) => { loaded += 300; p.d.querySelector(`.msg${of} img.inline`).dispatchEvent(new p.w.Event('load')); return height() - list.scrollTop; };
+  for (const [ta, id] of [[mainBox(p), 'p2'], [replyBox(p, 'p1'), 'r1']]) {
+    list.scrollTop = height(); const s = await send(ta);
+    assert.deepStrictEqual([height() - list.scrollTop, grows('.pending')], [0, 0], id);
+    goes(s, id); assert.strictEqual(grows(`[data-id="${id}"]`), 0, id);
+  }
+  const s = await send(mainBox(p)); list.scrollTop = 7; goes(s, 'p3'); grows('[data-id="p3"]');
+  const reply = await send(replyBox(p, 'p1')); grows('.pending'); goes(reply, 'r2'); grows('[data-id="r2"]');
+  assert.strictEqual(list.scrollTop, 7);
+});
+
+test('the end of the list stays in view as images, or a word on one, take their height from it; not if he has scrolled up', async () => {
+  const left = canRead(shown(CHAT, m('1'))); await paste(left, mainBox(left), 'a.png');
+  const p = canRead(again(left)); p.send(CHAT); loads(p, m('1'));
+  const ta = mainBox(p), list = p.d.querySelector('.messages'), row = p.d.querySelector('.composer > .pasted'); let top = 1000;
+  const height = () => 500 - (row.hidden ? 0 : 70) - (row.querySelector('.note') ? 50 : 0), end = () => 1000 - height();
+  Object.defineProperties(list, { scrollHeight: { get: () => 1000 }, clientHeight: { get: height }, scrollTop: { get: () => Math.min(top, end()), set: (to) => { top = to; } } });
+  list.scrollTop = end(); keyOn(p, ta, 'Enter');
+  assert.deepStrictEqual([above(ta).length, end(), list.scrollTop], [2, 620, 620], 'told to paste it again');
+  dropOf(ta, 0).click(); list.scrollTop = end(); await paste(p, ta, 'b.png');
+  assert.deepStrictEqual([above(ta).length, end(), list.scrollTop], [1, 570, 570]);
+  list.scrollTop = 100; await paste(p, ta, 'report.pdf');
+  assert.deepStrictEqual([above(ta).length, end(), list.scrollTop], [2, 620, 100]);
+});
+
+test('with no image the row above a box is hidden and takes no room: a flex box needs a rule for that, which jsdom does without', () => {
+  const p = shown(CHANNEL, post('p1'));
+  assert.deepStrictEqual([...p.d.querySelectorAll('.pasted')].map((row) => row.hidden), [true, true]);
+  assert.match(CSS, /^\.pasted\[hidden\] \{ display: none; \}$/m);
 });

@@ -332,19 +332,26 @@ function email(e, notes) {
 
 // teams: codeCommand, the company's program that opens Microsoft's page for Teams' sign-in code, in a browser its other
 // sign-ins share (so Microsoft knows the person already). The Get started page's Copy code & open runs it with the page's
-// URL as its last argument and the code in AGENTIC_WORKS_DEVICE_CODE (src/codeCommand.js). A bad value is dropped with a note.
+// URL as its last argument and the code in AGENTIC_WORKS_DEVICE_CODE (src/codeCommand.js). rooms: how the names of its
+// meeting rooms start, which goes to the setting teams.calendar.rooms (note 313). A bad value is dropped with a note.
 function teams(t, home, notes) {
   if (t === undefined || t === null) return null;
   if (!isObject(t)) { notes.push('teams: must be an object; it is ignored'); return null; }
-  if (t.codeCommand === undefined || t.codeCommand === null) return null;
+  const out = {};
   const c = t.codeCommand;
-  if (!Array.isArray(c) || c.length === 0 || !c.every((s) => isString(s) && s)) {
-    notes.push('teams.codeCommand: must be a non-empty array of non-empty strings; it is ignored');
-    return null;
+  if (c !== undefined && c !== null) {
+    if (!Array.isArray(c) || c.length === 0 || !c.every((s) => isString(s) && s)) notes.push('teams.codeCommand: must be a non-empty array of non-empty strings; it is ignored');
+    else {
+      const argv = [expand(c[0], home), ...c.slice(1)];
+      if (path.isAbsolute(argv[0])) out.codeCommand = argv;
+      else notes.push('teams.codeCommand[0]: must be an absolute path or start with ~/; it is ignored');
+    }
   }
-  const argv = [expand(c[0], home), ...c.slice(1)];
-  if (!path.isAbsolute(argv[0])) { notes.push('teams.codeCommand[0]: must be an absolute path or start with ~/; it is ignored'); return null; }
-  return { codeCommand: argv };
+  if (t.rooms !== undefined && t.rooms !== null) {
+    if (isString(t.rooms) && t.rooms.trim() && t.rooms.length <= 100) out.rooms = t.rooms.trim();
+    else notes.push('teams.rooms: must be text of 1 to 100 characters; it is ignored');
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 // signIn: the company's second Claude profile, a sign-in on the company email (note 821). name: the profile's name,

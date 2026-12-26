@@ -176,8 +176,9 @@ Anti-goals (a failure even if it works):
   `~/.claude.json` for the default folder. Much of this part already takes `CLAUDE_CONFIG_DIR` (src/sessionStore.js:40,
   src/handoff.js:203, src/permissions.js:142 and 313, src/explorer.js). Codex keeps its login in `~/.codex/auth.json`
   (src/codexAuth.js:4-11).
-- **What Claude Code signs in with.** The first of these it finds wins: Bedrock or Vertex, `ANTHROPIC_AUTH_TOKEN`,
-  `ANTHROPIC_API_KEY`, an `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN`, then the folder's login.
+- **What Claude Code signs in with.** The first of these it finds wins: a cloud that is switched on (Bedrock, Vertex,
+  Foundry or another), `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, an `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN`, then
+  the folder's login.
 - **Whose session it is.** A session is stamped with the account that made it. An org with limited data retention
   refuses to resume another account's session, but allows a fork of it (seen in the code of Claude Code 2.1.332, the
   VS Code extension's, and of 2.1.321, the one the Agent SDK bundles, which the build read its words from).
@@ -215,13 +216,14 @@ The ways, each as it is today:
   saved segment (note 222) records its profile. A Claude tab still saves `gateway` and `own` beside the id, from its
   profile's way, so a build without profiles reads the tab as before.
 - **A tab's process** runs as a tab with a backend of its own does today: its profile's settings are given to it,
-  whatever `~/.claude/settings.json` says.
+  whatever `~/.claude/settings.json` says. On Bedrock, the models that file names for it are among them (2026-12-24).
 - **A Claude sign-in's process** has none of the variables that outrank a login (`ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) and no `apiKeyHelper`, so it uses the login *(my call)*.
-- **Every Claude profile's process** runs on its own way's credentials only, and none on Vertex. An Anthropic API key
-  profile's has no other token (`ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), no `ANTHROPIC_BASE_URL` and no
-  `apiKeyHelper`, so its key goes only to Anthropic's API. An AI gateway profile's has the token variable its file
-  doesn't set, and `CLAUDE_CODE_OAUTH_TOKEN`, blanked, so no exported key or claude.ai token rides along to the gateway.
+- **Every Claude profile's process** runs on its own way's credentials only, and on no cloud but a Bedrock profile's
+  Bedrock. An Anthropic API key profile's has no other token (`ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`), no
+  `ANTHROPIC_BASE_URL` and no `apiKeyHelper`, so its key goes only to Anthropic's API. An AI gateway profile's has the
+  token variable its file doesn't set, and `CLAUDE_CODE_OAUTH_TOKEN`, blanked, so no exported key or claude.ai token
+  rides along to the gateway.
 - **Bedrock is ready**, for Claude and Codex alike, when the machine has AWS credentials: `AWS_BEARER_TOKEN_BEDROCK`,
   `AWS_ACCESS_KEY_ID` or `AWS_PROFILE` in the environment, or `~/.aws/credentials` or `~/.aws/config`. An exported
   `ANTHROPIC_API_KEY` isn't one.
@@ -313,7 +315,9 @@ The ways, each as it is today:
     the profile's name itself takes the model and effort the tab last had on that profile; else, for Claude, those
     last chosen there in any tab; else the vendor's default *(my call)*. The submenu's `default` is the vendor's
     default. While a turn runs, these are disabled ("Once this turn has ended"), as today.
-  - A profile of the same vendor has no submenu. Picked while a turn runs, it applies after the turn, as today.
+  - A profile of the same vendor has no submenu. Picked while a turn runs, it applies after the turn, as today. A
+    model, an effort or fast mode picked in the meantime is for that profile: until the tab has moved, its process runs
+    on as it was (2026-12-24: [note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 8).
   - **Renaming** *(Sean, 2026-12-05)*, on every profile but the company's, as on the Connections page:
     - A ✎ sits right after the name. It shows when the pointer is on the row or the row has the focus. F2 on the
       focused row does the same, as in VS Code's Explorer.
@@ -1276,8 +1280,10 @@ design says above, the design says it now.
 - A sign-in's process has `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` set to empty, in
   its environment and in its flag settings, with `apiKeyHelper` empty and the gateway's variables cleared. So neither
   an exported key nor a machine-wide gateway outranks its login.
-- Each Claude profile's process runs on its own way's credentials only, and none on Vertex: `CLAUDE_CODE_USE_VERTEX` is
-  `0` for every way, a sign-in, an API key, a gateway and Bedrock, unless a gateway file sets it itself.
+- Each Claude profile's process runs on its own way's credentials only, and where its way is. Every cloud Claude Code
+  can run on is switched off for it (`CLAUDE_CODE_USE_VERTEX=0`, `CLAUDE_CODE_USE_FOUNDRY=0` and the others), but
+  Bedrock for a Bedrock profile, and one that a gateway's file sets itself. Until 2026-12-24 only Bedrock and Vertex
+  were ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 6).
   - An Anthropic API key profile's also clears `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`
     and `apiKeyHelper`, so its key goes only to Anthropic's API, whatever the environment or `~/.claude/settings.json`
     say.
@@ -1287,6 +1293,9 @@ design says above, the design says it now.
   - These values are in the process's environment and in its flag settings, where `~/.claude/settings.json`'s `env`
     block can't set them again. A blank is no secret; a key, or a gateway file's token, is in the environment only. A
     headless run beside a tab, and a profile's model list, are given the same.
+- A Bedrock profile's process runs the models `~/.claude/settings.json` names in its `env` block, over any the machine
+  exports, unless a gateway or another cloud is set up there or exported: the names are that one's then (2026-12-24:
+  [note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 4).
 - A sign-in's process, and its Sign In terminal, run without `CLAUDE_SECURESTORAGE_CONFIG_DIR`. It is removed, not
   set to empty, which to Claude Code means `~/.claude`. So the folder alone decides which login is used, and the
   meter reads the same one. Someone who set it on purpose for their default login loses that.
@@ -1311,17 +1320,25 @@ design says above, the design says it now.
 - The company's profile finds its gateway file as today. The upgrade's `AI gateway` profile keeps the file the
   window's setting named (`agents.claude.gatewayEnv`, else `~/.config/gateway-claude/env`).
 - A Codex Bedrock profile holds no settings of its own: they are read as today, from the `agents.codex.bedrock.*`
-  settings and the environment.
+  settings, the environment, and the `env` block of Claude Code's own settings files, where a machine set up for
+  Claude on Bedrock has its region and AWS profile. One of these files being saved as it is read is no change: what it
+  said when last whole counts (2026-12-24). Until then a turn that started at that moment went to the default region
+  (`us-east-1`), with no AWS profile, and the next one back.
 - Each profile's model list:
   - a gateway's is the gateway's own list (`GET /v1/models`, asked with its file's address and key), else the file's
     names;
-  - Bedrock's is loaded with Bedrock's settings; while it loads, the subscription's isn't shown in its place;
-  - an API key's, and a sign-in's on `~/.claude`, is the subscription's;
+  - a sign-in's on `~/.claude` is the window's one, loaded as the window starts, as a process of that sign-in starts;
   - a sign-in's with a folder of its own is loaded once with that folder;
+  - an API key's is loaded once on that key (until 2026-12-24 it was the window's);
+  - Bedrock's is loaded with Bedrock's settings;
   - every Codex profile's is Codex's one list.
 
-  A list is loaded only when it is wanted: a tab's own profile's when the tab is drawn, another's when its submenu
-  opens. Drawing a tab never loads another profile's.
+  A profile's own list is loaded only when it is wanted: a tab's own profile's as the tab opens, another's when its
+  submenu opens. Drawing a tab never loads another profile's. It is loaded again once a process of the profile would
+  start with something else (its key, Bedrock's AWS profile, region or model names, the settings that keep it off a
+  gateway the machine pins), or when it couldn't be had ([note 213](213-agents.quality-and-open-work.md),
+  *Backend-correct tabs*, 7). While one loads, the window's stands in for it, but not on Bedrock, whose models have
+  names of their own.
 - The model and effort last used on a profile are kept per install (globalState `perch.claude.choiceByProfile`). The
   choices kept per backend before profiles are not carried over: a profile starts from the tab's own model.
 - A Codex process never inherits `CODEX_API_KEY` or `OPENAI_API_KEY`, the headless run beside a tab included, since an
@@ -1496,6 +1513,8 @@ In each case the message goes back in the box, and the user sends it again.
 - Its profile gone: `This tab's profile is gone. Pick another in the footer, then send the message again.` The list
   opens. While the file can't be read: `This tab's profile can't be found: profiles.json could not be read: <path>.
   Fix the file, then send the message again.` Nothing opens.
+  - One removed in another window as the message goes counts too: the list is read once more as the profile is noted as
+    last used (2026-12-24). Until then such a message went out on the machine's own settings.
 - Its profile being removed: `<name> is being removed. Pick another profile in the footer, then send the message
   again.` The list opens.
 - A profile that can't start now: `This tab is on <name>: <why> <what to do>, then send the message again.`, with its
@@ -1576,7 +1595,8 @@ In each case the message goes back in the box, and the user sends it again.
   - A rename restarts nothing. A Codex tab takes the change at its next turn.
   - A gateway's file changed in any other way (Connect Claude's form, Change… in another window, by hand) reaches each
     tab on it as its next message is sent, and the tab says so (2026-12-23: [note 101](101-agentic-works.md), *A new
-    gateway key reaches the tabs already open*).
+    gateway key reaches the tabs already open*). So does a change to the models named for Bedrock in
+    `~/.claude/settings.json`, on each Bedrock tab (2026-12-24).
 - The company's Change… is Connect Claude's own panel, where the company's key is set. Saved, it sets up the company's
   profile as Connect Claude does, its mark and Claude's last used included.
 
@@ -1653,9 +1673,15 @@ In each case the message goes back in the box, and the user sends it again.
   entry that is neither the profile's own nor a link, the profile stays, and Remove names what is left. With no
   `~/.claude`, a folder holding anything a run made can't be settled, and Remove says so.
 - A folder not there yet is made by the settle, then signed out, so a Keychain item left for its path goes too.
-- The sign-out runs `<the sign-in's program> --settings <Bedrock and Vertex off> auth logout`, with `CLAUDE_CONFIG_DIR`
-  set to the folder and a sign-in's environment (the variables that outrank a login blanked,
+- The sign-out runs `<the sign-in's program> --settings <every cloud off> auth logout`, with `CLAUDE_CONFIG_DIR` set to
+  the folder and a sign-in's environment (every cloud off there too, the variables that outrank a login blanked,
   `CLAUDE_SECURESTORAGE_CONFIG_DIR` removed), for 15 s at most. A failure is logged, and the removal goes on.
+  - *Every cloud, and Claude Code's own kind of gateway, since 2026-12-24.* Only Bedrock and Vertex were off before.
+    With another one on, Foundry say, Claude Code forgets the login here and says it has logged out, but doesn't end it
+    at Anthropic, where it stays good.
+  - Tried with Claude Code 2.1.321 on Linux, in a network of its own, with a made-up login and a stand-in for
+    Anthropic: each of the six clouds and that gateway, switched on in `~/.claude/settings.json` and by an export.
+    Before, the login wasn't ended in 9 of those 14; now it is in all of them.
 - No sign-out runs through a link: only when `profiles/<id>/claude` is not a link and is exactly the profile's own
   folder. For a link, only the link goes, and Remove says so.
 - When Remove stops, it says what it had done by then, as `It stays in the list, but it has been signed out and the
@@ -1860,8 +1886,9 @@ ones, with Sean's accounts, on his machines, in a real window, so he checks:
   transcript;
 - whether Codex writes a refused turn's input into the old thread's rollout. If it does, the whole hand-off ends with
   that unanswered message, and the message is sent again: it shows twice, and nothing is lost;
-- that the real `claude auth logout` takes `--settings` before `auth`, and ends without a prompt (otherwise Remove's
-  15 s end it, and on a Mac the Keychain item stays); and that on a Mac it removes that folder's Keychain item;
+- ~~that the real `claude auth logout` takes `--settings` before `auth`, and ends without a prompt~~: tried 2026-12-24,
+  on Linux, with 2.1.321 (Remove, in the build rulings). Still to see: that on a Mac it removes that folder's Keychain
+  item;
 - that after Remove's sign-out, the folder goes in one Remove;
 - the Connections page in its 440px column with Jira connected, and in a narrow editor pane: names wrap, and none
   collapses;

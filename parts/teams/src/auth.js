@@ -16,7 +16,8 @@ const CHANNEL_SCOPES = ['Team.ReadBasic.All', 'Channel.ReadBasic.All', 'ChannelM
 // Mail (note 320) is a step of its own, asked by name: the app's registration doesn't list it, so the admin approval
 // link never asks a company to approve it. Only Mail.Read and Mail.Send: nothing here changes a mailbox.
 const MAIL_SCOPES = ['Mail.Read', 'Mail.Send'];
-// The calendar (note 313) is asked as mail is, by name: Calendars.Read only, since nothing here changes a calendar.
+// The calendar (note 313) is asked as mail is, by name: Calendars.Read only. New meeting makes one with a
+// token that may already (a token file's, a company app's), and opens Outlook on the web with any other.
 const CALENDAR_SCOPES = ['Calendars.Read'];
 
 class SignInCancelled extends Error { constructor() { super('Sign-in was cancelled'); this.name = 'SignInCancelled'; } }

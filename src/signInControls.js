@@ -38,7 +38,7 @@ const STEP_PAGE_CSS = `  :root { color-scheme: light dark; }
   .inuse { font-size: 0.85em; font-weight: normal; color: var(--vscode-descriptionForeground); }
   label { display: block; margin: 8px 0 4px; }
   label.check { display: flex; gap: 6px; align-items: center; }
-  input[type=text], input[type=password], select { width: 100%; box-sizing: border-box; padding: 4px 6px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 2px; outline: none; }
+  input[type=text], input[type=email], input[type=password], select { width: 100%; box-sizing: border-box; padding: 4px 6px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 2px; outline: none; }
   input:focus, select:focus { border-color: var(--vscode-focusBorder); }
   button { font: inherit; cursor: pointer; padding: 4px 14px; border-radius: 2px; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   button:hover { background: var(--vscode-button-hoverBackground); }

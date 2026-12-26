@@ -199,6 +199,38 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     fs.rmSync(home, { recursive: true, force: true });
   }
 
+  // ---- the settings files' env block, where Codex on Bedrock has its region and AWS profile from. A file there that can't
+  // be read, half saved say, gives what it last gave: for want of it the next turn would go to another region and account
+  {
+    const home = mk(), of = (name) => path.join('.claude', name), USER = of('settings.json'), LOCAL = of('settings.local.json');
+    const meter = M.createMeter({ home, env: {}, platform: 'linux' }), HALF = '{ "env": { "AWS_REGION": "eu-c';
+    assert.deepStrictEqual(meter.settingsEnv(), {}, 'no file');
+    write(home, USER, HALF);
+    assert.deepStrictEqual(meter.settingsEnv(), {}, 'never read whole');
+    write(home, USER, { env: { AWS_REGION: 'eu-central-1', AWS_PROFILE: 'acme-dev' } });
+    write(home, LOCAL, { env: { AWS_PROFILE: 'acme-local' } });
+    const both = { AWS_REGION: 'eu-central-1', AWS_PROFILE: 'acme-local' };
+    assert.deepStrictEqual(meter.settingsEnv(), both, 'settings.local.json over settings.json');
+    for (const half of [HALF, '']) {
+      write(home, USER, half);
+      assert.deepStrictEqual(meter.settingsEnv(), both);
+    }
+    write(home, LOCAL, HALF);
+    assert.deepStrictEqual(meter.settingsEnv(), both, 'each its own');
+    write(home, USER, { env: { AWS_REGION: 'us-west-2' } });
+    assert.deepStrictEqual(meter.settingsEnv(), { AWS_REGION: 'us-west-2', AWS_PROFILE: 'acme-local' }, 'whole again: as it is now');
+    fs.rmSync(path.join(home, LOCAL));
+    assert.deepStrictEqual(meter.settingsEnv(), { AWS_REGION: 'us-west-2' }, 'gone: it gives nothing');
+    for (const none of [{ model: 'opus' }, { env: 'none' }, null]) {
+      write(home, USER, { env: { AWS_REGION: 'us-west-2' } }); meter.settingsEnv();
+      write(home, USER, none);
+      assert.deepStrictEqual(meter.settingsEnv(), {}, `nor does one with no env block: ${JSON.stringify(none)}`);
+      write(home, USER, HALF);
+      assert.deepStrictEqual(meter.settingsEnv(), {}, 'and what it gave before that is not back');
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+
   // ---- how long the prompt cache stays warm
   {
     const home = mk(); const mins = (env, backend) => M.createMeter({ home, env }).promptCacheMinutes(backend);

@@ -4,10 +4,16 @@ require('../../../test/ownTemp');   // what this file makes in the temp folder g
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
-const { oneTabPerKind } = require('../../../test/oneTabPerKind');
+const { oneTabPerKind, keptPages } = require('../../../test/oneTabPerKind');
 const { ui, vscode } = install();
-const ext = require('../src/extension');
+const part = require('../src/extension');
 const { createNeedsStore } = require('../src/needsStore');
+
+// a stop as VS Code makes it: deactivate(), then what the part registered goes. Left registered, every start in this file
+// would go on hearing each change of a setting or of the focus, and slow the tests after it down
+let newest = null;   // the start deactivate() is for: the last one, once
+const unregister = (context) => { for (const d of context.subscriptions.splice(0)) d.dispose(); };
+const ext = { ...part, deactivate() { part.deactivate(); if (newest) unregister(newest); newest = null; } };
 
 const SITE = 'https://example.atlassian.net';
 const ME = { accountId: 'acc-me', displayName: 'Ann Example' };
@@ -180,16 +186,25 @@ function start(o = {}) {
   const configDir = o.configDir || fs.mkdtempSync(path.join(os.tmpdir(), 'jay-config-'));
   // the folder's watcher never keeps the test process alive: a test may leave an earlier window running
   const watch = (dir, fn) => fs.watch(dir, { persistent: false }, fn);
-  const api = ext.activate(context, { fetch, home: o.defaultHome ? undefined : home, configDir, watch, now: () => clock.t, run: o.run || (async () => ({ code: 1, timedOut: false, stderr: '' })), timers, restoreGraceMs: o.restoreGraceMs });
+  const api = ext.activate(context, { fetch, home: o.defaultHome ? undefined : home, configDir, watch, now: () => clock.t, run: o.run || (async () => ({ code: 1, timedOut: false, stderr: '' })), timers, restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs });
+  newest = context;
   // o.noSidebar: the sidebar not opened yet
   const view = o.noSidebar ? null : ui.resolveSidebar();
-  const h = { api, fetch, home, world, secrets: sec, gs, clock, timers, view, cacheDir: path.join(home, '.cache', 'agentic-works'), copiesDir: path.join(home, '.cache', 'agentic-works', 'copies', 'jira'), dataDir: path.join(home, '.local', 'share', 'agentic-works', 'jira'), configDir, needsDir: path.join(configDir, 'jira', 'needs') };
+  const h = { api, context, fetch, home, world, secrets: sec, gs, clock, timers, view, cacheDir: path.join(home, '.cache', 'agentic-works'), copiesDir: path.join(home, '.cache', 'agentic-works', 'copies', 'jira'), dataDir: path.join(home, '.local', 'share', 'agentic-works', 'jira'), configDir, needsDir: path.join(configDir, 'jira', 'needs') };
   running.push(h);
   return h;
 }
-test.afterEach(() => { for (const h of running.splice(0)) ext.deactivate(); for (const p of ui.panels) p.dispose(); });
+// every window the test left running: the newest, then those before it
+test.afterEach(() => {
+  ext.deactivate();
+  for (const h of running.splice(0)) if (h.context.subscriptions.length) { h.api.dispose(); unregister(h.context); }
+  for (const p of ui.panels) p.dispose();
+});
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
-// which ticket a jay tab holds: its label is the kind ("Jira"), so the key is read from the document's title
+// one tab per kind: a tab is labelled by its kind, with a character that shows as nothing for a title of its own (savedTabs.js)
+const OWN = '\u2064', TICKET = 'Jira' + OWN, PAGE = 'Confluence' + OWN;
+const DRAFT = '\u2060';   // and one more while its page has an editor open, or text in its comment box
+// so which ticket a tab holds is read from its document's title, the key
 const keyOf = (p) => { const m = /<title>([^<]*)<\/title>/.exec(p.webview.html); return m ? m[1] : null; };
 const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
 // Needs you's own searches (note 621) ask for the summary alone; the tree's, the tabs' and the mine poll's ask for more
@@ -1887,7 +1902,7 @@ test('a reload with a tab not yet shown: no second tab; closed unshown, it is go
   for (const p of ui.panels) p.dispose();              // the window closes
 
   start({ ws, restoreGraceMs: 20, home: h.home });     // (start clears the tab groups)
-  const waiting = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });   // kept with its kind label
+  const waiting = ui.openTab({ label: TICKET, viewType: 'mainThreadWebview-jay.ticket' });   // kept with its label
   await settle(80);
   assert.deepStrictEqual(openTabs(), [], 'its tab is there, waiting to be shown');
 
@@ -1910,26 +1925,30 @@ test('after a reload, opening a ticket or a page closes the tab of its kind VS C
   for (const p of ui.panels) p.dispose();              // the window closes, its two tabs kept
 
   const h2 = start({ confluence: true, ws, restoreGraceMs: 20, home: h.home });   // (start clears the tab groups)
-  const jira = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });
-  const page = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
+  const jira = ui.openTab({ label: TICKET, viewType: 'mainThreadWebview-jay.ticket' });
+  const page = ui.openTab({ label: PAGE, viewType: 'mainThreadWebview-jay.page' });
   const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
   await settle();
   assert.deepStrictEqual(openTabs(), [], 'both waiting to be shown');
-  h2.view.webview._receive({ type: 'open', key: 'DEMO-2' });
-  const ticketTab = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });   // VS Code's tab for it, in front
-  await settle();
+  /** VS Code's tab for the panel made last, in front, and its page loads. */
+  const loads = () => {
+    const panel = ui.panels.at(-1), tab = ui.openTab({ label: panel.title, viewType: 'mainThreadWebview-' + panel.viewType });
+    return { tab, loaded: async () => { panel.webview._receive({ type: 'ready' }); await settle(); } };
+  };
   const tabs = () => vscode.window.tabGroups.all[0].tabs;
-  assert.deepStrictEqual(tabs(), [page, other, ticketTab],
+  h2.view.webview._receive({ type: 'open', key: 'DEMO-2' });
+  const ticket = loads();
+  assert.deepStrictEqual(tabs(), [jira, page, other, ticket.tab], 'which of them have unsent text only a page can say: none is closed yet');
+  await ticket.loaded();
+  assert.deepStrictEqual(tabs(), [page, other, ticket.tab],
     "the waiting Jira tab is closed; the page tab, of the other kind, is not, nor the new ticket's own");
-  const opening = ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002');
-  const pageTab = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
-  assert.strictEqual(await opening, true); await settle();
-  assert.deepStrictEqual(tabs(), [other, ticketTab, pageTab], "and a page opening closes the waiting page tab, not its own");
+  assert.strictEqual(await ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002'), true);
+  const its = loads(); await its.loaded();
+  assert.deepStrictEqual(tabs(), [other, ticket.tab, its.tab], "and a page opening closes the waiting page tab, not its own");
   assert.deepStrictEqual(ws.get('jay.openTickets.v1').map((e) => e.id), ['DEMO-2'], 'the waiting ticket is forgotten');
   assert.deepStrictEqual(ws.get('jay.openPages.v1').map((e) => e.id), ['1002'], 'and the waiting page');
   await settle(80);
   assert.deepStrictEqual(openTabs(), [['jay.ticket', 'DEMO-2'], ['jay.page', 'page']], 'nothing reopens them after the wait');
-  void jira;
 });
 
 test("a ticket opened within the restore's wait: a saved one VS Code didn't bring back isn't opened again beside it", async () => {
@@ -1945,82 +1964,170 @@ test("a ticket opened within the restore's wait: a saved one VS Code didn't brin
   assert.deepStrictEqual(openTabs(), [['jay.ticket', 'DEMO-2']], 'one ticket tab after the wait: the saved one is forgotten');
 });
 
-test('a page tab with an editor open is kept so in its saved entry, and its waiting tab is kept after a reload', async () => {
-  const ws = memento();
-  const h = start({ confluence: true, ws, restoreGraceMs: 20 }); await settle();
-  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true); await settle();
-  const pg = ui.panels.find((p) => p.viewType === 'jay.page' && !p.disposed);
-  pg.webview._receive({ type: 'editing', on: true });
-  assert.strictEqual(ws.get('jay.openPages.v1').find((e) => e.id === '1001').dirty, true, 'kept with the entry');
-  ext.deactivate(); running.length = 0;
-  for (const p of ui.panels) p.dispose();              // the window closes
+// The two kinds of tab: what their pages call their item, a click on one, and what a page keeps of each kind of unsent work.
+const words = (text) => docOf([{ type: 'text', text }]), adf = words('half');
+const KINDS = [
+  { what: 'ticket', label: 'Jira', viewType: 'jay.ticket', list: 'jay.openTickets.v1', named: 'key', told: 'data-key', item: (n) => `DEMO-${n}`,
+    open: (h, key) => h.view.webview._receive({ type: 'open', key }),
+    unsent: [{ title: { text: 'New title', base: 'Title' } }, { desc: { adf, base: null } }, { edits: { 10: { adf, base: words('whole') } } }, { comment: { adf } }] },
+  { what: 'page', label: 'Confluence', viewType: 'jay.page', list: 'jay.openPages.v1', named: 'pageId', told: 'data-page', item: (n) => `100${n}`,
+    open: (h, id) => ui.commands['jay.openPage'](`${SITE}/wiki/spaces/DEMO/pages/${id}`),
+    unsent: [{ page: { title: 'New title', adf, base: 3 } }, { edits: { 77: { adf, base: 1, loaded: words('whole'), kind: 'footer' } } }, { replies: { 77: { adf, kind: 'footer' } } }, { comment: { adf } }] },
+];
 
-  const h2 = start({ confluence: true, ws, restoreGraceMs: 20, home: h.home });
-  const waiting = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
-  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
-  await settle();
-  assert.strictEqual(await ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002'), true); await settle();
-  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other], 'it may hold an edit: kept');
-});
-
-test('an open page tab with an editor keeps the waiting page tabs', async () => {
-  start({ confluence: true, restoreGraceMs: 20 }); await settle();
-  assert.strictEqual(await ui.commands['jay.openPage'](PAGE_URL), true); await settle();
-  ui.panels.find((p) => p.viewType === 'jay.page' && !p.disposed).webview._receive({ type: 'editing', on: true });
-  const waiting = ui.openTab({ label: 'Confluence', viewType: 'mainThreadWebview-jay.page' });
-  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
-  assert.strictEqual(await ui.commands['jay.openPage'](SITE + '/wiki/spaces/DEMO/pages/1002'), true); await settle();
-  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other],
-    "which waiting tab is which can't be told, so none is closed (as for a ticket)");
-});
-
-test('a waiting ticket tab that had an editor open, or an open one with an editor, keeps the waiting tabs', async () => {
-  const ws = memento();
-  const h = start({ ws, restoreGraceMs: 20 }); await settle();
-  h.view.webview._receive({ type: 'open', key: 'DEMO-1' });
-  const p1 = ui.panels.find((p) => keyOf(p) === 'DEMO-1');
-  p1.webview._receive({ type: 'editing', on: true });
-  assert.strictEqual(ws.get('jay.openTickets.v1').find((e) => e.id === 'DEMO-1').dirty, true, 'kept with the entry');
-  p1.webview._receive({ type: 'editing', on: false });
-  assert.strictEqual(ws.get('jay.openTickets.v1').find((e) => e.id === 'DEMO-1').dirty, false);
-  p1.webview._receive({ type: 'editing', on: true });
-  ext.deactivate(); running.length = 0;
-  for (const p of ui.panels) p.dispose();              // the window closes
-
-  const h2 = start({ ws, restoreGraceMs: 20, home: h.home });
-  const waiting = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });
-  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
-  await settle();
-  h2.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
-  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting, other], 'it may hold an edit: kept');
-  ext.deactivate(); running.length = 0; for (const p of ui.panels) p.dispose();
-
-  // an open tab with an editor: which waiting tab is which can't be told, so none is closed
-  const h3 = start({ ws: memento(), restoreGraceMs: 20, home: h.home }); await settle();
-  h3.view.webview._receive({ type: 'open', key: 'DEMO-1' }); await settle();
-  ui.panels.find((p) => keyOf(p) === 'DEMO-1' && !p.disposed).webview._receive({ type: 'editing', on: true });
-  const waiting2 = ui.openTab({ label: 'Jira', viewType: 'mainThreadWebview-jay.ticket' });
-  const other2 = ui.openTab({ label: 'Settings', viewType: 'another.view' });
-  h3.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
-  assert.deepStrictEqual(vscode.window.tabGroups.all[0].tabs, [waiting2, other2]);
-});
-
-{
-  let h, ws;
-  const jay = {
-    vscode, ui,
-    start: async (restoreGraceMs) => { ws = memento(); h = start({ confluence: true, ws, restoreGraceMs }); await settle(); },
-    stop: async () => { ext.deactivate(); running.length = 0; for (const p of ui.panels) p.dispose(); },
-    reload: async (restoreGraceMs) => { await jay.stop(); h = start({ confluence: true, ws, restoreGraceMs, home: h.home }); await settle(); },
-    unsent: (n, on) => { ui.panels.filter((p) => !p.disposed)[n - 1].webview._receive({ type: 'editing', on }); },
+for (const k of KINDS) {
+  const TITLE = k.label + OWN, webviewTab = (label) => ui.openTab({ label, viewType: 'mainThreadWebview-' + k.viewType });
+  const live = () => ui.panels.filter((p) => p.viewType === k.viewType && !p.disposed);
+  const inEditor = () => vscode.window.tabGroups.all[0].tabs;
+  /** A click on item n: its tab, whose page loads. */
+  const opens = async (h, n) => {
+    await k.open(h, k.item(n));
+    const panel = live().at(-1);
+    panel.webview._receive({ type: 'ready' }); await settle();
+    return panel;
   };
-  oneTabPerKind(test, { ...jay, what: 'a ticket', label: 'Jira', viewType: 'jay.ticket',
-    open: async (n) => { h.view.webview._receive({ type: 'open', key: `DEMO-${n}` }); },
-    restore: (n, panel) => ui.serializers['jay.ticket'].deserializeWebviewPanel(panel, { key: `DEMO-${n}` }) });
-  oneTabPerKind(test, { ...jay, what: 'a page', label: 'Confluence', viewType: 'jay.page',
-    open: (n) => ui.commands['jay.openPage'](`${SITE}/wiki/spaces/DEMO/pages/100${n}`),
-    restore: (n, panel) => ui.serializers['jay.page'].deserializeWebviewPanel(panel, { pageId: `100${n}` }) });
+
+  test(`a ${k.what} tab's page is told its ${k.what} from the start, and so keeps it before that has been read`, async () => {
+    const h = start({ confluence: true }); await settle();
+    await k.open(h, k.item(1));
+    assert.ok(live()[0].webview.html.includes(` ${k.told}="${k.item(1)}"`));
+  });
+
+  test(`a ${k.what} tab tells by its label, which VS Code keeps over a reload, of what he typed in it; of an editor only open it doesn't`, async () => {
+    const h = start({ confluence: true }); await settle();
+    const panel = await opens(h, 1), after = (type, on) => { panel.webview._receive({ type, on }); return panel.title; };
+    assert.deepStrictEqual([panel.title, after('editing', true), after('unsent', true), after('unsent', false), after('editing', false)],
+      [TITLE, TITLE, TITLE + DRAFT, TITLE, TITLE]);
+  });
+
+  // An editor he only opened has nothing of his in it
+  test(`a ${k.what} tab with an editor only open stays as he opens another, and gives way to one of its ${k.what} that comes back with what he typed`, async () => {
+    const h = start({ confluence: true }); await settle();
+    const comesBack = async (held) => {
+      const panel = vscode.window.createWebviewPanel(k.viewType, TITLE, 1, {});
+      await ui.serializers[k.viewType].deserializeWebviewPanel(panel, { [k.named]: k.item(1), ...held });
+      return panel;
+    };
+    const open = await opens(h, 1);
+    open.webview._receive({ type: 'editing', on: true });
+    const other = await opens(h, 2);
+    assert.deepStrictEqual(live(), [open, other]);
+    await comesBack({});
+    assert.deepStrictEqual(live(), [open, other], 'one with nothing typed in it goes');
+    const his = await comesBack(k.unsent[0]);
+    assert.deepStrictEqual(live(), [other, his]);
+    await opens(h, 3);
+    assert.deepStrictEqual(live().slice(0, -1), [his], 'and stays, before its page has said a word');
+  });
+
+  // Such a version labelled its tabs alike, kept whether one had an editor open in the saved list alone, and its page wrote
+  // nothing down. The rest that can come of its tabs is in Email's tests of the same savedTabs.js.
+  test(`a ${k.what} tab a version before that left with an editor open is kept as others open, waiting after a reload or with its page still there`, async () => {
+    for (const itsPageThere of [false, true]) {
+      const ws = memento();
+      ws.update(k.list, [{ id: k.item(1), data: k.item(1), title: k.label, paneled: true, dirty: true }]);
+      const h = start({ confluence: true, ws, restoreGraceMs: 20, handOverMs: 20 });   // (start clears the tab groups)
+      const old = webviewTab(k.label), inFront = itsPageThere ? [] : [ui.openTab({ label: 'Settings', viewType: 'another.view' })];
+      await settle(60);
+      assert.strictEqual(ui.panels.length, itsPageThere ? 1 : 0, 'left in front with no page of this version, a new one is tried in its place');
+      if (itsPageThere) ui.panels[0].webview._receive({ type: 'was', state: null });
+      const b = await opens(h, 2);
+      assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed), [b]);
+      assert.deepStrictEqual(inEditor(), [old, ...inFront], 'it may hold an edit');
+      ext.deactivate(); running.length = 0;
+    }
+  });
+
+  test(`a ${k.what} tab back after a reload has unsent work in it, as its label tells at once, when its page kept any`, async () => {
+    start({ confluence: true }); await settle();
+    for (const held of [{}, ...k.unsent]) {
+      const panel = vscode.window.createWebviewPanel(k.viewType, TITLE, 1, {});
+      await ui.serializers[k.viewType].deserializeWebviewPanel(panel, { [k.named]: k.item(1), ...held });
+      assert.deepStrictEqual([panel.title, panel.disposed], [TITLE + (Object.keys(held).length ? DRAFT : ''), false], JSON.stringify(held));
+      panel.dispose();
+    }
+  });
+
+  test(`a ${k.what} tab back after a reload with what he typed closes, and is forgotten, when he signed out meanwhile in another window; with the sign-in lost it stays`, async () => {
+    for (const [what, o, closes] of [['signed in', {}, false], ['the sign-in lost', { signedOut: true }, false], ['signed out', { signedOut: true, stored: { 'jay.signedOut': true } }, true]]) {
+      const ws = memento();
+      ws.update(k.list, [{ id: k.item(1), data: k.item(1), title: TITLE, paneled: true }]);
+      start({ confluence: true, ws, ...o }); await settle();
+      const panel = vscode.window.createWebviewPanel(k.viewType, TITLE + DRAFT, 1, {});
+      await ui.serializers[k.viewType].deserializeWebviewPanel(panel, { [k.named]: k.item(1), ...k.unsent[0] });
+      assert.deepStrictEqual([panel.disposed, (ws.get(k.list) || []).map((e) => e.id)], closes ? [true, []] : [false, [k.item(1)]], what);
+      ext.deactivate(); running.length = 0; panel.dispose();
+    }
+  });
+
+  test(`a ${k.what} tab left as the extensions restarted is left as it is when he turns to it with the sign-in lost since`, async () => {
+    const ws = memento();
+    ws.update(k.list, [{ id: k.item(1), data: k.item(1), title: TITLE, paneled: true }]);
+    const h = start({ confluence: true, ws, restoreGraceMs: 20, handOverMs: 20 });
+    const left = webviewTab(TITLE); ui.openTab({ label: 'Settings', viewType: 'another.view' });
+    await settle();
+    h.world.fail = () => new Response('{}', { status: 401 });   // Jira's word alone: Confluence's is still that it is there
+    await ui.commands['jay.refresh'](); await settle();
+    assert.strictEqual(lastState(h.view).signedIn, false);
+    ui.activateTab(left); await settle(80);
+    assert.strictEqual(ui.panels.length, 0, 'no new one was tried');
+  });
+
+  test(`Sign Out closes every ${k.what} tab and forgets it, one VS Code brought back and has not shown too`, async () => {
+    const ws = memento();
+    let h = start({ confluence: true, ws, restoreGraceMs: 20 }); await settle();
+    await opens(h, 1);
+    ext.deactivate(); running.length = 0;
+    for (const p of ui.panels) p.dispose();              // the window closes, its tab kept
+
+    h = start({ confluence: true, ws, restoreGraceMs: 20, home: h.home });
+    webviewTab(TITLE + DRAFT);
+    const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+    await settle();
+    (await opens(h, 2)).webview._receive({ type: 'editing', on: true });   // which keeps it as another opens
+    await opens(h, 3);
+    assert.strictEqual(live().length, 2);
+    await ui.commands['jay.signOut'](); await settle(80);
+    assert.deepStrictEqual([live(), inEditor(), ws.get(k.list)], [[], [other], undefined]);
+  });
+
+  let h, ws, signedOut;
+  const begin = (wait, home) => { h = start({ confluence: true, ws, signedOut, restoreGraceMs: wait, handOverMs: wait, home }); };
+  const stop = async () => { ext.deactivate(); running.length = 0; for (const p of ui.panels) p.dispose(); };
+  const pages = keptPages({
+    title: TITLE, live, saved: () => ws.get(k.list), restore: (panel, held) => ui.serializers[k.viewType].deserializeWebviewPanel(panel, held),
+    id: k.item, state: (id) => ({ [k.named]: id }),
+    typing: (state, text) => ({ [k.named]: state[k.named], ...(text ? { comment: { adf: words(text) } } : {}) }),
+    text: ({ comment }) => (comment ? comment.adf.content[0].content[0].text : ''), tells: 'unsent',
+  });
+  oneTabPerKind(test, {
+    what: `a ${k.what}`, label: k.label, viewType: k.viewType, vscode, ui, ...pages, stop,
+    stops: () => ext.deactivate(),
+    start: async (wait) => { ws = memento(); pages.forgets(); signedOut = false; begin(wait); },
+    reload: async (wait) => { await stop(); begin(wait, h.home); },
+    open: async (n) => { k.open(h, k.item(n)); },
+    addsFolder: () => { ws = memento(); },
+    another: () => { ui.commands['jay.signOut'](); },
+    signedIn(on) {   // the next start finds no sign-in; then there is one
+      signedOut = !on;
+      if (!on) return;
+      ui.config['jira.site'] = SITE; h.secrets.m.set('jay.email', 'ann@example.com'); h.secrets.m.set('jay.apiToken', 'tok-api');
+      ui.commands['jay.refresh']();
+    },
+  });
 }
+
+test('a page tab left as the extensions restarted is left as it is while Confluence has yet to answer, and when it refuses this sign-in', async () => {
+  for (const wikiFail of [() => new Promise(() => {}), () => new Response('{}', { status: 403 })]) {
+    const ws = memento();
+    ws.update('jay.openPages.v1', [{ id: '1001', data: '1001', title: PAGE, paneled: true }]);
+    const h = start({ confluence: true, ws, restoreGraceMs: 20, handOverMs: 20, world: { wikiFail } });
+    ui.openTab({ label: PAGE, viewType: 'mainThreadWebview-jay.page' });
+    await settle(80);
+    assert.deepStrictEqual([lastState(h.view).signedIn, ui.panels.length], [true, 0], 'no new one was tried');
+    ext.deactivate(); running.length = 0;
+  }
+});
 
 test('a tab restored before sign-in says it is waiting, then loads once the session is there', async () => {
   const who = gate();
@@ -2103,7 +2210,7 @@ test('ticketView: the Atlassian command failing opens jay\'s tab, message once',
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' });
   await settle();
   assert.strictEqual(atlCalls().length, 2);
-  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['Jira', 'Jira']);
+  assert.deepStrictEqual(ui.panels.map((p) => p.title), [TICKET, TICKET + OWN]);
   assert.deepStrictEqual(ui.infos, ["Opened in jay's view: no such issue page"]);
   assert.strictEqual(ui.out.filter((l) => l.includes('no such issue page')).length, 2);
 });
@@ -2279,7 +2386,7 @@ test('ticketView: Atlassian stuck on "Jira Issue" while jay loads the ticket: it
   assert.strictEqual(ui.panels.length, 0, 'nothing decided before the watch ends');
   fireWatch(h); await settle();
   assert.deepStrictEqual(ui.closedTabs, [tabs['DEMO-1']], 'the broken Atlassian tab is closed');
-  assert.strictEqual(ui.panels.at(-1).title, 'Jira', "jay's view opened");
+  assert.strictEqual(ui.panels.at(-1).title, TICKET, "jay's view opened");
   assert.deepStrictEqual(ui.infos, [LOST('DEMO-1')]);
   assert.deepStrictEqual(ui.infoItems[0], ['Restart extensions', 'Not now']);
   assert.deepStrictEqual(ui.executed.filter((c) => c[0] === RESTART), [[RESTART]], 'only because the user pressed it');
@@ -2294,7 +2401,7 @@ test('ticketView: after a detected failure, later clicks go straight to jay\'s v
   fireWatch(h); await settle();
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle();
   assert.strictEqual(atlCalls().length, 1, 'the second click never asks Atlassian');
-  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['Jira', 'Jira']);
+  assert.deepStrictEqual(ui.panels.map((p) => p.title), [TICKET, TICKET + OWN]);
   assert.strictEqual(ui.infos.length, 1, 'the notice once per window session');
   assert.deepStrictEqual(ui.executed.filter((c) => c[0] === RESTART), [], 'never restarted by itself');
   // signed in again in Atlassian: the user says so
@@ -2313,7 +2420,7 @@ test('ticketView: a second detected failure in the session (after jay.useAtlassi
   await ui.commands['jay.useAtlassianView']();
   h.view.webview._receive({ type: 'open', key: 'DEMO-2' }); await settle(); fireWatch(h); await settle();
   assert.strictEqual(ui.closedTabs.length, 2);
-  assert.deepStrictEqual(ui.panels.map((p) => p.title), ['Jira', 'Jira']);
+  assert.deepStrictEqual(ui.panels.map((p) => p.title), [TICKET, TICKET + OWN]);
   assert.strictEqual(ui.infos.length, 1);
 });
 
@@ -2595,6 +2702,21 @@ test('the tree: setSpace loads it and remembers the space; expandPage loads chil
   const again = start({ confluence: true, gs: h.gs, home: h.home });
   await settle();
   assert.deepStrictEqual(lastState(again.view).conf.roots, ['1001'], 'a home page with no children: Overview alone');
+});
+
+// a space is picked in its folder's own heading (Sean, 2026-12-25): the pick is for its pages, so they show
+test('the tree: picking a space opens its folder when that is shut, the space it already has too; My pages stays as it was', async () => {
+  const h = start({ confluence: true });
+  await settle();
+  const r = async (m) => { h.view.webview._receive(m); await settle(); };
+  const open = () => { const o = lastState(h.view).conf.open; assert.deepStrictEqual(h.gs.get('jay.confluence.open'), o, 'remembered'); return o; };
+  await r({ type: 'toggleSection', name: 'tree' }); assert.deepStrictEqual(open(), { mine: false, tree: false });
+  await r({ type: 'setSpace', key: 'NOPE' }); assert.deepStrictEqual(open(), { mine: false, tree: false }, 'an unknown space opens nothing');
+  await r({ type: 'setSpace', key: 'DEMO' }); assert.deepStrictEqual(open(), { mine: false, tree: true });
+  await r({ type: 'toggleSection', name: 'tree' }); await r({ type: 'toggleSection', name: 'mine' });
+  assert.deepStrictEqual(open(), { mine: true, tree: false });
+  await r({ type: 'setSpace', key: 'DEMO' }); assert.deepStrictEqual(open(), { mine: true, tree: true });
+  assert.deepStrictEqual(lastState(h.view).conf.space, { key: 'DEMO', name: 'Demo Space' });
 });
 
 test('the tree: a space whose top level is more than its home page keeps the other top-level pages after the home page\'s children', async () => {

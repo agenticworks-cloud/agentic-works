@@ -4,7 +4,7 @@
 const assert = require('assert');
 const path = require('path');
 const fs = require('fs');
-const { fakeVscode, installVscode } = require('./stubs.js');
+const { fakeVscode, installVscode, fakeBehind } = require('./stubs.js');
 const vscode = fakeVscode();
 installVscode(vscode);
 const { makeTreeFixture } = require('./fixture.js');
@@ -932,11 +932,143 @@ function fakeWatch() {
       sb.dispose();
       vscode._rec.commands.delete('agenticWorks.connections');
     }
+    // the ↓ that pulls (note 510, "The arrow that pulls"): how far behind GitHub each copy is, asked as its rows are
+    // listed, as the account they are under, and told to the page apart from the rows. A click names a row, no folder
+    {
+      const onBranch = (branch) => { fs.mkdirSync(path.join(fx.perch, '.git'), { recursive: true }); fs.writeFileSync(path.join(fx.perch, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`); };
+      onBranch('develop');
+      const b = fakeBehind(), g = fakeGit(), logged = [];
+      const make = (o = {}) => new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'), git: g, behind: b, log: (line) => logged.push(line), ...o });
+      const sb = make();
+      vscode.window.registerWebviewViewProvider('gannet.behind', sb);
+      const v = vscode._resolveView('gannet.behind');
+      const did = async (what) => { b.calls.length = 0; const n = v._posted.length; await what(); await new Promise((r) => setImmediate(r)); return { calls: b.calls.slice(), posted: v._posted.slice(n) }; };
+      const told = (posted) => posted.map((m) => [m.type, m.type === 'rows' ? m.parent : m.root]);
+      const three = { branch: 'develop', text: '3 commits behind', pulling: false, why: null, at: null };
+      await v._send({ type: 'ready' });
+      const owner = v._posted.at(-1).rows.find((r) => r.label === 'seanahn').id;
+      const list = () => v._send({ type: 'expand', id: owner });
+      const back = () => { vscode._setFocused(false); vscode._setFocused(true); };
+      let d = await did(list);
+      const rows = d.posted[0].rows, perch = rows.find((r) => r.label === 'perch'), remote = rows.find((r) => r.label === 'rookery');
+      assert.deepStrictEqual([perch.branch, d.calls, told(d.posted)], ['develop', [['look', fx.perch, 'seanahn']], [['rows', owner]]], 'the one repo with a copy here');
+      // what the store then learns goes to the page, and a null takes it away again
+      d = await did(() => { b.say(fx.perch, null); b.say(fx.perch, three); });
+      assert.deepStrictEqual(d.posted, [{ type: 'behind', root: fx.perch, behind: null }, { type: 'behind', root: fx.perch, behind: three }]);
+      // listed again, the page has it still; a page drawn again hasn't, and gets it before the rows, so that they are
+      // drawn with it
+      assert.deepStrictEqual(told((await did(list)).posted), [['rows', owner]]);
+      fx.tree.redraw();
+      await v._send({ type: 'ready' });
+      d = await did(list);
+      assert.deepStrictEqual([told(d.posted), d.posted[0].behind, d.calls], [[['behind', fx.perch], ['rows', owner]], three, [['look', fx.perch, 'seanahn']]]);
+      // the copy's line among the folders has no ↓, so nothing is asked for it
+      d = await did(() => v._send({ type: 'expand', id: 'w:' + gh }));
+      assert.deepStrictEqual([d.calls, told(d.posted)], [[], [['rows', 'w:' + gh]]]);
+      const line = d.posted[0].rows.find((r) => r.label === 'perch');
+      // a click: the row's own copy, whatever else the page sends; the × of its box; nothing on any other row
+      const act = (what, id, more = {}) => did(() => v._send({ type: 'act', act: what, id, ...more }));
+      assert.deepStrictEqual((await act('pullBranch', perch.id, { path: '/etc', login: 'x' })).calls, [['pull', fx.perch, { login: 'seanahn', at: perch.id }]]);
+      assert.deepStrictEqual((await act('closePull', perch.id)).calls, [['close', fx.perch]]);
+      await v._send({ type: 'expand', id: perch.id });
+      const src = v._posted.at(-1).rows.find((r) => r.label === 'src');
+      assert.ok(line.git && src.git, 'both are in a checkout');
+      for (const id of [owner, remote.id, line.id, src.id, 'o:x:x/zzz', 7]) {
+        for (const what of ['pullBranch', 'closePull']) assert.deepStrictEqual((await act(what, id)).calls, [], `${what} ${id}`);
+      }
+      // pulled, from here or from the repo's tab: git's colours and counts are asked for again
+      g.answer(fx.perch, { count: 0, files: {}, under: {}, folders: {}, submodules: {} });
+      g.calls.length = 0;
+      b.pulled(fx.perch);
+      assert.deepStrictEqual(g.calls, [['ask', fx.perch, 'own']]);
+      // each answer of git's has the copy counted again; one that finds it on another branch has its row drawn again
+      const answer = () => g.answer(fx.perch, { count: 0, files: {}, under: {}, folders: {}, submodules: {} });
+      d = await did(answer);
+      assert.deepStrictEqual([d.calls, told(d.posted)], [[['recount', fx.perch]], [['git', fx.perch]]]);
+      onBranch('other');
+      d = await did(answer);
+      assert.deepStrictEqual(told(d.posted), [['git', fx.perch], ['rows', owner]]);
+      assert.strictEqual(d.posted[1].rows.find((r) => r.id === perch.id).branch, 'other');
+      assert.deepStrictEqual(told((await did(answer)).posted), [['git', fx.perch]], 'once');
+      // the window's focus back looks at the copies whose rows show, and at their labels, git's colours off or on; none
+      // under a closed row, and none while the view is hidden; shown again, it is as the focus
+      await v._send({ type: 'open', ids: [owner] });
+      const looked = [['look', fx.perch, 'seanahn']];
+      assert.deepStrictEqual((await did(back)).calls, looked);
+      fx.tree.redraw();
+      assert.deepStrictEqual((await did(back)).calls, [], 'the tree is being drawn again: its rows are not listed yet');
+      await v._send({ type: 'ready' });
+      await did(list);
+      const gitSettings = vscode.workspace.getConfiguration('git');
+      await gitSettings.update('decorations.enabled', false);
+      onBranch('develop');
+      d = await did(back);
+      assert.deepStrictEqual([d.calls[0], told(d.posted)], [looked[0], [['rows', owner]]]);
+      await gitSettings.update('decorations.enabled', true);
+      await v._send({ type: 'open', ids: [] });
+      assert.deepStrictEqual((await did(back)).calls, []);
+      await v._send({ type: 'open', ids: [owner] });
+      v._setVisible(false);
+      assert.deepStrictEqual((await did(back)).calls, []);
+      assert.deepStrictEqual((await did(() => v._setVisible(true))).calls, looked);
+      // two repos with a copy under one row: both are looked at, and the second one's label is read again too
+      const rook = path.join(fx.home, 'github', 'rookery'), rookOn = (branch) => fs.writeFileSync(path.join(rook, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`);
+      fs.mkdirSync(path.join(rook, '.git'), { recursive: true });
+      rookOn('main');
+      await fx.local.remember('seanahn/rookery', { path: rook });
+      await did(list);
+      assert.deepStrictEqual((await did(back)).calls, [...looked, ['look', rook, 'seanahn']]);
+      rookOn('later');
+      d = await did(back);
+      assert.deepStrictEqual([told(d.posted), d.posted[0].rows.find((r) => r.label === 'rookery').branch], [[['rows', owner]], 'later']);
+      fs.rmSync(rook, { recursive: true, force: true });
+      await did(list);
+      // ⟳: GitHub is asked at once about each copy listed after it
+      assert.deepStrictEqual((await did(() => sb.gitRefresh())).calls, [['refresh']]);
+      // several copies: the repo's row has no branch and no ↓, each copy's own row has
+      const second = path.join(fx.home, 'github', 'perch-two');
+      fs.mkdirSync(second);
+      await fx.local.remember('seanahn/perch', { path: second });
+      d = await did(list);
+      assert.deepStrictEqual([d.posted[0].rows.find((r) => r.id === perch.id).contextValue, d.calls], ['repo-multi', []]);
+      assert.deepStrictEqual((await act('pullBranch', perch.id)).calls, []);
+      d = await did(() => v._send({ type: 'expand', id: perch.id }));
+      assert.deepStrictEqual(d.calls, [['look', fx.perch, 'seanahn'], ['look', second, 'seanahn']]);
+      const twoRow = d.posted[0].rows.find((r) => r.git.root === second);
+      assert.deepStrictEqual((await act('pullBranch', twoRow.id)).calls, [['pull', second, { login: 'seanahn', at: twoRow.id }]]);
+      // a row that can't be drawn again, a bug, is logged
+      fs.rmSync(second, { recursive: true, force: true });
+      await did(list);
+      const { children } = sb.store;
+      sb.store.children = () => { throw new Error('boom'); };
+      onBranch('other');
+      await did(answer);
+      assert.ok(logged.length === 1 && logged[0].includes('Error: boom\n    at '), logged.join('\n'));
+      sb.store.children = children;
+      sb.dispose();
+      assert.deepStrictEqual([(await did(back)).calls, (await did(() => b.say(fx.perch, three))).posted], [[], []], 'disposed: nothing heard');
+      // each minute while it shows, and with no asker for git at all; hidden or disposed, no more
+      const every = make({ git: null, lookMs: 20 });
+      vscode.window.registerWebviewViewProvider('gannet.behindTick', every);
+      const w = vscode._resolveView('gannet.behindTick');
+      await w._send({ type: 'ready' }); await w._send({ type: 'expand', id: owner }); await w._send({ type: 'open', ids: [owner] });
+      const wait = () => new Promise((r) => setTimeout(r, 90));
+      d = await did(async () => { for (let i = 0; i < 100 && b.calls.length < 2; i++) await wait(); });
+      assert.deepStrictEqual(d.calls.slice(0, 2), [looked[0], looked[0]]);
+      w._setVisible(false);
+      assert.deepStrictEqual((await did(wait)).calls, []);
+      w._setVisible(true);
+      every.dispose();
+      assert.deepStrictEqual((await did(wait)).calls, []);
+      fs.rmSync(path.join(fx.perch, '.git'), { recursive: true, force: true });
+      fx.tree.redraw();
+    }
     // a repo row's branch drop-down: the host lists, fetches and switches in the row's one checkout, which it finds
     // itself from the row; the page names only the row and a branch the host lists again
     {
       const { execFileSync } = require('child_process');
       const { runProcess } = require('../src/accounts.js');
+      const { fetchOrigin } = require('../src/branches.js');
       const genv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
       const git = (cwd, ...a) => execFileSync('git', a, { cwd, env: genv, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
       const up = path.join(fx.home, 'up-acme');
@@ -951,8 +1083,9 @@ function fakeWatch() {
       git(fx.perch, 'branch', 'topic');
       const runs = [];
       const run = (cmd, args, opts = {}) => { runs.push(args.slice(2).join(' ')); return runProcess(cmd, args, { ...opts, env: { ...genv, ...(opts.env || {}) } }); };
-      const g2 = fakeGit();
-      const sb = new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'), run, git: g2 });
+      const g2 = fakeGit(), b2 = fakeBehind();
+      b2.fetch = async (...a) => { b2.calls.push(['fetch', ...a]); return fetchOrigin(run, a[0]); };
+      const sb = new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'), run, git: g2, behind: b2 });
       vscode.window.registerWebviewViewProvider('gannet.branches', sb);
       const v = vscode._resolveView('gannet.branches');
       await v._send({ type: 'ready' });
@@ -969,10 +1102,12 @@ function fakeWatch() {
       assert.deepStrictEqual([last('branchList').remote, last('branchList').create], [['release'], 'rel']);
 
       // a switch: the rows that show the repo are drawn again with the new branch, and git is asked about the copy
-      // again (note 510)
+      // again (note 510), as is how far behind GitHub that branch is
       g2.answer(fx.perch, { count: 0, files: {}, under: {}, folders: {}, submodules: {} });
       const before = v._posted.length, asked = g2.calls.length;
+      b2.calls.length = 0;
       await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'topic' });
+      assert.deepStrictEqual(b2.calls.filter(([what]) => what === 'recount'), [['recount', fx.perch]]);
       assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'topic');
       assert.deepStrictEqual(last('branchDone'), { type: 'branchDone', id: row.id });
       const redrawn = v._posted.slice(before).filter((m) => m.type === 'rows' && m.parent === ownerRow.id).at(-1);
@@ -985,17 +1120,21 @@ function fakeWatch() {
       assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'acme/new');
       // refused: the reason in the drop-down, nothing switched, no row drawn
       const n = v._posted.length;
+      b2.calls.length = 0;
       await v._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: '--orphan=x' });
+      assert.deepStrictEqual(b2.calls, []);
       assert.strictEqual(v._posted.length, n + 1);
       assert.strictEqual(last('branchError').id, row.id);
       assert.ok(last('branchError').error);
       assert.strictEqual(git(fx.perch, 'symbolic-ref', '--short', 'HEAD'), 'acme/new');
 
-      // fetch: git fetch origin, said done, then the list for what is typed again
+      // fetch: git fetch origin, as the account the repo is listed under (behind.js), said done, then the list for what
+      // is typed again
       git(up, 'branch', 'later');
       runs.length = 0;
+      b2.calls.length = 0;
       await v._send({ type: 'branchFetch', id: row.id, query: 'lat' });
-      assert.ok(runs.includes('fetch origin'), runs.join('\n'));
+      assert.deepStrictEqual([b2.calls, runs.filter((r) => /^fetch/.test(r))], [[['fetch', fx.perch, 'seanahn']], ['fetch origin']]);
       assert.deepStrictEqual(last('branchFetched'), { type: 'branchFetched', id: row.id, query: 'lat', error: null });
       assert.deepStrictEqual(last('branchList').remote, ['later']);
       git(fx.perch, 'remote', 'set-url', 'origin', path.join(fx.home, 'no-such'));
@@ -1012,6 +1151,21 @@ function fakeWatch() {
       await v._send({ type: 'branches', id: row.id, query: { toString: () => 'x' } });
       assert.strictEqual(v._posted.length, m);
       assert.deepStrictEqual(runs, []);
+      // nor a fetch or a pull, in a sidebar made without what runs them; a switch goes through there all the same
+      const bare = new GannetSidebar({ vscode, tree: fx.tree, workspaces: fx.workspaces, home: fx.home, extensionUri: vscode.Uri.file('/ext'), run });
+      vscode.window.registerWebviewViewProvider('gannet.noFetch', bare);
+      const bv = vscode._resolveView('gannet.noFetch');
+      await bv._send({ type: 'ready' });
+      await bv._send({ type: 'expand', id: ownerRow.id });
+      const listed = bv._posted.length;
+      await bv._send({ type: 'branchFetch', id: row.id, query: '' });
+      await bv._send({ type: 'act', act: 'pullBranch', id: row.id });
+      assert.deepStrictEqual([bv._posted.length, runs], [listed, []]);
+      await bv._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'main' });
+      assert.deepStrictEqual(bv._posted.slice(listed).filter((p) => p.type === 'rows').map((p) => p.rows.find((r) => r.id === row.id)?.branch), ['main']);
+      await bv._send({ type: 'branchSwitch', id: row.id, kind: 'local', name: 'acme/new' });
+      runs.length = 0;
+      bare.dispose();
       // several checkouts on the row as drawn again: no branch to switch, and the host none to list
       const second = path.join(fx.home, 'github', 'acme-copy');
       fs.mkdirSync(second);

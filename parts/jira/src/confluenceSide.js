@@ -22,7 +22,7 @@ const MENTIONS_MAX = 50;
 const MINE_PAGE = 25;
 const MINE_MAX = 100;
 const SEARCH_MAX = 20;
-const SPACE_PAGES = 20;   // at most 20 × 250 spaces in the space box
+const SPACE_PAGES = 20;   // at most 20 × 250 spaces in the list to pick from
 const NOT_YET = "This sign-in can't use Confluence yet";
 const UNAVAILABLE = "Confluence isn't available with this sign-in";
 const OFFLINE = 'Offline, retrying';
@@ -49,7 +49,8 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
  * @param o.onWrote(pageId)  optional: a comment or reply was saved on the page (Needs you's answer)
  * @param o.onReady()        optional: the probe said whether Confluence is there for this sign-in
  * @param o.mentionOver(hit, found)   whether a mention is over in Needs you, so that Mentions leaves it out (mentions.js)
- * @param o.workspaceState, o.restoreGraceMs   where the open page tabs are kept (savedTabs.js), and the wait
+ * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   where the open page tabs are kept (savedTabs.js), and its waits
+ * @param o.signedOut()      whether he signed out, in any window
  */
 function createConfluenceSide(o) {
   const { vscode, s, me, store, cfg, sidebar, now, log } = o;
@@ -75,10 +76,10 @@ function createConfluenceSide(o) {
 
   const pageMirror = createPageMirror({ dir: o.copiesDir, currentFile: o.currentConfluence, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.copiesDir, 'cache'), now });
-  const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
+  const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
     isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
-    noConfluence: () => (s.running && s.conf ? s.conf.note : null),
+    noConfluence: () => (s.running && s.conf ? s.conf.note : null), signedOut: o.signedOut, canRead: () => s.running && ready(),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
   const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId, over: o.mentionOver });
 
@@ -329,6 +330,7 @@ function createConfluenceSide(o) {
         if (on && typeof m.key === 'string' && (c.spaces.some((x) => x.key === m.key) || (!c.spaces.length && m.key === store.get('jay.space')))) {
           store.update('jay.space', m.key);
           store.update('jay.recentSpaces', [m.key, ...recentSpaces().filter((k) => k !== m.key)].slice(0, 5));
+          store.update('jay.confluence.open', { ...open(), tree: true });   // picked in its folder's heading, for its pages
           if (!c.space || c.space.key !== m.key) { c.space = null; c.tree = null; }
           loadTree(c);
           o.render();

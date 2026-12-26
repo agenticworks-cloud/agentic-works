@@ -280,4 +280,16 @@ function installVscode(vs) {
   };
 }
 
-module.exports = { makeMemento, fakeRun, fakeVscode, installVscode, EventEmitter, Uri };
+/** How far each copy is behind GitHub (behind.js) as the sidebar and a repo's tab see it: what it is asked is kept;
+ *  say() and pulled() tell of a copy, as it would, and heardBy() says how many listen. */
+function fakeBehind() {
+  const states = new Map(), calls = [], changes = [], pulls = [];
+  const listen = (fns) => (fn) => { fns.push(fn); return { dispose: () => { fns.splice(fns.indexOf(fn), 1); } }; };
+  const kept = (what) => async (...a) => { calls.push([what, ...a]); };
+  return { calls, last: (dir) => states.get(dir) || null, look: kept('look'), recount: kept('recount'), pull: kept('pull'), close: kept('close'), refresh: kept('refresh'),
+    fetch: async (...a) => { calls.push(['fetch', ...a]); return { ok: true }; }, onChange: listen(changes), onPulled: listen(pulls),
+    say(dir, state) { states.set(dir, state); for (const fn of [...changes]) fn(dir); }, pulled(dir) { for (const fn of [...pulls]) fn(dir); },
+    heardBy: () => changes.length + pulls.length };
+}
+
+module.exports = { makeMemento, fakeRun, fakeVscode, installVscode, fakeBehind, EventEmitter, Uri };

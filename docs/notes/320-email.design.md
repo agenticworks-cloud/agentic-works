@@ -388,7 +388,8 @@ tabs stay. An Email tab went on showing its email, but nobody heard its page any
 waits since a reload as it is shown, and never one left like this. Email took it for one that waits, and closed it as he
 opened the next email, with the reply he had typed in it. Now the email comes back by itself about a second after the
 restart: a new tab takes the old one's place, with what he has typed up to then. Built on restart-extensions, merged
-locally into main in `3716f68b` and included in 1.1.57.
+locally into main in `3716f68b` and included in 1.1.57. The tabs of Teams, Jira and Confluence do the same since
+2026-12-24, below.
 
 - **How such a tab is known:** it has been in front of its column for a second, and Email has no page for it. One that
   waits is given its page about 0.1 s after Email's start in a window with all of Agentic Works, and within 0.25 s with
@@ -408,6 +409,8 @@ locally into main in `3716f68b` and included in 1.1.57.
   `localStorage`: every window of VS Code reads that, and it outlasts a quit. The marks are kept under a word of the
   workspace's own, so another workspace's tabs aren't taken for these. They wouldn't do alone: a folder added to the
   workspace restarts the extensions too, and VS Code gives the workspace a new storage then, and so another word.
+  Clicked twice at once, an email closes the old tab as one click does; in 1.1.57 that one stayed until the next email
+  opened (found and fixed on 2026-12-24).
 - **An email opened in another column** while the new tab is on its way calls that one off. The old tab is tried again
   after another second.
 - **A tab behind another** comes back once he turns to it. Nothing opens over what he looks at, and the cursor stays
@@ -431,8 +434,34 @@ locally into main in `3716f68b` and included in 1.1.57.
     before stays as it is until the window reloads. Two such tabs have the same title, so neither comes back: they stay
     until the next email opens, and one with a draft after that too. **Developer: Reload Window**, in place of
     **Restart Extensions**, has none of this.
-  - The tabs of Teams, Jira and Confluence still have the fault: their pages keep nothing he types, so they would come
-    back without it.
+  - The window has room for some five million characters of what these pages write down. What doesn't fit isn't written,
+    and what was there for that tab goes, so that no older text comes back in its place. A tab whose text already didn't
+    fit before the restart stays as it is after it, to copy the text from. One whose text doesn't fit only since then
+    comes back without it.
+- **Teams, Jira and Confluence** *(2026-12-24, on Sean's "yes" to fixing the same fault there; how, my calls, in the
+  build)*. Their pages kept which chat, ticket or page they showed and nothing he typed, so a window reload lost that as
+  well. They keep it now, and their tabs come back as an email's does, with the known limits above; so does Teams'
+  Calendar, with the range it showed. What each kind's page keeps is in note 310, "A chat tab"; note 313, "The Calendar
+  tab"; note 410, "The ticket tab"; and note 420, "The page tab". Built on restart-teams-jira, merged locally into main
+  in `7d97cb24` and included in 1.1.58.
+  - **What a tab needs for this** is in three files, of which each part has a copy, all alike (`test/itemTabs.test.js`):
+    `src/savedTabs.js`, which tabs there are, and which was left; `src/itemTabs.js`, how one opens, comes back, and
+    takes another's place; `media/keptPage.js`, what a page holds, written down. The tests run the same stories in each
+    kind's own tabs (`test/oneTabPerKind.js`).
+  - **On the update that brings this in** the old pages are an earlier version's, as Email's were. After **Restart
+    Extensions** a tab with unsent text stays as it is, and a window reload loses that text, as it always did: he should
+    send it or copy it first.
+  - **Checked** in a throwaway VS Code 1.148, with all of Agentic Works and made-up services. A chat, a channel, a
+    ticket, a page and the Calendar were each back within 1.3 s of the start, with what was typed before the restart,
+    during it, or over two of them, and for the Calendar the range it showed: in front, beside a file with the cursor in
+    it, in a window of its own, after a quit, after a folder was added, and behind a file once he turned to it. The text
+    stayed as others were opened, and over a window reload. What was sent while nobody heard said "Not sent", and Retry
+    sent it once; one that had arrived, its answer lost, wasn't sent again. A ticket's description and a page's text
+    being edited, and changed there by somebody else meanwhile, came back with both. With the ticket or page refused,
+    his text was there to copy. On the update from 1.1.57 an email came back with its reply, and a chat, ticket or page
+    with a text typed was left as it is.
+  - **Checked in a browser** too, in 1.151.1, with the extensions' process killed. It all went the same, but for a
+    window of its own, a quit, a folder added and the update, which weren't tried there.
 - **Not chosen:** only keeping the old tab from closing, with a line that asks him to reload the window. It would still
   look alive, and send nothing.
 - **Checked** in a throwaway VS Code 1.148, with Email's own tabs and made-up mail, the extensions restarted by its own
@@ -694,15 +723,16 @@ As built, file by file (the part's own page is [parts/email/README.md](../../par
   subjects without their prefixes); `graph.js` and `mail.js` (Microsoft Graph); `store.js` (the shared folder);
   `checker.js` (one check) and `poller.js` (when checks run); `list.js` and `time.js` (the view); `folders.js` (the
   folders and the search, as a model the view shows), `pager.js` (threads from pages of emails) and `serial.js` (one
-  read at a time, shared by the folders and the thread tabs); `thread.js`, `savedTabs.js`, `text.js` and `pictures.js`,
-  with the page in `media/thread.js`, `media/thread.css`, `media/emailHtml.js` and `media/emailHtml.css` (the tabs; an
-  email as it's written, since 2026-12-14: *As it's written*); `reply.js` and
-  `html.js` (the reply); `ask.js`; `copies.js`, `frontTime.js` and `front.js` (what agents read). `graph.js`,
-  `poller.js`, `savedTabs.js`, `html.js` and `frontTime.js` are copies of the Teams part's, `graph.js` cut to what
-  Email calls: no part loads another's files. The tests are in `parts/email/test`. Since then: `sidebar.js`, with its
-  page in `media/list.js` and `media/list.css` (the view, *A flat list under a folder picker*); `htmlTree.js` and
-  `htmlTreeWorker.js` (an email's HTML, *As it's written*); `addRule.js` ([note 611](611-needs-you.your-own-rule.md));
-  and, the same file in each part that has it, `faces.js` ([note 330](330-people.photos.md)), `jiraLinks.js`
+  read at a time, shared by the folders and the thread tabs); `thread.js`, `text.js` and `pictures.js`, with the page
+  in `media/thread.js`, `media/thread.css`, `media/emailHtml.js` and `media/emailHtml.css` (the tabs; an email as it's
+  written, since 2026-12-14: *As it's written*); `reply.js` and `html.js` (the reply); `ask.js`; `copies.js`,
+  `frontTime.js` and `front.js` (what agents read). `graph.js`, `poller.js`, `html.js` and `frontTime.js` are copies of
+  the Teams part's, `graph.js` cut to what Email calls: no part loads another's files. The tests are in
+  `parts/email/test`. Since then: `sidebar.js`, with its page in `media/list.js` and `media/list.css` (the view, *A flat
+  list under a folder picker*); `htmlTree.js` and `htmlTreeWorker.js` (an email's HTML, *As it's written*); `addRule.js`
+  ([note 611](611-needs-you.your-own-rule.md)); and, the same file in each part that has it, `savedTabs.js`,
+  `itemTabs.js` and `media/keptPage.js` (the open tabs, *The thread tab*: *After the extensions restart*), `faces.js`
+  ([note 330](330-people.photos.md)), `jiraLinks.js`
   ([note 411](411-jira.links.md)), `ahead.js` ([note 630](630-needs-you.ready-ahead.md)), `counts.js`
   ([note 610](610-needs-you.rules.md)), `secretCheck.js`, `secretHide.js` and `copiesOpen.js`
   ([note 721](721-secrets.copies.md)), and `sideBarTell.js` ([note 101](101-agentic-works.md)).
@@ -1905,9 +1935,9 @@ EMAIL                                                        🔍 ⟳
   or not for me". No other folder's rows have it. *(2026-12-13: and always on a screen that can't hover, a tablet's,
   where the tap on a row opens its thread and the list no longer has the focus that showed it: note 101, Buttons a
   finger can reach)* Since 1.1.50 the rows of *Not for you*, at the foot of Needs you, have it too, with **Needs me**
-  beside it ([note 610](610-needs-you.rules.md)). Since 1.1.54 an Inbox row can have a **Needs me** of its own, to
-  make a rule from it, and a row a rule let in says "your rule" after the name
-  ([note 611](611-needs-you.your-own-rule.md)).
+  beside it ([note 610](610-needs-you.rules.md)). Since 1.1.54 an Inbox row can have a **Needs me** of its own, to make
+  a rule from it (since 2026-12-24 a search's row too, when its email is in the Inbox), and a row a rule let in says
+  "your rule" after the name ([note 611](611-needs-you.your-own-rule.md)).
   - *Its mark is a ✓*, as on the thread tab and in Teams' and Jira's Needs you, on Not for you's rows too. The list
     page had drawn a ✕ with "Clear" alone for its tooltip *(Sean, 2026-12-21: "at the moment, needs you folders across
     email, chat and jira, dismissing one line sometimes is x mark, other times check mark. can we unify?", then "yes"
@@ -2886,9 +2916,12 @@ Opening a thread, an email's pictures, Show pictures, and a link:
   no seam.
 - **`test/emailLayout.test.js` takes about 18 s**: its emails are each at a limit's edge, of up to 270,000 characters,
   built in jsdom, which since jsdom 29 builds them about 30% slower (jsdom 25: 14 to 15 s; both measured alone,
-  2026-12-22). Under `make test`'s load the file went past the 20 s the Email part's tests allowed one, so they allow
-  60 s now, as Teams' and Jira's did (`--test-timeout`; Sean, 2026-12-22). Those two allow 120 s since 2026-12-23: their
-  `test/host.test.js` take 53 and 47 s alone, and on a busy machine Jira's went past the 60 *(my call)*.
+  2026-12-22). Under `make test`'s load the file went past the 20 s the Email part's tests allowed one, and past the
+  60 s they allowed next when other sessions' test runs had the machine at twice its capacity. They allow 120 s now
+  (`--test-timeout`; Sean, 2026-12-22 and 2026-12-24), as Teams' and Jira's do since 2026-12-23: on a busy machine
+  Jira's `test/host.test.js` went past the 60 *(my call)*. On 2026-12-24 it went past the 120 too: what each window it
+  started had registered stayed, so a thousand of them heard each change of a setting or of the focus. It and Teams'
+  now let go of what a stopped window registered, as VS Code does, and take 53 and 75 s alone.
 - **The page shows parse5's tree**, the HTML standard's as parse5 8.1.1 has it (7.3.0 before 2026-12-22). Where
   Chromium's parser has changed since, an email shows as parse5 reads it: the one change found, what a `<select>`
   holds, which both versions leave out, is inside a form field, which is left out with all it holds anyway.

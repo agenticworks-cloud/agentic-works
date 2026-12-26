@@ -84,13 +84,13 @@ company's tools and gh's sign-in. The tables say when each happens.
 
 | Host | What goes there | When | To stop it |
 | --- | --- | --- | --- |
-| `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. |
+| `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. The Calendar tab's New meeting reads your company's rooms and when they and the people you add are free, and sends the meeting. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. |
 | `login.microsoftonline.com` | Microsoft's sign-in, for Agentic Works' Teams app, and its token's refresh. | When you sign in, and when the token runs out. | The same. |
 | SharePoint and OneDrive, at the addresses Microsoft gives | Requests for attachments' previews, without your token. | When a conversation shows an attachment. | Switch Teams off. |
 | Your Jira site and its Confluence | With your email and API token: searches, tickets, comments, pages and mentions are read, and your comments, edits and transitions sent. | Once you've signed in: every 30 seconds to 15 minutes. | Switch Jira & Confluence off, or sign out. |
 | `api.atlassian.com` | The same, when your token file holds an OAuth token. | The same. | The same. |
 | The hosts of Jira's pictures of people | Requests for those pictures, without credentials. | When the Jira sidebar shows people. | Switch Jira & Confluence off. |
-| `api.github.com` | With gh's sign-in or VS Code's: Pull Requests reads your pull requests, their checks and descriptions, and merges the ones you merge; Repos reads your repositories, files, branches and commits. | Pull Requests: every 10 to 60 seconds whenever gh is signed in to github.com, with no sign-in in Agentic Works. Repos: when its view shows. | Switch Pull Requests or Repos off. |
+| `api.github.com` | With gh's sign-in or VS Code's: Pull Requests reads your pull requests, their checks and descriptions, and merges the ones you merge; Repos reads your repositories, files, branches and commits. | Pull Requests: every 10 to 60 seconds whenever gh is signed in to github.com, with no sign-in in Agentic Works. Repos: when its view or a repo's tab shows; while it does, what the tab shows is read again each minute, and how far the copies it lists are behind GitHub every 10. | Switch Pull Requests or Repos off. |
 | `github.com`, `*.githubusercontent.com` | Requests for the pictures in a pull request's description. | When you open a pull request in a repo tab. | Switch Repos off. |
 | `api.anthropic.com` | The usage meter asks for your Claude plan's usage, with Claude Code's sign-in. A key you enter for Claude is checked. | The meter: at start, then every 5 minutes (`agents.meter.pollMinutes`). A key: when you enter it. | Nothing is asked without a Claude plan's sign-in. `agents.meter.mode: cost` stops the window's own meter; a tab signed in to a Claude plan still reads its usage. |
 | `api.openai.com` | A key you enter for Codex is checked. | When you enter it. | |
@@ -109,18 +109,25 @@ These make their own connections, and their own documentation says what they sen
   Claude Code also runs with no click, on the backend of the tab, or of the last Claude profile used:
   - to name a tab's topic, after a message of six words or more, or a shorter reply once the agent has answered: the
     message's first 1,500 characters and a clip of the agent's last answer (`agents.topic.enabled`);
-  - to write Needs you's lines and sort its rows: the Teams chats and emails other people sent you, with their secrets
-    hidden, a limited number of runs a day (`agents.needsYouTldr.enabled`, `agents.needsYouFilter.enabled`);
-  - to read its list of models, when the Agents view first loads.
+  - to write Needs you's lines and sort its rows: the Teams chats and emails other people sent you, and in Teams your
+    own last message before them, with their secrets hidden, a limited number of runs a day
+    (`agents.needsYouTldr.enabled`, `agents.needsYouFilter.enabled`);
+  - to read its list of models: the main one when the Agents view or a tab first loads in a window, and one more for
+    each profile on an API key, on Bedrock or on a sign-in in a folder of its own that an open tab is on, or whose
+    models you look at; that one again when what the profile runs with changes (its key, its region, the models named
+    for it, say), or when it couldn't be had.
 
   On a tab signed in to a Claude plan, Claude Code also sends Anthropic its own side traffic (feature flags, telemetry,
   error reports, update checks), as it does by default, even if your `~/.claude/settings.json` switches it off, as a
-  company gateway's setup does. To stop it, set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment VS
-  Code starts with. Their tools (fetching web pages, searching, the shell, your MCP servers) reach whatever hosts the
-  model picks and your permissions allow: Agentic Works adds none, and limits none.
+  company gateway's setup does. Where that file has an `apiKeyHelper`, Claude Code does so too on a tab with an
+  Anthropic API key, and as it reads its main list of models, also in a window with gateway tabs alone. To stop it, set
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the environment VS Code starts with. Their tools (fetching web pages,
+  searching, the shell, your MCP servers) reach whatever hosts the model picks and your permissions allow: Agentic Works
+  adds none, and limits none.
 - **gh** signs you in to GitHub and checks its sign-in (`gh auth status`, when Get started, Connections or the GitHub
   parts look), and downloads a company tool's program from its GitHub release when you connect it.
-- **git** clones and fetches for Repos, from `github.com` or a copy's own remote.
+- **git** clones, fetches and pulls for Repos, from `github.com` or a copy's own remote, and gets Git LFS's files from
+  where the repository keeps them.
 - **Python and pip**, when you turn on codebase search or voice: packages from PyPI, or your pip's own index, and the
   models those packages download (from Hugging Face, by their documentation).
 - **VS Code** installs Claude Code, ChatGPT and Agentic Works Audio from its extension gallery with Agentic Works; and
@@ -154,7 +161,8 @@ Your browser goes somewhere only when you click a link, or when you sign in: Git
 Microsoft's (`microsoft.com`), Claude's (`claude.ai`, `claude.com`, `anthropic.com`) and Codex's (`auth.openai.com`).
 The links are those in chats, emails, tickets, pages, pull requests and agents' answers; the page for a Jira API token
 (`id.atlassian.com`); Claude's and ChatGPT's usage pages (`claude.ai`, `chatgpt.com`) and consoles
-(`console.anthropic.com`, `platform.openai.com`); the GitHub CLI's page (`cli.github.com`); and your company's pages.
+(`console.anthropic.com`, `platform.openai.com`); the GitHub CLI's page (`cli.github.com`); Outlook's form
+for a new meeting (`outlook.office.com`), its time in the link; and your company's pages.
 
 ### Named in the code, never connected to
 

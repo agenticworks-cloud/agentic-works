@@ -17,14 +17,14 @@ const DRAG_MS = 700;
 // each side bar view, by its container (agentic-works.contributes.json); the PRs view is in the bottom panel, which
 // VS Code restores itself
 const CONTAINERS = { 'perch.main': 'perch', 'pigeon.list': 'pigeon', 'jay.sidebar': 'jay', 'gannet.main': 'gannet', 'chirp.sidebar': 'chirp' };
-const KNOWN = new Set(Object.values(CONTAINERS));
 
 class SideBarMemory {
   // `state`: a memento (workspaceState); `run`: executeCommand; `isOn(container)`: its part on and started;
   // `editorActive()`: an editor tab had the focus's group; `keep()`: the agenticWorks.sideBar.keep setting, read as a
-  // view hides; `setTimer`/`clearTimer`: setTimeout's pair (fakes in tests)
-  constructor({ state, run, isOn, editorActive, log, keep = () => false, setTimer = setTimeout, clearTimer = clearTimeout }) {
-    Object.assign(this, { state, run, isOn, editorActive, log, keep, setTimer, clearTimer });
+  // view hides; `setTimer`/`clearTimer`: setTimeout's pair (fakes in tests); `key` and `containers`: the record, and
+  // the views it is of, where they aren't the parts' (src/off.js)
+  constructor({ state, run, isOn, editorActive, log, keep = () => false, setTimer = setTimeout, clearTimer = clearTimeout, key = KEY, containers = CONTAINERS }) {
+    Object.assign(this, { state, run, isOn, editorActive, log, keep, setTimer, clearTimer, key, containers });
     this.visible = new Set();   // the containers whose view says it is visible
     this.narrow = new Set();    // the containers whose view's page says it is at the side bar's minimum width
     this.noneTimer = null;      // the second's wait before `none` is recorded
@@ -34,7 +34,7 @@ class SideBarMemory {
 
   // the service's one call, from a part's view: when it is resolved, and at each change of its visibility
   shown(viewId, visible) {
-    const container = CONTAINERS[viewId];
+    const container = this.containers[viewId];
     if (!container || this.disposed) return;
     if (visible) {
       this.visible.add(container);
@@ -86,7 +86,7 @@ class SideBarMemory {
 
   // a view's page saying it is at the side bar's minimum width, or wide again (src/sideBarTell.js passes it on)
   narrowed(viewId, narrow) {
-    const container = CONTAINERS[viewId];
+    const container = this.containers[viewId];
     if (!container || this.disposed) return;
     if (narrow) this.narrow.add(container); else this.narrow.delete(container);
   }
@@ -107,16 +107,16 @@ class SideBarMemory {
   cancelDrag() { if (this.dragTimer) { this.clearTimer(this.dragTimer); this.dragTimer = null; } }
 
   write(value) {
-    if (this.state.get(KEY) === value) return;
-    Promise.resolve(this.state.update(KEY, value)).catch((err) => this.log(`Agentic Works could not record the side bar's view: ${err && err.message}`));
+    if (this.state.get(this.key) === value) return;
+    Promise.resolve(this.state.update(this.key, value)).catch((err) => this.log(`Agentic Works could not record the side bar's view: ${err && err.message}`));
   }
 
   // At a start, once the parts have started and the first start's openings are done: the last view, unless the record
   // says none, its part is off, `skip` (the first start has just opened the Perch view), or one of ours shows within a
   // second (VS Code reopened it, after a reload, or he picked one).
   async restore({ skip = false } = {}) {
-    const want = this.state.get(KEY);
-    if (skip || this.disposed || !KNOWN.has(want) || !this.isOn(want)) return;
+    const want = this.state.get(this.key);
+    if (skip || this.disposed || !Object.values(this.containers).includes(want) || !this.isOn(want)) return;
     const hadEditor = !!this.editorActive();
     await new Promise((resolve) => { this.setTimer(resolve, WAIT_MS); });
     if (this.disposed || this.visible.size) return;

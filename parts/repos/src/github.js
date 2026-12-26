@@ -5,6 +5,7 @@ const { isBranch } = require('./branchStore.js');
 
 const API = 'https://api.github.com';
 const LISTING_LIMIT = 1000;   // GitHub's contents API returns at most this many entries for a folder
+const NO_BRANCH = new Set([404, 409, 422]);   // a branch's commit asked for: no such repo, an empty one, no such branch
 
 class GitHubError extends Error {
   constructor(kind, status, message, extra = {}) {
@@ -62,15 +63,16 @@ const typeOf = (e) => (e.type === 'file' && e.download_url === null ? 'submodule
 const mapEntry = (e) => ({ name: e.name, path: e.path, type: typeOf(e), size: e.size || 0, htmlUrl: e.html_url || '' });
 
 function createClient({ fetch, token }) {
-  async function get(url, accept = 'application/vnd.github+json') {
+  /** One GET. With `etag`, GitHub is asked for something other than that, and its 304 comes back as an answer. */
+  async function get(url, accept = 'application/vnd.github+json', etag = '') {
     const t = await token();
     let res;
     try {
-      res = await fetch(url, { headers: { Authorization: 'Bearer ' + t, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'gannet' } });
+      res = await fetch(url, { headers: { Authorization: 'Bearer ' + t, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'gannet', ...(etag ? { 'If-None-Match': etag } : {}) } });
     } catch (e) {
       throw new GitHubError('other', 0, scrub(`Could not reach GitHub: ${e.message}`, t));
     }
-    if (!res.ok) throw await toError(res, t);
+    if (!res.ok && !(etag && res.status === 304)) throw await toError(res, t);
     return res;
   }
 
@@ -88,6 +90,36 @@ function createClient({ fetch, token }) {
         return !!body && body.name === name;
       } catch (e) {
         if (e.kind === 'notFound') return false;
+        throw e;
+      }
+    },
+    /**
+     * The branch's newest commit, or null when GitHub has no such branch (or repo). Asked with `have`, the newest one known
+     * here, and nothing newer is a 304, which GitHub doesn't count.
+     */
+    async branchTip(owner, repo, name, have = '') {
+      let res;
+      try {
+        res = await get(`${repoUrl(owner, repo)}/commits/heads/${encodePath(name)}`, 'application/vnd.github.sha', have && `"${have}"`);
+      } catch (e) {
+        if (NO_BRANCH.has(e.status)) return null;
+        throw e;
+      }
+      if (res.status === 304) return have;
+      const sha = (await res.text()).trim();
+      if (!/^[0-9a-f]{40}$/.test(sha)) throw new GitHubError('other', res.status, 'GitHub answered with no commit');
+      return sha;
+    },
+    /**
+     * How many commits `head` has that `base` hasn't, or null when GitHub doesn't know one of the two. The second page of
+     * one commit each is asked: the first carries every changed file.
+     */
+    async commitsAhead(owner, repo, base, head) {
+      try {
+        const { ahead_by: ahead } = await (await get(`${repoUrl(owner, repo)}/compare/${base}...${head}?per_page=1&page=2`)).json();
+        return Number.isInteger(ahead) ? ahead : null;
+      } catch (e) {
+        if (e.kind === 'notFound') return null;
         throw e;
       }
     },

@@ -130,6 +130,15 @@ assert.deepStrictEqual(min.notes, []);
     assert.strictEqual(r.notes.length, 1, JSON.stringify(r.notes));
     assert.ok(r.notes[0].startsWith(note), r.notes[0]);
   }
+// teams.rooms: how the names of the company's meeting rooms start (note 313); a bad one goes, and leaves codeCommand
+{
+  assert.deepStrictEqual([read({ name: 'T', teams: { rooms: ' Room- ' } }).company.teams, read({ name: 'T', teams: { rooms: 'Room-' } }).notes], [{ rooms: 'Room-' }, []]);
+  for (const rooms of ['', '  ', 7, ['Room-'], 'x'.repeat(101)]) {
+    const r = read({ name: 'T', teams: { codeCommand: ['/bin/x'], rooms } });
+    assert.deepStrictEqual([r.company.teams, r.notes], [{ codeCommand: ['/bin/x'] }, ['teams.rooms: must be text of 1 to 100 characters; it is ignored']], JSON.stringify(rooms));
+  }
+  assert.deepStrictEqual(read({ name: 'T', teams: { codeCommand: [], rooms: 'Room-' } }).company.teams, { rooms: 'Room-' });
+}
 // signIn: the company's sign-in profile (note 821): its name, and the program its page opens in
 {
   const CO = { ...EXAMPLE, email: { domain: 'example.com', env: 'EXAMPLE_EMAIL' } };

@@ -36,6 +36,24 @@ a.show([docs, mail]);
 assert.strictEqual(d.querySelector('#a .tool[data-id="docs"] input').value, 'half', 'a token being typed survives');
 assert.strictEqual(d.querySelector('#a .tool[data-id="docs"] input'), field, 'the same element');
 
+// a row in its place isn't moved, as a move takes the focus out of a box being typed in: not by an update (a check
+// ending, a wrong token's answer), nor by a row that comes before it or goes; a row out of place is put in order
+{
+  const order = () => [...d.querySelectorAll('#a .tool')].map((e) => e.dataset.id);
+  const kept = (rows, ids, why) => { a.show(rows); assert.deepStrictEqual(order(), ids, why); assert.strictEqual(d.activeElement, field, why); };
+  field.focus();
+  kept([{ ...docs, reason: 'HTTP 401' }, mail], ['docs', 'mail'], 'an update');
+  const chat = row({ id: 'chat', kind: 'command', state: 'notConnected' });
+  kept([chat, docs, mail], ['chat', 'docs', 'mail'], 'a row before it');
+  kept([docs, mail], ['docs', 'mail'], 'that row gone');
+  kept([docs, chat, mail], ['docs', 'chat', 'mail'], 'a row after it');
+  a.show([mail, chat, docs]);
+  assert.deepStrictEqual(order(), ['mail', 'chat', 'docs'], 'another order');
+  assert.strictEqual(d.querySelector('#a').firstElementChild.className, 'count', 'the count still over them');
+  a.show([docs, mail]);
+  assert.deepStrictEqual(order(), ['docs', 'mail']);
+}
+
 // a command row's button: the company file's label, else Connect
 {
   const c = d.createElement('div'); d.body.appendChild(c);
@@ -122,6 +140,57 @@ assert.strictEqual(d.querySelector('#a .tool[data-id="docs"] input'), field, 'th
   l.show([row({ id: 'f1', kind: 'command', state: 'connected' }), row({ id: 'f2', kind: 'command', state: 'notConnected' })]);
   assert.deepStrictEqual(went, []);
   delete w.HTMLElement.prototype.scrollIntoView;
+}
+
+// a tool alone under a heading that names it (Get started's step for it): its row without its name, and never folded,
+// as the step itself opens and closes; the rest is a row's as anywhere
+{
+  const c = d.createElement('div'); d.body.appendChild(c);
+  const l = new w.ToolsList(c, post, { alone: true });
+  const shown = (e) => { for (let x = e; x && x !== c; x = x.parentElement) if (x.hidden || w.getComputedStyle(x).display === 'none') return false; return true; };
+  const one = (o) => row({ id: 'a1', name: 'Alone', about: 'About it.', kind: 'tokenPage', state: 'notConnected', ...o });
+  l.show([one()]);
+  const tool = c.querySelector('.tool'), name = tool.querySelector('.name');
+  assert.ok(!shown(name), 'the heading over it has its name');
+  assert.ok(shown(tool.querySelector('.about')) && shown(tool.querySelector('.state')) && shown(tool.querySelector('input')));
+  assert.ok(!shown(c.querySelector('.count')));
+  l.show([one({ state: 'connected' })]);
+  assert.strictEqual(tool.querySelector('.state').textContent, 'Connected');
+  assert.ok(!tool.classList.contains('folded') && shown(tool.querySelector('.about')) && shown(tool.querySelector('input')), 'connected: whole all the same');
+  assert.ok(!shown(name) && !name.hasAttribute('role') && !name.hasAttribute('tabindex'), 'nothing to press on a name not there');
+  l.show([one({ state: 'connected' })]);
+  assert.ok(!tool.classList.contains('folded'), 'and after a later update');
+  // the padding parts a row from the count and the rows by it: with none of them, the step's own spacing is enough
+  const padding = (e) => { const s = w.getComputedStyle(e); return [s.paddingTop, s.paddingBottom]; };
+  assert.deepStrictEqual(padding(tool), ['0px', '0px'], 'connected');
+  l.show([one()]);
+  assert.deepStrictEqual(padding(tool), ['0px', '0px'], 'and not connected');
+  assert.deepStrictEqual(padding(d.querySelector('#a .tool')), ['10px', '10px'], "a list's rows keep theirs");
+}
+
+// focus(): the first row's first control there is to use; one hidden or disabled isn't, and with none the focus stays
+{
+  const c = d.createElement('div'); d.body.appendChild(c);
+  const l = new w.ToolsList(c, post);
+  field.focus();
+  l.focus();
+  assert.strictEqual(d.activeElement, field, 'no rows: left where it was');
+  l.show([row({ id: 'g1', kind: 'command', state: 'checking' }), row({ id: 'g2', kind: 'command', state: 'notConnected' })]);
+  l.focus();
+  assert.strictEqual(d.activeElement, field, "the first row being checked: its button is disabled, and its hidden ones aren't there");
+  l.show([row({ id: 'g1', kind: 'command', state: 'notConnected', button: 'Go' }), row({ id: 'g2', kind: 'command', state: 'notConnected' })]);
+  l.focus();
+  assert.strictEqual(d.activeElement, c.querySelector('.tool[data-id="g1"] button'));
+  // of several, the first that can be used; while its token is checked that is the box, its buttons being disabled
+  const paste = (state) => { l.show([row({ id: 'g3', kind: 'tokenPage', state })]); field.focus(); l.focus(); return d.activeElement; };
+  assert.strictEqual(paste('notConnected').textContent, 'Open the page');
+  assert.strictEqual(paste('checking'), c.querySelector('input'));
+  // the focus itself scrolls nothing: whoever moves it brings the row into view
+  const how = [];
+  const button = c.querySelector('button');
+  button.focus = (o) => { how.push(o); };
+  paste('notConnected');
+  assert.deepStrictEqual(how.map((o) => o && o.preventScroll), [true]);
 }
 
 // one row: no count; none: no count either

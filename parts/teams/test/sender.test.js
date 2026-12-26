@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert');
 const { createSender } = require('../src/sender');
-const { GraphError, GraphTimeout } = require('../src/graph');
+const { GraphError, GraphTimeout, TooBig } = require('../src/graph');
 const { Offline } = require('../src/tokenStore');
 const { textToHtml } = require('../src/html');
 
@@ -9,7 +9,8 @@ const NOW = Date.parse('2026-11-18T16:00:00Z');
 const own = (id, at, html) => ({ id, createdDateTime: new Date(at).toISOString(), from: { user: { id: 'me' } }, body: { content: html } });
 function fakeApi(o) {
   const calls = [];
-  const rec = (name, fn) => async (...a) => { calls.push([name, ...a.slice(1)]); return fn(...a); };
+  // an argument left undefined at the end is as one not given
+  const rec = (name, fn) => async (...a) => { while (a.at(-1) === undefined) a.pop(); calls.push([name, ...a.slice(1)]); return fn(...a); };
   return {
     calls,
     sendChatMessage: rec('sendChatMessage', o.send || (async () => ({ id: 'n' }))),
@@ -22,7 +23,7 @@ function fakeApi(o) {
     postReplies: rec('postReplies', o.replies || (async () => [])),
   };
 }
-const sender = (api, slept) => createSender({ api, g: {}, meId: 'me', tenantId: 'tid', now: () => NOW, sleep: async (ms) => { if (slept) slept.push(ms); } });
+const sender = (api, slept, g = {}) => createSender({ api, g, meId: 'me', tenantId: 'tid', now: () => NOW, sleep: async (ms) => { if (slept) slept.push(ms); } });
 const CHAT = { kind: 'chat', chatId: 'c1' };
 
 test('sent', async () => {
@@ -88,14 +89,14 @@ test('timeout then found: no resend', async () => {
   const api = fakeApi({ send: async () => { throw new GraphTimeout(); }, list: async () => ({ messages: [own('other', NOW + 1000, 'different'), own('found', NOW + 2000, 'hello  <b>there</b>')] }) });
   assert.deepStrictEqual(await sender(api).send(CHAT, 'hello there'), { ok: true, message: own('found', NOW + 2000, 'hello  <b>there</b>') });
   assert.deepStrictEqual(api.calls.map((c) => c[0]), ['sendChatMessage', 'chatMessages']);
-  assert.deepStrictEqual(api.calls[1], ['chatMessages', 'c1', { top: 20 }]);
+  assert.deepStrictEqual(api.calls[1], ['chatMessages', 'c1', { top: 50 }], 'as many as Graph gives at once');
 });
 
 test('offline reply: checks the post replies', async () => {
   const api = fakeApi({ send: async () => { throw new Offline(); }, replies: async () => [own('r9', NOW, 'yes')] });
   const r = await sender(api).send({ kind: 'reply', teamId: 'T', channelId: 'C', postId: 'P' }, 'yes');
   assert.strictEqual(r.ok, true);
-  assert.deepStrictEqual(api.calls[1], ['postReplies', 'T', 'C', 'P', { top: 20 }]);
+  assert.deepStrictEqual(api.calls[1], ['postReplies', 'T', 'C', 'P', { top: 50 }]);
 });
 
 test('timeout then not found offers retry', async () => {
@@ -191,6 +192,32 @@ test('a retry that finds nothing posts', async () => {
   assert.deepStrictEqual(api.calls.map((c) => c[0]), ['chatMessages', 'sendChatMessage']);
 });
 
+// ---- a message a page was left with, its answer heard by nobody (note 310, "Sending"): looked for, never posted
+const HOUR = 3600000;
+test('a look finds the message that went out, an hour ago too, where it went', async () => {
+  const before = own('typed before it', NOW - HOUR - 60000, 'hi'), went = own('went', NOW - HOUR + 2000, '<p>hi</p>');
+  const lists = { list: async () => ({ messages: [went, before], posts: [went, before] }), replies: async () => [went, before] };
+  for (const [target, read] of [[CHAT, ['chatMessages', 'c1']], [{ kind: 'post', teamId: 'T', channelId: 'C' }, ['channelMessages', 'T', 'C']],
+    [{ kind: 'reply', teamId: 'T', channelId: 'C', postId: 'P' }, ['postReplies', 'T', 'C', 'P']]]) {
+    const api = fakeApi(lists);
+    assert.deepStrictEqual(await sender(api).look(target, 'hi', NOW - HOUR), { ok: true, message: went });
+    assert.deepStrictEqual(api.calls, [[...read, { top: 50 }]]);
+  }
+});
+
+test("a look that finds none says Not sent, one that couldn't be made says that: each with Retry, and nothing posted", async () => {
+  const fails = (e) => async () => { throw e; }, blind = 'Not sent (could not check whether the first try went out)';
+  for (const [list, error] of [
+    [async () => ({ messages: [own('other words', NOW, 'hello'), own('typed before it', NOW - HOUR, 'hi')] }), 'Not sent'],
+    [fails(new Offline()), blind], [fails(new GraphError(403, 'Forbidden', 'no', null)), blind],
+    [fails(new GraphError(429, 'x', 'slow', 180000)), 'May not have gone out: Microsoft is busy. Try again in 3 minutes.'],
+  ]) {
+    const api = fakeApi({ list });
+    assert.deepStrictEqual(await sender(api).look(CHAT, 'hi', NOW - 60000), { ok: false, error, retryable: true, forbidden: false });
+    assert.deepStrictEqual(api.calls.map((c) => c[0]), ['chatMessages'], error);
+  }
+});
+
 test('mentions are sent with a chat message', async () => {
   const api = fakeApi({});
   await sender(api).send(CHAT, 'hi @A B', { mentions: [{ name: 'A B', userId: 'ab' }] });
@@ -251,4 +278,87 @@ test('a timed-out send with tag-like text and an ampersand is found by its text'
   const api = fakeApi({ send: async () => { throw new GraphTimeout(); }, list: async () => ({ messages: [own('f', NOW, textToHtml(typed))] }) });
   const r = await sender(api).send(CHAT, typed);
   assert.deepStrictEqual([r.ok, r.message.id], [true, 'f']);
+});
+
+// ---- images he pasted (note 310, "An image he pastes")
+const PNG = { type: 'image/png', data: 'iVBORw==', width: 1600, height: 980, size: 4 };
+const JPG = { type: 'image/jpeg', data: '/9j/4AAQ', width: 300, height: 100, size: 6 };
+const tag = (n, w, h) => `<img src="../hostedContents/${n}/$value" width="${w}" height="${h}" style="vertical-align:bottom; width:${w}px; height:${h}px">`;
+const content = (n, { data, type }) => ({ '@microsoft.graph.temporaryId': String(n), contentBytes: data, contentType: type });
+
+test('images go after the text, in the order he pasted them, shown in Teams at most 640 wide and 250 high; one alone goes too', async () => {
+  const api = fakeApi({}), wide = { ...JPG, width: 1280, height: 80 }, line = { ...PNG, width: 6400, height: 4 }, pole = { ...PNG, width: 4, height: 2500 };
+  await sender(api).send(CHAT, 'a < b', { images: [PNG, JPG, wide] });
+  await sender(api).send(CHAT, '', { images: [JPG] });
+  await sender(api).send(CHAT, '', { images: [line, pole] });
+  assert.deepStrictEqual(api.calls, [
+    ['sendChatMessage', 'c1', ['a &lt; b', tag(1, 408, 250), tag(2, 300, 100), tag(3, 640, 40)].join('<br>'), undefined, [content(1, PNG), content(2, JPG), content(3, wide)]],
+    ['sendChatMessage', 'c1', tag(1, 300, 100), undefined, [content(1, JPG)]],
+    ['sendChatMessage', 'c1', [tag(1, 640, 1), tag(2, 1, 250)].join('<br>'), undefined, [content(1, line), content(2, pole)]]]);
+});
+
+test('images go with a mention, a quote, a post and a reply', async () => {
+  const api = fakeApi({}), images = [JPG], hosted = [content(1, JPG)], img = tag(1, 300, 100);
+  const channel = { teamId: 'T', channelId: 'C' }, ben = [{ name: 'Ben Doe', userId: 'b' }];
+  await sender(api).send(CHAT, '@Ben Doe', { images, mentions: ben });
+  await sender(api).send(CHAT, 'yes', { images, quote: QUOTED });
+  await sender(api).send({ kind: 'post', ...channel }, 'p', { images });
+  await sender(api).send({ kind: 'reply', ...channel, postId: 'P' }, 'r', { images });
+  await sender(api).send({ kind: 'reply', ...channel, postId: 'P' }, 'q', { images, quote: QUOTED });
+  // a mention's list and a quote's attachment, whose own tests are above, by how many there are
+  assert.deepStrictEqual(api.calls.map((c) => c.map((x, i) => (i < c.length - 1 && Array.isArray(x) ? x.length : x))), [
+    ['sendChatMessage', 'c1', `<at id="0">Ben Doe</at><br>${img}`, 1, hosted],
+    ['replyWithQuote', 'c1', '171', `yes<br>${img}`, undefined, hosted],
+    ['postChannelMessage', 'T', 'C', `p<br>${img}`, hosted],
+    ['replyToPost', 'T', 'C', 'P', `r<br>${img}`, undefined, hosted],
+    ['replyToPost', 'T', 'C', 'P', `<attachment id="171"></attachment><p>q<br>${img}</p>`, 1, hosted]]);
+});
+
+/** A message of his as Teams gives it back, with an image for each of `contents`, named by the size Graph has for it. */
+const withImages = (id, text, ...contents) => own(id, NOW, [text, ...contents.map((x) => `<img src="https://graph.microsoft.com/v1.0/chats/c1/messages/${id}/hostedContents/${x}/$value" width="9" height="9">`)].filter(Boolean).join('<br>'));
+/** Graph, whose hosted contents are as many bytes as their names say, no more than asked for; `fails`: what each read is answered first. */
+function images(...fails) {
+  return { bytes: async (url, { max }) => {
+    const size = Number(/hostedContents\/([^/]+)\//.exec(url)[1]), fail = fails.shift();
+    if (fail) throw fail;
+    if (!(size <= max)) throw new TooBig(size);
+    return { buf: Buffer.alloc(size), type: 'image/png' };
+  } };
+}
+const timedOut = (...messages) => fakeApi({ send: async () => { throw new GraphTimeout(); }, list: async () => ({ messages }) });
+
+test('a message with images whose send timed out is found by its text and its images, not taken for another of his', async () => {
+  const others = [withImages('no image', 'look'), withImages('one of them', 'look', 4), withImages('another size', 'look', 4, 5), withImages('a big one', 'look', 4, 9000000),
+    withImages('one more', 'look', 4, 6, 6), withImages('the other way round', 'look', 6, 4), withImages('other words', 'see', 4, 6),
+    own('one from a link', NOW, 'look<br><img src="https://media.example/a.gif"><br><img src="https://graph.microsoft.com/v1.0/chats/c1/messages/9/hostedContents/4/$value">')];
+  const went = withImages('went', 'look', 4, 6);
+  const r = await sender(timedOut(...others, went), null, images()).send(CHAT, 'look', { images: [PNG, JPG] });
+  assert.deepStrictEqual([r.ok, r.message && r.message.id], [true, 'went']);
+  const none = timedOut(...others);
+  assert.deepStrictEqual(await sender(none, null, images()).send(CHAT, 'look', { images: [PNG, JPG] }), { ok: false, error: 'Not sent (no answer from Teams)', retryable: true, forbidden: false });
+  // a text alone isn't one that has an image too
+  assert.strictEqual((await sender(timedOut(withImages('with one', 'look', 4)), null, images()).send(CHAT, 'look')).ok, false);
+});
+
+test('an image alone is found by its size, and another image alone, sent since, is not it: his Retry sends it', async () => {
+  const other = withImages('other', '', 5), went = withImages('went', '', 4), retry = { since: NOW - 60000, images: [PNG] };
+  const found = fakeApi({ list: async () => ({ messages: [other, went] }) });
+  assert.strictEqual((await sender(found, null, images()).send(CHAT, '', retry)).message.id, 'went');
+  const not = fakeApi({ list: async () => ({ messages: [other] }) });
+  assert.strictEqual((await sender(not, null, images()).send(CHAT, '', retry)).message.id, 'n');
+  assert.deepStrictEqual([found, not].map((api) => api.calls.map((c) => c[0])), [['chatMessages'], ['chatMessages', 'sendChatMessage']]);
+});
+
+test("an image Graph won't give back leaves it unknown whether the message went out: his Retry posts nothing; one it is too busy for is read again", async () => {
+  const api = fakeApi({ list: async () => ({ messages: [withImages('went', 'look', 4)] }) }), slept = [], retry = { since: NOW - 60000, images: [PNG] };
+  const r = await sender(api, slept, images(new GraphError(404, 'NotFound', 'no'))).send(CHAT, 'look', retry);
+  assert.deepStrictEqual([r.ok, r.error, r.retryable], [false, 'Not sent (could not check whether the first try went out)', true]);
+  assert.strictEqual((await sender(api, slept, images(new GraphError(429, 'x', 'slow'))).send(CHAT, 'look', retry)).message.id, 'went');
+  assert.deepStrictEqual([slept, api.calls.map((c) => c[0])], [[5000], ['chatMessages', 'chatMessages']]);
+});
+
+test('a message with images that nobody heard of is looked for by their sizes, all that a page keeps of them', async () => {
+  const api = fakeApi({ list: async () => ({ messages: [withImages('other', 'look', 5), withImages('went', 'look', 4)] }) });
+  const look = async (...sizes) => { const r = await sender(api, null, images()).look(CHAT, 'look', NOW - 60000, sizes.map((size) => ({ size }))); return r.ok ? r.message.id : r.error; };
+  assert.deepStrictEqual([await look(4), await look(7), await look()], ['went', 'Not sent', 'Not sent']);
 });

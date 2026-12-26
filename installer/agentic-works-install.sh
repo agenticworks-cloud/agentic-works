@@ -664,16 +664,45 @@ profile_name_ok() {  # $1 = a profile name: letters, digits, spaces, dots, dashe
   [[ $1 =~ ^[A-Za-z0-9._-][A-Za-z0-9\ ._-]{0,39}$ ]]
 }
 
+# The window that makes the profile opens before Agentic Works is in, and is empty until then. So a text file opens in it,
+# which says what it waits for (note 810). Agentic Works, once it has started there, closes it and removes it
+# (src/installNote.js); one that is still there when the run ends says how it went. Nobody may write to it: VS Code then
+# asks before it saves what was typed in it, and one that can be written to since holds the user's own words
+NOTE=""
+
+write_note() {  # $1 = installing|installed|out: what NOTE says; false when it can't be written, or is the user's own by now
+  local text
+  case $(ls -ld "$NOTE" 2> /dev/null) in -?w*) return 1 ;; esac
+  case $1 in
+    installing) text="$PROFILE is still being installed.
+
+Leave this window open: $PROFILE starts in it by itself, in a minute or two.
+The terminal where you started the installation shows how far it is." ;;
+    installed) text="$PROFILE is installed.
+
+It starts in this window by itself. If nothing has changed here after a minute, reload the window:
+press Cmd+Shift+P, type \"Reload Window\" and press Enter." ;;
+    *) text="$PROFILE isn't installed: the installation ended before it was in.
+
+The terminal where you started it says why. Run the same command there again." ;;
+  esac
+  (umask 077; mkdir -p "${NOTE%/*}" && rm -f "$NOTE" && umask 377 && printf '%s\n' "$text" > "$NOTE") 2>> "$LOG"
+}
+
 ensure_profile() {  # --profile's VS Code profile, before any extension goes in: a failure stops the run, so nothing lands
   # in the user's own profile. VS Code closed: the helper makes it, with the user's settings, keybindings and snippets
   # copied in. VS Code open: it would lose a profile written beside it (tried, 2026-11-27), so a window opened on the
   # name makes it, and the helper, waiting beside that window, puts the user's settings and the look in as it does
   local label="Profile $PROFILE" rc out code_pid limit=${AGENTIC_WORKS_INSTALL_PROFILE_WAIT:-30}
-  local -a window=() fill=(--fill)
+  local -a window=() what=() fill=(--fill)
   case $limit in ''|*[!0-9]*) limit=30 ;; esac
   [ -n "$PROFILE" ] || return 0
   skipped profile "$label" && return 0
   step_begin "$label"
+  if [ "$DRY_RUN" != 1 ]; then
+    NOTE="$HOME/.config/agentic-works/installing/Installing $PROFILE"
+    [ ! -f "$NOTE" ] || write_note installing  # the run before stopped, and its window may still be open, saying so
+  fi
   # A Mac's own python3 is a placeholder until Apple's Command Line Tools are there, and this step comes before git's,
   # which asks for them: on a Mac with VS Code and neither Homebrew nor the tools the run stopped here (2026-11-28)
   if ! python_ok && ! python_with_apples_tools; then
@@ -702,16 +731,22 @@ ensure_profile() {  # --profile's VS Code profile, before any extension goes in:
   # outlives a VS Code that crashed, and says nothing of which `code` reaches the one alive (the `code` of an update on
   # disk starts a second). So they are given only when vscode-running, asked last, finds a VS Code answering where this
   # `code`, of this version, will look for one: VS Code's own test for handing the call over
+  [ -z "$FOLDER" ] || what=("$FOLDER")
   if code_version && run_helper vscode-running --code-version "$CODE_VERSION"; then
     window=(--skip-welcome)
     [ -z "$FOLDER" ] || [ "$TRUST_FOLDER" != 1 ] || window+=(--disable-workspace-trust)
+    # The note goes along where VS Code opens a file from elsewhere with no question: trust off, or a folder it doesn't
+    # trust. It asks in a window it trusts, and with no folder the file would put the window in Restricted Mode
+    if [ -n "$FOLDER" ] && { [ "$TRUST_FOLDER" = 1 ] || run_helper vscode-untrusted "$FOLDER"; } && write_note installing; then
+      what+=("$NOTE")
+    fi
   fi
-  printf '$ %s%s --profile %s --new-window %s\n' "$CODE" "${window[*]+ ${window[*]}}" "$PROFILE" "$FOLDER" >> "$LOG"
+  printf '$ %s%s --profile %s --new-window%s\n' "$CODE" "${window[*]+ ${window[*]}}" "$PROFILE" "${what[*]+ ${what[*]}}" >> "$LOG"
   # The window reads its profile's settings.json about half a second after this, half a second before `code` returns,
   # and misses one written later until it is written again (VS Code 1.129, 2026-11-28). So `code` runs behind, and the
   # helper beside it puts the settings in the moment VS Code makes the profile's folder: the window starts with the
   # look. Should it be late, apply_settings writes the file once more
-  code_cmd ${window[@]+"${window[@]}"} --new-window ${FOLDER:+"$FOLDER"} >> "$LOG" 2>&1 &
+  code_cmd ${window[@]+"${window[@]}"} --new-window ${what[@]+"${what[@]}"} >> "$LOG" 2>&1 &
   code_pid=$!
   WINDOW_OPENED=1
   [ -z "$WINDOW_MARK" ] || : > "$WINDOW_MARK" 2>> "$LOG"
@@ -2187,6 +2222,9 @@ cleanup() {  # on exit: the log is kept, and named, when a step failed and somet
   sudo_keepalive_stop
   [ -z "$VSIX_DIR" ] || rm -rf "$VSIX_DIR"
   [ -z "$INLINED_HELPER" ] || rm -f "$INLINED_HELPER"
+  if [ -n "$NOTE" ] && [ -f "$NOTE" ]; then  # Agentic Works hasn't started in the window that shows it
+    if [ "$AGENTIC_WORKS_IN_PLACE" = 1 ]; then write_note installed; else write_note out; fi
+  fi
   if [ "$N_FAIL" != 0 ] && [ -s "$LOG" ]; then
     printf 'Details of what failed: %s\n' "$LOG"
   elif [ "$LOG_NAMED" = 1 ] && [ -s "$LOG" ]; then

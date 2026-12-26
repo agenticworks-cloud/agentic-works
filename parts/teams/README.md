@@ -30,13 +30,21 @@ chirp is not made by or affiliated with Microsoft.
   by default). The design: [note 620](../../docs/notes/620-needs-you.teams.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
   Shift+Enter adds a new line, and typing `@` offers the chat's members.
-  Opening a chat marks it read in Teams, but only while its tab is
-  visible and the window has focus. Clearing its row in Needs you, or
+  Opening a chat marks it read in Teams, and so do new messages in the
+  chat you are in, while the window has focus. A chat that is only on
+  screen, beside the tab you are in, stays unread until you click in it. Clearing its row in Needs you, or
   clearing all in Not for you, marks it read in Teams too, if nobody has
   written since: whoever sent the message may then see that you have
   seen it.
 - **Channel tabs:** one card per post, with its last two replies and a
   reply box, and a box at the bottom for a new post.
+- **Pasting an image:** a PNG, JPEG, GIF or WebP pasted into any of these
+  boxes shows above it and goes with your message, after its text; ×
+  takes it out. A message has room for about 3 MB of images, and one too
+  large for that is made to fit, except a GIF. Other files can't be sent
+  from here ([the design](../../docs/notes/310-teams.design.md#an-image-he-pastes)).
+- **What you typed and haven't sent** is still there after a reload of the
+  window, or a restart of the extensions. An image has to be pasted again.
 - **Reactions:** click a reaction under a message to add yours or take it
   back. Hovering a message, or tapping it on a touch screen, shows six
   quick reactions and **+**, which opens every emoji with a search, your
@@ -68,7 +76,7 @@ chirp is not made by or affiliated with Microsoft.
 
 ## The calendar
 
-chirp shows your Microsoft 365 calendar, read only.
+chirp shows your Microsoft 365 calendar, and makes a new meeting.
 
 - **Today**, the first section of the sidebar, lists today's meetings in
   time order, with **Join** on an online meeting until it ends. Clicking
@@ -80,7 +88,20 @@ chirp shows your Microsoft 365 calendar, read only.
   **Teams: Open Calendar**, shows the week or the month, with a Week |
   Month toggle. Hovering a meeting shows a card with its details,
   **Join** while it hasn't ended, and **Open chat**.
-- It needs `Calendars.Read`. With chirp's own app, **Allow calendar** in
+- **New meeting**, in that tab's bar, or a click on an empty slot of the
+  week, opens a form: a title, a day and times, people, a room and a
+  Teams link. It shows who is busy then, and lists the rooms that are
+  free first, starting with those you use most. **Send** makes the
+  meeting and invites the people and the room; the meeting's card says
+  "Waiting for" the room until it accepts. To change or cancel a meeting,
+  or to make a repeating one, use Outlook.
+  - It needs a sign-in that already has `Calendars.ReadWrite` (a token
+    file's or a company app's may). With any other, **New meeting** opens
+    Outlook on the web's form instead; chirp never asks for it.
+  - The rooms come from the setting `teams.calendar.rooms`: how your
+    company's room names start, such as `Room-`. Empty (the default),
+    the form has no Room field. The company file can fill it in.
+- Reading needs `Calendars.Read`. With chirp's own app, **Allow calendar** in
   Today asks for it by name, as **Allow mail** asks for mail: the admin
   link never asks your admin for it. A company's own app or a token file
   has it if that login does; otherwise Today says so.
@@ -248,8 +269,9 @@ In Agentic Works, each Needs you row can have a TL;DR made ahead: one or
 two short lines, what waits on you first, which show when you hover the
 row, at the end of the chat **Ask** opens, and in the conversation's
 file. chirp itself runs no model: it reads the conversation's newest
-messages and hands the others' messages after your last one, their
-secrets hidden, to the Agents part, which runs a small one. It does so
+messages and hands the others' messages after your last one, and that
+one of yours, their secrets hidden, to the Agents part, which runs a
+small one. It does so
 while the Agents part is on, and its setting
 `agents.needsYouTldr.enabled` too (on by default). One window makes each
 TL;DR, after claiming the conversation in
@@ -276,7 +298,10 @@ an ok") in place of the message, with **Needs me** before the ✓. Needs
 me brings the row back up to Needs you, in every window, until a newer
 message puts it there again, which is judged afresh. Needs me and Clear
 all act only on a row whose message is still the one shown, and Clear
-all only on the rows shown. A question of theirs keeps a row up,
+all only on the rows shown. In a one-to-one only a plain thanks or ok goes to
+Not for you: anything else stays in Needs you until you have read it, as
+does a thanks sent with a link or a file, or after a message you haven't
+read. A question of theirs keeps a row up,
 whatever the model says: in a one-to-one, a `?` outside a link in their
 messages since your last; for an @mention, in that message.
 `needs-you.teams` then ends with a *Not for you* part: each row's name,
@@ -288,7 +313,7 @@ something of you, a question keeps it up, or you pressed Needs me. An
 earlier message that asked something, which you have neither answered
 nor cleared, keeps the row too, and a row not judged yet stays until it
 is. Teams keeps no read time for a channel, so a mention there is read
-when the channel's tab, in front of you, shows it: a post, or one of its
+when the channel's tab, the one you are in, shows it: a post, or one of its
 last two replies
 ([note 620](../../docs/notes/620-needs-you.teams.md#one-alert-2026-12-23)).
 
@@ -322,7 +347,9 @@ it to a new folder of its own under the system's temp folder
 (`agentic-works-files-…`, readable only by you) and opens it there: images and
 text in VS Code's own image preview and text editor, and PDF, Word,
 Excel, PowerPoint and OpenDocument files (not the older `.doc`, `.xls`
-and `.ppt`) with the system's app. Any other file is Download only,
+and `.ppt`) with the system's app. A picture's tab expands over the other
+editor groups, as a double-click on a tab does; **Close**, at the right of
+the tab bar, or the tab's own ×, brings them back. Any other file is Download only,
 since its app could run it; [the design](../../docs/notes/310-teams.design.md) has
 the list. Both write the file as it arrives, so its size doesn't
 matter, and keep it under a `.part` name until it is whole.

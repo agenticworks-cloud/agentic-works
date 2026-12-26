@@ -180,21 +180,62 @@ brings a Teams tab back with no page until it is shown, so opening a chat
 didn't close it, and two Teams tabs stood side by side. Opening a chat
 now closes those waiting Teams tabs too, all but the new one in front,
 and forgets them, as Email's thread tab does (note 320). Unsent text
-must not go: each tab's saved entry keeps whether its box has typed,
-unsent text, and while an entry with no page may hold some, or an open
-tab with unsent text stays, no waiting tab is closed, since all are
-labelled **Teams** and which is which can't be told *(as Email's, until
-2026-12-23)*. What is typed in a box doesn't outlast a reload here, as an
-email's draft does, so a tab shown again after one has no unsent text,
-whatever its entry kept. A tab opened again from the saved list closes
+must not go: each tab's saved entry kept whether its box had typed,
+unsent text, and while an entry with no page might hold some, or an open
+tab with unsent text stayed, no waiting tab was closed, since all were
+labelled **Teams** and which was which couldn't be told. What was typed in
+a box didn't outlast a reload here, as an email's draft did, so a tab
+shown again after one had no unsent text, whatever its entry kept. Both
+have changed since, below. A tab opened again from the saved list closes
 nothing, as before. Built on works7 (2026-12-17), merged locally into main
 in `5cdf8e9d` and included in 1.1.47. At times the clean-up closed the new
 tab itself, so that a click on a chat opened nothing: fixed on 2026-12-23,
 on jira-folders, by listing the tabs to close before the new one opens
-(note 410, "The ticket tab"). Every chirp tab, chat or channel, carries the
-Activity Bar's two people (Sean, 2026-12-01; before, a Teams-like icon in
-Teams purple). VS Code doesn't recolor tab icons for the theme, so there
-are two files, in VS Code's own icon grey for light and dark themes
+(note 410, "The ticket tab").
+
+**What he typed comes back (2026-12-24)** *(Sean's "yes" to fixing here
+what was fixed in Email; how, my calls, in the build)*. The page kept only
+which chat it showed, so a window reload lost what he had typed there.
+After VS Code's **Restart Extensions** the tab looked alive and wasn't,
+and as he opened the next chat it closed, his text with it. Now the page
+keeps, as it changes, what is typed in each box, with the names picked in
+it and its quote, and each message that has no answer yet. A tab that
+waits is known by its label if there is unsent text in it, so it stays as
+others open. After a restart of the extensions the tab comes back by
+itself in about a second. All this is as an email's: how, and what it
+can't do, is in [note 320](320-email.design.md), "A draft in a waiting
+tab" and "After the extensions restart".
+
+- **A message with no answer yet** shows as pending again, and is looked
+  for among the 50 newest (*Sending*). If it isn't there it says "Not
+  sent", with **Retry**: it is never sent again by itself. Meanwhile its
+  tab stays as others open, as one with unsent text does. So does a tab
+  with a message that failed, which used to close with it.
+- **A reply to a post that isn't loaded** has a card of its own at the
+  top, which says which post it is. As older posts load, that post takes
+  the card's place among them, and the box he is typing in stays where it
+  was on the screen.
+- **A quote of a message that isn't loaded** is read from Teams by the
+  message's id as the reply is sent. If that message is gone, his says
+  "Not sent: the quoted message is gone."
+- **An image he had pasted** doesn't come back: its place says to paste it
+  again (*An image he pastes*).
+- **Sign Out and another account** also close and forget the Teams tabs
+  that wait since a reload. One that comes back later, after a Sign Out
+  made in another window or with another account's words in it, closes
+  too. One left as the extensions restarted stays as it is until someone
+  is signed in.
+- **Known limits:** one that did go out, with more than 50 newer ones
+  since, says "Not sent", and **Retry** then sends it twice. A post of
+  his found again that is older than the 20 loaded shows at the end of
+  the list until the channel is opened again.
+- **Found on the way:** a reply that came in under a post took the cursor
+  out of the box he was typing in there. It stays now.
+
+Every chirp tab, chat or channel, carries the Activity Bar's two people
+(Sean, 2026-12-01; before, a Teams-like icon in Teams purple). VS Code
+doesn't recolor tab icons for the theme, so there are two files, in VS
+Code's own icon grey for light and dark themes
 (`media/teams-tab-light.svg`, `media/teams-tab-dark.svg`).
 Opening a chat that already has a tab focuses that tab.
 
@@ -255,6 +296,7 @@ Opening a chat that already has a tab focuses that tab.
   `94d6b754` and included in 1.1.46.
 - Scrolling to the top loads older messages.
 - A message box at the bottom: Enter sends, Shift+Enter adds a newline.
+  Since 2026-12-24 an image can be pasted into it (*An image he pastes*).
 - **@mentions** (added 2026-11-18, Sean's request):
   - Typing `@` in a chat's message box lists the chat's other members,
     narrowed as you type. ↑/↓ move, Enter or Tab picks, Escape closes;
@@ -268,10 +310,12 @@ Opening a chat that already has a tab focuses that tab.
     later appears in the @ list and the header without reopening it.
 
 **Read state** *(builder's call)*: a chat is marked read in Teams
-(`markChatReadForUser`) when its tab is visible and the VS Code window has
-focus: on open, and again when new messages arrive while that holds. A
-tab open in the background, or in an unfocused window, marks nothing read;
-the chat stays bold in the sidebar until Sean looks at it. Since
+(`markChatReadForUser`) when its tab is the one Sean is in and the VS Code
+window has focus: on open, and again when new messages arrive while that
+holds. A tab open in the background, in an unfocused window or, since
+2026-12-24, on screen beside the tab he is in, marks nothing read; the chat
+stays bold in the sidebar until he goes to it
+([note 620](620-needs-you.teams.md#one-to-ones-and-what-counts-as-read-2026-12-24)). Since
 2026-12-23 clearing the chat's row in Needs you marks it read too
 ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
 
@@ -327,6 +371,20 @@ That fix was merged locally into main in 02e8d73 and included in 1.1.34.
     `.csv`, `.log`, `.json`). Nothing in them runs there, whatever app
     the system would pick: a `.csv` would go to Excel, which evaluates
     formulas. If VS Code can't open one, a note says so.
+  - a picture's tab expands over the other editor groups, as a
+    double-click on its tab does with the installer's setting
+    ([note 810](810-install.installer.md)): Sean, 2026-12-24, "can we
+    expand the main window as if double click was done on the tab? and
+    have close link" *(built on works9, merged locally into main in
+    `9974a536` and included in 1.1.58)*. **Close**, at the right of the
+    tab bar, closes the picture, brings the groups back and shows the
+    chat again; the tab's own × brings them back too. Groups he had
+    expanded himself stay so, and ones he brings back while the picture
+    is open are left as they are. VS Code has one command for both ways
+    and doesn't say which way it is, so the layout's sizes are compared
+    before and after (`src/pictureTab.js`): one that went the wrong way
+    is undone, which can show as a flicker. Close isn't on the picture
+    itself, as the preview is VS Code's own.
   - with the system's app: PDF, the Word, Excel and PowerPoint files
     that can't hold macros (`.docx`, `.xlsx`, `.pptx`), and OpenDocument
     (`.odt`, `.ods`, `.odp`). Office runs no macros from these, and
@@ -400,6 +458,89 @@ That fix was merged locally into main in 02e8d73 and included in 1.1.34.
   audio and video players; leftover `.part` files aren't swept, and
   Open's temp folders aren't deleted.
 - The agent's text file keeps `[image]` and `[image: alt]` for images.
+
+### An image he pastes
+
+Added 2026-12-24 *(Sean: "it seems i cannot paste an image to a team
+chat?", then "yes" to what follows; a call of mine since then says so)*.
+The box took text alone, and dropped a pasted image without a word.
+
+- **Paste:** an image pasted into a chat's box, the box for a new post or
+  a reply's shows as a thumbnail above that box, with × to take it out.
+  There can be several.
+- **Enter** sends them after the text, in the order he pasted them, or by
+  themselves. The message shows them at once, while it is still on its
+  way, and keeps them as the page has them once it is sent. An Enter
+  pressed while one is still being read waits for it; if that one can't
+  be read, nothing is sent *(my call)*.
+- **Kinds** *(my call)*: a PNG, a JPEG or a GIF goes as it is, and a WebP
+  as a PNG. Anything else is refused with a word under the thumbnails. A
+  PDF, say, would need his OneDrive, where Teams keeps such files: a job
+  of its own.
+- **Text comes first** *(my call)*: a paste with text in it is the text,
+  as cells copied from a spreadsheet come with a picture of them. A file
+  copied from its folder comes with its name or its path as text, which
+  doesn't count. A browser's Copy Image puts no text beside the picture
+  (read in Firefox's and Safari's source).
+- **Size:** Teams takes 4,194,304 bytes for a whole message, its images in
+  base64 included. (Found live: with a PNG of 3.9 MB it answered 400,
+  with one of 3.1 MB it took it.) So a message has room for about 3 MB of
+  images. One too big for the room the others leave becomes a JPEG: at
+  its full size if that fits, else as much smaller as it takes, down to a
+  fifth of its width, below which a screenshot can't be read. What was
+  transparent in it turns white. A GIF is refused instead, as it would
+  stand still *(my calls)*.
+- **In Teams** it shows at most 640 wide and 250 high *(my call)*.
+- **Nothing goes out twice.** A message whose send got no answer is looked
+  for before Retry posts it again (*Sending*). One with images is known
+  by its text, by how many images it has, and by the bytes of each: Graph
+  gives an image back as it was sent (found live). Going by the text
+  alone, Retry would have sent it again each time, as the copy Teams gives
+  back says `[image]` where he typed nothing; going by the number of
+  images, a second picture sent on its own would pass for the first. If an
+  image can't be read back, Retry posts nothing and says so.
+- **After a reload** the text is still there and the images aren't: a
+  window has room for about 5 MB of what its pages keep, so of an image
+  only its size is kept. Its place says "Image not kept: paste it again",
+  and Enter waits until he has, or has taken it out. A message that had no
+  answer yet is looked for by those sizes; if it isn't there, it can only
+  be removed. Going to another tab and back keeps them. An image in a box
+  counts as unsent text does (*A chat tab*).
+- **The end of the list stays in view** as thumbnails come and go above
+  the box, and as an image he sent gets its height. A reply does the same
+  now, with an image or without: under the last post, it pushed the box
+  he had typed it in out of view.
+- **How it goes:** the page reads the paste, makes the image fit
+  (`media/pastedImage.js`) and gives the host its bytes with the message.
+  The host adds an `<img src="../hostedContents/1/$value">` for each
+  after the text, and its bytes beside it in the same request, as
+  `hostedContents` (`src/sentImages.js`). It takes no permission that a
+  text doesn't. A request is given a second longer for each 50,000
+  characters in it, or a large one on a slow line would time out at 30 s
+  *(my call)*.
+- **Live, on 2026-12-24, with Sean's yes:** a reply with a quote and a PNG
+  of 3,104,876 bytes in chirp-test (1.7 s), and one with a quote and a
+  JPEG of 42,350 bytes in his chat with himself (1.0 s). Both came back
+  from Graph byte for byte. These were sent by the part's own code, not
+  from a tab.
+- **In VS Code** 1.148 on Linux, with made-up services, an image another
+  program had copied and Ctrl+V, in a chat's box and a reply's: sent with
+  a word, by itself, and two in one message; one taken out with ×; one of
+  15 MB, made to fit; an image file copied from its folder; text with a
+  picture of it; a window reload and a restart of the extensions. One of
+  19 MB copied in Chrome was there in 0.4 s. In Chrome itself, with a
+  stand-in for VS Code: the other kinds too, and the box for a new post.
+- **Known limits:** images only, and only by pasting: no drag and drop,
+  and no button. Not tried: on a Mac, and a GIF or a WebP sent for real.
+  With a picture of 17 MB held by a small GTK 4 program the page hung for
+  as long as was watched (36 s). That is taken to be the program's
+  hand-over, as Chrome's 19 MB came at once. If Teams ever gave an image
+  back re-encoded, a message with one that had gone out would read "Not
+  sent", and Retry would send it twice.
+
+Built on branch `teams-paste-image`, from restart-teams-jira at
+`6fe92384`, merged locally into main in `e0009afe` and included
+in 1.1.58.
 
 ## How the agent knows the open conversation
 
@@ -636,7 +777,10 @@ On failure *(builder's call)*:
   offering Retry, chirp fetches the latest messages and looks for one from
   Sean with the same text sent after the attempt. If found, it uses that
   and does not resend. Since 2026-12-23 that look waits out a 429 or 503 of
-  a minute or less too.
+  a minute or less too. Since 2026-12-24 it goes through the 50 newest (20
+  before), as a message looked for after a reload or a restart of the
+  extensions may be older (*A chat tab*). One with images must have the
+  same images too (*An image he pastes*).
 
 ## More options on a message
 
@@ -1266,6 +1410,7 @@ containing the plan is `9fe4665`.
 | `src/sidebar.js`, `media/sidebar.*` | The sidebar view and its page |
 | `src/conversation.js`, `media/conversation.*` | Chat and channel tabs and their page |
 | `src/files.js` | Images and files: what a message has, previews, Download and Open's content, safe names |
+| `src/pictureTab.js` | A picture's tab: expanded over the other editor groups, and its Close |
 | `src/extension.js` | Wires it all together |
 
 Added since, in `src/` too, with the note on each: `auth.js`,
@@ -1273,17 +1418,19 @@ Added since, in `src/` too, with the note on each: `auth.js`,
 `signInService.js` ([320](320-email.design.md)); `needsYou.js`,
 `needsCheck.js` and `needsStore.js` ([620](620-needs-you.teams.md));
 `ahead.js` ([630](630-needs-you.ready-ahead.md)); `counts.js`
-([610](610-needs-you.rules.md)); `calendar.js`, `calendarTab.js` and
-`reminder*.js` ([313](313-teams.calendar.md)); `faces.js`
+([610](610-needs-you.rules.md)); `calendar.js`, `calendarTab.js`,
+`newMeeting.js` and `reminder*.js` ([313](313-teams.calendar.md)); `faces.js`
 ([330](330-people.photos.md)); `openChat.js`
 ([224](224-tab.open-chat.md)); `frontTime.js`
 ([250](250-skills.agent-instructions.md)); `jiraLinks.js`
 ([411](411-jira.links.md)); `secretCheck.js`, `secretHide.js` and
 `copiesOpen.js` ([721](721-secrets.copies.md)); `quotes.js` and
-`deletions.js` ("More options on a message", above); `savedTabs.js`,
-`sideBarTell.js` and `settingsCarryOver.js`
-([101](101-agentic-works.md)). `html.js`, which turns Teams' HTML into
-text and back, was there from the first version.
+`deletions.js` ("More options on a message", above); `sentImages.js`,
+with `media/pastedImage.js` ("An image he pastes", above); `savedTabs.js` and
+`itemTabs.js`, with `media/keptPage.js` ([320](320-email.design.md));
+`sideBarTell.js` and `settingsCarryOver.js` ([101](101-agentic-works.md)).
+`html.js`, which turns Teams' HTML into text and back, was there from the
+first version.
 
 Left to the builder, and settled in the build: the module split, webview
 markup and styling within the mockups, the history cap, HTML-to-text
@@ -1323,10 +1470,11 @@ These were made while writing the v1 plan (2026-11-18). They all count as
 - **Backoff:** `Retry-After` when Graph sends it. Otherwise 5 s, doubling
   up to 5 min, and back to normal after a success.
 - **Sending:**
-  - Requests time out after 30 s.
-  - After a timeout or network error, chirp checks the 20 latest messages
-    for one from Sean with the same text (whitespace-insensitive) sent no
-    earlier than 5 s before the attempt.
+  - Requests time out after 30 s; since 2026-12-24 a second later for each
+    50,000 characters sent, which only a message with images has.
+  - After a timeout or network error, chirp checks the 50 latest messages
+    (20 until 2026-12-24) for one from Sean with the same text
+    (whitespace-insensitive) sent no earlier than 5 s before the attempt.
   - A 429 is resent once, after `Retry-After` (5 s if Graph doesn't say;
     since 2026-12-23 not after one of over a minute: *Sending*).
   - A 403 when posting in a channel makes that tab read-only until it's
@@ -1473,7 +1621,7 @@ followed, each with a test that failed first:
   conversation. Retrying." and its poller keeps trying.
 - **Reply drafts survive:** channel cards are redrawn in place, so a
   reply being typed, its focus, and pending replies all survive a new
-  reply from someone else.
+  reply from someone else (the focus only since 2026-12-24: *A chat tab*).
 - **Sign-in recovery:** see "Signing in", step 4.
 - **Offline backoff:** being offline backs the pollers off like
   throttling: 5 s doubling to 5 min, without the throttling note.
@@ -1529,14 +1677,17 @@ without that service, the provider is registered as it is.
 
 A **Today** section at the top of the sidebar lists today's meetings,
 with Join, and **Week ↗** opens a **Calendar** tab with the week or the
-month. It only reads, with `Calendars.Read`, asked for behind **Allow
+month. It reads with `Calendars.Read`, asked for behind **Allow
 calendar** as Email's mail permission is, and only while the setting
 `teams.calendar.show` is on. The design, and the calls made planning and
 building it, are in
 [note 313](313-teams.calendar.md);
 the code is `src/calendar.js` (the reads and the meetings' shape),
 `src/calendarTab.js` and `media/calendar.js` (the tab), the Today code in
-`media/sidebar.js`, and the wiring in `src/extension.js`.
+`media/sidebar.js`, and the wiring in `src/extension.js`. The tab's
+**New meeting** (2026-12-25; new-meeting, merged locally into main in
+`65b47023` and included in 1.1.58) is `src/newMeeting.js` and
+`media/newMeeting.js`.
 
 ## Channel mentions: the first name, replies and the IsMentioned search (2026-12-22)
 

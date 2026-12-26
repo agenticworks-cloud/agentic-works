@@ -663,6 +663,96 @@ class VscodeAnswersTests(_Case):
             self.assertEqual(self._running(version)[0], 2, version)
 
 
+class VscodeUntrustedTests(_Case):
+    """vscode-untrusted: VS Code surely doesn't trust a folder, so a window on it opens a file from elsewhere with no
+    question (note 810, the early window's note). VS Code trusts a folder that is in its list, and all that is in it. It
+    keeps the list where its profiles share it, since 1.129, and before that in its own data."""
+
+    KEY = "content.trust.model.key"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.shared = self.home / ".vscode-shared" / "sharedStorage" / "state.vscdb"
+        self.older = self.user / "globalStorage" / "state.vscdb"
+        self.folder = self.tmp / "Works" / "site"
+        self.folder.mkdir(parents=True)
+
+    def _store(self, db: Path, value: Optional[str]) -> None:
+        """A state.vscdb as VS Code makes one, with that value under the key; without the key when it is None."""
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)")
+        con.execute("DELETE FROM ItemTable")
+        con.execute("INSERT INTO ItemTable VALUES ('colorThemeData', '{}')")
+        if value is not None:
+            con.execute("INSERT INTO ItemTable VALUES (?, ?)", (self.KEY, value))
+        con.commit()
+        con.close()
+
+    @staticmethod
+    def _list(*folders: object, scheme: str = "file", trusted: bool = True) -> str:
+        return json.dumps({"uriTrustInfo": [{"uri": {"$mid": 1, "path": str(f), "scheme": scheme}, "trusted": trusted}
+                                            for f in folders]})
+
+    def _untrusted(self, folder: Optional[Path] = None) -> Tuple[int, str]:
+        return self.run_cli("vscode-untrusted", str(folder or self.folder))
+
+    def test_a_folder_in_no_list_is_untrusted(self) -> None:
+        self._store(self.shared, self._list("/elsewhere", self.tmp / "Works" / "sit", self.tmp / "Works" / "site2"))
+        self.assertEqual(self._untrusted(), (0, "not trusted\n"))
+        self._store(self.older, None)  # no folder was ever trusted in there
+        self.assertEqual(self._untrusted(), (0, "not trusted\n"))
+        self.shared.unlink()
+        self.assertEqual(self._untrusted(), (0, "not trusted\n"), "a VS Code before 1.129 has that one list")
+
+    def test_a_folder_in_either_list_is_trusted(self) -> None:
+        for trusting, other in ((self.shared, self.older), (self.older, self.shared)):
+            self._store(trusting, self._list("/elsewhere", self.folder))
+            self._store(other, self._list("/elsewhere"))
+            self.assertEqual(self._untrusted(), (2, "VS Code trusts it, or may\n"), trusting)
+
+    def test_a_folder_in_a_trusted_one_is_trusted(self) -> None:
+        for above in (self.folder.parent, self.tmp, "/", f"{self.folder.parent}/"):
+            self._store(self.shared, self._list(above))
+            self.assertEqual(self._untrusted()[0], 2, above)
+        self._store(self.shared, self._list(self.folder / "within"))
+        self.assertEqual(self._untrusted()[0], 0, "one inside it says nothing of it")
+
+    def test_the_same_folder_under_another_name_is_trusted(self) -> None:
+        # a Mac's disk takes no notice of capitals, and neither does VS Code there
+        self._store(self.shared, self._list(str(self.folder).upper()))
+        self.assertEqual(self._untrusted()[0], 2)
+        link = self.tmp / "link"
+        link.symlink_to(self.folder)
+        for listed, asked in ((self.folder, link), (link, link)):
+            self._store(self.shared, self._list(listed))
+            self.assertEqual(self._untrusted(asked)[0], 2, (listed, asked))
+
+    def test_a_folder_of_another_computer_is_another_folder(self) -> None:
+        self._store(self.shared, self._list(self.folder, scheme="vscode-remote"))
+        self.assertEqual(self._untrusted()[0], 0)
+        self._store(self.shared, self._list(self.folder, trusted=False))
+        self.assertEqual(self._untrusted()[0], 0)
+
+    def test_what_cant_be_told_may_be_trusted(self) -> None:
+        self.assertEqual(self._untrusted(), (2, "VS Code trusts it, or may\n"), "no list anywhere")
+        for value in ("not JSON", "[]", "null", '{"uriTrustInfo": 1}', '{"uriTrustInfo": [1]}', '{"uriTrustInfo": [{"trusted": true}]}',
+                      '{"uriTrustInfo": [{"trusted": true, "uri": {"scheme": "file", "path": 1}}]}'):
+            self._store(self.shared, value)
+            self.assertEqual(self._untrusted()[0], 2, value)
+        self.shared.write_bytes(b"no database")
+        self._store(self.older, None)
+        self.assertEqual(self._untrusted()[0], 2, "one of the two can't be read")
+
+    def test_it_changes_nothing(self) -> None:
+        self._store(self.shared, self._list("/elsewhere"))
+        before = self.shared.read_bytes()
+        self.assertEqual(self._untrusted()[0], 0)
+        self.assertEqual(self.shared.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.shared.parent.iterdir()), ["state.vscdb"])
+        self.assertFalse(self.older.parent.exists())
+
+
 class UserDirTests(unittest.TestCase):
     """VS Code's User folder, as VS Code itself finds it."""
 
@@ -861,22 +951,88 @@ class LayoutTests(_Case):
         self.assertEqual(self._layout()[0], 2)
         self.assertIsNone(self._panels(), "a VS Code already in use keeps its panel")
 
-    def test_first_window_maximized_only_when_absent(self) -> None:
+    def test_first_window_maximized_on_a_vscode_never_started(self) -> None:
         storage = self.user / "globalStorage" / "storage.json"
         self.assertEqual(self._layout()[0], 0)
         ui = json.loads(storage.read_text())["windowsState"]["lastActiveWindow"]["uiState"]
         self.assertEqual(ui["mode"], 0, "maximized")
         self.assertTrue(ui["width"] and ui["height"], "with a size: VS Code ignores a state without one")
-        # an existing windowsState, or a file that isn't JSON, is left as it is; other keys are kept
-        storage.write_text(json.dumps({"windowsState": {"x": 1}, "other": 2}))
+        # an empty file gets it too, and other keys are kept; a file that isn't a JSON object is left as it is
+        for text, rest in (("", {}), ('{"other": 2}', {"other": 2})):
+            storage.write_text(text)
+            self.h.maximize_first_window(storage)
+            self.assertEqual(json.loads(storage.read_text()), dict(rest, windowsState=self.h.FIRST_WINDOW))
+        for raw in (b"not json", b"[]", b'"x"', b'{"other": "\xff"}'):
+            storage.write_bytes(raw)
+            self.h.maximize_first_window(storage)
+            self.assertEqual(storage.read_bytes(), raw)
+
+    # A VS Code used before and closed, with a profile just made in it (a Mac: a company's setup beside the person's
+    # own): VS Code gives the first window it opens the last one's state (Sean, 2026-12-24)
+
+    @staticmethod
+    def _window(folder: str, **ui: object) -> dict:
+        """A window as VS Code keeps one in storage.json."""
+        return {"folder": f"file:///home/me/{folder}", "backupPath": f"/home/me/backups/{folder}",
+                "uiState": dict({"mode": 1, "x": 100, "y": 80, "width": 900, "height": 640}, **ui)}
+
+    def _after(self, state: dict) -> dict:
+        """That windowsState once the first window is to be maximized."""
+        storage = self.user / "globalStorage" / "storage.json"
+        storage.parent.mkdir(parents=True, exist_ok=True)
+        storage.write_text(json.dumps({"theme": "dark", "windowsState": state}))
         self.h.maximize_first_window(storage)
-        self.assertEqual(json.loads(storage.read_text()), {"windowsState": {"x": 1}, "other": 2})
-        storage.write_text(json.dumps({"other": 2}))
-        self.h.maximize_first_window(storage)
-        self.assertEqual(json.loads(storage.read_text())["other"], 2)
-        storage.write_text("not json")
-        self.h.maximize_first_window(storage)
-        self.assertEqual(storage.read_text(), "not json")
+        data = json.loads(storage.read_text())
+        self.assertEqual(data["theme"], "dark", "the rest of storage.json kept")
+        return data["windowsState"]
+
+    def test_first_window_maximized_on_a_vscode_used_before(self) -> None:
+        # the last window's state says maximized, at its place and size; and the last window, which VS Code doesn't list
+        # when it was the only one open at the quit, is listed as it was, so that it comes back at its own size
+        last = self._window("proj")
+        self.assertEqual(self._after({"lastActiveWindow": last, "openedWindows": []}),
+                         {"lastActiveWindow": self._window("proj", mode=0), "openedWindows": [last]})
+
+    def test_windows_open_at_the_quit_keep_their_own_state(self) -> None:
+        proj, other, third = self._window("proj"), self._window("other", x=200, width=1000), self._window("third")
+        state = {"openedWindows": [proj, other, third], "lastPluginDevelopmentHostWindow": self._window("ext")}
+        self.assertEqual(self._after(dict(state, lastActiveWindow=other)),
+                         dict(state, lastActiveWindow=self._window("other", mode=0, x=200, width=1000)))
+        # a last window not among them is added after them, the order VS Code reopens them in
+        self.assertEqual(self._after({"lastActiveWindow": other, "openedWindows": [proj, third]})["openedWindows"],
+                         [proj, third, other])
+
+    def test_first_window_maximized_after_one_in_full_screen(self) -> None:
+        # VS Code opens it at its normal size otherwise (window.restoreFullscreen is off unless set)
+        last = self._window("proj", mode=3, display=7)
+        self.assertEqual(self._after({"lastActiveWindow": last, "openedWindows": []}),
+                         {"lastActiveWindow": self._window("proj", mode=0, display=7), "openedWindows": [last]})
+
+    def test_window_states_left_alone(self) -> None:
+        last = self._window("proj")
+        storage = self.user / "globalStorage" / "storage.json"
+        storage.parent.mkdir(parents=True)
+        for state in (
+            {"lastActiveWindow": self._window("proj", mode=0), "openedWindows": []},  # maximized already
+            # not as VS Code writes it
+            {"lastActiveWindow": last}, {"lastActiveWindow": last, "openedWindows": {}}, {"openedWindows": []},
+            {"lastActiveWindow": None, "openedWindows": []}, {"lastActiveWindow": "x", "openedWindows": []},
+            {"lastActiveWindow": {"folder": "file:///x"}, "openedWindows": []},
+            {"lastActiveWindow": {"uiState": [1]}, "openedWindows": []}, {"x": 1}, [], None, "x",
+        ):
+            with self.subTest(state=state):
+                text = json.dumps({"windowsState": state})
+                storage.write_text(text)
+                self.h.maximize_first_window(storage)
+                self.assertEqual(storage.read_text(), text, "not even written again")
+
+    def test_window_state_not_touched_on_a_used_vscode(self) -> None:
+        self._make_db({KEY: json.dumps([{"id": "workbench.view.scm", "pinned": True, "visible": True}])})
+        storage = self.user / "globalStorage" / "storage.json"
+        text = json.dumps({"windowsState": {"lastActiveWindow": self._window("proj"), "openedWindows": []}})
+        storage.write_text(text)
+        self.assertEqual(self._layout()[0], 2)
+        self.assertEqual(storage.read_text(), text, "a VS Code already in use keeps its windows' sizes")
 
     def test_db_without_pinned_entry_gets_layout(self) -> None:
         db = self._make_db({"other": "x"})
@@ -1158,6 +1314,31 @@ class ProfileTests(_Case):
             self.assertEqual(self.run_cli("--profile", "Acme Works", "vscode-layout")[0], 0)
         self.assertTrue(self.h.layout_recorded(self._dir() / "globalStorage" / "state.vscdb"))
         self.assertFalse((self.user / "globalStorage" / "state.vscdb").exists())
+
+    def test_a_new_profiles_first_window_is_maximized_once(self) -> None:
+        # in a VS Code used before, whose last window's state the next first window takes (LayoutTests)
+        used = {"lastActiveWindow": {"folder": "file:///home/me/proj", "uiState": {
+            "mode": 1, "x": 100, "y": 80, "width": 900, "height": 640}}, "openedWindows": []}
+
+        def use() -> None:  # VS Code, quit, writes what its windows were
+            data = json.loads(self._storage().read_text()) if self._storage().exists() else {}
+            self._storage().parent.mkdir(parents=True, exist_ok=True)
+            self._storage().write_text(json.dumps(dict(data, windowsState=used)))
+
+        def layout(name: str = "Acme Works", running: bool = False) -> Tuple[int, int]:
+            with mock.patch.object(self.h, "vscode_running", return_value=running):
+                code = self.run_cli("--profile", name, "vscode-layout")[0]
+            return code, json.loads(self._storage().read_text())["windowsState"]["lastActiveWindow"]["uiState"]["mode"]
+
+        use()
+        self._make()
+        self.assertEqual(layout(running=True), (2, 1), "VS Code, running, would write over it")
+        self.assertEqual(layout(), (0, 0), "maximized")
+        self.assertEqual([p["name"] for p in self._profiles()], ["Acme Works"], "the rest of storage.json kept")
+        use()
+        self.assertEqual(layout(), (0, 1), "once: a rerun leaves the size the last window had")
+        self._make("Other")
+        self.assertEqual(layout("Other"), (0, 0), "another new profile's first window, maximized too")
 
     def test_fill_copies_the_users_files_into_a_profile_vscode_made(self) -> None:
         # VS Code, open, makes the profile itself (with an empty settings.json); the user's files go in after

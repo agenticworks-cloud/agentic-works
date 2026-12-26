@@ -56,6 +56,16 @@ test('timeout aborts', async () => {
   await assert.rejects(createGraph({ tokens: tokens(), fetch, timeoutMs: 20 }).get('/me'), GraphTimeout);
 });
 
+test('a large body, as a message with images, is given longer: on a slow line it is still going out when a small one would have its answer', async () => {
+  const fetch = fakeFetch([(url, init) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve(json(200, { id: 'n' })), 150);
+    init.signal.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); });
+  })]);
+  const g = createGraph({ tokens: tokens(), fetch, timeoutMs: 20 });
+  await assert.rejects(g.post('/x', { text: 'hi' }), GraphTimeout);
+  assert.deepStrictEqual(await g.post('/x', { image: 'A'.repeat(50000) }), { id: 'n' });
+});
+
 test('network failure is Offline', async () => {
   const fetch = fakeFetch([() => { throw new TypeError('fetch failed'); }]);
   await assert.rejects(createGraph({ tokens: tokens(), fetch }).get('/me'), Offline);

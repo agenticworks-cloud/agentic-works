@@ -47,7 +47,7 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
   const SHOW = ['visibility', 'display', 'opacity'];
   const shows = top.filter((r) => r.sels.some((s) => s.includes(':hover')) && SHOW.some((p) => p in decls(r.body)));
   assert.deepStrictEqual(shows.flatMap((r) => r.sels.filter((s) => s.includes(':hover'))).sort(),
-    ['#meter .phase.none:hover', '#past .row:hover .fork', '#past .row:hover .rename', '.code:hover .cp', '.pop.profiles .it:hover .ren', '.tab .x:hover', '.tool:hover .cp'], 'what a hover shows');
+    ['#meter .phase.none:hover', '#past .row:hover .fork', '#past .row:hover .rename', '.allbox .it:hover .ren', '.code:hover .cp', '.pop.profiles .it:hover .ren', '.tab .x:hover', '.tool:hover .cp'], 'what a hover shows');
   // a tab's × and an empty phase only brighten: dimmed, they are there to tap
   const opacityOf = (sel) => top.filter((r) => r.sels.includes(sel)).map((r) => decls(r.body).opacity).filter(Boolean).at(-1);
   const THERE = { '.tab .x:hover': '.tab .x', '#meter .phase.none:hover': '#meter .phase.none' };
@@ -2017,7 +2017,6 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     key(d.activeElement, 'Enter'); assert.deepStrictEqual([out.splice(0), $('#menu')], [[{ type: 'openRecent', key: 'codex:x1' }], null]);
     plus(); assert.deepStrictEqual(notes(), ['Reading…'], 'read again each time'); send(R);
     pickItem('works5'); assert.deepStrictEqual(out.splice(0), [{ type: 'openRecent', key: 'claude:c1' }]);
-    plus(); send(R); pickItem(ALL); assert.deepStrictEqual(out.splice(0), [{ type: 'history' }]);
     // Enter in the box is a new tab still
     plus(); send(R); key(nm(), 'Enter'); assert.deepStrictEqual(out.splice(0), [{ type: 'new', kind: PROFILES[0].vendor, profile: PROFILES[0].id }]);
     // a list drawn again, as the profiles change, keeps them, and the focus on the same one; so does one not read yet
@@ -2043,6 +2042,103 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     plus(); key(d, 'Escape'); $('#add').click(); assert.deepStrictEqual([labels(), heads()], [NEW_ROWS, ['New tab on']]);
     send(R); assert.deepStrictEqual(labels(), NEW_ROWS); key(d, 'Escape');
     plus(); key(d, 'Escape'); host({ type: 'openNewTab' }); assert.deepStrictEqual(labels(), NEW_ROWS); key(d, 'Escape');
+    out.length = 0;
+  }
+  // All sessions… (Sean, 2026-12-24, of VS Code's box at the top of the window: "ugly. can we do in place?"): in the "+"
+  // list's place, with a search, each session renamed and deleted in its row, and the list as it was behind it
+  {
+    const box = () => $('#menu .allbox'), find = () => $('#menu .find'), vis = (sel) => $$(sel).filter((n) => window.getComputedStyle(n).display !== 'none'), rows = () => vis('#menu .allbox .it');
+    const said = () => rows().map((r) => [r.querySelector('.l').textContent, r.querySelector('.hint').textContent]), names = () => said().map((x) => x[0]), notes = () => vis('#menu .allbox .note').map((n) => n.textContent);
+    const row = (t) => rows().find((r) => r.querySelector('.l').textContent === t), btn = (r, i) => r.querySelectorAll('.ren')[i], line = (r) => { const n = r.querySelector('.d'); return n && n.firstChild.textContent; };
+    const type = (q) => { find().value = q; find().dispatchEvent(new window.Event('input')); };
+    const S = () => [{ key: 'claude:a', kind: 'claude', title: 'works6', how: 'Claude', when: 'now', open: true, tab: true }, { key: 'codex:b', kind: 'codex', title: 'dependabot fix', how: 'Codex', when: '2h', open: false, tab: false },
+      { key: 'claude:c', kind: 'claude', title: 'fix login', how: 'Claude → Codex', when: '3h', open: true, tab: false }, { key: 'claude:e', kind: 'claude', title: '', how: 'Claude', when: '1mo', open: false, tab: false }];
+    const give = (list = S(), failed = []) => host({ type: 'allSessions', rows: list, failed }), R = [{ key: 'codex:b', kind: 'codex', title: 'dependabot fix', when: '2h' }];
+    const plus = () => { while ($('#menu')) key(d, 'Escape'); host({ type: 'openNewTab', recent: true }); host({ type: 'recent', rows: R.map((r) => Object.assign({}, r)), failed: [] }); };
+    const all = () => { plus(); pickItem('All sessions…'); }, full = [['works6', 'open · now'], ['dependabot fix', '2h'], ['fix login', 'open · 3h'], ['(untitled)', '1mo']];
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+    plus(); $('#menu .newname').value = 'Half'; $('#menu').getBoundingClientRect = () => ({ width: 249.2 }); $('#menu').style.width = ''; out.length = 0;
+    const menuWas = $('#menu'); pickItem('All sessions…');
+    assert.deepStrictEqual([$('#menu') === menuWas, out.splice(0), notes(), d.activeElement, $('#menu').style.width], [true, [{ type: 'allSessions' }], ['Reading…'], find(), '250px'], 'the same list, as wide; the search has the focus');
+    assert.deepStrictEqual(vis('#menu > *'), [box()], 'in the place of what was in it');
+    type('fix'); give();
+    assert.deepStrictEqual([names(), find().value, d.activeElement], [['dependabot fix', 'fix login'], 'fix', find()], 'what was typed while they were read holds');
+    type(''); assert.deepStrictEqual([said(), notes()], [full, []]);
+    assert.deepStrictEqual([row('fix login').title, row('fix login').querySelector('.mk .k').className], ['fix login\nClaude → Codex', 'k glyph claude']);
+    type(' FIX  codex'); assert.deepStrictEqual(names(), ['dependabot fix', 'fix login'], 'every word, in the name or the agent\'s');
+    type('open'); assert.deepStrictEqual(names(), ['works6', 'fix login']);
+    type('zzz'); assert.deepStrictEqual([names(), notes()], [[], ['No session matches.']]); key(find(), 'Enter'); assert.ok(box(), 'Enter with none: nothing');
+    // ‹ or Escape: the list as it was, its row focused, the name still typed
+    key(find(), 'Escape'); assert.deepStrictEqual([box(), $('#menu .newname').value, d.activeElement.querySelector('.l').textContent, vis('#menu > .it').length > 3], [null, 'Half', 'All sessions…', true]);
+    pickItem('All sessions…'); give(); box().click(); assert.ok(box(), 'a click in it, on no row, closes nothing');
+    $('#menu .allhead button').click(); assert.deepStrictEqual([box(), !!$('#menu')], [null, true]);
+    // the keys: down from the search, past the rows it hides, and round; Enter in the search opens the first; a click opens one
+    all(); give(); type('fix'); key(find(), 'ArrowDown'); assert.strictEqual(d.activeElement, rows()[0]);
+    assert.deepStrictEqual(rows().map((x) => [0, 1].map((i) => window.getComputedStyle(btn(x, i)).display)), [['inline-block', 'inline-block'], ['none', 'none']], 'the row in focus shows its ✎ and bin');
+    key(d.activeElement, 'ArrowDown'); assert.strictEqual(d.activeElement, rows()[1]); key(d.activeElement, 'ArrowDown'); assert.strictEqual(d.activeElement, find());
+    key(find(), 'ArrowUp'); assert.strictEqual(d.activeElement, rows()[1]); key(d.activeElement, 'Escape'); assert.deepStrictEqual([box(), !!$('#menu')], [null, true], 'Escape on a row: back too');
+    // Enter that ends a word an input method is composing is that word's: it opens nothing, and saves no name
+    const composed = (n) => n.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true }));
+    all(); give(); out.length = 0; composed(find()); assert.deepStrictEqual([!!box(), out.length], [true, 0]);
+    key(rows()[1], 'F2'); rows()[1].querySelector('input').value = 'x'; composed(rows()[1].querySelector('input')); assert.deepStrictEqual([!!rows()[1].querySelector('input'), out.length], [true, 0]);
+    all(); give(); type('fix'); out.length = 0; key(find(), 'Enter'); assert.deepStrictEqual([out.splice(0), $('#menu')], [[{ type: 'openRecent', key: 'codex:b' }], null]);
+    all(); give(); out.length = 0; row('works6').click(); assert.deepStrictEqual([out.splice(0), $('#menu')], [[{ type: 'openRecent', key: 'claude:a' }], null]);
+    // renamed in its row: ✎ or F2; Enter saves, Escape doesn't and leaves the list open; an empty name is refused
+    all(); give(); out.length = 0; btn(row('dependabot fix'), 0).click();
+    let r = rows()[1], f = r.querySelector('input'); assert.deepStrictEqual([f.value, d.activeElement, f.selectionStart, f.selectionEnd, line(r)], ['dependabot fix', f, 0, 14, 'Enter saves · Escape cancels']);
+    r.click(); f.click(); assert.deepStrictEqual([!!box(), out.length], [true, 0], 'a click in a row being renamed opens nothing');
+    f.value = 'x'; key(f, 'Escape'); assert.deepStrictEqual([!!box(), said(), out.length, d.activeElement, line(r)], [true, full, 0, r, null]);
+    key(r, 'F2'); f = r.querySelector('input'); f.value = '  '; key(f, 'Enter'); assert.deepStrictEqual([line(r), r.querySelector('.d').classList.contains('err'), out.length], ['A name cannot be empty.', true, 0]);
+    f.value = ' deps '; key(f, 'Enter'); assert.deepStrictEqual([out.splice(0), names()[1], r.querySelector('input')], [[{ type: 'renameListed', key: 'codex:b', title: 'deps' }], 'deps', null]);
+    host({ type: 'listed', key: 'codex:b', title: 'deps' }); type('deps'); assert.deepStrictEqual([names(), r.title], [['deps'], 'deps\nCodex'], 'found by the new name'); type('');
+    key(r, 'F2'); key(r.querySelector('input'), 'Enter'); assert.strictEqual(out.length, 0, 'its own name again: nothing to save');
+    host({ type: 'listed', key: 'codex:b', title: 'dependabot fix', error: 'the session could not be renamed. EACCES' });
+    assert.deepStrictEqual([names()[1], line(r), r.querySelector('.d').classList.contains('err')], ['dependabot fix', 'The session could not be renamed. EACCES', true], 'not saved: its name back, and why');
+    // the same, and its bin pressed before the answer: the question gives way to why, and can be asked again
+    btn(r, 1).click(); host({ type: 'listed', key: 'codex:b', title: 'dependabot fix', error: 'the session could not be renamed. EIO' });
+    assert.deepStrictEqual([line(r), r.classList.contains('asking'), r.querySelectorAll('.sure').length], ['The session could not be renamed. EIO', false, 0]);
+    btn(r, 1).click(); assert.strictEqual(line(r), 'Delete for good?'); host({ type: 'listed', key: 'codex:b', title: 'dependabot fix' }); assert.strictEqual(line(r), 'Delete for good?', 'saved: the question stays');
+    key(d.activeElement, 'Escape'); assert.strictEqual(line(r), null);
+    // one row at a time
+    btn(rows()[0], 0).click(); btn(rows()[2], 0).click(); assert.deepStrictEqual(rows().map((x) => !!x.querySelector('input')), [false, false, true, false]);
+    btn(rows()[1], 1).click(); assert.deepStrictEqual(rows().map((x) => [!!x.querySelector('input'), x.classList.contains('asking')]), [[false, false], [false, true], [false, false], [false, false]]);
+    // deleted: asked in the row, Cancel focused; Escape and Cancel leave it
+    const ask = (x) => [...x.querySelectorAll('.sure button')]; r = rows()[1];
+    assert.deepStrictEqual([line(r), ask(r).map((b) => b.textContent), d.activeElement, ask(r)[0].title], ['Delete for good?', ['Delete', 'Cancel'], ask(r)[1], 'Codex\'s record of this session is removed from this machine and cannot be brought back.']);
+    r.click(); assert.deepStrictEqual([!!box(), out.length], [true, 0], 'a click in it opens nothing');
+    key(d.activeElement, 'Enter'); assert.deepStrictEqual([r.classList.contains('asking'), line(r), out.length, d.activeElement], [false, null, 0, r], 'Enter: Cancel');
+    key(r, 'Delete'); key(d.activeElement, 'Escape'); assert.deepStrictEqual([!!box(), line(r), out.length], [true, null, 0]);
+    key(r, 'Delete'); key(d.activeElement, 'ArrowLeft'); assert.strictEqual(d.activeElement, ask(r)[0]); key(d.activeElement, 'ArrowRight'); assert.strictEqual(d.activeElement, ask(r)[1]); key(d.activeElement, 'ArrowLeft'); key(d.activeElement, 'Enter');
+    assert.deepStrictEqual([out.splice(0), line(r), ask(r)], [[{ type: 'deleteListed', key: 'codex:b', tab: false }], 'Deleting…', []]);
+    r.click(); key(r, 'F2'); key(r, 'Delete'); btn(r, 0).click(); btn(r, 1).click(); assert.strictEqual(r.querySelector('input'), null); assert.deepStrictEqual([!!box(), out.length, line(r)], [true, 0, 'Deleting…'], 'nothing more with it meanwhile');
+    host({ type: 'listed', key: 'codex:b', error: 'the session could not be deleted. EACCES' });
+    assert.deepStrictEqual([line(r), r.classList.contains('asking'), names().length], ['The session could not be deleted. EACCES', false, 4]);
+    // a tab opened on it since: asked again, saying so
+    btn(r, 1).click(); ask(r)[0].click(); out.length = 0; host({ type: 'listed', key: 'codex:b', ask: true });
+    assert.strictEqual(line(r), 'Delete for good? Its tab closes too.'); ask(r)[0].click(); assert.deepStrictEqual(out.splice(0), [{ type: 'deleteListed', key: 'codex:b', tab: true }]);
+    host({ type: 'listed', key: 'codex:b', gone: true });
+    assert.deepStrictEqual([names(), d.activeElement], [['works6', 'fix login', '(untitled)'], find()], 'gone, the focus in the search');
+    btn(rows()[0], 1).click(); assert.deepStrictEqual([line(rows()[0]), ask(rows()[0])[0].title.split(' of ')[0]], ['Delete for good? Its tab closes too.', 'Claude Code\'s record']); key(d.activeElement, 'Escape');
+    btn(rows()[1], 1).click(); assert.strictEqual(line(rows()[1]), 'Delete for good?', 'open in a tab that has switched away from it: that one stays'); key(d.activeElement, 'Escape');
+    key(d, 'Escape'); assert.ok(!menuItems().some((i) => i.label === 'dependabot fix'), 'nor among those to go back to');
+    // renamed, those to go back to have the new name; the last one deleted says there is none
+    all(); give(S().slice(1, 2)); host({ type: 'listed', key: 'codex:b', title: 'deps' }); key(d, 'Escape'); assert.ok(menuItems().some((i) => i.label === 'deps'));
+    all(); give(S().slice(1, 2)); host({ type: 'listed', key: 'codex:b', gone: true }); assert.deepStrictEqual(notes(), ['No past sessions in this folder.']);
+    // none, or not read: said
+    all(); give([]); assert.deepStrictEqual(notes(), ['No past sessions in this folder.']);
+    all(); give([], ['claude', 'codex']); assert.deepStrictEqual(notes(), ['The sessions of Claude Code and Codex could not be read.']);
+    all(); give(S().slice(0, 1), ['codex']); assert.deepStrictEqual([names(), notes()], [['works6'], ['The sessions of Codex could not be read.']]);
+    // the profiles change meanwhile: it stays, and the list behind it follows once back
+    all(); give(); $('#menu .newname').value = 'Kept'; host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: [ACME, PERSONAL] }); assert.strictEqual(names().length, 4);
+    key(d, 'Escape'); assert.deepStrictEqual([$('#menu').querySelectorAll('.has-sub').length, $('#menu .newname').value, d.activeElement.querySelector('.l').textContent], [2, 'Kept', 'All sessions…']);
+    host({ type: 'tabs', tabs: [A, B], active: 'a', profiles: PROFILES });
+    // Agents: Sessions…: it opens at once, over an open "+" list too, and again when it is there; Escape twice, and the focus is back
+    key(d, 'Escape'); $('#input').focus(); out.length = 0; const cmd = () => host({ type: 'openNewTab', recent: true, all: true });
+    cmd(); assert.deepStrictEqual([!!box(), d.activeElement, out.splice(0)], [true, find(), [{ type: 'allSessions' }]]);
+    cmd(); assert.ok(box()); key(d.activeElement, 'Escape'); key(d.activeElement, 'Escape'); assert.strictEqual($('#menu'), null);
+    host({ type: 'openNewTab', recent: true }); cmd(); assert.ok(box());
+    // answers after it has closed draw nothing
+    d.body.click(); assert.strictEqual($('#menu'), null); give(); host({ type: 'listed', key: 'codex:b', gone: true }); assert.strictEqual($('#menu'), null);
     out.length = 0;
   }
   // the sidebar, too narrow for a list beside its row: the mouse passing over a row opens none; its › or → opens it in the
@@ -2297,7 +2393,18 @@ $$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', t
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: 'Skills found and fetched through Acme MCP', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: 'not connected yet', listable: false, open: [], list: null } },
   { name: 'acme-core', source: 'Acme', description: 'Core.', file: '/s/acme-core/SKILL.md', files: ['SKILL.md'], company: { on: true, core: true, note: '' } }] });
-assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP · not connected yet'], ['acme-core', 'core']]);
+assert.deepStrictEqual(items(), [["Acme's skills", 'not connected yet · via Acme MCP'], ['acme-core', 'core']]);
+// in a side bar too narrow for all of it, the end of that line gives way, the server's name first, and the row's own
+// name last of all: a longer name for the server left one letter of the row's own (2026-12-24). The name's part of what
+// is missing must come to nothing, as a fiftieth of a pixel already cuts it. The switch never gives way, nor, on the
+// other rows, the words
+{ const style = (n, sel) => window.getComputedStyle($$('#past .row')[n].querySelector(sel)), name = style(0, '.t'), line = style(0, '.w');
+  assert.strictEqual(window.getComputedStyle($('#past .row')).display, 'flex');
+  assert.deepStrictEqual([name.flexGrow, name.flexShrink, name.flexBasis, name.overflow, name.textOverflow, name.whiteSpace], ['1', '1', 'auto', 'hidden', 'ellipsis', 'nowrap']);
+  assert.deepStrictEqual([line.flexGrow, line.flexBasis, line.overflow, line.textOverflow, line.whiteSpace], ['0', 'auto', 'hidden', 'ellipsis', 'nowrap']);
+  assert.ok(Number(line.flexShrink) >= 99999, `the line gives way ${line.flexShrink} times as fast as the row's name`);
+  assert.deepStrictEqual([style(0, '.sw').flexShrink, style(1, '.t').flexBasis, style(1, '.w').flexShrink], ['0', '0%', '0']); }
+assert.strictEqual($$('#past .row')[0].title, "Acme's skills\nnot connected yet\nSkills found and fetched through Acme MCP", 'what may be cut is whole on hover');
 out.length = 0;
 $$('#past .row')[0].querySelector('button.sw').click();
 assert.deepStrictEqual(out.splice(0), [{ type: 'catalogChoice', id: 'acme-mcp', on: false }], 'its switch: the catalog, and nothing opened');
@@ -2306,6 +2413,7 @@ assert.deepStrictEqual(out.splice(0), [], 'no file to open');
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: ['platform'], list: null } }] });
 assert.deepStrictEqual([$('#past .row').classList.contains('off'), $('#past .row button.sw').getAttribute('aria-checked'), items().length], [true, 'false', 1], 'off: dimmed, and nothing under it');
+assert.strictEqual($('#past .row').title, "Acme's skills", 'nothing more to say, no empty lines on hover');
 // on, with a list (note 101): its groups under it, the company's open ones first, the rest by name, each with its count, and
 // every one closed the first time (Sean, 2026-12-19: "when you open up the skills tab, by defualt the first tree node
 // expands? … show everything collapsed for the first time"); a group's skills by name, with their version, the description
@@ -2428,6 +2536,15 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
   find('mine'); assert.deepStrictEqual(items(), [['mine', 'yours']], 'no node with nothing found under it');
   find('');
   assert.deepStrictEqual(items().length, 3, 'cleared: closed as before');
+}
+// Agentic Works' own: under a node as those are, with no source beside their count, each by the rest of its name
+{
+  const own = (n, d) => ({ name: 'agentic-works-' + n, source: 'agentic-works', description: d, file: '/o/' + n, files: ['SKILL.md'], group: 'agentic-works' });
+  host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [own('items', 'This ticket.'), { name: 'mine', source: 'yours', description: '', file: '/m', files: ['SKILL.md'] }, own('search', 'Names.'), own('topic', 'Rules.')] });
+  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, node = () => $$('#past .row').find((r) => r.dataset.node === 'agentic-works');
+  assert.deepStrictEqual(items(), [['mine', 'yours'], ['agentic-works', '3']], 'closed the first time');
+  node().click(); assert.deepStrictEqual(items(), [['mine', 'yours'], ['agentic-works', '3'], ['items', ''], ['search', ''], ['topic', '']]); node().click();
+  find('agentic-works-topic'); assert.deepStrictEqual(items(), [['agentic-works', '3'], ['topic', '']], 'found by its whole name'); find('');
 }
 // the row right under the line hidden by the search, one further down found: the line stays
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
@@ -3124,6 +3241,62 @@ window.close();
 
 // ---- pasted images
 (async () => {
+  // ---- a file named in a message is a link once the host has said it is there (Sean, 2026-12-25: "a referece to a file
+  // like /tmp/aw-space-folder.png, can we make it clickable")
+  {
+    const pf = page(ICONS), wait = () => new Promise((r) => setTimeout(r, 60));
+    pf.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'A' }), tab({ id: 'b', kind: 'codex', title: 'B' })], active: 'a' });
+    const e = (x, sid) => pf.host({ type: 'event', sid: sid || 'a', ev: x }), log = pf.$$('.pane')[0].querySelector('.log');
+    const asks = () => pf.out.splice(0).filter((x) => x.type === 'findFiles'), links = (n) => [...n.querySelectorAll('a.file')].map((a) => [a.textContent, a.title]);
+    const last = (sel) => [...log.querySelectorAll(sel)].pop();
+    asks();
+    e({ kind: 'text', text: 'Drawn in `/tmp/a b.png`, see /tmp/plain.txt:12. Also (~/notes/x.md), `src/a.js:3-9`, docs/n/b.md#L4, `and/or`, `README.md`, `npm run x`, https://example.com/tmp/u.png, [/tmp/link.md](/tmp/link.md), `https://example.com/tmp/v.png` and `//host/share/f.txt`.\n\n```\n/tmp/fenced.txt\n```' });
+    e({ kind: 'text', text: 'Again `/tmp/a b.png`' }); e({ kind: 'text', text: 'Other tab /tmp/plain.txt' }, 'b');
+    await wait();
+    const asked = asks();
+    assert.deepStrictEqual(asked, [{ type: 'findFiles', sid: 'a', paths: ['/tmp/a b.png', '/tmp/plain.txt', '~/notes/x.md', 'src/a.js', 'docs/n/b.md', 'and/or'] }, { type: 'findFiles', sid: 'b', paths: ['/tmp/plain.txt'] }],
+      'asked together, once each, by tab; not a bare name, a command, an address, a link, a share or a code block');
+    const [first, second] = log.querySelectorAll('.assistant'), before = first.textContent;
+    assert.strictEqual(first.querySelectorAll('a.file').length, 0, 'no link before the answer');
+    pf.host({ type: 'foundFiles', sid: 'a', asked: asked[0].paths, files: { '/tmp/a b.png': '/tmp/a b.png', '/tmp/plain.txt': '/tmp/plain.txt', '~/notes/x.md': '/h/notes/x.md', 'src/a.js': '/w/src/a.js', 'docs/n/b.md': '/w/docs/n/b.md' } });
+    assert.deepStrictEqual(links(first), [['/tmp/a b.png', '/tmp/a b.png'], ['/tmp/plain.txt:12', '/tmp/plain.txt'], ['~/notes/x.md', '/h/notes/x.md'], ['src/a.js:3-9', '/w/src/a.js'], ['docs/n/b.md#L4', '/w/docs/n/b.md']], 'those there, with the whole path to read; and/or is not');
+    assert.deepStrictEqual([first.textContent, links(second).length, first.querySelector('code > a.file').textContent], [before, 1, '/tmp/a b.png'], 'the words as they were, every mention, and code still code');
+    assert.strictEqual(pf.$$('.pane')[1].querySelectorAll('a.file').length, 0, "another tab's own answer is its own");
+    const targets = [...first.querySelectorAll('a.file')].map((a) => { a.click(); return pf.out.pop(); });
+    assert.deepStrictEqual(targets.map((t) => [t.type, t.target]), [['open', '/tmp/a%20b.png'], ['open', '/tmp/plain.txt#L12'], ['open', '/h/notes/x.md'], ['open', '/w/src/a.js#L3-L9'], ['open', '/w/docs/n/b.md#L4']]);
+    assert.strictEqual(log.querySelectorAll('.fp').length, 0, 'every mark asked about is settled, there or not');
+    // an answer settles only what was asked with it: a file named since waits for its own
+    e({ kind: 'text', text: 'Then /tmp/one.md' }); await wait(); e({ kind: 'text', text: 'and /tmp/two.md' }); await wait(); asks();
+    pf.host({ type: 'foundFiles', sid: 'a', asked: ['/tmp/one.md'], files: { '/tmp/one.md': '/tmp/one.md' } }); assert.strictEqual(links(last('.assistant')).length, 0);
+    pf.host({ type: 'foundFiles', sid: 'a', asked: ['/tmp/two.md'], files: { '/tmp/two.md': '/tmp/two.md' } }); assert.deepStrictEqual(links(last('.assistant')), [['/tmp/two.md', '/tmp/two.md']]);
+    // a line and a column go with the file; the full stop after a path stays, and a path on another computer is none here
+    const says = 'Fails at src/a.js:12:5, then /tmp/end.md. Not box:/tmp/far.md', at = ['src/a.js:12:5', '/w/src/a.js'];
+    e({ kind: 'text', text: says }); e({ kind: 'text', text: 'Or `src/a.js:12:5`' }); await wait(); assert.deepStrictEqual(asks()[0].paths, ['src/a.js', '/tmp/end.md']);
+    pf.host({ type: 'foundFiles', sid: 'a', asked: ['src/a.js', '/tmp/end.md'], files: { 'src/a.js': '/w/src/a.js', '/tmp/end.md': '/tmp/end.md' } });
+    const [prose, code] = [...log.querySelectorAll('.assistant')].slice(-2);
+    assert.deepStrictEqual([prose.textContent, links(prose), links(code)], [says, [at, ['/tmp/end.md', '/tmp/end.md']], [at]], 'every word still there');
+    code.querySelector('a.file').click(); assert.strictEqual(pf.out.pop().target, '/w/src/a.js#L12');
+    // very many are asked about in parts
+    e({ kind: 'text', text: Array.from({ length: 501 }, (_, i) => '/tmp/m' + i + '.md').join(' ') }); await wait(); assert.deepStrictEqual(asks().map((x) => x.paths.length), [500, 1]);
+    // a message of his, but not its tag; and a ticket's key inside a file's name is the file's
+    pf.host({ type: 'linkRules', rules: { site: null, pages: false, projects: ['DEMO'] } });
+    e({ kind: 'user', text: 'look at /tmp/DEMO-12.png, and DEMO-13', tag: 'src/tagged.js' }); await wait();
+    assert.deepStrictEqual(asks()[0].paths, ['/tmp/DEMO-12.png']);
+    pf.host({ type: 'foundFiles', sid: 'a', asked: ['/tmp/DEMO-12.png'], files: { '/tmp/DEMO-12.png': '/tmp/DEMO-12.png' } });
+    assert.deepStrictEqual([links(last('.user')).map((x) => x[0]), [...last('.user').querySelectorAll('a.jira-key')].map((a) => a.textContent)], [['/tmp/DEMO-12.png'], ['DEMO-13']]);
+    // a file tool's row, once it is done: a file it writes is not there before; one that failed is not asked about
+    e({ kind: 'tool_use', id: 't1', name: 'Write', input: { file_path: '/tmp/new.md', content: 'x' } }); await wait(); assert.deepStrictEqual(asks(), []);
+    e({ kind: 'tool_result', id: 't1', text: 'ok' }); await wait(); assert.deepStrictEqual(asks()[0].paths, ['/tmp/new.md']);
+    pf.host({ type: 'foundFiles', sid: 'a', asked: ['/tmp/new.md'], files: { '/tmp/new.md': '/tmp/new.md' } });
+    assert.deepStrictEqual(links(last('.tool')), [['/tmp/new.md', '/tmp/new.md']]);
+    e({ kind: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/tmp/r.md', offset: 5, limit: 3 } }); e({ kind: 'tool_result', id: 't2', text: 'ok' }); await wait(); assert.deepStrictEqual(asks()[0].paths, ['/tmp/r.md']);
+    pf.host({ type: 'foundFiles', sid: 'a', asked: ['/tmp/r.md'], files: { '/tmp/r.md': '/tmp/r.md' } }); last('.tool').querySelector('a.file').click(); assert.strictEqual(pf.out.pop().target, '/tmp/r.md#L5-L8');
+    e({ kind: 'tool_use', id: 't5', name: 'NotebookEdit', input: { notebook_path: '/tmp/n.ipynb' } }); e({ kind: 'tool_result', id: 't5', text: 'ok' }); await wait(); assert.deepStrictEqual(asks()[0].paths, ['/tmp/n.ipynb'], "a notebook's row too");
+    e({ kind: 'tool_use', id: 't3', name: 'Read', input: { file_path: '/tmp/no.md' } }); e({ kind: 'tool_result', id: 't3', text: 'no', isError: true });
+    e({ kind: 'tool_use', id: 't4', name: 'Bash', input: { command: 'cat /tmp/c.md' } }); e({ kind: 'tool_result', id: 't4', text: '/tmp/c.md' }); await wait(); assert.deepStrictEqual(asks(), [], 'nor a command');
+    pf.w.close();
+  }
+
   const p4 = page(ICONS); p4.out.length = 0;
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5)); };
   const file = (name, type, bytes) => new p4.w.File([new Uint8Array(bytes)], name, { type });

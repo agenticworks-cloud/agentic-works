@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const src = path.join(__dirname, '..', 'src');
-const { stepDetails, renderDetails, detailsFile, httpsUrl, DETAILS_DIR } = require(path.join(src, 'stepDetails'));
+const { stepDetails, renderDetails, paragraphsFor, detailsFile, httpsUrl, DETAILS_DIR } = require(path.join(src, 'stepDetails'));
 const { STEP_IDS } = require(path.join(src, 'getStarted'));
 
 // ---- every step id has a details file; the gateway step has both of its own; no file is left over
@@ -46,8 +46,43 @@ assert.ok(company.includes('Example Gateway') && company.includes('Example Works
 assert.ok(!company.includes('{{'), 'every placeholder filled');
 const every = stepDetails('claude');
 for (const way of ['An LLM gateway', 'Claude subscription', 'Anthropic API key', 'AWS Bedrock']) assert.ok(every.includes(way), way);
-// a company file without a title: the sentence still reads
-assert.ok(stepDetails('tools', { words: {} }).includes('the tools your company has set up'));
+
+// ---- one of the company's tools (Get started's step for it): named, with the words for how it signs in and no
+// other's; `when` holds what is true of it
+{
+  const tool = (when, words = { title: 'Example Works', tool: 'Example Docs', button: 'Sign in with Example' }) => stepDetails('tools', { words, when });
+  const PARTS = {
+    tokenPage: ['<strong>Open the page</strong>', '<strong>Check and save</strong>', '<code>~/.config/agentic-works/tokens/</code>'],
+    command: ["<strong>Sign in with Example</strong> runs the tool's own sign-in in a terminal"],
+    mcpTool: ['<strong>Sign in with Example</strong> shows a code', '<strong>Copy code and open</strong>'],
+    none: ['nothing to sign in to'],
+    install: ['downloaded first, with your GitHub sign-in'],
+    teams: ['<strong>Teams</strong> view'],
+    jira: ['<strong>Jira and Confluence</strong> view'],
+  };
+  const has = (html) => Object.keys(PARTS).filter((k) => PARTS[k].every((x) => html.includes(x.replace(/'/g, '&#39;'))));
+  const some = (html) => Object.keys(PARTS).filter((k) => PARTS[k].some((x) => html.includes(x.replace(/'/g, '&#39;'))));
+  for (const when of [['tokenPage'], ['command'], ['mcpTool'], ['none'], ['mcpTool', 'install', 'teams'], ['command', 'jira'], []]) {
+    const html = tool(when);
+    assert.ok(html.startsWith('<p><strong>Example Docs</strong> is one of the tools Example Works has set up for Claude'), html.slice(0, 200));
+    assert.deepStrictEqual([has(html).sort(), some(html).sort()], [[...when].sort(), [...when].sort()], when.join());
+    assert.ok(!html.includes('{{'), 'no mark or placeholder left in it');
+    // for every tool: another server of its name, what ticks the step, and where every tool is later
+    for (const x of ['<strong>Replace</strong>', '<strong>Not Now</strong>', '<strong>Agentic Works: Connect Your Tools</strong>']) assert.ok(html.includes(x), x);
+  }
+  // a company file without a title, a tool without a button of its own: the sentences still read
+  assert.ok(tool(['command'], {}).startsWith('<p><strong>This tool</strong> is one of the tools your company has set up for Claude'));
+  assert.ok(tool(['command'], {}).includes('<strong>Connect</strong> runs'));
+  // its name is the company file's: text, never markup
+  const evilTool = tool(['command'], { tool: '<img src=x> **b** {{if none}} x', button: '<b>Go</b>' });
+  assert.ok(evilTool.includes('<strong>&lt;img src=x&gt; **b** {{if none}} x</strong> is one of') && evilTool.includes('<strong>&lt;b&gt;Go&lt;/b&gt;</strong> runs'), evilTool.slice(0, 300));
+}
+// {{if X}} at the start of a paragraph of these texts: that paragraph only while X is one of `when`; elsewhere, text
+assert.strictEqual(paragraphsFor('One.\n\n{{if a}} Two\nlines.\n\n{{if b}} Three.\n\nFour {{if a}} x.', ['a']), 'One.\n\nTwo\nlines.\n\nFour {{if a}} x.');
+assert.strictEqual(paragraphsFor('{{if a}} One.\n \n{{if b}} Two.', []), '');
+assert.strictEqual(paragraphsFor('{{if a}} One.\n \n{{if b}} Two.', ['b', 'c']), 'Two.');
+// a company's note is its own text: nothing of it is left out
+assert.ok(stepDetails('tools', { note: '{{if teams}} x' }).startsWith('<p>{{if teams}} x</p>\n<p><strong>This tool</strong>'));
 
 // ---- the renderer: headings, paragraphs, lists, bold, inline code, links
 assert.strictEqual(renderDetails('# Head\n\nOne\nline.\n\n- **a** `x`\n  more\n- b\n\n1. c\n2. d\n\nSee [it](https://example.com/p?q=1&r=2) or <https://example.com>.'),

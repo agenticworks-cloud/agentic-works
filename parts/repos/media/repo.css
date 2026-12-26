@@ -23,6 +23,15 @@ body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); 
 select.copy, select.branch { font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
   border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 0 2px; }
 select.copy { max-width: 100%; text-overflow: ellipsis; }
+/* the ↓ that pulls (note 510), after the branch */
+.place .link { text-align: left; }
+.place .link svg { vertical-align: -3px; }
+/* why it could not, a box as the sidebar's: across the header, so that it is in sight wherever
+   the tab is scrolled to, and in a short tab it scrolls itself */
+.pullbox { flex: 1 0 100%; box-sizing: border-box; max-height: 50vh; overflow-y: auto; padding: 4px 8px; line-height: 1.4; overflow-wrap: anywhere;
+  border: 1px solid var(--vscode-inputValidation-errorBorder); background: var(--vscode-inputValidation-errorBackground); }
+.pullbox .link { float: right; margin-left: 8px; color: inherit; }
+.pullbox .each { padding-left: 8px; }
 
 /* the row of links: what the tab shows; under it, on a line of its own, the branch it is shown for */
 .links { display: flex; align-items: baseline; gap: 8px; padding: 8px 0 4px; }

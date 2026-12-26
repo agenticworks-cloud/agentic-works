@@ -11,16 +11,16 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   from a `noreply` address, through a list, marked as sent automatically, or a meeting invite), and you haven't
   replied or forwarded on its thread since it came, or cleared it. The first start looks back 7 days. Two emails on
   one thread count once.
-- **Needs me** shows when you hover a row in the Inbox whose thread isn't in Needs you or Not for you, unless the email
-  is yours, a draft or a meeting message. A click says what a rule would match, the sender's address and the subject,
-  with **Add rule** and **Cancel**. **Add rule** puts the email in Needs you, and each new one from that address with
-  that subject (RE: and FW: aside) as it comes, though you aren't in To or its sender is automated. The email stays
-  out if you answered or cleared it, it has left the Inbox, or it came before the first start's 7 days; the rule is
-  made all the same. A row a rule let in reads "your rule", and never goes to Not for you. It reads "sender not
-  confirmed" too when the sender is outside your addresses' domains and Microsoft didn't confirm it. A click on
-  "your rule" shows the rule with **Remove rule**, and **Email: Needs You Rules** in the Command Palette lists them
-  all. When a rule's file can't be read, Needs you's line ends "; a rule can't be read" ("; 2 rules can't be read")
-  ([note 611](../../docs/notes/611-needs-you.your-own-rule.md)).
+- **Needs me** shows when you hover a row in the Inbox, or a search's result that is in the Inbox, whose thread isn't
+  in Needs you or Not for you, unless the email is yours, a draft or a meeting message. A click says what a rule would
+  match, the sender's address and the subject, with **Add rule** and **Cancel**. **Add rule** puts the email in Needs
+  you, and each new one from that address with that subject (RE: and FW: aside) as it comes, though you aren't in To or
+  its sender is automated. The email stays out if you answered or cleared it, it has left the Inbox, or it came before
+  the first start's 7 days; the rule is made all the same. A row a rule let in reads "your rule", and never goes to Not
+  for you. It reads "sender not confirmed" too when the sender is outside your addresses' domains and Microsoft didn't
+  confirm it. A click on "your rule" shows the rule with **Remove rule**, and **Email: Needs You Rules** in the Command
+  Palette lists them all. When a rule's file can't be read, Needs you's line ends "; a rule can't be read" ("; 2 rules
+  can't be read") ([note 611](../../docs/notes/611-needs-you.your-own-rule.md)).
 - **The view** starts with **Needs you**, a section with its emails right under its line, as in Teams: each thread's
   sender, subject and first words, newest first, whatever folder the list below shows. Its line shows the count and
   when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first.

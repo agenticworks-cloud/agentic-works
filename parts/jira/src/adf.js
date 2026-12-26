@@ -3,15 +3,21 @@
 // rendering for agents. toText and fromText are lossy by design; normalize and sameAdf are the lossless comparison.
 const emptyDoc = () => ({ type: 'doc', version: 1, content: [] });
 
+// What the site adds to a text it stores is left out: localIds, what it knows of an account mentioned (its name by then
+// too), and that a numbered list starts at 1. So is an empty list, which it may leave out itself.
 function normNode(n) {
   if (!n || typeof n !== 'object') return n;
+  if (n.type === 'mention') return { type: 'mention', attrs: { id: (n.attrs || {}).id } };
   const out = { ...n };
   if (out.attrs) {
     const { localId, ...rest } = out.attrs;
+    if (rest.order === 1) delete rest.order;
     if (Object.keys(rest).length) out.attrs = rest; else delete out.attrs;
   }
   if (out.marks) out.marks = out.marks.map((m) => normNode(m)).sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
-  if (out.content) out.content = mergeText(out.content.map(normNode));
+  if (out.content) out.content = out.content.map(normNode);
+  for (const list of ['marks', 'content']) if (out[list] && !out[list].length) delete out[list];
+  if (out.content) out.content = mergeText(out.content);
   return out;
 }
 // Adjacent plain text nodes with the same (sorted) marks read as one, the way ProseMirror joins them.

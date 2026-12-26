@@ -1,14 +1,15 @@
 'use strict';
 // Ticket tabs: each open Jira ticket as a webview panel ('jay.ticket'), editable through writes.js, mirrored to
 // ~/.cache/agentic-works/copies/jira/issues/<KEY>.jira, and copied to ~/.cache/agentic-works/current.jira while it is in front in a focused window (design 410, "The ticket
-// tab" and "How the agent knows the ticket in front"). The shell is a webview panel (Task 2 decision); everything else goes
-// through one TicketTab, given { webview, onDidDispose, onDidChangeViewState, reveal } and the panel's view state.
+// tab" and "How the agent knows the ticket in front"). How a tab opens, and comes back after a reload or a restart of the
+// extensions, is itemTabs.js's.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { chainOf } = require('./tree');
 const { confluenceLinksIn, parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
+const { createItemTabs, attr } = require('./itemTabs');
 const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 const { unwrapSafeLinks } = require('./jiraLinks');
@@ -43,19 +44,21 @@ const childRows = (list) => (list || []).map((i) => ({
 })).sort((a, b) => keyNum(a.key) - keyNum(b.key));
 
 class TicketTab {
-  /** @param shell { webview, onDidDispose, onDidChangeViewState, reveal, isActive(), isVisible(), dispose() } */
-  constructor(owner, key, shell) {
-    this.owner = owner; this.key = key; this.shell = shell;
+  /** @param title  the tab's own (savedTabs.js) */
+  constructor(owner, key, panel, title) {
+    this.owner = owner; this.id = key; this.key = key; this.panel = panel; this.title = title;
     this.issue = null; this.comments = []; this.total = 0; this.loaded = false;
-    this.editing = false; this.reread = false; this.transitionList = []; this.waiting = false;
+    // dirty: he typed something in the page. editing: he did, or has an editor open there: the page isn't drawn anew as the
+    // ticket changes. Each keeps the tab as he opens another (itemTabs.js)
+    this.dirty = false; this.editing = false; this.reread = false; this.transitionList = []; this.waiting = false;
     this.disposed = false; this.chat = false; this.chatTimer = null; this.chatTries = 0;
     // active: as last seen, to tell the user making it active from other view changes. picked: the user opened it or made
     // it active before it loaded, so its next load is in front whatever focus the window reports. toldUnfocused: that
     // current.jira was left alone for the window's focus, said once until it is current again.
-    this.active = !!shell.isActive(); this.picked = false; this.toldUnfocused = false;
-    shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
-    shell.onDidChangeViewState(() => owner.viewChanged(this));
-    shell.onDidDispose(() => owner.closed(this));
+    this.active = !!panel.active; this.picked = false; this.toldUnfocused = false;
+    panel.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
+    panel.onDidChangeViewState(() => owner.viewChanged(this));
+    panel.onDidDispose(() => owner.closed(this));
   }
 
   /** Whether Perch can open this item's chat; once it can, it stays so. */
@@ -82,8 +85,8 @@ class TicketTab {
     if (note) this.post({ type: 'chatNote', text: note });
   }
 
-  post(m) { if (!this.disposed) this.shell.webview.postMessage(m); }
-  inFront(picked = false) { return this.owner.front === this && this.shell.isActive() && (picked || this.owner.isFocused()); }
+  post(m) { if (!this.disposed) this.panel.webview.postMessage(m); }
+  inFront(picked = false) { return this.owner.front === this && this.panel.active && (picked || this.owner.isFocused()); }
 
   /** Fetches the ticket, its newest comments and its neighbours; renders; mirrors. Throws if the ticket can't be read. */
   async load() {
@@ -100,12 +103,12 @@ class TicketTab {
     this.watchChat();
     const file = this.owner.mirrorTicket(got);
     // opening counts as seen; new content later only while Sean can see it: the tab visible in the focused window
-    if (first || (this.shell.isVisible() && this.owner.isFocused())) this.owner.markSeen(this.key);
+    if (first || (this.panel.visible && this.owner.isFocused())) this.owner.markSeen(this.key);
     // The user's own opening proves this window has the focus, which a remote window has reported false. Only that first
     // load skips the check: a later reload in a window behind another one must not take current.jira back (~/.cache/agentic-works is shared).
     const picked = this.picked; this.picked = false;
     if (this.inFront(picked)) { this.owner.mirror.setCurrent(file); this.toldUnfocused = false; }
-    else if (file && this.owner.front === this && this.shell.isActive() && !this.toldUnfocused) {
+    else if (file && this.owner.front === this && this.panel.active && !this.toldUnfocused) {
       this.toldUnfocused = true;
       this.owner.log(`current.jira: ${this.key} loaded in front, but the window reports no focus; not written`);
     }
@@ -155,8 +158,11 @@ class TicketTab {
     const { api, writer, me } = this.owner;
     const key = this.key;
     switch (m.type) {
-      case 'ready': case 'reload': return this.show();
-      case 'editing': this.editing = !!m.on; this.owner.editingChanged(key, this.editing); return;
+      case 'ready': this.owner.typed(m.typed); return this.show();
+      case 'reload': return this.show();
+      case 'editing': this.editing = !!m.on; return;
+      case 'unsent': this.owner.unsent(this, !!m.on); return;
+      case 'typed': this.owner.typed(m.typed); return;
       case 'openChat': if (this.issue) await this.openChat(openChat.ticketSpec(this.issue, { hide: this.owner.hide })); return;
       case 'open': if (KEY_RE.test(String(m.key))) this.owner.open(String(m.key)); return;
       case 'openExternal': {
@@ -200,7 +206,7 @@ class TicketTab {
         if (!TEXT_FIELDS.has(m.field)) return;
         if (!('base' in m)) { this.post({ type: 'result', op: m.field, result: { ok: false, kind: 'rejected', message: 'Missing the value the edit started from; reload' } }); return; }
         return this.write(m.field, () => writer.saveText(key, m.field, m.value, m.base));
-      case 'comment': return this.write('comment', () => writer.addComment(key, m.adf));
+      case 'comment': return this.write('comment', () => writer.addComment(key, m.adf, m.since));
       case 'editComment': {
         if (!('base' in m)) { this.post({ type: 'result', op: 'comment:' + m.id, result: { ok: false, kind: 'rejected', message: 'Missing the value the edit started from; reload' } }); return; }
         if (!this.comments.some((x) => x.id === m.id)) { this.post({ type: 'result', op: 'comment:' + m.id, result: { ok: false, kind: 'rejected', message: 'That comment is no longer loaded; reload' } }); return; }
@@ -227,7 +233,9 @@ class TicketTab {
  * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
  * @param o.confluence, o.siteUrl(), o.openPage(url)  optional (design 420): the Confluence api, the site, and the page-tab opener (a boolean)
  * @param o.keepFile(key) optional: true when another view still shows key, so closing jay's tab keeps its file
- * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
+ * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   optional: where the open tabs are kept (savedTabs.js), and its waits
+ * @param o.signedOut()  whether he signed out, in any window: a tab that comes back then closes
+ * @param o.canRead()    whether tickets can be read: a tab left as the extensions restarted stays as it is until they can
  * @param o.frontChanged()  optional: tells Perch to ask jay.activeIssueFile again (front.js)
  * @param o.onComments(issue, comments)  optional: told each read of a ticket and its newest comments (Needs you judges them)
  */
@@ -245,8 +253,7 @@ function createTickets(o) {
     chatEveryMs: o.chatEveryMs || 5000,
     open,
     frontChanged: o.frontChanged || createFrontSignal(vscode),
-    // kept with the tab's saved entry, so a tab brought back with no page is known to have had an editor open
-    editingChanged(key, on) { saved.dirtied(key, on); },
+    unsent: (tab, on) => items.unsent(tab, on), typed: (titles) => items.typed(titles),
     markSeen(key) { o.events.seen(key); o.events.save(); },
     priorities() {
       if (!prioritiesP) prioritiesP = o.api.priorities().catch((e) => { owner.log(e); prioritiesP = null; return []; });
@@ -327,7 +334,7 @@ function createTickets(o) {
     /** Writes what fetchTicket returned to ~/.cache/agentic-works/copies/jira/issues/<KEY>.jira; the file, or null with agent files off. */
     mirrorTicket(got) { return o.mirror.write(got.issue, got.comments, got.total, got.chain, got.pages); },
     viewChanged(tab) {
-      const active = tab.shell.isActive(), became = active && !tab.active;
+      const active = !!tab.panel.active, became = active && !tab.active;
       tab.active = active;
       if (!active) { if (owner.front === tab) owner.frontChanged(); return; }
       owner.front = tab;
@@ -351,74 +358,56 @@ function createTickets(o) {
     if (file) o.mirror.setCurrent(file);
   }
 
+  const media = () => vscode.Uri.joinPath(extensionUri, 'media');
+
   // the document's title is the ticket's key: the tab's label names only the kind, so this is where a tab says which
   // ticket it holds (the tests find a tab by it; nothing on screen shows it)
-  function html(webview, key) {
+  function html(webview, key, title) {
     const nonce = crypto.randomBytes(16).toString('base64');
-    const media = vscode.Uri.joinPath(extensionUri, 'media');
-    const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
+    const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media(), f));
     const csp = webview.cspSource;
-    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
-    const title = String(key).replace(/[^A-Za-z0-9_-]/g, '');
-    return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${String(key).replace(/[^A-Za-z0-9_-]/g, '')}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${src('ticket.css')}"></head><body>${scripts}</body></html>`;
+<link rel="stylesheet" href="${src('ticket.css')}"></head><body ${items.attributes(title)} data-key="${attr(key)}">${scripts}</body></html>`;
   }
 
-  function attach(panel, key) {
-    panel.title = TAB_LABEL;   // a tab VS Code restores comes back with its old label (the key, from before this): reset it
-    // the Activity Bar's two chevrons, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
-    panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'ticket-tab-light.svg'),
-      dark: vscode.Uri.joinPath(extensionUri, 'media', 'ticket-tab-dark.svg') };
-    panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] };
-    const tab = new TicketTab(owner, key, {
-      webview: panel.webview, onDidDispose: panel.onDidDispose, onDidChangeViewState: panel.onDidChangeViewState,
-      reveal: () => panel.reveal(), isActive: () => !!panel.active, isVisible: () => !!panel.visible, dispose: () => panel.dispose(),
-      column: () => panel.viewColumn,
-    });
+  /** A panel becomes the ticket's tab, by its own title. */
+  function attach(panel, key, title) {
+    panel.webview.options = { enableScripts: true, localResourceRoots: [media()] };
+    const tab = new TicketTab(owner, key, panel, title);
     tabs.set(key, tab);
-    saved.opened(key, key, TAB_LABEL);
     owner.front = tab;
     owner.frontChanged();
-    panel.webview.html = html(panel.webview, key);
+    panel.webview.html = html(panel.webview, key, title);
     return tab;
   }
 
-  // One ticket tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
-  // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, unless a tab has an editor
-  // open, maybe one of them: `others`, listed before the new tab opens (savedTabs.js; as Email's, note 320).
-  function closeOthers(keep, others) {
-    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) tab.shell.dispose();
-    saved.closeWaiting((id) => tabs.has(id), others);
-  }
-
-  /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
-  function open(key, { preserveFocus = false } = {}) {
-    const have = tabs.get(key);
-    const others = saved.others(have && { visible: have.shell.isVisible(), viewColumn: have.shell.column() });
-    if (have) { have.shell.reveal(); if (!preserveFocus) closeOthers(key, others); return have; }
-    const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, key, where,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] });
-    const tab = attach(panel, key);
-    tab.picked = !preserveFocus;
-    if (!preserveFocus) closeOthers(key, others);
-    return tab;
+  /** A click: the ticket's tab opens, or comes to the front. */
+  function open(key) {
+    const had = tabs.has(key), tab = items.open(key, key);
+    if (!had) tab.picked = true;
   }
 
   // the open tabs, for a host that switches jay off and on again in one window (Agentic Works)
-  const saved = createSavedTabs({ state: o.workspaceState, key: 'jay.openTickets.v1', viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: o.restoreGraceMs });
+  const saved = createSavedTabs({ state: o.workspaceState, key: 'jay.openTickets.v1', viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: o.restoreGraceMs, handOverMs: o.handOverMs });
+  // The page kept which ticket it showed, and what he had typed in it.
+  const items = createItemTabs({
+    vscode, viewType: VIEW_TYPE, kind: TAB_LABEL, media, roots: () => [media()], tabs, saved,
+    // the Activity Bar's two chevrons, in each kind of theme's colour (a tab's icon isn't recoloured for the theme)
+    icon: () => ({ light: vscode.Uri.joinPath(media(), 'ticket-tab-light.svg'), dark: vscode.Uri.joinPath(media(), 'ticket-tab-dark.svg') }),
+    attach: (panel, { id }, title) => attach(panel, id, title),
+    itemIn: (state) => { const key = String(state && state.key); return KEY_RE.test(key) ? { id: key, data: key } : null; },
+    draftIn: ({ title, desc, edits, comment }) => !!(title || desc || edits || comment),
+    stateOf: ({ id }) => ({ key: id }),
+    refused: o.signedOut, canRead: o.canRead,
+  });
   const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
-    async deserializeWebviewPanel(panel, state) {
-      const key = state && String(state.key);
-      if (!key || !KEY_RE.test(key) || tabs.has(key)) { panel.dispose(); return; }
-      attach(panel, key);
-    },
+    async deserializeWebviewPanel(panel, state) { items.restore(panel, state); },
   });
   const focusSub = vscode.window.onDidChangeWindowState((s) => {
     const tab = owner.front;
-    if (s.focused && tab && tab.loaded && tab.shell.isActive()) toFront(tab);
+    if (s.focused && tab && tab.loaded && tab.panel.active) toFront(tab);
   });
   const why = createWhy(owner.log, 'jay.activeIssueFile');
   function noFile(reason) {
@@ -427,14 +416,14 @@ function createTickets(o) {
   }
 
   return {
-    open: (key) => { open(key); },
+    open,
     /** Fetches and mirrors a ticket without a tab (the Atlassian view's clicks): { issue, comments, total, chain, file }. */
     async loadAndMirror(key) { const got = await owner.fetchTicket(key); return { ...got, file: owner.mirrorTicket(got) }; },
     /** Whether jay has a tab open for key. */
     has: (key) => tabs.has(key),
     async refreshVisible() {
       for (const tab of [...tabs.values()]) {
-        if (!tab.shell.isVisible()) continue;
+        if (!tab.panel.visible) continue;
         // offline and throttling go back to the tab poller, which backs off; the rest is logged
         try { await tab.refresh(); } catch (e) { if (e && (e.name === 'Offline' || e.status === 429 || e.status === 503)) throw e; owner.log(e); }
       }
@@ -444,7 +433,7 @@ function createTickets(o) {
       const t = owner.front;
       if (!t || t.disposed) return noFile('no ticket tab in front');
       if (!t.loaded) return noFile(`${t.key} is not loaded yet`);
-      if (!t.shell.isVisible()) return noFile(`${t.key} is not visible`);
+      if (!t.panel.visible) return noFile(`${t.key} is not visible`);
       const file = o.mirror.pathFor(t.key);
       if (!file) return noFile(`${t.key} has no mirror file`);
       why(null);
@@ -454,16 +443,15 @@ function createTickets(o) {
     noFile,
     /** Loads the tabs that were waiting for a sign-in. */
     resumeWaiting() { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
-    disposeAll() { for (const tab of [...tabs.values()]) tab.shell.dispose(); },
-    /** At activate: the tabs kept from before that VS Code does not bring back (savedTabs.js). */
-    restoreSaved() {
-      saved.restore({ isOpen: (key) => tabs.has(key), open: (e) => { if (KEY_RE.test(e.id)) open(e.id, { preserveFocus: true }); }, openTitles: () => [...tabs.values()].map(() => TAB_LABEL) });
-    },
+    /** Sign Out: every tab closes and is forgotten, one VS Code brought back and hasn't shown too. */
+    disposeAll() { items.dropAll(); },
+    /** At activate: the tabs from before that VS Code does not bring back. */
+    restoreSaved() { items.start(); },
     /** Switched off with the window open: the tabs close and are kept. */
-    switchOff() { saved.switchOff(() => { for (const tab of [...tabs.values()]) tab.shell.dispose(); }); },
+    switchOff() { saved.switchOff(() => items.closeAll()); },
     /** The window is closing: the tabs are left to VS Code, and kept. */
     windowClosing() { saved.windowClosing(); },
-    dispose() { registration.dispose(); focusSub.dispose(); saved.dispose(); },
+    dispose() { items.callOff(); registration.dispose(); focusSub.dispose(); saved.dispose(); },
   };
 }
 

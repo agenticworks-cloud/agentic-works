@@ -10,7 +10,7 @@ const path = require('node:path');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-real-'));
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
 process.env.HOME = home;
-process.env.JAY_RESTORE_GRACE_MS = '150';
+process.env.AGENTIC_WORKS_RESTORE_GRACE_MS = '150';
 globalThis.fetch = async () => { throw new Error('no network in tests'); };
 
 const root = path.join(__dirname, '..');

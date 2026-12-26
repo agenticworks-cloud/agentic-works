@@ -30,6 +30,7 @@ os.environ['CODEINDEX_CACHE'] = os.path.join(TMP, 'cache')       # never the dev
 os.environ['CODEINDEX_MODELS'] = os.path.join(TMP, 'models')
 started = []                    # the services (a cache each) and tabs' servers the tests start: the finally stops them
 indexers = []                   # the service's in-process indexers, stopped there too: none goes on writing into TMP
+STDERR = os.dup(2)              # a service run in this process turns stderr into a log in TMP: kept, to say what failed
 
 
 def stop_service(cache):
@@ -109,6 +110,11 @@ try:
         assert seen['nice'] == 19 and 'idle' in seen['io'], seen
         assert os.getpriority(os.PRIO_PROCESS, threading.get_native_id()) == before, 'the caller\'s thread is left be'
 
+    # From here the indexers' threads run at normal priority: at the lowest, other programs that keep every core busy
+    # (test files run beside this one) leave them no turn within the limits below
+    lowered = []
+    indexing.lower_priority = lambda: lowered.append(threading.current_thread().name)
+
     # ---- the indexer: a copy at a time, keywords for every copy first, then meaning, the most used first
     BASE, jobs = os.environ['CODEINDEX_CACHE'], []
 
@@ -122,6 +128,7 @@ try:
     ixr.set_roots([qa, qb, qc])
     ixr.start()
     assert wait_for(lambda: len(jobs) >= 6)
+    assert lowered == ['indexer'], 'the indexer\'s own thread asks for the lowest priority, once'
     assert jobs[:6] == [('keywords', 'qc', False), ('keywords', 'qa', False), ('keywords', 'qb', False),
                         ('meaning', 'qc', False), ('meaning', 'qa', False), ('meaning', 'qb', False)], jobs
     assert set(ixr.progress()) == {'at', 'version', 'pid', 'paused', 'job', 'queue', 'failed', 'copies', 'waiting'}
@@ -561,8 +568,9 @@ try:
         write(wbase, 'windows/%s.json' % name, json.dumps(obj))
 
     def put_switches(obj):
-        with open(sw_file, 'w') as f:
+        with open(sw_file + '.new', 'w') as f:
             json.dump(obj, f)
+        os.replace(sw_file + '.new', sw_file)   # whole at once: a poll that finds it empty reads it as broken
 
     wk = lambda r: os.path.join(indexer.cache_dir(r, create=False), 'keywords.db')
     put_switches({})
@@ -1046,12 +1054,21 @@ try:
                 conn, _ = standin.accept()
             except OSError:
                 return
-            with conn:
-                req = json.loads(conn.makefile().readline())
+            # a tab's server that ends soon after it starts can go before its ping is sent, or answered: the next one
+            # is still taken (on a busy machine the stand-in ended here, and the status request below went unanswered)
+            with conn, contextlib.suppress(OSError):
+                line = conn.makefile().readline()
+                if not line:
+                    continue
+                req = json.loads(line)
                 if req.get('op') != 'ping':
                     seen.append(req)
                 conn.sendall((json.dumps({'text': 'ok', 'ok': True, 'version': '999'}) + '\n').encode())
     threading.Thread(target=standin_loop, daemon=True).start()
+    for said_first in (b'', b'{"op": "ping"}\n'):
+        with socket.socket(socket.AF_UNIX) as gone:
+            gone.connect(os.path.join(hcache, 'service.sock'))
+            gone.sendall(said_first)
     hr = {'CODEINDEX_CACHE': hcache}
     r = mcp([], {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'},
             tool(2, 'codebase_search', {'query': 'q', 'repo': 'r2'}), env=dict(hr, CODEINDEX_HERE=a))
@@ -1395,6 +1412,9 @@ try:
     finally:
         os.environ['CODEINDEX_CACHE'] = saved['CODEINDEX_CACHE']
     print('CODESERVICE OK')
+except BaseException:
+    os.dup2(STDERR, 2)          # what failed is said, not lost with TMP
+    raise
 finally:
     for ix in indexers:
         ix.stop()

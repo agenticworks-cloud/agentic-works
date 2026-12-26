@@ -657,6 +657,47 @@ def cmd_vscode_running(args: argparse.Namespace) -> int:
     return EXIT_SKIPPED
 
 
+TRUST_KEY = "content.trust.model.key"  # in state.vscdb: {"uriTrustInfo": [{"uri": {"scheme", "path"}, "trusted"}]}
+
+
+def _trusted_paths(db: Path) -> List[str]:
+    """The folders of this computer that a state.vscdb of VS Code's lists as trusted, in lowercase. An error when there is
+    no such file, or something else in it."""
+    con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT value FROM ItemTable WHERE key = ?", (TRUST_KEY,)).fetchone()
+    finally:
+        con.close()
+    if row is None:
+        return []
+    listed = json.loads(row[0])["uriTrustInfo"]
+    return [entry["uri"]["path"].lower() for entry in listed if entry["trusted"] and entry["uri"]["scheme"] == "file"]
+
+
+def vscode_may_trust(folder: str) -> bool:
+    """Whether VS Code trusts the folder, or it can't be told. It trusts one in its list and all that is in it, and keeps
+    the list where its profiles share it, since 1.129, and before that in its own data: one that is in either counts. So
+    does the same folder by another name, a link's or with other capitals, which VS Code may take for another."""
+    stores = [db for db in (Path.home() / ".vscode-shared" / "sharedStorage" / "state.vscdb",
+                            user_dir() / "globalStorage" / "state.vscdb") if db.exists()]
+    try:
+        trusted = [path.rstrip("/") + "/" for db in stores for path in _trusted_paths(db)]
+    except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+        return True
+    names = [name.lower() + "/" for name in (os.path.abspath(folder), os.path.realpath(folder))]
+    return not stores or any(name.startswith(path) for name in names for path in trusted)
+
+
+def cmd_vscode_untrusted(args: argparse.Namespace) -> int:
+    """Done (0) when VS Code surely doesn't trust the folder: a window on it opens a file from elsewhere with no question,
+    which it asks in one it trusts. Skipped (2) when it does, or may."""
+    if vscode_may_trust(args.folder):
+        print("VS Code trusts it, or may")
+        return EXIT_SKIPPED
+    print("not trusted")
+    return EXIT_DONE
+
+
 def _has_key(db: Path, key: str) -> bool:
     if not db.exists():
         return False
@@ -682,23 +723,47 @@ def layout_needed(db: Path) -> bool:
 
 # VS Code's first window, maximized: a fresh install opens one about 60% of the screen, too narrow for the Get
 # started walkthrough's detail column beside the side bar (Sean's first-time run, 2026-11-24). VS Code keeps the last
-# window's state in storage.json; mode 0 is maximized, and the size is what un-maximizing returns to (VS Code ignores
-# a state without one). Written with the layout, only on a VS Code that never started, and only when absent.
+# window's state in storage.json and gives it to the first window it opens; mode 0 is maximized, and the size is what
+# un-maximizing returns to (VS Code ignores a state without one). Written with the layout, so once: on a VS Code that
+# never started, and for a profile just made in one used before (Sean, 2026-12-24).
 FIRST_WINDOW = {"lastActiveWindow": {"uiState": {"mode": 0, "x": 80, "y": 60, "width": 1440, "height": 900}}, "openedWindows": []}
 
 
 def maximize_first_window(storage: Path) -> None:
-    """Add windowsState to storage.json when it has none; a file that isn't a JSON object is left alone."""
+    """The next first window, maximized: windowsState added to storage.json when it has none, else its last window's
+    state made so. A file that isn't as VS Code writes it is left alone."""
     data = {}
     if storage.exists():
         try:
             data = json.loads(storage.read_text(encoding="utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
             return
-        if not isinstance(data, dict) or "windowsState" in data:
+        if not isinstance(data, dict):
             return
-    data["windowsState"] = FIRST_WINDOW
+    if "windowsState" not in data:
+        data["windowsState"] = FIRST_WINDOW
+    elif not maximize_last_window(data["windowsState"]):
+        return
     _write_atomic(storage, json.dumps(data, indent=4) + "\n")
+
+
+def maximize_last_window(state: object) -> bool:
+    """windowsState's last window made maximized, at its place and size; False when there is nothing to change.
+
+    That window itself is listed among openedWindows as it was, where VS Code looks first when it reopens it (VS Code
+    lists windows only when it quit with two or more). The folder the profile is to open on isn't listed as maximized
+    instead: VS Code reopens every window listed, so a person who started it before the setup did got that folder in
+    their own profile, and the setup's `code` then went to that window (tried, 2026-12-24)."""
+    if not isinstance(state, dict):
+        return False
+    last, listed = state.get("lastActiveWindow"), state.get("openedWindows")
+    ui = last.get("uiState") if isinstance(last, dict) else None
+    if not isinstance(listed, list) or not isinstance(ui, dict) or ui.get("mode") == 0:
+        return False
+    if last not in listed:
+        listed.append(last)
+    state["lastActiveWindow"] = dict(last, uiState=dict(ui, mode=0))
+    return True
 
 
 def cmd_vscode_layout(_args: argparse.Namespace) -> int:
@@ -884,6 +949,10 @@ def build_parser() -> argparse.ArgumentParser:
     running.add_argument("--code-version", required=True, metavar="VERSION",
                          help="what `code --version` says first: VS Code names the socket it is found by after it")
     running.set_defaults(func=cmd_vscode_running)
+    untrusted = sub.add_parser("vscode-untrusted", help="done when VS Code surely doesn't trust the folder, skipped when "
+                               "it does, or may")
+    untrusted.add_argument("folder")
+    untrusted.set_defaults(func=cmd_vscode_untrusted)
     made = sub.add_parser("vscode-profile", help="make a VS Code profile, with the user's settings copied in")
     made.add_argument("name")
     made.add_argument("--fill", action="store_true",

@@ -46,8 +46,9 @@ profiles as default?")*
   3. Connect <the gateway> (the company's `steps.gateway`), as today
   4. **Sign in to GitHub** (moved; first since 0.4.3)
   5. Agentic Development Skill Pack
-  6. Connect your tools, Sign in to Teams, Connect Jira and Confluence, Check messages for secrets (gone since
-     2026-12-21, *(Sean)*, [note 101](101-agentic-works.md)), Search your code by meaning, Choose your parts, as today
+  6. Connect your tools (since 2026-12-24 a step for each tool, *(Sean)*, [note 101](101-agentic-works.md)), Sign in to
+     Teams, Connect Jira and Confluence, Check messages for secrets (gone since 2026-12-21, *(Sean)*, note 101), Search
+     your code by meaning, Choose your parts, as today
 - **The sign-in opens where the company's other sign-ins are:** in the company's own browser program, the one its
   gateway key and Teams sign in with, so a newcomer signs in to the company's single sign-on once (Sean: "yes", to
   whether it should; the same reason Teams got `teams.codeCommand` on 2026-11-28, "repeat code pasting flow twice?").

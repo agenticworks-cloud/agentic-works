@@ -3,19 +3,16 @@
 // as the conflict check, read-back after a timeout, and never a second send of the same write.
 // Same rules as writes.js (410's Jira writer), which supplies the shared guard.
 const { sameAdf } = require('./adf');
-const { makeGuard, fail, OWN_COMMENT_WINDOW_MS } = require('./writes');
+const { makeGuard, fail } = require('./writes');
 
 const conflict = () => fail('conflict', 'Changed in Confluence since you opened it');
 const is409 = (e) => !!e && e.name === 'JiraError' && e.status === 409;
 
-function createPageWriter({ confluence, meId, now = Date.now }) {
-  const { busy, exclusive, guarded } = makeGuard({ product: 'Confluence', noun: 'page' });
+function createPageWriter({ confluence, meId, now }) {
+  const { busy, exclusive, guarded, add } = makeGuard({ product: 'Confluence', noun: 'page', now });
   const run = (pageId, spec) => exclusive(pageId, () => guarded({ map: (e) => (is409(e) ? conflict() : null), ...spec }));
-  const listFor = (kind, pageId) => (kind === 'inline' ? confluence.inlineComments(pageId) : confluence.footerComments(pageId));
-  const idsOf = (list) => { const out = new Set(); const walk = (c) => { out.add(c.id); (c.replies || []).forEach(walk); }; list.forEach(walk); return out; };
-  const mineRecent = (c, before, adf) => !before.has(c.id) && c.authorId === meId
-    && Math.abs(now() - Date.parse(c.createdAt)) <= OWN_COMMENT_WINDOW_MS && sameAdf(c.adf, adf);
-  const snapshot = async (pageId, kind) => { try { return idsOf(await listFor(kind, pageId)); } catch (_) { return new Set(); } };
+  /** What the guard's `add` asks of one: whether it is his, with these words, and when it was made. */
+  const asks = (adf) => ({ his: (c) => c.authorId === meId && sameAdf(c.adf, adf), at: (c) => c.createdAt });
 
   return {
     pending: (pageId) => busy.has(pageId),
@@ -36,34 +33,17 @@ function createPageWriter({ confluence, meId, now = Date.now }) {
       });
     },
 
-    addComment(pageId, adf) {
-      return exclusive(pageId, async () => {
-        const before = await snapshot(pageId, 'footer');
-        return guarded({
-          send: () => confluence.addFooterComment(pageId, adf),
-          verify: async () => {
-            const hit = (await confluence.footerComments(pageId)).find((c) => mineRecent(c, before, adf));
-            return hit ? { ok: true, value: hit } : null;
-          },
-          done: (c) => ({ ok: true, value: c }),
-        });
-      });
-    },
+    addComment: (pageId, adf, since) => add(pageId, {
+      ...asks(adf), since, those: () => confluence.footerComments(pageId), send: () => confluence.addFooterComment(pageId, adf),
+    }),
 
-    reply(pageId, parentId, kind, adf) {
-      return exclusive(pageId, async () => {
-        const before = await snapshot(pageId, kind);
-        return guarded({
-          send: () => confluence.reply(parentId, kind, adf),
-          verify: async () => {
-            const parent = (await listFor(kind, pageId)).find((c) => c.id === parentId);
-            const hit = parent && (parent.replies || []).find((c) => mineRecent(c, before, adf));
-            return hit ? { ok: true, value: hit } : null;
-          },
-          done: (c) => ({ ok: true, value: c }),
-        });
-      });
-    },
+    reply: (pageId, parentId, kind, adf, since) => add(pageId, {
+      ...asks(adf), since, send: () => confluence.reply(parentId, kind, adf),
+      those: async () => {
+        const list = await (kind === 'inline' ? confluence.inlineComments(pageId) : confluence.footerComments(pageId));
+        return (list.find((c) => c.id === parentId) || { replies: [] }).replies;
+      },
+    }),
 
     editComment(pageId, id, kind, adf, baseVersion, loadedAdf) {
       return run(pageId, {

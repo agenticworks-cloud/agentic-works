@@ -4,7 +4,7 @@ require('../../../test/ownTemp');   // what this file makes in the temp folder g
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
-const { oneTabPerKind } = require('../../../test/oneTabPerKind');
+const { oneTabPerKind, keptPages } = require('../../../test/oneTabPerKind');
 const { shortId, stamp } = require('../src/mirror');
 const { ui } = install();
 const ext = require('../src/extension');
@@ -104,7 +104,15 @@ function graph(world) {
       return ok(sent);
     }
     m = /^\/chats\/([^/]+)\/messages$/.exec(p);
-    if (m && init.method === 'POST') { const body = JSON.parse(init.body).body.content; const sent = msg('s' + calls.length, 'me', new Date().toISOString(), body); (world.messages[m[1]] = world.messages[m[1]] || []).unshift(sent); return ok(sent); }
+    if (m && init.method === 'POST') {
+      const { body, hostedContents = [] } = JSON.parse(init.body), id = 's' + calls.length;
+      // the images that come with it are its own from then on, each with a link (seen live, 2026-12-24)
+      const content = body.content.replace(/\.\.(\/hostedContents\/[^"]+)/g, (_, at) => `https://graph.microsoft.com/v1.0/chats/${m[1]}/messages/${id}${at}`);
+      for (const x of hostedContents) (world.hosted = world.hosted || {})[`/chats/${m[1]}/messages/${id}/hostedContents/${x['@microsoft.graph.temporaryId']}/$value`] = { buf: Buffer.from(x.contentBytes, 'base64'), type: x.contentType };
+      const sent = msg(id, 'me', new Date().toISOString(), content);
+      (world.messages[m[1]] = world.messages[m[1]] || []).unshift(sent);
+      return ok(sent);
+    }
     if (p === '/me/joinedTeams') return ok({ value: world.teams || [] });
     if (p.startsWith('/users?')) return ok({ value: world.people || [] });
     if (p === '/chats' && init.method === 'POST') { world.started = JSON.parse(init.body); return ok({ id: world.newChatId || '19:new@unq.gbl.spaces' }); }
@@ -171,15 +179,23 @@ function start(world, o = {}) {
   // the shared cache folder (~/.cache/agentic-works): one of the test's own; o.cacheDir, another window's, shared as
   // windows share it; o.defaultCacheDir starts the part without one, so it takes its default under os.homedir()
   const cacheDir = o.defaultCacheDir ? path.join(os.homedir(), '.cache', 'agentic-works') : (o.cacheDir || path.join(dir, 'cache'));
-  const api = ext.activate(context, { fetch, cacheDir: o.defaultCacheDir ? undefined : cacheDir, downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, chatEveryMs: o.chatEveryMs, configDir, now: o.now, setTimeout: o.timers && o.timers.set, clearTimeout: o.timers && o.timers.clear });
+  const api = ext.activate(context, { fetch, cacheDir: o.defaultCacheDir ? undefined : cacheDir, downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'), watchFile: (f, opts, fn) => watched.push(fn), unwatchFile: () => {}, secrets: sec, sleep: o.sleep || (async () => {}), clientId: 'cid', restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs, chatEveryMs: o.chatEveryMs, configDir, now: o.now, setTimeout: o.timers && o.timers.set, clearTimeout: o.timers && o.timers.clear });
   const h = { api, fetch, dir, cacheDir, context, watched, world, secrets: sec, configDir };
   running.push(h);
   return h;
 }
 const running = [];
-// a failed assertion must not leave pollers or tabs behind
-test.afterEach(() => { for (const p of ui.panels) p.dispose(); for (const h of running.splice(0)) h.api.dispose(); });
-const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+// a failed assertion must not leave pollers or tabs behind; and what a start registered goes, as VS Code has it at a stop:
+// left registered, it would go on hearing each change of a setting or of the focus, and slow the tests after it down
+test.afterEach(() => {
+  for (const p of ui.panels) p.dispose();
+  for (const h of running.splice(0)) { h.api.dispose(); if (h.context) for (const d of h.context.subscriptions.splice(0)) d.dispose(); }
+});
+// `ms`, and longer while a file is still being read or written: on a busy machine that can take more than `ms`
+const settle = async (ms = 30) => {
+  await new Promise((r) => setTimeout(r, ms));
+  for (const t0 = Date.now(); Date.now() - t0 < 5000 && process.getActiveResourcesInfo().some((n) => n.startsWith('FSReq'));) await new Promise((r) => setTimeout(r, 5));
+};
 const lastState = (view) => view.webview.posted.filter((m) => m.type === 'state').at(-1);
 // Needs you (note 620): the folder a test's window keeps its records in, the hidden view's badge, the section's state
 const { createNeedsStore } = require('../src/needsStore');
@@ -711,6 +727,8 @@ test('offline shows a note and keeps going', async () => {
 });
 
 // ---- chat tabs (Task 9)
+// one tab per kind: a tab is labelled by its kind, with a character that shows as nothing for a title of its own (savedTabs.js)
+const TITLE = 'Teams\u2064', DRAFT = '\u2060';   // and one more while a box of its page has unsent text
 const PLAT = '19:7e2a91f04b6d4e8fa1b5d9e0f6a2b4d8@thread.v2';
 function chatWorld() {
   return { chats: [chat(PLAT, { topic: 'Design Team Chat', lastMessagePreview: msg('m2', 'b', '2026-11-17T11:00:00Z') })], messages: { [PLAT]: [msg('m2', 'b', '2026-11-17T11:00:00Z', 'newer'), msg('m1', 'me', '2026-11-17T09:00:00Z', 'older')] } };
@@ -731,7 +749,7 @@ test('open twice focuses one tab', async () => {
   assert.strictEqual(ui.panels.length, 1);
   assert.strictEqual(panel.revealed, 1);
   assert.strictEqual(panel.viewType, 'chirp.conversation');
-  assert.strictEqual(panel.title, 'Teams', 'one tab per kind: the tab is labelled by its kind, not the chat');
+  assert.strictEqual(panel.title, TITLE, 'one tab per kind: the tab is labelled by its kind, not the chat');
   const init = panel.webview.posted.find((x) => x.type === 'init');
   assert.strictEqual(init.title, 'Design Team Chat', 'the page header still names the chat');
   assert.deepStrictEqual(init.ref, { kind: 'chat', id: PLAT, name: 'Design Team Chat' }, 'the name rides along, for the header before the list loads');
@@ -851,6 +869,88 @@ test('no read mark when unfocused or hidden', async () => {
   panel.dispose(); h.api.dispose();
 });
 
+test('a chat on screen beside the tab he is in is not read until he goes to it (2026-12-24)', async () => {
+  for (const kind of ['oneOnOne', 'group']) {
+    ui.focused = true; ui.panels.length = 0;
+    const w = chatWorld(); w.chats[0].chatType = kind;
+    const h = start(w); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT), conv = h.api.conversations;
+    assert.deepStrictEqual(h.world.marked, [PLAT], 'he opened it');
+    panel._setView(true, false);   // he clicked in the tab beside it; the chat is still on screen
+    for (const [id, minute] of [['m3', '00'], ['m4', '01']]) {
+      const said = msg(id, 'b', `2026-11-17T12:${minute}:00Z`, 'here is ' + id);
+      h.world.messages[PLAT].unshift(said); h.world.chats[0] = Object.assign({}, h.world.chats[0], { lastMessagePreview: said });
+      await conv.poll('chat:' + PLAT); await h.api.refresh(); await settle();
+      assert.deepStrictEqual(h.world.marked, [PLAT], id + ': whoever wrote sees no "Seen"');
+      assert.strictEqual(lastState(ui.view).chats[0].unread, true, id + ': bold');
+    }
+    assert.ok(panel.webview.posted.some((x) => x.type === 'messages' && x.messages.some((y) => y.id === 'm4')), 'the tab shows it all the same');
+    ui.setFocus(false); ui.setFocus(true); await settle();
+    assert.deepStrictEqual(h.world.marked, [PLAT], 'back in the window, in the other tab');
+    panel._setView(true, true); await settle();   // a click in the chat, or on its tab
+    assert.deepStrictEqual(h.world.marked, [PLAT, PLAT]);
+    assert.strictEqual(lastState(ui.view).chats[0].unread, false);
+    panel._setView(true, false); panel._setView(true, true); await settle();
+    assert.deepStrictEqual(h.world.marked, [PLAT, PLAT], 'nothing new: no more marks');
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test('back in the window, the chat he is in is read, whichever of two open chats it is', async () => {
+  for (const [before, inFront] of [[PLAT, OTHER], [OTHER, PLAT]]) {
+    ui.focused = true; ui.panels.length = 0;
+    const h = start(twoChats()); ui.resolveSidebar(); await settle();
+    // a draft in the first keeps its tab when the second opens
+    const first = await openTab(h, before); first.webview._receive({ type: 'dirty', on: true });
+    const panel = await openTab(h, inFront);
+    first._setView(false, false);
+    ui.setFocus(false); h.world.marked.length = 0;
+    for (const id of [before, inFront]) {
+      h.world.messages[id].unshift(msg('n-' + id, 'b', '2026-11-17T12:00:00Z', 'new'));
+      await h.api.conversations.poll('chat:' + id);
+    }
+    assert.deepStrictEqual(h.world.marked, [], 'away');
+    ui.setFocus(true); await settle();
+    assert.deepStrictEqual(h.world.marked, [inFront], 'back');
+    first.dispose(); panel.dispose(); h.api.dispose();
+  }
+});
+
+test('a chat brought back beside another tab is not read, and keeps its @, until he goes to it; one he opened and left before it loaded is read', async () => {
+  for (const picked of [false, true]) {
+    ui.focused = true; ui.panels.length = 0;
+    const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+    const opened = []; const conv = h.api.conversations, was = conv.onOpened;
+    conv.onOpened = (key) => { opened.push(key); return was(key); };
+    ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: PLAT } });
+    const panel = ui.panels.at(-1);
+    conv.tabs.get('chat:' + PLAT).picked = picked;
+    panel._setView(true, false);
+    panel.webview._receive({ type: 'ready' }); await settle();
+    assert.deepStrictEqual([h.world.marked, opened], picked ? [[PLAT], ['chat:' + PLAT]] : [[], []], `picked: ${picked}`);
+    const before = opened.length; panel._setView(false, false); panel._setView(true, false); await settle();
+    assert.strictEqual(opened.length, before, `picked: ${picked}: on screen again, and not gone to`);
+    panel._setView(true, true); await settle();
+    assert.deepStrictEqual([h.world.marked, opened], [[PLAT], ['chat:' + PLAT]], `picked: ${picked}: gone to`);
+    panel._setView(true, false); panel._setView(true, true); await settle();
+    assert.strictEqual(opened.length, 1, 'said once');
+    panel.dispose(); h.api.dispose();
+  }
+});
+
+test("a chat gone to before it has loaded keeps its @ until its messages are there", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(chatWorld()); ui.resolveSidebar(); await settle();
+  const opened = []; h.api.conversations.onOpened = (key) => opened.push(key);
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: PLAT } });
+  const panel = ui.panels.at(-1);
+  panel._setView(true, false); panel._setView(true, true); await settle();
+  assert.deepStrictEqual([opened, h.world.marked], [[], []]);
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.deepStrictEqual([opened, h.world.marked], [['chat:' + PLAT], [PLAT]]);
+  panel.dispose(); h.api.dispose();
+});
+
 test('read mark when visible and focused, once per new message batch', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
@@ -934,8 +1034,21 @@ test('tabs come back after off/on', async () => {
   for (const p of ui.panels.filter((q) => !q.disposed)) p.webview._receive({ type: 'ready' });
   await settle(60);
   assert.deepStrictEqual(openRefs(), [PLAT, OTHER], 'the same two, at once and once');
-  assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), ['Teams', 'Teams'], 'both labelled by kind');
+  assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed).map((p) => p.title), [TITLE, TITLE + '\u2064'], 'both labelled by kind, each its own');
   h2.api.dispose();
+});
+
+test('a chat further down than the list goes still has its name in its header as its tab comes back after off/on', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const opts = { workspaceState: memento(), restoreGraceMs: 20 }, w = twoChats();
+  const h = start(w, opts); ui.resolveSidebar(); await settle();
+  await openTab(h, OTHER);
+  await ext.confirmStop(); ext.deactivate();
+  ui.panels.length = 0; w.chats.pop();
+  start(w, opts); ui.resolveSidebar(); await settle(60);
+  const { webview } = ui.panels[0];
+  webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(webview.posted.find((x) => x.type === 'init').title, 'Ops Chat');
 });
 
 test('switched off, current.teams goes, and stays gone; a window closing keeps it', async () => {
@@ -1008,16 +1121,16 @@ test('a reload with a tab not yet shown: no second tab', async () => {
   ui.focused = true; ui.panels.length = 0; ui.resetTabs();
   const ws = memento();
   const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 });
-  // one tab per kind: the tab is labelled 'Teams' whether or not the chat list has loaded (the page's header names the chat)
+  // labelled by its kind whether or not the chat list has loaded (the page's header names the chat)
   const first = require('vscode').window.createWebviewPanel('chirp.conversation', 'old', 1, {});
   await ui.serializer.deserializeWebviewPanel(first, { ref: { kind: 'chat', id: PLAT } });
-  assert.strictEqual(first.title, 'Teams');
+  assert.strictEqual(first.title, TITLE);
   ui.resolveSidebar(); first.webview._receive({ type: 'ready' }); await settle();
-  assert.strictEqual(first.title, 'Teams');
+  assert.strictEqual(first.title, TITLE);
   ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes
 
   ui.panels.length = 0;
-  const waiting = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
+  const waiting = ui.openTab({ label: TITLE, viewType: 'chirp.conversation' });
   const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar();
   await settle(60);
   assert.strictEqual(ui.panels.length, 0, 'its tab is there, waiting to be shown');
@@ -1040,12 +1153,12 @@ test('after a reload, opening a chat closes the Teams tab VS Code brought back b
   ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes, its tab kept
 
   ui.panels.length = 0;
-  const waiting = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
+  const waiting = ui.openTab({ label: TITLE, viewType: 'chirp.conversation' });
   const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
   const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
   ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: OTHER } });
-  const mine = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' }); mine.isActive = true;   // VS Code's tab for it, in front
-  const b = ui.panels.at(-1); b.webview._receive({ type: 'ready' }); await settle(); await settle();
+  const b = ui.panels.at(-1), mine = ui.openTab({ label: b.title, viewType: 'chirp.conversation' }); mine.isActive = true;   // VS Code's tab for it, in front
+  b.webview._receive({ type: 'ready' }); await settle(); await settle();
   const group = require('vscode').window.tabGroups.all[0];
   assert.deepStrictEqual(group.tabs, [other, mine], "the waiting Teams tab is closed; no other tab is, nor the new chat's own");
   assert.ok(!b.disposed, 'the chat opened stays');
@@ -1055,33 +1168,90 @@ test('after a reload, opening a chat closes the Teams tab VS Code brought back b
   waiting; h2.api.dispose(); ext.deactivate(); ui.resetTabs();
 });
 
-test('a waiting Teams tab whose text was unsent, or an open tab with unsent text, keeps the waiting tabs', async () => {
+test('a Teams tab tells of unsent text by its label, which VS Code keeps over a reload', async () => {
   ui.focused = true; ui.panels.length = 0; ui.resetTabs();
-  const ws = memento();
-  const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  const h = start(twoChats()); ui.resolveSidebar(); await settle();
   const a = await openTab(h, PLAT);
   a.webview._receive({ type: 'dirty', on: true });
-  assert.ok(ws.get('chirp.openTabs.v1').find((e) => String(e.id).includes(PLAT)).dirty, 'the unsent text is kept with the entry');
+  assert.strictEqual(a.title, TITLE + DRAFT);
   a.webview._receive({ type: 'dirty', on: false });
-  assert.ok(!ws.get('chirp.openTabs.v1').find((e) => String(e.id).includes(PLAT)).dirty);
-  a.webview._receive({ type: 'dirty', on: true });
-  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes
+  assert.strictEqual(a.title, TITLE);
+});
+
+// Such a version labelled its tabs alike, kept whether one had unsent text in the saved list alone, and its page wrote
+// nothing down. The rest that can come of its tabs is in Email's tests of the same savedTabs.js.
+test('a Teams tab a version before that left with unsent text is kept as others open, waiting after a reload or with its page still there', async () => {
+  for (const itsPageThere of [false, true]) {
+    ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+    const ws = memento();
+    ws.update('chirp.openTabs.v1', [{ id: 'chat:' + PLAT, data: { kind: 'chat', id: PLAT, name: 'Design Team Chat' }, title: 'Teams', paneled: true, dirty: true }]);
+    const old = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' }); old.isActive = itsPageThere;   // in front of its column
+    const h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20, handOverMs: 20 }); ui.resolveSidebar(); await settle(60);
+    assert.strictEqual(ui.panels.length, itsPageThere ? 1 : 0, 'left in front with no page of this version, a new one is tried in its place');
+    if (itsPageThere) ui.panels[0].webview._receive({ type: 'was', state: null });
+    const b = await openTab(h, OTHER); await settle();
+    assert.deepStrictEqual(ui.panels.filter((p) => !p.disposed), [b]);
+    assert.deepStrictEqual(require('vscode').window.tabGroups.all[0].tabs, [old], 'it may hold unsent text');
+    h.api.dispose(); ext.deactivate(); b.dispose(); ui.resetTabs();
+  }
+});
+
+test('a Teams tab back after a reload has unsent text in it, as its label tells at once, when its page kept some, or a message nobody heard of', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+  start(twoChats()); ui.resolveSidebar(); await settle();
+  const out = { pendingId: 'p1', at: 1, text: 'hello', mentions: [] };
+  for (const [held, some] of [[{}, false], [{ boxes: [{ text: 'half', picks: [] }] }, true], [{ boxes: [{ text: '', picks: [] }, { text: 'half', picks: [], post: { id: 'p1' } }] }, true],
+    [{ boxes: [{ text: ' \n', picks: [], quote: { id: 'm1' } }] }, false], [{ outs: [out] }, true]]) {
+    const panel = require('vscode').window.createWebviewPanel('chirp.conversation', TITLE, 1, {});
+    await ui.serializer.deserializeWebviewPanel(panel, { ref: { kind: 'chat', id: PLAT }, ...held });
+    assert.deepStrictEqual([panel.title, panel.disposed], [TITLE + (some ? DRAFT : ''), false], JSON.stringify(held));
+    panel.dispose();
+  }
+});
+
+// Found in the review of this: its page keeps his words now, and they are no other account's to read, nor to send
+test('a Teams tab back after a reload with what he typed closes, and is forgotten, when someone else signed in meanwhile in another window, or he signed out there', async () => {
+  const id = 'chat:' + PLAT, ref = { kind: 'chat', id: PLAT }, known = { 'chirp.lists': { hidden: 1, me: ME, chats: [], teams: [] } };
+  for (const [what, kept, me, closes] of [
+    ['his own', known, { id: 'me' }, null],
+    ['of a version whose pages kept the chat alone', known, undefined, null],
+    ["someone else's", known, { id: 'someone-else' }, 'at once'],
+    ['his own, who it is not known yet', {}, { id: 'me' }, null],
+    ["someone else's, who it is not known yet", {}, { id: 'someone-else' }, 'once it is known'],
+    ['his own, and he signed out', { ...known, 'chirp.userSignedOut': true }, { id: 'me' }, 'at once'],
+  ]) {
+    ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+    const ws = memento(), mem = memento();
+    ws.update('chirp.openTabs.v1', [{ id, data: ref, title: TITLE, paneled: true }]);
+    for (const [k, v] of Object.entries(kept)) mem.update(k, v);
+    const h = start(twoChats(), { workspaceState: ws, memento: mem }); ui.resolveSidebar();
+    const panel = require('vscode').window.createWebviewPanel('chirp.conversation', TITLE + DRAFT, 1, {});
+    await ui.serializer.deserializeWebviewPanel(panel, { ref, me, boxes: [{ text: 'half', picks: [] }] });
+    const atOnce = panel.disposed;
+    panel.webview._receive({ type: 'ready' }); await settle();
+    assert.deepStrictEqual([atOnce, panel.disposed, panel.webview.posted.some((x) => x.type === 'init'), (ws.get('chirp.openTabs.v1') || []).map((e) => e.id)],
+      [closes === 'at once', !!closes, !closes, closes ? [] : [id]], what);
+    h.api.dispose(); ext.deactivate(); panel.dispose();
+  }
+});
+
+test('Sign Out closes every Teams tab and forgets it, one VS Code brought back and has not shown too', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.resetTabs();
+  const ws = memento();
+  let h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  await openTab(h, PLAT);
+  ext.deactivate(); for (const p of ui.panels) p.dispose();   // the window closes, its tab kept
 
   ui.panels.length = 0;
-  const waiting = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
-  const h2 = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
-  await openTab(h2, OTHER); await settle();
-  assert.deepStrictEqual(require('vscode').window.tabGroups.all[0].tabs, [waiting], 'it may hold unsent text: kept');
-  h2.api.dispose(); ext.deactivate(); for (const p of ui.panels) p.dispose();
-
-  // an open tab with unsent text: which waiting tab is which can't be told, so none is closed
-  ui.panels.length = 0; ui.resetTabs();
-  const h3 = start(twoChats(), { workspaceState: memento(), restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
-  (await openTab(h3, PLAT)).webview._receive({ type: 'dirty', on: true });
-  const waiting2 = ui.openTab({ label: 'Teams', viewType: 'chirp.conversation' });
-  await openTab(h3, OTHER); await settle();
-  assert.deepStrictEqual(require('vscode').window.tabGroups.all[0].tabs, [waiting2]);
-  h3.api.dispose(); ext.deactivate(); for (const p of ui.panels) p.dispose(); ui.resetTabs();
+  ui.openTab({ label: TITLE + DRAFT, viewType: 'chirp.conversation' });
+  const other = ui.openTab({ label: 'Settings', viewType: 'another.view' });
+  h = start(twoChats(), { workspaceState: ws, restoreGraceMs: 20 }); ui.resolveSidebar(); await settle();
+  (await openTab(h, OTHER)).webview._receive({ type: 'dirty', on: true });   // which keeps it as another opens
+  await openTab(h, PLAT);
+  assert.strictEqual(ui.panels.filter((p) => !p.disposed).length, 2);
+  await ui.commands['chirp.signOut'](); await settle(60);
+  assert.deepStrictEqual([ui.panels.filter((p) => !p.disposed), require('vscode').window.tabGroups.all[0].tabs, ws.get('chirp.openTabs.v1')], [[], [other], undefined]);
+  ui.resetTabs();
 });
 
 test("a chat opened within the restore's wait: a saved tab VS Code didn't bring back isn't opened again beside it", async () => {
@@ -1100,21 +1270,36 @@ test("a chat opened within the restore's wait: a saved tab VS Code didn't bring 
 });
 
 {
-  let h, ws;
-  const ref = (n) => ({ kind: 'chat', id: [PLAT, OTHER][n - 1] });
-  async function begin(restoreGraceMs) {
+  let h, ws, noToken;
+  const CHATS = [PLAT, OTHER, '19:3c1f5a7b9d2e4f6081a3c5e7f9b1d3f5@thread.v2', '19:9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b@thread.v2'];
+  function begin(wait) {
     ui.focused = true; ui.panels.length = 0;
-    h = start(twoChats(), { workspaceState: ws, restoreGraceMs }); ui.resolveSidebar(); await settle();
+    h = start({ chats: CHATS.map((id) => chat(id)) }, { workspaceState: ws, restoreGraceMs: wait, handOverMs: wait, noToken }); ui.resolveSidebar();
   }
   const windowCloses = () => { ext.deactivate(); for (const p of ui.panels) p.dispose(); };
+  const pages = keptPages({
+    title: TITLE, live: () => ui.panels.filter((p) => p.viewType === 'chirp.conversation' && !p.disposed),
+    saved: () => ws.get('chirp.openTabs.v1'), restore: (panel, held) => ui.serializer.deserializeWebviewPanel(panel, held),
+    id: (n) => 'chat:' + CHATS[n - 1], state: (id) => ({ ref: { kind: 'chat', id: id.slice('chat:'.length) } }),
+    typing: ({ ref }, text) => ({ ref, ...(text ? { boxes: [{ text, picks: [] }] } : {}) }), text: ({ boxes = [] }) => boxes.map((b) => b.text).join(),
+    tells: 'dirty',
+  });
   oneTabPerKind(test, {
-    what: 'a chat', label: 'Teams', viewType: 'chirp.conversation', vscode: require('vscode'), ui,
-    start: async (wait) => { ws = memento(); await begin(wait); },
+    what: 'a chat', label: 'Teams', viewType: 'chirp.conversation', vscode: require('vscode'), ui, ...pages,
+    start: async (wait) => { ws = memento(); noToken = false; pages.forgets(); begin(wait); },
     stop: async () => { h.api.dispose(); windowCloses(); },
-    reload: async (wait) => { windowCloses(); await begin(wait); },
-    open: async (n) => { ui.view.webview._receive({ type: 'open', ref: ref(n) }); },
-    restore: (n, panel) => ui.serializer.deserializeWebviewPanel(panel, { ref: ref(n) }),
-    unsent: (n, on) => { ui.panels.filter((p) => !p.disposed)[n - 1].webview._receive({ type: 'dirty', on }); },
+    stops: () => ext.deactivate(),
+    reload: async (wait) => { windowCloses(); begin(wait); },
+    open: async (n) => { ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: CHATS[n - 1] } }); },
+    addsFolder: () => { ws = memento(); },
+    another: () => { ui.commands['chirp.signOut'](); },
+    /** The next start finds no token file, or the running one is told that it is there. */
+    signedIn(on) {
+      noToken = !on;
+      if (!on) return;
+      fs.writeFileSync(path.join(h.dir, 'token.json'), JSON.stringify({ access_token: 'a', refresh_token: 'r', client_id: 'c', tenant_id: 'tid', expires_at: Date.now() / 1000 + 3600 }));
+      h.watched.at(-1)();
+    },
   });
 }
 
@@ -1254,7 +1439,6 @@ test('recent emoji and the skin tone are kept for every tab, and the page loads 
   const saved = memento();
   const h = start(chatWorld(), { memento: saved }); ui.resolveSidebar(); await settle();
   const panel = await openTab(h, PLAT);
-  assert.match(panel.webview.html, /<script nonce="[^"]+" src="[^"]*emoji-data\.js"><\/script><script nonce="[^"]+" src="[^"]*conversation\.js">/);
   assert.deepStrictEqual(panel.webview.posted.find((x) => x.type === 'init').emoji, { recent: [], tone: '' });
   panel.webview._receive({ type: 'emojiPrefs', recent: ['🎉', '👍\u{1F3FD}', 'nope', '<b>'], tone: '\u{1F3FD}' }); await settle();
   panel.webview._receive({ type: 'emojiPrefs', recent: ['🎉'], tone: 'x' }); await settle();   // a bad tone: nothing kept
@@ -1273,6 +1457,9 @@ test('the chat tab runs the Jira link rules (jiraLinks.js, note 411) under its n
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+  // keptPage.js, which the page's own script asks what the tab held, and pastedImage.js, which reads his images, before it
+  assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="[^"]*\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
+    [[nonce, 'emoji-data.js'], [nonce, 'keptPage.js'], [nonce, 'pastedImage.js'], [nonce, 'conversation.js']]);
   panel.dispose(); h.api.dispose();
 });
 
@@ -1285,6 +1472,13 @@ function channelWorld() {
   w.posts = { [CHAN]: [msg('p2', 'b', '2026-11-18T10:00:00Z', 'second', { replies: [] }), msg('p1', 'b', '2026-11-18T09:00:00Z', 'first', { subject: 'Hello', replies: [msg('r2', 'me', '2026-11-18T09:10:00Z', 'reply two'), msg('r1', 'b', '2026-11-18T09:05:00Z', 'reply one')] })] };
   return w;
 }
+/** The channel with 20 newer posts from Ben, n1 the newest, above p2 and p1: the tab loads 20, so those come only with `older`. */
+function longChannelWorld() {
+  const w = channelWorld();
+  const later = Array.from({ length: 20 }, (_, i) => msg('n' + (i + 1), 'b', new Date(Date.parse('2026-11-18T12:00:00Z') - i * 60000).toISOString(), 'later', { replies: [] }));
+  w.posts[CHAN] = later.concat(w.posts[CHAN]);
+  return w;
+}
 
 test('channel tab title and mirror path', async () => {
   ui.focused = true; ui.panels.length = 0;
@@ -1293,7 +1487,7 @@ test('channel tab title and mirror path', async () => {
   view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: CHAN } });
   const panel = ui.panels.at(-1);
   panel.webview._receive({ type: 'ready' }); await settle();
-  assert.strictEqual(panel.title, 'Teams', 'a channel tab is labelled by its kind too');
+  assert.strictEqual(panel.title, TITLE, 'a channel tab is labelled by its kind too');
   const init = panel.webview.posted.find((x) => x.type === 'init');
   assert.deepStrictEqual([init.kind, init.ref.teamId, init.ref.id], ['channel', TEAM, CHAN]);
   const msgs = panel.webview.posted.find((x) => x.type === 'messages');
@@ -2026,6 +2220,7 @@ test('Reply with quote in a chat goes through replyWithQuote; the sent message c
   assert.deepStrictEqual(JSON.parse(post.body), { messageIds: ['m2'], replyMessage: { body: { contentType: 'html', content: 'yes' } } });
   const sent = panel.webview.posted.find((x) => x.type === 'sent').message;
   assert.deepStrictEqual([sent.quote.id, sent.quote.from], ['m2', 'Ben Carter']);
+  assert.strictEqual(chatGets(h, 'm2'), 0, 'the tab has it: Teams is not asked');
 });
 
 test('Reply with quote in a channel builds Teams\' form from chirp\'s copy', async () => {
@@ -2053,7 +2248,53 @@ test('a quote of a message chirp no longer has, or holds deleted, or under anoth
   const h2 = start(channelWorld()); ui.resolveSidebar(); await settle();
   const ch = await openChannel(h2);
   ch.webview._receive({ type: 'send', text: 'c', pendingId: 'q3', target: { postId: 'p2' }, quoteId: 'r1' }); await settle();
-  assert.deepStrictEqual(ch.webview.posted.filter((x) => x.type === 'failed').map((x) => x.error), [gone.error]);
+  ch.webview._receive({ type: 'send', text: 'd', pendingId: 'q4', quoteId: 'p2' }); await settle();   // a new post, which quotes nothing
+  assert.deepStrictEqual(ch.webview.posted.filter((x) => x.type === 'failed').map((x) => [x.pendingId, x.error]), [['q3', gone.error], ['q4', gone.error]]);
+  assert.strictEqual(POSTED(h2), 0);
+});
+
+// a page that comes back after a reload has the quote it had, and the tab the newest messages alone
+test('a quote of a message the tab has not loaded: fetched by its id, in a chat and under a post', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(longChatWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  panel.webview._receive({ type: 'send', text: 'yes', pendingId: 'q1', quoteId: 'm1' }); await settle();
+  const sent = panel.webview.posted.at(-1);
+  assert.deepStrictEqual([sent.type, sent.pendingId, sent.message.quote.id, sent.message.quote.text], ['sent', 'q1', 'm1', 'older']);
+
+  ui.panels.length = 0;
+  const w = longChannelWorld(), h2 = start(w); ui.resolveSidebar(); await settle();
+  const ch = await openChannel(h2);
+  for (const [quoteId, text] of [['r1', 'reply one'], ['p1', 'first']]) {
+    ch.webview._receive({ type: 'send', text: 'agreed', pendingId: 'to ' + quoteId, target: { postId: 'p1' }, quoteId }); await settle();
+    const last = ch.webview.posted.at(-1);
+    assert.deepStrictEqual([last.type, last.pendingId, last.message.quote.id, last.message.quote.text], ['sent', 'to ' + quoteId, quoteId, text]);
+  }
+  assert.deepStrictEqual(w.posts[CHAN].find((x) => x.id === 'p1').replies.length, 4, 'both under their post');
+});
+
+test('a quote of a message the tab has not loaded, deleted since or not to be read: not sent, the second with a Retry', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = longChatWorld(), h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT);
+  const send = async () => {
+    panel.webview._receive({ type: 'send', text: 'yes', pendingId: 'q1', quoteId: 'm1' }); await settle();
+    const { type, error, retryable } = panel.webview.posted.at(-1);
+    return type === 'failed' ? [error, retryable] : type;
+  };
+  const posted = () => h.fetch.calls.filter((c) => c.method === 'POST' && c.path.includes('/messages')).length;
+  for (const status of [500, 429]) {
+    w.fail = refuse(M1_GET, status, 'GET');
+    assert.deepStrictEqual(await send(), ["Not sent: couldn't read the quoted message.", true]);
+  }
+  w.fail = refuse(M1_GET, 403, 'GET');
+  assert.deepStrictEqual(await send(), ['Not sent: the quoted message is gone.', false]);
+  delete w.fail;
+  const m1 = w.messages[PLAT].find((x) => x.id === 'm1');
+  m1.deletedDateTime = '2026-11-17T11:30:00Z';
+  assert.deepStrictEqual([await send(), posted()], [['Not sent: the quoted message is gone.', false], 0]);
+  delete m1.deletedDateTime;
+  assert.deepStrictEqual([await send(), posted()], ['sent', 1]);
 });
 
 
@@ -2146,6 +2387,160 @@ test('Retry of a refused message posts it, but not when he has sent the same wor
   assert.strictEqual(inChat('lunch?').length, 0);
   delete h.world.fail;
   assert.deepStrictEqual([(await send('p2', 'lunch?')).type, inChat('lunch?').length], ['sent', 1]);
+});
+
+// A page that comes back after a reload, or after the extensions restarted, holds a message its page before had sent,
+// and never heard what became of it
+const POSTED = (h) => h.fetch.calls.filter((c) => c.method === 'POST' && c.path.includes('/messages')).length;
+const minutesAgo = (n) => new Date(Date.now() - n * 60000).toISOString();
+
+test('a message nobody heard of since its page went: looked for in the chat, and never posted', async () => {
+  const { h, panel } = await chatTab();
+  const look = async (pendingId, text, ago) => { panel.webview._receive({ type: 'look', pendingId, text, ago: ago * 60000 }); await settle(); return panel.webview.posted.at(-1); };
+  h.world.messages[PLAT].unshift(msg('s2', 'me', minutesAgo(1), 'lunch?'), msg('s1', 'me', minutesAgo(9), 'hello &amp; bye'));
+  const got = await look('p1', 'hello & bye', 9);
+  assert.deepStrictEqual([got.type, got.pendingId, got.message.id, got.message.mine], ['sent', 'p1', 's1', true]);
+  assert.ok(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8').includes('hello & bye'), 'the files follow');
+  await h.api.conversations.poll('chat:' + PLAT);
+  assert.deepStrictEqual(panel.webview.posted.filter((x) => x.type === 'messages').at(-1).messages.map((x) => x.id), ['s2'], 'the tab holds it now');
+  assert.deepStrictEqual(await look('p2', 'lunch? ', 0.5), { type: 'failed', pendingId: 'p2', error: 'Not sent', retryable: true }, 'the same words from before it are not it');
+  assert.strictEqual((await look('p4', 'lunch?', 1)).message.id, 's2');
+  h.world.fail = refuse(new RegExp('^/chats/.*/messages\\?'), 500);
+  assert.deepStrictEqual(await look('p3', 'later', 1), { type: 'failed', pendingId: 'p3', error: 'Not sent (could not check whether the first try went out)', retryable: true });
+  assert.strictEqual(POSTED(h), 0);
+});
+
+test('the Retry of one not found looks again before it posts, by when it was first sent', async () => {
+  const { h, panel } = await chatTab();
+  const press = async (pendingId, text) => { panel.webview._receive({ type: 'send', text, pendingId }); await settle(); const x = panel.webview.posted.at(-1); return [x.type, x.pendingId, POSTED(h)]; };
+  for (const [pendingId, text] of [['p1', 'hello'], ['p2', 'lunch?']]) { panel.webview._receive({ type: 'look', pendingId, text, ago: 5 * 60000 }); await settle(); }
+  h.world.messages[PLAT].unshift(msg('s1', 'me', minutesAgo(4), 'hello'));   // Teams shows it late
+  assert.deepStrictEqual([await press('p1', 'hello'), await press('p2', 'lunch?')], [['sent', 'p1', 0], ['sent', 'p2', 1]]);
+});
+
+test("one Microsoft refused, looked for by the tab's page as it loads again: refused once more at his Retry, it is known not to have gone out", async () => {
+  const { h, panel } = await chatTab();
+  h.world.fail = (p, init) => (init.method === 'POST' && p.endsWith('/messages') ? new Response('{}', { status: 429, headers: { 'retry-after': '300' } }) : undefined);
+  const said = async (m) => { panel.webview._receive({ ...m, text: 'hello', pendingId: 'p1' }); await settle(); return panel.webview.posted.at(-1).error; };
+  const busy = 'Not sent: Microsoft is busy. Try again in 5 minutes.';
+  assert.deepStrictEqual([await said({ type: 'send' }), await said({ type: 'look', ago: 1000 }), await said({ type: 'send' })], [busy, 'Not sent', busy]);
+});
+
+test('one being looked for is not looked for twice, and is dropped as its tab closes', async () => {
+  const { h, panel } = await chatTab();
+  const list = (c) => c.method === 'GET' && c.path.startsWith(`/chats/${PLAT}/messages?`), before = h.fetch.calls.filter(list).length;
+  let answer; const gate = new Promise((r) => { answer = r; });
+  h.world.fail = (p, init) => (list({ method: init.method, path: p }) ? gate.then(() => undefined) : undefined);
+  const n = panel.webview.posted.length, look = (pendingId) => panel.webview._receive({ type: 'look', pendingId, text: 'hello', ago: 1000 });
+  look('p1'); await settle(); look('p1'); await settle();
+  assert.strictEqual(h.fetch.calls.filter(list).length - before, 1);
+  const logged = ui.out.length;
+  panel.dispose(); answer(); await settle();
+  assert.deepStrictEqual([panel.webview.posted.slice(n), ui.out.slice(logged)], [[], []]);
+});
+
+test("a message still on its way as the tab's page loads again, as in a window of its own: its own answer is the one", async () => {
+  const { h, panel } = await chatTab();
+  let answer; const gate = new Promise((r) => { answer = r; });
+  h.world.fail = (p, init) => (init.method === 'POST' && p.endsWith('/messages') ? gate.then(() => undefined) : undefined);
+  panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
+  panel.webview._receive({ type: 'ready' }); await settle();
+  const n = panel.webview.posted.length, said = () => panel.webview.posted.slice(n).map((x) => [x.type, x.pendingId]);
+  const look = async () => { panel.webview._receive({ type: 'look', pendingId: 'p1', text: 'hello', ago: 1000 }); await settle(); };
+  await look();
+  assert.deepStrictEqual(said(), []);
+  answer(); await settle();
+  assert.deepStrictEqual(said(), [['sent', 'p1']]);
+  await look();   // its answer came before the page that loads again could hear it
+  assert.deepStrictEqual([said(), POSTED(h)], [[['sent', 'p1'], ['sent', 'p1']], 1]);
+});
+
+test('a reply nobody heard of since its page went: looked for under its post, one not loaded too, and a post among the posts', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const w = longChannelWorld(), h = start(w); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  const look = async (text, target) => { panel.webview._receive({ type: 'look', pendingId: 'p', text, ago: 60000, ...(target ? { target } : {}) }); await settle(); const x = panel.webview.posted.at(-1); return x.type === 'sent' ? x.message.id : x.type; };
+  w.posts[CHAN].find((x) => x.id === 'p1').replies.unshift(msg('s1', 'me', minutesAgo(1), 'agreed'));
+  w.posts[CHAN][0].replies.unshift(msg('s2', 'me', minutesAgo(1), 'me too'));
+  w.posts[CHAN].unshift(msg('s3', 'me', minutesAgo(1), 'a post', { replies: [] }));
+  assert.deepStrictEqual([await look('agreed', { postId: 'p1' }), await look('me too', { postId: 'n1' }), await look('a post')], ['s1', 's2', 's3']);
+  assert.deepStrictEqual([await look('agreed'), await look('a post', { postId: 'p1' })], ['failed', 'failed'], 'each only where it was sent');
+  assert.strictEqual(POSTED(h), 0);
+});
+
+test('a reply not found, in a channel Teams has refused a post in since: no Retry', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openChannel(h);
+  h.world.fail = refuse(/\/messages$/, 403, 'POST');
+  panel.webview._receive({ type: 'send', text: 'a post', pendingId: 'p1' }); await settle();
+  panel.webview._receive({ type: 'look', pendingId: 'p2', text: 'agreed', ago: 60000, target: { postId: 'p1' } }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.at(-1), { type: 'failed', pendingId: 'p2', error: 'Not sent', retryable: false });
+});
+
+// ---- images he pasted, in a message he sends (note 310, "An image he pastes")
+const SHOT = { type: 'image/png', data: 'iVBORw==', width: 800, height: 400, size: 4 };
+/** Puts a message of his in the chat, just sent: "look", and an image of this many bytes. */
+function lookIn(h, id, bytes) {
+  const at = `/chats/${PLAT}/messages/${id}/hostedContents/1/$value`;
+  h.world.hosted = { ...h.world.hosted, [at]: { buf: Buffer.alloc(bytes), type: 'image/png' } };
+  h.world.messages[PLAT].unshift(msg(id, 'me', minutesAgo(0), `look<br><img src="https://graph.microsoft.com/v1.0${at}">`));
+}
+
+test('images he pasted go out with their message, one with no text too, and the page has the links Teams gives them', async () => {
+  const { h, panel } = await chatTab();
+  const send = async (pendingId, text, images) => { panel.webview._receive({ type: 'send', pendingId, text, images }); await settle(); return panel.webview.posted.at(-1); };
+  const bodies = () => h.fetch.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/messages')).map((c) => JSON.parse(c.body));
+  const { type, pendingId, message } = await send('p1', 'look', [SHOT]);
+  assert.deepStrictEqual([type, pendingId, message.images], ['sent', 'p1', [`https://graph.microsoft.com/v1.0/chats/${PLAT}/messages/${message.id}/hostedContents/1/$value`]]);
+  assert.match(fs.readFileSync(path.join(h.cacheDir, 'current.teams'), 'utf8'), /look\s+\[image\]/, 'the files say there is one');
+  assert.strictEqual((await send('p2', '', [SHOT, SHOT])).pendingId, 'p2');
+  assert.deepStrictEqual(bodies().map((b) => [b.body.content.replace(/<img[^>]*>/g, 'IMG'), b.hostedContents.map((x) => [x.contentType, x.contentBytes])]),
+    [['look<br>IMG', [['image/png', 'iVBORw==']]], ['IMG<br>IMG', [['image/png', 'iVBORw=='], ['image/png', 'iVBORw==']]]]);
+  await send('p3', ' ', []); await send('p4', '');
+  assert.strictEqual(bodies().length, 2, 'nothing to send');
+});
+
+test('one with images that may have gone out is known again by their sizes: his Retry finds it, and so does a page that comes back', async () => {
+  const { h, panel } = await chatTab();
+  const answer = async (m) => { panel.webview._receive(m); await settle(); const x = panel.webview.posted.at(-1); return x.type === 'sent' ? x.message.id : x.error; };
+  // Teams takes it but doesn't say so, and can't be asked at first; the same words with another image have gone out since
+  let asked = false;
+  h.world.fail = (p, init) => {
+    if (init.method === 'POST' && p.endsWith('/messages')) { lookIn(h, 'went', 4); lookIn(h, 'other', 5); return new Response('{}', { status: 500 }); }
+    return asked || !p.startsWith(`/chats/${PLAT}/messages?`) ? undefined : new Response('{}', { status: 500 });
+  };
+  const send = { type: 'send', pendingId: 'p1', text: 'look', images: [SHOT] };
+  assert.strictEqual(await answer(send), 'Not sent (no answer from Teams)');
+  asked = true;
+  assert.deepStrictEqual([await answer(send), POSTED(h)], ['went', 1]);
+  const look = (...sizes) => answer({ type: 'look', pendingId: 'of ' + sizes, text: 'look', ago: 5 * 60000, ...(sizes.length ? { images: sizes.map((size) => ({ size })) } : {}) });
+  assert.deepStrictEqual([await look(4), await look(5), await look(6), await look()], ['went', 'other', 'Not sent', 'Not sent']);
+  assert.strictEqual(POSTED(h), 1);
+});
+
+test('a one-to-one whose last message is found so is answered: it leaves Needs you', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const world = { chats: [one('d1', msg('m1', 'b', at('11:00'), 'Can you look?'))], messages: { d1: [msg('m1', 'b', at('11:00'), 'Can you look?')] } };
+  const h = start(world, { now: nowAt }); const view = ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, 'd1');
+  assert.deepStrictEqual(keys(view), ['chat:d1']);
+  world.messages.d1.unshift(msg('s1', 'me', minutesAgo(1), 'yes'));
+  panel.webview._receive({ type: 'look', pendingId: 'p1', text: 'yes', ago: 60000 }); await settle();
+  assert.deepStrictEqual(keys(view), []);
+});
+
+test('a channel clicked again before it has loaded keeps its new mention until it has', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(channelWorld()); const view = ui.resolveSidebar(); await settle();
+  h.api.mentions.flag(`channel:${TEAM}/${CHAN}`, 'mm'); h.api.sidebar.update({ teams: h.api.teamRows() });
+  let answer; const gate = new Promise((r) => { answer = r; });
+  h.world.fail = (p) => (p.includes(CHAN) ? gate.then(() => undefined) : undefined);
+  const mention = () => lastState(view).teams[0].channels[0].mention;
+  await openChannel(h); await openChannel(h);
+  assert.strictEqual(mention(), true);
+  answer(); await settle();
+  assert.strictEqual(mention(), false);
 });
 
 test('opening an already open channel clears its new mention', async () => {
@@ -2242,7 +2637,7 @@ test('someone added to the chat shows up in the open tab: title, header and @ li
   assert.ok(upd, 'the tab is told');
   assert.deepStrictEqual(upd.people.map((p) => p.name), ['Ben Carter', 'Mia Torres']);
   assert.strictEqual(upd.title, 'Ben, Mia', 'the page header follows the rename');
-  assert.strictEqual(panel.title, 'Teams', 'but the tab label stays the kind');
+  assert.strictEqual(panel.title, TITLE, 'but the tab label stays the kind');
   const n = panel.webview.posted.filter((x) => x.type === 'header').length;
   await h.api.conversations.poll('chat:' + PLAT);
   assert.strictEqual(panel.webview.posted.filter((x) => x.type === 'header').length, n, 'nothing new, nothing sent');
@@ -2712,7 +3107,7 @@ test('finding people and starting a chat opens its tab', async () => {
   await ui.commands['chirp.startChat']('u1', 'Nora Lane'); await settle();
   assert.deepStrictEqual(w.started.members.map((m) => m['user@odata.bind']), ["https://graph.microsoft.com/v1.0/users('me')", "https://graph.microsoft.com/v1.0/users('u1')"]);
   const panel = ui.panels.at(-1);
-  assert.strictEqual(panel.title, 'Teams', 'a chat opened from People is labelled by kind too');
+  assert.strictEqual(panel.title, TITLE, 'a chat opened from People is labelled by kind too');
   panel.webview._receive({ type: 'ready' }); await settle();
   assert.strictEqual(panel.webview.posted.find((x) => x.type === 'init').ref.id, '19:me_u1@unq.gbl.spaces');
 });
@@ -2799,12 +3194,29 @@ test('a tab restored active in a window that reports no focus makes no current.t
   assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t), 'made active again: the copy, focus or not');
 });
 
-test('a conversation the user opens in a window that reports no focus makes current.teams at its load', async (tt) => {
-  const c = clock(tt);
+test('a conversation the user opens in a window that reports no focus makes current.teams at its load, and at none after, clicked again too', async (tt) => {
+  const c = clock(tt), t0 = c.t;
   ui.focused = false; ui.panels.length = 0;
   const h = start(chatWorld()); ui.resolveSidebar(); await settle();
-  await openTab(h, PLAT);
-  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(c.t));
+  const panel = await openTab(h, PLAT);
+  assert.strictEqual(timeLineOf(currentOf(h)), timeLine(t0));
+  ui.view.webview._receive({ type: 'open', ref: { kind: 'chat', id: PLAT } });
+  c.t += 60000;
+  panel.webview._receive({ type: 'ready' }); await settle();   // its page loaded again
+  assert.deepStrictEqual([ui.panels.length, timeLineOf(currentOf(h))], [1, timeLine(t0)]);
+});
+
+test('a tab opened again as Teams is switched on, in a window that reports no focus, makes no current.teams at its load', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const opts = { workspaceState: memento(), restoreGraceMs: 20 };
+  const before = start(chatWorld(), opts); ui.resolveSidebar(); await settle();
+  await openTab(before, PLAT);
+  await ext.confirmStop(); ext.deactivate();
+  ui.focused = false; ui.panels.length = 0;
+  const h = start(chatWorld(), opts); ui.resolveSidebar(); await settle(60);
+  const [panel] = ui.panels;
+  panel.webview._receive({ type: 'ready' }); await settle();
+  assert.deepStrictEqual([panel.webview.posted.some((x) => x.type === 'messages'), panel.active, currentOf(h)], [true, true, null]);
 });
 
 test('a restored tab made active before its first load, in a window that reports no focus: that load makes current.teams, and spends the pick', async (tt) => {
@@ -3521,6 +3933,22 @@ test('a pasted image comes back as a data URI, fetched with the token; asked aga
   assert.strictEqual(h.fetch.calls.filter((c) => c.path === hostedPath('h1')).length, 1, 'from the cache');
 });
 
+test('a pasted image seen before a Sign Out is asked for again after it: whoever signs in next may not see it', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const image = async () => {
+    const panel = await openTab(h, PLAT);
+    panel.webview._receive({ type: 'media', id: 'm3', kind: 'image', index: 0 }); await settle();
+    const [a] = answers(panel);
+    return a.failed ? 'failed' : a.image;
+  };
+  assert.strictEqual(await image(), dataUri('image/png'));
+  await ui.commands['chirp.signOut'](); await settle();
+  h.world.hosted[hostedPath('h1')] = 403;
+  await ui.commands['chirp.signIn'](); await settle();
+  assert.strictEqual(await image(), 'failed');
+});
+
 test('a pasted image Graph refuses: failed, so the page keeps [image]', async () => {
   ui.focused = true; ui.panels.length = 0;
   const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
@@ -3608,6 +4036,37 @@ test('Open: a file from a temp folder, an image in the editor and a document wit
   assert.notStrictEqual(path.dirname(doc), path.dirname(shown[0]), 'each in a folder of its own');
   if (process.platform !== 'win32') assert.strictEqual(fs.statSync(path.dirname(doc)).mode & 0o777, 0o700, 'readable only by you');
   assert.ok(!fs.existsSync(path.join(h.dir, 'Downloads', 'plan.docx')), 'Open does not save to Downloads');
+});
+
+test('Open on a picture expands its tab over the other groups, and its Close brings them and the chat back', async () => {
+  ui.focused = true; ui.panels.length = 0; ui.executed.length = 0; ui.resetTabs();
+  const h = start(mediaWorld()); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT), group = require('vscode').window.tabGroups.all[0];
+  let expanded = false;
+  const fakes = {
+    'vscode.openWith': (uri) => { group.tabs.push({ input: { uri }, group }); },
+    'vscode.getEditorLayout': () => ({ orientation: 0, groups: [{ size: expanded ? 1000 : 500 }, { size: 500 }] }),
+    'workbench.action.toggleMaximizeEditorGroup': () => { expanded = !expanded; },
+  };
+  Object.assign(ui.commands, fakes);
+  try {
+    panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'image', index: 0, open: true }); await settle();
+    assert.deepStrictEqual([expanded, group.tabs.length], [true, 1]);
+    const n = panel.revealed;
+    await ui.commands['chirp.closePicture'](group.tabs[0].input.uri);
+    assert.deepStrictEqual([expanded, group.tabs.length, panel.revealed], [false, 0, n + 1]);
+    // a document, or a text file, opens as it did
+    panel.webview._receive({ type: 'saveMedia', id: 'm3', kind: 'file', index: 0, open: true }); await settle();
+    assert.strictEqual(expanded, false);
+  } finally { for (const id of Object.keys(fakes)) delete ui.commands[id]; ui.resetTabs(); }
+  const menus = require('../package.json').contributes.menus, { when, group: place } = menus['editor/title'].find((m) => m.command === 'chirp.closePicture');
+  const shown = new RegExp(/=~ \/(.*)\/$/.exec(when)[1]);
+  const at = ui.executed.find((x) => x[0] === 'vscode.openWith')[1].fsPath;
+  assert.ok(shown.test(at), at + ': its tab has the Close');
+  assert.ok(!shown.test('/home/me/pictures/pic.png'), 'no other picture\'s does');
+  assert.match(when, /^activeCustomEditorId == imagePreview\.previewEditor && /, 'nor a text file\'s from a chat');
+  assert.match(place, /^navigation/, 'beside the tabs, not in their … menu');
+  assert.deepStrictEqual(menus.commandPalette.filter((m) => m.command === 'chirp.closePicture').map((m) => m.when), ['false'], 'not in the Command Palette');
 });
 
 test('a file whose app could run it: its card offers no Open, and Open asked anyway fetches, writes and opens nothing; Download saves it', async () => {
@@ -4853,7 +5312,7 @@ test('Needs you ahead: a mention lands a group chat in Needs you; one run gets t
     assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:g', name: 'Ops', unit: 'message', kind: 'group', me: 'Sean Ahn', judge: true, part: 'teams', trigger: 'reason', messages: [
       { from: 'Ben Carter', time: '2026-11-17T11:50:00Z', text: 'Deploy moved to Thursday' },
       { from: 'Ana Silva', time: '2026-11-17T11:55:00Z', text: `@Sean the key is ${SHORT}, can you check?`, reason: true },
-    ] }]);
+    ], last: { time: at('11:40'), text: 'on it' } }]);
     assert.ok(h.fetch.calls.some((c) => c.path === '/chats/g/messages?$top=50'), 'the chat\'s newest 50');
     assert.deepStrictEqual(tldrIn(h, 'chat:g'), { lines: ['Ana asks you to check the key.', 'Ben moved the deploy to Thursday.'], count: 2, unit: 'message',
       to: '2026-11-17T11:55:00Z', at: '2026-11-17T12:00:05.000Z' });
@@ -5758,7 +6217,8 @@ test("Not for you: the filter on, the run judges Kim's message, marked; its sure
     const h = start(kimWorld(), { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => agents.calls.length > 0);
     assert.deepStrictEqual(agents.calls, [{ key: 'teams:chat:k', name: 'Kim Lee', unit: 'message', kind: 'oneOnOne', me: 'Sean Ahn',
-      judge: true, part: 'teams', trigger: 'reason', messages: [{ from: 'Kim Lee', time: at('11:50'), text: 'Thanks, that works', reason: true }] }]);
+      judge: true, part: 'teams', trigger: 'reason', messages: [{ from: 'Kim Lee', time: at('11:50'), text: 'Thanks, that works', reason: true }],
+      last: { time: at('11:40'), text: 'the keys are in the vault' } }]);
     // no delay: the row is in Needs you, and the badge counts it, until its verdict comes
     assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1]);
     release(); await until(() => foldKeys(view).length > 0);
@@ -5780,6 +6240,69 @@ test("Not for you: a question in Kim's message keeps her row up whatever the ver
     assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [['chat:k'], [], 1]);
     assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.up': 1 });
   } finally { agents.off(); }
+});
+
+test('Not for you: a one-to-one that asks nothing stays in Needs you, with the badge, until he reads it; the run is handed his last message (2026-12-24)', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'fyi' }) });
+  try {
+    const h = start(kimWorld('Here is the repo: https://example.com/r'), { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
+    assert.deepStrictEqual(agents.calls[0].last, { time: at('11:40'), text: 'the keys are in the vault' });
+    assert.deepStrictEqual([upKeys(view), needsNow(view).rows[0].preview, foldKeys(view), badge().value], [['chat:k'], 'Here is the repo: https://example.com/r', [], 1]);
+    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.up': 1 });
+    assert.ok(!('more' in folderOf(h).get('chat:k').verdict), 'kept with a thanks alone');
+    await openTab(h, 'k');
+    assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], [[], [], 0]);
+  } finally { agents.off(); }
+});
+
+test('Not for you: a link, then a thanks in a message of its own: the row stays up until he has read the link', async () => {
+  for (const read of [false, true]) {
+    ui.focused = true;
+    const agents = agentsStandIn({ answer: thanks });
+    try {
+      const w = kimWorld(); w.messages.k.splice(1, 0, kim('k1b', at('11:45'), 'https://example.com/repo'));
+      if (read) w.chats[0].viewpoint = { lastMessageReadDateTime: at('11:46') };
+      const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
+      await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
+      assert.strictEqual(folderOf(h).get('chat:k').verdict.more, read ? undefined : true);
+      assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], read ? [[], ['chat:k'], 0] : [['chat:k'], [], 1], `read: ${read}`);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('Not for you: a second thanks after a plain one goes to the fold too', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    let clock = nowAt();
+    const w = kimWorld(), h = start(w, { now: () => clock }), view = ui.resolveSidebar();
+    await until(() => foldKeys(view).length > 0);
+    const again = kim('k3', at('12:01'), 'thanks again!');
+    w.messages.k.unshift(again); w.chats[0] = Object.assign({}, w.chats[0], { lastMessagePreview: again });
+    clock += 3 * 60000;
+    await h.api.refresh();
+    await until(() => folderOf(h).get('chat:k').verdict.for === at('12:01')); await settle();
+    assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [2, [], ['chat:k'], 0]);
+  } finally { agents.off(); }
+});
+
+test("Not for you: the run is handed his last message with its secrets hidden, in a one-to-one and in a channel's thread", async () => {
+  const said = (id, time, extra) => msg(id, 'me', time, `the key is ${KEY}`, extra);
+  const oneToOne = kimWorld(); oneToOne.messages.k[1] = said('k1', at('11:40'));
+  const thread = hiddenMentionWorld(); thread.posts[CHAN][1].replies.push(said('r0', '2026-11-18T09:02:00Z', { replyToId: 'p1' }));
+  for (const [kind, w, now, time] of [['oneOnOne', oneToOne, nowAt, at('11:40')], ['channel', thread, at18, '2026-11-18T09:02:00Z']]) {
+    ui.focused = true;
+    const agents = agentsStandIn({ answer: thanks });
+    try {
+      const h = start(w, { now }); ui.resolveSidebar();
+      await until(() => agents.calls.length > 0);
+      assert.deepStrictEqual(agents.calls.map((c) => [c.kind, c.last]), [[kind, { time, text: `the key is ${SHORT}` }]]);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
 });
 
 test('Not for you: the filter off, no verdict is asked, and one kept leaves the row up, in the badge; on again it folds at once, with no run, and off again it is back', async () => {
@@ -6885,8 +7408,12 @@ test('One alert: a mention that comes into the channel tab in front of him is re
     try {
       const w = channelWorld(); w.channels[TEAM].push({ id: 'C2', displayName: 'other' }); w.posts.C2 = [];
       const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await settle(60);
-      // beside another channel's tab, as one with a draft stays open
-      for (const id of ['C2', CHAN]) { h.api.conversations.open({ kind: 'channel', teamId: TEAM, id }, { preserveFocus: true }); ui.panels.at(-1).webview._receive({ type: 'ready' }); await settle(); }
+      // beside another channel's tab, which its draft keeps open
+      view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: 'C2' } });
+      const beside = ui.panels.at(-1);
+      for (const m of [{ type: 'ready' }, { type: 'dirty', on: true }]) { beside.webview._receive(m); await settle(); }
+      await openChannel(h);
+      assert.strictEqual(beside.disposed, false);
       if (first === 'no focus') ui.focused = false;
       w.posts[CHAN].unshift(msg('p3', 'b', '2026-11-18T11:00:00Z', 'Sean, it is out', Object.assign({ replies: [] }, MENTION)));
       w.search = [{ resource: { id: 'p3', createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }];
@@ -6899,6 +7426,31 @@ test('One alert: a mention that comes into the channel tab in front of him is re
       assert.deepStrictEqual([channelAt(view), folderOf(h).get(CHAN_KEY).read], [false, '2026-11-18T11:00:00Z'], first);
       await until(() => chanVerdict(h)); await settle();
       assert.deepStrictEqual(upKeys(view), [], `${first}: out as its verdict comes`);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test('One alert: a mention in a channel on screen beside the tab he is in keeps its row and its @ until he goes to it (2026-12-24)', async () => {
+  for (const how of ['it came later', 'brought back']) {
+    ui.focused = true; ui.panels.length = 0;
+    const agents = agentsStandIn({ answer: unsure });
+    try {
+      const w = how === 'brought back' ? mentionWorld() : channelWorld();
+      const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await settle(60);
+      view.webview._receive({ type: 'open', ref: { kind: 'channel', teamId: TEAM, id: CHAN } });
+      const panel = ui.panels.at(-1);
+      if (how === 'brought back') { panel._setView(true, false); h.api.conversations.tabs.get(CHAN_KEY).picked = false; }
+      panel.webview._receive({ type: 'ready' }); await settle();
+      if (how === 'it came later') {
+        panel._setView(true, false);
+        w.posts[CHAN].unshift(calling('p3', '2026-11-18T11:00:00Z')); w.search = found('p3');
+        await h.api.conversations.poll(CHAN_KEY); await pass(h);
+      }
+      await until(() => chanVerdict(h)); await pass(h);
+      assert.deepStrictEqual([channelAt(view), upKeys(view), folderOf(h).get(CHAN_KEY).read || null], [true, [CHAN_KEY], null], how);
+      panel._setView(true, true); await settle(60);
+      assert.deepStrictEqual([channelAt(view), upKeys(view)], [false, []], how + ': gone to');
       h.api.dispose();
     } finally { agents.off(); }
   }

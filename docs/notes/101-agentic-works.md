@@ -102,8 +102,8 @@ log` and `git blame` work on the `parts/` paths (a first import that left each f
 new path was redone this way). Commit
 SHAs inside Agentic Works differ from the originals'; messages, authors and dates are kept. The layout
 is built so that **a future part is one more folder** under `parts/`, with nothing else edited by hand *(Sean)*. Today
-a new part also needs its suite's line in the Makefile's `test-each` and, for a side bar view, its container in
-`src/sideBar.js` (`CONTAINERS`) and `src/extension.js` (`SIDE_BAR_PARTS`):
+a new part with a side bar view also needs its container in `src/sideBar.js` (`CONTAINERS`) and `src/extension.js`
+(`SIDE_BAR_PARTS`):
 
 ```
 agentic-works/
@@ -156,7 +156,8 @@ the parts: it reads every `parts/*/part.json` and that part's `package.json`, an
   other commands, the walkthrough and two default settings ([note 105](105-markdown.md)) as well;
 - `when: config.agenticWorks.<id>.enabled && !agenticWorks.<id>.failed` added to each part's views, menu entries (the Command
   Palette's included) and keybindings, combined with any `when` the part already has (view containers take no
-  `when`: VS Code hides one whose views are all hidden);
+  `when`: VS Code hides one whose views are all hidden). `!agenticWorks.off` came with it on 2026-12-24
+  ([a folder VS Code doesn't trust](#a-folder-vs-code-doesnt-trust-2026-12-24));
 - one `agenticWorks.<id>.enabled` setting per part, `true` by default, titled from `part.json`, collected in a first
   settings section titled Agentic Works (switches in part order, so they list before everything else, then, since
   1.1.51, Agentic Works' own settings: `OWN_SETTINGS` in the script,
@@ -253,9 +254,9 @@ a company gateway, which a refused key undoes. The order and each step's signal:
 | Sign in to <the profile> (`steps.signIn`; `companySignIn`) | company file's `signIn`; Agents on | `perch.companySignedIn`, or Not Now |
 | Connect Claude (the company's `steps.gateway` name with a gateway) | Agents on | `perch.gatewayReady` or `perch.claudeConnected`, or Not Now |
 | Sign in to GitHub | with a company file after Connect Claude, else fifth; Pull Requests on | `kestrel.signedIn` |
-| Connect your tools (`steps.tools`) | company file lists `mcpServers` | `agenticWorks.toolsConnected`, or Not Now |
-| Sign in to Teams | Teams on | `chirp.signedIn` |
-| Connect Jira and Confluence | Jira on | `jay.signedIn` |
+| Connect <the tool's name>, a step for each tool (`tool:<its id>`) | company file lists the tool (`mcpServers`) | the tool's row is connected, or Not Now |
+| Sign in to Teams | Teams on, and no tool's step standing for it | `chirp.signedIn` |
+| Connect Jira and Confluence | Jira on, and no tool's step standing for it | `jay.signedIn` |
 | Search your code by meaning | Agents on | the codebase search choice, or Not Now |
 | Choose your parts | always | a switch, Done or All settings |
 
@@ -267,10 +268,11 @@ once, finished for good*, in the follow-ups).
 *Since 2026-12-18 there is no Talk step (Talk to Claude or Codex, `steps.talk`, done by `perch.messageSent`), on the
 page or in VS Code's walkthrough: No talk step, in the follow-ups.* *Since 2026-12-21 there is no secrets step
 either: A step for the secret check, in the follow-ups.* The email and skill pack steps came later (in the follow-ups
-too). With a company file the order is email, the company's sign-in, Claude, GitHub, skill pack, tools, Teams, Jira,
-code, parts, the sign-in only when the file names its profile (`signIn`); GitHub was first, before the email, until
-2026-12-19 ([note 821](821-company.two-claude-profiles.md)). Without one it is Claude, skill pack, Teams, Jira,
-GitHub, code, parts.
+too). With a company file the order is email, the company's sign-in, Claude, GitHub, skill pack, the tools in the file's
+order, Teams, Jira, code, parts, the sign-in only when the file names its profile (`signIn`); GitHub was first, before
+the email, until 2026-12-19 ([note 821](821-company.two-claude-profiles.md)), and until 2026-12-24 one step, Connect
+your tools, held every tool (*Each of the company's tools is a step of its own*, in the follow-ups). Without one it is
+Claude, skill pack, Teams, Jira, GitHub, code, parts.
 VS Code's walkthrough is kept as the fallback on the Welcome page. It is Agentic Works' own
 (`contributes.walkthroughs` in agentic-works.contributes.json, the one contribution point only Agentic Works may use),
 so it also sits on VS Code's Welcome page; **Agentic Works: Get Started** opened it until 0.5.0, and opens the page
@@ -486,6 +488,81 @@ opened the old view by name, which undid the click.
 - **For Sean to check, live** (a build with this in): the side bar at its narrowest, then each activity bar icon in
   turn, ours and the Explorer: each switches and stays. Then a drag shut: it still comes back on the same view.
 
+### A folder VS Code doesn't trust (2026-12-24)
+
+Sean, 2026-12-24, on somebody's first run of a company's build: "on first run, it showed empty screen. however, tehre
+was no way to make the trust folder message coming up"; then "yes, as you recommend" to this and to a note in the
+window an installer opens early ([note 810](810-install.installer.md#a-note-in-the-early-window-2026-12-24)). Built on
+`works8`, from local main at `ee6b3eba`, merged locally into main in `376740ca` and included in 1.1.58.
+
+**Why it happened** *(seen, VS Code 1.148)*: in a folder VS Code doesn't trust (its Restricted Mode), an extension that
+doesn't declare `capabilities.untrustedWorkspaces` is off. So Agentic Works showed nothing at all there: no icon and no
+word. VS Code used to ask about a new folder, once. Since 1.126 it asks nothing by itself
+(`security.workspace.trust.startupPrompt` is `never`): there is only its thin banner, which a person's own settings may
+have turned off. Every new folder opened in Agentic Works' VS Code starts so, on Linux as on a Mac.
+
+**What changes:**
+
+- **Agentic Works says that it is off.** In such a window it has one icon, AI, whose view is titled "Agentic Works is
+  off" (a company's title in its place), says why, and has a button, **Trust This Folder…**, for VS Code's own page.
+- **Everything else stays off.** No part starts, nothing is fetched, and nothing in the folder is read.
+- **Once the folder is trusted, everything starts at once**, in the same window and as at any other start: the icons,
+  Get started while it has a step left, and any tab of ours VS Code had brought back, which waits until then.
+
+**How** *(my calls)*:
+
+- **VS Code starts Agentic Works there** because `agentic-works.json` declares `untrustedWorkspaces` as `limited`.
+  `activate` then goes to `src/off.js` rather than on. That reads the company file in the home, for its title, and
+  nothing else. Its notice up, it closes the note an installer may have left in the window
+  ([note 810](810-install.installer.md#a-note-in-the-early-window-2026-12-24)).
+- **A context key of ours, `agenticWorks.off`,** is set in such a window only. The parts' views, menus, palette entries
+  and keybindings carry `!agenticWorks.off` beside their switch, and so do Agentic Works' own palette commands and its
+  walkthrough (`scripts/build-manifest.js`, `agentic-works.contributes.json`).
+- **Not VS Code's `isWorkspaceTrusted`.** It is false for a moment at every start, in a trusted folder too: a view that
+  carries it is hidden then, and the side bar goes to the Explorer and stays there. `!isWorkspaceTrustEnabled ||
+  isWorkspaceTrusted` did the same *(both seen, frame by frame)*. With a key of ours a start in a trusted folder is as
+  it was. In the other folder our five icons show for a second or two, until Agentic Works has started and set the key.
+- **A second key, `agenticWorks.offNotice`,** shows the notice's view (`agenticWorks.notice`, in the AI container). It
+  is set before the first key and cleared after it, so that container always has a view. With one key it had none for a
+  moment, and the side bar went to the Explorer. The folder may be trusted between the two keys: what was asked for last
+  holds, so nothing stays hidden.
+- **The walkthrough has `isWorkspaceTrusted` as well.** VS Code opens a new extension's walkthrough by itself as it
+  installs it, before that extension has run and so before our key is set. "Get started with Agentic Works" came up
+  beside the notice, and its buttons did nothing *(seen)*. It is no view of the side bar, so the moment at a start does
+  it no harm.
+- **The notice opens by itself** at every start in such a window, until the person goes to another view or closes the
+  side bar there. From then on it waits behind its icon. `SideBarMemory` keeps that, in a record of its own
+  (`agenticWorks.off.last`), which is cleared once the folder is trusted in that window. An editor tab that had the
+  focus gets it back.
+- **VS Code's page has the last word.** The button opens it (`workbench.trust.manage`; a dialog in the middle of the
+  window on 1.148), and its own Trust button does it. An extension can't put the question itself:
+  `requestWorkspaceTrust` is a proposed API. The page isn't opened by itself. VS Code closes the dialog as soon as Get
+  started opens behind it.
+- **The start waits for the other extensions,** 3 s at most. VS Code tells Agentic Works of the trust first, and turns
+  on what it had left off (Claude Code, ChatGPT) about 0.1 s later. The Agents part looks for those as it starts, so
+  the start waits for VS Code to say that its extensions have changed.
+- **Edit and Preview on a Markdown file work there too.** Agentic Works' default setting that opens one in the preview
+  holds in such a window, so the way back to the text has to.
+
+**Left:**
+
+- In a window without a folder that VS Code doesn't trust (`security.workspace.trust.emptyWindow` off), the notice says
+  "this folder" all the same.
+- **Don't Trust**, pressed on VS Code's page in a window that was trusted, stops everything and brings the notice up
+  *(seen)*. Our tabs stay in that window, but VS Code drops them once it is quit, as it did before this.
+
+**Tests:** `test/off.test.js`, through Agentic Works' own `activate` with two fake parts (nothing starts, the two keys
+and their order, trust that comes between them, the notice's opening and its record, the start on trust, a window
+closing in between); `test/manifest.test.js` (what the manifest shows while the key is set, and `isWorkspaceTrust…` on
+the walkthrough only); `test/sideBar.test.js` (a record of its own). 73 deliberate breaks of the code, one at a time:
+each fails one of them.
+
+**Checked** in VS Code 1.148 on Linux, on a hidden display and in a home of its own: a first start, a quit and a second
+one, a reload, the notice left for the Explorer and gone back to, and Trust. Then a trusted folder's start, cold and
+after a reload, with Get started finished and unfinished: its icons and side bar go through the same steps as 1.1.57's.
+Agentic Works was also installed while a window was open on an untrusted folder: the notice came, and no walkthrough,
+which can be opened once the folder is trusted. Not tried on a Mac.
+
 ### Links between parts, for now
 
 The existing links keep working unchanged, because the commands keep their names (as the files did until 1.1.47,
@@ -538,16 +615,42 @@ off. *(build)*
 
 ### Tests and packaging
 
-`make test` runs each part's existing suite from its folder (Perch's and Repos' `make test-offline`, the others'
-`make test`; Perch's `make test`, with one tiny live turn through each agent, is `make test-live` here), plus Agentic
+`make test` runs each part's existing suite from its folder (Perch's and Repos' `test:offline` script, the others'
+`test`; Perch's `make test`, with one tiny live turn through each agent, is `make test-live` here), plus Agentic
 Works' own tests: the manifest (a fresh build equals the checked-in one; no duplicate ids; every view and menu of a part
 carries its `when`), starting and stopping parts, and isolation; and since then the tests of the scripts in `.github/`.
-Adding a part: its folder with `part.json` under `parts/` and its suite's line in the Makefile's `test-each`, then
-`make manifest` and `make test`. `make package` builds one `.vsix`; `make install` symlinks Agentic Works into the
-extension folders as `agenticworks.agentic-works-<version>`, the pattern
-Perch uses. Agentic Works starts at version 0.1.0. `make deps` runs `npm ci` against the checked-in root lockfile, then in
-each part. The package test (`make test-package`, which packages first) is outside `make test`, which must not need
-a built artifact.
+Adding a part: its folder with `part.json` under `parts/`, then `make manifest` and `make test`. `make package` builds
+one `.vsix`; `make install` symlinks Agentic Works into the extension folders as `agenticworks.agentic-works-<version>`,
+the pattern Perch uses. Agentic Works starts at version 0.1.0. `make deps` runs `npm ci` against the checked-in root
+lockfile, then in each part. The package test (`make test-package`, which packages first) is outside `make test`, which
+must not need a built artifact.
+
+**The test files run side by side (2026-12-25)** *(Sean: "it seems make test takes more than 7m. is it possible to
+parallelize the tests without thread-safety worries?", and "yes" to the design below)*. One after another, the 316
+files took 429 s on a 20-core machine; 8 at a time they take about 75 s.
+
+- **`test/runAll.js` runs them all from one queue.** Each file is a process of its own, as it was before, so they
+  share no memory. The list is made from what is there: the root's test files, those of the scripts in `.github/`, and
+  each part's `test:offline` script, or else its `test`, taken apart into one command for each file. A script it can't
+  take apart, or that names a file that isn't there, fails the run rather than run fewer tests.
+- **Eight at a time**, or half the cores where that is fewer. More is no faster: Teams' `host.test.js` alone takes some
+  75 s, and at 16 or 20 at a time the run took as long. The biggest files start first, so that none is left to run
+  alone at the end. `make test JOBS=<n>` says how many. *(the numbers are my call)*
+- **As strict as before.** One file that fails fails the run, with no second try, and so does something left in the temp
+  folder. All the files run even after one fails: the failed ones' output comes last, and their names at the very end.
+  A file's output is printed whole as it ends.
+- **A test that fails only on a busy machine is mended, not run alone or tried again.** With every core kept busy by
+  something else, and with two whole runs at once, four files did, with nothing broken in what they test:
+  - `codeservice_test.py` emptied its switches file before it filled it, and a poll in between read it as broken: it
+    replaces the file whole. Its indexers, at the lowest priority on purpose, got no turn within its limits: once that
+    priority has been checked, it runs them at the normal one.
+  - `toolSecrets.test.js` timed by the clock what only computes: its limits are in processor time.
+  - Agents' `host.test.js` counted the open tabs after the 60 ms in which more of them open *(found by the works2
+    session)*: it now knows the restored one by itself.
+  - Teams' `host.test.js` waited 30 ms for a file to be written: it now waits as long as one is. It takes 76 s by
+    itself, so the most a Teams test file may take is 300 s, not 120.
+- `make test` still brings the parts' packages up to date first (`npm install`), now for every part. Built on
+  parallel-tests, merged locally into main in `1bea74b8` and included in 1.1.58.
 
 **Every test's report reaches the runner (2026-12-15)** *(Sean, to the works session's recommendation: "do as you
 recommend")*. Email, Jira, PRs and Teams run their files under `node --test --test-force-exit`, which ends a file's
@@ -894,7 +997,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     with Claude Code at user scope, as `claude mcp add` would. Ticked when every row is connected, or **Not Now**.
   - **One sign-in, two uses:** a company installer can point Teams' and Jira's token-file settings at the files
     the matching MCP servers' sign-ins write. Those steps then tick by themselves after *Connect your tools*; with a
-    company file, their buttons run the matching tools row instead of the part's own sign-in.
+    company file, their buttons run the matching tools row instead of the part's own sign-in. *(Since 2026-12-24 Get
+    started has one step for such a sign-in, the tool's: Each of the company's tools is a step of its own, below.)*
   - **A company installer layered on Agentic Works'** must never pass `--yes` (it would answer "uninstall the standalone
     four?" for the user), and should refuse a machine it wasn't meant for rather than migrate it.
   - Also: the installer installs `git` explicitly, when `git --version` doesn't run (note 810, step 4a).
@@ -1105,7 +1209,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     (default "Connect your tools"), and, since 0.5.1, `steps.talk` (e.g. "Talk to <the gateway's name>"; default
     "Talk to Claude or Codex") *(Sean, 2026-11-24)*, still read but shown nowhere since 2026-12-18 (*No talk step*,
     below). Without a company file: "Get started with Agentic Works" and Agentic Works' own step names. The
-    repo names no company; the guard test still applies.
+    repo names no company; the guard test still applies. *Since 2026-12-24 `steps.tools` names the tools' row on the
+    Connections page alone: here each tool's step goes by the tool's name.*
   - **Steps and order:** with a company file: GitHub, the gateway (the company's only: key field in place), Talk to
     Claude or Codex, Connect your tools (when it lists servers), Teams, Jira, Search your code, Choose your parts.
     Without one: Connect Claude (subscription, gateway, API key, Bedrock inline), Talk to Claude or Codex, Teams, Jira,
@@ -1144,8 +1249,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       search's setting are Agentic Works' own.
     - *Done is kept.* A step once done stays done, in globalState `agenticWorks.getStarted.done`, as VS Code keeps a ticked
       walkthrough step (`perch.messageSent` is per window). Not Now, Turn On and Settings on the page run the
-      walkthrough's own commands, so its `onCommand:` ticks follow. Choose your parts ticks on a switch, Done or All
-      settings.
+      walkthrough's own commands, so its `onCommand:` ticks follow *(they don't, seen in VS Code 1.148.0 on 2026-12-24:
+      see* As they were *in the follow-up on the company's tools, below)*. Choose your parts ticks on a switch, Done or
+      All settings.
     - *The page.* An editor tab, view type `agenticWorks.getStarted`, title **Get started**, one at a time, kept alive when
       hidden (`retainContextWhenHidden`), not brought back after a reload (no serializer, as Connect Your Tools).
       Heading `Get started with <title>` (`Agentic Works` without a company file or `title`). The first step shown that isn't
@@ -1158,7 +1264,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       file without a gateway keeps the company order, and its Claude step offers every way, as the panel does.
     - *Steps in place.* GitHub: Sign in, or with a login "Signed in as …" and Add Another Account; the step waits while
       gh's terminal is open. Teams and Jira with a tools row for their token file: that row, shown and signed in in the
-      step, without opening Connect Your Tools. Teams otherwise runs its own sign-in (the browser) and waits for
+      step, without opening Connect Your Tools *(since 2026-12-24 only with the tools' steps left out, `stepsOff`: the
+      tool's own step stands for theirs otherwise)*. Teams otherwise runs its own sign-in (the browser) and waits for
       `chirp.signedIn`. Jira otherwise: the site, email and API token form in place, through `jay.signInWith`; with a
       token file of its own and no row, Jira's own Sign In. Choose your parts: a switch per part, written at the user
       level (Agents' stop question may put it back; the page follows the setting), Done, and All settings.
@@ -1376,7 +1483,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       once its row is connected)*.
     - *The Skills list:* one row first, above the skills' header, "<company>'s skill catalog", `via <server name>`, and
       "not connected yet" while on and not in `~/.claude.json`, or "still in Claude Code" while off and an entry of
-      that name is there; dimmed when off; no file to open.
+      that name is there (those words before the server's name since 2026-12-24, below); dimmed when off; no file to
+      open.
     - *The switch* writes the choice and runs `agenticWorks.applySkillCatalog` (Tools.applyCatalog). Off: Agentic
       Works' own entry is taken out of `~/.claude.json` (`claudeMcp.unregister`: only an entry equal to the one it
       registers with the saved token; another of that name is left), the token kept, and no check, new token or
@@ -1406,6 +1514,14 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       or `{ error }` (no token yet, an HTTP status, no answer in 10 s, not a list). Never logged with the token. The
       Agents part asks once a window, when the catalog is on and its list is first shown; ↻ asks again, and so does
       turning the catalog on. Until the answer comes the node says "Loading…".
+    - *Claude's models, kept beside it (2026-12-24)* *(found while mending the model lists,
+      [note 213](213-agents.quality-and-open-work.md), "Backend-correct tabs", 7; built on own-cloud, from local main at
+      `0af4f498`, merged locally into main in `87c64362` and included in 1.1.58)*: a window whose Agents sidebar is open
+      as it starts asks for Claude's models and, a moment later, for these skills. Until now one counter told a late
+      answer of either list from the latest ask (`catalogGen`, since 1.1.44), so asking for the skills dropped the
+      models: a tab on `~/.claude` or an API key offered "default" and no other model until **Agents: Refresh Model
+      Lists**, which in turn dropped skills still on their way. The skills' ask has no counter now: its own "Loading…"
+      says whether its answer is still waited for (`fetchCatalogSkills`).
     - *The tree:* the catalog's row is the node, named "<company>'s skills", with its one switch. On, it opens on its
       groups (by each skill's `category`; none, "other"), each with its count: those `open` names first, in that order,
       then the rest by name. Every group starts closed *(Sean, 2026-12-19: "when you open up the skills tab, by defualt
@@ -1431,6 +1547,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       closed at first; under it a skill goes by its own name, the whole one on hover. The user's own, the folder's and
       the company's copied skills stay rows of their own *(my call)*. The search finds skills in closed nodes, each
       shown under its node. What is open is kept for the window.
+    - *Agentic Works' own three under a node too (2026-12-24)* *(Sean: "i have 3 agentic works skills, can we do the
+      tree structure as well"; built on own-skills-node, merged locally into main in `59ec99cb` and included
+      in 1.1.58)*: `agentic-works-items`, `-search` and `-topic` are under **agentic-works**, the first of the
+      nodes, closed at first, as items, search and topic, the whole name on hover. Only the names it ships go there:
+      a skill of the user's own that begins so stays a row, as does a folder's copy *(my call)*.
     - *claude.ai's skills once each (2026-12-24)* *(my call)*: Claude Code keeps a synced copy for each account signed
       in on the machine (`~/.claude/skills/synced/<account>`), so with three accounts each skill was listed three times.
       The list shows a name once, from the account synced last. It doesn't tell which account a chat runs on, so a skill
@@ -1439,6 +1560,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       ordinary row with its switch, `core` beside one on by default, among the user's skills. The header line ("…'s
       skills · N of M on", All on, All off) is gone: the skills a company copies aren't its catalog *(Sean: "do we need
       the greyed second line?")*.
+    - *The catalog's own name stays in sight (2026-12-24)* *(found while giving a company's tool a longer, clearer name,
+      Sean: "do as you suggest"; built on email-box-and-skills-row, merged locally into main in `6764f4a6` and included
+      in 1.1.58)*: its row says "not connected yet · via <server name>", until then the other way round, and where the
+      side bar has no room for all of it that line is cut at its end, the row's own name last of all. The line never
+      gave way before. With a server's name of 21 characters it left one letter of the row's own in a side bar 314 px
+      wide, and at 250 px it pushed the switch out of sight. The words "not connected yet" are on hover too, as the
+      server's name was *(my calls)*. A connected row, or one with room for all of it, takes the room it did.
 
 - **An email step that the company's sign-ins get — Built (0.5.7)** *(Sean, 2026-11-25: the gateway's sign-in
   window asked for the address; "can we have email entry box in the walk through?", the domain prefilled, and "as a
@@ -2295,7 +2423,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   Confluence view, My pages and the space's page tree each have a head with an expand arrow, as a row has. When jay
   0.2.9 moved the ticket key closer to the arrow (an 8 px box with -3 px after it, made up by the row's 6 px gap), a
   head, which had no gap, began its name on its own arrow. A head now has the row's gap, so its arrow stands clear
-  and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed.
+  and its name starts where a top-level page's title does, as a throwaway VS Code 1.148 showed. *Needs you's head, in
+  the view since 1.1.41, had the same fault on both sides until 2026-12-25. Since that day the space's head picks the
+  space too: [note 420](420-confluence.design.md), "The space is picked in its folder".*
 - **When a connection is lost — Surveyed, 2026-11-29; Stage 1 built (1.1.23)**
   *(Sean, 2026-11-29: "now per service that needs connection, when a connection is lost, what's the behavior? do we
   have an easy way to reconnect?")*.
@@ -2359,7 +2489,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   `your.name@<domain>` in grey, takes the focus whenever the step opens, and a bare name gets `@<domain>` on Save.
   A company file can show its own format instead: `email.example` ("your.name for one company, but first.last for
   another"); a bad one is ignored with a note. A state refresh no longer moves steps that are already in place,
-  which took the focus out of a box being typed in.
+  which took the focus out of a box being typed in. *Until 2026-12-24 the box had the browser's own look, short, and
+  white in a dark theme: the page's rule for its boxes named text and password ones, not an email one (seen in VS Code
+  while checking the tools' steps; Sean: "do as you suggest"; built on email-box-and-skills-row, merged locally into
+  main in `6764f4a6` and included in 1.1.58). The Account email box on Add a Profile (note 230) had the same fault,
+  fixed on 2026-12-25.*
 - **A company's own words in a step's details — Built (0.5.16).** *(Sean, 2026-11-25: at his company a newcomer makes
   their own GitHub account, then asks its git admins for access; "how will it work with the walkthrough?")* The
   GitHub step ticks on any `gh` login, so a new account signs in at once; repo access is the admins' and shows only as
@@ -3219,7 +3353,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   revealed again with focus, so the keyboard stays in it. *(my calls: only a step really done (its signal), not
   Not Now; nothing for steps done before the page first showed its state, so opening the page or restarting VS Code
   never moves the side bar; nothing for a part that is off.)* *(Since then the skill pack step, 1.1.38, and the
-  company's sign-in step, 1.1.50, show Perch too; Talk is gone, 1.1.47.)*
+  company's sign-in step, 1.1.50, show Perch too; Talk is gone, 1.1.47; and a tool's step that stands for Teams' or
+  Jira's shows that part's view, built on tool-steps, merged locally into main in `1accb89a` and included in 1.1.58.)*
 - **A refused gateway key is said — Built (1.1.2)** *(Sean, 2026-11-27: "Hello" in the first Claude tab only showed
   Working…; the gateway had answered every request 401 "Key is blocked", and Claude Code retried for three minutes)*.
   The relay reads the body of a 401 or 403 as it passes (the response still reaches Claude Code unchanged) and gives the
@@ -3566,6 +3701,59 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   included in 1.1.56)*. The + list has the five most recent closed sessions under its profiles, and **All sessions…**
   for the rest; the clock is gone, and `Agents: Sessions…` is in the ⋯ menu
   ([note 221](221-tab.new-fork-and-copy.md#the-list)).
+- **All sessions… in the + list's own place** *(Sean, 2026-12-24, of VS Code's box at the top of the window: "ugly. can
+  we do in place?"; built on sessions-in-place, merged locally into main in `18a8c5d2` and included in 1.1.58)*. The +
+  list turns into a search box and the folder's sessions, each opened, renamed or deleted in its row; ‹ goes back.
+  `Agents: Sessions…` opens the same when a chat tab is in front ([note 221](221-tab.new-fork-and-copy.md#the-list)).
+- **Each of the company's tools is a step of its own in Get started** *(Sean, 2026-12-24: "we said during walkthrough
+  steps, having [his company's] tools group and child steps in there is confusing and we would make them independent
+  steps. however, that did not happen"; built on tool-steps, merged locally into main in `1accb89a` and included
+  in 1.1.58)*:
+  - *Before:* one step, Connect your tools, held a row for each tool, and was done with the last of them. Where a tool
+    keeps Teams' or Jira's sign-in, that part's step came after it and showed the same row a second time.
+  - *Why it was still so:* on 2026-12-21 he wrote "connect your tools during walkthrough or maybe in connections page,
+    they don't have to be in anohter group visually, right?". It was taken as the look alone: the rows lost their boxes
+    (included in 1.1.52) and stayed in the one step.
+  - *Now:* a step for each tool (`tool:<its id>`), where that one stood, in the company file's order, named Connect and
+    the tool's `name` (its id without one). It is like any other step: its own controls, Not Now and details, done once
+    its own row is connected. `tools` in `stepsOff` leaves all of them out, and the company's `tools` note heads each
+    one's details.
+  - *One sign-in, one step (my call):* a tool whose sign-in is Teams' or Jira's too (its `doneWhen.file` is the part's
+    `signIn.tokenFile`) stands for that part's step, which isn't shown and doesn't count toward the finish. Its details
+    say so, with the company's note for that part, and once done it shows that part's view in the side bar. With the
+    tools' steps left out, the part's own step is there, the tool's row in it, as before.
+  - *Moving on:* once a tool's step is done, the step that opens next comes into view, and a tool's has the focus on its
+    first control, as the rows did inside the one step ([note 110](110-connections.md#tools), *How far along, and the
+    next row*). Nothing moves while the user is in another step, and no focus is taken while the page hasn't it *(my
+    calls)*.
+  - *Details:* one text, `media/getstarted/tools.md`. Its paragraphs marked `{{if …}}` show only for a tool they are
+    true of: how it signs in (`connect.kind`), whether it is downloaded first, which part it signs in
+    (`paragraphsFor`, `src/stepDetails.js`).
+  - *A record from an earlier build* has one mark for the tools, `tools`. Each tool's step takes it, once, but not a
+    tool that now stands for a part's step nobody had done or put aside *(my call)*. A tool the company adds later is
+    not done.
+  - *As they were:* Connect Your Tools and the Connections page have the tools in one list, the page's row still named
+    by `steps.tools`. VS Code's own walkthrough has one step for them, its steps being fixed when Agentic Works is
+    built. It ticks when the last tool is connected while it is open, or by its own Not Now. The page's Not Now never
+    ticked it: VS Code doesn't count a command that an extension registers and runs itself, nor what was done before
+    that walkthrough was first opened in the window (tried in 1.148.0, with no start page). So a tool's Not Now no
+    longer runs `agenticWorks.toolsNotNow`. The page's other steps still run their commands, which tick nothing there
+    either.
+  - *The cursor stays in the token box* *(found in Chrome while checking this; so since 2026-11-24)*: each update put
+    every tool's row in the page anew, which took the cursor out of the box being typed in, so that after a wrong token
+    the next one went nowhere. A row is moved now only when it is out of its place, in Connect Your Tools and on the
+    Connections page too (`ToolsList`, `src/toolsRows.js`).
+  - *Jira's step ticked by itself, left* *(found in VS Code while checking this)*: with `jira.signIn.tokenFile` set, the
+    Jira part says it is signed in (`jay.signedIn`) at its start, before it has read that file, so its own step was
+    ticked from the first start with nobody signed in. Where a tool stands for that step, this no longer shows. Where
+    none does, it still happens.
+  - *Checked:* the offline tests, with 141 simple breaks tried on them, each caught. The real host and page in Chrome,
+    with real keys and clicks and stand-ins for the tools: the whole way through at 1000, 700 and 420 px (a wrong
+    token, the right one, then each sign-in, one with the browser in front); and at 1000 px, Not Now on each tool,
+    sign-ins already saved, and tools done while the user is in another step. All of Agentic Works in VS Code 1.148.0,
+    with no network and a made-up company, the Teams and Jira parts on and the others off: three tools signed in on the
+    page (by token, in a terminal, by code), Not Now on each, and the three signed in from Connect Your Tools. Not with
+    a real company's sign-ins.
 
 ## Left to the builder
 

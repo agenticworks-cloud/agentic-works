@@ -13,7 +13,6 @@
   const IN_CONFLUENCE = new Set(['legacy', 'live', 'archived']);
 
   let data = null;          // the last render message
-  let lastEditing = false;
   let loadedOnce = false;
   let nextRequest = 1;
   const waiting = new Map(); // requestId -> callback(users)
@@ -117,42 +116,115 @@
 
   // the one write handler on this page so far: op 'page'
   // savedVersion: the version an ok save made, the base for an edit started before the render that shows it
-  const h = { busy: false, base: null, lastSent: null, rebaseNext: false, editor: null, savedVersion: null };
+  // typed: he typed in its title or text; from: the version he started from, though its base has moved since
+  const h = { busy: false, base: null, lastSent: null, rebaseNext: false, editor: null, savedVersion: null, typed: false, from: null };
   const titleEmpty = () => !titleInput.value.trim();
   const setDisabled = (on) => { for (const c of [save, cancel, titleInput]) c.disabled = on; if (!on) save.disabled = titleEmpty(); };
-  titleInput.addEventListener('input', () => { save.disabled = h.busy || titleEmpty(); });
+  titleInput.addEventListener('input', () => { h.typed = true; save.disabled = h.busy || titleEmpty(); changed(); });
   titleInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); sendSave(); } else if (e.key === 'Escape') { e.preventDefault(); if (!h.busy) end(); }
   });
 
-  function updateEditing() {
-    const on = !!(h.editor || edits.size || replies.size || (newComment.editor && !newComment.editor.isEmpty()));
-    if (on !== lastEditing) { lastEditing = on; post({ type: 'editing', on }); }
+  // ---- what he typed here, kept for the page that takes this one's place (keptPage.js; design 420, "The page tab") ----
+  const { page: pageId } = document.body.dataset;
+  const unsent = (open) => !!(open.page || open.edits || open.replies || open.comment);
+  const kept = self.keepPage(vscode, unsent);
+  // what the page before this one had: `before` is opened again at the first render, and the new comment is in its box
+  // from the start
+  let { comment: writtenComment, ...before } = kept.state || {};
+  // What the host knows of this page. `editing`: an editor is open, so the tab stays as he opens another page, and isn't
+  // drawn anew as this one changes in Confluence. `unsent`: he typed something, which is kept. A page that comes back says
+  // both in any case: its tab may have been left saying another thing.
+  const told = kept.state ? {} : { editing: false, unsent: false };
+  const tell = (type, on) => { if (on !== told[type]) { told[type] = on; post({ type, on }); } };
+  /** What is kept of the open boxes he typed in; undefined with none. */
+  const each = (boxes, typed, held) => {
+    const those = [...boxes].filter(([, hh]) => typed(hh));
+    return those.length ? Object.fromEntries(those.map(([id, hh]) => [id, { adf: hh.editor.toAdf(), ...held(hh) }])) : undefined;
+  };
+  /** Called whenever something opens, closes or changes. A text he typed in is kept with what it started from (`from`),
+   *  though its base has moved since, by a Reload that showed him Confluence's: the next page is to show it to him too. */
+  function changed() {
+    const open = {
+      page: h.typed ? { title: titleInput.value, adf: h.editor.toAdf(), base: h.from } : undefined,
+      edits: each(edits, (hh) => hh.typed, (hh) => hh.from),
+      replies: each(replies, (hh) => !hh.editor.isEmpty(), ({ kind, sent }) => ({ kind, sent })),
+      comment: newH.editor.isEmpty() ? undefined : { adf: newH.editor.toAdf(), sent: newH.sent },
+      ...before,
+    };
+    kept.keep({ pageId, ...open });
+    tell('editing', unsent(open) || !!h.editor || edits.size + replies.size > 0);
+    tell('unsent', unsent(open));
+  }
+  /** At the first render: what the page before had is open again, but for what Confluence says by now, its save having gone
+   *  through. One that started from another text than Confluence has now gets that beside it, as by a conflict's Reload:
+   *  the page by its version, as its save is checked, and a comment by its words. The focus stays where it is. */
+  function reopen() {
+    const { page: draft, edits: texts = {}, replies: answers = {} } = before, { page } = data;
+    before = {};
+    if (draft && !(draft.title.trim() === page.title && E.sameAdf(draft.adf, page.adf))) {
+      openDraft(draft);
+      h.typed = true; h.rebaseNext = draft.base < page.version.number;
+    }
+    for (const [id, text] of Object.entries(texts)) {
+      const now = commentById(id);
+      if (now && E.sameAdf(text.adf, now.adf)) continue;
+      openEdit(id, text);
+      Object.assign(edits.get(id), { typed: true, rebaseNext: !!now && !E.sameAdf(text.loaded, now.adf) });
+    }
+    for (const [id, answer] of Object.entries(answers)) openReply(id, answer);
+  }
+  /** A comment or reply that was sent, with no answer (the extensions restarted) or told to have failed (Confluence may
+   *  have it all the same): it is among `list` by now, one of his with its words, newer than any there was when he sent it
+   *  (`sent`), or it did not go out. */
+  function lookForSent(hh, list = []) {
+    if (hh.sent === undefined || hh.busy) return;
+    const adf = hh.editor.toAdf(), his = (c) => !meId() || c.authorId === meId();
+    if (list.some((c) => timeOf(c) > hh.sent && his(c) && E.sameAdf(c.adf, adf))) { say(hh.msg, ''); hh.ok(); } else if (hh.msg.hidden) say(hh.msg, 'Not sent');
+  }
+  /** A comment that is open again is below what a page starts with: the last of them is brought into view. */
+  function showReopened() {
+    const last = [...commentsSec.querySelectorAll('.jay-editor')].filter((e) => !newBox.contains(e) || !newH.editor.isEmpty()).pop();
+    if (last) last.scrollIntoView({ block: 'center' });
+  }
+  // what the page before this one had, until this one is drawn with it: for him to copy, should it not be read any more
+  const held = el('section', 'held'); banner.after(held);
+  const hold = (where, ...texts) => held.append(el('h2', '', `What you typed in ${where}`), ...texts);
+  if (before.page) hold('the page', el('p', '', before.page.title), drawAdf(before.page.adf));
+  for (const { adf } of Object.values(before.edits || {})) hold('a comment', drawAdf(adf));
+  for (const { adf } of Object.values(before.replies || {})) hold('a reply', drawAdf(adf));
+  if (writtenComment) hold('a new comment', drawAdf(writtenComment.adf));
+
+  function openDraft({ title, adf, base }) {
+    h.from = h.base = base; titleInput.value = title;
+    h.editor = E.createEditor(editorHost, adf, {
+      onSubmit: sendSave, onCancel: () => { if (!h.busy) end(); }, onChange: () => { h.typed = true; changed(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
+    });
+    titleText.hidden = true; titleEdit.hidden = false; body.hidden = true; edit.hidden = true; controls.hidden = false;
+    setDisabled(h.busy);
   }
   function start() {
     if (h.editor || !data || !data.editable) return;
     const page = data.page;
-    h.base = Number.isInteger(h.savedVersion) && h.savedVersion > page.version.number ? h.savedVersion : page.version.number;
-    titleInput.value = page.title || '';
-    h.editor = E.createEditor(editorHost, page.adf, {
-      onSubmit: sendSave, onCancel: () => { if (!h.busy) end(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
+    openDraft({
+      title: page.title || '', adf: page.adf,
+      base: Number.isInteger(h.savedVersion) && h.savedVersion > page.version.number ? h.savedVersion : page.version.number,
     });
-    titleText.hidden = true; titleEdit.hidden = false; body.hidden = true; edit.hidden = true; controls.hidden = false;
-    setDisabled(false);
     h.editor.view.focus();
-    updateEditing();
+    changed();
   }
   function hideTheirs() { clear(theirsBody); theirs.hidden = true; theirs.open = false; }
   function end() {
     if (!h.editor) return;
     hideTheirs(); h.rebaseNext = false;
-    h.editor.destroy(); h.editor = null;
+    h.editor.destroy(); h.editor = null; h.typed = false;
     titleText.hidden = false; titleEdit.hidden = true; body.hidden = false; controls.hidden = true;
     edit.hidden = !(data && data.editable);
     say(msg, '');
-    updateEditing();
+    changed();
   }
-  /** Sends a write and remembers it, so Retry resends exactly the same thing. Pending from here: the host always answers. */
+  /** Sends a write and remembers it, so Retry resends exactly the same thing. Pending from here: the host always answers,
+   *  unless the extensions restart first. */
   function send(m) {
     if (h.busy) return;
     h.lastSent = m; h.busy = true;
@@ -175,7 +247,8 @@
     if (r.ok) { h.savedVersion = r.value && Number.isInteger(r.value.version) ? r.value.version : null; end(); return; }
     if (r.kind === 'busy') say(msg, r.message || 'Another change to this page is still being saved');
     else if (r.kind === 'conflict') say(msg, r.message || 'Changed in Confluence since you opened it', { cls: 'reload', label: 'Reload', run: () => { h.rebaseNext = true; reload(); } });
-    else if (r.kind === 'failed') say(msg, r.message || 'Failed', { cls: 'retry', label: 'Retry', run: () => { if (h.lastSent) send(h.lastSent); } });
+    // lastSent: none when it answers the page before this one, whose Save this isn't
+    else if (r.kind === 'failed') say(msg, r.message || 'Failed', h.lastSent && { cls: 'retry', label: 'Retry', run: () => send(h.lastSent) });
     else say(msg, r.message || 'Confluence rejected the change');
   }
 
@@ -189,7 +262,9 @@
   const handlers = new Map();  // op -> handler { busy, lastSent, controls(), msg, ok(), retry() } for comment writes
   const edits = new Map();     // comment id -> handler of an open edit (.editor, .box)
   const replies = new Map();   // parent comment id -> handler of an open reply (.editor, .box)
-  const newComment = { editor: null };
+  const allComments = () => [...(data.footer || []), ...(data.inline || [])].flatMap((c) => [c, ...(c.replies || [])]);
+  const commentById = (id) => allComments().find((c) => c.id === id);
+  const timeOf = (c) => Date.parse(c.createdAt) || 0;
 
   function handlerFor(op) {
     if (handlers.has(op)) return handlers.get(op);
@@ -197,22 +272,31 @@
     if (op.startsWith('reply:')) return replies.get(op.slice(6)) || null;
     return null;
   }
+  /** As send. The time of the newest comment there is at the first try stays with it (`sent`): by that a new one, or a
+   *  reply, that went out is known, here (lookForSent) and to the host, which looks for it before it sends it again
+   *  (`since`). */
   function sendW(hh, m) {
     if (hh.busy) return;
-    hh.lastSent = m; hh.busy = true;
+    hh.busy = true;
+    hh.sent = m.since === undefined ? Math.max(0, ...allComments().map(timeOf)) : m.since;
+    hh.lastSent = m.type === 'editComment' ? m : { ...m, since: hh.sent };
     for (const c of hh.controls()) c.disabled = true;
+    changed();
     post(m);
   }
+  /** A new comment, or a reply, by its button: with its first try's time, once it was sent and he hasn't typed since. */
+  const sendNew = (hh, m) => sendW(hh, { ...m, adf: hh.editor.toAdf(), ...(hh.sent !== undefined && { since: hh.sent }) });
   function onWritePending(hh) { hh.busy = true; for (const c of hh.controls()) c.disabled = true; }
   function onWriteResult(hh, r) {
     hh.busy = false;
     for (const c of hh.controls()) c.disabled = false;
     if (hh.after) hh.after();
+    changed();
     if (!r) return;
     if (r.ok) { say(hh.msg, ''); hh.ok(); return; }
     if (r.kind === 'busy') say(hh.msg, r.message || 'Another change to this page is still being saved');
     else if (r.kind === 'conflict') say(hh.msg, r.message || 'Changed in Confluence since you opened it', { cls: 'reload', label: 'Reload', run: () => { hh.rebaseNext = true; reload(); } });
-    else if (r.kind === 'failed') say(hh.msg, r.message || 'Failed', { cls: 'retry', label: 'Retry', run: () => sendW(hh, hh.lastSent) });
+    else if (r.kind === 'failed') say(hh.msg, r.message || 'Failed', hh.lastSent && { cls: 'retry', label: 'Retry', run: () => sendW(hh, hh.lastSent) });
     else say(hh.msg, r.message || 'Confluence rejected the change');
   }
 
@@ -228,7 +312,7 @@
     hh.theirs = el('details', 'confluence-now'); hh.theirs.hidden = true;
     hh.editor = E.createEditor(box, initial, {
       onSubmit: () => submit.click(), onCancel: () => { if (!hh.busy) onEnd(); }, searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
-      onChange: () => { submit.disabled = hh.busy || hh.editor.isEmpty(); updateEditing(); },
+      onChange: () => { hh.typed = true; hh.sent = undefined; submit.disabled = hh.busy || hh.editor.isEmpty(); changed(); },
     });
     const ctl = el('div', 'controls'); ctl.append(submit, cancel);
     box.insertBefore(hh.theirs, box.firstChild);
@@ -240,21 +324,27 @@
     const hh = map.get(key);
     if (!hh) return;
     hh.editor.destroy(); map.delete(key);
-    drawComments(); updateEditing();
+    drawComments(); changed();
+  }
+  function openEdit(id, { adf, base, loaded, kind }) {
+    const done = () => endBox(edits, id);
+    const hh = makeBox(adf, 'Save', 'comment-edit', () => sendW(hh, { type: 'editComment', id, kind, adf: hh.editor.toAdf(), base: hh.base, loaded: hh.loaded }), done);
+    edits.set(id, Object.assign(hh, { base, loaded, from: { base, loaded, kind }, ok: done }));
+  }
+  function openReply(id, { adf, kind, sent }) {
+    const done = () => endBox(replies, id);
+    const hh = makeBox(adf, 'Reply', 'comment-reply', () => sendNew(hh, { type: 'reply', parentId: id, kind }), done);
+    replies.set(id, Object.assign(hh, { kind, sent, ok: done }));
   }
   function startEdit(c) {
     if (edits.has(c.id)) return;
-    const hh = makeBox(c.adf, 'Save', 'comment-edit', (x) => sendW(x, { type: 'editComment', id: c.id, kind: c.kind, adf: x.editor.toAdf(), base: hh.base, loaded: hh.loaded }), () => endBox(edits, c.id));
-    hh.base = c.version; hh.loaded = c.adf; hh.ok = () => endBox(edits, c.id);
-    edits.set(c.id, hh);
-    drawComments(); hh.editor.view.focus(); updateEditing();
+    openEdit(c.id, { adf: c.adf, base: c.version, loaded: c.adf, kind: c.kind });
+    drawComments(); edits.get(c.id).editor.view.focus(); changed();
   }
   function startReply(c) {
     if (replies.has(c.id)) return;
-    const hh = makeBox(null, 'Reply', 'comment-reply', (x) => sendW(x, { type: 'reply', parentId: c.id, kind: c.kind, adf: x.editor.toAdf() }), () => endBox(replies, c.id));
-    hh.ok = () => endBox(replies, c.id);
-    replies.set(c.id, hh);
-    drawComments(); hh.editor.view.focus(); updateEditing();
+    openReply(c.id, { adf: null, kind: c.kind });
+    drawComments(); replies.get(c.id).editor.view.focus(); changed();
   }
 
   function commentEl(c, reply) {
@@ -273,19 +363,16 @@
       b.appendChild(c.adf ? drawAdf(c.adf) :el('p', 'none', '(empty)'));
       item.appendChild(b);
     }
-    if (!reply && canComment()) {
-      const open = replies.get(c.id);
-      if (open) item.appendChild(open.box);
-      else item.appendChild(button('reply-btn', 'Reply', () => startReply(c)));
-    }
+    const open = replies.get(c.id);
+    if (open) item.appendChild(open.box);
+    else if (!reply && canComment()) item.appendChild(button('reply-btn', 'Reply', () => startReply(c)));
     return item;
   }
   function rebaseEdits() {
-    const all = [...(data.footer || []), ...(data.inline || [])].flatMap((c) => [c, ...(c.replies || [])]);
     for (const [id, hh] of edits) {
       if (!hh.rebaseNext) continue;
       hh.rebaseNext = false;
-      const now = all.find((x) => x.id === id);
+      const now = commentById(id);
       if (!now) continue;
       hh.base = now.version; hh.loaded = now.adf;
       clear(hh.theirs);
@@ -297,7 +384,6 @@
   const oldestFirst = (list) => [...(list || [])].sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0));
   function drawComments() {
     if (!data) return;
-    rebaseEdits();
     clear(commentsList);
     const footer = oldestFirst(data.footer); const inline = oldestFirst(data.inline);
     commentsTitle.textContent = `Comments (${footer.length})`;
@@ -312,7 +398,14 @@
         commentsList.appendChild(group);
       }
     }
-    newBox.hidden = !canComment();
+    // an edit or a reply whose comment is no longer there keeps its draft
+    for (const [id, hh] of [...edits, ...replies]) {
+      if (commentById(id)) continue;
+      const item = el('div', 'comment');
+      item.dataset.commentId = id;
+      item.appendChild(hh.box); commentsList.appendChild(item);
+    }
+    newBox.hidden = !canComment() && newH.editor.isEmpty();
   }
 
   // a new footer comment
@@ -321,21 +414,23 @@
   const newHost = el('div', 'editor-host');
   const newH = {
     busy: false, lastSent: null, controls: () => [commentBtn], msg: newMsg, retry: () => sendW(newH, newH.lastSent),
-    after: () => { commentBtn.disabled = newComment.editor.isEmpty(); },
-    ok: () => { newComment.editor.destroy(); makeNewEditor(); updateEditing(); },
+    after: () => { commentBtn.disabled = newH.editor.isEmpty(); },
+    ok: () => { newH.editor.destroy(); makeNewEditor(); changed(); },
   };
   handlers.set('comment', newH);
-  function makeNewEditor() {
-    newComment.editor = E.createEditor(newHost, null, {
+  /** `written`: the comment of the page before this one, { adf, sent }. */
+  function makeNewEditor({ adf = null, sent } = {}) {
+    newH.editor = E.createEditor(newHost, adf, {
       onSubmit: () => sendComment(), searchUsers, onOpenJira: openConfluence, openLabel: OPEN,
-      onChange: () => { commentBtn.disabled = newH.busy || newComment.editor.isEmpty(); updateEditing(); },
+      onChange: () => { newH.sent = undefined; commentBtn.disabled = newH.busy || newH.editor.isEmpty(); changed(); },
     });
-    commentBtn.disabled = true;
+    newH.sent = sent;
+    newH.after();
   }
-  function sendComment() { if (!newH.busy && !newComment.editor.isEmpty()) sendW(newH, { type: 'comment', adf: newComment.editor.toAdf() }); }
+  function sendComment() { if (!newH.busy && !newH.editor.isEmpty()) sendNew(newH, { type: 'comment' }); }
   newBox.append(newHost, commentBtn, newMsg);
   newBox.hidden = true;
-  makeNewEditor();
+  makeNewEditor(writtenComment);
   function scrollTo(id) {
     for (const item of commentsSec.querySelectorAll('.comment')) {
       const hit = item.dataset.commentId === String(id);
@@ -356,8 +451,7 @@
 
   function render(m) {
     data = m;
-    const page = m.page;
-    vscode.setState({ pageId: page.id });
+    const page = m.page, first = !loadedOnce;
     banner.hidden = true;
     drawPath(m);
     showChat(m.chat === true); sayChat('');
@@ -372,9 +466,10 @@
     editInConfluence.hidden = !IN_CONFLUENCE.has(why);
     note.hidden = !why || IN_CONFLUENCE.has(why);
     note.textContent = note.hidden ? '' : why;
-    if (!loadedOnce) { loadedOnce = true; edit.disabled = false; }
-    // The draft keeps its base. Only the Reload on its own conflict moves the base to the version Confluence has now,
-    // and shows that version beside the draft, so Sean never overwrites text he hasn't seen.
+    if (first) { loadedOnce = true; edit.disabled = false; held.remove(); reopen(); }
+    // The draft keeps its base. Only the Reload on its own conflict, or its coming back over a later version than that,
+    // moves the base to the version Confluence has now, and shows that version beside the draft, so Sean never overwrites
+    // text he hasn't seen.
     if (h.rebaseNext) {
       h.rebaseNext = false;
       if (h.editor) {
@@ -385,7 +480,12 @@
         say(msg, "Reloaded. Your draft is kept; Confluence's current version is shown with it. Save to apply your draft.");
       }
     }
+    rebaseEdits();
     drawComments();
+    lookForSent(newH, data.footer);
+    for (const [id, hh] of replies) lookForSent(hh, (commentById(id) || {}).replies);
+    changed();
+    if (first) showReopened();
   }
 
   // A link in rendered Confluence text (https, http or mailto only: adfPm's safeHref) is VS Code's to open: it opens any
@@ -411,11 +511,17 @@
       // the stale banner's Reload re-bases nothing: if the page changed, the draft's save still conflicts
       case 'stale': showBanner('Updated in Confluence, ', reload); break;
       case 'waiting': showBanner(m.message || 'Waiting for sign-in…'); break;
-      case 'loadError': h.rebaseNext = false; showBanner(m.message || "Couldn't load this page", reload); break;
+      case 'loadError':
+        for (const hh of [h, ...edits.values()]) hh.rebaseNext = false;
+        showBanner(m.message || "Couldn't load this page", reload);
+        break;
       case 'scrollTo': scrollTo(m.commentId); break;
       case 'users': { const cb = waiting.get(m.requestId); if (cb) { waiting.delete(m.requestId); cb(m.users || []); } break; }
+      case 'typed': post({ type: 'typed', typed: kept.typed() }); break;
     }
   });
 
-  post({ type: 'ready' });
+  changed();
+  const typed = kept.typed();
+  post({ type: 'ready', ...(typed.length ? { typed } : {}) });
 })();

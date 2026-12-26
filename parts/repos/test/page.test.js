@@ -557,6 +557,143 @@ console.log('PAGE OK');
   console.log('BRANCH MENU PAGE OK');
 }
 
+// the ↓ that pulls (note 510, "The arrow that pulls"): on the row of a copy GitHub has newer commits for, always there,
+// a spinner in its place while it pulls; and why it could not, in a box under the row that was clicked
+{
+  const ID = 'o:acme:acme/r:acme/widgets', COPY = ID + '/c:/git/widgets';
+  const git = { root: '/git/widgets', rel: '' };
+  const repo = (o = {}) => ({ id: ID, label: 'widgets', icon: { id: 'github-alt', color: 'charts.green' }, hasChildren: true, contextValue: 'repo-local', branch: 'develop', git, ...o });
+  const copy = (o = {}) => ({ id: COPY, label: '/git/widgets', hasChildren: true, contextValue: 'checkout-local', branch: null, git, ...o });
+  const behind = (o = {}) => ({ branch: 'develop', text: '117 commits behind', pulling: false, why: null, at: null, ...o });
+  {
+    const known = new Map([['/git/widgets', behind()], ['/git/other', behind({ branch: 'main' })]]);
+    const has = (row) => P.behindOf(row, known) !== null;
+    assert.deepStrictEqual([repo(), repo({ contextValue: 'repo-local-foreign' }), copy(), copy({ contextValue: 'checkout-local-foreign' })].map(has), [true, true, true, true]);
+    assert.strictEqual(P.behindOf(copy({ git: { root: '/git/other', rel: '' } }), known).branch, 'main', "the row's own copy");
+    // none on a repo's row that says a branch its copy has left, or that stands for no copy or several; nor on any other
+    // row of the copy: its line in a workspace, its folders and files, a new folder's
+    for (const row of [repo({ branch: 'feat/a' }), repo({ branch: null, git: null, contextValue: 'repo-multi' }), repo({ branch: null, git: null, contextValue: 'repo-remote' }),
+      copy({ contextValue: 'ws-dir' }), copy({ contextValue: 'disk-dir', git: { root: '/git/widgets', rel: 'src' } }), copy({ contextValue: 'newfolder' }), copy({ git: { root: '/git/none', rel: '' } })]) {
+      assert.strictEqual(P.behindOf(row, known), null, JSON.stringify(row));
+    }
+  }
+  {
+    const arrow = (title) => `<button class="behind" data-act="pullBranch" title="${title}">${P.ICONS.down}</button>`;
+    const draw = (row, b) => P.rowHtml(row, 1, { behind: b }, { agents: true });
+    const order = (h) => [...h.matchAll(/class="(label|branch|behind|acts|gbadge)\b/g)].map((m) => m[1]);
+    // a repo's row: right after its ▾, before the button a hover shows; a copy's own: at its end, after the buttons a
+    // hover shows, so that it is where it was when they come
+    assert.ok(draw(repo(), behind()).includes('▾</span></span>' + arrow('117 commits behind. Click to pull.')));
+    assert.deepStrictEqual([order(draw(repo(), behind())), order(draw(copy(), behind()))], [['label', 'branch', 'behind', 'acts'], ['label', 'acts', 'behind']]);
+    const dotted = P.rowHtml(copy(), 2, { behind: behind(), deco: { colour: 'modified', letter: '', tip: 'x', dot: true } }, { git: { colors: true, badges: true } });
+    assert.deepStrictEqual(order(dotted), ['label', 'acts', 'behind', 'gbadge'], 'a changed copy\'s dot stays last');
+    // a copy's own row says no branch, so the hover does
+    assert.ok(draw(copy(), behind({ branch: 'feat/<x>', text: '3 commits behind develop' })).includes(arrow('feat/&lt;x&gt;: 3 commits behind develop. Click to pull.')));
+    // while it pulls: a spinner there, still the arrow's to click, so that the second of two clicks doesn't open the row
+    assert.ok(draw(repo(), behind({ pulling: true })).includes(`<button class="behind" data-act="pullBranch" title="Pulling…"><span class="spin">${P.ICONS.loading}</span></button>`));
+    for (const row of [repo(), copy()]) assert.ok(!draw(row, null).includes('behind') && !P.rowHtml(row, 1, {}).includes('behind'), 'nothing to get: no arrow');
+    // the name: a long one is cut before the ↓ too; a copy's path takes the row's free room, which has the ↓ at the end
+    const label = (row, b) => /<span class="(label[^"]*)">/.exec(draw(row, b))[1];
+    assert.deepStrictEqual([label(repo(), behind()), label(repo({ label: 'widgets-ui' }), behind()), label(repo({ label: 'widgets-ui' }), null), label(copy(), behind()), label(copy(), null)],
+      ['label', 'label long pulls', 'label long', 'label fill', 'label']);
+  }
+  // the box: the host's words, the commits or files in the way and how many more, and what to do; under the row clicked
+  const why = (o = {}) => ({ text: 'Not pulled: 7 files you changed would be overwritten.', items: ['a <b>.js', 'src/b.js'], more: 5, last: 'Nothing here was changed.', ...o });
+  {
+    const box = P.pullBoxHtml(repo(), behind({ why: why(), at: ID }), 30);
+    assert.strictEqual(box, `<div class="hint error pullbox" data-at="${ID}" style="margin-left: 30px"><button class="act" data-act="closePull" title="Close">${P.ICONS.close}</button>`
+      + '<div>Not pulled: 7 files you changed would be overwritten.</div><div class="item">a &lt;b&gt;.js</div><div class="item">src/b.js</div><div class="item">and 5 more</div><div>Nothing here was changed.</div></div>');
+    const bare = P.pullBoxHtml(repo(), behind({ why: why({ items: ['fatal: x'], more: 0, last: '' }), at: ID }), 30);
+    assert.ok(bare.endsWith('<div class="item">fatal: x</div></div>'), bare);
+    const own = P.pullBoxHtml(repo(), behind({ why: why({ text: 'Not pulled: feat/<b> has 1 commit of its own.' }), at: ID }), 30);
+    assert.ok(own.includes('<div>Not pulled: feat/&lt;b&gt; has 1 commit of its own.</div>'), own);
+    // not without a reason, and not under another row of the copy, or in its repo's tab, where it was clicked
+    for (const b of [null, behind(), behind({ why: why(), at: COPY }), behind({ why: why(), at: 'tab' })]) assert.strictEqual(P.pullBoxHtml(repo(), b, 30), '');
+  }
+
+  // the page itself, run as in its webview, with a document that keeps what is drawn as text
+  {
+    const fs = require('fs'), path = require('path'), vm = require('vm');
+    const posted = [], timers = new Map(), els = new Map(), winOn = {};
+    let n = 0;
+    const on = (heard) => (type, fn) => { (heard[type] = heard[type] || []).push(fn); };
+    const el = (id) => {
+      if (!els.has(id)) {
+        const o = { innerHTML: '', hidden: false, value: '', top: 0, heard: {}, focused: 0, querySelector: () => null, querySelectorAll: () => [], getBoundingClientRect: () => ({ top: o.top }), focus: () => { o.focused++; } };
+        o.addEventListener = on(o.heard);
+        els.set(id, o);
+      }
+      return els.get(id);
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'page.js'), 'utf8'), {
+      window: { innerWidth: 300, addEventListener: on(winOn), GannetSelect: require('../media/select.js'), GannetDeleteBox: require('../media/deletebox.js') },
+      document: { getElementById: el, addEventListener() {}, activeElement: null }, CSS: { escape: (x) => x },
+      setTimeout: (fn) => { timers.set(++n, fn); return n; }, clearTimeout: (id) => { timers.delete(id); },
+      acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), setState() {}, getState: () => undefined }),
+    });
+    const tree = el('tree');
+    const send = (m) => { for (const fn of winOn.message) fn({ data: m }); };
+    const drawn = () => { const fns = [...timers.values()]; timers.clear(); for (const fn of fns) fn(); return tree.innerHTML; };   // what was put off to the next frame
+    // an event on what is under the pointer or has the focus: `at`, the elements around it by class or attribute
+    const fire = (type, at, more = {}) => {
+      posted.length = 0;
+      const did = [];
+      const closest = (q) => q.split(',').map((s) => at[s.trim()]).find(Boolean) || null;
+      for (const fn of tree.heard[type]) fn({ target: { closest, matches: () => false }, preventDefault: () => did.push('prevented'), stopPropagation() {}, ...more });
+      return { posted: posted.slice(), did };
+    };
+    const row = (id) => ({ dataset: { id } }), act = (name) => ({ dataset: { act: name } });
+    const OWNER = { id: 'o:acme:acme', label: 'acme', hasChildren: true, expanded: true, contextValue: 'owner' };
+    const list = () => { send({ type: 'rows', parent: null, rows: [OWNER] }); send({ type: 'rows', parent: OWNER.id, rows: [repo({ expanded: true }), { ...repo(), id: ID + '-ui', label: 'ui', git: { root: '/git/ui', rel: '' } }] });
+      send({ type: 'rows', parent: ID, rows: [1, 2, 3].map((i) => ({ id: `${ID}/d:${i}`, label: 'f' + i, contextValue: 'disk-file' })) }); };
+    const arrows = (html) => (html.match(/class="behind"/g) || []).length;
+    list();
+    assert.strictEqual(arrows(tree.innerHTML), 0);
+    // told of a copy, its row has it at the next frame, and no other; it is kept while the tree is listed again; a null
+    // takes it away
+    send({ type: 'behind', root: '/git/widgets', behind: behind() });
+    assert.strictEqual(arrows(tree.innerHTML), 0, 'not before the frame');
+    assert.strictEqual(arrows(drawn()), 1);
+    assert.ok(tree.innerHTML.indexOf('class="behind"') < tree.innerHTML.indexOf(ID + '-ui'));
+    send({ type: 'reset' }); list();
+    assert.strictEqual(arrows(tree.innerHTML), 1);
+    // pinned over the tree, its row is as it was
+    tree.top = -44; send({ type: 'behind', root: '/git/widgets', behind: behind({ text: '118 commits behind' }) }); drawn();
+    assert.ok(el('sticky').innerHTML.includes('title="118 commits behind. Click to pull."'), el('sticky').innerHTML);
+    tree.top = 0;
+    send({ type: 'behind', root: '/git/widgets', behind: null });
+    assert.strictEqual(arrows(drawn()), 0);
+    // clicked: the host is told which row, and the tree has the focus, so that Escape closes what comes of it
+    const refused = behind({ why: why(), at: ID });
+    assert.deepStrictEqual(fire('click', { '.row': row(ID), '[data-act]': act('pullBranch') }).posted, [{ type: 'act', act: 'pullBranch', id: ID }]);
+    assert.strictEqual(tree.focused, 1);
+    send({ type: 'behind', root: '/git/widgets', behind: refused });
+    const html = drawn();
+    assert.ok(html.indexOf(`data-id="${ID}"`) < html.indexOf('pullbox') && html.indexOf('pullbox') < html.indexOf(`data-id="${ID}/d:1"`), 'right under its row');
+    assert.ok(html.includes('pullbox" data-at="' + ID + '" style="margin-left: 30px"'));
+    assert.strictEqual(html.split('pullbox').length, 2, 'one box');
+    // its × closes it, and so does Escape; a click on its words does nothing, and a key pressed in it is the browser's
+    const inBox = { '.pullbox': { dataset: { at: ID } } }, closed = [{ type: 'act', act: 'closePull', id: ID }];
+    assert.deepStrictEqual(fire('click', inBox).posted, []);
+    assert.deepStrictEqual([fire('click', { ...inBox, '[data-act]': act('closePull') }).posted, tree.focused], [closed, 2]);
+    assert.deepStrictEqual(fire('keydown', inBox, { key: 'Enter' }), { posted: [], did: [] });
+    for (const at of [{}, inBox]) assert.deepStrictEqual(fire('keydown', at, { key: 'Escape' }), { posted: closed, did: ['prevented'] });
+    // with two rows' boxes shown, Escape closes both
+    send({ type: 'behind', root: '/git/ui', behind: behind({ why: why(), at: ID + '-ui' }) }); drawn();
+    assert.deepStrictEqual(fire('keydown', {}, { key: 'Escape' }).posted, [...closed, { type: 'act', act: 'closePull', id: ID + '-ui' }]);
+    send({ type: 'behind', root: '/git/ui', behind: null }); drawn();
+    // no box shown, its row's owner closed or the reason gone: Escape is the tree's again
+    fire('click', { '.row': row(OWNER.id) });
+    assert.ok(!tree.innerHTML.includes('pullbox'));
+    assert.deepStrictEqual(fire('keydown', {}, { key: 'Escape' }).posted, []);
+    fire('click', { '.row': row(OWNER.id) });
+    assert.ok(tree.innerHTML.includes('pullbox'), 'there again with its row');
+    send({ type: 'behind', root: '/git/widgets', behind: behind() }); drawn();
+    assert.deepStrictEqual(fire('keydown', {}, { key: 'Escape' }).posted, []);
+  }
+  console.log('PULL ARROW PAGE OK');
+}
+
 {
   // selecting rows (select.js): the row drawn selected, and its menu told there are several
   const row = { id: 'o/r1/d:a.vsix', label: 'a.vsix', contextValue: 'disk-file' };
@@ -645,6 +782,16 @@ console.log('SELECTED ROWS PAGE OK');
   // that much short with an ellipsis
   const shrink = Number((/(?:^|;)\s*flex: 0 ([\d.e]+) auto/.exec(rule('.branch')) || [])[1]);
   assert.ok(shrink >= 1e6, `the branch gives way ${shrink} to a short name's 1`);
+  // the ↓ (note 510, "The arrow that pulls") keeps its width too: the branch's name gives it room, down to a letter, and
+  // only then a long name does; on a copy's own row the path does, which fills the row, so that the ↓ is at its end
+  has('.behind', 'flex: none', 'width: 16px');
+  has('.label.long.pulls', 'flex-shrink: 1');
+  assert.ok(!/flex-basis|flex:/.test(rule('.label.long.pulls')), 'the same first letters as with no ↓');
+  has('.label.fill', 'flex: 1 1 auto');
+  has('.pullbox', 'user-select: text');   // a file's name or git's words can be copied, as nothing else in the tree
+  // it keeps its colour but in the focused tree's selection, and a pinned row, which only scrolls, takes no click on it
+  assert.ok(/#tree:focus \.row\.selected > \.behind \{ color: inherit; \}/.test(h));
+  assert.ok(/#sticky \.behind \{ pointer-events: none; \}/.test(h));
   console.log('ROW BUTTONS FIT OK');
 }
 

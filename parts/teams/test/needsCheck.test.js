@@ -289,6 +289,20 @@ test('the fold: with foldOn a sure no is in `folded`, not in rows, the count or 
   assert.deepStrictEqual([t.view().rows.map((r) => r.key), t.view().folded, t.view().count, t.view().badge.value], [['chat:k', 'chat:d'], [], 2, 2]);
 });
 
+test('the fold: Clear all leaves a one-to-one that an FYI keeps up, and clears one that a thanks folded', () => {
+  const t = setup({ foldOn: () => true });
+  t.n.signedIn('me');
+  const bens = Object.assign({}, KIM, { key: 'chat:b', id: 'b', name: 'Ben Doe' });
+  t.other.put(Object.assign({}, KIM, { verdict: NO(KIM.theirs.time, 'fyi') })); t.other.put(Object.assign({}, bens, { verdict: NO(KIM.theirs.time) }));
+  t.n.render();
+  assert.deepStrictEqual([t.view().rows.map((r) => [r.key, r.preview]), t.view().folded.map((r) => r.key), t.view().badge.value], [[['chat:k', 'Thanks!']], ['chat:b'], 1]);
+  assert.deepStrictEqual(t.n.clearAll([{ key: 'chat:k', at: KIM.theirs.time }, { key: 'chat:b', at: KIM.theirs.time }]), ['chat:b']);
+  assert.deepStrictEqual([t.view().rows.map((r) => r.key), t.view().folded], [['chat:k'], []]);
+  // read: it leaves, as before
+  t.n.read('k', KIM.theirs.time);
+  assert.deepStrictEqual([t.view().rows, t.view().badge.value], [[], 0]);
+});
+
 test('tldrWanted: a talk is talk: true and after what puts rows there; kind, reasonId, at and rule', () => {
   const t = setup();
   t.n.signedIn('me');

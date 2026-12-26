@@ -3,12 +3,15 @@
 // step shown that isn't done is open, the others closed, and a click on a step's name opens or closes it. Every step's
 // controls are in place: no step opens another panel. Beside the steps (under them in a narrow window), the details
 // of the current step: the one last opened or clicked, else the one opened for being the first not done, else the
-// first; its name, then its longer text. The host (Task 7, src/extension.js) sends the state, answers the messages
+// first; its name, then its longer text. Each of the company's tools is a step, holding its row of src/toolsRows.js;
+// once one is done, the step opened next comes into view, a tool's with the focus on its sign-in (moveOn).
+// The host (Task 7, src/extension.js) sends the state, answers the messages
 // and calls the parts' commands; the page holds no saved key or token, and empties a typed one as it sends it.
 // The words (the heading, the steps' names, the company gateway's name) come from the state, never from here.
 //
-// Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details }], email: { domain, value }
-//   or null, claude: { companyGateway, keyCommand, keyRunning }, github: { logins }, teams: { rowId,
+// Host to page: state {state}, state = { title, steps: [{ id, name, done, waiting, details, tool? }] (tool: on a
+//   company tool's step, that tool's id, whose row it holds), email: { domain, value } or null,
+//   claude: { companyGateway, keyCommand, keyRunning }, github: { logins }, teams: { rowId,
 //   note, code }, jira: { rowId, site, email, form }, parts: [{ id, title, on }], companySignIn: { waiting, where,
 //   text, privateOffered } or null }
 //   (teams.code: { userCode, verificationUri } while the page's Teams sign-in waits on its code, else null; the
@@ -95,11 +98,12 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       };
     },
 
-    tools(v) {
+    // one of the company's tools: its own row, without the name, which the step has
+    tool(v) {
       v.list = el('div', 'tools');
-      v.tools = ToolsList(v.list, toolPost);
-      v.body.append(v.list, row(button('Not Now', 'secondary', () => post({ type: 'notNow', step: 'tools' }))));
-      v.rows = () => v.tools.show(rows);
+      v.row = ToolsList(v.list, toolPost, { alone: true });
+      v.body.append(v.list, row(button('Not Now', 'secondary', () => post({ type: 'notNow', step: v.id }))));
+      v.rows = () => v.row.show(rows.filter((r) => r.id === v.tool));
     },
 
     // the packs in place, asked of the Agents part as the step first opens, the one new chats get now chosen; Use This
@@ -178,8 +182,8 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
   };
 
   // ---- the steps
-  function make(id) {
-    const v = { id, root: el('section', 'step'), asked: false };
+  function make(id, tool) {
+    const v = { id, tool, root: el('section', 'step'), asked: false };
     v.root.dataset.id = id;
     const head = el('h2', 'head');
     v.tick = el('span', 'tick', '✓');
@@ -196,7 +200,8 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     // a click anywhere in a step makes it the one whose details are shown
     v.root.addEventListener('click', () => { if (chosen !== id) { chosen = id; paintDetails(); } });
     v.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
-    if (BUILD[id]) BUILD[id](v);
+    const build = tool ? BUILD.tool : BUILD[id];
+    if (build) build(v);
     else Object.assign(v, signIn.build(id, v.body, v.root));   // github, claude, teams, jira; what stays in sight, under the body
     return v;
   }
@@ -230,7 +235,18 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     if (detailsShown !== html) { detailsText.innerHTML = html; detailsShown = html; details.scrollTop = 0; }   // the host's HTML, escaped there
   }
 
+  // `closed`, tools' steps, just turned done, and the page opened `next` for that: it comes into view, and a tool's
+  // has the focus on its first control, so that the next sign-in is at hand. Nothing moves while the user is in another
+  // step, and no focus is taken while the page hasn't it: a sign-in leaves it in a terminal or the browser.
+  function moveOn(next, closed) {
+    const at = document.activeElement;
+    if (at !== document.body && !closed.some((v) => v.root.contains(at))) return;
+    if (typeof next.root.scrollIntoView === 'function') next.root.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (next.tool && document.hasFocus()) next.row.focus();
+  }
+
   function showState(s) {
+    const closed = [];
     state = s;
     signIn.show(s);
     document.querySelector('h1').textContent = s.title || '';
@@ -241,7 +257,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     let at = 0;   // where the next step belongs in the list
     for (const x of steps) {
       let v = views.get(x.id);
-      if (!v) { v = make(x.id); views.set(x.id, v); if (v.rows) v.rows(rows); }
+      if (!v) { v = make(x.id, x.tool); views.set(x.id, v); if (v.rows) v.rows(rows); }
       v.name.textContent = x.name || x.id;
       v.root.classList.toggle('done', !!x.done);
       v.tick.hidden = !x.done;
@@ -255,20 +271,23 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       if (x.done && wasDone.get(x.id) === false) {
         openIds.delete(x.id);
         if (chosen === x.id) chosen = null;   // the details follow the next open step
+        if (v.tool) closed.push(v);
       }
       wasDone.set(x.id, !!x.done);
     }
     // the first not done opens; the one opened for that closes once done
     const first = steps.find((x) => !x.done);
     const firstId = first ? first.id : null;
+    const next = firstId !== auto ? views.get(firstId) : null;   // the step this state opens
     if (firstId !== auto) {
-      const was = steps.find((x) => x.id === auto);
-      if (was && was.done) openIds.delete(auto);
+      const before = steps.find((x) => x.id === auto);
+      if (before && before.done) openIds.delete(auto);
       if (firstId) openIds.add(firstId);
       auto = firstId;
     }
     paintOpen();
     paintDetails();
+    if (next && closed.length) moveOn(next, closed);
   }
 
   // the host's word to open a step (the sign-in step's, with no email saved: the email step): opened, and its details

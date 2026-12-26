@@ -348,6 +348,74 @@ test('rowsOf with fold: a verdict on the row\'s message that is sure moves it to
   assert.strictEqual(row({ verdict: VD(at('11:00')), held: at('10:00') }).fold, true, 'held for an older message');
 });
 
+test('a one-to-one goes to the fold only for a plain thanks or ok; a mention for any kind (2026-12-24)', () => {
+  const on = Object.assign({ fold: true }, ON);
+  const today = dayOf(Date.parse(at('11:00')));
+  const { VERDICT_KINDS } = require('../src/ahead');
+  for (const kind of Object.keys(VERDICT_KINDS)) {
+    const kim = KIM({ verdict: VD(at('11:00'), { kind }) }), men = MEN({ verdict: VD(at('11:00'), { kind }) });
+    const room = MEN({ key: 'channel:T/C', kind: 'channel', teamId: 'T', id: 'C', verdict: VD(at('11:00'), { kind }) });
+    const rows = N.rowsOf([kim, men, room], on), of = (rule) => rows.find((r) => r.rule === rule);
+    const folds = kind === 'thanks';
+    assert.deepStrictEqual([of('oneOnOne').fold, of('oneOnOne').kind], [folds, folds ? kind : null], kind);
+    assert.deepStrictEqual([of('groupMention').fold, of('groupMention').kind, of('channelMention').fold], [true, kind, true], kind);
+    // counted where it went, also once he has read it
+    const counts = (r) => N.countsOf(null, N.rowsOf([r], on), new Map([[r.key, r]]), { on: true, today }).map((c) => c[0]);
+    assert.deepStrictEqual(counts(kim), ['teams.oneOnOne.in', folds ? 'teams.oneOnOne.down.thanks' : 'teams.oneOnOne.up'], kind);
+    assert.deepStrictEqual(counts(men), ['teams.groupMention.in', `teams.groupMention.down.${kind}`], kind);
+    const left = (r) => { const done = Object.assign({}, r, { read: at('11:00'), done: at('11:00') });
+      return N.countsOf(N.rowsOf([r], on), [], new Map([[r.key, done]]), { on: true, today }).map((c) => c[0]); };
+    assert.deepStrictEqual([left(kim), left(men)], [[`teams.oneOnOne.read.${folds ? 'fold' : 'up'}`], ['teams.groupMention.read.fold']], kind);
+    // reading it still ends it, whatever the kind
+    assert.strictEqual(N.doneAt(Object.assign({}, kim, { read: at('11:00') }), { message: kim.theirs }), at('11:00'), kind);
+  }
+  // a thanks that came with more he hasn't read stays up; the mark says nothing of a mention
+  assert.deepStrictEqual(N.rowsOf([KIM({ verdict: VD(at('11:00'), { more: true }) }), MEN({ verdict: VD(at('11:00'), { more: true }) })], on)
+    .map((r) => [r.rule, r.fold]).sort(), [['groupMention', true], ['oneOnOne', false]]);
+  assert.strictEqual(N.rowsOf([KIM({ verdict: VD(at('11:00'), { more: false }) })], on)[0].fold, true);
+  const more = KIM({ verdict: VD(at('11:00'), { more: true }) });
+  assert.deepStrictEqual(N.countsOf(null, N.rowsOf([more], on), new Map([[more.key, more]]), { on: true, today }).map((c) => c[0]), ['teams.oneOnOne.in', 'teams.oneOnOne.up']);
+});
+
+test('moreThanThanks: what else of theirs he has not read, or a link or a file in the message itself', () => {
+  const say = (id, t, text, extra) => m(id, 'k', at(t), text, extra);
+  const more = (list, o) => N.moreThanThanks(list, ME, Object.assign({ id: 'k2', read: null, verdict: null }, o));
+  const link = say('k1', '10:50', 'https://example.com/repo'), ok = say('k2', '11:00', 'thanks!');
+  assert.strictEqual(more([ok]), false, 'alone');
+  assert.strictEqual(more([ok, link]), true, 'a link before it, not read');
+  assert.strictEqual(more([ok, say('k1', '10:50', 'the build is green')]), true, 'words before it, not read');
+  assert.strictEqual(more([ok, link], { read: at('10:50') }), false, 'read as far as the link');
+  assert.strictEqual(more([ok, link], { read: at('10:49') }), true, 'read, but not that far');
+  assert.strictEqual(more([ok, m('m1', ME, at('10:55'), 'got it'), link]), false, 'answered since');
+  assert.strictEqual(more([ok, m('m1', ME, at('10:40'), 'send it?'), link]), true, 'his own message was before it');
+  assert.strictEqual(more([ok, say('k1', '10:50', 'x', { deletedDateTime: at('10:51') })]), false, 'deleted');
+  assert.strictEqual(more([say('k3', '11:05', 'one more thing'), ok]), true, 'one that came after it');
+  // two thanks in a row: the first was judged a plain thanks already
+  const said = (o) => Object.assign({ asks: false, kind: 'thanks', for: at('10:50'), at: at('10:51') }, o);
+  const two = [ok, say('k1', '10:50', 'great')];
+  assert.strictEqual(more(two, { verdict: said() }), false);
+  for (const o of [{ more: true }, { question: true }, { kind: 'fyi' }, { asks: null, kind: null }]) assert.strictEqual(more(two, { verdict: said(o) }), true, JSON.stringify(o));
+  assert.strictEqual(more([ok, say('k1', '10:55', 'great')], { verdict: said() }), true, 'that verdict was on one before');
+  // the message itself: a link, a file, a picture; a quote of his own message is no file
+  assert.strictEqual(more([say('k2', '11:00', 'thanks, <a href="https://example.com/r">here</a>')]), true);
+  assert.strictEqual(more([say('k2', '11:00', 'thanks, see www.example.com')]), true);
+  assert.strictEqual(more([say('k2', '11:00', 'thanks <img src="https://example.com/i.png">')]), true);
+  assert.strictEqual(more([say('k2', '11:00', 'thanks', { attachments: [{ id: '1', contentType: 'reference', name: 'plan.docx' }] })]), true);
+  assert.strictEqual(more([say('k2', '11:00', 'thanks', { attachments: [{ id: '1', contentType: 'messageReference' }, { id: '2', contentType: 'reference' }] })]), true);
+  assert.strictEqual(more([say('k2', '11:00', 'thanks', { attachments: [{ id: '1', contentType: 'messageReference' }] })]), false);
+  assert.strictEqual(more([{ id: 'k2', from: { user: { id: 'k' } }, createdDateTime: at('11:00') }]), false, 'no body never throws');
+});
+
+test('lastOfHis: his newest message among the people, hidden; null with none, or no text', () => {
+  const list = [m('4', 'k', at('11:00'), 'here it is'), m('3', ME, at('10:50'), '<p>can you send the <b>repo</b>?</p>'), m('2', ME, at('10:40'), 'hi'), m('1', 'k', at('10:30'), 'hello')];
+  assert.deepStrictEqual(N.lastOfHis(list, ME, (t) => t), { time: at('10:50'), text: 'can you send the repo?' });
+  assert.deepStrictEqual(N.lastOfHis([...list].reverse(), ME, (t) => t), { time: at('10:50'), text: 'can you send the repo?' }, 'in any order');
+  assert.strictEqual(N.lastOfHis(list, ME, () => 'HIDDEN').text, 'HIDDEN');
+  assert.strictEqual(N.lastOfHis([list[0], list[3], null], ME, (t) => t), null);
+  assert.strictEqual(N.lastOfHis([m('3', ME, at('10:50'), '<p> </p>')], ME, (t) => t), null, 'no text');
+  assert.strictEqual(N.lastOfHis([m('3', ME, at('10:50'), 'x', { deletedDateTime: at('10:51') })], ME, (t) => t), null, 'deleted');
+});
+
 test('rowsOf: the talk after a mention leaves the mention\'s verdict and its TL;DR on the row', () => {
   const r = MEN({ theirs: fact('g2', at('11:30'), { text: 'lunch?' }), verdict: VD(at('11:00')), tldr: TL(at('11:00')) });
   const x = N.rowsOf([r], Object.assign({ fold: true, tldr: true }, ON))[0];

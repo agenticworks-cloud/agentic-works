@@ -123,9 +123,15 @@ function partContributes(contributes, prefix) {
   return out;
 }
 
+// Not in a folder VS Code doesn't trust, where Agentic Works starts nothing (docs/notes/101, 2026-12-24): a context key
+// src/off.js sets there, and only there. VS Code's own isWorkspaceTrusted would not do: it is false for a moment at
+// every start, in a trusted folder too, and a side bar whose view goes for that moment stays on the Explorer. (The
+// walkthrough has it too: VS Code may open that as it installs Agentic Works, before src/off.js has run.)
+const NOT_OFF = '!agenticWorks.off';
 // A part's views, menus, Command Palette entries and keybindings show while its setting is on (a settings context
-// key, there from the first frame) and Agentic Works has not marked it failed (the context key agenticWorks.<id>.failed).
-const gate = (id) => `config.agenticWorks.${id}.enabled && !agenticWorks.${id}.failed`;
+// key, there from the first frame), Agentic Works has not marked it failed (the context key agenticWorks.<id>.failed),
+// and VS Code trusts the folder.
+const gate = (id) => `config.agenticWorks.${id}.enabled && !agenticWorks.${id}.failed && ${NOT_OFF}`;
 const withSwitch = (entry, when) => ({ ...entry, when: entry.when ? `${when} && (${entry.when})` : when });
 
 // Arrays concatenate, objects merge key by key, equal scalars agree; anything else is a conflict.
@@ -229,6 +235,12 @@ function buildManifest(root) {
       if (!(KNOWN_POINTS.has(k) || AGENTIC_WORKS_ONLY.has(k)) || k === 'configuration') throw new Error(`agentic-works.contributes.json contributes ${k}, which build-manifest.js does not merge`);
     }
     for (const c of own.commands || []) claim('command', c.command, 'agenticWorks');
+    // as a part's commands: one without a commandPalette entry gets one, or it would show in a folder VS Code doesn't trust
+    const palette = (own.menus || {}).commandPalette || [];
+    for (const { command } of own.commands || []) {
+      if (!palette.some((e) => e.command === command)) palette.push({ command, when: NOT_OFF });
+    }
+    if (palette.length) own.menus = { ...own.menus, commandPalette: palette };
     merge(contributes, own, 'agentic-works.contributes.json contributes');
   }
   contributes.configuration = sections;

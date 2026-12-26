@@ -38,7 +38,8 @@ steps today. *(guess)*
   repo's default branch only. *(Since then: a repo has a tab with its PRs and commits, note
   [520](520-repo-tab.panel.md), and a checkout's branch is switched from its row, 2026-12-02, below)*
 - Editing or committing through GitHub's API. Editing happens after checkout, on disk. *(Sean)*
-- Replacing VS Code's file explorer or its git support; after checkout, those take over. *(builder's call)*
+- Replacing VS Code's file explorer or its git support; after checkout, those take over. *(builder's call)* *(Since
+  2026-12-24 a ↓ on a copy's row brings its branch up to date: "The arrow that pulls", below)*
 
 ### Anti-goals
 
@@ -730,7 +731,8 @@ the folder is on instead, and lets that be changed in place.
   (a detached HEAD: its short sha; HEAD unreadable: nothing). Several checkouts show `2 copies`, not clickable; the
   tooltip has each path with its branch, as before. The branch is read from `.git/HEAD` (following a worktree's
   `.git` file) as the row is drawn: a file read, no git, so the row never waits; it is read again when the row is
-  drawn after a switch. Nothing watches it. *(builder's call: synchronous over a later label)*
+  drawn after a switch. Nothing watches it. *(builder's call: synchronous over a later label)* *(2026-12-24: a switch
+  made in a terminal shows within a minute too: "The arrow that pulls", below)*
 - **A long name or branch.** The branch takes at most half the row. The row's buttons keep their width and always
   fit: when the name, the branch and the buttons are more than the row holds, the branch gives way first, then the
   name, each cut with an ellipsis (Sean, 2026-12-06, of a repo whose hover buttons were missing: "the branch it's on
@@ -745,8 +747,9 @@ the folder is on instead, and lets that be changed in place.
   --sort=-committerdate`), narrowed as you type. With text, **On GitHub**: up to 20 of the checkout's own
   `refs/remotes/origin/*` whose name holds it (any case), not origin/HEAD and not one with a same-named local branch;
   no network. It ends with **Fetch, then search again** (`git fetch origin`, "Fetching…", its error shown, then the
-  list again). Last, when the text names no branch here or on origin and `git check-ref-format --branch` takes it,
-  **Create '<name>' from <branch>**. Up/Down move, Enter picks, Escape or a click elsewhere closes.
+  list again; since 2026-12-24 as the account the repo is listed under: "The arrow that pulls", below). Last, when the
+  text names no branch here or on origin and `git check-ref-format --branch` takes it, **Create '<name>' from
+  <branch>**. Up/Down move, Enter picks, Escape or a click elsewhere closes.
 - **Picking.** A local branch: `git switch -- <name>`; one only on origin: the same, and git makes the tracking
   branch, or, when git will not guess (another remote has the name), `git switch -c <name> --track origin/<name>`; a
   new one: `git switch -c <name>`. In the checkout's folder, with the part's runner (an argument list, no shell). When
@@ -1722,7 +1725,10 @@ Rulings settled while planning the build, all builder's calls:
   do not expand; a submodule opens its repo on GitHub.
 - Clone sign-in is `http.https://github.com/.extraHeader=Authorization: Basic base64("x-access-token:<token>")`
   plus `credential.helper=` (so a refused token fails instead of quietly cloning as gh's active account), both in
-  git's environment; git's error line is shown with the token masked. Needs git ≥ 2.31.
+  git's environment; git's error line is shown with the token masked. Needs git ≥ 2.31. Since 2026-12-24 a check out
+  deletes Git LFS's logs from the new copy: where the user has it go on past a file it can't download, it logs git's
+  environment there, the sign-in included. Where the user has it keep its files outside the copy (`lfs.storage`), its
+  logs are there and stay. A clone gives up too once nothing has come from GitHub for five minutes.
 - A gh account's push helper, in the repo's `.git/config`:
   `!f() { test "$1" = get || exit 0; echo username=<login>; echo password=$(gh auth token --hostname github.com --user <login>); }; f`.
 - A VS Code account's push helper is `!"<shim>" <login>`. The shim, `agentic-works-credential` in the part's
@@ -1881,7 +1887,8 @@ the whole branch, and none showed its ▾, which opens the list of branches.
   what the side bar has room for (six at 190 px, three at VS Code's narrowest, 170 px); then the branch's name, down to
   about a letter; then a shorter name. The ▾ and the button never are, and the branch still takes at most half the row.
   *(my call: where the name stops. The proposal said the name is cut first, and its picture had both cut; with no floor
-  a long branch would leave nothing of the name.)*
+  a long branch would leave nothing of the name.)* *(2026-12-24: a ↓ after the ▾ is never cut either, and beside one a
+  long name gives up some of those letters when the branch has none left to give: "The arrow that pulls", below)*
 - **The ▾ stays where it is when the pointer comes** *(my call)*. A row with a branch keeps the button's 22 px free
   while it shows no button: were the branch pushed aside as the button came in, a click meant for the ▾ would land on
   the button. So at rest a name is cut 22 px sooner than before. A changed repo's dot stands in that place, and gives it
@@ -1905,3 +1912,171 @@ Checked in headless Chrome on the part's own pages, with a stand-in for the host
 the pointer came, a click where the ▾ stood opened the list of branches, and one on the button opened the tab. Not yet
 seen in VS Code. Built on `one-row-icon`, from local main at `a1ae756f`, merged locally into main in `360bd126`
 (2026-12-23) and included in 1.1.55.
+
+## The arrow that pulls (2026-12-24)
+
+*(Sean: "now i realize there's no way to do git pull or fetch remote"; then, of a ↓ that only showed, with Pull and
+Fetch in the repo's tab and in the row's menu: "but if we're going to show the down arrow, why can't we use it to pull
+and fetch?"; then "yes" to the design here. What was settled while building is marked my call.)* Repos left pulling to
+VS Code's Source Control. The installer hides that view (note [810](810-install.installer.md)), and its Pull covers only
+the repos open in the window. Nothing showed that a copy was out of date either, so one was read while it was 117
+commits behind.
+
+```
+ the sidebar
+ ▸ widgets   develop ▾ ↓      GitHub has newer commits. Hovered: "117 commits behind. Click to pull."
+ ▸ gadgets   main ▾           nothing newer, so no arrow
+
+ clicked, when it can't pull
+ ▸ widgets   develop ▾ ↓
+   Not pulled: develop has 2 commits of its own, so it can't just move forward.     ×
+     1a2b3c4 Keep the token for each account
+     5d6e7f8 Say why a read failed
+   Nothing here was changed. Merge or rebase it in a terminal.
+
+ the repo's tab
+ acme/widgets                                   [unpin]  [check out]  ⟳  Open on GitHub ↗
+ /git/widgets · develop ↓ 117 commits behind
+```
+
+- **The arrow is the button** *(Sean)*. It shows whenever GitHub has newer commits, not only on a hover. A click fetches
+  and moves the branch forward, and the arrow goes. There is no Pull or Fetch beside it or in the row's menu. The branch
+  list keeps **Fetch, then search again**, which finds new branches. It answers as soon as git is done, and the ↓
+  follows *(my call)*.
+- **Nothing is fetched or pulled without a click.** By itself Repos only asks GitHub questions.
+- **A pull only moves the branch forward** *(Sean)*: `git merge --ff-only`, so no merge commit and no rebase. Some of
+  the user's git settings get past that option, so the merge is run without them. `merge.autoStash`, or `--autostash` in
+  a branch's `mergeOptions`, stashes; `--squash` there leaves the branch where it was; `-s ours` there, or
+  `pull.twohead` set to `ours`, makes a merge commit that drops GitHub's changes. Nor does a pull overwrite a file git
+  ignores, as git's own default would. The branch's log in git (`git reflog`) says `pull: Fast-forward`, as after git's
+  own pull *(my calls)*.
+- **All it needs from GitHub is got first** *(my calls)*. git writes a merge's files before it moves the branch. When it
+  can't get one, it stops with some files new and the branch where it was, and then refuses to try again because of
+  those files. That could happen with files kept in Git LFS, and in a partial clone, which gets a file's contents only
+  when they are needed. So a pull gets those after the fetch, as the same account, before any file is written. Git LFS's
+  come eight at a time, as many as it gets by itself. Only one of the eight is ever of 32 MB or more, as git holds a
+  file whole in memory while it goes through. The first that can't be had ends the pull, and the box says so at once. A
+  copy that keeps only some of its folders gets only theirs. The merge is to the very commit all this was got for: when
+  another program has fetched a newer one here by then, it is got for that one first.
+- **When it can't, a box under the row says why,** and your files and branch stay as they are *(Sean)*. What it says
+  *(my calls)*:
+  - the branch has commits of its own, one made while it pulled among them: how many, and the newest three;
+  - files are in the way: how many you changed and how many git doesn't track, the first five by name, and what to do
+    with them. It is "at least 99" when there are too many for git to list;
+  - another git is at work in the copy: which file says so, and that it has to be done first;
+  - anything else: git's own words, in English where git has them, the token never among them. What a failed fetch did
+    bring is left out of them, and so is git's progress, as they would hide the reason.
+
+  Its last line says that nothing here was changed. When git's merge fails, that is looked up: each file of the update
+  is compared with what it was right before. If git stopped halfway, the line names the files git had changed, the first
+  five, to be undone in a terminal. What you had changed before is never among them, as you would be told to undo your
+  own work.
+
+  It closes with ×, with Escape, with a new click on the ↓, when the branch is switched and when nothing is left to get.
+  It shows only where the ↓ was clicked: under that row, or in that tab *(my calls)*.
+- **Where the ↓ is** *(my calls)*: on a repo's row that stands for its one copy, right after the ▾; under a repo with
+  several copies, on each copy's own row, at its end. A workspace's lines and a folder not on GitHub yet have none.
+- **In the repo's tab** it stands after the chosen copy's branch, with the number written out *(Sean)*, on every page
+  *(my call)*. Its box is in the header, so it is in sight however far the page is scrolled. Escape doesn't close it.
+- **Its room comes from the branch's name** *(Sean)*, down to about a letter, and from a long repo name only after that
+  *(my call)*. The ▾ and the ↓ are never cut, and stay where they are when the pointer comes.
+- **When GitHub is asked** *(Sean: when the sidebar loads, every 10 minutes while it is open, and on ⟳)*. The rest is my
+  call:
+  - only about the copies listed under an open row, while the sidebar shows, and about the copy of a repo's tab in view;
+  - about a copy at most once in 10 minutes, except on ⟳, and about four copies at a time;
+  - when it can't be reached, what was known stays, and it is asked again a minute later. When the account is out of
+    calls, it isn't asked before the time it gives, except on ⟳. Neither is said anywhere, as nothing was clicked.
+- **After a pull, a commit or a switch in a terminal** a copy is read again with its next git colours, and one with a ↓
+  each minute as well. A row whose copy is on another branch than it says is drawn again within a minute *(my calls)*.
+- **What is asked** *(my call)*. GitHub is told the newest commit known here and asked for the branch's; "the same" is
+  an answer it doesn't count. Only for a newer one is it asked how many commits lie between. When it can't say, the ↓ is
+  there without a number: "GitHub has newer commits".
+- **Which branch on GitHub** *(my calls)*: the one of the same name on origin, whichever of origin's the upstream is. A
+  branch cut from another one of origin's, and not on GitHub itself, goes with that one, "3 commits behind develop",
+  until it has commits of its own. There is no ↓ on a detached HEAD, on a branch that is only here, or on one whose
+  upstream is on another remote, a fork's or a pull request's. These last two are read from the copy's settings: git
+  itself says they have no upstream, and then a branch of origin's with the same name would be taken for theirs. The
+  branch the ↓ is about is always fetched, also where the copy's settings leave it out.
+- **As the account the repo is listed under** *(Sean)*. Its token goes in git's environment, as at a check out, and for
+  that one command GitHub's HTTPS address stands in for origin's. So a copy whose `origin` is an SSH address pulls too,
+  and its settings stay as they are. With no token, or an origin that isn't on GitHub, git goes by its own settings. The
+  branch list's fetch is signed in the same way now *(my call)*.
+- **The token goes no further than it has to** *(my calls)*:
+  - It is sent to that one repo's address, in place of any header the user's own settings have for GitHub.
+  - No git that is given it runs the copy's hooks, which would find it in their environment, nor the program a copy can
+    have git ask which files changed (`core.fsmonitor`). Nor does it tidy up the copy after the fetch, which can run
+    programs too, long after the pull is over. The merge does all of that, and isn't given the token. Submodules, which
+    are other repos, are left out of the fetch.
+  - Of the filters git puts files through, only Git LFS's is given it. Git LFS has to ask git for it, as a credential:
+    when a download fails, it writes every variable whose name begins with `GIT_` in a log in the copy. It is told once,
+    since it would try a token that GitHub refuses for ever.
+  - When GitHub refuses it, the pull fails and says whose it was: "GitHub refused the sign-in of lee." git opens no
+    window to ask for a password, which GitHub doesn't take any more: the program behind the window would be given the
+    token too.
+- **While it pulls** *(my calls)*, a spinner is in the arrow's place, and "pulling…" in the tab. A pull may take as long
+  as it needs. git gives up on GitHub once nothing at all has come for five minutes, and Git LFS does so by itself after
+  about as long. One under way when the window closes is stopped, with the programs git started for it. The branch is
+  looked at once more right before the merge, and nothing is merged if it was switched in a terminal meanwhile. The pull
+  is over when git is, even if a hook of the repo's left a program running.
+
+One store does it for the window (`src/behind.js`), so the sidebar and the tabs always say the same. What a pull needs
+besides the commits is got in `src/pullFiles.js`. The words are in `src/pullWords.js`, and git's sign-in, which a check
+out uses too, in `src/signIn.js`.
+
+```
+ User         Sidebar or tab              behind.js                           git               GitHub
+  |                 |                         |                                |                   |
+  |                 |-- a copy's row shows -->|-- its branch, and what is here>|                   |
+  |                 |                         |-- the branch's newest commit? (once in 10 min) --->|
+  |                 |                         |<-- [the same, not counted]  no arrow --------------|
+  |                 |                         |<-- [a newer one]  how many between? -------------->|
+  |                 |<-- 117 commits behind --|<-- 117 --------------------------------------------|
+  |-- clicks ↓ ---->|-- pull ---------------->|-- fetch origin, as the row's account ------------->|
+  |                 |<-- pulling… ------------|                                |                   |
+  |                 |                         | [refused, not reached, gone silent]                |
+  |                 |<-- Not pulled: why -----|                                |                   |
+  |                 |                         | [fetched]                      |                   |
+  |                 |                         |-- what Git LFS or a partial clone still lacks ---->|
+  |                 |<-- Not pulled: why -----| [not to be had]                |                   |
+  |                 |                         | [all of it here]               |                   |
+  |                 |                         |-- merge --ff-only ------------>|                   |
+  |                 |                         | [commits of its own, files in the way]             |
+  |                 |<-- Not pulled: which ---| (nothing here changed)         |                   |
+  |                 |                         | [moved forward]                |                   |
+  |                 |<-- nothing to get ------|                                |                   |
+  | the arrow goes  |                         |                                |                   |
+```
+
+**Known limits:**
+
+- A pull leaves submodules on the commits they were on, as `git pull` does. `git submodule update` in a terminal moves
+  them.
+- When git stops halfway for a reason of its own, such as a full disk, the box says so and leaves the undoing to you.
+- Some 10 ms lie between the last look at the branch and the merge. A branch switched to in that time is moved forward
+  instead, if it can be.
+- Programs that the user's own git settings name can still see the token: one that carries files for Git LFS, one that
+  Git LFS asks for a sign-in to another server, `core.alternateRefsCommand`, and from git 2.54 on a hook named there.
+- With no token and an SSH address, git waits on a line that has gone silent for as long as ssh does.
+- With a git older than 2.41, a file that only the update puts in Git LFS isn't got first. The merge gets it, with git's
+  own sign-in, and stops halfway if that fails. A copy that keeps only some of its folders then gets the files of all.
+- An update that moves Git LFS's files to another server (`.lfsconfig`) can be refused, as its new files are looked for
+  where the old ones are. A `git pull` in a terminal gets it.
+- A repo's row with several copies says nothing until it is opened; each copy's own row does.
+
+**How it was checked.** The tests run real git, with a bare repo in GitHub's place: which branch, the count, when GitHub
+is asked, and each way a pull is refused, with nothing changed. They pass with git 2.39, 2.43, 2.47 and 2.53, on Linux.
+In headless Chrome, on the part's own pages with a stand-in for the host: the sidebar at 170, 190, 240 and 300 px, by
+mouse and by touch, and the tab at 320, 420 and 560 px. The ▾ and the ↓ stood in the same place at rest and hovered, no
+row was too wide, and the clicks and keys did what is said here. Against a server here that goes silent, before its
+first answer or halfway through, git gave up when it should, and it waited for one that was only slow. Eight files of
+150 MB each in Git LFS took 172 MB of memory at the most, where all eight together took 1,261 MB. Over a thousand
+made-up updates were pulled into made-up copies, some with another git at work or a folder that can't be written, and
+each box was held against what was on disk before and after. The one thing ever wrong was a count, one off after a merge
+that had stopped halfway where a folder had become a file. The pull was tried against GitHub itself too, on throwaway
+copies of two public repos whose `origin` was an SSH address with no key to it, one with a file of 208 MB in Git LFS.
+Both pulled, and with a token GitHub refuses both stayed as they were, files and branch. The token was in none of their
+files after. Then in a VS Code 1.148 window, on Linux and a hidden display, with a stand-in for GitHub: the count on
+the hover, a pull from a row and one from the tab, a commit of its own and a changed file in the way, each box closed
+again, and a ↓ that came with ⟳. Not tried on macOS or Windows.
+
+Built on `works8`, from local main at `728fca6e`, merged locally into main in `376740ca` and included in 1.1.58.

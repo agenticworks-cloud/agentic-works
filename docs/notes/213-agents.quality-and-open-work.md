@@ -164,7 +164,7 @@ test` there runs the live one too.
 | The footer's cost estimate has no fast rate | In cost mode the footer prices transcripts from its own list ([note 212](212-agents.features.md#usage-meters)), so it reads low for a tab in fast mode on an API key; a turn's own cost in the tab is Claude Code's figure, at the fast rate ([note 212](212-agents.features.md#the-composer), 2026-12-22). A transcript's usage record carries `speed` (`standard` seen; no fast turn has been run), so a fast rate for a record that says fast would be the remedy |
 | A change of fast mode Claude Code does not take | Its answer does not say the change was left undone. After a turn-on not taken the tab says so, goes to standard speed and tells its process off; after a turn-off not taken it says, once, that fast mode may still be on, and does not ask again ([note 212](212-agents.features.md#the-composer), 2026-12-22). Until the next turn says how it stands, the tab cannot know which it is |
 | The fast-mode toggle shows its choice before Claude Code has confirmed it | The toggle is lit from the click, and what Claude Code says comes with the next turn's first message: a refusal turns it off then, with a line ([note 212](212-agents.features.md#the-composer), 2026-12-22). So for the length of one message's start it can be lit in a tab that will be refused; and for a turn longer where the click came right behind a message sent, all that turn says of fast mode being dropped as of before the change |
-| An API key's fast-mode toggle follows the window's list | An Anthropic API key's tabs choose from the window's own model list, the one a sign-in on `~/.claude` has, so the toggle is there or not as that list says, not as the key's organization has it. Where it shows and the key is refused, the tab says so and runs at standard speed ([note 212](212-agents.features.md#the-composer), 2026-12-22) |
+| An API key's fast-mode toggle can show where the key has no fast mode | The toggle follows the key's own model list, loaded on that key since 2026-12-24 (*Backend-correct tabs* below, 7); until then it followed the window's, the one a sign-in on `~/.claude` has. Whether Claude Code leaves fast mode out of the list of a key whose organization has none hasn't been tried. Where the toggle shows and the key is refused, the tab says so and runs at standard speed ([note 212](212-agents.features.md#the-composer), 2026-12-22) |
 | A gateway tab is told apart in the footer, not the tab bar | By choice ([note 212](212-agents.features.md#usage-meters)): the tab is Claude's. A small `gw` mark on the title would be the cheap remedy if wanted. Since 1.1.38 a tab's icon is its profile's: the company's profile has the company's mark, and an icon can be picked for any other ([note 230](230-profiles.how-a-tab-connects.md#a-profiles-icon)) |
 | Backend switch under a gateway pinned in `settings.json` | Fixed in 0.6.55: see *Backend-correct tabs* below. The window's switch itself went with profiles, on 2026-12-04 ([note 230](230-profiles.how-a-tab-connects.md)) |
 | The changes of 2026-11-28: a "no" to a card, the dock for prompts that wait, links to images | What was measured, what was not tried in a window and what is open (Stop leaves a message queued in Claude Code to run) are in [note 215](215-agents.changes.md#open). A card Claude Code has taken back no longer stays live on the page (2026-12-01, [note 215](215-agents.changes.md#taken)) |
@@ -223,6 +223,38 @@ gateway's `model`**, or the subscription 400s on an unknown id.
    Bedrock's prefix there) and is still in the menu. A sub-agent on Fable was tried on the first two.
    Built on branch `fable-own-sign-in`, from local main at `728fca6e`, merged locally into main in `5afd654e`
    and included in 1.1.57.
+
+   **The models named for Bedrock count there (2026-12-24).** With no gateway pinned, a Bedrock profile's process
+   has settings of its own too (`ownBackendSettings`), and since 2026-12-03 they set these same names to the
+   machine's exports, else to `''`. They rank above `~/.claude/settings.json`, so a model named in that file, where
+   the README says to name it, never counted in a tab: the tab ran Claude Code's default, which the AWS account may
+   not have, while `claude` in a terminal ran the one named. Now the names are read from the file's `env` block as
+   the process starts (`bedrockNames`), and go in its settings over the exports, as Claude Code puts the file over
+   the environment. The betas switch goes with them.
+   - None are taken where the machine's Claude Code (the file's `env` over the environment) is set up for a gateway or
+     another cloud: the names are that one's then, and Bedrock would refuse them.
+   - A process keeps the names it started with. When they change, an open tab on Bedrock starts a new one as its next
+     message is sent, and says so, as with a gateway's file (`namesChanged`). So whoever names a model because the
+     default was refused goes on in the same tab.
+   - A file that can't be read, saved half done in an editor say, changes nothing: the tab's process runs on, where it
+     would have started again without the names, and once more as the file was whole. One that starts meanwhile has no
+     names, and the tab takes them once the file is whole. The gateway's pin is read the same way now (`pinChanged`).
+   - The names are for every Bedrock profile. One with a region's prefix is asked for as it is, so a profile in another
+     part of the world, which ran on its own region's default before, is now refused it. One without
+     (`claude-opus-4-8`) gets each region's: tried with `us-west-2` and `eu-west-1`. The setup note says so.
+   - Names in a project's own `.claude/settings.json` don't count on a Bedrock tab, as before.
+   - The model menu's list is loaded with the same settings, and again as a tab's process starts with other names (7).
+     With an Opus named it has that one in place of the Opus versions, as Claude Code's own `/model` does.
+   - The first way tried left the names out of the process's settings, for Claude Code to read from the file itself.
+     In a folder whose own settings set up a gateway, Bedrock was then asked for the gateway's names, so it was
+     dropped.
+
+   Checked with the bundled Claude Code (2.1.321) in a network of its own, with a stand-in for Bedrock: the default,
+   the Opus alias, small work and a sub-agent each ask for the model the file names, and so does an open tab after
+   each change. Beside a gateway, pinned or by a token, Vertex or Foundry, and on a sign-in or an API key, the same
+   models are asked for as before.
+   Built on branch `bedrock-named-models`, from local main at `0af4f498`, merged locally into main in `87c64362` and
+   included in 1.1.58.
 5. **The traffic switch too, on the subscription (0.7.18, found 2026-11-10).** A gateway's setup also puts
    `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the pinned file, since a gateway serves none of Claude
    Code's side traffic (feature flags, telemetry, error reports, update checks). A subscription tab taken
@@ -251,3 +283,79 @@ gateway's `model`**, or the subscription 400s on an unknown id.
    gateway pinned, a switch in the file is the user's own. What changes for the user is in
    [note 212](212-agents.features.md#security-and-privacy), *What leaves the machine*. The live harness asks the real
    Claude Code on every run whether the off-gateway settings still bring the full list back.
+
+   On a pinned machine the window's own list is loaded this way in every window, also one with gateway tabs alone,
+   so Claude Code sends Anthropic its side traffic from there too. That stays as it is *(Sean, 2026-12-25)*: with the
+   switch on, the menu would be the short list. SECURITY.md says so, and how to stop it.
+6. **The other clouds too (found 2026-12-24).** Claude Code can run on six clouds, each behind a switch of its own:
+   Bedrock and its second endpoint (Mantle), Vertex, Foundry, and the Claude Platform on AWS and on Google Cloud. One
+   that is on goes before a login, a key and a gateway's address. A tab was told of two of them, Bedrock and Vertex.
+   With another switched on, in `~/.claude/settings.json`, in the folder's own settings or by an export, a tab on a
+   sign-in, an API key or a gateway sent its messages to that cloud, while its footer named its profile. Where that
+   cloud was set up to need no credential, a gateway's tab sent it the gateway's token. Now a process is told of all
+   of them, in its environment and in its settings (`cloudSwitches`): all off, but Bedrock's for a Bedrock profile.
+   - Claude Code's switch for a gateway of its own kind (`CLAUDE_CODE_USE_GATEWAY`) is off too, except on a gateway's
+     tab, which goes to its own gateway either way. With an address and a token beside it, it goes before every cloud,
+     and had taken a Bedrock tab to that gateway.
+   - Bedrock's second endpoint is left on a Bedrock tab as the machine has it: it is in the same AWS account.
+   - A gateway's file keeps the last word: a cloud it switches on stays on.
+   - `test/gateway.test.js` checks the list against the switches the Agent SDK names, so that the next cloud isn't
+     forgotten.
+   - A company's managed settings still win: they rank above a process's own, as they are meant to. A cloud switched on
+     there takes every tab but Bedrock's.
+
+   Checked with the bundled Claude Code (2.1.321) in a network of its own, with a stand-in for each cloud: the four
+   kinds of tab, five clouds, each switched on in the three places. Each tab's message goes where its profile says;
+   before, 36 of the 60 went to the other cloud.
+   Built on branch `own-cloud`, on top of `bedrock-named-models`, merged locally into main in `87c64362` and
+   included in 1.1.58.
+7. **The model menu's names (found 2026-12-24).** The window has one list of Claude's models, loaded as it starts. With
+   no gateway pinned it was loaded with `~/.claude/settings.json` as it stands, but for the clouds' switches, while a
+   tab's process has settings of its own, which put aside the models the file names (4) and, on a sign-in, its `model`.
+   So the menu could name models the tab doesn't run: Bedrock's or a gateway's (one set up with a token isn't taken for
+   pinned), or the one `/model` in a terminal had saved. Tabs on an API key chose from that list too, though their
+   settings aren't a sign-in's. Now a list is loaded with the settings and the environment its tabs' process gets
+   (`loadClaudeCatalog`), and an API key has its own (`profileCatalog`).
+   - A key's list is loaded on that key, as a tab opens on the profile or its submenu does. As with the others, no
+     message is sent for it.
+   - A profile's own list holds for the settings and the environment it was loaded with. Once a process of the profile
+     would have others, the list goes and is loaded again (`modelsFollow`): at once as **Change…** saves a key, or
+     Bedrock's profile or region, or Connect Claude edits its profile; else, as for the models named for Bedrock (4), as
+     a tab's process next starts on it. Before, it stayed until **Agents: Refresh Model Lists**, so a profile moved to
+     another region went on offering the models of the one it had left.
+   - A list that couldn't be had holds for no launch, so it is asked for again as a tab's process next starts on the
+     profile, or as the profile is changed; not as the tabs are drawn. Before, that too waited for the command.
+   - Until a profile's own list comes, the window's stands in for it, as before (not on Bedrock), but only to pick a
+     model from: a pick is held to what it says that model takes, one made with a switch from Codex too. It also used to
+     decide which effort, and whether fast mode, a tab had already kept, so a tab on a sign-in in a folder of its own
+     could lose them at a reload, where the account on `~/.claude` has less. Those now wait for the profile's own
+     (`Session.standIn`). So does the check that keeps a gateway's model names off its tabs on a machine that pins one
+     (3): with the window's list lacking the tab's model, a process that started first ran Claude Code's default, and
+     nothing put it right as the profile's own came. Now the model goes with the process.
+   - The window's list (`loadWindowCatalog`) is loaded in every window, on a sign-in or not. So the traffic switch (5)
+     in the file still counts there, though a sign-in's own tabs put it aside; a pinned gateway's doesn't. With that
+     switch in the file and no gateway pinned, this list and a key's stay Claude Code's short one, which can be a
+     release behind.
+
+   Checked with the bundled Claude Code (2.1.321) in a network of its own, on eight settings files, with a sign-in and
+   an API key: the model a tab asks for on default and as Opus, beside the one its menu names. All 16 agree; before, 9
+   didn't.
+   Built on branch `own-cloud`, on top of `bedrock-named-models`, merged locally into main in `87c64362` and included
+   in 1.1.58.
+8. **A tab that waits to move (found in review, 2026-12-24).** Another profile picked while a Claude tab works moves the
+   tab once its process is idle. Until then that process runs the turn, and those queued in it, on the profile left. But
+   it was told each model and effort picked in the tab meanwhile, and fast mode turned on, which are for the profile the
+   tab moves to. So the turn's next request asked the old account for a model it may not have (Bedrock's name for one,
+   on a sign-in), and a turn queued behind it ran fast there, and was billed for it.
+   - Now they are the next process's alone (`Session.leaving`, `tellChoice`, `tellFast`). The pill names the model
+     picked, not the one the process left goes on reporting, and what that one says of fast mode isn't taken for a
+     refusal of the tab's.
+   - Fast mode the tab had is still turned off there, for the turns queued, as before.
+   - With the profile left picked again before the turn ends, the tab stays, on the model and effort it had there, which
+     the process still runs. Before, the process ran those picked for the other profile.
+   - A Codex tab's process stays with the tab, and each of its turns starts on what the tab has then, so it is told as
+     before.
+   - A Claude process that has ended is told nothing, as with fast mode: the next one starts as the tab has it. The tab
+     gave an error, `could not set effort: Query closed before response received`, for a change it had taken.
+
+   Built on branch `own-cloud`, merged locally into main in `87c64362` and included in 1.1.58.

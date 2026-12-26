@@ -119,6 +119,50 @@ assert.ok(R.headerHtml({ repo: 'a/b', place: 'p', copies: ['/git/a"b & <c>', '/x
   assert.match(rule('select.copy'), /max-width: 100%; text-overflow: ellipsis;/);
 }
 
+// the ↓ that pulls (note 510, "The arrow that pulls"): after the chosen copy's branch, with how far behind it is written
+// out, naming its copy as the pin does; pulling… in its place while it does
+{
+  const P = require('../media/page.js');
+  const here = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
+  const b = { text: '3 commits behind', pulling: false, why: null };
+  const head = (o, h = here, onPr = false) => R.headerHtml({ ...h, behind: { ...b, ...o } }, onPr);
+  const arrow = (dir, text = '3 commits behind') => `<button type="button" class="link" data-act="pullBranch" data-path="${dir}" title="Click to pull">${P.ICONS.down}${text}</button>`;
+  assert.ok(head().includes(`<span class="place">/git/widgets · main ${arrow('/git/widgets')}</span>`), head());
+  assert.ok(head({}, here, true).includes(arrow('/git/widgets')), 'on a PR too');
+  assert.ok(!/pullBranch|behind|pullbox/.test(R.headerHtml(here, false)), 'nothing to get: none');
+  const busy = head({ pulling: true });
+  assert.ok(busy.includes('<span class="place">/git/widgets · main · pulling…</span>') && !/pullBranch|behind/.test(busy), busy);
+  // of several copies the chosen one's, after the chooser and its branch; the branch's name on GitHub and the path escaped
+  const odd = '/git/a"b & <c>';
+  const several = head({ text: '3 commits behind <b>' }, { ...here, place: `${odd} · fix`, copies: ['/git/widgets', odd], copy: odd });
+  assert.ok(several.includes(`</select> · fix ${arrow('/git/a&quot;b &amp; &lt;c&gt;', '3 commits behind &lt;b&gt;')}</span>`), several);
+  // why it could not pull, in a box in the header, which stays in sight when the tab is scrolled: under the name and the
+  // buttons, on a line of its own, with an × at its right; line for line what the sidebar's box says
+  const why = { text: 'Not pulled: feat/<b> has 7 commits of its own.', items: ['4e2f9a1 a <b>', '9c8b7a6 b'], more: 5, last: 'Nothing here was changed.' };
+  const boxed = head({ why }), box = (/<div class="pullbox">.*(?=<\/header>$)/.exec(boxed) || [''])[0];
+  assert.ok(boxed.includes('</div><div class="pullbox">') && boxed.includes(arrow('/git/widgets')), boxed);
+  assert.ok(box.startsWith('<div class="pullbox"><button type="button" class="link icon" data-act="closePull" data-path="/git/widgets" title="Close" aria-label="Close">×</button>'), box);
+  const lines = (h) => h.split(/<[^>]*>/).filter((x) => x && x !== '×');
+  assert.deepStrictEqual(lines(box), ['Not pulled: feat/&lt;b&gt; has 7 commits of its own.', '4e2f9a1 a &lt;b&gt;', '9c8b7a6 b', 'and 5 more', why.last]);
+  for (const w of [why, { ...why, more: 0 }, { ...why, items: [], more: 0 }, { ...why, more: 0, last: '' }]) {
+    const other = head({ why: w });
+    assert.ok(!other.includes('<div></div>'), other);
+    assert.deepStrictEqual(lines(other.slice(other.indexOf('<div class="pullbox">'))), lines(P.pullBoxHtml({ id: 'r' }, { at: 'r', why: w }, 0)));
+  }
+  assert.ok(!head().includes('pullbox'));
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.css'), 'utf8');
+  const rule = (css.match(/(?:^|\n)\.pullbox \{([^}]*)\}/) || [])[1] || '';
+  assert.match(rule, /flex: 1 0 100%;/, 'a line of its own');
+  assert.match(rule, /max-height: 50vh; overflow-y: auto;/, 'the header never fills the tab');
+  assert.match(rule, /overflow-wrap: anywhere;/);
+  // its lines are the box's own: a comment on a PR's page is an .item, whose space under it would spread them out
+  assert.ok([...box.matchAll(/class="([^"]*)"/g)].every(([, c]) => !css.includes(`\n.${c} {`) || c === 'pullbox'), box);
+  for (const act of ['pullBranch', 'closePull']) {
+    assert.deepStrictEqual(R.clickMessage({ act, path: '/git/widgets' }), { type: act, path: '/git/widgets' });
+    for (const bad of [undefined, '', 5]) assert.strictEqual(R.clickMessage({ act, path: bad }), null);
+  }
+}
+
 // ---- the list
 const list = R.listHtml({ kind: 'list', pulls: PULLS, total: 2, login: 'lee' }, NOW);
 const lineOf = (h, n) => (h.match(new RegExp(`<div[^>]*data-act="pull" data-number="${n}"[^>]*>(.*?)</div>`)) || [])[1] || '';
@@ -649,6 +693,11 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   click(el('A', { act: 'central' }, '#'));
   click(el('BUTTON', { act: 'retry' }));
   assert.deepStrictEqual(posted, [{ type: 'set', row: 'push', value: false, path: '/git/widgets' }, { type: 'central' }, { type: 'refresh' }]);
+  posted.length = 0;
+  // the ↓ and its box's ×, on Permissions as on any other view
+  click(el('BUTTON', { act: 'pullBranch', path: '/git/widgets-2' }));
+  click(el('BUTTON', { act: 'closePull', path: '/git/widgets-2' }));
+  assert.deepStrictEqual(posted, [{ type: 'pullBranch', path: '/git/widgets-2' }, { type: 'closePull', path: '/git/widgets-2' }]);
   posted.length = 0;
   const change = (s) => rootOn.change.forEach((f) => f({ target: { closest: () => s } }));
   change({ value: '/git/widgets-2', dataset: { act: 'copy' } });

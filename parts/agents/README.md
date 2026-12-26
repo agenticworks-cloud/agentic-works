@@ -204,9 +204,10 @@ puts the focus in it:
 
 - **Skills**: the skills Claude Code loads here: the folder's own
   (`.claude/skills`), yours (`~/.claude/skills`), those synced from
-  claude.ai, and each enabled plugin's. Those of claude.ai and of each
-  plugin are under a node of their group's name (`anthropic-skills`),
-  closed at first; a click on its row opens or closes it. A skill whose
+  claude.ai, and each enabled plugin's. Those of claude.ai, of each
+  plugin and Agentic Works' own are under a node of their group's name
+  (`anthropic-skills`, `agentic-works`), closed at first; a click on its
+  row opens or closes it. A skill whose
   folder holds more than its `SKILL.md` opens, with ▸, onto its files.
   With Agentic Works
   and a company file that lists skills, the company's come first, each
@@ -342,7 +343,12 @@ a letter, C or X.
 
 Answers are drawn as Markdown: headings, lists, tables, code, links. A
 link to a file opens it in the editor, at its line if it names one; an
-image or a PDF opens as it does from the Explorer. A click on a link to
+image or a PDF opens as it does from the Explorer. A file named by its
+path, in an answer, in your own message or in a file tool's row, is such
+a link too when the file is there: `/tmp/chart.png`, `~/notes/a.md`,
+`src/app.js:12` (a relative path is looked for in the tab's folder, then
+in the window's). A name with no folder, such as `README.md`, a folder,
+and a path inside a code block or a command are left as text. A click on a link to
 a Jira ticket or a Confluence page of the Jira part's site opens it in
 the Jira part, or in the browser when the Jira part can't (Ctrl/Cmd-click
 still opens the browser), and a ticket key of a project the Jira part
@@ -382,11 +388,14 @@ place for editor tabs, so the name is asked for in a box at the top.)
 
 The **+** in an editor tab's title bar also lists, under **Go back to**, the
 five most recent sessions that aren't open: a click brings one back. **All
-sessions…** there, or `Agents: Sessions…` (in the title bar's **⋯** menu and
-the Command Palette), lists the past sessions of the workspace folder,
-Claude's and Codex's together, newest first. Type to search. Choose one to open a tab on it, or go to the tab
+sessions…** there shows, in the same place, the past sessions of the workspace
+folder, Claude's and Codex's together, newest first, with a search box above
+them; **‹** or Escape goes back. `Agents: Sessions…` (in the title bar's **⋯**
+menu and the Command Palette) opens the same, or, with no chat tab in front, a
+box at the top of the window. Choose one to open a tab on it, or go to the tab
 already open on it. It lists the newest 200 of each agent's; a record with a
-title and no conversation is left out and not counted. The pencil on a row renames that session, open or not.
+title and no conversation is left out and not counted. The pencil on a row (F2)
+renames that session, open or not.
 The bin deletes it, after asking: the agent's own record of the session is
 removed from this machine (Claude Code's by the Agent SDK, Codex's by
 `codex delete`), and a tab open on it is closed first. A tab you have not
@@ -713,16 +722,32 @@ fresh remote has neither. Each tab runs on its profile
   time, for the tab's profile.
 - **Claude, on Bedrock or an API key**: a Bedrock profile runs on the
   AWS credentials or a profile on the workspace machine (`~/.aws`, or
-  `AWS_*` variables), with the AWS profile and region it was added with;
-  the models go in the `env` block of `~/.claude/settings.json`
-  (`ANTHROPIC_MODEL`, and the small/fast model if you use one). An
-  exported `ANTHROPIC_API_KEY` is no AWS credential: without one, a
-  Bedrock profile, Claude's or Codex's, can't run. An Anthropic API key
-  profile runs on its key file only: its process has no other token, no
-  `ANTHROPIC_BASE_URL` and no `apiKeyHelper`, so the key goes only to
-  Anthropic's API. No Claude profile runs on Vertex. With nothing to run
-  on, the first message is held back, and the note opens that file, or
-  Connect Claude for a key.
+  `AWS_*` variables), with the AWS profile and region it was added with.
+  To run other models than Claude Code's defaults, name them in the
+  `env` block of `~/.claude/settings.json`, as for `claude` in a
+  terminal: `ANTHROPIC_MODEL` is the default,
+  `ANTHROPIC_DEFAULT_OPUS_MODEL` and the like are what "Opus" and the
+  others mean (`ANTHROPIC_DEFAULT_HAIKU_MODEL` does small work too), and
+  `CLAUDE_CODE_SUBAGENT_MODEL` is the sub-agents'. They go before the
+  machine's exports, and a model picked in the tab before the default.
+  They are for every Bedrock profile: a name without a region's prefix
+  (`claude-opus-4-8`) works in each region.
+  An open tab restarts for a change with its next message, and its model
+  menu follows. Where that file sets up a gateway (`ANTHROPIC_BASE_URL`
+  or an `apiKeyHelper`) or another cloud, the names are for that, and a
+  Bedrock tab takes none. An exported `ANTHROPIC_API_KEY` is no AWS
+  credential: without one, a Bedrock profile, Claude's or Codex's, can't
+  run. An Anthropic API key profile runs on its key file only: its
+  process has no other token, no `ANTHROPIC_BASE_URL` and no
+  `apiKeyHelper`, so the key goes only to Anthropic's API. With nothing
+  to run on, the first message is held back, and the note opens
+  `settings.json`, or Connect Claude for a key.
+- **Other clouds**: Claude Code can also run on Microsoft Foundry, Google
+  Vertex AI, and the Claude Platform on AWS or on Google Cloud. One of
+  them switched on in `~/.claude/settings.json`, in a folder's own
+  settings or by an export (`CLAUDE_CODE_USE_FOUNDRY=1`, say) is for
+  `claude` in a terminal: a tab goes where its profile says. Only a
+  gateway's own file can send its tabs to one.
 - **LLM gateway**: a Claude tab can be put on a gateway, an
   Anthropic-compatible endpoint reached with `ANTHROPIC_BASE_URL` and a
   token, as a company's LLM proxy is. The variables live in a file of
@@ -739,8 +764,8 @@ fresh remote has neither. Each tab runs on its profile
   `ENABLE_PROMPT_CACHING_1H`); the file is left readable by you alone
   (0600), and a folder made for it by you alone (0700). The form then
   offers **New Claude Tab on the Gateway**. A tab on the gateway runs its Claude Code process with those
-  variables added to its environment (Bedrock and Vertex off unless the
-  file sets them; the token variable the file doesn't set, and
+  variables added to its environment (Bedrock and every other cloud off
+  unless the file sets one; the token variable the file doesn't set, and
   `CLAUDE_CODE_OAUTH_TOKEN`, blanked, so no exported key or claude.ai
   token goes to the gateway), and that is all: nothing is
   written to `~/.claude/settings.json`, the token is never in a file of
@@ -1014,7 +1039,8 @@ what a file is; note 224, *A tab that read an item*).
 one or two short lines ahead of time, what waits on you first
 ([note 630](../../docs/notes/630-needs-you.ready-ahead.md)). Those parts ask the hidden command
 `perch.itemLinesReady` whether a run could go now (the switch, the day's runs, the program and its sign-in; it
-prepares nothing), then call `perch.makeItemLines` with the newest messages, their secrets hidden.
+prepares nothing), then call `perch.makeItemLines` with the newest messages, their secrets hidden. Teams hands over your
+own last message before them too (`last`), for the model to understand them by.
 A run goes as a topic is named: on Haiku, or the profile's own model where it has no Haiku; one turn, no tools, no MCP
 servers, hooks off and no session kept; on the Claude profile last used, in `~/.cache/agentic-works/tldr`, and stopped
 after 60 seconds. Unlike a topic's, its prompt goes on stdin, not as an argument, so another user of the machine can't
@@ -1224,10 +1250,18 @@ The lists come from the agents themselves, so they match your account:
 | Codex | `~/.codex/models_cache.json` | each model's supported levels | `default · GPT-5.6-Sol` and `default · ultra` come from `~/.codex/config.toml` |
 
 Each model lists its own efforts, and a click on the model itself is its
-default effort. `Agents: Refresh Model Lists` re-reads both.
+default effort. A Claude profile on an API key, on Bedrock or on a
+sign-in in a folder of its own has a list of its own, asked for as a tab
+opens on it, and again when what it runs with changes: its key, its
+region, the models named for it. One that couldn't be had is asked for
+again as a tab next starts Claude Code on the profile.
+`Agents: Refresh Model Lists` re-reads them all.
 
 Claude: model, effort, and mode all change live, from the next message.
-Hover the model selector to see the model actually running.
+Hover the model selector to see the model actually running. In a tab
+that moves to another profile once its turn ends, the model, effort or
+fast mode you pick is for that profile: the turn goes on as it was, and
+so do messages queued behind it.
 
 ### Fast mode
 
@@ -1274,18 +1308,21 @@ organization has it off), the tab says why in a line (for want of
 credits, with a link to where they are bought), the `↯` goes grey and
 the tab runs at standard speed. If Claude Code could not turn it off
 when asked, the tab says that fast mode may still be on, and the next
-message shows how it stands. An API key's tabs show the `↯` as the
-window's own model list has it, so a key whose organization has no fast
-mode gets the first of those lines.
+message shows how it stands. An API key's tabs show the `↯` where
+Claude Code lists fast mode for that key. If the key's organization
+turns out to have none, you get the first of those lines.
 
 Use the `↯` rather than `/fast`: Claude Code is expected to refuse
 `/fast on` typed in a tab where it is off.
 
-On default, Claude Code starts on `ANTHROPIC_MODEL` if it is set, else
-the `model` in its settings, else its own default (Opus 5.5 today), and
-the pill names that model. Once the session runs, the pill and the
-effort list follow the model the session reports. Choosing default in a
-running session gives Claude Code's own default, not the model the
+On default, a tab starts on the model `ANTHROPIC_MODEL` names, exported
+by the machine or, for Bedrock, in `~/.claude/settings.json`; else on
+Claude Code's own default (Opus 5.5 today). On Bedrock and on an API key
+the `model` in that file, where `/model` in a terminal saves one, comes
+between the two, unless the file has an `apiKeyHelper`. The pill names
+the model a new session starts on. Once the session runs, the pill and
+the effort list follow the model the session reports. Choosing default
+in a running session gives Claude Code's own default, not the model the
 session started on; the option's tooltip says which is which.
 
 Claude Code itself can move a session to another model. When a model's
@@ -1733,6 +1770,7 @@ itself is installed with `make install` in the repository's root.
 - `src/binaries.js` — where the agents' programs are: the SDK's own, or the vendor extension's
 - `src/codexMeter.js` — ChatGPT plan usage, read from Codex's session files
 - `src/markdown.js` — an answer's Markdown, drawn as DOM nodes; written into the page as source
+- `src/fileLinks.js` — the files named in a message, as links; written into the page as source
 - `src/sessionStore.js` — past sessions and their names, read from and written to the agents' own records
 - `src/handoff.js` — a tab's conversation as text the other vendor's agent can read, for a switch; no VS Code dependency
 - `src/meterHost.js` — polling, each sign-in folder's reading, login and sign-out

@@ -4,6 +4,7 @@
 // fails, names the page sends checked again here, and fetching. Real git repos in a temporary folder.
 const assert = require('assert');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
@@ -156,7 +157,8 @@ const head = (dir) => git(dir, 'symbolic-ref', '-q', '--short', 'HEAD');
       const r = (cmd, args, opts) => { calls.push({ args: args.slice(2), env: opts && opts.env }); return run(cmd, args, opts); };
       assert.deepStrictEqual(await B.fetchOrigin(r, co), { ok: true });
       assert.deepStrictEqual(calls[0].args, ['fetch', 'origin']);
-      assert.strictEqual(calls[0].env.GIT_TERMINAL_PROMPT, '0', 'never waits on a password prompt');
+      assert.deepStrictEqual(['GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'LANGUAGE'].map((k) => calls[0].env[k]), ['0', '', 'en'], 'never waits for a password, in a terminal or a window, and says why it failed in English');
+      assert.deepStrictEqual(['GIT_HTTP_LOW_SPEED_LIMIT', 'GIT_HTTP_LOW_SPEED_TIME'].map((k) => calls[0].env[k]), ['1', '300']);
       assert.deepStrictEqual((await B.listBranches(run, co, 'later')).remote, ['later']);
       // a fetch that fails says why
       git(co, 'remote', 'set-url', 'origin', path.join(tmp, 'gone'));
@@ -164,9 +166,72 @@ const head = (dir) => git(dir, 'symbolic-ref', '-q', '--short', 'HEAD');
       assert.strictEqual(f.ok, false);
       assert.ok(f.error && f.error.split('\n').length <= B.ERROR_LINES, f.error);
     }
-    // git's error, trimmed to its first lines; something when it said nothing
+    // git gives up by itself on a line that has gone silent, here after a second and not five minutes: it would wait on it
+    // for ever, with no one there to stop it
+    {
+      const server = http.createServer(() => {});   // it takes the question and never answers
+      await new Promise((go) => server.listen(0, '127.0.0.1', go));
+      try {
+        const at = path.join(tmp, 'silent');
+        git(tmp, 'clone', '-q', up, at); git(at, 'remote', 'set-url', 'origin', `http://127.0.0.1:${server.address().port}/up`);
+        const sooner = (cmd, args, opts) => run(cmd, args, { ...opts, env: { ...opts.env, GIT_HTTP_LOW_SPEED_TIME: String(Number(opts.env.GIT_HTTP_LOW_SPEED_TIME) / 300), no_proxy: '127.0.0.1' } });
+        const said = await B.fetchOrigin(sooner, at, { signal: AbortSignal.timeout(20000) });
+        assert.match(said.error, /^fatal: unable to access .*: Operation too slow\. Less than 1 bytes\/sec transferred the last 1 seconds$/);
+      } finally { server.closeAllConnections(); server.close(); }
+    }
+    // signed in as an account, it fetches with that environment; its error never holds the token; and it can be stopped
+    {
+      // only the one variable is kept of the environment, so that no failure here prints this machine's
+      const seen = [];
+      const as = { env: { ACME: '1' }, mask: (s) => s.split('gho_secret').join('***') };
+      const say = (answer) => async (cmd, args, opts) => { seen.push({ args: args.slice(2), acme: opts.env.ACME, signal: opts.signal }); if (answer instanceof Error) throw answer; return answer; };
+      assert.deepStrictEqual(await B.fetchOrigin(say({ code: 0, stdout: '', stderr: '' }), co, { as }), { ok: true });
+      assert.deepStrictEqual(seen[0], { args: ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'maintenance.auto=false', 'fetch', '--no-recurse-submodules', 'origin'], acme: '1', signal: undefined });
+      assert.deepStrictEqual(await B.fetchOrigin(say({ code: 128, stdout: '', stderr: 'fatal: gho_secret was refused\n' }), co, { as }), { ok: false, error: 'fatal: *** was refused' });
+      const stop = new AbortController();
+      assert.deepStrictEqual(await B.fetchOrigin(say(new Error('The operation was aborted')), co, { as, signal: stop.signal }), { ok: false, error: 'The operation was aborted' });
+      assert.ok(seen[2].signal === stop.signal);
+    }
+    // the repo's own hooks, which see what git was given, run on a fetch that is not signed in, and not on one that is
+    {
+      const at = path.join(tmp, 'hooked'), seen = path.join(tmp, 'seen');
+      git(tmp, 'clone', '-q', up, at);
+      fs.writeFileSync(path.join(at, '.git/hooks/reference-transaction'), `#!/bin/sh\necho ran >> '${seen}'\n`, { mode: 0o755 });
+      commit(up, 'for the hook');
+      const as = { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, mask: (s) => s };
+      assert.deepStrictEqual([await B.fetchOrigin(run, at, { as }), git(at, 'rev-parse', 'origin/main'), fs.existsSync(seen)], [{ ok: true }, git(up, 'rev-parse', 'main'), false]);
+      commit(up, 'and again');
+      assert.deepStrictEqual([await B.fetchOrigin(run, at), fs.existsSync(seen)], [{ ok: true }, true]);
+    }
+    // a branch asked for comes too where the copy's settings leave it out, beside those they name
+    {
+      const at = path.join(tmp, 'narrow');
+      git(tmp, 'clone', '-q', '--single-branch', '--branch', 'main', up, at);
+      commit(up, 'on main'); git(up, 'branch', '-f', 'a=b', 'main');
+      assert.deepStrictEqual(await B.fetchOrigin(run, at, { branch: 'a=b' }), { ok: true });
+      const refs = (cwd, ...names) => git(cwd, 'rev-parse', ...names).split('\n');
+      assert.deepStrictEqual(refs(at, 'refs/remotes/origin/main', 'refs/remotes/origin/a=b'), refs(up, 'main', 'a=b'));
+    }
+    // a fetch that brought some branches and failed on another says why, not what it brought: here a branch of a name that
+    // is a folder's there now, which a newer git (2.53) leaves out, and git's way out of it
+    {
+      const at = path.join(tmp, 'stale');
+      git(tmp, 'clone', '-q', up, at); git(up, 'branch', 'feat'); git(at, 'fetch', '-q');
+      git(up, 'branch', '-D', 'feat'); git(up, 'branch', 'feat/x'); for (const n of ['aa', 'bb', 'zz']) git(up, 'branch', n);
+      commit(up, 'newer');
+      const said = (await B.fetchOrigin(run, at)).error.split('\n');
+      const which = "error: cannot lock ref 'refs/remotes/origin/feat/x': 'refs/remotes/origin/feat' exists; cannot create 'refs/remotes/origin/feat/x'";
+      assert.deepStrictEqual(said.filter((l) => l !== which), ['error: some local refs could not be updated; try running', "'git remote prune origin' to remove any old, conflicting branches"]);
+      // one refused with no other word is said as git lists it: a tag moved there, for a copy that takes all of them
+      git(at, 'remote', 'prune', 'origin'); git(at, 'config', 'remote.origin.tagOpt', '--tags'); git(at, 'tag', 'v1', 'HEAD'); git(up, 'tag', 'v1');
+      assert.match((await B.fetchOrigin(run, at)).error, /^! \[rejected\] +v1 +-> v1 +\(would clobber existing tag\)$/);
+    }
+    // git's error, trimmed to its first lines, without those of a kind that say nothing; something when it said nothing
     assert.strictEqual(B.gitError({ code: 1, stderr: '\n a \n\nb\nc\nd\n' }), 'a\nb\nc');
+    assert.strictEqual(B.gitError({ code: 1, stderr: 'hint: a\nb\n hint: c\nhint: d\n' }, 'git merge failed', /^hint:/), 'b\nhint: c');
     assert.strictEqual(B.gitError({ code: 2, stderr: '' }, 'git switch failed'), 'git switch failed (exit 2)');
+    // of a line written over, as a terminal shows it: what was written last, by which it is left out or not
+    assert.strictEqual(B.gitError({ code: 1, stderr: 'Updating:  20%   \rUpdating:  40%   \rerror: no room\r\nit says so\rUpdating: done.\nUpdating:  60%   \r' }, 'git merge failed', /^Updating:/), 'error: no room');
 
     console.log('BRANCHES OK');
   } finally {

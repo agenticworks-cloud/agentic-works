@@ -143,3 +143,19 @@ test('one chat message; a quote reply in a chat; a channel reply with attachment
     ['POST', '/teams/T/channels/19%3Ac%40thread.tacv2/messages/172/replies', { body: { contentType: 'html', content: 'r' }, attachments: ref }],
   ]);
 });
+
+test('images go with a message of any kind as its hosted contents; one without any has no such key', async () => {
+  const g = fakeG(() => ({ id: 'n' })), CHANNEL = '19:c@thread.tacv2';
+  const images = [{ '@microsoft.graph.temporaryId': '1', contentBytes: 'iVBORw==', contentType: 'image/png' }];
+  const ben = [{ id: 0, mentionText: 'Ben' }], ref = [{ id: '173', contentType: 'messageReference', content: '{}' }];
+  await api.sendChatMessage(g, CHAT, 'a', undefined, images);
+  await api.sendChatMessage(g, CHAT, 'b', ben, images);
+  await api.replyWithQuote(g, CHAT, '171', 'c', undefined, images);
+  await api.postChannelMessage(g, 'T', CHANNEL, 'd', images);
+  await api.replyToPost(g, 'T', CHANNEL, '172', 'e', undefined, images);
+  await api.replyToPost(g, 'T', CHANNEL, '172', 'f', ref, images);
+  await api.sendChatMessage(g, CHAT, 'g', [], []);
+  const body = (content) => ({ body: { contentType: 'html', content }, hostedContents: images });
+  assert.deepStrictEqual(g.calls.map((c) => c.body), [body('a'), { ...body('b'), mentions: ben }, { messageIds: ['171'], replyMessage: body('c') },
+    body('d'), body('e'), { ...body('f'), attachments: ref }, { body: { contentType: 'html', content: 'g' } }]);
+});

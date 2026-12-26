@@ -3,9 +3,10 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
+const { keptDrafts, sendTo } = require('./keptDrafts');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'ticket.js'].map(read)];
+const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map(read)];
 const RULES = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] };
 
 const doc = (...content) => ({ type: 'doc', version: 1, content });
@@ -44,19 +45,27 @@ function vscodeOpens(w) {
   return opened;
 }
 
-function page() {
-  const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
-  const w = dom.window; const posted = []; let saved;
+/** The page as the host makes it, its ticket, its tab's title and its workspace's word (`here`) on the body. `state`: what
+ *  VS Code kept for it over a reload; `storage` and `shared`: what the window, and every window, keeps for its pages,
+ *  refused without. */
+function page({ state, tab = 'Jira', here = 'w1', storage, shared } = {}) {
+  const dom = new JSDOM(`<!doctype html><body data-kind="jay.ticket" data-tab="${tab}" data-here="${here}" data-key="DEMO-1"></body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window; const posted = []; const scrolled = []; let saved = state;
+  if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
+  if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
+  w.HTMLElement.prototype.scrollIntoView = function () { scrolled.push(this); };   // jsdom has no layout, nor this
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   for (const s of SCRIPTS) w.eval(s);
-  const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+  const send = sendTo(w);
   const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   const of = (type) => posted.filter((m) => m.type === type);
-  return { w, d: w.document, posted, send, click, of, saved: () => saved, opened };
+  return { w, d: w.document, posted, send, click, of, saved: () => saved, opened, scrolled };
 }
 const viewIn = (el) => el.querySelector('.jay-editor').pmView;
 const typeInto = (view, text) => view.dispatch(view.state.tr.insertText(text));
+/** Has an editor of one paragraph say `text`. */
+const retype = (view, text) => view.dispatch(view.state.tr.insertText(text, 1, view.state.doc.content.size - 1));
 
 test('render shows path, fields, description and comments with no innerHTML of Jira text', () => {
   const x = page();
@@ -680,4 +689,117 @@ test('open chat: the footer shows only with chat: true, clicks post openChat, no
   y.send(render());
   y.send({ type: 'chat', chat: true });
   assert.strictEqual(y.d.querySelector('.footer').hidden, false);
+});
+
+// ---- what he has open in the tab outlasts its page
+const words = (text) => doc(p(t(text)));
+const DESCRIPTION = issue().description;
+const comments = (o = {}) => [comment('10', ALEX, words('From Alex')), comment('11', ME, words(o['11'] || 'From me')), comment('12', ME, words(o['12'] || 'From me too'))];
+const one = (sel) => (x) => x.d.querySelector(sel);
+const last = (sel) => (x) => [...x.d.querySelectorAll(sel)].at(-1);
+/** A text in an editor, `box` its element, with its buttons in the same `part` of the page. */
+const inEditor = (box, part, button = '.save') => ({
+  box, type: (x, text) => retype(box(x).pmView, text), said: (x) => box(x).pmView.state.doc.textContent,
+  button: (x) => box(x).closest(part).querySelector(button), close: (x) => x.click(box(x).closest(part).querySelector('.cancel')),
+});
+const editOf = (id, nth, box) => ({
+  ...inEditor(box, '.comment-edit'), op: 'comment:' + id, start: (x) => x.click(x.d.querySelectorAll('.comments .comment')[nth].querySelector('.edit')),
+  kept: (text) => ({ edits: { [id]: { adf: words(text), base: comments()[nth].body } } }),
+  sent: (text, over) => ({ type: 'editComment', id, adf: words(text), base: over ? words(over) : comments()[nth].body }),
+  has: (text) => ({ comments: comments({ [id]: text }) }), gone: { comments: comments().filter((c) => c.id !== id) },
+});
+keptDrafts({
+  page, render: (o) => render({ comments: comments(), ...o }), bare: { comments: [] }, item: { key: 'DEMO-1' }, viewType: 'jay.ticket',
+  theirs: { block: '.jira-now', line: "Reloaded. Your draft is kept; Jira's current version is shown with it. Save to apply your draft." },
+  kinds: {
+    'the title': {
+      op: 'summary', atTop: true, box: one('.title-edit'), start: (x) => x.click(x.d.querySelector('.title .edit')),
+      type: (x, text) => { const input = x.d.querySelector('.title-input'); input.value = text; input.dispatchEvent(new x.w.Event('input', { bubbles: true })); },
+      said: (x) => x.d.querySelector('.title-input').value,
+      button: (x) => x.d.querySelector('.title .save'), close: (x) => x.click(x.d.querySelector('.title .cancel')), trimmed: true,
+      kept: (text) => ({ title: { text, base: 'Write the checklist' } }),
+      sent: (text, over = 'Write the checklist') => ({ type: 'save', field: 'summary', value: text, base: over }),
+      has: (text) => ({ issue: { summary: text } }),
+    },
+    'the description': {
+      ...inEditor(one('.description .jay-editor'), '.description'), op: 'description', atTop: true, start: (x) => x.click(x.d.querySelector('.description .edit')),
+      blank: true, kept: (text) => ({ desc: { adf: words(text), base: DESCRIPTION } }),
+      sent: (text, over) => ({ type: 'save', field: 'description', value: words(text), base: over ? words(over) : DESCRIPTION }),
+      has: (text) => ({ issue: { description: words(text) } }),
+    },
+    'a comment of his': editOf('11', 1, one('.comment-edit .jay-editor')),
+    'another comment of his': editOf('12', 2, last('.comment-edit .jay-editor')),
+    'a new comment': {
+      ...inEditor(one('.new-comment .jay-editor'), '.new-comment', '.comment-btn'), op: 'comment', close: (x) => retype(x.d.querySelector('.new-comment .jay-editor').pmView, ''),
+      kept: (text) => ({ comment: { adf: words(text) } }), sent: (text) => ({ type: 'comment', adf: words(text) }),
+      landed: ({ text, by = 'him', at, adf = words(text) }) => ({ comments: [...comments(), { ...comment('99', { him: ME, other: ALEX, nobody: null }[by], adf), created: at }] }),
+    },
+  },
+});
+
+const stateOf = (x) => JSON.parse(JSON.stringify(x.saved()));
+test('a comment that is there before the ticket is kept, and waits: neither its button nor Ctrl+Enter sends it until then', () => {
+  const x = page();
+  const button = x.d.querySelector('.comment-btn'), view = viewIn(x.d.querySelector('.new-comment'));
+  const ctrlEnter = () => view.someProp('handleKeyDown', (f) => f(view, new x.w.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true })));
+  assert.strictEqual(button.disabled, true);
+  retype(view, 'On it now'); ctrlEnter();
+  assert.deepStrictEqual([button.disabled, x.of('comment')], [true, []]);
+  assert.deepStrictEqual(stateOf(x), { key: 'DEMO-1', comment: { adf: words('On it now') } });
+  const back = page({ state: stateOf(x) });
+  assert.strictEqual(back.d.querySelector('.comment-btn').disabled, true, 'nor in a page that comes back');
+  retype(viewIn(back.d.querySelector('.new-comment')), 'On it now, and typed on');
+  assert.deepStrictEqual(stateOf(back), { key: 'DEMO-1', comment: { adf: words('On it now, and typed on') } }, 'which keeps what he types there');
+  x.send(render());
+  assert.strictEqual(button.disabled, false);
+  ctrlEnter();
+  assert.deepStrictEqual(x.of('comment'), [{ type: 'comment', adf: words('On it now') }]);
+});
+
+test('a description Jira has none of: what he typed comes back, with the one there is by then beside it', () => {
+  const x = page(); x.send(render({ issue: { description: null } }));
+  x.click(x.d.querySelector('.description .edit'));
+  retype(viewIn(x.d.querySelector('.description')), 'The first words');
+  for (const [now, theirs] of [[null, null], [words('Theirs'), 'Theirs']]) {
+    const y = page({ state: stateOf(x) }); y.send(render({ issue: { description: now } }));
+    const sec = y.d.querySelector('.description'), beside = jiraNow(sec);
+    assert.deepStrictEqual([viewIn(sec).state.doc.textContent, beside && beside.querySelector('.body').textContent], ['The first words', theirs]);
+    y.click(sec.querySelector('.save'));
+    assert.deepStrictEqual(y.of('save'), [{ type: 'save', field: 'description', value: words('The first words'), base: now }]);
+  }
+});
+
+test("while the ticket can't be read, what he typed is under a word on where; the new comment is in its box", () => {
+  const typed = { title: { text: 'A title', base: '' }, desc: { adf: words('A description'), base: null }, edits: { 10: { adf: words('An edit'), base: null }, 11: { adf: words('Another'), base: null } } };
+  const x = page({ state: { key: 'DEMO-1', ...typed, comment: { adf: words('On it') } } });
+  assert.deepStrictEqual([...x.d.querySelector('.held').children].map((e) => e.textContent), ['What you typed in the title', 'A title', 'What you typed in the description', 'A description', 'What you typed in a comment', 'An edit', 'What you typed in a comment', 'Another']);
+  assert.deepStrictEqual([...x.d.body.children].slice(0, 2).map((e) => e.className), ['banner', 'held'], 'below what is said of the ticket');
+  assert.strictEqual(viewIn(x.d.querySelector('.new-comment')).state.doc.textContent, 'On it');
+});
+
+test('what Jira adds to a text it stores, or leaves out, does not make it another; a changed mark does', () => {
+  const bold = (text) => ({ type: 'text', text, marks: [{ type: 'strong' }, { type: 'em' }] });
+  const mine = doc(p(bold('Note')), p(), { type: 'taskList', attrs: { localId: 'a' }, content: [{ type: 'taskItem', attrs: { localId: 'b', state: 'TODO' }, content: [t('Do it')] }] },
+    { type: 'mediaSingle', attrs: { layout: 'center', width: 50 }, content: [{ type: 'media', attrs: { id: 'm1', type: 'file', collection: 'c' } }] });
+  const stored = doc(
+    { attrs: { localId: 'x1' }, content: [{ marks: [{ type: 'em' }, { type: 'strong' }], text: 'Note', type: 'text' }], type: 'paragraph' }, { type: 'paragraph' },
+    { type: 'taskList', attrs: { localId: 'c' }, content: [{ type: 'taskItem', attrs: { state: 'TODO', localId: 'd' }, content: [t('Do '), t('it')] }] },
+    { type: 'mediaSingle', attrs: { width: 50, layout: 'center' }, content: [{ type: 'media', attrs: { collection: 'c', id: 'm1', type: 'file' } }] });
+  assert.deepStrictEqual([opens(mine, stored), opens(doc(p(t('Note'))), doc(p(bold('Note')))), opens(doc({ ...mine.content[2], content: [{ ...mine.content[2].content[0], attrs: { state: 'DONE' } }] }), doc(stored.content[2]))], [false, true, true]);
+});
+test('a numbered list that starts at 1 is the same with that said or not; one that starts at another number is another', () => {
+  const list = (o) => doc({ type: 'orderedList', ...o, content: [{ type: 'listItem', content: [p(t('Do it'))] }] }), from = (order) => list({ attrs: { order } });
+  assert.deepStrictEqual([opens(list(), from(1)), opens(from(1), list()), opens(from(3), list()), opens(from(3), from(1))], [false, false, true, true]);
+});
+/** Whether a description he left open is open again in a page that comes back, with `now` in Jira. */
+function opens(adf, now) {
+  const x = page({ state: { key: 'DEMO-1', desc: { adf, base: DESCRIPTION } } }); x.send(render({ issue: { description: now } }));
+  return !!x.d.querySelector('.description .jay-editor');
+}
+
+// Jira stores a mention with an access level, an empty one too, and with the name its account has by then
+test('a mention is one of the same account, whatever else is stored with it', () => {
+  const mention = (id, more) => doc(p(t('Ask '), { type: 'mention', attrs: { id, text: '@Alex Kim', ...more } }));
+  assert.deepStrictEqual([{ accessLevel: '' }, { accessLevel: 'CONTAINER', userType: 'DEFAULT' }, { text: '@Alex Kim (away)' }].map((more) => opens(mention('acc-alex'), mention('acc-alex', more))), [false, false, false]);
+  assert.strictEqual(opens(mention('acc-alex'), mention('acc-sean')), true);
 });

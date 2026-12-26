@@ -329,7 +329,10 @@ Paths start at `parts/repos/`.
 
 ### The network down
 
-- Nothing polls or tries again, and `fetch` has no timeout (github.js:65).
+- Nothing polls or tries again, and `fetch` has no timeout (github.js:65). *Since 2026-12-24 one question is asked again
+  by itself: whether GitHub has newer commits for the copies the sidebar or a repo's tab shows, every 10 minutes, or a
+  minute after GitHub couldn't be reached. A failure there is said nowhere, and changes no account's state (note
+  [510](510-repos.design.md), "The arrow that pulls").*
 - Rows already drawn stay as they are, with no sign of trouble.
 - The next read fails as "Could not reach GitHub: …" (github.js:66-67): a warning row in place of the children
   (src/tree.js:79-81, 241).
@@ -364,7 +367,10 @@ Paths start at `parts/repos/`.
 - Its progress notification has Cancel; there is no retry.
 - A clone cut off by an extension restart goes on at the next start (extension.js:376-385).
 - Repos never runs fetch, pull or push itself. *Since 1.1.33 it runs `git fetch origin` when asked to: **Fetch, then
-  search again**, in the list a checkout's branch opens.*
+  search again**, in the list a checkout's branch opens. Since 2026-12-24 also on a click on the ↓ of a copy that is
+  behind GitHub, which then moves its branch forward. Both are signed in as the account the repo is listed under, over
+  HTTPS. A fetch that fails says why where it was clicked, and the next one reads the token afresh (note 510, as
+  above).*
 
 ### Reconnecting by hand
 
@@ -554,7 +560,9 @@ Paths start at the repo's root.
   doesn't come back by itself after a reload (src/getStarted.js:2-3).
 - Done steps stay in the list, ticked. Clicking a step's name opens it (src/getStartedPage.js:480-484), with all its
   controls: GitHub (getStartedPage.js:73-80), Teams (161-167), Jira's form or tools row (196-199), the tools rows
-  (139-144). Doing a step again is a full sign-in; there is no retry or sign-out button.
+  (139-144). Doing a step again is a full sign-in; there is no retry or sign-out button. *Since 2026-12-24 each of the
+  company's tools is a step of its own, holding its row (note [101](101-agentic-works.md), Each of the company's tools
+  is a step of its own in Get started).*
 - In the Command Palette: **Agentic Works: Sign In to GitHub**, **Agentic Works: Connect Your Tools** and **Agents:
   Connect Claude…**. **Agentic Works: Sign In to Teams** and **Agentic Works: Connect Jira** are walkthrough buttons
   only, hidden from the palette.
@@ -606,7 +614,9 @@ Paths start at the repo's root.
   connected row folds to its name and "Connected", and a click on its name opens or folds it; and a row that turns
   connected scrolls the next row not connected into view (after it, else the first before it) and puts the focus on
   its first button. The first show moves nothing (src/toolsRows.js; test/toolsRows.test.js). My calls: the count
-  is hidden with one row; a row opened by hand stays open until it stops being connected.
+  is hidden with one row; a row opened by hand stays open until it stops being connected. *Since 2026-12-24 this is
+  Connect Your Tools' and the Connections page's: on Get started each row is a step of its own, without a count or
+  folding, and the next step comes into view in the same way.*
 - **Reconnecting, by the row's kind.** Its buttons stay enabled, except while it is busy (toolsRows.js:101-102).
   A folded row shows none: a click on its name opens it.
   - **tokenPage** (an http server): the token is kept in `~/.config/agentic-works/tokens/<id>` (mode 0600) and copied
@@ -966,12 +976,16 @@ Each opens the one page (one at a time, like Get started), brought to the front 
   large. The title is at 1.2em (was 1.4em) and each row's name is at the text's own size, bold (was 1.1em).
   Merged locally into main in b19938d and included in 1.1.34.
 - **Its rows** are Get started's sign-in steps, with their names and their controls in place: Connect Claude (or the
-  company's `steps.gateway`), Sign in to GitHub, Connect your tools (a row per company tool, as there), Sign in to
+  company's `steps.gateway`), Sign in to GitHub, Connect your tools (a row in it for each company tool), Sign in to
   Teams, Connect Jira and Confluence. Codex, which has no step, gets one *(my guess, agreed)*, named `Codex`, with
   Log In and Device Code. In Get started's order ([call 25](#design-calls); GitHub's row was first with a company
   file until 2026-12-19). A part that is off has no row, as on Get started. Get started's other steps (the company
   email, the skill pack, Search your code, Choose your parts; Talk to… until 1.1.47) aren't connections and have none
-  *(my call)*.
+  *(my call)*. *Get started had the tools in one step too until 2026-12-24. Each is a step there now, and a tool whose
+  sign-in Teams or Jira uses stands for that part's step. Here they stay one row, and Teams and Jira keep theirs: a
+  tool and a part that share a sign-in can be in different states, and each says its own, so a row for each tool would
+  show such a one twice (my call; Sean, asked whether this page should follow: "do as you suggest", which was to leave
+  it).*
   - Since profiles ([note 230](230-profiles.how-a-tab-connects.md), *The Connections page*), Claude's place
     holds a row per profile, each with its way's buttons, and **＋ Add a profile…** after them. Codex's profiles are
     among them, so `Codex` has no row of its own. A Claude sign-in's buttons are **Sign In** and then **Change…**, for
@@ -1368,7 +1382,8 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     `<login> · VS Code`, then the account's state and its reason, each with its Sign In; connected, the row reads
     `Signed in as <logins>`. *With a company file GitHub came first until 2026-12-19, when it moved after Claude as
     on Get started ([note 821](821-company.two-claude-profiles.md)). Since 1.1.34 the profiles' rows, Codex's among
-    them, stand in Claude's place, and since 1.1.51 the company file's row is before them all.*
+    them, stand in Claude's place, and since 1.1.51 the company file's row is before them all. Your tools are one row
+    here; on Get started they are a step each since 2026-12-24, in the same place in the order.*
 26. **The tools rows** are checked when the page is made, if they never were, as Get started checks them; not when
     it comes to the front. Each keeps when it was last checked.
 27. **The views' link** shows only while the view shows a lost connection: the Teams view signed out; Jira's or

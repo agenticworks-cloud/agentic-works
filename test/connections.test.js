@@ -278,7 +278,7 @@ async function pageSetup({ company = ACME, config = {}, moveErrors } = {}) {
 test('the command opens one page; a second open brings it forward, at the new row', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.deepStrictEqual(pkg.contributes.commands.filter((c) => c.command === 'agenticWorks.connections'), [{ command: 'agenticWorks.connections', title: 'Agentic Works: Connections' }]);
-  assert.ok(!pkg.contributes.menus.commandPalette.some((e) => e.command === 'agenticWorks.connections'), 'in the Command Palette');
+  assert.deepStrictEqual(pkg.contributes.menus.commandPalette.filter((e) => e.command === 'agenticWorks.connections'), [{ command: 'agenticWorks.connections', when: '!agenticWorks.off' }], 'in the Command Palette, but in a folder VS Code doesn\'t trust');
   const s = await pageSetup();
   const p = await s.open();
   assert.deepStrictEqual([s.pages().length, p.title, p.column, p.options], [1, 'Connections', -1, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] }]);
@@ -911,7 +911,7 @@ test("Jira's Sign In with a token file refreshes first, then signs in with the t
   await n.extension.deactivate();
 });
 
-test("with a tools row keeping their token files, Teams and Jira show their own Sign In on the page; Get started keeps the tool's row", async () => {
+test("with a tools row keeping their token files, Teams and Jira show their own Sign In on the page; Get started has the tool's step", async () => {
   const s = await pageSetup({ config: { 'teams.signIn.tokenFile': TOKEN_FILE, 'jira.signIn.tokenFile': TOKEN_FILE } });
   const ran = [];
   for (const id of ['chirp.refresh', 'jay.refresh', 'chirp.signIn', 'jay.signIn']) s.ui.commands[id] = () => { ran.push(id); };
@@ -938,12 +938,13 @@ test("with a tools row keeping their token files, Teams and Jira show their own 
   page.button(page.row('tools'), 'Connect').click();
   await settle();
   assert.strictEqual(s.toolCalls('connect').length, 3, "the tools row's Connect signs the tool in at once");
-  // Get started, in the same window, keeps the tool's row in its Teams and Jira steps
+  // Get started, in the same window: the tool's step stands for both, and their controls would still show its row
   await s.run('agenticWorks.getStarted');
   const getStarted = s.ui.panels.find((x) => x.viewType === 'agenticWorks.getStarted');
   await getStarted.receive({ type: 'ready' });
   await settle();
   const gs = getStarted.posted.filter((m) => m.type === 'state').pop().state;
+  assert.deepStrictEqual(gs.steps.map((x) => x.id).filter((id) => ['tool:acme365', 'teams', 'jira'].includes(id)), ['tool:acme365']);
   assert.deepStrictEqual([gs.teams.rowId, gs.jira.rowId], ['acme365', 'acme365']);
   await s.extension.deactivate();
 });
@@ -951,10 +952,11 @@ test("with a tools row keeping their token files, Teams and Jira show their own 
 // The rows come in Get started's order (note 110, call 25), read from the two pages of one window: Get started's
 // steps, kept to the ids both have, are the rows' ids in the same order. With a company file that names every step
 // (its email, its sign-in profile, its tools), both have claude, github, tools, teams and jira (note 821 moved GitHub
-// after Claude on both); without one, claude, teams, jira and github
+// after Claude on both); without one, claude, teams, jira and github. The company's tools are one row, `tools`, here,
+// and a step each there (Sean, 2026-12-24)
 test("the rows' order is Get started's, on the ids both have, with a company file and without", async () => {
   const BOTH = ['claude', 'github', 'tools', 'teams', 'jira'];
-  const both = (ids) => ids.filter((id) => BOTH.includes(id));
+  const both = (ids) => ids.map((id) => (id.startsWith('tool:') ? 'tools' : id)).filter((id, i, all) => BOTH.includes(id) && all[i - 1] !== id);
   const EVERY_STEP = { ...ACME, email: { domain: 'acme.example' }, signIn: { name: 'Claude Enterprise' } };
   for (const [company, ids] of [[EVERY_STEP, BOTH], [null, ['claude', 'teams', 'jira', 'github']]]) {
     const s = await pageSetup({ company });

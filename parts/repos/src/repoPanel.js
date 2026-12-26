@@ -4,8 +4,9 @@
 // picked (branchStore.js). It reads the open PRs into that branch and one PR's page from the PRs part, through that
 // part's commands, cleans GitHub's text (clean.js) and draws them with media/repo.js. On a repo with a copy here, while
 // the Agents part's switch is on, it also shows the chosen copy's switches (note 710, "In the repo's tab"), read and
-// changed through switches.js with no account. The page says what was clicked; the host acts on the PR it last drew,
-// picks only a branch it offered and changes only a copy of the repo's. After a reload VS Code hands back what the page
+// changed through switches.js with no account. Beside that copy's branch, while GitHub has newer commits, is the ↓ that
+// pulls them (behind.js; note 510). The page says what was clicked; the host acts on the PR it last drew, picks only a
+// branch it offered and changes only a copy of the repo's. After a reload VS Code hands back what the page
 // saved: the host takes the repo's name and a PR's number, a commit's hash or a copy's path from it, each checked to be
 // just that, and reads with the account it kept for the repo. Nothing else is used. A PR's or a commit's page, once
 // drawn, is written to a file for the chat (pageFiles.js; note 521, "What the chat is told"), named while its tab is
@@ -50,6 +51,7 @@ const HAS_BASES = (r) => Array.isArray(r.bases);
 // what the row of links names as shown, for each want that is a list or a copy's switches; a page has its own back link
 // instead
 const SHOWN = Object.freeze({ list: 'prs', commits: 'commits', permissions: 'permissions', search: 'search' });
+const HERE = 'tab';   // where a ↓ was clicked, as behind.js keeps it: a tab's, and no row of the sidebar's has this id
 
 const isRepo = (r) => typeof r === 'string' && REPO.test(r);
 const isAccount = (a) => typeof a === 'string' && ACCOUNT.test(a);
@@ -102,6 +104,8 @@ function errorOf(e) {
  *                          pinned(login, repo, path), whether the copy is in Recent, undefined for a repo with no row
  *                          under the account; pin(login, repo, path, on); checkOut(login, repo) }; without it, neither
  *                          the pin nor Check Out Another Copy
+ * @param o.behind          how far each copy is behind GitHub, and the pull that gets the rest (createBehind; note 510,
+ *                          "The arrow that pulls"), for the ↓ in the header; without it, none
  * @param o.now             the time, for the copies' time line
  * @param o.isFocused       whether the window has the focus
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part, or the Agents part, to
@@ -109,7 +113,7 @@ function errorOf(e) {
  * @param o.pollMs          how often the tabs in view are looked at, to read again what has gone stale
  * @param o.settleMs        how soon a PR whose merge state GitHub has not yet worked out is read again
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, rowActions = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, rowActions = null, behind = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -208,13 +212,29 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     return trace(() => rowActions.pinned(tab.account, tab.repo, path));
   }
 
-  /** The header: the chosen copy's path and branch, as the tree's checkout line shows them, or only on GitHub; and
-   *  whether that copy is in Recent, when its row can say (pinnedOf). */
+  /**
+   * What the header's ↓ says of a copy (note 510, "The arrow that pulls"), or null for none: while the copy is on the
+   * branch that was counted, and why it could not be pulled only when the ↓ clicked was a tab's.
+   */
+  function behindOf(copy, branch) {
+    const b = behind && behind.last(copy);
+    return b && b.branch === branch ? { text: b.text, pulling: b.pulling, why: b.at === HERE ? b.why : null } : null;
+  }
+  /** The tab in view: its copy looked at for GitHub's newer commits, which behind.js asks for when it is time. */
+  function look(tab) {
+    const copy = behind && tab.panel.visible ? chosenCopy(tab) : null;
+    if (copy) behind.look(copy, tab.account);
+  }
+
+  /** The header: the chosen copy's path and branch, as the tree's checkout line shows them, or only on GitHub; whether
+   *  that copy is in Recent, when its row can say (pinnedOf); and how far behind GitHub it is, when it is (behindOf). */
   function headerOf(tab) {
     const copies = copiesOf(tab.repo);
     const copy = chosenCopy(tab, copies);
-    const pinned = pinnedOf(tab, copy);
-    return { repo: tab.repo, place: copy ? [copy, branchOf(copy)].filter(Boolean).join(' · ') : 'only on GitHub', copies, copy, ...(pinned === undefined ? {} : { pinned }) };
+    const branch = copy ? branchOf(copy) : '';
+    const pinned = pinnedOf(tab, copy), b = behindOf(copy, branch);
+    return { repo: tab.repo, place: copy ? [copy, branch].filter(Boolean).join(' · ') : 'only on GitHub', copies, copy,
+      ...(pinned === undefined ? {} : { pinned }), ...(b ? { behind: b } : {}) };
   }
 
   /** The page for the chat: the file of the tab last in front, while it is open, on screen and on a page with its file. */
@@ -698,7 +718,10 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         case 'openPage':
           if (typeof m.url === 'string' && /^https:\/\//i.test(m.url)) await openThroughJira(vscode, m.url, (u) => vscode.env.openExternal(u));
           return;
-        case 'refresh': await read(tab, tab.want, { settle: true }); return;   // on Permissions: the switches
+        case 'refresh':   // on Permissions: the switches
+          if (behind) { behind.refresh(); look(tab); }
+          await read(tab, tab.want, { settle: true });
+          return;
         // a click from a page drawn while Permissions was offered, and no longer is, does nothing (note 710)
         case 'permissions': if (offered(tab)) await read(tab, PERMISSIONS); return;
         case 'search': if (offered(tab)) await read(tab, SEARCH); return;
@@ -740,7 +763,14 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
         }
         // one of the repo's copies, by its path: on Permissions its switches read, elsewhere the view drawn under it
         case 'copy':
-          if (tab.view && takeCopy(tab, m.path)) { if (tab.want.kind === 'permissions' || tab.want.kind === 'search') await read(tab, tab.want); else draw(tab, tab.view.body); }
+          if (!tab.view || !takeCopy(tab, m.path)) return;
+          look(tab);
+          if (tab.want.kind === 'permissions' || tab.want.kind === 'search') await read(tab, tab.want); else draw(tab, tab.view.body);
+          return;
+        // the ↓ of the copy whose page was clicked, and the × of the box saying why it could not pull
+        case 'pullBranch': case 'closePull':
+          if (!copiesOf(tab.repo).includes(m.path)) return;
+          if (m.type === 'closePull') behind.close(m.path); else await behind.pull(m.path, { login: tab.account, at: HERE });
           return;
         // the pin of the copy whose page was clicked, and Check Out Another Copy, both for the tab's account
         case 'addRecent': case 'removeRecent':
@@ -824,7 +854,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       // made active before its page is there: the page is picked, so copied once written, as a ticket's tab is
       if (made && !tab.pageFile && (tab.want.kind === 'pull' || tab.want.kind === 'commit')) tab.picked = { ...tab.want };
       tell(made, false, made);
-      if (panel.visible) { askRules(); refreshIfStale(tab); }
+      if (panel.visible) { askRules(); refreshIfStale(tab); look(tab); }
     });
     panel.onDidDispose(() => {
       tab.disposed = true;
@@ -892,7 +922,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       else if (changed || (moved && (tab.want.kind === 'permissions' || tab.want.kind === 'search'))) read(tab, tab.want);
       else if (moved && tab.view) draw(tab, tab.view.body);   // the chooser on the row's copy, where the tab is
       tab.panel.reveal();
-      refreshIfStale(tab);   // VS Code may say nothing of a reveal of the tab in view
+      refreshIfStale(tab); look(tab);   // VS Code may say nothing of a reveal of the tab in view
       return 'shown';
     }
     const old = unshown(key);
@@ -903,6 +933,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     const made = attach(panel, spec.repo, account);
     takeCopy(made, spec.copy);
     if (want) made.picked = want;
+    look(made);
     read(made, want || (search ? SEARCH : permissions ? PERMISSIONS : prsOrCommits()), { settle: true });
     // the new tab has a page by now, so the old one's closing keeps the account
     if (old.length && typeof vscode.window.tabGroups.close === 'function') {
@@ -938,6 +969,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       takeCopy(tab, copy);   // while it is still one of the repo's copies; else the chooser starts on the first
       const first = number !== undefined ? { kind: 'pull', number } : sha !== undefined ? { kind: 'commit', sha } : view === 'commits' ? COMMITS
         : view === 'permissions' ? PERMISSIONS : view === 'search' ? SEARCH : LIST;
+      look(tab);
       read(tab, first, { waitMs: restoreWaitMs, settle: true });
     },
   });
@@ -962,7 +994,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 
   /**
    * Each tab looked at again when what it offers may have changed (note 710, "Settled while planning"): at once on the
-   * Agents part's switch, and on the repo's copies whenever Repos' tree changes. A tab on Permissions no longer offered
+   * Agents part's switch, on the repo's copies whenever Repos' tree changes, and on how far behind GitHub a copy is
+   * whenever that does (note 510, "The arrow that pulls"). A tab on Permissions no longer offered
    * reads PRs (or Commits); one whose copy is no longer the chosen one reads the chosen one's switches; any other is
    * drawn again when its header, or whether its row of links has Permissions, would now differ from what it drew. A
    * page has no row of links to differ.
@@ -980,8 +1013,9 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   const switchWatch = ws && typeof ws.onDidChangeConfiguration === 'function' ? ws.onDidChangeConfiguration((e) => {
     if (e && typeof e.affectsConfiguration === 'function' && e.affectsConfiguration('agenticWorks.agents.enabled')) recheck();
   }) : null;
+  const behindWatch = behind ? behind.onChange(() => recheck()) : null;
 
-  const poll = setInterval(() => { for (const tab of tabs.values()) refreshIfStale(tab); }, pollMs);
+  const poll = setInterval(() => { for (const tab of tabs.values()) { refreshIfStale(tab); look(tab); } }, pollMs);
   if (poll.unref) poll.unref();
   const askTimer = setInterval(askRules, ASK_EVERY_MS);
   if (askTimer.unref) askTimer.unref();
@@ -993,7 +1027,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     open,
     /** For gannet.openPermissions with a copy's path (note 710): its repo's tab on Permissions, that copy chosen. */
     openCopy,
-    /** Run when Repos' tree changes, its copies with it; the Agents part's switch is watched here. */
+    /** Run when Repos' tree changes, its copies with it; the Agents part's switch and behind.js are watched here. */
     recheck,
     /** For gannet.activeRepoPageFile: { path, label: 'commit' | 'PR' } for the page in front, or null. */
     activePageFile,
@@ -1017,6 +1051,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       if (watch) watch.dispose();
       if (windowWatch) windowWatch.dispose();
       if (switchWatch) switchWatch.dispose();
+      if (behindWatch) behindWatch.dispose();
     },
   };
 }

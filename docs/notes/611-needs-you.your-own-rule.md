@@ -132,7 +132,8 @@ What would make it a failure even if it works:
 ### Adding one *(my calls, but where marked)*
 
 - **Needs me shows** on a row's hover when the Inbox is the folder shown, the email isn't his or a draft, and its thread
-  isn't in Needs you or Not for you, whose rows have their own buttons. Not on a search's results. On a screen that
+  isn't in Needs you or Not for you, whose rows have their own buttons. In a search's results too, on the emails that
+  are in the Inbox: see [In a search](#in-a-search). On a screen that
   can't hover, it shows as Clear does (note 320).
 - **A click** opens the line under the row's subject, as in the mockup. Cancel closes it *(builder's call: Escape and
   a click elsewhere too)*.
@@ -422,3 +423,15 @@ After the final review:
 - **A rules folder that can't be read** counts as one rule that can't be read; one not there yet is no rule.
 - **Email: Needs You Rules, with no rule it can read and some it can't,** says "No Needs you rules can be shown: a
   rule can't be read." (or "2 rules can't be read."), not how to add one.
+
+### In a search
+
+Built on 2026-12-24, on search-needs-me, merged locally into main in `cdde7f24` and included in 1.1.58. The design had
+said "Not on a search's results" *(my call)*. Sean searched for the sender to make his rule, and found no button: "even
+the need me button does not show up. i guess it's something to do with external email?" It wasn't: the button was on
+the Inbox's list only. To the fix he said "yes".
+
+- A search's row has **Needs me** when its email is in the Inbox, by the same conditions as a row of the Inbox's list.
+  A result from another folder has none, as a rule can't let that email in *(my call)*.
+- The line, **Add rule** and what they do are the same, and the search stays open.
+- Before the folder list has been read, no result has it: which folder is the Inbox isn't known yet.

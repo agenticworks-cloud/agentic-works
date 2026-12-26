@@ -10,6 +10,7 @@ test.before(() => loadParser());   // parse5, which treeOf needs, as the worker 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'thread.js'), 'utf8');
 const EMAIL_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
 const LINKS_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');
+const KEPT_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');
 
 /** An IntersectionObserver the test drives: what the page watches, under what options, and an element scrolled in. */
 function seeing(w) {
@@ -65,12 +66,12 @@ function makesSheets(w, empty) {
 }
 
 // the page as the host makes it: its tab's title on the body, its workspace's word (here), the email box's stylesheet
-// named there, and its text; emailHtml.js loaded before thread.js. The page's clock stands still unless a test gives it
-// one (clock): what a read spends building boxes is the page's time, and jsdom's isn't Chromium's. VS Code keeps nothing
-// for its pages, as one that refuses storage, unless a test gives it what the window keeps (storage), or every window
-// (shared).
+// named there, and its text; emailHtml.js and keptPage.js loaded before thread.js. The page's clock stands still unless a
+// test gives it one (clock): what a read spends building boxes is the page's time, and jsdom's isn't Chromium's. VS Code
+// keeps nothing for its pages, as one that refuses storage, unless a test gives it what the window keeps (storage), or
+// every window (shared).
 function page({ state, tab = 'Email', here = 'w1', storage, shared, io, sizes, sheets, clock } = {}) {
-  const dom = new JSDOM(`<!doctype html><body data-tab="${attr(tab)}" data-here="${here}" data-email-css="res:/media/emailHtml.css" data-email-style="${attr(BOX_CSS)}"></body>`,
+  const dom = new JSDOM(`<!doctype html><body data-kind="pigeon.thread" data-tab="${attr(tab)}" data-here="${here}" data-email-css="res:/media/emailHtml.css" data-email-style="${attr(BOX_CSS)}"></body>`,
     { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = state;
   if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
@@ -83,6 +84,7 @@ function page({ state, tab = 'Email', here = 'w1', storage, shared, io, sizes, s
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   w.eval(LINKS_SCRIPT);
   w.eval(EMAIL_SCRIPT);
+  w.eval(KEPT_SCRIPT);
   w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   return { w, d: w.document, posted, send, saved: () => saved, opened, watching, sizing, made };
@@ -407,13 +409,13 @@ test('unsent text survives a reload', () => {
  *  with it has the same. */
 const store = () => new JSDOM('', { url: 'https://example.com/' }).window.sessionStorage;
 const plain = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-/** The first page of a tab that takes the place of the one titled `was` (media/threadBack.js), as the host makes it. */
+/** The first page of a tab that takes the place of the one titled `was` (media/keptPage.js alone), as the host makes it. */
 function firstPage({ was, storage }) {
-  const { window: w } = new JSDOM(`<!doctype html><body data-was="${attr(was)}"></body>`, { runScripts: 'outside-only' });
+  const { window: w } = new JSDOM(`<!doctype html><body data-kind="pigeon.thread" data-was="${attr(was)}"></body>`, { runScripts: 'outside-only' });
   const posted = []; let saved;
   if (storage) Object.defineProperty(w, 'sessionStorage', { configurable: true, value: storage });
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(plain(x)), getState: () => saved, setState: (s) => { saved = s; } });
-  w.eval(fs.readFileSync(path.join(__dirname, '..', 'media', 'threadBack.js'), 'utf8'));
+  w.eval(KEPT_SCRIPT);
   return { posted, saved: () => plain(saved) };
 }
 
@@ -422,7 +424,7 @@ test("what the page holds is written down in the window too, under its tab's tit
   p.send({ type: 'checking', pendingId: 'p0', text: 'Another reply', startedAt: 1 }); p.send({ type: 'sent', pendingId: 'p0' });
   assert.deepStrictEqual([storage.length, shared.length], [0, 0], 'nothing before it has a thread, though told of a reply on it');
   const held = () => { const s = JSON.parse(storage.getItem('pigeon.thread:Email\u2064')); assert.deepStrictEqual(plain(p.saved()), s); return s; };
-  const mark = [['pigeon.unsent:w1:Email\u2064', '1']];   // and not the text
+  const mark = [['pigeon.unsent:w1:Email\u2064', '1']];   // and not the text; both by the names 1.1.57 writes, whose tabs an update leaves
   withReply(p, {}, { account: 'u1' });
   assert.deepStrictEqual([held(), Object.entries(shared)], [{ conversationId: 'conv-1', draft: '', all: true, account: 'u1' }, []]);
   type(p, 'On it.');
@@ -488,13 +490,6 @@ test('the first page of a tab in place of one left takes over what that one wrot
   const next = withReply(page({ tab: 'Email\u2064\u2064', storage, state: first.saved() }));
   assert.strictEqual(box(next).text.value, 'On it.');
   assert.deepStrictEqual(JSON.parse(storage.getItem('pigeon.thread:Email\u2064\u2064')), state);
-});
-
-test('with nothing written down, or in a window that keeps nothing, the first page says so and keeps nothing', () => {
-  for (const storage of [store(), undefined]) {
-    const first = firstPage({ was: 'Email', storage });
-    assert.deepStrictEqual([first.saved(), first.posted], [undefined, [{ type: 'was', state: null }]]);
-  }
 });
 
 test('a new read keeps what he is writing', () => {

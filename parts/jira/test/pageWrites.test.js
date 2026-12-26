@@ -126,6 +126,41 @@ test('reply timeout looks in the parent’s replies', async () => {
   assert.deepStrictEqual(f.calls.find((c) => c.name === 'reply').args, ['p1', 'inline', doc('yes')]);
   assert.strictEqual(f.count('reply'), 1); assert.strictEqual(f.count('footerComments'), 0);
 });
+// ---- sent again, by Retry or by its button: the first try may have gone out, its answer lost (as writes.test.js)
+const SINCE = NOW - 60000;   // the newest comment there was at the first try
+const there = (id, after, o) => comment(id, 'hi', { createdAt: new Date(SINCE + after).toISOString(), ...o });
+const OTHERS = [there('o1', 0), there('o2', 1000, { authorId: 'acc-x' }), there('o3', 1000, { authorId: null }), there('o4', 1000, { adf: doc('ho') })];
+const elsewhere = comment('p0', 'q', { replies: [there('o5', 1000)] });   // his, with its words, in another thread
+for (const [name, op, send, those] of [
+  ['a comment', 'addFooterComment', (wr, since) => wr.addComment('1001', doc('hi'), since), (list) => ({ footerComments: [[elsewhere, ...list]] })],
+  ['a reply', 'reply', (wr, since) => wr.reply('1001', 'p1', 'inline', doc('hi'), since), (list) => ({ inlineComments: [[elsewhere, comment('p1', 'q', { replies: list })]] })],
+]) {
+  const again = async (script, since = SINCE) => { const f = fake({ [op]: [comment('new', 'hi')], ...script }); return [await send(w(f), since), f.count(op)]; };
+  const his = there('c9', 1000), sent = [{ ok: true, value: comment('new', 'hi') }, 1];
+  test(`${name} sent again is looked for first: his, with its words, in its place, since the first try, and nothing is sent`, async () => {
+    assert.deepStrictEqual(await again(those([...OTHERS, his])), [{ ok: true, value: his }, 0]);
+    assert.deepStrictEqual(await again(those([his]), 0), [{ ok: true, value: his }, 0], 'there was none at the first try');
+  });
+  test(`${name} sent again goes out when the first try is not there, and is read back as any`, async () => {
+    for (const c of OTHERS) {
+      assert.deepStrictEqual(await again(those([c])), sent, c.id);
+      assert.deepStrictEqual(await again({ ...those([c]), [op]: [new Timeout()] }), [{ ok: false, kind: 'failed', message: 'Timed out; not confirmed' }, 1], c.id);
+    }
+  });
+  test(`${name} sent again isn't, while the first try can't be looked for; nor is it said not to be sent`, async () => {
+    for (const [e, message] of [[new Offline(), 'Offline'], [new JiraError(503, []), 'Confluence had a problem (503)']]) {
+      for (const since of [SINCE, 0]) assert.deepStrictEqual(await again({ footerComments: [e], inlineComments: [e] }, since), [{ ok: false, kind: 'failed', message }, 0]);
+    }
+  });
+  test(`${name} at its first try is not looked for: the same words again are another`, async () => {
+    const f = fake({ [op]: [comment('new', 'hi')], ...those([his]) });
+    assert.deepStrictEqual([await send(w(f)), f.count(op)], sent);
+  });
+}
+test('a reply sent again to a comment that is gone goes out, for Confluence to answer', async () => {
+  const f = fake({ footerComments: [[]], reply: [new JiraError(404, ['Not found'])] });
+  assert.deepStrictEqual(await w(f).reply('1001', 'p1', 'footer', doc('hi'), SINCE), { ok: false, kind: 'rejected', message: 'Not found' });
+});
 test('editComment refuses another author’s comment; nothing sent', async () => {
   const f = fake({ comment: [comment('c1', 'a', { authorId: 'acc-other' })] });
   const r = await w(f).editComment('1001', 'c1', 'footer', doc('b'), 1, doc('a'));

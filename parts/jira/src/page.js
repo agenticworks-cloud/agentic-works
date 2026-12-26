@@ -1,11 +1,13 @@
 'use strict';
 // Page tabs: each open Confluence page as a webview panel ('jay.page'), editable through pageWrites.js, mirrored to
 // ~/.cache/agentic-works/copies/jira/pages/<SPACE>-<id>.confluence, and copied to ~/.cache/agentic-works/current.confluence while it is in front in a focused window (design
-// 420, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab.
+// 420, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab; as there,
+// how a tab opens, and comes back after a reload or a restart of the extensions, is itemTabs.js's.
 const crypto = require('crypto');
 const { KEY_RE, NO_LINKS, LINKS_SOURCE } = require('./ticket');
 const { parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
+const { createItemTabs, attr } = require('./itemTabs');
 const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 const { unwrapSafeLinks } = require('./jiraLinks');
@@ -35,16 +37,17 @@ function readOnlyReason(page, access) {
 const allComments = (list) => list.flatMap((c) => [c, ...(c.replies || [])]);
 
 class PageTab {
-  /** @param shell { webview, onDidDispose, onDidChangeViewState, reveal, title(), isActive(), isVisible(), dispose() } */
-  constructor(owner, pageId, shell) {
-    this.owner = owner; this.pageId = pageId; this.shell = shell;
+  /** @param title  the tab's own (savedTabs.js) */
+  constructor(owner, pageId, panel, title) {
+    this.owner = owner; this.id = pageId; this.pageId = pageId; this.panel = panel; this.title = title;
     this.page = null; this.spaceKey = null; this.footer = []; this.inline = []; this.loaded = false;
-    this.editing = false; this.reread = false; this.waiting = false; this.disposed = false; this.scrollTo = null; this.chat = false; this.chatTimer = null; this.chatTries = 0;
+    // dirty and editing: as a ticket tab's (ticket.js)
+    this.dirty = false; this.editing = false; this.reread = false; this.waiting = false; this.disposed = false; this.scrollTo = null; this.chat = false; this.chatTimer = null; this.chatTries = 0;
     // as a ticket tab's (ticket.js): the last active state seen, the user's own opening, and the no-focus line said once
-    this.active = !!shell.isActive(); this.picked = false; this.toldUnfocused = false;
-    shell.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
-    shell.onDidChangeViewState(() => owner.viewChanged(this));
-    shell.onDidDispose(() => owner.closed(this));
+    this.active = !!panel.active; this.picked = false; this.toldUnfocused = false;
+    panel.webview.onDidReceiveMessage((m) => this.receive(m).catch((e) => owner.log(e)));
+    panel.onDidChangeViewState(() => owner.viewChanged(this));
+    panel.onDidDispose(() => owner.closed(this));
   }
 
   /** Whether Perch can open this item's chat; once it can, it stays so. */
@@ -71,8 +74,8 @@ class PageTab {
     if (note) this.post({ type: 'chatNote', text: note });
   }
 
-  post(m) { if (!this.disposed) this.shell.webview.postMessage(m); }
-  inFront(picked = false) { return this.owner.front === this && this.shell.isActive() && (picked || this.owner.isFocused()); }
+  post(m) { if (!this.disposed) this.panel.webview.postMessage(m); }
+  inFront(picked = false) { return this.owner.front === this && this.panel.active && (picked || this.owner.isFocused()); }
   reason() { return readOnlyReason(this.page, this.owner.access()); }
 
   /** Fetches the page and what goes with it; renders; mirrors. Throws if the page can't be read. */
@@ -91,11 +94,11 @@ class PageTab {
     if (this.scrollTo) { this.post({ type: 'scrollTo', commentId: this.scrollTo }); this.scrollTo = null; }
     const file = this.owner.mirror.write(got.view);
     // opening counts as shown; a re-render later only while Sean can see it
-    if (first || (this.shell.isVisible() && this.owner.isFocused())) this.owner.onShown(this.pageId);
+    if (first || (this.panel.visible && this.owner.isFocused())) this.owner.onShown(this.pageId);
     // the user's own opening proves the window's focus on the first load only, as for a ticket tab
     const picked = this.picked; this.picked = false;
     if (this.inFront(picked)) { this.owner.mirror.setCurrent(file); this.toldUnfocused = false; }
-    else if (file && this.owner.front === this && this.shell.isActive() && !this.toldUnfocused) {
+    else if (file && this.owner.front === this && this.panel.active && !this.toldUnfocused) {
       this.toldUnfocused = true;
       this.owner.log(`current.confluence: page ${this.pageId} loaded in front, but the window reports no focus; not written`);
     }
@@ -156,8 +159,11 @@ class PageTab {
     if (!m || typeof m.type !== 'string') return;
     const { owner, pageId } = this;
     switch (m.type) {
-      case 'ready': case 'reload': return this.show();
-      case 'editing': this.editing = !!m.on; owner.editingChanged(pageId, this.editing); return;
+      case 'ready': owner.typed(m.typed); return this.show();
+      case 'reload': return this.show();
+      case 'editing': this.editing = !!m.on; return;
+      case 'unsent': owner.unsent(this, !!m.on); return;
+      case 'typed': owner.typed(m.typed); return;
       case 'openChat': if (this.page) await this.openChat(openChat.pageSpec(this.page, { name: this.spaceName }, { hide: this.owner.hide })); return;
       case 'open': if (KEY_RE.test(String(m.key))) await owner.vscode.commands.executeCommand('jay.openTicket', String(m.key)); return;
       case 'openExternal':
@@ -194,11 +200,11 @@ class PageTab {
         if (typeof m.title !== 'string' || !m.title.trim()) return answer('rejected', 'A page needs a title');
         return this.write(op, () => writer.savePage(pageId, { title: m.title.trim(), adf: m.adf, baseVersion: m.base }));
       }
-      case 'comment': return this.write(op, () => writer.addComment(pageId, m.adf));
+      case 'comment': return this.write(op, () => writer.addComment(pageId, m.adf, m.since));
       case 'reply': {
         const kind = m.kind === 'inline' ? 'inline' : 'footer';
         if (!(kind === 'inline' ? this.inline : this.footer).some((c) => c.id === m.parentId)) return answer('rejected', 'That comment is no longer loaded; reload');
-        return this.write(op, () => writer.reply(pageId, m.parentId, kind, m.adf));
+        return this.write(op, () => writer.reply(pageId, m.parentId, kind, m.adf, m.since));
       }
       case 'editComment': {
         const kind = m.kind === 'inline' ? 'inline' : 'footer';
@@ -221,7 +227,9 @@ class PageTab {
  * @param o.isFocused()  whether this window has focus
  * @param o.siteUrl()    the site, for telling Confluence links from others
  * @param o.linkRules()  optional: { site, pages, projects }, what the tab's links may open in jay (note 411)
- * @param o.workspaceState, o.restoreGraceMs   optional: where the open tabs are kept (savedTabs.js), and the wait
+ * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   optional: where the open tabs are kept (savedTabs.js), and its waits
+ * @param o.signedOut()  whether he signed out, in any window: a tab that comes back then closes
+ * @param o.canRead()    whether pages can be read: a tab left as the extensions restarted stays as it is until they can
  * @param o.frontChanged()  optional: tells Perch to ask jay.activePageFile again (front.js)
  */
 function createPages(o) {
@@ -237,8 +245,7 @@ function createPages(o) {
     onShown: (id) => { if (o.onShown) o.onShown(id); },
     open,
     frontChanged: o.frontChanged || createFrontSignal(vscode),
-    // kept with the tab's saved entry, so a tab brought back with no page is known to have had an editor open
-    editingChanged(id, on) { saved.dirtied(id, on); },
+    unsent: (tab, on) => items.unsent(tab, on), typed: (titles) => items.typed(titles),
     /** The page, its space, path, first children, comments and names, as a tab shows and mirrors them. */
     async fetchPage(id) {
       const c = o.confluence;
@@ -260,7 +267,7 @@ function createPages(o) {
       return { page, space, path, names, footer, inline, view };
     },
     viewChanged(tab) {
-      const active = tab.shell.isActive(), became = active && !tab.active;
+      const active = !!tab.panel.active, became = active && !tab.active;
       tab.active = active;
       if (!active) { if (owner.front === tab) owner.frontChanged(); return; }
       owner.front = tab;
@@ -284,84 +291,57 @@ function createPages(o) {
     if (file) o.mirror.setCurrent(file);
   }
 
-  function html(webview) {
+  const media = () => vscode.Uri.joinPath(extensionUri, 'media');
+
+  function html(webview, pageId, title) {
     const nonce = crypto.randomBytes(16).toString('base64');
-    const media = vscode.Uri.joinPath(extensionUri, 'media');
-    const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
+    const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media(), f));
     const csp = webview.cspSource;
-    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${src('ticket.css')}"><link rel="stylesheet" href="${src('page.css')}"></head><body>${scripts}</body></html>`;
+<link rel="stylesheet" href="${src('ticket.css')}"><link rel="stylesheet" href="${src('page.css')}"></head><body ${items.attributes(title)} data-page="${attr(pageId)}">${scripts}</body></html>`;
   }
 
-  function attach(panel, pageId) {
-    panel.title = TAB_LABEL;   // a tab VS Code restores comes back with its old label (the page's title, from before this): reset it
-    panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] };
-    const tab = new PageTab(owner, pageId, {
-      webview: panel.webview, onDidDispose: panel.onDidDispose, onDidChangeViewState: panel.onDidChangeViewState,
-      reveal: () => panel.reveal(), title: () => panel.title,
-      isActive: () => !!panel.active, isVisible: () => !!panel.visible, dispose: () => panel.dispose(),
-      column: () => panel.viewColumn,
-    });
+  /** A panel becomes the page's tab, by its own title. */
+  function attach(panel, pageId, title) {
+    panel.webview.options = { enableScripts: true, localResourceRoots: [media()] };
+    const tab = new PageTab(owner, pageId, panel, title);
     tabs.set(pageId, tab);
-    saved.opened(pageId, pageId, panel.title);
     owner.front = tab;
     owner.frontChanged();
-    panel.webview.html = html(panel.webview);
+    panel.webview.html = html(panel.webview, pageId, title);
     return tab;
-  }
-
-  // One page tab at a time: opening another closes the ones with no editor open, so tabs don't pile up. A tab whose
-  // user has an editor open (this.editing, from the page) stays, so a half-written edit or comment is never thrown away.
-  // Tabs VS Code brought back after a reload, with no page until shown, are closed too, unless a tab has an editor
-  // open, maybe one of them: `others`, listed before the new tab opens (savedTabs.js; as Email's, note 320).
-  function closeOthers(keep, others) {
-    for (const [k, tab] of [...tabs]) if (k !== keep && !tab.editing && !tab.disposed) tab.shell.dispose();
-    saved.closeWaiting((id) => tabs.has(id), others);
   }
 
   /** Opens (or focuses) the page's tab, scrolled to commentId when given. False when jay can't: no Confluence, or not a page id. */
   async function open(pageId, { commentId } = {}) {
     const id = String(pageId);
     if (!ID_RE.test(id) || o.access() === 'none') return false;
-    const have = tabs.get(id);
-    if (have) {
-      const others = saved.others({ visible: have.shell.isVisible(), viewColumn: have.shell.column() });
-      have.shell.reveal();
-      closeOthers(id, others);
-      if (commentId) { if (have.loaded) have.post({ type: 'scrollTo', commentId: String(commentId) }); else have.scrollTo = String(commentId); }
-      return true;
-    }
-    const tab = openPanel(id);
-    if (commentId) tab.scrollTo = String(commentId);
+    const had = tabs.has(id), tab = items.open(id, id);
+    if (!had) tab.picked = true;
+    if (commentId) { if (tab.loaded) tab.post({ type: 'scrollTo', commentId: String(commentId) }); else tab.scrollTo = String(commentId); }
     return true;
   }
 
-  /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
-  function openPanel(id, { preserveFocus = false } = {}) {
-    const others = saved.others();
-    const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
-    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, 'Confluence page', where,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media')] });
-    const tab = attach(panel, id);
-    tab.picked = !preserveFocus;
-    if (!preserveFocus) closeOthers(id, others);
-    return tab;
-  }
-
   // the open tabs, for a host that switches jay off and on again in one window (Agentic Works)
-  const saved = createSavedTabs({ state: o.workspaceState, key: 'jay.openPages.v1', viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: o.restoreGraceMs });
+  const saved = createSavedTabs({ state: o.workspaceState, key: 'jay.openPages.v1', viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: o.restoreGraceMs, handOverMs: o.handOverMs });
+  // Its tab's page kept which Confluence page it showed, and what he had typed in it. One brought back before Confluence is
+  // ready waits for it. The tab has no icon of its own.
+  const items = createItemTabs({
+    vscode, viewType: VIEW_TYPE, kind: TAB_LABEL, media, roots: () => [media()], tabs, saved,
+    attach: (panel, { id }, title) => attach(panel, id, title),
+    itemIn: (state) => { const id = String(state && state.pageId); return ID_RE.test(id) ? { id, data: id } : null; },
+    draftIn: ({ page, edits, replies, comment }) => !!(page || edits || replies || comment),
+    stateOf: ({ id }) => ({ pageId: id }),
+    refused: o.signedOut, canRead: o.canRead,
+  });
   const registration = vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, {
-    async deserializeWebviewPanel(panel, state) {
-      const id = state && String(state.pageId);
-      if (!id || !ID_RE.test(id) || tabs.has(id)) { panel.dispose(); return; }
-      attach(panel, id);
-    },
+    async deserializeWebviewPanel(panel, state) { items.restore(panel, state); },
   });
   const focusSub = vscode.window.onDidChangeWindowState((s) => {
     const tab = owner.front;
-    if (s.focused && tab && tab.loaded && tab.shell.isActive()) toFront(tab);
+    if (s.focused && tab && tab.loaded && tab.panel.active) toFront(tab);
   });
   const why = createWhy(owner.log, 'jay.activePageFile');
   function noFile(reason) {
@@ -375,7 +355,7 @@ function createPages(o) {
     has: (pageId) => tabs.has(String(pageId)),
     async refreshVisible() {
       for (const tab of [...tabs.values()]) {
-        if (!tab.shell.isVisible()) continue;
+        if (!tab.panel.visible) continue;
         // offline and throttling go back to the tab poller, which backs off; the rest is logged
         try { await tab.refresh(); } catch (e) { if (e && (e.name === 'Offline' || e.status === 429 || e.status === 503)) throw e; owner.log(e); }
       }
@@ -385,7 +365,7 @@ function createPages(o) {
       const t = owner.front;
       if (!t || t.disposed) return noFile('no page tab in front');
       if (!t.loaded) return noFile(`page ${t.pageId} is not loaded yet`);
-      if (!t.shell.isVisible()) return noFile(`page ${t.pageId} is not visible`);
+      if (!t.panel.visible) return noFile(`page ${t.pageId} is not visible`);
       const file = o.mirror.pathFor(t.spaceKey, t.pageId);
       if (!file) return noFile(`page ${t.pageId} has no mirror file`);
       why(null);
@@ -397,17 +377,15 @@ function createPages(o) {
     resumeWaiting() { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.show(); },
     /** Confluence is not available with this sign-in: the waiting tabs say so; they still load if it comes back (resumeWaiting). */
     unavailable(message) { for (const tab of [...tabs.values()]) if (tab.waiting && !tab.disposed) tab.post({ type: 'loadError', message }); },
-    disposeAll() { for (const tab of [...tabs.values()]) tab.shell.dispose(); },
-    /** At activate: the tabs kept from before that VS Code does not bring back (savedTabs.js); like a restored tab, one
-     *  opened before Confluence is ready waits for it. */
-    restoreSaved() {
-      saved.restore({ isOpen: (id) => tabs.has(id), open: (e) => { if (ID_RE.test(e.id) && !tabs.has(e.id)) openPanel(e.id, { preserveFocus: true }); }, openTitles: () => [...tabs.values()].map((t) => t.shell.title()) });
-    },
+    /** Sign Out: every tab closes and is forgotten, one VS Code brought back and hasn't shown too. */
+    disposeAll() { items.dropAll(); },
+    /** At activate: the tabs from before that VS Code does not bring back. */
+    restoreSaved() { items.start(); },
     /** Switched off with the window open: the tabs close and are kept. */
-    switchOff() { saved.switchOff(() => { for (const tab of [...tabs.values()]) tab.shell.dispose(); }); },
+    switchOff() { saved.switchOff(() => items.closeAll()); },
     /** The window is closing: the tabs are left to VS Code, and kept. */
     windowClosing() { saved.windowClosing(); },
-    dispose() { registration.dispose(); focusSub.dispose(); saved.dispose(); },
+    dispose() { items.callOff(); registration.dispose(); focusSub.dispose(); saved.dispose(); },
   };
 }
 

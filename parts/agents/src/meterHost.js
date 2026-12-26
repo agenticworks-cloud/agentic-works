@@ -13,6 +13,7 @@ const { readCodexUsage } = require('./codexMeter');
 const { sdkClaude, onPath, terminalRun } = require('./binaries');
 const { readSecretFile, anthropicKeyFile } = require('./claudeConnections');
 const { isDefaultFolder, writeAtomic } = require('./profileFolder');
+const { cloudSwitches } = require('./gateway');
 const { SIGN_IN_CLEARS, SIGN_IN_REMOVES } = require('./profileLaunch');
 const Share = require('./usageShare');
 const SignInBrowser = require('./signInBrowser');
@@ -22,7 +23,8 @@ const CACHE_KEY = 'perch.meter.limits';    // where ~/.claude's reading was kept
 const CODEX_SECRET = 'perch.codex.apiKey';   // where an earlier build kept the OpenAI key, in VS Code's secret storage (moveCodexKey)
 const POLL_RETRY_MS = Share.RETRY_MS;  // fast retry until the first successful fetch, by any window
 const LOGIN_WAIT_MS = 15 * 60000;      // how long a login is waited for
-// a sign-in's and a sign-out's Bedrock and Vertex, off: a claude on either does not sign in to a claude.ai login (R83)
+// a sign-in's Bedrock and Vertex, off: a claude on either does not sign in to a claude.ai login (R83). A sign-out has every
+// cloud off (logoutRun)
 const OFF_CLOUDS = { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0' };
 // for `claude --settings`, which ranks above the user's settings files: env.CLAUDE_CODE_USE_BEDROCK=1 in ~/.claude/settings.json
 // is applied over the process's environment, and so would a Vertex switch there be
@@ -34,11 +36,11 @@ const unref = (t) => { if (t && typeof t.unref === 'function') t.unref(); return
 const folderKey = (claudeDir) => (!claudeDir || isDefaultFolder(claudeDir) ? '' : path.resolve(claudeDir));
 /**
  * What a sign-in's terminal changes in the environment it inherits (login: its typed line and the terminal's own, both
- * from these values), and a sign-out's run (logoutRun); null takes a name out, '' would set it. What a sign-in's process
- * runs without (SIGN_IN_REMOVES, R34) taken out; CLAUDE_CONFIG_DIR as the profile's process gets it, to the letter, as
- * on macOS the login's Keychain item is named from that string: a folder of its own as given, and for ~/.claude this
- * process's own, as that profile's process inherits it, else taken out (R79; R39, open, decides both alike); Bedrock
- * and Vertex off.
+ * from these values), and a sign-out's run, which changes more (logoutRun); null takes a name out, '' would set it. What
+ * a sign-in's process runs without (SIGN_IN_REMOVES, R34) taken out; CLAUDE_CONFIG_DIR as the profile's process gets it,
+ * to the letter, as on macOS the login's Keychain item is named from that string: a folder of its own as given, and for
+ * ~/.claude this process's own, as that profile's process inherits it, else taken out (R79; R39, open, decides both
+ * alike); Bedrock and Vertex off.
  */
 function signInEnv(claudeDir) {
   const env = {};
@@ -698,11 +700,12 @@ class MeterHost {
 
   /**
    * How to sign a sign-in's folder of its own out (Remove, note 230): Claude Code's own `auth logout`, by the program a
-   * sign-in runs (loginProgram), in a sign-in terminal's environment (signInEnv), Bedrock and Vertex off so that its
-   * login is revoked as well as forgotten, and with the keys and token the profile's process runs without blanked
-   * (SIGN_IN_CLEARS), as that process has them. `{ argv, env }`, env whole, for a run without a shell; null when there is
-   * no program. ~/.claude is signed in and out by its own Sign In only, and a folder that is a link is never signed out
-   * through it (R58): asked for either, this throws.
+   * sign-in runs (loginProgram), in a sign-in terminal's environment (signInEnv), and, as the profile's process has them,
+   * the keys and token blanked (SIGN_IN_CLEARS) and every cloud off, with Claude Code's own gateway (cloudSwitches), in
+   * its settings too. With one of those on, exported or in ~/.claude/settings.json, Claude Code says it has logged out,
+   * but only forgets the login: it isn't revoked, and stays good at Anthropic (tried with 2.1.321). `{ argv, env }`, env
+   * whole, for a run without a shell; null when there is no program. ~/.claude is signed in and out by its own Sign In
+   * only, and a folder that is a link is never signed out through it (R58): asked for either, this throws.
    */
   logoutRun(claudeDir) {
     if (!folderKey(claudeDir)) throw new Error('~/.claude is never signed out here.');
@@ -711,10 +714,10 @@ class MeterHost {
     if (link) throw new Error(`${claudeDir} is a link: it is never signed out through it.`);
     const program = this.loginProgram();
     if (!program) return null;
-    const env = Object.assign({}, process.env);
+    const env = Object.assign({}, process.env), off = cloudSwitches(false);
     for (const [k, v] of Object.entries(signInEnv(claudeDir))) { if (v === null) delete env[k]; else env[k] = v; }
     for (const k of SIGN_IN_CLEARS) env[k] = '';
-    return { argv: [program, '--settings', SIGN_IN_SETTINGS, 'auth', 'logout'], env };
+    return { argv: [program, '--settings', JSON.stringify({ env: off }), 'auth', 'logout'], env: Object.assign(env, off) };
   }
 
   /**

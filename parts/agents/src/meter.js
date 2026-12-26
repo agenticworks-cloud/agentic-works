@@ -324,6 +324,7 @@ function retryAfterMs(value, now = Date.now()) {
 function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude'), env = process.env, platform = process.platform, request = defaultRequest, execFileSync = childProcess.execFileSync, now: clock = () => Date.now() } = {}) {
   const SETTINGS = path.join(claudeDir, 'settings.json');
   const fileCache = new Map();   // transcript path -> {offset, tail, records}
+  const envs = new Map();        // a settings file's name -> its env block when last read as JSON (settingsEnv)
   let keychain = null;           // the last Keychain reading: { at, ms, login }, at when `security` answered, login null for none
 
   /** Read the Claude Code OAuth credentials. Returns {accessToken, expiresAt, renews, renewsUntil} or null. */
@@ -372,17 +373,24 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
     return limits ? { limits, error: null } : { limits: null, error: 'bad-response' };
   }
 
-  /** CLAUDE_CODE_USE_BEDROCK from Claude Code's settings files (settings.local.json overrides settings.json), or undefined. */
-  /** The env block of Claude Code's settings files, settings.local.json over settings.json: a machine set up for Claude on
-   * Bedrock has its AWS_REGION and AWS_PROFILE there. */
+  /**
+   * The env block of Claude Code's settings files, settings.local.json over settings.json: a machine set up for Claude on
+   * Bedrock has its AWS_REGION and AWS_PROFILE there. A file that can't be read as JSON now, being saved as it is read,
+   * is no change: it gives the block it had when last read. One that is gone gives none.
+   */
   function settingsEnv() {
     const out = {};
     for (const f of ['settings.json', 'settings.local.json']) {
-      try { const j = JSON.parse(fs.readFileSync(path.join(claudeDir, f), 'utf8')); if (j && j.env && typeof j.env === 'object') Object.assign(out, j.env); } catch (_) { /* missing or unparsable */ }
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(claudeDir, f), 'utf8'));
+        envs.set(f, j && j.env && typeof j.env === 'object' ? j.env : {});
+      } catch (e) { if (e.code === 'ENOENT') envs.delete(f); }
+      Object.assign(out, envs.get(f));
     }
     return out;
   }
 
+  /** CLAUDE_CODE_USE_BEDROCK from Claude Code's settings files (settings.local.json overrides settings.json), or undefined. */
   function settingsBedrockValue() {
     for (const f of ['settings.local.json', 'settings.json']) {
       try {

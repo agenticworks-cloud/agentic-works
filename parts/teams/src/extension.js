@@ -13,7 +13,7 @@ const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
-const { fromPerson, hideRecord, tldrMessages, reasonOf, asksQuestion, nameCalls, tldrOf: recordTldr, later, readTo, mentionOver, lateBy, clearedAll } = require('./needsYou');
+const { fromPerson, hideRecord, tldrMessages, lastOfHis, moreThanThanks, reasonOf, asksQuestion, nameCalls, tldrOf: recordTldr, later, readTo, mentionOver, lateBy, clearedAll } = require('./needsYou');
 const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
 const { createCounts } = require('./counts');
 const { Sidebar } = require('./sidebar');
@@ -30,6 +30,7 @@ const { createSignInService } = require('./signInService');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 const { readMeetings, dayBounds, remindBounds, onDay, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('./calendar');
 const { createCalendarTab, VIEW_TYPE: CALENDAR_VIEW } = require('./calendarTab');
+const { createNewMeeting, canCreate, readRoomAnswers } = require('./newMeeting');
 const { createReminderStore } = require('./reminderStore');
 const { createReminderHost } = require('./reminderHost');
 const { bellOf } = require('./reminders');
@@ -65,7 +66,7 @@ let current = null;
 
 /**
  * @param deps for tests: cacheDir (Agentic Works' cache folder: the copies are in copies/teams, and current.teams and needs-you.teams at its top; else ~/.cache/agentic-works), photosDir (the photos' folder; else the extension's global storage + /photos), copiesOpenDir, fetch, watchFile, unwatchFile, setInterval, clearInterval, secrets, sleep, clientId,
- *             restoreGraceMs, configDir (Needs you's folder is its teams/needs; else ~/.config/agentic-works), now, watch,
+ *             restoreGraceMs, handOverMs, configDir (Needs you's folder is its teams/needs; else ~/.config/agentic-works), now, watch,
  *             setTimeout and clearTimeout (the pollers' timers, Today's midnight one and the Jira link rules' first asks)
  * @returns the running extension: refresh(), dispose(), and its parts for the later wiring
  */
@@ -649,7 +650,7 @@ function activate(context, deps = {}) {
     Object.assign(cal, { meetings: [], remind: null, day: null, error: null, forbidden: false }); noChat.clear();
     calendarTab.close();   // it holds this account's meetings: closed, so a reload doesn't bring it back
     mirror.clearAll(); chatNames.drop();
-    conversations.closeAll();
+    conversations.dropAll();
     sidebar.update({ chats: [], teams: [], chatsLoaded: false, teamsLoaded: false });
   }
 
@@ -826,20 +827,36 @@ function activate(context, deps = {}) {
   const ownApp = () => methodNow() !== 'tokenFile' && !app.company;
   const signedInNow = () => signedInKey === true && !s.signedOut;
   const localDay = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  // The Calendar tab's New meeting (note 313): made here by a sign-in whose token may; another's is made in Outlook on the
+  // web, so no one is asked for one more permission. createRefused: the token that said it may, and Graph refused.
+  let createRefused = null;
+  const newMeeting = createNewMeeting({ graph: { get: (p) => g.get(p), post: (p, b) => g.post(p, b), getAll: (p, n) => g.getAll(p, n) }, log, now, timers: { set: setTimeoutFn, clear: clearTimeoutFn },
+    mode: () => (!signedInNow() || calendarAccess() !== 'allowed' ? null : canCreate((claims(lastToken) || {}).scopes) && createRefused !== lastToken ? 'here' : 'outlook'),
+    prefix: () => String(cfg('calendar.rooms') || '').trim(), account: () => gen, me: () => s.me && s.me.id,
+    openOutside: (url) => openOutside(url), warn: (text) => { vscode.window.showWarningMessage(text); },
+    changed: () => { calendarTab.refresh(); calendarPoller.kick(); },
+    refused: () => { createRefused = lastToken; calendarTab.redraw(); } });
+  /** The meetings he organizes that aren't over, with their rooms' answers: read only when there are any. */
+  async function withRooms(meetings, range) {
+    if (!meetings.some((m) => m.response === 'organizer' && m.place && m.end > now())) return meetings;
+    let answers;
+    try { answers = await readRoomAnswers(g, range); } catch (e) { log(e); return meetings; }
+    return meetings.map((m) => (answers.has(m.id) ? Object.assign({}, m, { rooms: answers.get(m.id) }) : m));
+  }
   // the Calendar tab (note 313): the week or month, read only while signed in with the calendar allowed. Without access
   // (not asked, refused, or after a 403) it reads and logs nothing: null, an empty grid, until a grant or Refresh
-  const calendarTab = createCalendarTab({ vscode, context, now, log, signedIn: signedInNow, timers: { set: setTimeoutFn, clear: clearTimeoutFn },
+  const calendarTab = createCalendarTab({ vscode, context, now, log, signedIn: signedInNow, timers: { set: setTimeoutFn, clear: clearTimeoutFn }, handOverMs: deps.handOverMs,
     read: async (from, to) => {
       if (calendarAccess() !== 'allowed') return null;
       const g0 = gen;
-      try { return await readMeetings(g, { from, to }); } catch (e) {
+      try { return await withRooms(await readMeetings(g, { from, to }), { from, to }); } catch (e) {
         if (!(e && e.status === 403) || g0 !== gen) throw e;
         // as Today's own 403: reading stops until Refresh, a sign-in or the token changes, and the sidebar says why
         Object.assign(cal, { forbidden: true, meetings: [], remind: null, error: null }); calendarPoller.stop(); sendCalendar(); remindTick();
         return null;
       }
     },
-    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinClicked(id), bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
+    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinClicked(id), newMeeting, bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
   /** 'allowed' | 'notAsked' | 'asking' | 'refused' | 'noAccess'. A 403 with Agentic Works' own app means the grant was
    *  taken back: Allow calendar again; with a company app or the token file, that way's no-access line. */
   function calendarAccess() {
@@ -1162,7 +1179,7 @@ function activate(context, deps = {}) {
   /**
    * One conversation's TL;DR (note 630): its newest part read (a chat's newest 50 messages; a channel's post that
    * mentions him and its newest 50 replies), and other people's messages after his last, hidden, handed to the Agents
-   * part, the message that put the row there marked. Its lines are kept unless the account signed out, or changed, or
+   * part, the message that put the row there marked; with them his last, apart (`last`), which they may answer. Its lines are kept unless the account signed out, or changed, or
    * the switch went off, meanwhile, and only if the answer is of the shape this build keeps.
    *
    * Not for you (note 610): with the filter on (foldOn) the run is asked to judge, and its verdict on that message is
@@ -1196,10 +1213,12 @@ function activate(context, deps = {}) {
     if (!alive()) return gone();   // an account gone while it read: nothing of it is run
     // the finer kinds (a one-to-one, a group's, a meeting's) only when judging: an older Agents part knows none of them
     const kind = judge ? item.kind : item.kind === 'channel' ? 'channel' : 'chat';
+    const last = lastOfHis(read, me.id, hideShort);
     let answer;
     try {
       answer = await vscode.commands.executeCommand('perch.makeItemLines', { key: 'teams:' + item.key, name: item.name, unit: 'message', kind,
-        me: me.displayName, messages, judge, part: 'teams', trigger: item.talk ? 'talk' : 'reason' });
+        me: me.displayName, messages, judge, part: 'teams', trigger: item.talk ? 'talk' : 'reason',
+        ...(last ? { last } : {}) });
     } catch (e) { unjudged('failed'); throw e; }
     if (!answer || !Array.isArray(answer.lines)) {
       if (alive()) unjudged('failed');   // refused as he signed out, or switched it off: his doing
@@ -1208,7 +1227,7 @@ function activate(context, deps = {}) {
     if (!alive()) return gone();
     // the Agents part ships apart from Teams: an answer is kept only in the shape the folder's TL;DRs are drawn in
     if (!tldrShape(answer)) { unjudged('failed'); return { none: 'an answer of another shape' }; }
-    const verdict = judge ? verdictOf(item, answer, messages) : null;
+    const verdict = judge ? verdictOf(item, answer, messages, read, me.id) : null;
     // not kept (the sign-in lost meanwhile, so no row shows, or a write the folder refuses): the run failed, and the
     // same newest message is tried again after ten minutes
     if (!needs.keepTldr(item.key, answer, alive, verdict)) { unjudged('failed'); return { none: 'not kept' }; }
@@ -1223,16 +1242,19 @@ function activate(context, deps = {}) {
    * A run's verdict as the record keeps it (note 610): `asks` and `kind` as the Agents part answered them, `for` the
    * time of the message that put the row there, `at` when the answer was made, and `question`, whether a question of
    * theirs keeps the row up whatever the verdict (asksQuestion): in a one-to-one, in any of the messages the run read;
-   * for an @mention, in that message; else none. Null for an answer with no verdict, or one not of the shape this build
+   * for an @mention, in that message; else none. `more` is there, true, for a one-to-one's thanks that isn't all he has
+   * to read there (moreThanThanks), by what the run `read`. Null for an answer with no verdict, or one not of the shape this build
    * keeps.
    */
-  function verdictOf(item, answer, messages) {
+  function verdictOf(item, answer, messages, read, meId) {
     const v = answer.verdict;
     if (!v || typeof v !== 'object') return null;
     const reason = messages.find((m) => m.reason === true);
     const question = item.rule === 'oneOnOne' ? messages.some((m) => asksQuestion(m.text))
       : (item.rule === 'groupMention' || item.rule === 'channelMention') && !!reason && asksQuestion(reason.text);
     const kept = Object.assign({ asks: v.asks, kind: v.kind, for: item.at, at: answer.at, question }, answer.by === undefined ? null : { by: answer.by });
+    if (item.rule === 'oneOnOne' && kept.kind === 'thanks'
+      && moreThanThanks(read, meId, { id: item.reasonId, read: item.record.read, verdict: item.record.verdict })) kept.more = true;
     return verdictShape(kept) ? kept : null;
   }
   /** A chat's newest 50 messages; a channel's post that mentions him, and its newest 50 replies. */
@@ -1331,11 +1353,11 @@ function activate(context, deps = {}) {
     return openChat.specOfFile(text, { getChat: (id) => s.chats.find((c) => c.id === id), meId });
   };
   // the open tabs, for a host that switches chirp off and on again in one window (Agentic Works)
-  const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs });
+  const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs });
   let switchingOff = false;   // confirmStop said yes: dispose closes the tabs, which a window closing leaves to VS Code
   const conversations = new Conversations({
     saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri, tldrOf,
-    me: ensureMe, meId: () => (s.me ? s.me.id : null), tenantId: () => auth.tenantId(),
+    me: ensureMe, meId: () => (s.me ? s.me.id : null), signedIn: signedInNow, signedOut: userOut, tenantId: () => auth.tenantId(),
     getChat: (id) => s.chats.find((c) => c.id === id), getChannel,
     addPoller: (run, everyMs) => addPoller(run, everyMs),
     onFront: (ref) => sidebar.front(ref),
@@ -1405,7 +1427,7 @@ function activate(context, deps = {}) {
     vscode.window.onDidChangeWindowState((w) => { if (w.focused) { for (const p of pollers) p.kick(); conversations.onFocus(); remindTick(); } }),
     vscode.window.registerWebviewPanelSerializer(VIEW_TYPE, { deserializeWebviewPanel: async (panel, state) => conversations.restore(panel, state) }),
     // the Calendar tab, as it was at the reload; with teams.calendar.show off it isn't brought back
-    vscode.window.registerWebviewPanelSerializer(CALENDAR_VIEW, { deserializeWebviewPanel: async (panel, state) => (calendarShown() ? calendarTab.restore(panel, state) : panel.dispose()) }),
+    vscode.window.registerWebviewPanelSerializer(CALENDAR_VIEW, { deserializeWebviewPanel: async (panel) => (calendarShown() ? calendarTab.restore(panel) : panel.dispose()) }),
     vscode.commands.registerCommand('chirp.openCalendar', () => openCalendar()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       // a change that leaves the sign-in settings as they were (Use a Company Microsoft App's own writes) is not a restart
@@ -1426,6 +1448,7 @@ function activate(context, deps = {}) {
     vscode.commands.registerCommand('chirp.countEveryMessage', () => setMentionsOnly(false)),
     vscode.commands.registerCommand('chirp.countMentionsOnly', () => setMentionsOnly(true)),
     vscode.commands.registerCommand('chirp.activeConversationFile', () => conversations.activeConversationFile()),
+    vscode.commands.registerCommand('chirp.closePicture', (file) => conversations.pictures.close(file)),   // the Close of a picture's tab
     vscode.commands.registerCommand('chirp.itemChatOfFile', (file) => itemChatOfFile(file).catch(() => null)),
     // { signIn: true }: the root's Connections page, signing in with the tool that keeps the token file (refresh, below)
     vscode.commands.registerCommand('chirp.refresh', (opts) => refresh(opts)),
@@ -1566,7 +1589,7 @@ function activate(context, deps = {}) {
     // Calendar tab goes too (it holds this account's meetings and its clicks would reach this activation)
     if (switchingOff) { saved.switchOff(() => conversations.closeAll()); calendarTab.close(); mirror.dropCurrent(); mirror.dropList(); chatNames.drop(); } else saved.windowClosing();
     clearIntervalFn(linkTimer); for (const t of linkSoon) clearTimeoutFn(t);
-    saved.dispose(); conversations.dispose(); calendarTab.dispose(); holder.dispose();
+    saved.dispose(); conversations.dispose(); calendarTab.dispose(); newMeeting.dispose(); holder.dispose();
     if (offFaces) (offFaces.dispose || offFaces)();
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
@@ -1590,11 +1613,8 @@ function activate(context, deps = {}) {
   sidebar.update({ signIn: null, account: null, channels: s.channels, chatsLoaded: !!cached, teamsLoaded: !!(cached && cached.teams && cached.teams.length) });
   showConnectionsLink().catch(log);
   startUp().catch(log);
-  saved.restore({
-    isOpen: (key) => conversations.tabs.has(key),
-    open: (e) => conversations.open(e.data, { preserveFocus: true }),
-    openTitles: () => [...conversations.tabs.values()].map((t) => t.panel.title),
-  });
+  conversations.start();
+  if (calendarShown()) calendarTab.start();
   current = { switchOff: () => { switchingOff = true; }, mentionPoller, teamsPoller, teamRows, pollers, refresh, dispose, g, api, get auth() { return auth; }, mentions, sidebar, mirror, conversations, log, state: s, addPoller, chatPoller, isFocused, onPollError, chatRows, needs, needsStore,
     // the calendar permission, for tests
     calendar: { now: calendarNow, allow: allowCalendar, shown: calendarShown },

@@ -77,7 +77,7 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 // profiles (note 230): the named ways a tab connects, one list for the machine
 const P = require('./profiles');
 const { ProfileStore } = require('./profileStore');
-const { claudeLaunchOf, codexLaunchOf, profileReady, CODEX_BACKEND_OF_WAY } = require('./profileLaunch');
+const { bedrockNamesOf, claudeLaunchOf, codexLaunchOf, profileReady, CODEX_BACKEND_OF_WAY } = require('./profileLaunch');
 const { legacyWay, profileForWay, upgradeInstall, setUpWalkthrough, SHAPES } = require('./profileUpgrade');
 const { isDefaultFolder, prepareFolder, syncAccountFile, accountEmail, folderKind, folderFor } = require('./profileFolder');
 const { ACCOUNTS_FILE, readAccounts, landedAccount, judge, setAccount, accountEntry, refusalText, wrongAccount, sameAccount } = require('./profileAccounts');
@@ -663,8 +663,10 @@ function fastUnsureNote(text) { return `Fast mode may still be on: Claude Code c
  */
 const FAST_STARTS = { idle: 'Fast mode is on from the next message.', busy: 'Fast mode starts when this turn ends.' };
 const FAST_STOPS = 'Fast mode stops when this turn ends.';
-/** Whether a Claude profile has models of its own, loaded for it (PerchView.profileCatalog): Bedrock, and a sign-in in a folder of its own. */
-function ownModels(p) { return p.way === 'bedrock' || (p.way === 'signIn' && !isDefaultFolder(p.folder || '~/.claude')); }
+/** Whether a profile has models of its own, loaded for it (PerchView.profileCatalog): a Claude one's on Bedrock, on an Anthropic API key, or on a sign-in in a folder of its own. */
+function ownModels(p) { return p.vendor === 'claude' && (p.way === 'bedrock' || p.way === 'apiKey' || (p.way === 'signIn' && !isDefaultFolder(p.folder || '~/.claude'))); }
+/** What such a list is loaded with, as text to compare: the settings and the environment of a launch (`opts`, claudeLaunchOf's). It holds a key's key: never shown or logged. */
+function listLaunch(opts) { return JSON.stringify([launchSettings(opts), opts.env, opts.unset]); }
 
 /** One tab: one agent process, one context. The host owns the transcript so the page can be rebuilt at any time. */
 /** The answers to a question Codex asked without waiting, as the message that carries them to it. */
@@ -779,7 +781,8 @@ class Session {
     this.ranOn = '';                 // the profile its agent started on, or moved to (syncCodexLaunch); '' for none
     this.moveWhenIdle = false;       // a profile picked during a turn, which the process moves to once it ends (setProfile)
     // what its process was last given: on Codex, the key and Bedrock settings ({ apiKey, bedrock }, each or null); on
-    // Claude, its gateway file's variables ({ gateway }), null off a gateway (gatewayChanged)
+    // Claude, its gateway file's variables ({ gateway }: gatewayChanged) or, on Bedrock, what ~/.claude/settings.json
+    // names for it ({ names }: namesChanged), null otherwise
     this.launched = null;
     // claude only, an org that refuses another account's session (note 230; ownerRefused): whether the running turn was
     // refused so, acted on as it ends (copyRefused); the message that started it, with its attachments, a Codex
@@ -901,6 +904,24 @@ class Session {
     const key = (vars) => Gateway.TOKEN_VARS.map((k) => vars[k]).find(Boolean);
     if (key(gw.vars) !== key(given)) return 'key';
     return Object.keys({ ...given, ...gw.vars }).some((k) => gw.vars[k] !== given[k]) ? 'settings' : '';   // one added, changed or gone; their order is nothing
+  }
+  /**
+   * Whether ~/.claude/settings.json gives Bedrock other models, or betas switch, now (gateway.bedrockNames) than this
+   * Claude tab's process was started with (launched), which it keeps, as a gateway's keeps its file's: they reach the tab
+   * only with a new one (send). A file that can't be read as JSON, half saved say, is no change: the process goes on.
+   */
+  namesChanged() {
+    const given = this.launched && this.launched.names, now = given ? bedrockNamesOf(this.view.profileCtx()) : null;
+    return !!now && JSON.stringify(now) !== JSON.stringify(given);
+  }
+  /**
+   * Whether the machine's gateway pin (machinePinned) came or went since this Claude tab's process started. A running
+   * Claude Code takes up the file's new gateway on its own, so a tab off the gateway would end up on it: a new process
+   * gets the settings that keep it where it is (send). A file that can't be read now is no change (namesChanged).
+   */
+  pinChanged() {
+    const file = this.view.userSettings();
+    return !!file && this.pinnedAtStart !== this.view.machinePinned(file);
   }
   /**
    * Whether this tab runs through the window's gateway file: on the company's profile, or another on the same file (or
@@ -1085,6 +1106,7 @@ class Session {
     this.kind = kind;
     this.fast = false;                   // fast mode is not kept for a return: it is turned on again
     this.agentSessionId = back && back.resume && !across ? back.resume : null;
+    const chosen = typeof model === 'string';   // from the list shown for where it lands; else it is one kept from before
     if (model === null) ({ model, effort } = this.lastOn(kind, back, land, mine));
     this.model = typeof model === 'string' ? model : back ? back.model : defaultModel(kind);
     // A model row in the footer sends the empty string deliberately: use that model's default even when this tab had an
@@ -1099,7 +1121,7 @@ class Session {
     // none on arriving on Codex (until it opens a workflow skill), nor on a new Claude thread; back on a Claude session, the phase it had, else the one its record has
     this.phase = null; this.skillCalls.clear();
     if (kind === 'claude' && this.agentSessionId) { if (this.phaseOf.has(this.agentSessionId)) this.recordPhase(this.phaseOf.get(this.agentSessionId)); else this.loadPhase(this.agentSessionId); }
-    this.reconcile();
+    this.reconcile(chosen);
     // where the conversation goes: from one company's service, or account, to another's. Said on the divider; marked when it
     // leaves an account of the user's own (Bedrock, a gateway) for a vendor's service. A thread handed over whole comes
     // from where it ran, then from here; one with no words, from here only, and the divider says it could not go (lost)
@@ -1297,6 +1319,13 @@ class Session {
     return p ? this.view.profileCatalog(p) : this.onGateway() ? this.view.gatewayCatalog() : this.view.catalog.claude || null;
   }
   /**
+   * Whether the tab's profile has a list of its own that isn't here yet, so that another stands in for it, or none does
+   * (PerchView.profileCatalog). That one names the models to pick from. Of what the tab has already it says nothing: its
+   * model goes with its process (processModel), and its effort and fast mode are judged as the profile's own list comes
+   * (listCame).
+   */
+  standIn() { const p = this.profileOf(); return !!p && this.view.standsIn(p); }
+  /**
    * The catalog's entry for a model the tab names: by its value, else by the model the id names, so a model given by its
    * id (`claude-fable-5-1[1m]`: Fable 5.1 with the 1M context window, chosen in Claude Code or saved by an older Perch) is
    * still that model, with its name and its efforts.
@@ -1319,9 +1348,13 @@ class Session {
     const vals = cat ? cat.models.map((m) => m.value) : [];
     return ['', ...vals, ...(this.model && !vals.includes(this.model) ? [this.model] : [])];   // keep a saved or configured model the catalog does not list
   }
-  /** Keep effort valid for the selected model. Returns true if it had to change. */
-  reconcile() {
-    if (this.allowedEfforts().includes(this.effort)) return false;
+  /**
+   * Keep effort valid for the selected model. Returns true if it had to change. While a list stands in for the tab's own
+   * (standIn), one kept from before is any the vendor has, as with no list; with a model just `picked` from it, one of its.
+   */
+  reconcile(picked = false) {
+    const listed = this.allowedEfforts();   // first: a tab just made has its list asked for here
+    if ((!picked && this.standIn() ? EFFORTS[this.kind] : listed).includes(this.effort)) return false;
     this.effort = ''; return true;
   }
   /**
@@ -1331,17 +1364,27 @@ class Session {
    */
   runningDefault() { return this.kind === 'claude' && !this.onGateway() && !this.model && this.agent ? this.running() : ''; }
   /**
-   * The model the session runs, as Claude Code last said: the one it moved the session to after a refusal, which holds
-   * until another is chosen (a report naming the model asked for does not undo it), else the one the process reports.
+   * Whether this Claude tab is on another profile than its process: one picked during a turn, which the tab moves to as
+   * the process is next idle (setProfile). Until then it runs that turn, and those queued in it, on the profile the tab
+   * leaves. The tab's model, effort and fast mode are its next process's: this one isn't told of a change to them (but
+   * that fast mode goes: tellFast), and what it says of its own is no word on the tab's. A Codex tab's process stays, and
+   * is told as ever: each of its turns, a queued one too, starts on what the tab has then (codexTurn).
    */
-  running() { return this.swap ? this.swap.to : this.actualModel; }
+  leaving() { return this.kind === 'claude' && this.moveWhenIdle; }
+  /**
+   * The model the session runs, as Claude Code last said: the one it moved the session to after a refusal, which holds
+   * until another is chosen (a report naming the model asked for does not undo it), else the one the process reports. ''
+   * while the tab leaves that process (leaving).
+   */
+  running() { return this.leaving() ? '' : this.swap ? this.swap.to : this.actualModel; }
   /**
    * The model this session is meant to run, as an id: the one Claude Code moved it off, else the one chosen, by the id
-   * the catalog resolves it to. '' on default, whose label follows what the session runs, and for a name the catalog lacks.
+   * the catalog resolves it to. '' on default, whose label follows what the session runs, for a name the catalog lacks,
+   * and while the tab leaves its process (leaving), the one chosen being the next one's.
    */
   wanted() {
     if (this.swap) return this.swap.from;
-    if (!this.model) return '';
+    if (!this.model || this.leaving()) return '';
     const m = this.entryOf(this.model);
     return m ? m.resolved || m.value : '';
   }
@@ -1399,28 +1442,33 @@ class Session {
    * Claude model on a sign-in or an API key; none on Bedrock, nor on a gateway.
    */
   fastOffered() { const m = this.selectedModel(); return !!(m && m.fast); }
-  /** Fast mode stays only on a model that has it, once its catalog says: whether it had to go. */
-  settleFast() {
-    if (!this.fast || !this.catalog() || this.fastOffered()) return false;
+  /**
+   * Fast mode stays only on a model that has it, once its catalog says: whether it had to go. A list that stands in for
+   * the tab's own (standIn) says so of a model just `picked` from it alone.
+   */
+  settleFast(picked = false) {
+    if (!this.fast || (!picked && this.standIn()) || !this.catalog() || this.fastOffered()) return false;
     this.fast = false; return true;
   }
   /**
    * Fast mode after a pick of a model (choose, setModel): it stays only on a model that has it (settleFast). A pick of
    * default in a running session is not judged before its process has said what it runs: that is Claude Code's
    * built-in default there, which the model new sessions start on need not be. Fast mode stays as it was, and Claude
-   * Code says how it stands on that model (fastSaid).
+   * Code says how it stands on that model (fastSaid). In a tab that leaves its process (leaving), default is what the
+   * next one starts on, and is judged at once.
    */
-  settlePickedFast() { return !this.model && this.agent && !this.running() ? false : this.settleFast(); }
+  settlePickedFast() { return !this.model && this.agent && !this.leaving() && !this.running() ? false : this.settleFast(true); }
   /**
    * The tab's fast mode, told to its process (ClaudeAgent.setFast). What the process said before is of before the
    * change, so it is forgotten here: the tab's choice stands in on the toggle, which so follows a click at once, until
    * the process says again with the next turn (fastSaid; a turn under way goes on at the speed it began with, and the
-   * agent passes on nothing it says). Only a Claude tab has it to tell.
+   * agent passes on nothing it says). Only a Claude tab has it to tell. One the tab leaves (leaving) is not told it is
+   * on: a turn queued in it would run fast, and be paid for so, on the account the tab leaves.
    */
   tellFast() {
     if (!this.agent) return;
     this.fastState = '';
-    this.agent.setFast(this.fast);
+    if (!(this.fast && this.leaving())) this.agent.setFast(this.fast);
   }
   /**
    * Fast mode gone from a tab that had it, by other than its toggle (a model with none, another profile, a model list
@@ -1454,12 +1502,13 @@ class Session {
    * change it did not take (`why` 'error') is said the same way, with its words, and its process told off the same:
    * its answer does not say the change was left undone. A turn-off it did not take, that one or any other, leaves the
    * tab at standard speed by its own account alone: that is said (fastUnsureNote), and it is not asked again, the
-   * next turn saying how it stands.
+   * next turn saying how it stands. Of a process the tab leaves (leaving), that alone is heard: only off was asked of it,
+   * and how it stands there is nothing to the tab.
    */
   fastSaid(ev) {
     if (this.kind !== 'claude') return;
-    const state = FAST_STATES.includes(ev.state) ? ev.state : '', failed = ev.why === 'error';
-    const refused = this.fast && (failed || (state === 'off' && ev.why !== 'pending'));
+    const leaving = this.leaving(), failed = ev.why === 'error', state = !leaving && FAST_STATES.includes(ev.state) ? ev.state : '';
+    const refused = this.fast && !leaving && (failed || (state === 'off' && ev.why !== 'pending'));
     const was = this.fastState;
     if (state) this.fastState = state;
     if (refused) {
@@ -1817,7 +1866,9 @@ class Session {
         this.view.prices.load();   // the list prices a streamed response is priced at, for the turn's figure
         this.launched = { gateway: gw.vars };   // fixed for the life of the process too: a change to the file restarts the tab (send)
       }
+      if (launch.backend && launch.backend.bedrock) this.launched = { names: launch.backend.names || {} };   // and so for the models named for Bedrock
       this.pinnedAtStart = pinned;   // Claude Code reads settings.json again while it runs; a change to the pin restarts the tab (send)
+      this.view.modelsFollow(this.profileOf(), launch);   // its models, as this process would list them
       const launchCat = this.catalog();
       // a model saved under another backend's name (Bedrock's `us.anthropic.…` on the subscription, say) is given the name
       // this backend has for it, its 1M context kept; the tab keeps the name it runs
@@ -2086,19 +2137,22 @@ class Session {
     }
     // Claude Code refused the login its process holds: the next message gets a fresh process, which reads the login there now
     if (this.kind === 'claude' && this.relogin && this.agent && !this.busy) { this.relogin = false; this.restart(); }
-    // the machine's gateway pin came or went since this process started: a running Claude Code takes up the file's new
-    // gateway on its own, so a tab off the gateway would end up on it. A new process gets the settings that keep it where it is.
-    if (this.kind === 'claude' && this.agent && !this.busy && !this.onGateway() && this.pinnedAtStart !== this.view.machinePinned()) {
+    // the machine's gateway pin came or went since this process started (pinChanged): the message goes to a new one, which
+    // has the settings that keep a tab off the gateway where it is
+    if (this.kind === 'claude' && this.agent && !this.busy && !this.onGateway() && this.pinChanged()) {
       this.restart();
       this.post({ kind: 'note', text: 'Claude Code\'s gateway settings changed, so this tab restarts on its own backend; the conversation continues, the prompt cache starts over.' });
     }
-    // the gateway's file has a key, address or model name this process was not started with (gatewayChanged): the message
-    // goes to a new one, which has them. What ran in the background ends with the old one, as with a switch of skill pack
+    // the gateway's file has a key, address or model name this process was not started with (gatewayChanged), or
+    // ~/.claude/settings.json other models for Bedrock (namesChanged): the message goes to a new one, which has them. What
+    // ran in the background ends with the old one, as with a switch of skill pack
     const changed = this.busy ? '' : this.gatewayChanged();
-    if (changed) {
+    const why = changed ? `The gateway's ${changed} changed, so this tab restarts on ${changed === 'key' ? 'the new one' : 'them'}`
+      : !this.busy && this.namesChanged() ? 'The settings for Bedrock in ~/.claude/settings.json changed, so this tab restarts' : '';
+    if (why) {
       const background = (this.background || []).length > 0;
       this.restart();
-      this.post({ kind: 'note', text: `The gateway's ${changed} changed, so this tab restarts on ${changed === 'key' ? 'the new one' : 'them'}; the conversation continues, the prompt cache starts over.` });
+      this.post({ kind: 'note', text: `${why}; the conversation continues, the prompt cache starts over.` });
       if (background) this.post({ kind: 'note', text: 'The work this chat left running in the background was ended by the restart.' });
     }
     // a process is to start (and its topic's run beside it): what may hold it (claudeStartHeld) keeps the message
@@ -2116,8 +2170,12 @@ class Session {
     }
     // a Codex turn about to start runs on its profile's launch as it is now, which its process is given (R26)
     if (this.kind === 'codex' && !this.busy && !this.codexTurn()) { hold(); return; }
+    if (this.profile) {
+      this.view.noteProfileUsed(this.profile);   // its vendor's new tabs start on it
+      // which has read the list again: a profile another window removed just now is gone, and the message waits as above
+      if (!this.profileOf()) { this.profileGone(); hold(); return; }
+    }
     if (!this.busy) this.markPeriod();
-    if (this.profile) this.view.noteProfileUsed(this.profile);   // its vendor's new tabs start on it
     this.view.nameTopic(this, text).catch((e) => this.view.trace(`topic of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`));   // in the background: the turn does not wait for it
     const agent = this.ensureAgent();
     const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
@@ -2546,19 +2604,17 @@ class Session {
     if (this.fast) { this.fast = false; this.fastGone(); }
     this.packCheck(true);                // its pack, kept: said where this profile lacks it
     this.view.persist();
-    this.view.sendTabs();                // the pick shows at once, whether or not the process has moved yet
     // no process to move: none is restarted, so a copy waiting for the next message, which was for the profile left
     // (copyRefused), is let go here
-    if (!this.agent) { this.copying = null; return true; }
+    if (!this.agent) { this.copying = null; this.view.sendTabs(); return true; }
     // back where its process runs: no move, and one announced for after the turn is called off (a restart asked for
     // otherwise still waits for it)
-    if (this.runsOn(id)) {
-      if (this.moveWhenIdle) { this.moveWhenIdle = false; this.post({ kind: 'note', text: `This tab stays on ${this.profileName()} after the current turn.` }); }
-      return true;
-    }
-    const name = this.profileName();
-    if (this.busy) { this.moveWhenIdle = true; this.post({ kind: 'note', text: `This tab moves to ${name} after the current turn; the conversation continues, the prompt cache starts over.` }); }
-    else { this.restart(); this.post({ kind: 'note', text: `This tab is on ${name} from the next message; the conversation continues, the prompt cache starts over.` }); }
+    const stays = this.runsOn(id), calledOff = stays && this.moveWhenIdle, name = this.profileName();
+    this.moveWhenIdle = !stays && this.busy;
+    this.view.sendTabs();                // the pick shows at once, whether or not the process has moved yet (once it is known: leaving)
+    if (calledOff) this.post({ kind: 'note', text: `This tab stays on ${name} after the current turn.` });
+    else if (this.moveWhenIdle) this.post({ kind: 'note', text: `This tab moves to ${name} after the current turn; the conversation continues, the prompt cache starts over.` });
+    else if (!stays) { this.restart(); this.post({ kind: 'note', text: `This tab is on ${name} from the next message; the conversation continues, the prompt cache starts over.` }); }
     return true;
   }
   /** Where this tab's next process runs, by name: its profile's, else the machine's own settings (Claude's backend, as the meter names it). */
@@ -2652,39 +2708,58 @@ class Session {
   wireModel() { return this.effortInName() ? Gateway.gatewayModelName(this.model, this.effort) : this.model; }
   /**
    * The model this Claude tab's process runs: its own (wireModel), unless off a pinned gateway its catalog doesn't have it
-   * (the subscription doesn't know the gateway's names); '' for the agent's default. `pinned` and `cat` as the launch has
-   * them, else as they are now.
+   * (the subscription doesn't know the gateway's names); '' for the agent's default. A list that stands in for the tab's
+   * own (standIn) can't say that: the model goes with the process, which says so itself of one it can't run. `pinned` and
+   * `cat` as the launch has them, else as they are now.
    */
   processModel(pinned = this.claudeLaunch().pinned, cat = this.catalog()) {
-    return this.model && (!pinned || !cat || modelEntry(cat, this.model)) ? this.wireModel() : '';
+    return this.model && (!pinned || !cat || this.standIn() || modelEntry(cat, this.model)) ? this.wireModel() : '';
   }
+
+  /**
+   * The tab's process is told its model, its effort, or both, the model first: Claude's takes them from the next request,
+   * Codex's from the next turn. On a gateway that has the effort in a model's name, the name says both, and a change of
+   * model leaves no effort set on top. A process the tab leaves is told neither (leaving).
+   * @param {{ model?: boolean, effort?: boolean }} changed
+   */
+  tellChoice({ model = false, effort = false }) {
+    if (!this.agent || this.leaving() || !(model || effort)) return;
+    if (this.effortInName()) {
+      this.agent.setModel(this.wireModel());
+      if (model) this.agent.setEffort('');
+      return;
+    }
+    if (model) this.agent.setModel(this.model);
+    if (effort) this.agent.setEffort(this.effort);
+  }
+  /**
+   * Another model picked, or the tab's own again: what its process said it runs, and the one Claude Code moved the
+   * session to, are no longer the word, until it says what it runs now, which Claude is asked at once. Of a process the
+   * tab leaves (leaving) both still hold: it is not told, and the tab may yet stay with it.
+   */
+  forgetRunning() { if (!this.leaving()) { this.actualModel = ''; this.swap = null; } }
 
   setEffort(value) {
     if (!this.allowedEfforts().includes(value)) return;
     this.effort = value;
     this.noteChoice();
     this.view.persist();
-    if (!this.agent) return;
-    if (this.effortInName()) { this.agent.setModel(this.wireModel()); return; }   // the gateway pins effort by name
-    this.agent.setEffort(value);          // Claude: from the next request. Codex: from the next turn
+    this.tellChoice({ effort: true });
   }
 
   setModel(value) {
     if (!this.allowedModels().includes(value)) return;
     const hadFast = this.fast;
     this.model = value;
-    if (this.agent) this.actualModel = '';   // until the agent says what it runs now, which Claude is asked at once
-    this.swap = null;                        // a model chosen: the one Claude Code moved the session to is no longer the word
+    this.forgetRunning();
     // the new model may not accept the current effort. Default in a running Claude session is whatever Claude says it now
     // runs, so the effort is checked when it says (ran)
-    const effortReset = !(value === '' && this.agent && this.kind === 'claude' && !this.onGateway()) && this.reconcile();
+    const effortReset = !(value === '' && this.agent && !this.leaving() && this.kind === 'claude' && !this.onGateway()) && this.reconcile(true);
     this.settlePickedFast();                 // nor have fast mode, which then goes
     this.renameDivider();
     this.noteChoice();
     this.view.persist();
-    if (!this.agent) return;
-    if (this.effortInName()) { this.agent.setModel(this.wireModel()); this.agent.setEffort(''); return; }   // effort is in the name: no effort setting on top
-    this.agent.setModel(value); if (effortReset) this.agent.setEffort('');
+    this.tellChoice({ model: true, effort: effortReset });
     // after the model: kept, it is asked again for that model; gone, it is told off, and that is said while a turn runs
     if (hadFast && this.fast) this.tellFast(); else if (hadFast) this.fastGone();
   }
@@ -2704,25 +2779,13 @@ class Session {
     // moved: to another model, or back to its own from one the session runs in its place (Claude Code moved it there,
     // or says it runs another), which is asked for again
     const moved = model !== this.model || !!this.swap || !!this.offModel(), effortWas = this.effort, fastWas = this.fast;
-    if (moved) {
-      this.model = model;
-      if (this.agent) this.actualModel = '';   // until the agent says what it runs now (setModel)
-      this.swap = null;
-    }
+    if (moved) { this.model = model; this.forgetRunning(); }
     this.effort = o.efforts.includes(effort) ? effort : '';
     this.settlePickedFast();
     this.renameDivider();                    // after a switch, with nothing said yet: the divider names the model picked
     this.noteChoice();
     this.view.persist();
-    if (!this.agent) return;
-    const effortMoved = moved || this.effort !== effortWas;
-    if (this.effortInName()) {               // the gateway pins effort by name: the model's name at the effort, and no effort setting on top
-      if (effortMoved) this.agent.setModel(this.wireModel());
-      if (moved) this.agent.setEffort('');
-    } else {
-      if (moved) this.agent.setModel(model);
-      if (effortMoved) this.agent.setEffort(this.effort);
-    }
+    this.tellChoice({ model: moved, effort: moved || this.effort !== effortWas });
     if (fastWas && !this.fast) this.fastGone(); else if (fastWas && moved) this.tellFast();
   }
 
@@ -3054,7 +3117,7 @@ class PerchView {
     this.lastClaude = null;          // the Claude tab used last, which the Permissions tab shows when no tab is named
     this.counters = { claude: 0, codex: 0 };
     this.catalog = { claude: null, codex: null };   // filled from the agents; tabs fall back to static lists until then
-    this.profileCatalogs = new Map();   // profile id -> { cat }: the models of a profile that has its own (profileCatalog)
+    this.profileCatalogs = new Map();   // profile id -> { cat, launch }: the models of a profile that has its own (loadProfileCatalog)
     this.gatewayLists = new Map();      // profile id -> a gateway profile's models, as a page last asked for them (askModels)
     this.loading = null;
     this.commands = { claude: [], codex: [] };                 // slash commands, from the agent
@@ -5378,8 +5441,8 @@ class PerchView {
   }
 
   /**
-   * perch.makeItemLines (note 630): the TL;DR of a conversation in Needs you ({ key, name, unit, kind, me, messages }),
-   * from its newest messages, which Teams and Email hand over oldest first, their secrets hidden. Run as a tab's topic
+   * perch.makeItemLines (note 630): the TL;DR of a conversation in Needs you ({ key, name, unit, kind, me, messages,
+   * last? }), from its newest messages, which Teams and Email hand over oldest first, their secrets hidden. Run as a tab's topic
    * is named, on Haiku with no tools, no MCP servers, no hooks and no session kept, in a folder of its own (tldrDir),
    * on the Claude profile last used (backgroundClaude), but its prompt on stdin, where no other user of the machine can
    * read it; the messages that fit (ItemLines.within) sit between markers made anew for each call. A profile that
@@ -5417,7 +5480,7 @@ class PerchView {
     };
     try {
       // read in here: what a getter throws is a none
-      const { key: k, name, unit, kind, me, messages, judge: verdictWanted, part, trigger } = spec || {};
+      const { key: k, name, unit, kind, me, messages, last, judge: verdictWanted, part, trigger } = spec || {};
       if (typeof k === 'string') key = k;
       if (!tldrOn()) return none('switched off');   // nothing read or run
       if (!key || !Array.isArray(messages) || (unit !== 'message' && unit !== 'email')) return none('a request it could not read');
@@ -5430,7 +5493,7 @@ class PerchView {
       const dir = tldrDir();   // once a run can go
       // a verdict asked for (note 610), and judged only when the message that put the row there was read whole
       const asked = verdictWanted === true && filterOn(), judged = asked && ItemLines.reasonRead(read.kept);
-      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept }, randomBytes(6).toString('hex'), { judge: judged });
+      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept, last }, randomBytes(6).toString('hex'), { judge: judged });
       const counts = this.runCounts();
       const runName = `runs.${part === 'teams' || part === 'email' ? part : 'other'}.${trigger === 'talk' ? 'talk' : 'reason'}`;
       const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
@@ -5588,11 +5651,16 @@ class PerchView {
    * inherits this pin unless it is overridden, so Perch uses it to decide when a subscription / API tab needs
    * offGatewaySettings and when the Claude catalog must load off the gateway.
    */
-  machinePinned() {
+  machinePinned(settings = this.userSettings()) { return !!settings && typeof settings.apiKeyHelper === 'string' && !!settings.apiKeyHelper; }
+  /**
+   * ~/.claude/settings.json as it reads now: {} with none there, null while it can't be read as JSON (half saved, say).
+   * That file alone: Claude Code reads settings.local.json beside it for a session in the home folder only (2.1.321).
+   */
+  userSettings() {
     const p = this.meter && this.meter.meter && this.meter.meter.settingsPath;
-    if (!p) return false;
+    if (!p) return {};
     const r = TerminalClaude.readSettings(p);
-    return r.ok && typeof r.json.apiKeyHelper === 'string' && !!r.json.apiKeyHelper;
+    return r.ok ? r.json : null;
   }
 
   /**
@@ -6361,36 +6429,42 @@ class PerchView {
       if (!cat) return;
       this.catalog[kind] = cat;
       if (Array.isArray(cat.commands)) this.setCommands(kind, cat.commands);
-      let changed = false; for (const s of this.sessions) if (s.kind === kind && s.reconcile()) changed = true;
-      for (const s of this.sessions) if (s.settleFast()) { changed = true; s.fastGone(); }   // nor fast mode on a model that has none now: let go, its process told, and said where a turn runs
-      if (changed) this.persist();
-      this.sendTabs();
+      this.listCame(this.sessions.filter((s) => s.kind === kind));
     };
     try { apply('codex', loadCodexModels()); } catch (_) { /* keep the fallback lists */ }
     // Claude's models are named by where they run: on Bedrock `us.anthropic.claude-fable-5-1`, "Fable"; on the subscription
-    // `claude-fable-5-1`, "Fable 5.1". This list is the subscription's, said outright rather than left to whatever the
-    // environment or ~/.claude/settings.json holds; a profile with models of its own has them loaded for it
-    // (profileCatalog). Only the latest load is kept, so a slower one started before cannot put older names back (seen
-    // 2026-10-27: a subscription tab given Bedrock's id). When the machine pins a gateway for all Claude Code, the list is
-    // loaded off it, so tabs off a gateway list native models rather than the gateway's anthropic/… names. Gateway tabs
-    // use Gateway.gatewayModels instead. Asked again (Agents: Refresh Models), the profiles' own lists are loaded again too.
+    // `claude-fable-5-1`, "Fable 5.1". This list is the subscription's: a sign-in's on ~/.claude, loaded as its tabs run,
+    // so it holds what they run and not the names, the gateway or the cloud that the environment or ~/.claude/settings.json
+    // gives. A profile with models of its own has them loaded for it (profileCatalog). Only the latest load is kept, so a
+    // slower one started before cannot put older names back (seen 2026-10-27: a subscription tab given Bedrock's id).
+    // Asked again (Agents: Refresh Model Lists), the profiles' own lists are loaded again too.
     if (force) this.profileCatalogs.clear();
     const gen = this.catalogGen = (this.catalogGen || 0) + 1;
-    this.loading = this.loadClaudeCatalog({ settings: this.machinePinned() ? Gateway.offGatewaySettings(false) : { env: Object.assign({ CLAUDE_CODE_USE_BEDROCK: '0' }, Gateway.OFF_VERTEX) } })
+    this.loading = this.loadWindowCatalog()
       .then((cat) => { if (gen === this.catalogGen && cat) apply('claude', cat); })
       .catch(() => { /* keep the fallback lists */ });
     return this.loading;
   }
-  /** Claude Code's model list, as it is with `settings`, and `env` over this window's environment, without `unset`'s names. */
-  loadClaudeCatalog({ settings, env, unset } = {}) {
-    return Promise.resolve().then(() => loadClaudeModels(Object.assign({ cwd: cwd(), executable: program('claude').path || undefined, settings }, env ? { env } : {}, unset ? { unset } : {})));
+  /**
+   * The window's own Claude list, a sign-in's on ~/.claude. It is loaded in every window, on a sign-in or not, so a
+   * switch-off of Claude Code's side traffic in ~/.claude/settings.json counts, though a sign-in's tab puts it aside; a
+   * pinned gateway's doesn't (Gateway.TRAFFIC_VAR).
+   */
+  async loadWindowCatalog() {
+    const { pinned, opts } = claudeLaunchOf({ way: 'signIn' }, this.profileCtx()), settings = launchSettings(opts);
+    if (!pinned) delete settings.env[Gateway.TRAFFIC_VAR];
+    return this.loadClaudeCatalog(opts, settings);
+  }
+  /** Claude Code's model list as a tab's process has it, with the settings and the environment of its launch (`opts`, claudeLaunchOf's). */
+  async loadClaudeCatalog(opts, settings = launchSettings(opts)) {
+    return loadClaudeModels({ cwd: cwd(), executable: program('claude').path || undefined, settings, env: opts.env, unset: opts.unset });
   }
   /**
-   * The models a Claude profile's tabs may choose. A gateway's: its file's (gatewayCatalog). Bedrock's, and a sign-in's
-   * in a folder of its own: its own, loaded once in the background with the settings and environment its process
-   * gets, and kept by its id. Until it comes (or if it never does), a sign-in's folder has the subscription's, whose
-   * ids it shares; Bedrock has none, as its ids are not the subscription's, and a tab's model is launched as it is
-   * (launchModel would give a Bedrock id the subscription's name for it). An Anthropic API key's, and a sign-in's on
+   * The models a Claude profile's tabs may choose. A gateway's: its file's (gatewayCatalog). Bedrock's, an Anthropic API
+   * key's, and a sign-in's in a folder of its own: its own, loaded once in the background with the settings and
+   * environment its process gets, and kept by its id. Until it comes (or if it never does), a key and a sign-in's folder
+   * have the subscription's, whose ids they share; Bedrock has none, as its ids are not the subscription's, and a tab's
+   * model is launched as it is (launchModel would give a Bedrock id the subscription's name for it). A sign-in's on
    * ~/.claude: the subscription's.
    */
   profileCatalog(p) {
@@ -6399,6 +6473,18 @@ class PerchView {
     const kept = this.profileCatalogs.get(p.id);
     if (!kept) this.loadProfileCatalog(p);
     return (kept && kept.cat) || (p.way === 'bedrock' ? null : this.catalog.claude || null);
+  }
+  /** Whether a profile has a list of its own (profileCatalog) that isn't here: not come yet, or never to come. */
+  standsIn(p) { const kept = this.profileCatalogs.get(p.id); return ownModels(p) && !(kept && kept.cat); }
+  /**
+   * A profile's own list holds for the launch it was loaded with (loadProfileCatalog). As the profile has just been
+   * changed, or a tab's process starts on it with `opts`: where that is another launch now (a key, or Bedrock's profile
+   * or region, saved in Change…; other models named for Bedrock in ~/.claude/settings.json), the list goes, and is loaded
+   * again as it is next asked for.
+   */
+  modelsFollow(p, opts) {
+    const kept = this.profileCatalogs.get(p.id);
+    if (kept && kept.launch !== listLaunch(opts || claudeLaunchOf(p, this.profileCtx()).opts)) this.profileCatalogs.delete(p.id);
   }
   /**
    * The models a profile would run, as far as they are here, loading none (switchTo, R45): Codex's for a Codex profile;
@@ -6414,8 +6500,9 @@ class PerchView {
   }
   /**
    * A page asks for the models profile `id` would run, as its submenu opens in the footer's list (R45): a Claude
-   * profile's are loaded if they are not yet (profileCatalog: Claude Code's list for Bedrock or a folder of its own; a
-   * gateway's file read, and the gateway asked); the tabs are drawn again when there is more to show, now or as it comes.
+   * profile's are loaded if they are not yet (profileCatalog: Claude Code's list for Bedrock, an API key or a folder of
+   * its own; a gateway's file read, and the gateway asked); the tabs are drawn again when there is more to show, now or
+   * as it comes.
    */
   askModels(id) {
     const p = this.profileOf(id);
@@ -6455,21 +6542,37 @@ class PerchView {
       else this.gatewayLists.delete(id);
     }
   }
-  /** Load a profile's own models (profileCatalog); the tabs on it are redrawn when they come. */
+  /**
+   * Load a profile's own models (profileCatalog), as its process would start now; the tabs on it are redrawn when they
+   * come. A list that couldn't be had holds for no launch: it is asked for again once a process starts on the profile, or
+   * the profile is changed (modelsFollow), and not as the tabs are drawn.
+   */
   loadProfileCatalog(p) {
-    const entry = { cat: null };
+    const { opts } = claudeLaunchOf(p, this.profileCtx()), entry = { cat: null, launch: listLaunch(opts) };
+    const none = () => { entry.launch = ''; };
     this.profileCatalogs.set(p.id, entry);
     // a sign-in's folder is made ready first, as for its process (one that can't be is said in the output)
-    if (this.prepareProfile(p)) return;
-    const { opts } = claudeLaunchOf(p, this.profileCtx());
-    this.loadClaudeCatalog({ settings: launchSettings(opts), env: opts.env, unset: opts.unset }).then((cat) => {
-      if (!cat || this.profileCatalogs.get(p.id) !== entry) return;   // none, or loaded again since
+    if (this.prepareProfile(p)) { none(); return; }
+    this.loadClaudeCatalog(opts).then((cat) => {
+      if (!cat) { none(); return; }
+      if (this.profileCatalogs.get(p.id) !== entry) return;   // loaded again since
       entry.cat = cat;
-      let changed = false; for (const s of this.sessions) if (s.kind === 'claude' && s.profile === p.id && s.reconcile()) changed = true;
-      for (const s of this.sessions) if (s.settleFast()) { changed = true; s.fastGone(); }   // nor fast mode, as when Claude's own list comes
-      if (changed) this.persist();
-      this.sendTabs();
-    }, (e) => this.trace(`profile ${p.id}: its models could not be listed: ${(e && e.message) || e}`));
+      this.listCame(this.sessions.filter((s) => s.kind === 'claude' && s.profile === p.id));
+    }, (e) => { none(); this.trace(`profile ${p.id}: its models could not be listed: ${(e && e.message) || e}`); });
+  }
+  /**
+   * The model list `tabs` choose from has come: an effort a tab's model doesn't take there goes, and so does fast mode on
+   * a model without it: let go, its process told, and fast mode's going said where a turn runs. A tab whose own list is
+   * still to come is not judged by this one (Session.standIn). The tabs are drawn again.
+   */
+  listCame(tabs) {
+    let changed = false;
+    for (const s of tabs) {
+      if (s.reconcile()) { changed = true; s.tellChoice({ effort: true }); }
+      if (s.settleFast()) { changed = true; s.fastGone(); }
+    }
+    if (changed) this.persist();
+    this.sendTabs();
   }
 
   // ---- profiles (note 230): the named ways a Claude tab connects, one list for the machine (src/profileStore.js)
@@ -6624,7 +6727,7 @@ class PerchView {
     if (!list) return null;
     const p = P.byId(list, r.id);
     this.trace(`profiles: Connect Claude's profile for ${way}: ${p.name} (${p.id}), ${r.edited ? 'edited; the tabs on it take up the change' : r.made ? 'made' : 'reused'}`);
-    if (r.edited) ProfilePanel.tabsFollow(this, p);
+    if (r.edited) { ProfilePanel.tabsFollow(this, p); this.sendTabs(); }
     return r.id;
   }
   /**
@@ -6703,6 +6806,8 @@ class PerchView {
       gateway: (file) => (file ? Gateway.readGateway(Gateway.expandHome(file, home)) : this.gateway()),
       companyGateway: () => this.companyGateway(),
       machinePinned: () => this.machinePinned(),
+      // ~/.claude/settings.json's env block, {} for none; null while the file can't be read (userSettings)
+      settingsEnv: () => { const s = this.userSettings(); return s && (s.env && typeof s.env === 'object' ? s.env : {}); },
       readKey: (file) => Connections.readSecretFile(Gateway.expandHome(file, home)),
       codexBedrock: () => this.codexBedrock(),   // with the catalog's default model, as the window's Codex has it
       awsCredentialsPresent: () => !!(this.meter && this.meter.meter && this.meter.meter.awsCredentialsPresent()),   // Bedrock's, for both vendors
@@ -7914,6 +8019,7 @@ class PerchView {
       case 'rename': if (s) this.renameTab(s.id); return;
       case 'setTopic': if (s && typeof msg.topic === 'string') this.putTopic(s, msg.topic); return;   // typed where the topic shows
       case 'open': this.openTarget(msg.target); return;
+      case 'findFiles': if (s && Array.isArray(msg.paths)) this.findFiles(s, msg.paths, from); return;
       case 'copy': vscode.env.clipboard.writeText(String(msg.text || '')); return;
       case 'openPage': case 'openTicket': {
         // a link to a ticket or page (a url), or a ticket key in a message: the Jira part's when it is, else the browser,
@@ -7954,8 +8060,14 @@ class PerchView {
         else if (msg.action === 'codexLogin' || msg.action === 'codexDevice') this.codexSignIn({ device: msg.action === 'codexDevice' }, 'Perch: Codex is logged in. Send your message again.');
         return;
       case 'openExternal': { const u = String(msg.url || ''); if (/^https:\/\/(chatgpt\.com|platform\.openai\.com|claude\.ai|console\.anthropic\.com)\//.test(u)) vscode.env.openExternal(vscode.Uri.parse(u)); return; }   // the vendors' own pages, nothing else
-      case 'history': this.pickSession(); return;
-      case 'pastRefresh': this.catalogSkills = undefined; this.catalogGen = (this.catalogGen || 0) + 1; this.sendPast(); return;   // ↻: the catalog's list asked for again too
+      // every session, in the + list itself (sendAll): asked for, one renamed, one deleted
+      case 'allSessions': { const e = from && this.panels.get(from); if (e) this.sendAll(e); return; }
+      case 'renameListed': case 'deleteListed': {
+        const e = from && this.panels.get(from), p = e && e.all && e.all.get(String(msg.key));
+        if (p) (msg.type === 'renameListed' ? this.renameListed(e, p, msg.title) : this.deleteListed(e, p, msg.tab === true)).catch((err) => this.trace(`sessions: ${(err && err.message) || err}`));
+        return;
+      }
+      case 'pastRefresh': this.catalogSkills = undefined; this.sendPast(); return;   // ↻: the catalog's list asked for again too
       case 'skillChoice': this.chooseSkills(msg.ids, msg.on); return;
       case 'catalogChoice': this.chooseCatalog(msg.id, msg.on); return;
       case 'trimChoice': this.chooseTrim(msg.on); return;
@@ -7966,7 +8078,7 @@ class PerchView {
       case 'forkAt': this.forkAt(String(msg.sid), String(msg.session || ''), String(msg.at || ''), typeof msg.title === 'string' ? msg.title : ''); return;
       case 'forkPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) this.forkPast(p, typeof msg.title === 'string' ? msg.title : ''); return; }
       case 'openPast': { const p = this.pastByKey && this.pastByKey.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }
-      case 'openRecent': { const e = from && this.panels.get(from), p = e && e.recent && e.recent.get(String(msg.key)); if (p) { this.resumeSession(p); this.sendPast(); } return; }   // a session in the + list (sendRecent)
+      case 'openRecent': { const e = from && this.panels.get(from), key = String(msg.key), p = e && ((e.recent && e.recent.get(key)) || (e.all && e.all.get(key))); if (p) { this.resumeSession(p); this.sendPast(); } return; }   // a session in the + list (sendRecent, sendAll)
       case 'subagentUsage': this.subagentUsage(s); return;
       case 'indexStatus': this.indexStatus(s, { totals: msg.totals === true }); return;   // totals: the panel opening, or its refresh
       case 'searchPause': this.searchBar.toggle(); this.indexStatus(s); return;   // the panel's pause, as the status bar's
@@ -8123,9 +8235,24 @@ class PerchView {
     return this.pickNew();
   }
 
+  /** The editor tab in front, when it is one of Perch's and its page is there: its entry in panels. */
+  frontPage() { return [...this.panels.values()].find((e) => e.ready && e.panel.active); }
+
+  /**
+   * Agents: Sessions…: every session, in the "+" list of the Perch tab in front (Sean, 2026-12-24, of the box at the top
+   * of the window: "ugly. can we do in place?"); with none in front, that box (pickSession).
+   */
+  async showSessions() {
+    const front = this.frontPage();
+    if (!front) return this.pickSession();
+    front.panel.webview.postMessage({ type: 'openNewTab', recent: true, all: true });
+    await this.sendRecent(front);
+    return null;
+  }
+
   async pickNew() {
     // a Perch tab in front: its page opens the "+" list (note 221)
-    const front = [...this.panels.values()].find((e) => e.ready && e.panel.active);
+    const front = this.frontPage();
     if (front) { front.panel.webview.postMessage({ type: 'openNewTab', recent: true }); await this.sendRecent(front); return null; }
     const pick = await vscode.window.showQuickPick(this.freshKinds().map((k) => ({ label: k.label, description: k.description, kind: k.kind, gateway: k.gateway })), { placeHolder: 'New Perch tab' });
     return pick ? this.addSession(pick.kind, { gateway: pick.gateway }) : null;
@@ -8143,6 +8270,40 @@ class PerchView {
     const list = res.sessions.filter((p) => !this.owner(p.kind, p.id)).slice(0, RECENT);
     e.recent = new Map(list.map((p) => [p.kind + ':' + p.id, p]));
     e.panel.webview.postMessage({ type: 'recent', rows: [...e.recent].map(([key, p]) => ({ key, kind: p.kind, title: p.title, when: ago(p.updatedAt) })), failed: res.failed || [] });
+  }
+
+  /**
+   * Every session of this folder, for the "+" list's All sessions… in an editor tab's page (e, its panel's entry), read
+   * each time it is asked for; only the latest read is sent. e.all has what the page was sent, for what is done to one.
+   * tab: a tab is open on it, which a delete closes; open: a tab has it, that one or one that has since switched away.
+   */
+  async sendAll(e) {
+    const gen = e.allGen = (e.allGen || 0) + 1;
+    let res; try { res = await this.listed(); } catch (_) { res = { list: [], failed: ['claude', 'codex'] }; }
+    if (gen !== e.allGen || !this.hasPage(e)) return;
+    const key = (p) => p.kind + ':' + p.id;
+    e.all = new Map(res.list.map((x) => [key(x.past), x.past]));
+    e.panel.webview.postMessage({ type: 'allSessions', rows: res.list.map((x) => ({ key: key(x.past), kind: x.past.kind, title: x.past.title, how: x.how, when: x.when, open: x.open, tab: !!this.tabOn(x.past) })), failed: res.failed || [] });
+  }
+  hasPage(e) { return [...this.panels.values()].includes(e); }
+  /** What came of a rename or a delete in that list, told to its page, and the sidebar's list read again. */
+  tellListed(e, past, what) {
+    if (this.hasPage(e)) e.panel.webview.postMessage(Object.assign({ type: 'listed', key: past.kind + ':' + past.id }, what));
+    this.sendPast();
+  }
+  async renameListed(e, past, title) {
+    const { name, error } = await this.renameTo(past, title);
+    if (!name) return;
+    // the name a click opens it under, too
+    if (!error) for (const m of [e.all, e.recent]) { const k = past.kind + ':' + past.id; if (m && m.has(k)) m.set(k, Object.assign({}, m.get(k), { title: name })); }
+    this.tellListed(e, past, error ? { title: past.title, error } : { title: name });
+  }
+  /** told: the page said the session's tab would close. One opened since the list was read is asked about again. */
+  async deleteListed(e, past, told) {
+    if (this.tabOn(past) && !told) { this.tellListed(e, past, { ask: true }); return; }
+    const error = await this.removePast(past);
+    if (!error) for (const m of [e.all, e.recent]) if (m) m.delete(past.kind + ':' + past.id);
+    this.tellListed(e, past, error ? { error } : { gone: true });
   }
 
   closeSession(id) {
@@ -8166,6 +8327,25 @@ class PerchView {
     this.persist();
     this.sendTabs();
     this.sendRules();   // the tab in front now, its rule
+  }
+
+  /**
+   * Which of the paths named in a tab's messages are files here, told to the page that asked: it links those (note 220).
+   * A relative one is looked for in the tab's folder, then in the window's. A network share is not looked at: that would
+   * call the computer an answer names. Nothing is opened or read.
+   */
+  async findFiles(s, paths, from) {
+    const path = require('path'), { stat } = require('fs').promises, home = require('os').homedir();
+    const roots = [...new Set([s.workdir(), ...(vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath), cwd()])], files = {};
+    await Promise.all(paths.map(async (p) => {
+      if (typeof p !== 'string' || !p || /^[\\/]{2}/.test(p)) return;
+      const full = /^~[\\/]/.test(p) ? path.join(home, p.slice(2)) : p;
+      for (const f of path.isAbsolute(full) ? [full] : roots.map((r) => path.join(r, full))) {
+        try { if ((await stat(f)).isFile()) { files[p] = f; return; } } catch (_) { /* not there */ }
+      }
+    }));
+    const e = from ? this.panels.get(from) : null, page = from ? e && e.panel.webview : this.sidebar.view && this.sidebar.view.webview;
+    if (page) page.postMessage({ type: 'foundFiles', sid: s.id, asked: paths, files });
   }
 
   /** A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. It is looked for in every workspace folder. */
@@ -8353,12 +8533,19 @@ class PerchView {
 
   /** Rename a session from the list, whether or not a tab is open on it. */
   async renamePast(past) {
-    const name = cleanTitle(await this.askName(past.title));
-    if (!name) return;
-    const open = this.sessions.find((s) => s.kind === past.kind && s.agentSessionId === past.id);
-    if (open) { await this.setTitle(open, name); return; }
+    const { error } = await this.renameTo(past, await this.askName(past.title));
+    if (error) vscode.window.showErrorMessage('Perch: ' + error);
+  }
+  /** The tab running a past session, or none. */
+  tabOn(past) { return this.sessions.find((s) => s.kind === past.kind && s.agentSessionId === past.id); }
+  /** A past session given a name: { name, error }, name '' when there was none to give, error '' once it is saved. */
+  async renameTo(past, title) {
+    const name = cleanTitle(title), open = this.tabOn(past);
+    if (!name) return { name: '', error: '' };
+    if (open) { await this.setTitle(open, name); return { name, error: '' }; }
     try { await renameSession(past.kind, past.id, name, { dir: cwd() }); }
-    catch (e) { vscode.window.showErrorMessage(`Perch: the session could not be renamed. ${e.message}`); }
+    catch (e) { return { name, error: `the session could not be renamed. ${e.message}` }; }
+    return { name, error: '' };
   }
 
   /**
@@ -8369,14 +8556,21 @@ class PerchView {
   async deletePast(past) {
     if (!past || !past.id) return;
     const vendor = past.kind === 'claude' ? 'Claude Code' : 'Codex';
-    const open = this.sessions.find((s) => s.kind === past.kind && s.agentSessionId === past.id);
+    const open = this.tabOn(past);
     const pick = await vscode.window.showWarningMessage(`Delete "${past.title}"?`, { modal: true, detail: `${vendor}'s record of this session is removed from this machine and cannot be brought back.${open ? ' Its tab is open and will be closed.' : ''}` }, 'Delete');
     if (pick !== 'Delete') return;
+    const error = await this.removePast(past);
+    if (error) vscode.window.showErrorMessage('Perch: ' + error);
+  }
+  /** A past session deleted, once the user has said so, its tab closed first: '', or why it couldn't be. */
+  async removePast(past) {
     let codex;
-    if (past.kind === 'codex') { const prog = program('codex'); if (prog.from === 'none') { vscode.window.showErrorMessage('Perch: ' + MISSING.codex); return; } codex = prog.path || 'codex'; }
+    if (past.kind === 'codex') { const prog = program('codex'); if (prog.from === 'none') return MISSING.codex; codex = prog.path || 'codex'; }
+    const open = this.tabOn(past);
     if (open) this.closeSession(open.id);
     try { await deleteSession(past.kind, past.id, { dir: cwd(), codex }); }
-    catch (e) { vscode.window.showErrorMessage(`Perch: the session could not be deleted. ${e.message}`); }
+    catch (e) { return `the session could not be deleted. ${e.message}`; }
+    return '';
   }
 
   /** Open a tab on a past session, or go to the tab that is already open on it: two agents must not write one record. */
@@ -8395,7 +8589,22 @@ class PerchView {
   }
 
   /**
-   * The list of past sessions of this folder, from both agents: type to search, choose one to open it, or rename it. With
+   * This folder's sessions, both agents', newest first, as the full lists show them (pickSession, sendAll): each its
+   * record (past), whose it is (how: the way a tab open on it has gone, else its agent), its age, and whether a tab has it.
+   */
+  async listed() {
+    const { sessions, failed } = await listSessions({ dir: cwd(), limit: 200 });
+    return { failed, list: sessions.map((p) => {
+      const open = this.owner(p.kind, p.id), running = !!open && open.kind === p.kind && open.agentSessionId === p.id;
+      if (running) this.adoptTitle(open, p);   // an open tab and its row say the same name: the record's, unless the user named the tab
+      return { past: open && open.unsaved ? Object.assign({}, p, { title: open.title }) : p, open: !!open, when: ago(p.updatedAt),
+        how: open && open.path() ? open.path().map((k) => VENDOR[k]).join(' → ') : p.kind === 'claude' ? 'Claude' : 'Codex' };
+    }) };
+  }
+
+  /**
+   * The list of past sessions of this folder in VS Code's own box, where no Perch tab is in front to show it (showSessions),
+   * from both agents: type to search, choose one to open it, or rename it. With
    * fresh, a new tab of each kind comes first: for Agents: Open, where no tab is there to have a +.
    */
   async pickSession({ fresh: withNew = false } = {}) {
@@ -8406,18 +8615,14 @@ class PerchView {
     qp.onDidTriggerItemButton(async (e) => { qp.hide(); if (e.button && e.button.tooltip === 'Delete session') await this.deletePast(e.item.past); else await this.renamePast(e.item.past); await this.pickSession({ fresh: withNew }); });
     qp.onDidHide(() => qp.dispose());
     qp.show();
-    const { sessions, failed } = await listSessions({ dir: cwd(), limit: 200 });
+    const { list, failed } = await this.listed();
     const rename = { iconPath: new vscode.ThemeIcon('edit'), tooltip: 'Rename session' }, del = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'Delete session' };
     // shown whatever is typed
     const fresh = (withNew ? this.freshKinds() : []).map((k) => ({ label: `$(add) New ${k.tab}`, fresh: k.kind, gateway: k.gateway, alwaysShow: true }));
-    qp.items = fresh.concat(sessions.map((p) => {
-      const open = this.owner(p.kind, p.id), running = !!open && open.kind === p.kind && open.agentSessionId === p.id;
-      if (running) this.adoptTitle(open, p);   // an open tab and its row say the same name: the record's, unless the user named the tab
-      const past = open && open.unsaved ? Object.assign({}, p, { title: open.title }) : p;
-      return { label: past.title, description: [open && open.path() ? open.path().map((k) => VENDOR[k]).join(' → ') : p.kind === 'claude' ? 'Claude' : 'Codex', ago(p.updatedAt), open ? 'open' : ''].filter(Boolean).join(' · '), iconPath: tabIcon(p.kind, this.companyIcons()), buttons: [rename, del], past };
-    }));
+    qp.items = fresh.concat(list.map(({ past, how, when, open }) => (
+      { label: past.title, description: [how, when, open ? 'open' : ''].filter(Boolean).join(' · '), iconPath: tabIcon(past.kind, this.companyIcons()), buttons: [rename, del], past })));
     const missing = failed.map((k) => (k === 'claude' ? 'Claude Code' : 'Codex')).join(' and ');
-    if (!sessions.length) qp.placeholder = missing ? `The sessions of ${missing} could not be read` : 'No past sessions in this folder';
+    if (!list.length) qp.placeholder = missing ? `The sessions of ${missing} could not be read` : 'No past sessions in this folder';
     else if (missing) qp.title = `Perch sessions · those of ${missing} could not be read`;
     qp.busy = false;
     return qp;
@@ -8508,12 +8713,12 @@ class PerchView {
   /**
    * The skill catalog's skills, for its node in the Skills tab (note 101): asked of Agentic Works, which holds the token
    * (agenticWorks.skillCatalogList); `{ loading: true }` until it answers, then `{ skills }` or `{ error }`, and the
-   * lists are sent again. Kept for the window; forgotten by ↻ and by the catalog's switch, so the next read asks again.
+   * lists are sent again. Kept for the window; forgotten by ↻ and by the catalog's switch, so the next read asks again
+   * and an answer still on its way is dropped.
    */
   fetchCatalogSkills() {
-    const gen = this.catalogGen = (this.catalogGen || 0) + 1;
-    this.catalogSkills = { loading: true };
-    const done = (list) => { if (gen !== this.catalogGen) return; this.catalogSkills = list; this.sendPast(); };
+    const asked = this.catalogSkills = { loading: true };
+    const done = (list) => { if (this.catalogSkills !== asked) return; this.catalogSkills = list; this.sendPast(); };
     Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.skillCatalogList')).then((a) => {
       done(a && Array.isArray(a.skills) ? { skills: a.skills } : { error: a && typeof a.error === 'string' && a.error ? a.error : 'no list was given' });
     }, (e) => {
@@ -8550,7 +8755,7 @@ class PerchView {
     try { require('./skillChoices').chooseCatalog(require('os').homedir(), id, on); }
     catch (err) { vscode.window.showErrorMessage('Perch: the skill catalog could not be changed: ' + String((err && err.message) || err)); return; }
     try { await vscode.commands.executeCommand('agenticWorks.applySkillCatalog'); } catch (_) { /* no Agentic Works: applied at its next start */ }
-    this.catalogSkills = undefined; this.catalogGen = (this.catalogGen || 0) + 1;   // turned on again, its list is asked for again
+    this.catalogSkills = undefined;   // turned on again, its list is asked for again
     this.sendPast();
   }
 
@@ -8819,7 +9024,7 @@ function activate(context) {
     ...(vscode.extensions && vscode.extensions.onDidChange ? [vscode.extensions.onDidChange(() => { perch.syncConnectionsContext(); })] : []),   // Agentic Works installed, removed or turned on or off: the button follows
     vscode.commands.registerCommand('perch.continueInCodex', () => perch.continueIn('codex')),
     vscode.commands.registerCommand('perch.continueInClaude', () => perch.continueIn('claude')),
-    vscode.commands.registerCommand('perch.sessions', () => perch.pickSession()),
+    vscode.commands.registerCommand('perch.sessions', () => perch.showSessions()),
     vscode.commands.registerCommand('perch.renameTab', () => perch.renameTab()),
     vscode.commands.registerCommand('perch.renameClickedTab', (_uri, at) => perch.renameClicked(at)),
     vscode.commands.registerCommand('perch.setTopic', () => perch.setTopic()),

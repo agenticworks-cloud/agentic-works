@@ -89,8 +89,10 @@
 
   const controls = el('div', 'controls');
   const PICK_MAX = 50;
+  const labelOf = (p) => (p.name ? `${p.key} — ${p.name}` : p.key);   // a project's or a space's: its key, then its name
   // a type-to-filter combobox (input + listbox), Recent first; typed text lives in the input, which a refresh never overwrites while it is open.
-  // o: { noun, nouns, label, placeholder, items() -> [{ key, name }], recent() -> [key], current() -> key, choose(key) }
+  // o: { noun, nouns, label, placeholder, items() -> [{ key, name }], recent() -> [key], current() -> key, choose(key) },
+  // and closed(byKey), for a box that shows only while its list is open: the list has closed, by a key press or not
   function combobox(o) {
     const wrap = el('div', 'picker');
     const input = el('input', o.noun); input.type = 'text'; input.placeholder = o.placeholder; input.autocomplete = 'off';
@@ -99,7 +101,6 @@
     const list = el('div', o.noun + '-list'); list.id = o.noun + '-list'; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', o.nouns[0].toUpperCase() + o.nouns.slice(1)); list.hidden = true;
     wrap.append(input, list);
     let open = false, text = '', hi = null, keys = [];   // text: the filter ('' on a fresh focus); hi: the highlighted key
-    const labelOf = (p) => (p.name ? `${p.key} — ${p.name}` : p.key);
     const currentLabel = () => { const k = o.current(), p = (o.items() || []).find((x) => x.key === k); return p ? labelOf(p) : k || ''; };
     function matches() {
       const all = (o.items() || []).slice().sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -135,17 +136,18 @@
       list.replaceChildren(...out);
       if (hi) input.setAttribute('aria-activedescendant', o.noun + '-opt-' + hi); else input.removeAttribute('aria-activedescendant');
     }
-    function close() { open = false; text = ''; input.value = currentLabel(); paintList(); }
-    function choose(key) {
+    const closed = (byKey) => { if (o.closed) o.closed(byKey); };
+    function close(byKey) { open = false; text = ''; input.value = currentLabel(); paintList(); closed(byKey); }
+    function choose(key, byKey) {
       if (!key) return;
       open = false; text = ''; const p = (o.items() || []).find((x) => x.key === key); input.value = p ? labelOf(p) : key; paintList();
-      o.choose(key);
+      o.choose(key); closed(byKey);
     }
     input.addEventListener('focus', () => { open = true; text = ''; hi = null; input.select(); paintList(); });
     input.addEventListener('input', () => { open = true; text = input.value; hi = null; paintList(); });
     input.addEventListener('blur', () => { if (open) close(); });
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         if (!open) { open = true; text = ''; hi = null; paintList(); return; }   // reopening shows row 1 without moving
@@ -153,12 +155,12 @@
         const i = keys.indexOf(hi), n = e.key === 'ArrowDown' ? Math.min(i + 1, keys.length - 1) : Math.max(i - 1, 0);
         hi = keys[n]; paintList();
         const a = list.querySelector('.option.active'); if (a && a.scrollIntoView) a.scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Enter' && open) { e.preventDefault(); choose(hi); }
+      } else if (e.key === 'Enter' && open) { e.preventDefault(); choose(hi, true); }
     });
     list.addEventListener('mousedown', (e) => e.preventDefault());   // keep focus in the box so a click is not preceded by a blur
     list.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('.option'); if (t) choose(t.dataset.key); });
     // refresh from state: while open, only the options refresh; the typed text stays
-    return { el: wrap, input, refresh() { if (!open) input.value = currentLabel(); else paintList(); } };
+    return { el: wrap, input, close, refresh() { if (!open) input.value = currentLabel(); else paintList(); } };
   }
 
   // the project picker
@@ -493,7 +495,7 @@
     else if (m.type === 'focusSignIn') focusSignIn();
     else if (m.type === 'focusSearch') (shownSide === 'confluence' ? confSearchBox : searchBox).focus();
   });
-  // ---- the Confluence side (note 420, "The sidebar"): the switch, then account, search, space box, Mentions, My pages and the page tree
+  // ---- the Confluence side (note 420, "The sidebar"): the switch, then account, search, Mentions, My pages and the space's folder
   if (!saved.confExpanded) saved.confExpanded = {};
   const sideSwitch = el('div', 'side-switch'); sideSwitch.setAttribute('role', 'group'); sideSwitch.setAttribute('aria-label', 'Jira or Confluence');
   let shownSide = 'jira';
@@ -507,11 +509,47 @@
   const conf = () => state.conf || {};
   const confControls = el('div', 'controls conf-controls');
   const confSearchBox = el('input', 'search conf-search'); confSearchBox.type = 'text'; confSearchBox.placeholder = 'Search pages'; confSearchBox.setAttribute('aria-label', 'Search pages');
-  const spaceBox = combobox({ noun: 'space', nouns: 'spaces', label: 'Space', placeholder: 'Pick a space', items: () => conf().spaces, recent: () => conf().recentSpaces,
-    current: () => (conf().space ? conf().space.key : null), choose: (key) => post({ type: 'setSpace', key }) });
   const confSearchWrap = el('div', 'search-wrap'); confSearchWrap.append(confSearchBox);
-  confControls.append(confSearchWrap, spaceBox.el);
+  confControls.append(confSearchWrap);
   const confTree = el('div', 'tree conf-tree'); confTree.setAttribute('role', 'tree');
+  // The space's folder (Sean, 2026-12-25: "don't we want to move the dropdown to the folder, combining them together?"):
+  // its heading picks the space too. The arrow folds the folder, and so does the rest of the heading; the name, with its
+  // ▾, opens the list of spaces in its place. The heading stays in the page: taken out for a state, it would lose the
+  // focus, and an open list with what is typed in it
+  const button = (cls) => { const b = el('button', cls); b.type = 'button'; return b; };
+  const spaceHead = el('div', 'section toggle space-head'); spaceHead.dataset.section = 'tree';
+  const spaceFold = button('space-fold'), spaceTwisty = twistyEl(false, false); spaceFold.append(spaceTwisty);
+  const spaceName = button('space-name'), spaceLabel = el('span', 'space-label'), spaceCaret = el('span', 'caret', '▾');
+  spaceName.setAttribute('aria-haspopup', 'listbox'); spaceCaret.setAttribute('aria-hidden', 'true'); spaceName.append(spaceLabel, spaceCaret);
+  const spaceBox = combobox({ noun: 'space', nouns: 'spaces', label: 'Space', placeholder: 'Pick a space', items: () => conf().spaces, recent: () => conf().recentSpaces,
+    current: () => (conf().space ? conf().space.key : null), choose: (key) => post({ type: 'setSpace', key }), closed: spacesClosed });
+  const spaceLoading = el('span', 'loading', 'Loading…');
+  spaceHead.append(spaceFold, spaceName, spaceBox.el, spaceLoading);
+  let picking = false;   // the list of spaces is open
+  function paintSpaceHead() {
+    const c = conf(), open = (c.open || {}).tree !== false, busy = !!(c.loading || {}).tree;
+    // until the space itself has come, its name is the one the list has
+    const sp = c.space && { key: c.space.key, name: c.space.name || (c.spaces.find((x) => x.key === c.space.key) || {}).name };
+    spaceLabel.textContent = sp ? sp.name || sp.key : 'Pick a space';
+    spaceName.title = sp ? labelOf(sp) + '\nPick another space' : '';
+    spaceFold.disabled = !sp; setTwisty(spaceTwisty, !!sp, open);
+    spaceFold.setAttribute('aria-expanded', String(open)); spaceFold.setAttribute('aria-label', 'Pages in ' + spaceLabel.textContent);
+    spaceName.hidden = picking; spaceBox.el.hidden = !picking; spaceLoading.hidden = picking || !busy;
+    if (busy) spaceHead.setAttribute('aria-busy', 'true'); else spaceHead.removeAttribute('aria-busy');
+  }
+  function pickSpace() {
+    picking = true; paintSpaceHead();
+    spaceBox.input.focus();   // which opens the list
+    if (spaceBox.el.scrollIntoView) spaceBox.el.scrollIntoView({ block: 'nearest' });   // under My pages' rows it can be past the end of the view
+  }
+  // closed by a key, the focus goes to the name; by a click, or as the focus goes elsewhere, it isn't taken
+  function spacesClosed(byKey) {
+    picking = false; paintSpaceHead();
+    if (byKey) spaceName.focus(); else spaceBox.input.blur();
+  }
+  // their clicks aren't the folder's
+  spaceName.addEventListener('click', (e) => { e.stopPropagation(); pickSpace(); });
+  spaceBox.el.addEventListener('click', (e) => e.stopPropagation());
   // a page URL or short link: the host checks it against the site (parsePageUrl); this only decides whether to offer "Open this page"
   const PAGE_URL_RE = /^https:\/\/[^\s/]+\/wiki\/(spaces\/[^/\s]+\/pages\/|pages\/viewpage\.action\?|x\/)\S*$/i;
   const confSearch = searcher(confSearchBox, 'confSearch', 'Confluence search failed', (q) => PAGE_URL_RE.test(q));
@@ -570,7 +608,7 @@
     if (out) { confTree.replaceChildren(); return; }
     spaceBox.refresh();
     const raw = confSearchBox.value.trim(), isUrl = PAGE_URL_RE.test(raw), q = isUrl ? '' : raw.toLowerCase();
-    const rows = [];
+    const rows = [], under = [];   // above the space's heading, and under it
     if (isUrl) { const r = el('div', 'row open-url', 'Open this page'); r.dataset.url = raw; rows.push(r); }
     const mentions = Array.isArray(c.mentions) ? c.mentions : [];
     if (mentions.length) {
@@ -589,29 +627,26 @@
       if (!(mine.items || []).length) rows.push(quiet(loading.mine ? 'Loading…' : 'Nothing here'));
       else if (mine.hasMore) rows.push(moreRow('mine', 0));
     }
-    if (!c.space) rows.push(quiet('Pick a space'));
-    else {
-      rows.push(sectionHead('tree', String(c.space.name || c.space.key), open.tree !== false, !!loading.tree));
-      if (open.tree !== false) {
-        const sub = [];
-        confWalk(c.roots, 0, q, sub);
-        if (c.rootsHasMore && !q) sub.push(moreRow('root', 0));
-        rows.push(...sub);
-        if (!sub.length) rows.push(quiet(q ? 'No matches' : loading.tree ? 'Loading…' : 'Nothing here'));
-      }
+    paintSpaceHead();
+    if (c.space && open.tree !== false) {
+      confWalk(c.roots, 0, q, under);
+      if (c.rootsHasMore && !q) under.push(moreRow('root', 0));
+      if (!under.length) under.push(quiet(q ? 'No matches' : loading.tree ? 'Loading…' : 'Nothing here'));
     }
     const found = confSearch.found;
     if (found) {
-      rows.push(el('div', 'section', 'Confluence results'));
-      if (found.error) rows.push(quiet(found.error));
+      under.push(el('div', 'section', 'Confluence results'));
+      if (found.error) under.push(quiet(found.error));
       else {
-        const shown = new Set(rows.filter((r) => r.dataset.id).map((r) => r.dataset.id));
+        const shown = new Set([...rows, ...under].filter((r) => r.dataset.id).map((r) => r.dataset.id));
         const extra = found.items.filter((i) => !shown.has(String(i.id)));
-        if (!extra.length) rows.push(quiet('No other matches'));
-        for (const i of extra) rows.push(pageRow('result', i.id, i.title, i.spaceKey, String(i.title) + '\nSpace: ' + String(i.spaceKey)));
+        if (!extra.length) under.push(quiet('No other matches'));
+        for (const i of extra) under.push(pageRow('result', i.id, i.title, i.spaceKey, String(i.title) + '\nSpace: ' + String(i.spaceKey)));
       }
     }
-    confTree.replaceChildren(...rows);
+    if (spaceHead.parentNode !== confTree) confTree.append(spaceHead);
+    for (const e of [...confTree.children]) if (e !== spaceHead) e.remove();
+    confTree.prepend(...rows); confTree.append(...under);
   }
 
   function toggleConf(id) {
@@ -625,6 +660,7 @@
   confTree.addEventListener('click', (e) => {
     const t = e.target;
     const head = t.closest && t.closest('.section.toggle');
+    if (head === spaceHead && !conf().space) { pickSpace(); return; }   // with no space there is nothing to fold
     if (head) { post({ type: 'toggleSection', name: head.dataset.section }); return; }
     if (t.dataset && t.dataset.toggle) { toggleConf(t.dataset.toggle); return; }
     const r = t.closest && t.closest('.row');
@@ -636,9 +672,9 @@
     else if (r.dataset.kind === 'folder') toggleConf(r.dataset.id);   // folders have no tab
     else if (r.dataset.id) post({ type: 'openPage', id: r.dataset.id });
   });
+  // on a heading itself, My pages': the buttons and the box in the space's heading have keys of their own
   confTree.addEventListener('keydown', (e) => {
-    const head = e.target.closest && e.target.closest('.section.toggle');
-    if (head && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); post({ type: 'toggleSection', name: head.dataset.section }); }
+    if (e.target.matches('.section.toggle') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); post({ type: 'toggleSection', name: e.target.dataset.section }); }
   });
   confSearchBox.addEventListener('input', () => { confSearch.input(); paint(); });
   confSearchBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { confSearchBox.value = ''; confSearch.input(); paint(); } });
@@ -687,7 +723,7 @@
     const closed = !!saved.needsClosed;
     needsList.hidden = !show || closed;
     needsHead.setAttribute('aria-expanded', String(!closed));
-    needsTwisty.textContent = closed ? '\u203A' : '\u2304';
+    setTwisty(needsTwisty, true, !closed);
     if (!show) { needsList.replaceChildren(); needsCount.textContent = ''; return; }
     const rowsOf = n.rows || [];
     needsCount.textContent = n.count > 0 ? String(n.count) : '';
@@ -724,6 +760,7 @@
       if (sideSwitch.parentNode !== d.body) d.body.prepend(sideSwitch);
       jiraBtn.setAttribute('aria-pressed', String(shownSide === 'jira')); confBtn.setAttribute('aria-pressed', String(shownSide === 'confluence'));
     } else sideSwitch.remove();
+    if (picking && (shownSide !== 'confluence' || !state.signedIn)) spaceBox.close();   // the list goes with the folder it is in
     if (shownSide === 'confluence') { if (confTree.parentNode !== d.body) d.body.append(confControls, confTree); renderConfluence(); }
     else { confControls.remove(); confTree.remove(); render(); }
     const at = d.activeElement, keep = at && needsList.contains(at) ? at : null;

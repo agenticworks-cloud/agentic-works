@@ -222,6 +222,7 @@
       box.append(at);
     }
     for (const slot of box.querySelectorAll('.media')) watchMedia(slot, m.id, replyTo);
+    if (m.pending) for (const bar of box.querySelectorAll('.media-actions')) bar.remove();   // the host has no such message
     if (!m.pending) {
       reactionsOf.set(box, (m.reactions || []).map((x) => Object.assign({}, x)));
       drawReactions(box);
@@ -240,10 +241,12 @@
     ? new window.IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) ask(e.target); }, { root: list, rootMargin: '200px' })
     : null;
   const withReplyTo = (x) => (x.replyTo ? { replyTo: x.replyTo } : {});
+  /** What an image or a file is kept under in `got`. */
+  const mediaKey = ({ id, replyTo, kind, index }) => [replyTo || '', id, kind, index].join('/');
   function watchMedia(slot, id, replyTo) {
     const x = { id, replyTo, kind: slot.dataset.kind, index: Number(slot.dataset.index) };
     slotOf.set(slot, x);
-    slot.dataset.key = [replyTo || '', id, x.kind, x.index].join('/');
+    slot.dataset.key = mediaKey(x);
     if (got.has(slot.dataset.key)) drawMedia(slot, got.get(slot.dataset.key));
     else if (io) io.observe(slot);
     else ask(slot);
@@ -301,14 +304,13 @@
   const expanded = new Set();
   const REPLIES_SHOWN = 2;
   function cardEl(p, into) {
-    // redrawn in place: the reply box (with whatever is being typed, and its focus) and any pending replies are kept
+    // redrawn in place: the reply box isn't touched, so he goes on typing in it, and any pending replies are kept
     const card = into || el('div', 'card');
-    const keptReply = into ? into.querySelector(':scope > .reply') : null;
-    const pending = into ? [...into.querySelectorAll('.replies .msg.pending')] : [];
-    card.replaceChildren();
+    const pending = [...card.querySelectorAll('.replies .msg.pending')];
+    let reply = card.querySelector(':scope > .reply');
+    for (const x of [...card.children]) if (x !== reply) x.remove();
     card.dataset.id = p.id;
     const post = messageEl(p); post.classList.add('post');
-    card.append(post);
     const replies = el('div', 'replies');
     const all = p.replies || [];
     const hidden = expanded.has(p.id) ? 0 : Math.max(0, all.length - REPLIES_SHOWN);
@@ -319,15 +321,32 @@
     }
     for (const r of all.slice(hidden)) replies.append(messageEl(r, p.id));
     replies.append(...pending);
-    card.append(replies);
-    let reply = keptReply;
-    if (!reply) { reply = el('div', 'reply'); reply.append(composerBox({ postId: p.id }, () => card.querySelector(':scope > .replies'), 'Reply')); }
-    card.append(reply);
+    card.prepend(post, replies);
+    if (!reply) { reply = el('div', 'reply'); card.append(reply); composerBox(reply, 'Reply', p.id); }
     return card;
+  }
+  /** The card of a post he has replied to. One not loaded gets a card ahead of time (`early`), at the top: it says which
+   *  post it is until that comes, and goes to its place once the older posts do (put). */
+  function cardOf(post) {
+    if (!byId.has(post.id)) {
+      const card = el('div', 'card early'), reply = el('div', 'reply');
+      card.dataset.id = post.id;
+      card.append(quoteCard(post), el('div', 'replies'), reply);
+      composerBox(reply, 'Reply', post.id);
+      byId.set(post.id, card);
+      list.prepend(card);
+    }
+    return byId.get(post.id);
   }
   const nodeFor = (m) => (info && info.kind === 'channel' ? cardEl(m) : messageEl(m));
 
   const atBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  /** The list's end in view, and again as each image in `last`, what was just added to it, gets its height. */
+  function toEnd(last) {
+    const go = () => { list.scrollTop = list.scrollHeight; };
+    go();
+    for (const img of last.querySelectorAll('img.inline')) img.addEventListener('load', go, { once: true });
+  }
 
   // the last view of each chat message or channel post (a post carries its replies)
   const views = new Map();
@@ -349,18 +368,30 @@
 
   function put(messages, where) {
     const stick = where === 'append' && atBottom();
-    const before = list.scrollHeight;
+    const before = list.scrollHeight, typing = d.activeElement;
     const fresh = [];
+    let stays = null;   // the box in a card whose post is among older ones, and where it was: the topmost of them
     for (const m of messages) {
       views.set(m.id, m);
       const old = byId.get(m.id);
-      if (old && old.isConnected && info && info.kind === 'channel' && old.classList.contains('card')) { cardEl(m, old); continue; }
+      if (old && old.isConnected && info && info.kind === 'channel' && old.classList.contains('card')) {
+        if (where === 'prepend' && old.classList.contains('early')) {   // it goes to its place among them
+          const box = old.querySelector(':scope > .reply'), { top } = box.getBoundingClientRect();
+          if (!stays || top < stays.top) stays = { box, top };
+          fresh.push(old);
+        }
+        cardEl(m, old);
+        continue;
+      }
       const node = nodeFor(m);
       byId.set(m.id, node);
       if (old) old.replaceWith(node); else fresh.push(node);
     }
-    if (where === 'prepend') { list.prepend(...fresh); list.scrollTop += list.scrollHeight - before; }
-    else { list.append(...fresh); if (stick) list.scrollTop = list.scrollHeight; }
+    if (where === 'prepend') {   // what he is looking at stays where it is: the first one there, or that box
+      list.prepend(...fresh);
+      list.scrollTop += stays ? stays.box.getBoundingClientRect().top - stays.top : list.scrollHeight - before;
+    } else { list.append(...fresh); if (stick) list.scrollTop = list.scrollHeight; }
+    if (typing !== d.activeElement) typing.focus({ preventScroll: true });   // a card moved loses it
     markQuotes();
   }
 
@@ -381,8 +412,10 @@
       showChat(m.chat === true); sayChat(''); chatLink.title = askTip(m.kind);
       title.textContent = m.title;
       members.textContent = (m.members || []).join(', ');
-      vscode.setState({ ref: m.ref });
+      ({ ref, me } = m); save();
       d.title = m.title;
+    } else if (m.type === 'typed') {
+      vscode.postMessage({ type: 'typed', typed: kept.typed() });
     } else if (m.type === 'chat') {
       showChat(m.chat === true);
     } else if (m.type === 'chatNote') {
@@ -400,12 +433,12 @@
       if (m.reset) { list.replaceChildren(); byId.clear(); }
       if ('more' in m) more = !!m.more;
       put(m.messages || [], 'append');
-      if (m.reset) list.scrollTop = list.scrollHeight;
+      if (m.reset) drawKept();
     } else if (m.type === 'older') {
       loadingOlder = false; more = !!m.more;
       put(m.messages || [], 'prepend');
     } else if (m.type === 'media') {
-      const key = [m.replyTo || '', m.id, m.kind, m.index].join('/');
+      const key = mediaKey(m);
       got.set(key, m);
       for (const slot of d.querySelectorAll('.media')) if (slot.dataset.key === key) drawMedia(slot, m);
     }
@@ -414,6 +447,94 @@
   // ---- sending
   const escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '<br>');
   let pendingSeq = 0, canSend = false, readOnly = false;
+  // ---- what he typed, and what he sent and has no answer to, kept as it changes (keptPage.js): the page that comes back
+  // after a reload, or once the extensions have restarted, has it again (design 310, "After a reload")
+  const hasTyped = ({ text, images = [] }) => text.trim() !== '' || images.length > 0;
+  const kept = self.keepPage(vscode, ({ boxes = [], outs = [] }) => boxes.some(hasTyped) || outs.length > 0);
+  const prior = { ref: null, boxes: [], outs: [], ...kept.state };
+  let { ref, me } = prior;   // the conversation, and who types here: the host doesn't bring back what someone else typed
+  // each box with something in it, by the post it is under ('' the conversation's own), the one he typed in last at the
+  // end: { text, picks, quote?, images?, post? }. A quote, or a post, is { id, from, time, text }; for an image, see below
+  const boxes = new Map(prior.boxes.map((b) => [b.post ? b.post.id : '', b]));
+  const outs = new Map(prior.outs.map((x) => [x.pendingId, x]));   // { pendingId, at, text, mentions, quote?, images?, post? }, `at` when he sent it
+  const stuck = new Set(outs.keys());   // those with no answer on its way here: they failed, or a page before this one sent them
+  const posts = new Map([...prior.boxes, ...prior.outs].filter((x) => x.post).map(({ post }) => [post.id, post]));
+  /** A box or a message as it is kept: of an image its size alone, as a window has room for about 5 MB in all. */
+  const asKept = (x) => ({ ...x, ...(x.images ? { images: x.images.map(({ size }) => ({ size })) } : {}) });
+  function save() {
+    kept.keep({ ref, me, ...(boxes.size ? { boxes: [...boxes.values()].map(asKept) } : {}), ...(outs.size ? { outs: [...outs.values()].map(asKept) } : {}) });
+    reportDirty();
+  }
+  /** A message as a quote of it has it, or a card for a post not loaded. */
+  const inShort = (v) => ({ id: v.id, from: v.from || '', time: v.time || '', text: cut(quoteText(v.html)) });
+  /** The post a box is under, as it was when he first typed there; nothing for the conversation's own. */
+  function postOf(ta) {
+    const { postId } = ta.dataset;
+    if (postId && !posts.has(postId)) posts.set(postId, inShort(views.get(postId)));
+    return posts.get(postId);
+  }
+  /** What a box holds now is kept: nothing of a blank one with no quote and no image. */
+  function hold(ta, images = imagesIn(ta)) {
+    const text = ta.value, quote = quoteIn(ta), post = postOf(ta), id = post ? post.id : '';
+    boxes.delete(id);
+    if (hasTyped({ text, images }) || quote) boxes.set(id, { text, picks: picksOf.get(ta) || [], ...(quote ? { quote } : {}), ...(images.length ? { images } : {}), ...(post ? { post } : {}) });
+    save();
+  }
+  // ---- images he pastes into a box (design 310, "An image he pastes"), shown above it until they go with its message.
+  // Each is { type, data (base64), width, height, size (bytes) }. While it is read it is { size, reading }, `reading` a
+  // promise of whether it could be; after a reload { size } is all that is left of it, and he is asked to paste it again.
+  const ROOM = 4e6;   // characters of data in a message: Teams takes 4,194,304 bytes of it all, its text and the rest too
+  const imagesIn = (ta) => (boxes.get(ta.dataset.postId) || {}).images || [];
+  const isLost = (x) => !x.data && !x.reading;
+  const uriOf = ({ type, data }) => `data:${type};base64,${data}`;
+  /** `images` are the box's from now on; `note`, a word under them on one that couldn't be taken, or sent. The room they take
+   *  is the list's, whose end stays in view if it was. */
+  function putImages(ta, images, note) {
+    const stick = atBottom();
+    hold(ta, images); drawImages(ta, note);
+    if (stick) list.scrollTop = list.scrollHeight;
+  }
+  function drawImages(ta, note) {
+    const row = ta.parentElement.querySelector(':scope > .pasted');
+    row.replaceChildren(...imagesIn(ta).map((x) => {
+      const tile = el('span', 'pasted-image');
+      if (x.data) { const img = el('img'); img.src = uriOf(x); img.alt = ''; tile.append(img); }
+      else tile.append(el('span', '', x.reading ? '…' : 'Image not kept: paste it again'));
+      const drop = el('button', 'drop', '\u00D7'); drop.title = 'Remove image';
+      drop.addEventListener('click', () => { putImages(ta, imagesIn(ta).filter((y) => y !== x)); ta.focus(); });
+      tile.append(drop);
+      return tile;
+    }), ...(note ? [el('div', 'note', note)] : []));
+    row.hidden = !row.firstChild;
+  }
+  let reads = Promise.resolve();   // one after another: each image has the room that those before it leave
+  function pasteFiles(ta, files) {
+    for (const file of files) {
+      const image = { size: file.size }, images = imagesIn(ta), again = images.findIndex(isLost);
+      image.reading = reads = reads.then(async () => {
+        let read = [], why;
+        try { read = [await self.readImage(file, ROOM - imagesIn(ta).reduce((n, { data = '' }) => n + data.length, 0))]; } catch (e) { why = e.message; }
+        if (!imagesIn(ta).includes(image)) return false;   // he has removed it
+        putImages(ta, imagesIn(ta).flatMap((x) => (x === image ? read : [x])), why);
+        return !why;
+      });
+      putImages(ta, again < 0 ? [...images, image] : images.map((x, i) => (i === again ? image : x)));
+    }
+  }
+  /** Drawn as the conversation loads: his messages with no answer yet, the host asked after each that has none on its way
+   *  here, and a card for each post not loaded that he was replying to. The last of them under a post is brought in view. */
+  function drawKept() {
+    let last = null;
+    for (const out of outs.values()) {
+      const node = drawOut(out);
+      if (out.post) last = node;
+      const { images } = asKept(out);
+      if (stuck.has(out.pendingId)) vscode.postMessage({ type: 'look', pendingId: out.pendingId, text: out.text, ago: Date.now() - out.at, ...(images ? { images } : {}), ...targetOf(out) });
+    }
+    for (const { post } of boxes.values()) if (post) last = cardOf(post).querySelector(':scope > .reply textarea');
+    list.scrollTop = list.scrollHeight;
+    if (last && last.scrollIntoView) last.scrollIntoView({ block: 'center' });
+  }
   // ---- @mentions: the chat's other members, offered after @; what was picked rides along with the message
   let people = [];
   const picksOf = new WeakMap();   // textarea -> [{ name, userId }]
@@ -442,49 +563,93 @@
     const end = ta.selectionStart, text = '@' + person.name + ' ';
     ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
     ta.selectionStart = ta.selectionEnd = start + text.length;
-    const picks = picksOf.get(ta) || []; picks.push({ name: person.name, userId: person.id }); picksOf.set(ta, picks);
-    closePopup(); ta.focus();
+    picksOf.set(ta, [...(picksOf.get(ta) || []), { name: person.name, userId: person.id }]);
+    closePopup(); hold(ta); ta.focus();
   }
   /** Picked names still in the text, once each. */
   function mentionsIn(ta, text) {
     const seen = new Set();
     return (picksOf.get(ta) || []).filter((p) => text.includes('@' + p.name) && !seen.has(p.userId) && seen.add(p.userId));
   }
-  const pendingText = new Map();   // pendingId -> { text, target, mentions, quote }
   const quoteOf = new WeakMap();   // quote card in a box -> the quote
+  /** A box's quote, if it has one: its card is just before the text. */
+  const quoteIn = (ta) => quoteOf.get(ta.previousElementSibling);
+  function putQuote(ta, q) {
+    if (quoteIn(ta)) ta.previousElementSibling.remove();
+    const card = quoteCard(q, () => { hold(ta); ta.focus(); });
+    quoteOf.set(card, q);
+    ta.before(card);
+  }
 
-  // the host keeps one conversation tab per kind, closing clean ones; typed, unsent text in any box keeps this tab open.
-  // A message already sent reaches Teams and comes back on reopen, so only what is still being typed holds the tab.
-  let reportedDirty = false;
+  // The host keeps one conversation tab per kind, closing clean ones; typed, unsent text in any box keeps this tab open,
+  // and so does a message with no answer on its way here. One on its way for the first time doesn't: it reaches Teams and
+  // comes back on reopen. A page that comes back says how it is in any case.
+  let reportedDirty = kept.state ? null : false;
   function reportDirty() {
-    const dirty = [...d.querySelectorAll('textarea')].some((t) => t.value.trim() !== '');
+    const dirty = stuck.size > 0 || [...boxes.values()].some(hasTyped);
     if (dirty !== reportedDirty) { reportedDirty = dirty; vscode.postMessage({ type: 'dirty', on: dirty }); }
   }
 
-  function sendNow(pendingId) {
-    const p = pendingText.get(pendingId);
-    vscode.postMessage(Object.assign({ type: 'send', text: p.text, pendingId, mentions: p.mentions || [] }, p.quote ? { quoteId: p.quote.id } : {}, p.target ? { target: p.target } : {}));
+  /** The channel post a message is a reply to, as the host is told it. */
+  const targetOf = ({ post }) => (post ? { target: { postId: post.id } } : {});
+  function sendNow(out) {
+    vscode.postMessage({ type: 'send', text: out.text, pendingId: out.pendingId, mentions: out.mentions, ...(out.quote ? { quoteId: out.quote.id } : {}), ...(out.images ? { images: out.images } : {}), ...targetOf(out) });
   }
-  /** Shows the message at once, pending, and asks the host to send it. `target` names a channel post to reply to. */
-  function submit(textarea, target, where) {
-    const text = textarea.value;
-    if (!text.trim()) return;
-    const mentions = mentionsIn(textarea, text);
-    const card = textarea.previousElementSibling;
-    const quote = card && card.classList.contains('quote') ? quoteOf.get(card) : undefined;
-    if (quote) card.remove();
-    textarea.value = ''; picksOf.delete(textarea); closePopup(); reportDirty();
-    const pendingId = 'pending-' + Date.now() + '-' + (++pendingSeq);
-    pendingText.set(pendingId, { text, target, mentions, quote });
-    const node = messageEl(Object.assign({ id: pendingId, from: '', mine: true, pending: true, time: new Date().toISOString(), html: escapeHtml(text), reactions: [], attachments: [] }, quote ? { quote } : {}));
+  /** A message of his with no answer yet, last in the list, or among the replies of the post it is a reply to. */
+  function drawOut({ pendingId, at, text, quote, images = [], post }) {
+    // its images as a message of Teams' has them, but the page has each already, except one lost over a reload: `[image]`
+    images.forEach((x, index) => { if (x.data) got.set(mediaKey({ id: pendingId, kind: 'image', index }), { image: uriOf(x) }); });
+    const html = [escapeHtml(text), ...images.map((_, i) => `<img src="${i}">`)].filter(Boolean).join('<br>');
+    const node = messageEl({ id: pendingId, from: '', mine: true, pending: true, time: new Date(at).toISOString(), html, images: images.map((x, i) => x.data && String(i)), quote });
     byId.set(pendingId, node);
-    (typeof where === 'function' ? where() : where || list).append(node);
-    if (!where) list.scrollTop = list.scrollHeight;
-    sendNow(pendingId);
+    (post ? cardOf(post).querySelector(':scope > .replies') : list).append(node);
+    return node;
   }
-  function composerBox(target, where, placeholder) {
-    const ta = el('textarea'); ta.rows = 1; ta.placeholder = placeholder || 'Type a message'; ta.disabled = !canSend || readOnly;
-    ta.addEventListener('input', () => { lookForMention(ta); reportDirty(); });
+  /** Shows the message at once, pending, and asks the host to send it: once its images have been read, if all could be. */
+  async function submit(ta) {
+    while (imagesIn(ta).some((x) => x.reading)) {
+      ta.readOnly = true;
+      const read = await Promise.all(imagesIn(ta).map((x) => !x.reading || x.reading));
+      ta.readOnly = false;
+      if (read.includes(false)) return;
+    }
+    const images = imagesIn(ta), text = ta.value.trim() ? ta.value : '';
+    if (!hasTyped({ text, images })) return;
+    if (images.some(isLost)) { putImages(ta, images, 'Paste the image again, or remove it, to send this'); return; }
+    const at = Date.now(), quote = quoteIn(ta), post = postOf(ta), stick = atBottom();
+    const out = { pendingId: `pending-${at}-${++pendingSeq}`, at, text, mentions: mentionsIn(ta, text), ...(quote ? { quote } : {}), ...(images.length ? { images } : {}), ...(post ? { post } : {}) };
+    if (quote) ta.previousElementSibling.remove();
+    ta.value = ''; picksOf.delete(ta); closePopup();
+    outs.set(out.pendingId, out); putImages(ta, []);
+    const node = drawOut(out);
+    if (!post || stick) toEnd(node);
+    sendNow(out);
+  }
+  /** One that went out keeps its images as the page has them, by its new id: the host needn't fetch them. */
+  function keepImages({ pendingId, images = [], post }, { id, images: there = [] }) {
+    images.forEach((x, index) => {
+      got.delete(mediaKey({ id: pendingId, kind: 'image', index }));
+      if (x.data && there.length === images.length) got.set(mediaKey({ id, replyTo: post && post.id, kind: 'image', index }), { image: uriOf(x), open: true });
+    });
+  }
+  /** A box to type in, last in `into`: the conversation's own, or one under a post, for replies to it. What was kept of it
+   *  is in it. */
+  function composerBox(into, placeholder, postId = '') {
+    const ta = el('textarea'); ta.rows = 1; ta.placeholder = placeholder; ta.disabled = !canSend || readOnly;
+    ta.dataset.postId = postId;
+    into.append(el('div', 'pasted'), ta);
+    const held = boxes.get(postId);
+    if (held) {
+      ta.value = held.text; picksOf.set(ta, held.picks);
+      if (held.quote) putQuote(ta, held.quote);
+    }
+    drawImages(ta);
+    ta.addEventListener('input', () => { lookForMention(ta); hold(ta); });
+    ta.addEventListener('paste', (e) => {
+      const files = self.pastedFiles(e.clipboardData);
+      if (!files.length) return;   // text, which the box takes itself
+      e.preventDefault(); pasteFiles(ta, files);
+    });
     ta.addEventListener('blur', () => { if (popup && popup.ta === ta) closePopup(); });
     ta.addEventListener('keydown', (e) => {
       if (popup && popup.ta === ta) {
@@ -492,12 +657,11 @@
         if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(popup.sel); return; }
         if (e.key === 'Escape') { e.preventDefault(); closePopup(); return; }
       }
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(ta, target, where); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(ta); }
     });
     return ta;
   }
-  const mainBox = composerBox(null, null);
-  composer.append(mainBox);
+  const mainBox = composerBox(composer, 'Type a message');
 
   window.addEventListener('message', (e) => {
     const m = e.data || {};
@@ -508,15 +672,21 @@
       for (const t of d.querySelectorAll('textarea')) t.disabled = !canSend || readOnly;
     }
     else if (m.type === 'sent') {
-      const old = byId.get(m.pendingId);
-      const target = (pendingText.get(m.pendingId) || {}).target;
-      byId.delete(m.pendingId); pendingText.delete(m.pendingId);
+      const old = byId.get(m.pendingId), out = outs.get(m.pendingId), stick = atBottom();
+      byId.delete(m.pendingId); outs.delete(m.pendingId); stuck.delete(m.pendingId); save();
       if (!old) return;
-      const post = target && views.get(target.postId);
+      keepImages(out, m.message);
+      const post = out.post && views.get(out.post.id);
       if (post) {   // a reply: its card is redrawn from the post's view, with the reply added
         old.remove();
         const replies = post.replies || [];
         put([replies.some((r) => r.id === m.message.id) ? post : Object.assign({}, post, { replies: replies.concat([m.message]) })], 'replace');
+        if (stick) toEnd(byId.get(post.id));
+        return;
+      }
+      if (out.post) {   // the post isn't loaded: nothing on the message that needs it, such as the hover bar
+        const node = messageEl({ ...m.message, pending: true }, out.post.id); node.classList.remove('pending');
+        old.replaceWith(node);
         return;
       }
       if (byId.has(m.message.id)) { old.remove(); return; }
@@ -524,20 +694,23 @@
       const node = nodeFor(m.message);
       byId.set(m.message.id, node);
       old.replaceWith(node);
+      if (stick) toEnd(node);
     } else if (m.type === 'failed') {
       const box = byId.get(m.pendingId);
-      if (!box) return;
+      if (!box) return;   // not drawn before the conversation has loaded: asked after then
+      stuck.add(m.pendingId); reportDirty();
+      for (const x of box.querySelectorAll(':scope > .error')) x.remove();
       if (m.forbidden && info && info.kind === 'channel') {
         readOnly = true;
         for (const t of d.querySelectorAll('textarea')) t.disabled = true;
         if (!composer.querySelector('.readonly')) composer.prepend(el('div', 'readonly', 'Teams refused posting here (403).'));
       }
-      const err = el('div', 'error', m.error || 'Not sent');
-      if (m.retryable !== false) {
-        const retry = el('button', 'retry', 'Retry');
-        retry.addEventListener('click', () => { err.remove(); sendNow(m.pendingId); });
-        err.append(retry);
-      }
+      const err = el('div', 'error', m.error || 'Not sent'), out = outs.get(m.pendingId);
+      const offer = (label, run) => { const b = el('button', 'retry', label); b.addEventListener('click', run); err.append(b); };
+      if ((out.images || []).some(isLost)) {
+        err.textContent = err.textContent.replace(/\.?$/, ". It can't be sent again: a pasted image isn't kept over a reload.");
+        offer('Remove', () => { for (const x of [byId, outs, stuck]) x.delete(m.pendingId); box.remove(); save(); });
+      } else if (m.retryable !== false) offer('Retry', () => { err.remove(); sendNow(out); });
       box.append(err);
     }
   });
@@ -689,15 +862,7 @@
     for (const x of src.querySelectorAll('p, div, li, blockquote')) x.append('\n');
     return rebuild(src).textContent;
   }
-  function quoteInto(ta, v) {
-    const old = ta.previousElementSibling;
-    if (old && old.classList.contains('quote')) old.remove();
-    const q = { id: v.id, from: v.from || '', time: v.time || '', text: cut(quoteText(v.html)) };
-    const card = quoteCard(q, () => ta.focus());
-    quoteOf.set(card, q);
-    ta.before(card);
-    ta.focus();
-  }
+  function quoteInto(ta, v) { putQuote(ta, inShort(v)); hold(ta); ta.focus(); }
   function menuItems(box) {
     const v = viewFor(box.dataset.id, box.dataset.replyTo) || {};
     const items = [];
@@ -781,5 +946,7 @@
   });
 
   window.chirp = { vscode, info: () => info, put, composer, el, composerBox, mainBox };
-  vscode.postMessage({ type: 'ready' });
+  reportDirty();
+  const typed = kept.typed();
+  vscode.postMessage({ type: 'ready', ...(typed.length ? { typed } : {}) });
 })();

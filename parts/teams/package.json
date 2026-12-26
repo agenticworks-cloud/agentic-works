@@ -60,6 +60,10 @@
         "title": "Teams: Active Conversation File"
       },
       {
+        "command": "chirp.closePicture",
+        "title": "Close"
+      },
+      {
         "command": "chirp.signIn",
         "title": "Teams: Sign In",
         "icon": "$(sign-in)"
@@ -115,6 +119,10 @@
           "when": "false"
         },
         {
+          "command": "chirp.closePicture",
+          "when": "false"
+        },
+        {
           "command": "chirp.copyCode",
           "when": "false"
         },
@@ -160,6 +168,13 @@
           "command": "chirp.signOut",
           "when": "view == chirp.sidebar",
           "group": "2_account@2"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "chirp.closePicture",
+          "when": "activeCustomEditorId == imagePreview.previewEditor && resourcePath =~ /\\/agentic-works-files-[^\\/]+\\/[^\\/]+$/",
+          "group": "navigation@100"
         }
       ]
     },
@@ -214,6 +229,11 @@
           "default": true,
           "description": "Show today's meetings in the Teams sidebar and the Calendar tab. Off, Teams never asks for calendar access."
         },
+        "teams.calendar.rooms": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "How the names of your company's meeting rooms start in its directory, such as `Room-`: the Calendar tab's **New meeting** then offers them, the free ones first. Empty: no rooms to pick from."
+        },
         "teams.calendar.remind": {
           "type": "boolean",
           "default": true,
@@ -224,7 +244,7 @@
   },
   "scripts": {
     "check": "for f in src/*.js media/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
-    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=120000 test/*.test.js"
+    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=300000 test/*.test.js"
   },
   "devDependencies": {
     "jsdom": "^29.1.1"

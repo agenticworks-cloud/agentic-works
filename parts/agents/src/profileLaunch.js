@@ -23,6 +23,11 @@ const folderOf = (profile, ctx) => expandHome(profile.folder || '~/.claude', ctx
 const keyOf = (profile, ctx) => (profile.keyFile ? String(ctx.readKey(expandHome(profile.keyFile, ctx.home)) || '') : '');
 /** An OpenAI key profile's key: its file's, else OPENAI_API_KEY from the environment (as the window's Codex key was, R9). */
 const openaiKeyOf = (profile, ctx) => keyOf(profile, ctx) || String((ctx.env || process.env).OPENAI_API_KEY || '');
+/**
+ * The models ~/.claude/settings.json names for a Bedrock profile's process, as the file reads now (Gateway.bedrockNames);
+ * null while it can't be read, when ctx.settingsEnv() is null.
+ */
+const bedrockNamesOf = (ctx) => { const file = ctx.settingsEnv(); return file && Gateway.bedrockNames(file, ctx.env); };
 
 /**
  * How a Claude profile's process reaches its backend, as ClaudeAgent takes it (env, unset, gateway, offGateway, backend,
@@ -31,13 +36,14 @@ const openaiKeyOf = (profile, ctx) => keyOf(profile, ctx) || String((ctx.env || 
  */
 function claudeLaunchOf(profile, ctx) {
   const way = profile.way;
-  // each way's process runs on its own way's credentials only, and none on Vertex: what it clears is blanked in its
-  // environment, and in its settings (claudeAgent.launchSettings), which settings.json's env block can't outrank
+  // each way's process runs on its own way's credentials only, and where its way is (Gateway.cloudSwitches): what it
+  // clears is blanked in its environment, and in its settings (claudeAgent.launchSettings), which settings.json's env
+  // block can't outrank
   if (way === 'signIn') {
     // no backend or offGateway: signInSettings covers a pinned machine too
     const env = {};
     for (const k of SIGN_IN_CLEARS) env[k] = '';
-    Object.assign(env, Gateway.OFF_VERTEX);
+    Object.assign(env, Gateway.cloudSwitches(false));
     if (!isDefaultFolder(profile.folder || '~/.claude', ctx.home)) env.CLAUDE_CONFIG_DIR = folderOf(profile, ctx);
     return { backend: way, gw: null, pinned: ctx.machinePinned(), opts: { env, unset: SIGN_IN_REMOVES.slice(), signIn: true } };
   }
@@ -50,13 +56,14 @@ function claudeLaunchOf(profile, ctx) {
   const bedrock = way === 'bedrock';
   const apiKey = way === 'apiKey';
   const ownAws = !gw && bedrock && profile.aws ? profile.aws : undefined;   // Bedrock's profile and region
+  const names = (bedrock && bedrockNamesOf(ctx)) || {};   // and the models named for it
   const opts = {
     // a gateway: the file's variables, the token variable it doesn't set and claude.ai's token blanked (gatewayEnv). A
     // process on the Anthropic API key: the key in its environment, never in its arguments, and nothing that would send it
-    // elsewhere or another credential in its place (Gateway.API_KEY_CLEARS). Bedrock: Vertex off
+    // elsewhere or another credential in its place (Gateway.API_KEY_CLEARS). Bedrock: on it, and off the others
     env: gw ? Gateway.gatewayEnv(gw.vars)
-      : apiKey ? Object.assign({ ANTHROPIC_API_KEY: keyOf(profile, ctx) }, Object.fromEntries(Gateway.API_KEY_CLEARS.map((k) => [k, ''])), Gateway.OFF_VERTEX)
-      : Object.assign({}, Gateway.OFF_VERTEX),
+      : apiKey ? Object.assign({ ANTHROPIC_API_KEY: keyOf(profile, ctx) }, Object.fromEntries(Gateway.API_KEY_CLEARS.map((k) => [k, ''])), Gateway.cloudSwitches(false))
+      : Gateway.cloudSwitches(bedrock),
     // its settings clear the same, and an apiKeyHelper (Gateway.apiKeySettings)
     apiKey: apiKey || undefined,
     // through the relay, which sees which model answers; to the first of the company's addresses that answers as the
@@ -64,8 +71,8 @@ function claudeLaunchOf(profile, ctx) {
     gateway: gw ? { target: gw.vars.ANTHROPIC_BASE_URL, candidates, key: Gateway.TOKEN_VARS.map((k) => gw.vars[k]).find(Boolean) || '' } : undefined,
     // take an API / Bedrock process off the pinned gateway; a Bedrock one keeps its profile and region
     offGateway: pinned ? Object.assign({ bedrock }, ownAws ? { aws: ownAws } : {}) : undefined,
-    // a backend of its own, as its process's settings; on Bedrock, the profile and region
-    backend: !gw && !pinned ? (bedrock ? Object.assign({ bedrock: true }, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
+    // a backend of its own, as its process's settings; on Bedrock, the models named for it, the profile and region
+    backend: !gw && !pinned ? (bedrock ? Object.assign({ bedrock: true }, Object.keys(names).length ? { names } : {}, ownAws ? { aws: ownAws } : {}) : { bedrock: false }) : undefined,
   };
   return { backend: way, gw, pinned, opts };
 }
@@ -109,4 +116,4 @@ function profileReady(profile, ctx) {
   }
 }
 
-module.exports = { SIGN_IN_CLEARS, SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY, claudeLaunchOf, codexLaunchOf, profileReady };
+module.exports = { SIGN_IN_CLEARS, SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY, bedrockNamesOf, claudeLaunchOf, codexLaunchOf, profileReady };

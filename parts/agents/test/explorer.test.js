@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { listSkills, skillHead, listMcp, listAgents, listCommands, listRules, listCompanySkills } = require('../src/explorer.js');
+const { OWN_SKILL_IDS } = require('../src/company');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-skills-'));
 try {
@@ -49,6 +50,17 @@ try {
     assert.deepStrictEqual(said(), [['anthropic-skills:asks', 'only here'], ['anthropic-skills:docs', 'newest'], ['anthropic-skills:pdf', 'newest']]);
     fs.utimesSync(path.join(h2, 'skills', 'synced', 'c_3'), 4000, 4000);
     assert.deepStrictEqual(said().map((x) => x[1]), ['only here', 'older', 'older'], 'one with no mark: by its own time');
+  }
+  // Agentic Works' own three (Sean, 2026-12-24: "i have 3 agentic works skills, can we do the tree structure as well"): a
+  // group of their own, all three, by the names it ships and not by how a name begins, and only among the user's
+  {
+    const h3 = path.join(tmp, 'own'), d3 = path.join(tmp, 'own-work'), put = (root, name) => write(path.join(root, 'skills', name, 'SKILL.md'), md(name, 'About ' + name + '.'));
+    for (const n of [...OWN_SKILL_IDS, 'agentic-works-mine', 'zebra']) put(h3, n);
+    put(path.join(d3, '.claude'), 'agentic-works-items');
+    assert.deepStrictEqual(listSkills({ dir: d3, home: h3 }).map((x) => [x.name, x.source, x.group]), [
+      ['agentic-works-items', 'this folder', undefined], ['agentic-works-items', 'agentic-works', 'agentic-works'], ['agentic-works-mine', 'yours', undefined],
+      ['agentic-works-search', 'agentic-works', 'agentic-works'], ['agentic-works-topic', 'agentic-works', 'agentic-works'], ['zebra', 'yours', undefined]]);
+    const it = listSkills({ home: h3 })[0]; assert.deepStrictEqual([it.description, it.file, it.files], ['About agentic-works-items.', path.join(h3, 'skills', 'agentic-works-items', 'SKILL.md'), ['SKILL.md']]);
   }
   assert.deepStrictEqual(listSkills({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home') }), [], 'nothing there: none, and no error');
 

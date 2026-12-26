@@ -1,11 +1,15 @@
 'use strict';
 // The rows of Connect Your Tools, as page-side source shared by every page that shows them (the tools page and the
-// Get started page). toolsRowsScript() defines `function ToolsList(container, post)` returning { show(rows) }; each
-// row is drawn once and kept across updates, so a token being typed survives. post(type, id, extra) sends a row's
-// message: connect, token {token}, openPage, copyAndOpen, replace, githubSignIn. The rows never hold a token.
+// Get started page). toolsRowsScript() defines `function ToolsList(container, post, { alone })` returning { show(rows),
+// focus() }; each row is drawn once and kept in its place across updates, so a token being typed survives, and the
+// cursor with it. post(type, id, extra) sends a row's message: connect, token {token}, openPage, copyAndOpen, replace,
+// githubSignIn. The rows never hold a token.
 // Over the rows, with more than one, how many are connected. A connected row is folded to its name and state; a click
 // on its name opens or folds it. A row that turns connected takes the view, and the focus, to the next row not
 // connected (after it, else the first before it), so that the next one is in front without a scroll.
+// `alone`: one tool's row under a heading that names the tool (Get started's step for it): without the row's own name
+// or the space that parts rows, and never folded. focus() puts the focus on the first row's first control that can be
+// used.
 // No VS Code dependency.
 
 const TOOLS_ROWS_CSS = `
@@ -14,6 +18,7 @@ const TOOLS_ROWS_CSS = `
   .about { color: var(--vscode-descriptionForeground); }
   .tool { margin: 0; padding: 10px 0; }
   .tool + .tool { border-top: 1px solid var(--vscode-panel-border); }
+  .tool.alone { padding: 0; }
   .state { margin: 6px 0; white-space: pre-wrap; }
   .state.bad { color: var(--vscode-errorForeground); }
   .promptLine { margin: 8px 0; }
@@ -39,7 +44,7 @@ const TOOLS_ROWS_CSS = `
 `;
 
 // Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
-function ToolsList(container, post) {
+function ToolsList(container, post, { alone = false } = {}) {
   const views = new Map();   // id → the row's elements, kept across updates
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const button = (text, cls, onClick) => { const b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', onClick); return b; };
@@ -78,6 +83,7 @@ function ToolsList(container, post) {
     const v = { id: r.id, root: el('section', 'tool') };
     v.root.dataset.id = r.id;
     v.name = el('h2', 'name');
+    v.name.hidden = alone;
     v.opened = false;   // a connected row opened by a click on its name
     const toggle = () => { if (v.connected) { v.opened = !v.opened; fold(v); } };
     v.name.addEventListener('click', toggle);
@@ -131,6 +137,7 @@ function ToolsList(container, post) {
   }
 
   function fold(v) {
+    if (alone) return;
     const folded = v.connected && !v.opened;
     v.root.classList.toggle('folded', folded);
     if (v.connected) { v.name.tabIndex = 0; v.name.setAttribute('role', 'button'); v.name.setAttribute('aria-expanded', String(!folded)); }
@@ -143,7 +150,7 @@ function ToolsList(container, post) {
     v.about.hidden = !r.about;
     v.state.textContent = stateText(r);
     v.state.className = 'state' + (r.state === 'notConnected' && !r.notYet ? ' bad' : '');
-    v.root.className = 'tool' + (r.state === 'connected' ? ' connected' : '');
+    v.root.className = 'tool' + (alone ? ' alone' : '') + (r.state === 'connected' ? ' connected' : '');
     v.connected = r.state === 'connected';
     if (!v.connected) v.opened = false;
     fold(v);
@@ -179,10 +186,16 @@ function ToolsList(container, post) {
     return null;
   }
 
+  function focusRow(v) {
+    const first = [...v.root.querySelectorAll('button, input')].find((e) => !e.disabled && !e.closest('[hidden]'));
+    if (first) first.focus({ preventScroll: true });
+  }
+
   function show(rows) {
     const ids = new Set(rows.map((r) => r.id));
     const was = new Map([...views].map(([id, v]) => [id, v.connected]));
     for (const [id, v] of views) if (!ids.has(id)) { v.root.remove(); views.delete(id); }
+    let last = count;
     for (const r of rows) {
       let v = views.get(r.id);
       if (!v || v.kind !== r.kind) {
@@ -192,7 +205,9 @@ function ToolsList(container, post) {
         views.set(r.id, v);
       }
       update(v, r);
-      container.appendChild(v.root);   // in the rows' order
+      // in the rows' order, moved only when out of place: moving a row takes the focus out of a box being typed in
+      if (last.nextElementSibling !== v.root) last.after(v.root);
+      last = v.root;
     }
     const list = rows.map((r) => views.get(r.id));
     const n = list.filter((v) => v.connected).length;
@@ -202,12 +217,11 @@ function ToolsList(container, post) {
     const next = turned < 0 ? null : nextNotConnected(list, turned);
     if (next) {
       if (typeof next.root.scrollIntoView === 'function') next.root.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      const first = [...next.root.querySelectorAll('button, input')].find((e) => !e.disabled && !e.closest('[hidden]'));
-      if (first) first.focus({ preventScroll: true });
+      focusRow(next);
     }
   }
 
-  return { show };
+  return { show, focus() { const [first] = views.values(); if (first) focusRow(first); } };
 }
 
 const toolsRowsScript = () => ToolsList.toString();

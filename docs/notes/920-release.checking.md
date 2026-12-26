@@ -151,7 +151,10 @@ For Sean; none of it is changed here.
   unless the environment VS Code started with sets it, even where `~/.claude/settings.json` sets it, as a company
   gateway's setup does (`signInSettings` in `parts/agents/src/gateway.js`). That is as designed in
   [note 213](213-agents.quality-and-open-work.md), for Claude Code's full list of models, so its
-  feature flags, telemetry and error reports go to Anthropic. SECURITY.md says so, and how to stop it.
+  feature flags, telemetry and error reports go to Anthropic. SECURITY.md says so, and how to stop it. Where that file
+  has an `apiKeyHelper`, a tab on an API key clears it too, and so does the process that reads the window's list of
+  models, also in a window with gateway tabs alone (`offGatewaySettings`). SECURITY.md left those two out until
+  2026-12-24.
 - **Wider than a part:** a company tool server connected in Tools is registered with Claude Code at user scope, so
   every Claude Code session on the machine can reach it, not only Agentic Works' tabs. SECURITY.md says so.
 

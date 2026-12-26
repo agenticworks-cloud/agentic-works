@@ -6,7 +6,7 @@ What comes from GitHub: the Repos part, `parts/repos`, which was Gannet, and the
 ## Repos
 
 - [510](510-repos.design.md) — the design: GitHub as a drive in VS Code, workspaces, checking a repo out, switching a
-  checkout's branch, deleting and renaming, file search, git's colours
+  checkout's branch, pulling GitHub's newer commits, deleting and renaming, file search, git's colours
 - [511](511-repos.changes.md) — the sidebar's changes of 2026-11-28; most later ones are in 510
 
 ## A repo's tab

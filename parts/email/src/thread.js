@@ -1,6 +1,6 @@
 'use strict';
 // The thread tabs: one webview panel for each email thread, read from the mailbox when it opens and again after every
-// check, kept in workspaceState so that tabs come back (savedTabs.js). The page (media/thread.js) draws what is posted
+// check, one at a time, and brought back (itemTabs.js, savedTabs.js). The page (media/thread.js) draws what is posted
 // here; bodies, names and subjects are other people's words, so nothing here turns them into markup, and a link opens
 // only when it is https. An email is shown as it's written (note 320): its HTML is made a tree here, in a worker
 // (htmlTreeWorker.js), and the page builds the email from that tree with only what can't run or load
@@ -30,6 +30,7 @@ const { dataUri, webPicturesOf, cidsOf, fetchWebPicture, createLimit } = require
 const { HTML_MOST } = require('./mail');
 const { htmlTreeOf, stopHtmlTrees, DEADLINE_MS } = require('./htmlTreeWorker');
 const ask = require('./ask');
+const { createItemTabs, attr } = require('./itemTabs');
 const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
 
 // the page's rules for a link to the Jira part (note 411), written into it before its own scripts
@@ -80,8 +81,6 @@ const TOO_LONG = new Map([['rtl', 'its right-to-left lines'], ['boxes', 'its box
   ['inline', 'its nested inline elements'], ['inline-blocks', 'its nested inline-blocks'],
   ['isolates', 'its words set apart for their direction'], ['underlines', 'its underlined or struck-through words'],
   ['quotes', 'its quotations'], ['numbers', 'its numbered list items'], ['small-caps', 'its small capitals'], ['words', 'its words']]);
-/** Text for a page's attribute, in double quotes. */
-const attr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 // web pictures, after Show pictures: so many fetched at a time for all the tabs, and for one tab so many addresses and
 // so much of their data URIs, past which the rest are answered as failed
 const WEB_AT_ONCE = 4;
@@ -138,7 +137,18 @@ class Threads {
     Object.assign(this, o);
     if (!this.treeWorker) this.treeWorker = { htmlTreeOf, stopHtmlTrees };   // Email's own
     this.tabs = new Map();   // conversationId -> tab
-    this.coming = new Map();   // panel -> its title: the new tabs on their way to a left one's place (bringBack)
+    // The page kept which thread it was, in whose mailbox, and what he had typed. A page of a mailbox the folder no
+    // longer keeps (signed out, or another account, since; or saved before pages kept theirs) would show that mailbox's
+    // mail: it doesn't come back.
+    this.items = createItemTabs({
+      vscode, viewType: VIEW_TYPE, kind: TAB_TITLE, media: () => this._media(), roots: () => this._roots(), tabs: this.tabs, saved: this.saved,
+      attach: (panel, { id }, title) => this._attach(panel, id, title),
+      itemIn: (state) => { const id = state && state.conversationId; return typeof id === 'string' && id ? { id, data: { conversationId: id } } : null; },
+      draftIn: (state, id) => draftIn(state) || this._unheard(id, outOf(state.out)),
+      stateOf: ({ id }) => ({ conversationId: id, account: this._account() }),
+      refused: (state) => { const now = this._account(); return !now || state.account !== now; },
+      canRead: () => !!this.signIn(),
+    });
     this.frontTab = null;
     this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
     this._webLimit = createLimit(WEB_AT_ONCE);   // the web pictures being fetched, for all the tabs
@@ -155,7 +165,7 @@ class Threads {
   /** What stops the photo re-posts, and the worker that makes the emails' trees; a tab on its way to a left one's place
    *  goes, if the extensions' process lives long enough: else it stays, empty, in front of the left one (note 320). */
   dispose() {
-    this._callOff();
+    this.items.callOff();
     if (this._offFaces) { const o = this._offFaces; this._offFaces = null; (o.dispose || o)(); }
     if (this._faceTimer) { clearTimeout(this._faceTimer); this._faceTimer = null; }
     this.treeWorker.stopHtmlTrees();
@@ -198,82 +208,13 @@ class Threads {
     }
   }
 
-  // One thread tab at a time: opening another closes the ones with no unsent work, so tabs don't pile up. A tab whose
-  // page has a typed, unsent draft (tab.dirty, reported by the page) stays, so nothing half-written is thrown away.
-  // Those with no page here (brought back after a reload and not shown yet, or left as the extensions restarted) go too,
-  // but those with a draft, and none while an open tab has one: `others`, listed before the new tab opens (savedTabs.js).
-  // They go once a page has said which have unsent text (_unsent).
-  _closeOthers(keep, others) {
-    this._callOff();
-    for (const tab of [...this.tabs.values()]) if (tab.id !== keep && !tab.dirty && !tab.closed) tab.panel.dispose();
-    if (this.saved) this.saved.closeWaiting((id) => this.tabs.has(id), others);
-  }
-
-  /** The new tabs on their way to a left one's place go. That one is still there, to come back as he turns to it. */
-  _callOff() { for (const panel of [...this.coming.keys()]) panel.dispose(); }
-
-  /** A page's word on whose pages hold unsent text, by their tabs' titles, his typing since the extensions restarted too. */
-  _unsent(titles) { if (this.saved) this.saved.closeLeaving(Array.isArray(titles) ? titles : [], this.openTitles()); }
-
-  /** The own titles (savedTabs.js ownTitle) of the tabs with a page here, and of those on their way to a left one's place. */
-  openTitles() { return [...[...this.tabs.values()].map((tab) => tab.title), ...this.coming.values()]; }
-
-  /** A title of its own for a tab; `label`: of one VS Code brought back. */
-  _title(label) { return this.saved ? this.saved.ownTitle(TAB_TITLE, this.openTitles(), label) : TAB_TITLE; }
-  _label(title, drafted) { return this.saved ? this.saved.label(title, drafted) : title; }
-
-  _panel(title, where) {
-    return vscode.window.createWebviewPanel(VIEW_TYPE, title, where,
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: this._roots() });
-  }
-
-  /** The tab's page has a typed, unsent draft, or no longer has one: its label tells, for after a reload. */
-  _drafted(tab, on) {
-    tab.dirty = on;
-    tab.panel.title = this._label(tab.title, on);
-    if (this.saved) this.saved.dirtied(tab.id, on);
-  }
-
-  /** `preserveFocus`: a tab opened again from the saved list, not by the user. */
-  open(conversationId, { preserveFocus = false } = {}) {
-    const tab = this.tabs.get(conversationId);
-    const others = this.saved && this.saved.others(tab && tab.panel);
-    if (tab) {
-      tab.panel.reveal();
-      if (!preserveFocus) { this._closeOthers(conversationId, others); this._post(tab, { type: 'typed' }); }   // a new page says so as it loads
-      return tab;
-    }
-    const where = preserveFocus ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true } : vscode.ViewColumn.Active;
-    const title = this._title();
-    const attached = this._attach(this._panel(title, where), conversationId, title);
-    if (!preserveFocus) this._closeOthers(conversationId, others);
-    return attached;
-  }
-
-  /** VS Code brings back a tab after a reload, as it is shown: the page kept which thread it was, in whose mailbox, and
-   *  what he had typed. Or a new tab takes the place of one left as the extensions restarted, `label` that one's
-   *  (bringBack): false when that one stays, its thread not known, or with a draft while the tab he opened its thread in
-   *  again has one too. */
-  restore(panel, state, label = panel.title) {
-    const id = state && state.conversationId;
-    if (typeof id !== 'string' || !id) { panel.dispose(); return false; }
-    // he may have opened the thread again from the list before he showed this tab: one tab stays, the one with a draft;
-    // the other when neither has one, or both (what he typed last is there)
-    const open = this.tabs.get(id), drafted = draftIn(state) || this._unheard(id, outOf(state.out));
-    if (this.saved) this.saved.pageBack(id, label, drafted);
-    if (open && (open.dirty || !drafted)) { panel.dispose(); return !drafted; }
-    // a page of a mailbox the folder no longer keeps (signed out, or another account, since; or saved before pages kept
-    // theirs) would show that mailbox's mail: it closes and is forgotten
-    const now = this._account();
-    if (!now || state.account !== now) {
-      panel.dispose();
-      if (this.saved && !open) this.saved.closed(id);
-      return true;
-    }
-    if (open) open.panel.dispose();
-    this._attach(panel, id, this._title(panel.title), drafted);
-    return true;
-  }
+  // the tabs themselves (itemTabs.js): opened by a click, brought back by VS Code after a reload, or by Email as it starts
+  open(conversationId, how) { return this.items.open(conversationId, { conversationId }, how); }
+  restore(panel, state) { return this.items.restore(panel, state); }
+  start() { this.items.start(); }
+  closeAll() { this.items.closeAll(); }
+  /** The mailbox they showed is no longer this window's (Sign Out, another account). */
+  dropAll() { this.items.dropAll(); }
 
   /** Whether the Send a page kept isn't on record: nobody heard one pressed since the extensions restarted, so its text
    *  is in that page alone, until the page has the answer (_answerOut) and says whether it holds a draft. */
@@ -281,28 +222,6 @@ class Threads {
     if (!out) return false;
     const store = this.store(), r = store && this._record(store, id);
     return !r || r.pendingId !== out.pendingId;
-  }
-
-  /**
-   * A tab left as the extensions restarted (savedTabs.js restore's r.back): its page is still in it, heard by nobody,
-   * and VS Code won't give it to Email again. A new tab opens in its column, whose first page (media/threadBack.js)
-   * reads what the left one's wrote down in the window, his typing since too; with nothing there, it is the thread the
-   * saved list has for it. It then becomes that thread's tab, and the left one closes. With neither, the new one goes,
-   * and the left one stays as it is.
-   * @returns the new tab's title; null with no sign-in, which its thread is read with: the left one stays till there is
-   */
-  bringBack(left) {
-    if (!this.signIn()) return null;
-    const title = this._title(), panel = this._panel(title, { viewColumn: left.viewColumn, preserveFocus: true });
-    this.coming.set(panel, title);
-    panel.onDidDispose(() => { if (this.coming.delete(panel)) left.again(); });
-    const sub = panel.webview.onDidReceiveMessage(({ state }) => {   // its one word
-      sub.dispose(); this.coming.delete(panel);
-      const was = state || (left.id && { conversationId: left.id, account: this._account() });
-      if (!left.there()) panel.dispose(); else if (this.restore(panel, was, left.label)) left.close();
-    });
-    panel.webview.html = this._firstHtml(panel.webview, left.title);
-    return title;
   }
 
   /** After each check: every open tab reads its thread again (a tab that never read it tries again). */
@@ -317,22 +236,6 @@ class Threads {
   recount() {
     this._showCounting();
     for (const tab of this.tabs.values()) this._bg(this._fromRecord(tab));
-  }
-
-  /** The mailbox they showed is no longer this window's (Sign Out, another account): every tab closes and is forgotten,
-   *  so none comes back after a reload or a switch-on; those VS Code brought back but hasn't shown, with no page yet, too. */
-  dropAll() {
-    this._callOff();
-    for (const tab of [...this.tabs.values()]) {
-      if (this.saved) this.saved.closed(tab.id);
-      tab.panel.dispose();
-    }
-    if (this.saved) this.saved.forgetAll();
-  }
-
-  closeAll() {
-    this._callOff();
-    for (const tab of [...this.tabs.values()]) tab.panel.dispose();
   }
 
   /** The copy of the thread in front, while its tab is on screen; null when there is none (or copies are off). */
@@ -368,9 +271,8 @@ class Threads {
 
   _account() { return (this.account && this.account()) || null; }
 
-  /** A panel becomes the thread's tab, by its own title; `drafted`: its page, back after a reload, kept a draft, and has
-   *  yet to load and say so. */
-  _attach(panel, id, title, drafted = false) {
+  /** A panel becomes the thread's tab, by its own title. */
+  _attach(panel, id, title) {
     // headers: read once for each message; noBaseline: a reply was just sent, so the next read doesn't call its target
     // newer. The reply: `reply` is the one this tab's box is about (its own, or one it follows), `status` the last word
     // its page had about it, `asks` the page's Sends and Retries not yet posted or on record, `look` and `posting` the
@@ -387,8 +289,6 @@ class Threads {
       leftOut: 0,   // the emails whose trees the last read's view couldn't carry, as the log last said (_postable)
     };
     this.tabs.set(id, tab);
-    if (this.saved) this.saved.opened(id, { conversationId: id }, title);
-    this._drafted(tab, drafted);   // the label too: VS Code brings a panel back with its last one, once a subject
     panel.webview.options = { enableScripts: true, localResourceRoots: this._roots() };
     panel.webview.html = this._html(panel.webview, title);
     panel.webview.onDidReceiveMessage((m) => this._receive(tab, m));
@@ -414,20 +314,13 @@ class Threads {
     return tab;
   }
 
-  /** The first page of a tab on its way to the place of the one titled `was` (bringBack). */
-  _firstHtml(webview, was) {
-    const nonce = crypto.randomBytes(16).toString('base64');
-    const js = webview.asWebviewUri(vscode.Uri.joinPath(this._media(), 'threadBack.js'));
-    return `<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}';"></head><body data-was="${attr(was)}"><script nonce="${nonce}" src="${js}"></script></body></html>`;
-  }
-
   /** The thread's page; `title`: its tab's own, under which it writes down what it holds. */
   _html(webview, title) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const media = this._media();
     const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'thread.css'));
     const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'thread.js'));
+    const keptJs = webview.asWebviewUri(vscode.Uri.joinPath(media, 'keptPage.js'));
     // an email's box: its cleaner, before the page, and its stylesheet, which the page puts inside the box: named, and
     // as its text, of which the page makes one stylesheet that is there before Chromium lays a box out (a stylesheet
     // linked in the box comes after, and the box is all laid out again then: twice the time, note 320)
@@ -441,14 +334,14 @@ class Threads {
     // a picture is the webview's own (a photo) or data the host gave (an email's): nothing is loaded from the web
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body data-tab="${attr(title)}" data-here="${attr(this.saved ? this.saved.here : '')}" data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"></head><body ${this.items.attributes(title)} data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${keptJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 
   _receive(tab, m) {
     if (!m) return;
-    if (m.type === 'typed') { this._unsent(m.typed); return; }
+    if (m.type === 'typed') { this.items.typed(m.typed); return; }
     if (m.type === 'ready') {
-      this._unsent(m.typed);
+      this.items.typed(m.typed);
       tab.sent = new Map();   // a page loaded again has none of the trees
       if (tab.view) this._postView(tab); else this._read(tab);
       this._ready(tab, outOf(m.out));
@@ -456,7 +349,7 @@ class Threads {
       if (this.linkRules !== NO_RULES) this._post(tab, { type: 'linkRules', rules: this.linkRules });   // none to tell before
       return;
     }
-    if (m.type === 'dirty') { this._drafted(tab, !!m.on); return; }
+    if (m.type === 'dirty') { this.items.unsent(tab, !!m.on); return; }
     if (m.type === 'openChat') { this._bg(this._openChat(tab)); return; }
     if (m.type === 'askMessage') { this._bg(this._askMessage(tab, m)); return; }
     if (m.type === 'send') { this._bg(this._send(tab, m)); return; }

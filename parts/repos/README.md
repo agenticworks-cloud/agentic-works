@@ -19,7 +19,7 @@ REPOS                                [+ account] [⟳]
           + Add Workspace…
  GITHUB
  ▾ (org) contoso             via contoso-sean
-   ▸ (cat) atlas           main ▾                (checked out once: its branch)
+   ▸ (cat) atlas           main ▾ ↓              (checked out once: its branch; ↓ pulls GitHub's newer commits)
    ▸ ...                     312           (contoso's other repos, not in Recent)
  ▸ (person) contoso-sean
  ▾ (person) seanahn
@@ -80,8 +80,15 @@ REPOS                                [+ account] [⟳]
   [note 521](../../docs/notes/521-repo-tab.branch-and-commits.md).
 - **Checked out.** A repo checked out on this machine has a green Octocat. One checkout shows its branch, `main ▾`,
   and expands to its files on disk; several show **2 copies** and expand to one row per checkout. In a narrow side bar
-  a long name is cut short first, then the branch, and the ▾ always shows. Hovering shows each checkout's path, its
-  branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+  a long name is cut short first, then the branch, and the ▾ always shows, as does the ↓. Hovering shows each
+  checkout's path, its branch, and the account it pushes as; a repo only on GitHub says **Only on GitHub**.
+- **Pulling.** While GitHub has newer commits for a checkout's branch, a ↓ stands after the branch, or at the end of a
+  checkout's own row, and says on hover how many; the repo's tab has it too, with the number written out. Click it: it
+  fetches, then moves the branch forward, and does nothing else. If commits of your own or files you changed are in the
+  way, a box says which, and nothing is changed. GitHub is asked when the rows are listed, every 10 minutes while they
+  show, and on **⟳**. The pull is signed in as the account the repo is listed under, so it works where `origin` is an
+  SSH address too. The design is in
+  [note 510](../../docs/notes/510-repos.design.md#the-arrow-that-pulls-2026-12-24).
 - **Switching branches.** Click a checkout's branch for a list under the row: its local branches, the current one
   ticked, the one committed to last first; type to narrow them, to search origin's branches (**Fetch, then search
   again** fetches first), or to create a branch of that name. Git's error, if it refuses, shows in the list.
