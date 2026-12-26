@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { privateSettings } = require('./settingsFile');
 
 /** Top-level string keys of a TOML file: everything before the first [table]. Enough for ~/.codex/config.toml. */
 function parseTopLevelToml(text) {
@@ -172,11 +173,13 @@ async function loadClaudeModels({ cwd, executable, settings, env, unset, timeout
   const idle = { [Symbol.asyncIterator]() { return { next: () => new Promise((r) => { release = () => r({ done: true, value: undefined }); }), return: async () => ({ done: true, value: undefined }) }; } };
   const options = { cwd: cwd || process.cwd(), permissionMode: 'default', abortController: abort, stderr: () => {} };
   if (executable) options.pathToClaudeCodeExecutable = executable;
-  if (settings) options.settings = settings;   // load the catalog under a backend's override (e.g. off a pinned gateway)
   if (env || unset) {
     options.env = Object.assign({}, process.env, env);
     for (const k of unset || []) delete options.env[k];
   }
+  // load the catalog under a backend's override (e.g. off a pinned gateway); with a key in it, as a file (settingsFile)
+  const given = privateSettings(settings);
+  if (given.settings) options.settings = given.settings;
   let timer;
   try {
     const q = sdk.query({ prompt: idle, options });
@@ -188,7 +191,7 @@ async function loadClaudeModels({ cwd, executable, settings, env, unset, timeout
     if (catalog) { try { catalog.commands = normalizeCommands(await q.supportedCommands()); } catch (_) { catalog.commands = []; } }
     return catalog;
   } finally {
-    clearTimeout(timer); release(); abort.abort();
+    clearTimeout(timer); release(); abort.abort(); given.drop();
   }
 }
 

@@ -257,7 +257,7 @@ test('signed out shows the form; a form sign-in stores secrets only after myself
   assert.strictEqual(ui.config['jira.site'], SITE);
   st = lastState(h.view);
   assert.strictEqual(st.signedIn, true);
-  assert.strictEqual(st.account, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(st.accountTip, 'Signed in as ann@example.com (API token)');
   assert.deepStrictEqual(keysOf(st), ['DEMO-1']);
   const last = h.fetch.calls.at(-1);
   assert.ok(last.url.startsWith(SITE + '/rest/api/3/'));
@@ -352,13 +352,24 @@ test('with a token file, Sign In tries the file again as before, no form', async
   assert.strictEqual(lastState(h.view).signedIn, true, "the page's Sign In button retries the file");
 });
 
-test('the account line shows the email Jira reports, else the sign-in email, else the name', async () => {
+// the address alone (Sean, 2026-12-25: "remove the signed in as and token file part?"); its tooltip says the rest
+test('the account line shows the email Jira reports, else the sign-in email, else the name; its tooltip, which sign-in it is', async () => {
+  const line = (h) => { const st = lastState(h.view); return [st.account, st.accountTip]; };
   let h = start({ world: { me: { ...ME, emailAddress: 'ann.jira@example.com' } } });
   await settle();
-  assert.strictEqual(lastState(h.view).account, 'Signed in as ann.jira@example.com (API token)');
+  assert.deepStrictEqual(line(h), ['ann.jira@example.com', 'Signed in as ann.jira@example.com (API token)']);
   h = start({});
   await settle();
-  assert.strictEqual(lastState(h.view).account, 'Signed in as ann@example.com (API token)', 'myself has no email: the sign-in email');
+  assert.deepStrictEqual(line(h), ['ann@example.com', 'Signed in as ann@example.com (API token)'], 'myself has no email: the sign-in email');
+  // a token file names nobody: the name
+  h = start({ config: { 'jira.signIn.tokenFile': tokenFile(fs.mkdtempSync(path.join(os.tmpdir(), 'jay-name-'))) } });
+  await settle();
+  assert.deepStrictEqual(line(h), ['Ann Example', 'Signed in as Ann Example (token file)']);
+  // once Jira refuses the sign-in there is neither, and once he has signed out
+  h.world.reject = true; await ui.commands['jay.refresh'](); await settle();
+  assert.strictEqual(lastState(h.view).signedIn, false); assert.deepStrictEqual(line(h), [null, null]);
+  await ui.commands['jay.signOut'](); await settle();
+  assert.deepStrictEqual(line(h), [null, null]);
 });
 
 test('env token file: JIRA_USERNAME is the fallback email', async () => {
@@ -367,7 +378,7 @@ test('env token file: JIRA_USERNAME is the fallback email', async () => {
   fs.writeFileSync(file, `JIRA_URL=${SITE}\nJIRA_USERNAME=env.ann@example.com\nJIRA_API_TOKEN=tok-env\n`, { mode: 0o600 });
   const h = start({ config: { 'jira.signIn.tokenFile': file } });
   await settle();
-  assert.strictEqual(lastState(h.view).account, 'Signed in as env.ann@example.com (token file)');
+  assert.strictEqual(lastState(h.view).accountTip, 'Signed in as env.ann@example.com (token file)');
 });
 
 test('jira.site, jira.signIn.tokenFile and jira.signIn.refreshCommand are read from user settings only', async () => {
@@ -380,7 +391,7 @@ test('jira.site, jira.signIn.tokenFile and jira.signIn.refreshCommand are read f
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-ws-'));
   h = start({ workspaceConfig: { 'jira.signIn.tokenFile': tokenFile(home) } });
   await settle();
-  assert.strictEqual(lastState(h.view).account, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(lastState(h.view).accountTip, 'Signed in as ann@example.com (API token)');
   assert.strictEqual(ui.watchers.length, 0);
   for (const c of h.fetch.calls) assert.ok(c.url.startsWith(SITE + '/'), c.url);
   // ... or chooses the refresh command for an expired token file: never run
@@ -408,7 +419,7 @@ test('token file setting wins over secrets', async () => {
     assert.ok(c.url.startsWith('https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/'), c.url);
     assert.strictEqual(c.auth, 'Bearer ' + token);
   }
-  assert.strictEqual(lastState(h.view).account, 'Signed in as Ann Example (token file)');
+  assert.strictEqual(lastState(h.view).accountTip, 'Signed in as Ann Example (token file)');
   assert.strictEqual(ui.watchers.length, 1, 'the token file is watched');
 });
 
@@ -821,11 +832,11 @@ test('restart shows nothing of the last sign-in until it knows who this is', asy
   ui.setConfig('jira.site', SITE);   // a restart; the state below is what shows before myself() answers
   const st = lastState(h.view);
   assert.deepStrictEqual(st.groups, []);
-  assert.strictEqual(st.account, 'Signing in…');
+  assert.deepStrictEqual([st.account, st.accountTip], ['Signing in…', null]);
   assert.strictEqual(h.view.shownBadge, 0);
   await settle();
   assert.deepStrictEqual(keysOf(lastState(h.view)), ['DEMO-1']);
-  assert.strictEqual(lastState(h.view).account, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(lastState(h.view).accountTip, 'Signed in as ann@example.com (API token)');
 });
 
 test('the offline note stays until the poller that went offline succeeds', async () => {
@@ -883,7 +894,7 @@ test('signing in as someone else resets the view and events; the same account ke
   ui.setConfig('jira.site', SITE); await settle();
   assert.notStrictEqual(h.api.state.events, events, 'another account: new events');
   assert.strictEqual(epicLoads(), loads + 1);
-  assert.strictEqual(lastState(h.view).account, 'Signed in as cy@example.com (API token)');
+  assert.strictEqual(lastState(h.view).accountTip, 'Signed in as cy@example.com (API token)');
 });
 
 test('Sign In clears the signed-out flag only on success; setMode reloads in full', async () => {
@@ -1578,9 +1589,9 @@ test('startup: a remembered sign-in shows the account line, projects and cached 
   const h = start({ home, stored: remembered(), world: { hold: { '/rest/api/3/myself': who.p, '/rest/api/3/project/search': projects.p } } });
   await settle();
   const states = statesOf(h.view);
-  const shown = states.find((m) => /^Signed in as /.test(m.account || ''));
+  const shown = states.find((m) => /^Signed in as /.test(m.accountTip || ''));
   assert.ok(shown, 'the account line shows while myself is pending');
-  assert.strictEqual(shown.account, 'Signed in as ann@example.com (API token)');
+  assert.deepStrictEqual([shown.account, shown.accountTip], ['ann@example.com', 'Signed in as ann@example.com (API token)']);
   assert.deepStrictEqual(shown.projects.map((p) => p.key), ['DEMO', 'OTH']);
   assert.deepStrictEqual(keysOf(shown), ['DEMO-1'], 'the cached tree, at once');
   for (const m of states) if (m.signedIn && m.project && !(m.groups || []).length) assert.strictEqual(m.treeLoading, true, 'never "Nothing here" before a load');
@@ -1597,11 +1608,11 @@ test('startup: a different fingerprint shows nothing from the last sign-in, befo
   const h = start({ home, stored: { ...remembered({ ...OLD, fingerprint: 'token:https://other.atlassian.net|old@example.com' }), 'jay.mode': 'all' },
     world: { hold: { '/rest/api/3/myself': who.p, '/rest/api/3/search/jql': search.p } } });
   await settle();
-  assert.ok(!statesOf(h.view).some((m) => /^Signed in as /.test(m.account || '')), 'no account line');
+  assert.ok(!statesOf(h.view).some((m) => /^Signed in as /.test(m.accountTip || '')), 'no account line');
   assert.strictEqual(lastState(h.view).treeLoading, true, '"Loading tickets…"');
   assert.ok(!statesOf(h.view).some((m) => (m.projects || []).length), 'no remembered projects');
   who.release(); await settle();
-  assert.strictEqual(lastState(h.view).account, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(lastState(h.view).accountTip, 'Signed in as ann@example.com (API token)');
   const before = statesOf(h.view);
   assert.ok(!before.some((m) => (m.groups || []).length), 'acc-old\'s cache never shows');
   assert.strictEqual(lastState(h.view).treeLoading, true);
@@ -1678,7 +1689,7 @@ test('startup: myself returning another account clears the remembered tree', asy
   const events = h.api.state.events;
   who.release(); await settle();
   const st = lastState(h.view);
-  assert.strictEqual(st.account, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(st.accountTip, 'Signed in as ann@example.com (API token)');
   assert.deepStrictEqual(st.groups, [], 'cleared: it was the other account\'s');
   assert.strictEqual(st.treeLoading, true);
   assert.notStrictEqual(h.api.state.events, events, 'new events');
@@ -1692,7 +1703,7 @@ test('the tree poll proceeds while the project list is still loading; setProject
   const h = start({ world: { hold: { '/rest/api/3/project/search': projects.p }, epics: { DEMO: [raw('DEMO-1', { epic: true })], OTH: [raw('OTH-1', { epic: true })] } } });
   await settle();
   let st = lastState(h.view);
-  assert.strictEqual(st.account, 'Signed in as ann@example.com (API token)');
+  assert.strictEqual(st.accountTip, 'Signed in as ann@example.com (API token)');
   assert.deepStrictEqual(keysOf(st), ['DEMO-1'], 'the tree loaded without the project list');
   assert.deepStrictEqual(st.projects, []);
   assert.deepStrictEqual(h.gs.get('jay.lastSession'), { fingerprint: FP, accountId: ME.accountId, displayName: ME.displayName, emailAddress: null, projects: [] });
@@ -2518,7 +2529,6 @@ test('Confluence is on by default and probed once; then its tab and mentions pol
   assert.strictEqual(st.confluenceEnabled, true);
   assert.strictEqual(st.side, 'jira');
   assert.strictEqual(st.conf.note, null);
-  assert.strictEqual(st.conf.account, 'Signed in as ann@example.com (API token)');
   assert.deepStrictEqual(st.conf.spaces, [{ key: 'DEMO', name: 'Demo Space', type: 'global' }]);
   assert.deepStrictEqual(st.conf.open, { mine: false, tree: true });
   assert.deepStrictEqual(h.timers.delays(), [30000, 30000, 60000, 120000, 300000, 300000, 900000], "Jira's three and Needs you's two, then confTab and confMentions; My pages is closed");

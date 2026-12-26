@@ -11,7 +11,8 @@ included in 1.1.38; the last commit with its plan is `7143ef33`
 its tab, was added on `works3` (2026-12-11), merged locally into main in `cb36577d` and included in 1.1.40. The
 installer's read of Codex's plugin list one marketplace at a time, and the log a warning names kept ([What was
 tried](#tried), 12), were added on `skill-packs-hang` (2026-12-12) from local `main` at `ca5fc66`, merged locally into
-main in `58eeb0e0` and included in 1.1.42.
+main in `58eeb0e0` and included in 1.1.42. [What each pack is](#about), said on the card and in Get started, was added
+on `pack-lines` (2026-12-26), merged locally into main in `602fa1e2` and included in 1.1.59.
 
 A user picks which **skill pack** a chat works with: tstack, pstack, Superpowers, Trivialpowers, or none (five
 choices, four packs and None). The first default is picked in the walkthrough; each chat keeps its own; a new chat
@@ -31,6 +32,7 @@ replaced by this note) and drops 520's choice per checkout. Where it sits in the
 | [The walkthrough](#walkthrough) | The first default |
 | [A chat's pack](#chat) | Kept with the chat, and by its session past its tab; a new chat takes the user's pick, else the company file's, else Trivialpowers |
 | [The pill and its card](#card) | |
+| [What each pack is](#about) | A line on each, against the others: on the card for the row pointed at, and in Get started |
 | [A switch in a chat](#switch) | From the next message, and the agent told |
 | [Codex](#codex) | |
 | [pstack's model sheet](#models) | Every pstack role on the chat's own model, where a Claude folder has no sheet |
@@ -83,6 +85,10 @@ replaced by this note) and drops 520's choice per checkout. Where it sits in the
   arrives (recommended): "yes".
 - 2026-12-11: "it seems after restarting, each tab loses the agentic development skill pack that it was using, such
   as tstack or trivialpowers? can we make them sticky?" ([Kept by its session](#kept)).
+- 2026-12-26, on the card: "can we show short description comparing to other skill packs on hovering over? let's draft
+  descriptions first". Shown five drafts and a sketch, with the words in a fixed place under the rows, he gave
+  Trivialpowers' its own: "The fullest. Superpowers, but the design has diagrams and is kept up to date during the build
+  and indexed." To the five, on the card and in Get started's step: "yes" ([What each pack is](#about)).
 
 <a id="why"></a>
 
@@ -219,13 +225,14 @@ As it was before the build:
 - **A pack that is not installed** for the tab's agent and profile is listed dimmed, with "not installed" and an
   **Install** button, on the card and in the walkthrough *(Sean)*. It cannot be chosen until it is installed.
 - **Install** (`installPackFor(kind, profile, packId)` in `extension.js`, with no tab, so the walkthrough uses it too;
-  `installPack(sid, packId)` wraps it for a card) runs the agent's own commands with the tab's program and profile: for Claude Code, adding the
-  marketplace if it is missing and installing the plugin; for Codex, its equivalent. While it runs the row says
-  "installing…"; when it ends the row can be chosen; a failure says so in the row, with the last line of the output,
-  and the full output in the Agents part's output channel (*Perch*). Installing chooses nothing, with one exception: a
-  chat working without a pack only because its own was missing takes it up, as a pick would ([A switch in a
-  chat](#switch)), on any profile of that program where the list read again has it now; a busy one after its turn,
-  unless a pick made while the Install ran is waiting, which counts. *(My calls.)*
+  `installPack(sid, packId)` wraps it for a card) runs the agent's own commands with the tab's program and profile: for
+  Claude Code, adding the marketplace if it is missing and installing the plugin, with the profile's settings as well as
+  its environment ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 9); for Codex, its
+  equivalent. While it runs the row says "installing…"; when it ends the row can be chosen; a failure says so in the
+  row, with the last line of the output, and the full output in the Agents part's output channel (*Perch*). Installing
+  chooses nothing, with one exception: a chat working without a pack only because its own was missing takes it up, as a
+  pick would ([A switch in a chat](#switch)), on any profile of that program where the list read again has it now; a
+  busy one after its turn, unless a pick made while the Install ran is waiting, which counts. *(My calls.)*
 - **What is installed** is read from the program (its plugin list), for each program and profile, kept for the
   window, and read again when a card opens (unless it was read under 30 seconds ago and no Install has ended since:
   the card opens on every hover) and after an Install; after an Install every list of that program kept is
@@ -271,7 +278,7 @@ As it was before the build:
   own." A missing pack shows "not installed — Install" in place of the line, which moves below it. The list is for the
   profile a new Claude tab would get; an Install that fails says why in a warning and the list comes again; a pick
   changes the default only, never an open chat. While an Install runs a notification says "Installing <Pack>…". *(My
-  call.)*
+  call.)* Since 2026-12-26 these words are the list's alone, which has one row for a line and cuts a longer one.
 - **On the Get started page, the packs are in the step** *(included in 1.1.53)*. Sean,
   2026-12-21: "during walkthrough, choosing the development skill pack, show the options in place". The step lists
   the five as choices, each with its line and "Not installed" on a missing one, the pack new chats get now chosen.
@@ -281,7 +288,7 @@ As it was before the build:
   `perch.skillPacks.request` (`{type: 'list'}`, `{type: 'pick', id}`), asked as the step first opens; the Agents part
   not answering is said in the step. VS Code's own walkthrough keeps its button and the list above. *(My calls: a
   choice and a button rather than a pick on click, so that a pack that installs is chosen on purpose; the same lines
-  as the list.)*
+  as the list, until 2026-12-26: [the card's](#about) since.)*
 
 <a id="chat"></a>
 
@@ -353,9 +360,13 @@ Built on works3, merged locally into main in `cb36577d` and included in 1.1.40.
  ─────────────────────────────────
  ( ) tstack
  ( ) pstack
- ( ) Superpowers   not installed  [Install]
+ ( ) Superpowers   not installed  [Install]     ◄ the pointer
  (•) Trivialpowers
  ( ) None
+ ─────────────────────────────────
+ Design, plan, build, finish. Unlike pstack, it waits for your OK on the design and the plan, and every change
+ starts with a test.
+ ─────────────────────────────────
  A change is for this chat, from its next message, and new chats start with it.
 ```
 
@@ -394,6 +405,42 @@ Built on works3, merged locally into main in `cb36577d` and included in 1.1.40.
   it was read under 30 seconds ago with no Install ended since.
 - **No more "Not in a trivialpowers workflow. Start one with /brainstorming."** under the phases *(My call)*: the card
   this note draws has no such line, and the host no longer sends the workflow a Claude tab could start.
+
+<a id="about"></a>
+
+### What each pack is
+
+The card says what a pack is, against the others, as you point at its row *(Sean, 2026-12-26: [Asked](#asked))*. The
+words were agreed in the chat before the build, and go from the lightest pack to the fullest, as the rows do:
+
+| Row | What it says |
+| --- | --- |
+| tstack | The lightest. A playbook for each request, as in pstack, but no spec or plan files, and the test comes after the fix. |
+| pstack | A playbook for each request, and no waiting for your OK. Unlike tstack, a bug fix starts with a failing test where that's quick. |
+| Superpowers | Design, plan, build, finish. Unlike pstack, it waits for your OK on the design and the plan, and every change starts with a test. |
+| Trivialpowers | The fullest. Superpowers, but the design has diagrams and is kept up to date during the build and indexed. *(Sean's words)* |
+| None | No pack. The agent works its own way, with just your own skills and rules. |
+
+- **They rest on the packs' own files**, read that day: pstack's playbooks and its "Never Block on the Human" (it goes
+  ahead, and asks only before what can't be undone), [tstack's rules](#tstack-rules), Superpowers' README, and
+  Trivialpowers' README and skills. "Indexed" holds where a repository keeps numbered notes; elsewhere Trivialpowers
+  puts a design in `docs/superpowers/specs/`, with no index. Sean was told; the exception is too long for a hover.
+- **One place for the words**: `ABOUT` in `skillPacks.js`, for the card and for Get started's step.
+- **Whose words show**: those of the row the pointer is on, else of the one the arrow keys are on, else of the chat's
+  own pack, the marked row *(shown to Sean)*. Of the pointer and the arrow keys, the last one used counts: a pointer
+  that rests on a row doesn't take over from the keys *(my call)*. A row that can't be picked has its words too.
+- **No row moves as the pointer does**: the words have a place of their own under the rows, and all five are in it with
+  one seen, so it is as high as the longest at any width. The card stands on the pill, so a place that grew would move
+  the rows under the pointer.
+- **A screen reader** has a row's words with the row (`aria-describedby`).
+- **Where the card opens** *(my calls; the words made it 70 px higher)*: in a view too short for it, under some 370 px,
+  it scrolls, and opens at its end, with the packs and their words; its top used to be cut off. It is as wide as the
+  view allows: in a view made narrower since the last time, it used to get only the room right of its old place.
+- **With a finger** there is no pointing: a tap on a row picks it, and the words are then that pack's. Get started
+  shows all five at once.
+
+Built on branch `pack-lines`, from local main at `3c4dfc70`, merged locally into main in `602fa1e2` and included
+in 1.1.59.
 
 <a id="switch"></a>
 
@@ -648,7 +695,8 @@ A chat's card, the chat on tstack:
 
 - **tstack's line** is "pstack, with no spec and no test written first." Superpowers' becomes "The same path as
   Trivialpowers, from Claude Code's official marketplace.", Trivialpowers no longer being the row above it. *(My
-  words, shown to Sean.)*
+  words, shown to Sean.)* These are the list's; since 2026-12-26 the card and Get started say
+  [what each pack is](#about).
 - **The list opens on the pack new chats get now** *(my call, shown to Sean)*: the engineer's pick, else the
   company's, else Trivialpowers. So Enter keeps it; otherwise it would pick tstack for being first, and install pstack.
 - **The step's words follow the order** *(my call)*: "How an agent goes about a task: a playbook picked for each
@@ -942,7 +990,8 @@ its app server.
    ```
 
    Claude Code 2.1.119 (the `claude` on this machine's path) prints the same without `projectEnabled`. The name is
-   the part of `id` before `@`.
+   the part of `id` before `@`. With `--settings <file or JSON>` ahead of `plugin`, this and the commands in 4 run on
+   those settings, and do and say the same (2.1.321, 2026-12-25).
 6. **open-pstack exists and has a Claude plugin and a Codex plugin.** `ericlitman/open-pstack` is a marketplace
    (`open-pstack`) with one plugin, `pstack` 1.22.0, source `./plugins/pstack`, carrying both `.claude-plugin` and
    `.codex-plugin` (both named `pstack`). Its README says: in Claude Code `/plugin marketplace add
@@ -1074,11 +1123,12 @@ its app server.
 
 As built, all in the Agents part (`parts/agents/src`; the [README](../../parts/agents/README.md#skill-packs) points here):
 
-- `skillPacks.js`: `PACKS` (the table of [The packs](#packs)) and `NONE`; `packOfPlugin` (which installed plugin is
-  which); `claudeSettings` and `codexOverride` (a choice into process settings); `loadedPacks` (the pack a process
-  loaded, from its commands); `parseList` and `readList` (the plugin lists of both programs); `installArgs`,
-  `codexInstallArgs`, `disableArgs`, `codexOffId` and `setPluginEnabled` (Install, and turning a plugin off after it);
-  `TELL_ON` and `TELL_OFF` (the words told to the agent).
+- `skillPacks.js`: `PACKS` (the table of [The packs](#packs)) and `NONE`; `ABOUT` ([what each pack is](#about), for
+  the card and Get started); `packOfPlugin` (which installed plugin is which); `claudeSettings` and `codexOverride` (a
+  choice into process settings); `loadedPacks` (the pack a process loaded, from its commands); `parseList` and
+  `readList` (the plugin lists of both programs); `installArgs`, `codexInstallArgs`, `disableArgs`, `codexOffId` and
+  `setPluginEnabled` (Install, and turning a plugin off after it); `TELL_ON` and `TELL_OFF` (the words told to the
+  agent).
 - `phase.js`: the phases, now also read from a Codex turn's skill reads (`skillOfCommand`, `skillOfFile`), and the
   pack's plugin from a skill name (`pluginOfSkill`).
 - `claudeAgent.js` (`pluginSettings`) and `codexAgent.js` (`pluginOverride`, appended in `_client()`): hand a chat's
@@ -1091,7 +1141,7 @@ As built, all in the Agents part (`parts/agents/src`; the [README](../../parts/a
   (`installPackFor`, `installPack`, `turnOffAfterInstall`); the walkthrough's list (`chooseSkillPack`, command
   `perch.chooseSkillPack`), and the Get started page's (`skillPacksRequest`, command `perch.skillPacks.request`, since
   1.1.53).
-- `webview.js`: the pill and the card, with the keyboard and the staying open.
+- `webview.js`: the pill and the card, with the keyboard and the staying open, and what one pack is (`showAbout`).
 - `sessionStore.js`: leaves the `<skill_pack>` block out of a chat's title and transcript.
 - Root `package.json` and `agentic-works.contributes.json`: the walkthrough step `skillPack` (media
   `media/walkthrough/skill-pack.md`); `src/getStarted.js` and `src/getStartedPage.js`: the same step on the Get
@@ -1308,6 +1358,9 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
 54. **A chat's pack by its session** ([Kept by its session](#kept), 2026-12-11): in the window's workspace state, the
     500 last changed, each with what its conversation was last told of. A fork from the Sessions list takes the
     original's pack.
+55. **What each pack is** ([above](#about), 2026-12-26): of the pointer and the arrow keys, the last one used counts; VS
+    Code's walkthrough list keeps its short lines; the card scrolls in a view too short for it, and is measured afresh
+    each time it opens.
 
 <a id="builder"></a>
 
@@ -1434,3 +1487,12 @@ Settled while planning the build (2026-12-07), from the check in [What was tried
   - Mutation checks, each of which made it fail: the fork not given the original's pack; the record's told-of pack
     left out; no limit of 500.
   - The Agents part's `npm run -s test:offline`, and the root's tests.
+- [What each pack is](#about), on pack-lines (2026-12-26):
+  - `parts/agents/test/page.test.js`: a row's words as the pointer moves onto it, off the rows and off the card; over a
+    card drawn again; with the arrow keys; after a closing; for a pick that waits and for no pack; and where the card
+    opens. `skillPacks.test.js` holds the words, and `host.test.js` what Get started is sent.
+  - In Chrome, with the page itself: three lines at most in a view 300 px wide or more (four at 240), and no row or edge
+    of the card moved over all five rows, at 240, 300, 760 and 1,200 px wide, and at 330 and 230 px high. An arrow key
+    counts over a pointer that rests, though the row drawn again under it is told of the pointer.
+  - 28 mutation checks, each of which made a test fail. That the card closes as the pointer leaves it had no test
+    before.

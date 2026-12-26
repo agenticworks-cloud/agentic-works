@@ -23,7 +23,7 @@ and what has not, and the limitations and the work still open.
 | `test/harness.mjs` | Live: both agents, catalogs, usage, queueing, the secret check | **yes** |
 
 `make test-offline`, in `parts/agents`, runs the first nine and the many
-added since (the list is `test:offline` in its `package.json`). `make
+added since (every test file there: `testFiles` in its `package.json`). `make
 test` there runs the live one too.
 
 ### Rules learned the hard way
@@ -207,8 +207,8 @@ gateway's `model`**, or the subscription 400s on an unknown id.
    pinned file also sets the model slots (`ANTHROPIC_DEFAULT_OPUS_MODEL` and the Sonnet and Haiku ones) to
    the gateway's names, so the sub catalog still resolved Opus, and Haiku, which Claude Code's background
    calls use, to names that are refused off the gateway. `offGatewaySettings(bedrock, inherited)` also sets
-   each of `OFF_GATEWAY_VARS` (the slots, `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, the
-   subagent model and the gateway's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`) to what the tab inherits,
+   each of `OFF_GATEWAY_VARS` (every variable in which Claude Code takes a model's name, `ALL_MODEL_VARS`,
+   and the gateway's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`) to what the tab inherits,
    the machine's own export, when that suits the backend (a Bedrock id such as
    `us.anthropic.claude-sonnet-4-6` only on Bedrock), else to `''`, Claude Code's default.
 
@@ -216,13 +216,24 @@ gateway's `model`**, or the subscription 400s on an unknown id.
    setup fills it too, `fable`, chosen in the menu of a tab off the gateway or given to a sub-agent there, was
    sent as the gateway's name and refused ("There's an issue with the selected model"). The menu didn't show it
    on a sign-in or an API key, where it said "Fable 5.2"; on Bedrock it listed the gateway's name. Claude Code
-   has a slot for each of its aliases, and `test/gateway.test.js` now checks the list against the ones the Agent
-   SDK names, so that the next alias isn't forgotten. Checked with the bundled Claude Code (2.1.321) in a
+   has a slot for each of its aliases, and `test/gateway.test.js` checks the list against what the Agent SDK
+   has, so that the next alias isn't forgotten. Checked with the bundled Claude Code (2.1.321) in a
    network of its own, with stand-ins for Anthropic's API and Bedrock's, on a settings file that fills every
    slot: on a sign-in, an API key and Bedrock, `fable` is sent as its own name (`claude-fable-5-2`, with
    Bedrock's prefix there) and is still in the menu. A sub-agent on Fable was tried on the first two.
    Built on branch `fable-own-sign-in`, from local main at `728fca6e`, merged locally into main in `5afd654e`
    and included in 1.1.57.
+
+   Four names that aren't an alias's were still missing (found 2026-12-25): `ANTHROPIC_DEFAULT_MODEL`, the default
+   where nothing else says which; `CLAUDE_CODE_AUTO_MODE_MODEL`, which checks the commands of a tab in auto mode;
+   `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL`, a workflow's agents'; and `CLAUDE_CODE_BG_CLASSIFIER_MODEL`, which
+   2.1.321 has but doesn't read. With the first set for a gateway, exported or in a pinned machine's file, no message
+   of a tab off that gateway was answered; with the second, auto mode couldn't check a command. The test takes every
+   name of a model now, not the aliases' alone, and a company's names (`isModelVar`) are told by the same list.
+   Checked as above: each of the names set for a gateway, exported and in a pinned machine's file, on a sign-in and on
+   Bedrock. None gets there any more; a workflow's agents weren't started.
+   Built on branch `own-keys`, from local main at `6bc73c0d`, merged locally into main in `73d7bb0b` and included
+   in 1.1.59.
 
    **The models named for Bedrock count there (2026-12-24).** With no gateway pinned, a Bedrock profile's process
    has settings of its own too (`ownBackendSettings`), and since 2026-12-03 they set these same names to the
@@ -255,6 +266,42 @@ gateway's `model`**, or the subscription 400s on an unknown id.
    models are asked for as before.
    Built on branch `bedrock-named-models`, from local main at `0af4f498`, merged locally into main in `87c64362` and
    included in 1.1.58.
+
+   **A gateway's names, exported (found 2026-12-24).** Where VS Code's environment has a gateway's address and its model
+   names, from a shell's startup file say, the tabs off that gateway took the names for the machine's own: a sign-in and
+   an API key asked Anthropic for `acme-opus`, and a Bedrock profile asked Bedrock for it. Neither has it, so a tab on
+   its default was refused. Now one question decides for the file's names and for the exported ones (`setUpElsewhere`):
+   whether what they stand beside sets up a gateway, or another cloud than Bedrock. If so, they are that one's, and no
+   tab off it takes them (`ownNames`).
+   - Names exported with neither count as before, beside Bedrock's switch too.
+   - With more than one set up, it is the one Claude Code itself goes to (`machineGoesTo`): the first cloud switched on,
+     Bedrock before the others, and a gateway's address only with none on. Before, a Bedrock tab took none of the names
+     in a file that has a gateway's address beside Bedrock's switch, though `claude` in a terminal ran them on Bedrock.
+   - Anthropic's own address (`https://api.anthropic.com`) is no gateway's. Before, a Bedrock tab took none of the names
+     beside it in the file.
+   - For the exported names only the environment is asked, not the file. A machine that has its gateway in the file and
+     that gateway's models in an export still has them asked for off the gateway.
+   - The traffic switch (5) is kept wherever it is exported, beside a gateway too: exporting it is how to stop that
+     traffic ([SECURITY.md](../../SECURITY.md#what-leaves-the-machine)).
+   - A gateway's tab whose own file names no model still asks for the exported one, as its menu says.
+
+   Checked with the bundled Claude Code (2.1.321) in a network of its own: with a gateway and its names exported, a tab
+   on a sign-in, an API key and Bedrock each ask for Claude Code's own default; with a name exported alone, or beside
+   Anthropic's own address, for that one.
+   Built on branch `own-keys`, from local main at `6bc73c0d`, merged locally into main in `73d7bb0b` and included
+   in 1.1.59.
+
+   **Names that still reach other tabs, as before (seen 2026-12-25).**
+   - `ANTHROPIC_CUSTOM_MODEL_OPTION` adds a model to Claude Code's menu. Set for a gateway, it is in the menu of a tab
+     off it too, and once picked there, each message is refused. It is left as it is: a sign-in's and an API key's tabs
+     take no name from the file, so a model that someone adds there for Anthropic would go from their menus.
+   - `modelOverrides` in `~/.claude/settings.json` maps Claude's names to a gateway's or to Bedrock's. A tab that goes
+     elsewhere asks for the mapped name as well, and is refused. Claude Code merges the map with a tab's own, so an
+     empty one undoes nothing: each name would have to be mapped to itself.
+   - The file's `model`, where `/model` in a terminal saves one, is what a gateway's tab asks for on default, where the
+     gateway's own file has no `ANTHROPIC_MODEL`.
+   - With an `apiKeyHelper` in the file, a Bedrock tab takes none of its names, also where Bedrock's switch is on there
+     and `claude` in a terminal runs them: a helper counts as a gateway's (`machinePinned`).
 5. **The traffic switch too, on the subscription (0.7.18, found 2026-11-10).** A gateway's setup also puts
    `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the pinned file, since a gateway serves none of Claude
    Code's side traffic (feature flags, telemetry, error reports, update checks). A subscription tab taken
@@ -303,6 +350,10 @@ gateway's `model`**, or the subscription 400s on an unknown id.
      forgotten.
    - A company's managed settings still win: they rank above a process's own, as they are meant to. A cloud switched on
      there takes every tab but Bedrock's.
+   - Not covered: `~/.claude` signed in to a gateway of Claude Code's own kind (by `/login`, where a company has set one
+     up). That sign-in is saved beside the login, and a process takes it up as it starts, before any cloud, key or
+     login; nothing in a tab's environment or settings stops it. So every tab goes to that gateway, as `claude` in a
+     terminal does, but one on a sign-in with a folder of its own, whose logins are its own.
 
    Checked with the bundled Claude Code (2.1.321) in a network of its own, with a stand-in for each cloud: the four
    kinds of tab, five clouds, each switched on in the three places. Each tab's message goes where its profile says;
@@ -359,3 +410,167 @@ gateway's `model`**, or the subscription 400s on an unknown id.
      gave an error, `could not set effort: Query closed before response received`, for a change it had taken.
 
    Built on branch `own-cloud`, merged locally into main in `87c64362` and included in 1.1.58.
+9. **A tab's key is its own (found 2026-12-24).** A tab's key or token was in its process's environment only, since its
+   settings went as an argument, and any user of the machine can read a process's arguments. But Claude Code puts the
+   `env` block of `~/.claude/settings.json`, and of a folder's own settings, over the environment. So a key or a token
+   named there could go in place of the tab's:
+   - A tab on an Anthropic API key ran on the key in the file, and that one was billed, while its footer named its own
+     profile.
+   - A gateway's tab sent its gateway the file's token in place of its own, or the file's key where its own is a key.
+     With an `apiKeyHelper` in the file it sent the helper's key beside its own. Connect Claude writes one for **Use for
+     `claude` in the terminal too**, so after that every gateway's tab sent the user's own Anthropic key to its gateway.
+     With no key named anywhere, one that Claude Code's own `/login` had saved went along, beside the gateway's token.
+   - So did the small run beside a tab that names its topic, and the plugin commands run for a profile (its list, a
+     skill pack's Install); and a key's model list was read on the file's key.
+   - A run with no Claude profile in the list, such as a merged PR's note or a TL;DR, was taken off a gateway the file
+     pins, but kept what the file has for it: the gateway's token, key and request headers went to Anthropic.
+
+   Now the key or the token is in the process's settings too, which go over both, and a gateway's leave out the file's
+   `apiKeyHelper` as the other ways' did. The rule is made in one place (`claudeAgent.backendSettings`): what a profile
+   puts in its process's environment is in its settings as well.
+   - **Settings with a key in them are never an argument.** They are a file that only the user can read, and the
+     argument is its path (`src/settingsFile.js`). The files are in `~/.cache/agentic-works/launches/`. Each is there
+     from just before its process starts until it has ended, and those still there go as the window closes. Those of a
+     window that was killed go as a later one starts, but not in the first five minutes, as the window may be on another
+     machine that shares this home; or as Agentic Works is uninstalled, however new they are (`src/uninstall.js`).
+     One stays while a program has its window's process number, which may be another program by then. After an
+     uninstall it stays for good.
+   - **A gateway's token goes in place of a saved key**, where its file has no key of its own. The key's variable is
+     blank there, which to Claude Code is no key: it goes on to the one its `/login` saved, in `~/.claude.json` or
+     macOS's Keychain. A helper goes before that one, so the tab's settings have an `apiKeyHelper` of its own, which
+     prints the tab's token (`gatewaySettings`). The gateway gets its token as the key too then, as Agents already asked
+     for its models with both. One that won't have a key beside the token can be sent a blank one:
+     `ANTHROPIC_CUSTOM_HEADERS="x-api-key:"` in its file.
+     - The token could be in the key's variable instead (`8ce35cce` had it there). But each command, hook and MCP server
+       of the tab has these variables, and a program that knows `ANTHROPIC_API_KEY` and not the gateway's address would
+       send Anthropic the gateway's token.
+     - So a `claude` that a command starts in the tab, which has the tab's variables and not its settings, still sends
+       the gateway the machine's own key beside the token: the helper's in `~/.claude/settings.json`, or a saved one.
+     - Once the tab's settings change as it runs (its effort, say), the token goes as the token alone: Claude Code asks
+       a helper again only where it has no token. No other key goes in its place.
+     - On Windows the helper is `cmd.exe`'s `echo`, not tried there.
+   - **Plugin commands have the settings too** (`packRun`), ahead of the command: `claude --settings … plugin list
+     --json`. Claude Code makes requests of its own there as well, on the key it finds. With the environment alone that
+     could be one the file names, or a gateway's own key sent to Anthropic, where the file has Anthropic's address.
+   - **A run with no profile** starts as a profile's process does, where the file pins a gateway (`headlessSettings` in
+     `src/extension.js`): on Bedrock where the window is; else on the login in `~/.claude`; with none there, on the key
+     the window exports, and no other. Where its exports have `claude` go to a gateway or another cloud, that key is
+     that one's, and nothing runs, as with nothing to sign in with. Where nothing is pinned, it goes where `claude` in a
+     terminal does, as before.
+   - If the file can't be written, nothing starts, neither with the key as an argument nor without it. The tab says
+     `Claude Code could not start: the settings file with its key could not be written: …`.
+   - Settings with no key, a sign-in's and Bedrock's, are an argument as before.
+   - All that a gateway's file sets but its token was in the arguments too: a header with a key in it, for one
+     (`ANTHROPIC_CUSTOM_HEADERS`). It is in the file now.
+   - Claude Code (2.1.321) reads the file once, as it starts. It stays all the same: another Claude Code that this one
+     starts, a teammate of an agent team's in a tmux pane, is given its path too, and another version may read it again.
+   - Other ways were looked at and left. The key itself given by an `apiKeyHelper`, or by a file descriptor, and not in
+     the settings: a gateway's can hold other secrets, so they need the file anyway. The user's settings left out
+     altogether (`--setting-sources`): his permissions and hooks would go with them.
+   - A company's managed settings still win, as with the clouds (6).
+
+   Checked with the bundled Claude Code (2.1.321) in a network of its own: a tab on an API key and on a gateway, by
+   token and by key, beside a key, a token or a helper in the file, or in the folder's own settings, eleven cases. Each
+   conversation carries the tab's own credential alone; before, seven carried another's. So it does with a key added
+   to the file while a tab is open, beside a key saved by `/login`, for the topic's run, for plugin commands, for a run
+   with no profile, and for a key's model list. A gateway's token went to its gateway only, signed in to claude.ai or
+   not.
+
+   Built on branch `own-keys`, from local main at `6bc73c0d`, merged locally into main in `73d7bb0b` and included
+   in 1.1.59.
+10. **A new API key reaches the tabs open on it (found 2026-12-24).** A process keeps the key it started with. A
+    gateway's file is looked at as each message is sent ([note 101](101-agentic-works.md), *A new gateway key reaches
+    the tabs already open*); an Anthropic API key's wasn't. So a key pasted in Connect Claude for a profile that was
+    there went into the profile's file, and the tabs open on it ran on with the old one until the window was reloaded:
+    refused again where that one was revoked, billed to it where not. **Change…** told the tabs, but only its own
+    window's. Now the key is looked at the same way (`keyChanged`), however it was saved. The tab says `The API key
+    changed, so this tab restarts on the new one; the conversation continues, the prompt cache starts over.`
+    - A message sent during a turn still goes to that turn's process, on the old key. The first one after it doesn't.
+    - A file emptied or gone is no change: the tab goes on with the key it has.
+
+    Built on branch `own-keys`, on top of 9, merged locally into main in `73d7bb0b` and included in 1.1.59.
+11. **The machine's own request headers go only where its own requests go (found 2026-12-24).** Claude Code sends the
+    headers in `ANTHROPIC_CUSTOM_HEADERS` with its requests: a team's name, a trace's id, or a key (`Authorization`,
+    `x-api-key`). Those set for the machine's own Claude Code, in `~/.claude/settings.json` or by an export, went with
+    every tab's: a sign-in's tab sent Anthropic a header meant for the company's gateway, and a gateway's tab sent its
+    gateway one meant for Anthropic, even a key. Now they go along with a tab only where the machine's own Claude Code
+    sends them: to Anthropic, to Bedrock or to the same gateway (`machineHeaders`, `headersOf`). For any other tab's
+    process the variable is blank, and the output channel says so as it starts: a gateway that needs one of them refuses
+    the tab in words of its own.
+    - Amazon Bedrock's own, `X-Amzn-Bedrock-…`, are for Bedrock wherever the others go. So a Bedrock tab has those all
+      the same: a company's guardrail can hang on one, and without it the tab would run with no guardrail.
+    - Where the machine's own requests go is read from what stands beside the headers, the file's `env` over the
+      environment, in Claude Code's own order (`machineGoesTo`): the first cloud switched on, Bedrock before the others,
+      whatever address is beside it; a gateway's address; Bedrock again, where there is an address for it alone; else
+      Anthropic. Claude Code's own gateway switch, with an address and a token, goes before every cloud. The same
+      question decides for the models named there (4).
+    - A gateway's own file goes first: the headers in it, or a blank, are what its tabs send. It can hold several, as a
+      shell file does: a value in quotes goes on over the lines that follow (`assignments` in `src/gateway.js`), one
+      header a line. Before, the first line alone was read, its quote with it, and Claude Code refused each message:
+      `Invalid ANTHROPIC_CUSTOM_HEADERS`. A company can give them in `company.json`'s `gateway.env`, which Connect
+      Claude writes into that file; it refused a value with a line break. A quote that isn't closed before the next
+      variable is still read as a slip, which costs no other variable.
+    - Where they go along, the process is told nothing of them: Claude Code reads them as it did, and a folder's own
+      headers too. Where they don't, a folder's own are blanked with them.
+    - While it can't be told where the machine's own requests go, none go along but Bedrock's own: while
+      `~/.claude/settings.json` can't be read; or, on a gateway, the company's file, which can have more addresses of
+      that gateway's. The output channel says which file, when headers are known to be set: with the settings unread,
+      that is those exported. A comment in the settings, or a comma too many, counts as unread for as long as it is
+      there: Claude Code doesn't load such a file either.
+    - A settings file with a byte-order mark, in UTF-16 or left empty is read, as Claude Code reads it
+      ([note 101](101-agentic-works.md)). Counted as half saved, it kept the headers a gateway asks for from that
+      gateway's own tabs, and the models named for Bedrock from Bedrock's. One with a value that Claude Code doesn't
+      take (`"cleanupPeriodDays": "soon"`) is read here too, though Claude Code leaves out the whole file.
+    - A running Claude Code takes up the headers saved in that file by itself, whomever they are for, and goes on
+      sending one taken out of it. So a tab that would send others now than its process does starts a new one as its
+      next message is sent (`headersChanged`): `The request headers for this tab (ANTHROPIC_CUSTOM_HEADERS) changed, so
+      this tab restarts; the conversation continues, the prompt cache starts over.` A header saved there for the place
+      the tab is on needs none.
+    - The Sign In terminal has them blanked: as a sign-in ends, Claude Code asks Anthropic what the account may use, and
+      sent them along. A sign-out sends none.
+    - Not stopped here:
+      - With a login in `~/.claude`, a gateway's tab asks Anthropic the same as it starts, with the gateway's headers,
+        as `claude` in a terminal on that gateway does. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` in the gateway's
+        file stops that request.
+      - Headers saved in `~/.claude/settings.json` for another place while a turn runs can go with that turn's
+        requests. Nor is it seen that some were saved and taken out again between two of a tab's messages.
+      - A header in a folder's own `.claude/settings.json` goes where the folder's tabs go, unless the machine's own are
+        kept from them: the launch doesn't read that file.
+      - An address in a company's managed settings isn't counted as where the machine's own requests go.
+      - With `CLAUDE_CONFIG_DIR` exported into VS Code, a tab reads the `settings.json` in that folder, but for a
+        sign-in with a folder of its own. Whom its headers are for is told by `~/.claude/settings.json` all the same,
+        and so are the gateway's pin and the models named for Bedrock. Which folder counts is open
+        ([note 230](230-profiles.how-a-tab-connects.md), *Undecided, for Sean*).
+      - `CLAUDE_CODE_EXTRA_BODY`, which adds fields to the body of each request, and `ANTHROPIC_BETAS` go with every
+        tab's requests, whomever they were set for.
+
+    Checked with the bundled Claude Code (2.1.321) in a network of its own: each kind of tab with a header alone in the
+    file; tabs with one exported, beside a gateway's address and beside Bedrock's switch; one header, and two, in a
+    gateway's own file; a gateway and its header saved in the file while a sign-in's tab is open; a header blanked there
+    and one taken out, with another exported too; a guardrail's beside a gateway's key; and a sign-in.
+
+    Built on branch `own-keys`, on top of 10, merged locally into main in `73d7bb0b` and included in 1.1.59.
+12. **A sign-in's tab runs on its login, whatever Console account the machine names (found 2026-12-24).** Anthropic's
+    tools keep Console accounts in `~/.config/anthropic`, and Claude Code uses them too. One picked by its name
+    (`ANTHROPIC_PROFILE`) goes before a login. So does a federated identity: another sign-in service's token, a build
+    job's say, which Anthropic takes by a rule of the organization's (`ANTHROPIC_FEDERATION_RULE_ID`, with its
+    `ANTHROPIC_ORGANIZATION_ID`). With either in `~/.claude/settings.json` or exported, a tab that says it is on your
+    plan sent its messages on that account, which paid for them. A sign-in's process now has both blank, in its
+    environment and in its settings, beside the keys and tokens it had blank already (`SIGN_IN_CLEARS` in
+    `src/gateway.js`). So have its headless runs and its model list.
+    - A tab on an API key, a gateway or Bedrock wasn't affected, as its own goes before those. It keeps the names, for
+      the commands Claude runs in it.
+    - In a sign-in's tab, such a command (Anthropic's own `ant`, say) uses the active Console account, not the one
+      exported by name.
+    - Not covered: a federated identity that is the machine's active account in `~/.config/anthropic` still goes before
+      a login. A name that is no account's would stop it, but those commands would then find no account at all. An
+      ordinary Console account that is the active one comes after a login.
+
+    Checked with the bundled Claude Code (2.1.321) in a network of its own: a Console account exported by name, and a
+    federated identity in the file and exported. A sign-in's tab ran on each of them before, and runs on its login now;
+    an API key's runs on its key, before and now.
+
+    A profile's Sign In and sign-out no longer end the account that `claude` in a terminal has from the Console either:
+    [note 230](230-profiles.how-a-tab-connects.md), *What a profile runs with*.
+
+    Built on branch `own-keys`, on top of 11, merged locally into main in `73d7bb0b` and included in 1.1.59.

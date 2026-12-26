@@ -45,19 +45,32 @@ function desiredSettings(way, o = {}) {
   }
 }
 
+/** How long a settings file has to have been empty for it to hold nothing: an editor empties a file before it writes it. */
+const EMPTY_MS = 5000;
+
 /**
- * The file as a JSON object; a missing file is `{}`; anything else is not ok, with a `reason`: 'unreadable', or
- * 'notPlain' (comments, an array).
+ * What one of Claude Code's settings files holds, read as Claude Code reads it (2.1.321): with a byte-order mark or none, in
+ * UTF-16 too, as Windows PowerShell saves a file, and an empty one as `{}`. Throws where it can't be read, and where it is
+ * no JSON: with comments, or half saved, which one emptied just now is as well.
+ */
+function parseSettings(file) {
+  const bytes = fs.readFileSync(file);
+  const text = (bytes[0] === 0xff && bytes[1] === 0xfe ? bytes.toString('utf16le') : bytes.toString('utf8')).replace(/^\uFEFF/, '');
+  return !text.trim() && Date.now() - fs.statSync(file).mtimeMs > EMPTY_MS ? {} : JSON.parse(text);
+}
+
+/**
+ * The file as a JSON object (parseSettings); a missing file is `{}`; anything else is not ok, with a `reason`: 'unreadable',
+ * or 'notPlain' (comments, an array).
  */
 function readSettings(file) {
-  let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+  let json;
+  try { json = parseSettings(file); } catch (e) {
     if (e && e.code === 'ENOENT') return { ok: true, json: {} };
+    // the parser's message is left out: it quotes the file around the fault, and the file may hold a key
+    if (e instanceof SyntaxError) return { ok: false, missing: false, reason: 'notPlain', error: `${file} is not plain JSON` };
     return { ok: false, missing: false, reason: 'unreadable', error: `${file} could not be read: ${e.message}` };
   }
-  let json;
-  // the parser's message is left out: it quotes the file around the fault, and the file may hold a key
-  try { json = JSON.parse(text); } catch (_) { return { ok: false, missing: false, reason: 'notPlain', error: `${file} is not plain JSON` }; }
   if (!isObject(json)) return { ok: false, missing: false, reason: 'notPlain', error: `${file} does not hold a JSON object` };
   return { ok: true, json };
 }
@@ -174,4 +187,4 @@ function syncTerminalValues(file, values, written) {
 /** The gateway's address in settings.json kept to `baseUrl`, the one that answered, as syncTerminalValues keeps a value. */
 function syncTerminalBaseUrl(file, baseUrl, written) { return syncTerminalValues(file, { [BASE_URL_KEY]: baseUrl }, written); }
 
-module.exports = { BASE_URL_KEY, WRITTEN_KEY, desiredSettings, readSettings, planSettings, writeSettings, writeJson, shq, maskValue, syncTerminalValues, syncTerminalBaseUrl };
+module.exports = { BASE_URL_KEY, WRITTEN_KEY, desiredSettings, parseSettings, readSettings, planSettings, writeSettings, writeJson, shq, maskValue, syncTerminalValues, syncTerminalBaseUrl };

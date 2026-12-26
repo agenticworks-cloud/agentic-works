@@ -66,21 +66,34 @@ function recordRow(r, now, { tldr = false, fold = false, rules = new Map() } = {
 const byRule = (r) => typeof r.rule === 'string';
 
 /** Whether a record's row is in the fold: the filter is `on`, its verdict says no to its own email, Needs me not given,
- *  and no rule of his let it in. */
-function foldOf(r, on) {
-  if (byRule(r)) return false;
+ *  no rule of his let it in, and nothing else of its thread keeps it up (otherWaits). `records`: the folder's. */
+function foldOf(r, on, records) {
+  if (byRule(r) || otherWaits(r, records)) return false;
   return placeOf({ on, verdict: r.verdict, held: r.held, at: r.receivedDateTime }) === 'fold';
+}
+
+/**
+ * Whether a no by a rule of his own words (note 612) leaves its email's thread up, since the run judged that email alone:
+ * another email of it, not answered or cleared, waits for him, as its run didn't find it to ask nothing, he said Needs
+ * me for it, or a rule he made with a click let it in. Asked of the records as they are now: that email may come, be
+ * answered or be judged after this one was.
+ */
+function otherWaits(r, records) {
+  return verdictShape(r.verdict) && r.verdict.kind === 'yourRule'
+    && records.some((x) => x.state === 'counting' && x.conversationId === r.conversationId && x.id !== r.id
+      && (byRule(x) || !!x.held || !verdictShape(x.verdict) || x.verdict.asks !== false));
 }
 
 /**
  * The counts of Needs you (note 610), as [name, key] pairs, the key the email's id: `email.toYou.in` for each of
  * `records` (counts.js keeps a key once a day, so a thread counts `in` on each day it is drawn); with `on` (the filter),
  * the verdict on the record's own email as `email.toYou.down.<kind>` (it asks nothing) or `email.toYou.up` (else), only
- * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, or one of
- * another email or shape, nothing. A record a rule let in counts `email.toYou.rule.in`, `email.toYou.rule.unconfirmed`
- * when its sender wasn't confirmed, and no verdict. Then, for each record of `before` (the records drawn last time,
- * each with its `fold`; null: none) not drawn now, `email.toYou.cleared.<fold|up>` or
- * `email.toYou.answered.<fold|up>` by its current state in `byId`, where it was drawn before; else nothing.
+ * on the day it was made (`today`, as counts.js's dayOf), so once for each verdict (Ruling 14); no verdict, one of
+ * another email or shape, or one while another email of the thread keeps it up (otherWaits), nothing. A record a rule let
+ * in counts `email.toYou.rule.in`, `email.toYou.rule.unconfirmed` when its sender wasn't confirmed, and no verdict. Then,
+ * for each record of `before` (the records drawn last time, each with its `fold`; null: none) not drawn now,
+ * `email.toYou.cleared.<fold|up>` or `email.toYou.answered.<fold|up>` by its current state in `byId`, where it was drawn
+ * before; else nothing.
  * @param {Array|null} before
  * @param {Array} records the records drawn now, each with `fold`
  * @param {Map<string, object>} byId email id → its current record, in any state
@@ -97,6 +110,7 @@ function countsOf(before, records, byId, { on = false, today = null } = {}) {
     }
     const v = r.verdict;
     if (!on || !verdictShape(v) || Date.parse(v.for) !== time(r) || dayOf(Date.parse(v.at)) !== today) continue;
+    if (otherWaits(r, [...byId.values()])) continue;
     const by = v.by === 'codex' ? '.codex' : '';   // the model that judged, when it was Codex
     out.push([v.asks === false ? `email.toYou${by}.down.${v.kind}` : `email.toYou${by}.up`, r.id]);
   }

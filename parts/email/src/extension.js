@@ -302,11 +302,11 @@ function activate(context, deps = {}) {
    */
   function clearAll(rows) {
     if (!store || !ownFolder()) return;
-    const on = foldOn();
-    const byId = new Map(rowsOf(store.emails()).map((r) => [r.conversationId, r]));
+    const on = foldOn(), emails = store.emails();
+    const byId = new Map(rowsOf(emails).map((r) => [r.conversationId, r]));
     for (const { id, emailId } of rows) {
       const r = byId.get(id);
-      if (r && r.id === emailId && foldOf(r, on)) store.clear(id, { through: r.receivedDateTime });
+      if (r && r.id === emailId && foldOf(r, on, emails)) store.clear(id, { through: r.receivedDateTime });
     }
     refresh();
     threads.recount();   // their tabs, if open, at once, as Clear's
@@ -426,7 +426,7 @@ function activate(context, deps = {}) {
     // Not for you (note 610): a thread whose newest email that counts the run judged to ask nothing of him is in the
     // fold, out of Needs you's count and the badge
     const on = foldOn();
-    const records = rowsOf(all).map((r) => Object.assign({}, r, { fold: foldOf(r, on) }));
+    const records = rowsOf(all).map((r) => Object.assign({}, r, { fold: foldOf(r, on, all) }));
     const up = records.filter((r) => !r.fold);
     const node = ready ? nodeFor(sel) : null;
     if (ready && sel.key === 'sent' && !sentId) ensureSent();   // a pick that waited for the list

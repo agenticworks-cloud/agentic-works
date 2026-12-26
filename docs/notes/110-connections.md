@@ -440,7 +440,9 @@ One Claude Code process per tab: started by the tab's first message, and kept un
     to the process as `CLAUDE_CONFIG_DIR`; the variables that outrank a login are blanked, and
     `CLAUDE_SECURESTORAGE_CONFIG_DIR` is removed (src/profileLaunch.js:9-17, 33-38);
   - an Anthropic API key: the profile's key file (`~/.config/agentic-works/anthropic-key`, Connect Claude's, or one in
-    the profile's own folder), put in the process's environment when it starts (src/profileLaunch.js:21-22, 49-50);
+    the profile's own folder), put in the process's environment when it starts (src/profileLaunch.js:21-22, 49-50),
+    *and since 2026-12-25 in its settings too, as a gateway's token is
+    ([note 213](213-agents.quality-and-open-work.md), Backend-correct tabs, 9)*;
   - Bedrock: the AWS credential chain, with the AWS profile and region the profile holds, else Claude Code's own
     settings (src/profileLaunch.js:45-57);
   - a gateway: the token in the profile's gateway file (the company's, `~/.config/gateway-claude/env` by default, the
@@ -700,6 +702,8 @@ Paths start at `parts/agents/`.
      comes or goes.
 4. **A replaced Codex API key doesn't reach open tabs** that already use a key (extension.js:1447 skips tabs whose
    backend didn't change). **Fixed in 1.1.34** (cffb5f4e): each Codex turn runs with its profile's key as it is then.
+   An Anthropic API key pasted in Connect Claude didn't reach Claude's open tabs either. It does since 2026-12-25
+   ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 10).
 5. **A refused API key gets the subscription's login note**, because only gateway and Bedrock tabs are left out
    (extension.js:801); its Log In opens the subscription's sign-in. This assumes Claude Code reports a bad key as
    `authentication_failed` *(inferred)*. **Fixed in 1.1.34** (d312fb33): only a tab on a sign-in profile gets that note.

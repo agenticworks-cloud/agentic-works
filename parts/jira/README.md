@@ -46,8 +46,9 @@ jay works with Jira Cloud only. There are three ways to sign in:
 - **Jira: Sign Out** deletes the API token from secret storage and the
   files it keeps (the copies, the current files and `seen.json`), in every
   window. It never touches a token file.
-- The sidebar's account line says which sign-in is in use, for example
-  "Signed in as alex@example.com (API token)".
+- The sidebar shows the address you're signed in with, beside
+  `Jira | Confluence`. Hover over it to see which sign-in is in use, for
+  example "Signed in as alex@example.com (API token)".
 
 ## The sidebar
 

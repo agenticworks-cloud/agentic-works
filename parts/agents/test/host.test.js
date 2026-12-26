@@ -13,9 +13,12 @@ process.env.PERCH_UNLOCK_DELAY_MS = '10';    // and the wait before a group that
 // Codex on Bedrock takes the machine's AWS profile and region before Claude Code's settings (src/codexBedrock.js): the
 // developer's own are kept out, so what the tests expect does not depend on the machine they run on
 delete process.env.AWS_PROFILE; delete process.env.AWS_REGION;
-// and so with a backend the machine exports for Claude Code, whose names for models no tab on Bedrock takes (gateway.bedrockNames)
+// and so with a backend the machine exports for Claude Code, whose names for models no tab on Bedrock takes
+// (gateway.bedrockNames), with the models it names (gateway.ownNames) and with the request headers it exports for it
+// (gateway.machineHeaders)
 const NO_CLOUD = Object.fromEntries(['BEDROCK', 'MANTLE', 'VERTEX', 'FOUNDRY', 'ANTHROPIC_AWS', 'ANTHROPIC_GOOGLE_CLOUD'].map((cloud) => ['CLAUDE_CODE_USE_' + cloud, '0']));
-for (const k of ['ANTHROPIC_BASE_URL', ...Object.keys(NO_CLOUD)]) delete process.env[k];
+const NAMED = Object.keys(process.env).filter((k) => require('../src/gateway').isModelVar(k));
+for (const k of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', ...Object.keys(NO_CLOUD), ...NAMED]) delete process.env[k];
 // Host behaviour: tabs, isolation between sessions, replay after the page is recreated,
 // permission prompts, and persistence across a window reload.
 const assert = require('assert');
@@ -23,21 +26,24 @@ const { install, fakeView, created, engines, flush, CATALOGS, CODEX_LIMITS, knob
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const vals = (list) => list.map((o) => o.value);
 // what a sign-in's process has in its environment: nothing that outranks its login, and nowhere to run but with Anthropic
-const SIGN_IN_ENV = { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ...NO_CLOUD, CLAUDE_CODE_USE_GATEWAY: '0' };
-// a sign-in's --settings: Bedrock and Vertex off (R79, R83)
-const SIGN_IN_SETTINGS = '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0"}}';
+const SIGN_IN_ENV = { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_PROFILE: '', ANTHROPIC_FEDERATION_RULE_ID: '', ...NO_CLOUD, CLAUDE_CODE_USE_GATEWAY: '0' };
+// a sign-in's --settings: Bedrock and Vertex off (R79, R83), and none of the machine's own request headers
+const SIGN_IN_SETTINGS = '{"env":{"CLAUDE_CODE_USE_BEDROCK":"0","CLAUDE_CODE_USE_VERTEX":"0","ANTHROPIC_CUSTOM_HEADERS":""}}';
+// in a folder of its own, that folder is where it looks for Console accounts too, not the machine's ~/.config/anthropic
+const ownSettings = (folder) => SIGN_IN_SETTINGS.replace('}}', `,"ANTHROPIC_CONFIG_DIR":"${folder}"}}`);
 /**
  * A sign-in terminal's environment: CLAUDE_SECURESTORAGE_CONFIG_DIR taken out (R34), CLAUDE_CONFIG_DIR as the
- * profile's process gets it (`dir`; null, taken out: ~/.claude, while this process has none, as here), Bedrock and Vertex off
+ * profile's process gets it (`dir`; null, taken out: ~/.claude, while this process has none, as here), Bedrock and
+ * Vertex off, and the machine's own request headers blanked
  */
-const signInEnv = (dir = null) => ({ CLAUDE_SECURESTORAGE_CONFIG_DIR: null, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0' });
+const signInEnv = (dir = null) => ({ CLAUDE_SECURESTORAGE_CONFIG_DIR: null, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', ANTHROPIC_CUSTOM_HEADERS: '' });
 /**
  * Claude's sign-in as typed into a terminal (R79): the line itself carries the sign-in's environment, through
  * /usr/bin/env, so the shell's startup files, or a tmux server they attach to, can't sign another folder in. `folder`:
  * CLAUDE_CONFIG_DIR as the profile's process gets it; none, taken out (~/.claude, while this process has none).
- * `program`: as quoted on the line (agents.claude.executable is /opt/claude here, never run).
+ * `program`: as quoted on the line (agents.claude.executable is /opt/claude here, never run). `settings`: its --settings.
  */
-const claudeLogin = (folder, program = '/opt/claude') => `/usr/bin/env -u CLAUDE_SECURESTORAGE_CONFIG_DIR ${folder ? `'CLAUDE_CONFIG_DIR=${folder}'` : '-u CLAUDE_CONFIG_DIR'} 'CLAUDE_CODE_USE_BEDROCK=0' 'CLAUDE_CODE_USE_VERTEX=0' ${program} --settings '${SIGN_IN_SETTINGS}' auth login`;
+const claudeLogin = (folder, program = '/opt/claude', settings = folder ? ownSettings(folder) : SIGN_IN_SETTINGS) => `/usr/bin/env -u CLAUDE_SECURESTORAGE_CONFIG_DIR ${folder ? `'CLAUDE_CONFIG_DIR=${folder}'` : '-u CLAUDE_CONFIG_DIR'} 'CLAUDE_CODE_USE_BEDROCK=0' 'CLAUDE_CODE_USE_VERTEX=0' 'ANTHROPIC_CUSTOM_HEADERS=' ${program} --settings '${settings}' auth login`;
 /** `p`, or 'timed out' if it has not settled within `ms`: a wait that never ends must fail the test, not end it unseen */
 /** Wait for an answer that takes some ticks (a check with the gateway), up to two seconds. */
 const until = async (pred) => { for (let i = 0; i < 400 && !pred(); i++) await wait(5); };
@@ -136,9 +142,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   assert.strictEqual(created.length, 3, 'each used tab has its own agent');
   assert.deepStrictEqual(created[1].sent, ['second claude']); assert.deepStrictEqual(created[0].sent.length, 1, 'first agent untouched');
   assert.strictEqual(created[2].o.sandboxMode, 'workspace-write', 'codex tab got its sandbox');
-  // other folders in a multi-root workspace are added to Codex once; and the folder of the tabs' topic rules, which the
-  // tab's agent writes in when asked to (skills/agentic-works-topic)
-  assert.deepStrictEqual(created[2].o.additionalDirectories, [extraRoot, require('path').join(process.env.HOME, '.config', 'agentic-works', 'topic-rules')]);
+  // other folders in a multi-root workspace are added to Codex once; and the folders of the rules the tab's agent writes
+  // when asked to: the tabs' topics' (skills/agentic-works-topic) and the user's for Needs you (skills/agentic-works-needs-you),
+  // both there for it
+  const ruleDirs = ['topic-rules', 'needs-you'].map((d) => require('path').join(process.env.HOME, '.config', 'agentic-works', d));
+  assert.deepStrictEqual(created[2].o.additionalDirectories, [extraRoot, ...ruleDirs]);
+  assert(ruleDirs.every((d) => require('fs').statSync(d).isDirectory()));
 
   // mode: claude switches live, codex applies before start and notes after
   v1.fire({ type: 'setMode', sid: c1, value: 'plan' });
@@ -1874,10 +1883,48 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(await g.commands['perch.notePrMerged'](PR(21)), { result: 'background', sessionId: 'sess-bg' });
     const i = got[0].indexOf('--settings');
     assert(i > 0 && got[0][got[0].length - 1].startsWith('For the record:'), 'the prompt stays last');
-    assert.deepStrictEqual(JSON.parse(got[0][i + 1]), Object.assign({ disableAllHooks: true }, require('../src/gateway').offGatewaySettings(false)), 'one --settings: no hooks, and off the gateway');
+    assert.deepStrictEqual(JSON.parse(got[0][i + 1]), Object.assign({ disableAllHooks: true }, require('../src/gateway').signInSettings()), 'one --settings: no hooks, and off the gateway, on the login');
     assert.strictEqual(got[0].filter((x) => x === '--settings').length, 1);
     g.perch.dispose();
     global.Date = RealDate;
+  }
+  {
+    // A headless run with no Claude profile in the list, where ~/.claude/settings.json pins a gateway (note 213): it is off
+    // that gateway, so nothing that file has for it goes along to Anthropic or Bedrock: a key, a token, request headers.
+    // It runs on ~/.claude's login, as a sign-in's tab does; with none there, on the key this window exports, and that
+    // one alone, unless the window's exports have it for a gateway or another cloud; and on Bedrock where the window is.
+    const fs = require('fs'), os = require('os'), path = require('path'), Gateway = require('../src/gateway');
+    const claudeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-no-profile-')), settingsPath = path.join(claudeDir, 'settings.json');
+    const GUARD = 'X-Amzn-Bedrock-GuardrailIdentifier: acme-guard';
+    const env = { ANTHROPIC_BASE_URL: 'https://gw.example', ANTHROPIC_AUTH_TOKEN: 'gw-token', ANTHROPIC_API_KEY: 'gw-key', ANTHROPIC_CUSTOM_HEADERS: `x-acme-key: gw-header\n${GUARD}` };
+    fs.writeFileSync(settingsPath, JSON.stringify({ env, apiKeyHelper: '/bin/gw-key' }));
+    const m = install(undefined, { profiles: null, meter: { claudeDir, settingsPath }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    // what the run is given beside no hooks
+    const given = () => { const r = m.perch.backgroundClaude(), { disableAllHooks, ...rest } = r.settings[1]; assert.deepStrictEqual([r.profile, r.settings[0], r.settings.length, disableAllHooks], ['', '--settings', 2, true]); return rest; };
+    const of = (settings, more) => ({ ...settings, env: { ...settings.env, ...more } });
+    // with a variable exported that has `claude` go elsewhere
+    const exported = (name, value, then) => { process.env[name] = value; try { return then(); } finally { delete process.env[name]; } };
+    const hadKey = process.env.ANTHROPIC_API_KEY;
+    try {
+      delete process.env.ANTHROPIC_API_KEY;
+      assert.deepStrictEqual(given(), of(Gateway.signInSettings(), { ANTHROPIC_CUSTOM_HEADERS: '' }), "on the login, as a sign-in's tab");
+      process.env.ANTHROPIC_API_KEY = 'sk-ant-mine';
+      assert.deepStrictEqual(given(), of(Gateway.signInSettings(), { ANTHROPIC_CUSTOM_HEADERS: '' }), 'a key exported beside a login: the login');
+      exported('ANTHROPIC_BASE_URL', 'https://gw.example', () => assert.deepStrictEqual(given(), of(Gateway.signInSettings(), { ANTHROPIC_CUSTOM_HEADERS: '' }), "a gateway's exported beside a login: the login too"));
+      m.box.login = false;
+      assert.deepStrictEqual(given(), of(Gateway.apiKeySettings(true), { ANTHROPIC_API_KEY: 'sk-ant-mine', ANTHROPIC_CUSTOM_HEADERS: '' }), 'no login: the exported key, and nothing beside it');
+      for (const [name, value] of [['ANTHROPIC_BASE_URL', 'https://gw.example'], ['CLAUDE_CODE_USE_VERTEX', '1']]) {
+        const { why } = exported(name, value, () => m.perch.backgroundClaude());
+        assert.match(why || 'a run, on that key', /^Claude has nothing to sign in with on .* \(not logged in\)$/, `no login, and the key exported is for elsewhere (${name}): no run`);
+      }
+      m.box.bedrock = true;
+      assert.deepStrictEqual(given(), of(Gateway.offGatewaySettings(true), { ANTHROPIC_CUSTOM_HEADERS: GUARD }), "on Bedrock, with Bedrock's own headers");
+      // no gateway pinned: the machine's own settings, as `claude` in a terminal has them
+      fs.writeFileSync(settingsPath, JSON.stringify({ env }));
+      assert.deepStrictEqual(given(), {}, 'nothing pinned: told nothing but no hooks');
+    } finally { if (hadKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = hadKey; }
+    m.perch.dispose();
+    fs.rmSync(claudeDir, { recursive: true, force: true });
   }
   {
     // A tab's topic (src/topic.js): a message of six words or more asks Haiku, headless and in the background, with the
@@ -2171,7 +2218,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const [p1, p2] = m.ui.panels, [, b] = m.perch.sessions;
     p2.fire({ type: 'ready' }); p2.fire({ type: 'send', sid: b.id, text: 'hi' }); await flush();   // its agent started, the folder its rule goes in made
     assert(created.some((x) => x.o.topicRule === Topic.ruleFile(b.id)), 'its agent started');
-    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).map((x) => [x.source, x.file, x.line || 0]);
+    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).filter((x) => x.name === 'topic').map((x) => [x.source, x.file, x.line || 0]);
     const ACME = ['Acme Works', company, 3], AW = ['Agentic Works', Topic.DEFAULT_RULE, 0], OWN = ['hi (this tab)', Topic.ruleFile(b.id), 0];   // by its name, from its first message
     p2.show(true, true); await until(() => rows().length);
     assert.deepStrictEqual(rows(), [ACME, AW], 'no rule of its own');
@@ -2186,8 +2233,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.rmSync(Topic.ruleFile(b.id)); await until(() => rows().length === 2);
     assert.deepStrictEqual(rows(), [ACME, AW], 'dropped');
     // Agentic Works' own: the extension's own document, read-only, the question as it is asked
-    v.fire({ type: 'open', target: Topic.DEFAULT_RULE }); await until(() => m.ui.opened.length);
-    assert.deepStrictEqual(m.ui.opened.pop(), [Topic.DEFAULT_RULE, null]);
+    v.fire({ type: 'open', target: Topic.DEFAULT_RULE }); await until(() => m.ui.executedWith.some((x) => x[0] === 'vscode.open'));
+    const own = m.ui.executedWith.find((x) => x[0] === 'vscode.open');   // rendered, as a .md file is (note 105)
+    assert.deepStrictEqual([own[1].toString(), own[2], m.ui.opened], [Topic.DEFAULT_RULE, { viewColumn: -2 }, []]);
     assert.strictEqual(m.ui.providers[Topic.RULE_SCHEME].provideTextDocumentContent(m.vscode.Uri.parse(Topic.DEFAULT_RULE)), Topic.defaultRule());
     // a tab closed: the one in front after it, with its own rule; and a closed tab's rule goes with it
     fs.writeFileSync(Topic.ruleFile(b.id), 'Name the topic after the ticket.'); await until(() => rows().length === 3);
@@ -2198,6 +2246,136 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual([rows(), fs.existsSync(Topic.ruleFile(b.id))], [[ACME, AW], false]);
     m.perch.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // and after the topic's, what Needs you's small model goes by (note 612): the user's own rule, there with none, its
+    // file made by the click that opens it; the company's, at its entry; Agentic Works', read-only. A rule saved, changed
+    // or dropped shows at once, by whatever wrote it, and so do its two settings
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const Topic = require('../src/topic'), NeedsRule = require('../src/needsRule');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-needs-rules-')), LUNCH = 'Lunch invites never matter to me.';
+    const company = path.join(dir, 'company.json');
+    fs.writeFileSync(company, '{\n  "name": "Acme Works",\n  "needsYou": { "rule": "All-hands mail is an announcement." }\n}\n');
+    const m = install(undefined, { company }), file = NeedsRule.ruleFile(); await flush();   // in the home install made
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const told = () => v.got.filter((g) => g.type === 'rules' || g.type === 'past');
+    const rows = () => ((told().pop() || {}).rules || []).filter((x) => x.name === 'needs you').map((x) => [x.source, x.description, x.file + (x.line ? '#L' + x.line : '')]);
+    const own = (text) => ['yours', text, file], NONE = own('None yet. Tell any tab what matters to you, or click to write it.');
+    const ACME = ['Acme Works', 'All-hands mail is an announcement.', company + '#L3'], SURE = ['Agentic Works', 'Only a sure "nothing asked of you" goes to Not for you', NeedsRule.DEFAULT_RULE];
+    // as the page asks it; what opened, a page said as 'rendered' (note 105)
+    const pages = () => m.ui.executedWith.filter((x) => x[0] === 'vscode.open');
+    const click = async (target) => {
+      const n = pages().length; v.fire({ type: 'open', target, listed: true });
+      await until(() => m.ui.opened.length || m.ui.warnings.length || pages().length > n);
+      return pages().length > n ? [pages().at(-1)[1].fsPath, 'rendered'] : m.ui.opened.pop();
+    };
+    v.fire({ type: 'pastRefresh' }); await until(() => rows().length);
+    assert.deepStrictEqual(rows(), [NONE, ACME, SURE]);
+    // no tab's agent has started here: the folder is there and followed all the same, as another window's tab may write in it
+    fs.writeFileSync(file, LUNCH + '\n'); await until(() => rows()[0][1] === LUNCH);
+    assert.deepStrictEqual(rows(), [own(LUNCH), ACME, SURE], 'saved');
+    fs.writeFileSync(file, 'File shares from Kim matter to me.\n' + LUNCH); await until(() => rows()[0][1] !== LUNCH);
+    assert.deepStrictEqual(rows()[0], own('File shares from Kim matter to me.\n' + LUNCH), 'changed');
+    await wait(80);
+    const n = told().length; fs.writeFileSync(file + '~', LUNCH); await wait(120);
+    assert.strictEqual(told().length, n, "an editor's copy beside it tells nothing"); fs.rmSync(file + '~');
+    fs.rmSync(file); await until(() => rows()[0][1] === NONE[1]);
+    assert.deepStrictEqual(rows(), [NONE, ACME, SURE], 'dropped');
+    // a click with none: the file made, which says how to write one, and opened where one goes; it is no rule yet
+    assert.deepStrictEqual(await click(file), [file, [9, 9]]);
+    const how = fs.readFileSync(file, 'utf8'); assert(how.startsWith('<!--\n') && how.endsWith('-->\n'), how);
+    await wait(120); assert.deepStrictEqual(rows()[0], NONE);
+    fs.appendFileSync(file, LUNCH + '\n'); await until(() => rows()[0][1] === LUNCH);
+    assert.deepStrictEqual([await click(file), fs.readFileSync(file, 'utf8'), rows()[0]], [[file, 'rendered'], how + LUNCH + '\n', own(LUNCH)], 'with a rule: rendered, and as it is');
+    // the others: the company's at its entry; Agentic Works' own, read-only, beside the topic's of the same scheme
+    assert.deepStrictEqual(await click(ACME[2]), [company, [2, 2]]);
+    assert.deepStrictEqual(await click(NeedsRule.DEFAULT_RULE), [NeedsRule.DEFAULT_RULE, 'rendered']);
+    const doc = (target) => m.ui.providers[Topic.RULE_SCHEME].provideTextDocumentContent(m.vscode.Uri.parse(target));
+    assert.deepStrictEqual([doc(NeedsRule.DEFAULT_RULE), doc(Topic.DEFAULT_RULE)], [NeedsRule.defaultRule(), Topic.defaultRule()]);
+    // switched off, and on again: told at once, and each row opens its setting
+    m.changeConfig({ 'needsYouFilter.enabled': false }); await flush();
+    assert.deepStrictEqual([rows()[0][0], rows()[0][2], rows().slice(1)], ['your settings', 'setting:agents.needsYouFilter.enabled', [own(LUNCH), ACME, SURE]]);
+    v.fire({ type: 'open', target: rows()[0][2] }); await flush();
+    assert.deepStrictEqual(m.ui.executedWith.pop(), ['workbench.action.openSettings', 'agents.needsYouFilter.enabled']);
+    m.changeConfig({ 'needsYouTldr.enabled': false }); await flush();
+    assert.deepStrictEqual(rows().map((x) => [x[0], x[2]]), [['your settings', 'setting:agents.needsYouTldr.enabled']]);
+    v.fire({ type: 'open', target: rows()[0][2] }); await flush();
+    assert.deepStrictEqual(m.ui.executedWith.pop(), ['workbench.action.openSettings', 'agents.needsYouTldr.enabled']);
+    m.changeConfig({ 'needsYouTldr.enabled': true, 'needsYouFilter.enabled': true }); await flush();
+    assert.deepStrictEqual(rows(), [own(LUNCH), ACME, SURE]);
+    // where the file can't be made, the click says why
+    assert.deepStrictEqual(m.ui.warnings, []);
+    fs.rmSync(NeedsRule.ruleDir(), { recursive: true }); fs.writeFileSync(NeedsRule.ruleDir(), '');
+    assert.strictEqual(await click(file), undefined);
+    assert.match(m.ui.warnings.pop(), /^Perch: your rule for Needs you could not be opened\. (EEXIST|ENOTDIR)/);
+    fs.rmSync(NeedsRule.ruleDir());
+    // a folder gone since the start is made again as a tab's agent starts, for it to write in; one watch a folder, however
+    // many tabs start, and none left at the end
+    fs.rmSync(Topic.ruleDir(), { recursive: true });
+    const watches = [...m.perch.rulesWatch.values()];
+    v.fire({ type: 'new', kind: 'codex' }); v.fire({ type: 'send', sid: m.perch.sessions[0].id, text: 'hi' }); await flush();
+    assert.deepStrictEqual([Topic.ruleDir(), NeedsRule.ruleDir()].map((d) => fs.statSync(d).isDirectory()), [true, true]);
+    if (process.platform !== 'win32') assert.deepStrictEqual([Topic.ruleDir(), NeedsRule.ruleDir()].map((d) => fs.statSync(d).mode & 0o777), [0o700, 0o700], "the user's alone");
+    assert.deepStrictEqual([watches.length, [...m.perch.rulesWatch.values()].every((w, i) => w === watches[i])], [2, true]);
+    // one whose watch failed is followed again then (the page told of the rule's going first: that came late)
+    await until(() => rows()[0][1] === NONE[1]);
+    watches[1].emit('error', new Error('EPERM: operation not permitted, watch'));
+    v.fire({ type: 'new', kind: 'codex' }); m.perch.sessions[1].ensureAgent(); await flush();
+    fs.writeFileSync(file, LUNCH + '\n'); await until(() => rows()[0][1] === LUNCH);
+    assert.deepStrictEqual(rows()[0], own(LUNCH), 'followed again');
+    let closed = 0; for (const w of m.perch.rulesWatch.values()) w.on('close', () => { closed++; });
+    m.perch.dispose(); await until(() => closed === 2);
+    assert.strictEqual(closed, 2);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // the user's own rule for Needs you changed while a tab worked: the tab says so under its answer, the lines that came
+    // and those that went. What a tab reads could have talked it into that, and a Codex tab writes there without asking
+    const fs = require('fs'), NeedsRule = require('../src/needsRule');
+    const KIM = 'File shares from Kim matter to me.', LUNCH = 'Lunch invites never matter to me.';
+    const SAYS = 'Your rule for Needs you changed while this tab worked.';
+    const m = install(), file = NeedsRule.ruleFile(); await flush();   // in the home install made
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    v.fire({ type: 'new', kind: 'claude' }); v.fire({ type: 'new', kind: 'codex' });
+    const [claude, codex] = m.perch.sessions, save = (...lines) => fs.writeFileSync(file, lines.join('\n') + '\n');
+    const notes = (s) => v.events(s.id).filter((e) => e.kind === 'note');
+    const send = async (s, text) => { v.fire({ type: 'send', sid: s.id, text }); await flush(); };
+    /** What the tab says of a turn in which `change` was made */
+    const turn = async (s, change) => { const n = notes(s).length; await send(s, 'hold on'); change(); s.agent.finish(); await flush(); return notes(s).slice(n).map((e) => e.text); };
+    // a program that ends before its tab's first turn tells nothing of it
+    save(KIM); claude.ensureAgent().emit({ kind: 'busy', busy: false }); await flush();
+    assert.deepStrictEqual(notes(claude), []); fs.rmSync(file);
+    for (const s of [claude, codex]) {
+      assert.deepStrictEqual(await turn(s, () => save(LUNCH)), [`${SAYS} New: "${LUNCH}"`], s.kind);
+      const last = v.events(s.id).map((e) => e.kind);
+      assert(last.lastIndexOf('note') > last.lastIndexOf('text') && last.lastIndexOf('note') > last.lastIndexOf('busy'), 'under the answer, the turn over');
+      assert.deepStrictEqual(await turn(s, () => save(KIM)), [`${SAYS} New: "${KIM}" Gone: "${LUNCH}"`]);
+      assert.deepStrictEqual(await turn(s, () => save('<!-- mine -->', KIM)), [], 'a comment is no rule');
+      save(KIM, LUNCH);
+      assert.deepStrictEqual(await turn(s, () => {}), [], 'nor is one changed between its turns');
+      assert.deepStrictEqual(await turn(s, () => { fs.rmSync(file); fs.mkdirSync(file); }), [`${SAYS} Gone: "${KIM}" "${LUNCH}"`], 'one that can no longer be read is none');
+      assert.deepStrictEqual(await turn(s, () => { fs.rmdirSync(file); save(LUNCH); }), [`${SAYS} New: "${LUNCH}"`]);
+      assert.deepStrictEqual(await turn(s, () => fs.rmSync(file)), [`${SAYS} Gone: "${LUNCH}"`], 'dropped');
+      // with a message queued behind it, once, when that one is answered too; and in a turn he stops
+      let n = notes(s).length; await send(s, 'hold on'); await send(s, 'hold on again'); save(LUNCH);
+      s.agent.finish(); await flush(); await flush(); assert.deepStrictEqual([s.busy, notes(s).length], [true, n], 'still at work');
+      s.agent.finish(); await flush(); assert.deepStrictEqual([s.busy, notes(s).slice(n).map((e) => e.text)], [false, [`${SAYS} New: "${LUNCH}"`]]);
+      n = notes(s).length; await send(s, 'hold on'); fs.rmSync(file); v.fire({ type: 'stop', sid: s.id }); await flush();
+      assert.deepStrictEqual([s.busy, notes(s).slice(n).map((e) => e.text)], [false, [`${SAYS} Gone: "${LUNCH}"`]]);
+      // a turn's end with no turn, as when its program ends by itself, tells nothing of a change since the last one
+      n = notes(s).length; save(KIM); s.agent.emit({ kind: 'busy', busy: false }); await flush();
+      assert.strictEqual(notes(s).length, n); fs.rmSync(file);
+    }
+    // each tab at work then says it, as nothing tells which wrote it; one that isn't, nothing
+    const [a, b] = [notes(claude).length, notes(codex).length];
+    await send(claude, 'hold on'); save(KIM); await send(codex, 'hi'); claude.agent.finish(); await flush();
+    assert.deepStrictEqual([notes(claude).length, notes(codex).length], [a + 1, b]);
+    // its button opens the file, an old note's too: made first when there is none
+    assert.deepStrictEqual(notes(claude).pop().actions, [{ id: 'needsYouRule', label: 'Open the File' }]);
+    const press = async () => { v.fire({ type: 'noteAction', sid: claude.id, action: 'needsYouRule' }); await until(() => m.ui.opened.length); return m.ui.opened.pop(); };
+    assert.deepStrictEqual(await press(), [file, null]);
+    fs.rmSync(file); assert.deepStrictEqual(await press(), [file, [9, 9]]);
+    m.perch.dispose();
   }
   {
     // topics switched off (agents.topic.enabled false; Sean, 2026-12-12: "not everyone will want it", as someone who
@@ -2216,7 +2394,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const quiet = async (text, sid = 'tab-r') => { const n = spawns.length; v.fire({ type: 'send', sid, text }); await flush(); await wait(20); return spawns.length === n; };
     const told = () => m.ui.traces.filter((l) => l.includes(' topic of tab '));
-    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).map((x) => [x.source, x.file]);
+    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).filter((x) => x.name === 'topic').map((x) => [x.source, x.file]);
     const tab = m.perch.get('tab-r');
 
     // off from the start: the topic kept with the tab isn't shown
@@ -2287,9 +2465,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
   }
   {
     // A Claude tab's topic runs where the tab runs: its program, and its process's environment and settings. A tab on the
-    // gateway asks the gateway, with its token in the environment and its Haiku slot, though nothing else can sign in here.
-    // A Codex tab asks a small GPT model through its own program and login, whatever Claude's sign-in; with no way to sign
-    // in to Codex, it says so once, not each message.
+    // gateway asks the gateway, with its token and its Haiku slot, though nothing else can sign in here. Its settings, with
+    // the token in them, are a file that is there while it runs. A Codex tab asks a small GPT model through its own program
+    // and login, whatever Claude's sign-in; with no way to sign in to Codex, it says so once, not each message.
     const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events');
     const Gateway = require('../src/gateway');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-topic-gw-')), file = path.join(tmp, 'env');
@@ -2301,7 +2479,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     ] };
     const m = install({ 'perch.sessions.v1': saved }, { config: { 'claude.executable': '/opt/claude', 'codex.executable': '/opt/codex', 'claude.gatewayEnv': file }, meter: { login: false } }); await flush();
     const spawns = [];
-    m.perch.spawnClaude = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ exe, args, o, c }); setImmediate(() => { c.stdout.emit('data', 'acme gateway topic'); c.emit('close', 0, null); }); return c; };
+    m.perch.spawnClaude = (exe, args, o) => {
+      const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+      const given = args[args.indexOf('--settings') + 1];
+      spawns.push({ exe, args, o, c, settings: path.isAbsolute(given) && fs.existsSync(given) ? fs.readFileSync(given, 'utf8') : '{}' });
+      setImmediate(() => { c.stdout.emit('data', 'acme gateway topic'); c.emit('close', 0, null); }); return c;
+    };
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     assert.strictEqual(m.perch.meter.canRun(), false, 'nothing to sign in with off the gateway');
     const n0 = m.ui.traces.length;
@@ -2310,11 +2493,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(g.exe, '/opt/claude', "the tab's program");
     assert.deepStrictEqual(g.args.slice(0, 9), ['-p', '--model', 'haiku', '--max-turns', '1', '--tools', '', '--strict-mcp-config', '--no-session-persistence']);
     assert(!g.args.includes('--resume'));
-    assert.deepStrictEqual(JSON.parse(g.args[i + 1]), Object.assign({ disableAllHooks: true }, Gateway.gatewaySettings(Gateway.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 'gw-token-1', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'acme-haiku' }), 'https://gw.acme.example')), "the tab's gateway settings, no hooks");
+    const GW_VARS = { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 'gw-token-1', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'acme-haiku' };
+    assert.deepStrictEqual(JSON.parse(g.settings), Object.assign({ disableAllHooks: true }, Gateway.gatewaySettings(Gateway.gatewayEnv(GW_VARS))), "the tab's gateway settings, its token in them, no hooks");
     assert(!g.args.join(' ').includes('gw-token-1'), 'the token is never an argument');
     assert.deepStrictEqual([g.o.env.ANTHROPIC_BASE_URL, g.o.env.ANTHROPIC_AUTH_TOKEN, g.o.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, g.o.env.CLAUDE_CODE_USE_BEDROCK], ['https://gw.acme.example', 'gw-token-1', 'acme-haiku', '0'], "the tab's environment: haiku is the gateway's Haiku");
     await until(() => v.tab('tab-g').topic);
     assert.strictEqual(v.tab('tab-g').topic, 'acme gateway topic', 'named though the window cannot sign in');
+    assert.strictEqual(fs.existsSync(g.args[i + 1]), false, 'its settings\' file has gone with it');
     assert.deepStrictEqual(m.ui.traces.slice(n0).filter((l) => / topic of tab /.test(l)).map((l) => l.slice(l.indexOf(' ') + 1)), ['topic of tab tab-g "G": now "acme gateway topic", was none'], 'its answer said, and no failure');
 
     // a Codex tab: `codex exec`, its own program, on the small model its catalog offers, read-only, no web search, no
@@ -2373,6 +2558,63 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.deepStrictEqual(JSON.parse(got[0].args[j + 1]), Object.assign({ disableAllHooks: true }, Gateway.signInSettings()), 'off the pinned gateway, no hooks');
     assert.strictEqual(got[0].args.filter((x) => x === '--settings').length, 1);
     p.perch.dispose();
+  }
+  {
+    // Every headless run of Claude Code: settings with a key in them are a file that is there while it runs, in the
+    // argument's place (settingsFile), as any user of the machine can read a process's arguments (ps). Gone however it
+    // ends; and with no way to write it, nothing is run.
+    const fs = require('fs'), os = require('os'), path = require('path'), { EventEmitter } = require('events'), { Writable } = require('stream');
+    const KEYED = { disableAllHooks: true, env: { ANTHROPIC_API_KEY: 'sk-ant-acme' }, apiKeyHelper: '' };
+    const m = install(undefined, { config: { 'claude.executable': '/opt/claude' } }); await flush();
+    const launches = path.join(m.home, '.cache', 'agentic-works', 'launches'), left = () => (fs.existsSync(launches) ? fs.readdirSync(launches) : []);
+    const spawns = [], spawn = (exe, args, o) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; spawns.push({ args, o, c }); return c; };
+    m.perch.spawnClaude = spawn;
+    const run = (settings, ms = 5000) => m.perch.runHeadless('/opt/claude', ['-p', '--settings', settings, 'a prompt'], os.tmpdir(), ms);
+    for (const [end, why] of [[(c) => c.emit('close', 0, null), undefined], [(c) => c.emit('close', 1, null), 'claude exited with code 1'], [(c) => c.emit('error', new Error('spawn ENOENT')), 'claude could not start: spawn ENOENT']]) {
+      const ended = run(KEYED), { args, c } = spawns.pop();
+      assert.deepStrictEqual([args[0], args[1], path.dirname(args[2]), args[3]], ['-p', '--settings', launches, 'a prompt']);
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(args[2], 'utf8')), KEYED);
+      end(c);
+      assert.deepStrictEqual([(await ended).why, left()], [why, []]);
+    }
+    assert.deepStrictEqual([(await run(KEYED, 5)).why, left()], ['no answer in 5 ms; stopped', []]);
+    m.perch.spawnClaude = () => { throw new Error('spawn EMFILE'); };
+    assert.deepStrictEqual([(await run(KEYED)).why, left()], ['claude could not start: spawn EMFILE', []]);
+    m.perch.spawnClaude = spawn; spawns.length = 0;
+    fs.rmSync(launches, { recursive: true }); fs.writeFileSync(launches, 'not a folder');
+    const { why } = await run(KEYED);
+    assert(/^claude could not start: the settings file with its key could not be written: E/.test(why), why);
+    assert.strictEqual(spawns.length, 0, 'nothing run, with the key in its arguments or without it');
+    fs.rmSync(launches);
+    // with no key in them, an argument, as they are
+    const plain = run({ disableAllHooks: true, env: { ANTHROPIC_API_KEY: '' } });
+    assert.deepStrictEqual([spawns[0].args, left()], [['-p', '--settings', '{"disableAllHooks":true,"env":{"ANTHROPIC_API_KEY":""}}', 'a prompt'], []]);
+    spawns[0].c.emit('close', 0, null); await plain;
+
+    // as the window closes, the file of one still running goes; and as one opens, those of windows that were killed
+    const late = run(KEYED); assert.strictEqual(left().length, 1);
+    m.perch.dispose(); assert.deepStrictEqual(left(), []);
+    spawns.pop().c.emit('close', 0, null); await late;
+    const old = path.join(launches, '4999999-0a0a0a0a0a0a.json'), anHourAgo = new Date(Date.now() - 3600000);
+    fs.writeFileSync(old, JSON.stringify(KEYED)); fs.utimesSync(old, anHourAgo, anHourAgo);
+
+    // the Claude profile last used, an API key's: a Needs you conversation's TL;DR is made on its key, which its settings
+    // have too, over one in ~/.claude/settings.json; not in its arguments
+    const keyFile = path.join(m.home, 'a-key'); fs.writeFileSync(keyFile, 'sk-ant-acme-1\n');
+    const w = install(m.memento._dump(), { profiles: { version: 1, profiles: [{ id: 'p-k', name: 'Anthropic API key', vendor: 'claude', way: 'apiKey', keyFile }], last: { claude: 'p-k', codex: null } }, config: { 'claude.executable': '/opt/claude' } }); await flush();
+    assert.deepStrictEqual(left(), []);
+    let seen;
+    w.perch.spawnClaude = (exe, args, o) => {
+      const c = spawn(exe, args, o); seen = { args, env: o.env, settings: JSON.parse(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8')) };
+      c.stdin = new Writable({ write(chunk, enc, cb) { cb(); }, final(cb) { cb(); setImmediate(() => { c.stdout.emit('data', 'Ben moved the deploy.\n'); c.emit('close', 0, null); }); } });
+      return c;
+    };
+    const made = await w.commands['perch.makeItemLines']({ key: 'teams:chat-1', name: 'Release crew', unit: 'message', kind: 'chat', me: 'Kim Lee', messages: [{ from: 'Ana Silva', time: '2026-12-17T13:40:00.000Z', text: 'when is it?' }] });
+    assert.deepStrictEqual(made.lines, ['Ben moved the deploy.'], made.none);
+    assert.deepStrictEqual([seen.env.ANTHROPIC_API_KEY, seen.settings.env.ANTHROPIC_API_KEY, seen.settings.apiKeyHelper, seen.settings.disableAllHooks], ['sk-ant-acme-1', 'sk-ant-acme-1', '', true]);
+    assert(!seen.args.join(' ').includes('sk-ant-acme-1'));
+    assert.deepStrictEqual(left(), []);
+    w.perch.dispose();
   }
   {
     // A Claude tab on a profile with no Haiku (Sean, 2026-12-06: "yes" to naming its topics with the tab's own model, as a
@@ -2827,6 +3069,44 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.changeConfig({ 'needsYouFilter.enabled': true });
     const unasked = Object.assign({}, SPEC); delete unasked.judge;
     for (const [spec, what] of [[Object.assign({}, SPEC, { judge: false }), 'judge false'], [unasked, 'no judge'], [Object.assign({}, SPEC, { judge: 'yes' }), 'judge not true']]) await asToday(spec, what);
+
+    // rules in words (note 612): the company's, from its file, and his own, from his, go with what a run is asked, each
+    // read again for each run. "By your rule" is a verdict only with one of his own
+    {
+      const N = require('../src/needsRule'), fs = require('fs'), companyFile = path.join(m.home, 'company.json');
+      const HIS = 'Lunch invites never do.', THEIRS = 'All-hands mail is an announcement.', had = process.env.AGENTIC_WORKS_COMPANY_FILE;
+      const byRule = { asks: false, kind: 'yourRule' }, n = m.ui.traces.length;
+      fs.mkdirSync(N.ruleDir(), { recursive: true });
+      const own = (text) => fs.writeFileSync(N.ruleFile(), text), company = (needsYou) => fs.writeFileSync(companyFile, JSON.stringify({ name: 'Acme', needsYou }));
+      // a run's prompt, and what became of its "by your rule": `rules` as the prompt has them
+      const goes = async (rules, want, what, { spec = SPEC, judge = true } = {}) => {
+        replies.push({ out: 'Ana asks you.' + (judge ? '\nVERDICT: no, by your rule' : '') });
+        const s = spawns.length, r = await make(spec), sent = spawns[s].input;
+        assert.strictEqual(sent, promptOf(spec, nonceOf(sent), { judge, rules }), what);
+        assert.deepStrictEqual([r.lines, r.verdict || r.unjudged], [['Ana asks you.'], want], what);
+      };
+      process.env.AGENTIC_WORKS_COMPANY_FILE = companyFile;
+      try {
+        await goes(null, 'no verdict', 'no rule, no company file');
+        own(`<!-- how to write one -->\n${HIS}\n`);
+        await goes({ own: HIS }, byRule, 'his own');
+        company({ rule: THEIRS });
+        await goes({ company: THEIRS, own: HIS }, byRule, "the company's too");
+        own('Only what Kim asks matters.');
+        await goes({ company: THEIRS, own: 'Only what Kim asks matters.' }, byRule, 'his own as changed since');
+        m.changeConfig({ 'needsYouFilter.enabled': false });
+        await goes({ company: THEIRS, own: 'Only what Kim asks matters.' }, undefined, 'the verdict switched off: the TL;DR goes by them', { judge: false });
+        m.changeConfig({ 'needsYouFilter.enabled': true });
+        fs.rmSync(N.ruleFile());
+        await goes({ company: THEIRS }, 'no verdict', "his own dropped: the company's has no such kind");
+        fs.mkdirSync(N.ruleFile());
+        await goes({ company: THEIRS }, 'no verdict', 'his own not readable: as with none');
+        fs.rmdirSync(N.ruleFile()); company({ rule: 7 });
+        await goes(null, 'no verdict', "a bad one of the company's");
+      } finally { process.env.AGENTIC_WORKS_COMPANY_FILE = had; }
+      assert.deepStrictEqual(told(m, n).slice(0, 2), ['TL;DR of teams:chat-1: 1 line from 2 messages; unjudged: no verdict', 'TL;DR of teams:chat-1: 1 line from 2 messages; verdict: no (yourRule)']);
+      for (const text of [HIS, THEIRS, 'Only what Kim asks']) assert(!m.ui.traces.join('\n').includes(text), 'no rule in the output');
+    }
 
     // each run counted as it starts, in ~/.config/agentic-works/agents/counts: by part (Teams' and Email's, the rest as
     // other) and by what started it (talk, the rest as the message that put the row there). On days no other test runs
@@ -4403,8 +4683,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const MCP = { name: 'jira', source: 'folder', description: '/bin/jira-mcp', file: '/w/.mcp.json', line: 8 }, AGENT = { name: 'reviewer', source: 'folder', description: 'Reviews.', file: '/w/.claude/agents/reviewer.md' }, CMD = { name: '/ship', source: 'folder', description: 'Ship it.', file: '/w/.claude/commands/ship.md' };
     const m = install(undefined, { past }); await flush(); Object.assign(m.box, { skills: [SKILL], mcp: [MCP], agents: [AGENT], commands: [CMD] });
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
-    // (the topic rules: no tab, no company file, so Agentic Works' alone)
-    const RULES = [{ name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' }];
+    // (the rules: no tab, no company file, so Agentic Works' alone, and where the user's own for Needs you goes)
+    const RULES = [{ name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' },
+      { name: 'needs you', source: 'yours', description: 'None yet. Tell any tab what matters to you, or click to write it.', file: require('../src/needsRule').ruleFile() },
+      { name: 'needs you', source: 'Agentic Works', description: 'Only a sure "nothing asked of you" goes to Not for you', file: 'agentic-works:/needs-you-rule.md' }];
     assert.deepStrictEqual(v.past(), { type: 'past', tab: 'sessions', skills: [SKILL], rules: RULES, mcp: [MCP], agents: [AGENT], commands: [CMD], sessions: [
       { key: 'claude:c-old', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/home/me/.claude/projects/-w/c-old.jsonl', size: '' },
       { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '', size: '' }], failed: [], trim: { enabled: false, days: 7, megabytes: 20 } }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
@@ -7754,6 +8036,42 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- a skill, a rule, an agent or a command, from the side bar's lists: rendered, until the user switches one to its
+  // text; that is kept (note 105). An answer's link to a .md file is as it was: text
+  {
+    const fs = require('fs'), path = require('path'), os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-listed-')), md = path.join(dir, 'SKILL.md'), js = path.join(dir, 'run.js');
+    for (const f of [md, js]) fs.writeFileSync(f, 'x');
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const rendered = () => m.ui.executedWith.filter((x) => x[0] === 'vscode.open').map((x) => [x[1].fsPath, x[2]]);
+    const click = async (target, listed) => { v.fire({ type: 'open', target, listed }); for (let i = 0; i < 6; i++) await flush(); };
+    await click(md); await click(js, true); await click(md + '#L2', true);
+    assert.deepStrictEqual([m.ui.opened.splice(0), rendered()], [[[md, null], [js, null], [md, [1, 1]]], []], 'a link, another kind of file, an entry at its line: text');
+    await click(md, true);
+    assert.deepStrictEqual([m.ui.opened, rendered()], [[], [[md, { viewColumn: 2 }]]], 'as the Explorer would open it, in the group with no sessions');
+    // the word Edit, as VS Code tells it: the text in front in that group, then the rendered one closed
+    const uri = m.vscode.Uri.file(md), text = { isActive: true, input: { uri } }, page = { input: { uri, viewType: 'vscode.markdown.preview.editor' } };
+    m.ui.groups = [{ viewColumn: 1, tabs: [text] }]; text.group = page.group = m.ui.groups[0];
+    m.tabsChanged({ opened: [text] }); m.tabsChanged({ closed: [page] }); await flush(); m.ui.groups = null;
+    await click(md, true);
+    assert.deepStrictEqual([m.ui.opened, rendered().length], [[[md, null]], 1], 'the next one is text');
+    assert.strictEqual(m.ui.columns.at(-1), 2, 'in the same group');
+    // kept for every window and folder; the word Preview, in the second group, turns it back
+    const KEY = 'agents.listedMarkdownAsText', kept = () => [m.globalState._dump()[KEY], m.memento._dump()[KEY]];
+    assert.deepStrictEqual(kept(), [true, undefined], 'not this folder\'s alone');
+    const back = { isActive: true, input: page.input }; m.ui.groups = [{ viewColumn: 1, tabs: [] }, { viewColumn: 2, tabs: [back] }];
+    back.group = text.group = m.ui.groups[1];
+    m.tabsChanged({ opened: [back] }); m.tabsChanged({ closed: [text] }); await flush(); m.ui.groups = null;
+    await click(md, true);
+    assert.deepStrictEqual([kept(), rendered().length], [[undefined, undefined], 2], 'rendered again');
+    // one that VS Code can't open: said, and Agentic Works' own rule the same
+    m.ui.commandAnswers = { 'vscode.open': () => { throw new Error('no editor'); } };
+    await click(md, true); await click('agentic-works:/topic-rule.md', true);
+    assert.deepStrictEqual(m.ui.warnings, [`Perch: ${md} could not be opened. no editor`, 'Perch: Agentic Works\' own rule could not be shown. no editor']);
+    m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+
   // ---- the files named in a message, asked of the host: those there, by their whole path, told to the page that asked
   {
     const fs = require('fs'), path = require('path'), os = require('os');
@@ -9135,7 +9453,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       v.fire({ type: 'send', sid: g, text: 'hello gateway' });
       assert.strictEqual(created.length, n0 + 1, 'a process starts');
       const agent = created[n0];
-      assert.deepStrictEqual(agent.o.env, { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'https://gw.example.com/llm-api', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_MODEL: 'router-auto[1m]', ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' }, 'the file\'s variables, every cloud off, and the token it doesn\'t set and claude.ai\'s blanked (R83)');
+      assert.deepStrictEqual(agent.o.env, { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'https://gw.example.com/llm-api', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_MODEL: 'router-auto[1m]', ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' }, 'the file\'s variables, every cloud off, and no other key or token: those it doesn\'t set are blank, claude.ai\'s too (R83)');
       assert.strictEqual(agent.o.model, undefined, 'the tab on default sends no model: the file\'s ANTHROPIC_MODEL decides');
       assert.deepStrictEqual(agent.o.gateway, { target: 'https://gw.example.com/llm-api', candidates: [], key: 'tok' }, 'the process runs through the relay to the file\'s base URL');
       t = v.lastTabs();
@@ -9286,10 +9604,10 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
 
     // a machine pinned to a gateway: that switch is the gateway's setup's, and put aside, as in a sign-in's tab
     const claudeDir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'perch-pin-list-')), settingsPath = require('path').join(claudeDir, 'settings.json');
-    require('fs').writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.example' }, apiKeyHelper: '/bin/gw-key' }));
+    require('fs').writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.example', ANTHROPIC_CUSTOM_HEADERS: 'x-api-key: made-up' }, apiKeyHelper: '/bin/gw-key' }));
     const p = install(undefined, { meter: { claudeDir, settingsPath } }); await flush();
     const pv = fakeView(); p.registered['perch.main'].resolveWebviewView(pv.view); pv.fire({ type: 'ready' }); await flush();
-    assert.deepStrictEqual(lastLoad().settings, signIn, 'off the gateway, its switch too');
+    assert.deepStrictEqual([lastLoad().settings, lastLoad().env], [{ ...signIn, env: { ...signIn.env, ANTHROPIC_CUSTOM_HEADERS: '' } }, { ...SIGN_IN_ENV, ANTHROPIC_CUSTOM_HEADERS: '' }], 'off the gateway, its switch too, and none of the request headers that are for it');
     p.perch.dispose();
 
     // a slow load begun before a newer one does not replace it
@@ -11598,7 +11916,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // a sign-in: the tab moves once the login lands, not before
         p.fire({ type: 'addProfile', name: 'Claude Enterprise', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' }); await flush(); await flush();
         // what it runs of Claude Code's plugin commands: a profile made here shares ~/.claude's plugins (note 251, Ruling 16)
-        const plugins = [], spawn = m.perch.spawnClaude; m.perch.spawnClaude = (exe, args, o) => { if (args[0] === 'plugin' && args[1] !== 'list') plugins.push(args.join(' ')); return spawn(exe, args, o); };
+        const plugins = [], spawn = m.perch.spawnClaude; m.perch.spawnClaude = (exe, args, o) => { const i = args.indexOf('plugin'); if (i >= 0 && args[i + 1] !== 'list') plugins.push(args.slice(i).join(' ')); return spawn(exe, args, o); };
         const ent = m.profiles().profiles.find((x) => x.name === 'Claude Enterprise');
         assert.strictEqual(m.perch.get('x').profile, gw.id, 'not before it is signed in');
         await logInAs(folderFor(ent.id, m.home));
@@ -12244,7 +12562,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // BROWSER names a script in a folder of the sign-in's own, the user's alone, in the extension's storage; on the
       // typed line only, as the terminal's shell outlives the sign-in
       assert.deepStrictEqual([path.dirname(dir), /^sign-in-/.test(path.basename(dir)), fs.statSync(dir).mode & 0o777], [m.context.globalStorageUri.fsPath, true, 0o700]);
-      assert.deepStrictEqual(t.sent, [claudeLogin(folder).replace("'CLAUDE_CODE_USE_VERTEX=0'", `'CLAUDE_CODE_USE_VERTEX=0' 'BROWSER=${helper}'`) + ' --email dev@acme.example']);
+      assert.deepStrictEqual(t.sent, [claudeLogin(folder).replace("'ANTHROPIC_CUSTOM_HEADERS='", `'ANTHROPIC_CUSTOM_HEADERS=' 'BROWSER=${helper}'`) + ' --email dev@acme.example']);
       assert.deepStrictEqual([t.o.env, m.box.browserAsks], [signInEnv(folder), [{ email: 'dev@acme.example', privateWindow: false }]]);
       assert.deepStrictEqual([m.box.launches, m.ui.infos], [[], []], 'nothing opened or said before the page is handed over');
       handOver(t);
@@ -13609,6 +13927,215 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([(await say('b', 'on')).o.backend, b2.disposed, texts('b')], [{ bedrock: true }, true, [CHANGED, CHANGED]]);
     });
 
+    // Claude Code reads the file with a byte-order mark too, and an empty one as {}. Taken for half saved, it named no model
+    // for as long as it was there, and a gateway's tab had none of the headers its gateway asks for
+    await it('~/.claude/settings.json saved with a byte-order mark, or left empty: read as Claude Code reads it', async (open) => {
+      const GW_P = { id: 'p-g', name: 'Acme LLM', vendor: 'claude', way: 'gateway', gatewayFile: '~/gw.env' }, AT = 'https://gw.acme.example';
+      const m = open(tabs({ id: 'a', profile: 'p-2' }, { id: 'g', profile: 'p-g' }), { profiles: [HOME_P, { id: 'p-2', name: 'Bedrock', vendor: 'claude', way: 'bedrock' }, GW_P] }); await flush();
+      const v = view(m), settings = settingsOf(m); await flush();
+      const say = async (sid, text) => { v.fire({ type: 'send', sid, text }); await flush(); return m.perch.get(sid).agent; };
+      fs.writeFileSync(path.join(m.home, 'gw.env'), `export ANTHROPIC_BASE_URL=${AT}\nexport ANTHROPIC_AUTH_TOKEN=sk-gw\n`);
+      settings('\uFEFF' + JSON.stringify({ env: OPUS }));
+      assert.deepStrictEqual((await say('a', 'hello')).o.backend, { bedrock: true, names: OPUS });
+      settings('\uFEFF' + JSON.stringify({ env: { ANTHROPIC_BASE_URL: AT, ANTHROPIC_CUSTOM_HEADERS: 'x-team: red' } }));
+      assert.strictEqual((await say('g', 'hello')).o.env.ANTHROPIC_CUSTOM_HEADERS, undefined, 'nothing is said of them: it reads them itself');
+      settings({ env: OPUS }); const a = await say('a', 'on');
+      settings('');
+      assert.strictEqual(await say('a', 'on'), a, 'emptied just now: half saved');
+      const then = Date.now() / 1000 - 10; fs.utimesSync(path.join(m.home, '.claude', 'settings.json'), then, then);
+      assert.deepStrictEqual([(await say('a', 'on')).o.backend, a.disposed], [{ bedrock: true }, true], 'left so: it names nothing');
+    });
+
+    // ---- the machine's own request headers (gateway.machineHeaders), changed while a tab's process runs. A running Claude
+    // Code takes up what settings.json has now where its own settings say nothing of it, so a gateway's address saved beside
+    // a header there, its key say, had a sign-in's tab send that header to Anthropic. One gone from the file it goes on
+    // sending
+    // the output channel's lines of a process started without them: each one's tab and what is said of it
+    const headerLines = (m) => m.ui.traces.map((l) => / tab (\S+) "[^"]*": the request headers set for claude in a terminal \(ANTHROPIC_CUSTOM_HEADERS\) (.*)$/.exec(l)).filter(Boolean).map((x) => x.slice(1));
+    await it('request headers in ~/.claude/settings.json: a tab that would have others now restarts as its next message is sent; no other does', async (open) => {
+      const GW_P = { id: 'p-g', name: 'Acme LLM', vendor: 'claude', way: 'gateway', gatewayFile: '~/.config/agentic-works/profiles/p-g/gateway.env' };
+      const KEY_P = { id: 'p-k', name: 'Work key', vendor: 'claude', way: 'apiKey', keyFile: '~/.config/agentic-works/anthropic-key' }, BED_P = { id: 'p-b', name: 'Bedrock', vendor: 'claude', way: 'bedrock' };
+      const m = open(tabs({ id: 'h', profile: 'p-0' }, { id: 'k', profile: 'p-k' }, { id: 'b', profile: 'p-b' }, { id: 'g', profile: 'p-g' }, { id: 'late', profile: 'p-0' }, { id: 'c', kind: 'codex', profile: 'p-c' }),
+        { profiles: [HOME_P, KEY_P, BED_P, GW_P, { id: 'p-c', name: 'codex', vendor: 'codex', way: 'chatgpt' }] }); await flush();
+      const gwFile = path.join(m.home, GW_P.gatewayFile.slice(2)), AT = 'https://gw.acme.example', write = require('../src/gateway').writeSecretFile;
+      const gwText = `export ANTHROPIC_BASE_URL=${AT}\nexport ANTHROPIC_AUTH_TOKEN=sk-gw\n`;
+      write(gwFile, gwText); write(path.join(m.home, KEY_P.keyFile.slice(2)), 'sk-ant-work');
+      const v = view(m), settings = settingsOf(m); await flush();
+      const say = async (sid, text) => { v.fire({ type: 'send', sid, text }); await flush(); return m.perch.get(sid).agent; };
+      const texts = (sid) => notes(v, sid).map((n) => n.text);
+      const SAID = 'The request headers for this tab (ANTHROPIC_CUSTOM_HEADERS) changed, so this tab restarts; the conversation continues, the prompt cache starts over.';
+      const ways = ['h', 'k', 'b', 'g'], told = (a) => a.o.env.ANTHROPIC_CUSTOM_HEADERS;   // what its process is told of them; undefined for nothing
+      let now = {};
+      for (const sid of ways) now[sid] = await say(sid, 'hello');
+      const c = await say('c', 'hello');
+      const HEADERS = { ANTHROPIC_CUSTOM_HEADERS: 'x-api-key: made-up' }, GUARD = 'X-Amzn-Bedrock-GuardrailIdentifier: acme';
+      const guarded = (guard) => ({ env: { ANTHROPIC_CUSTOM_HEADERS: `${HEADERS.ANTHROPIC_CUSTOM_HEADERS}\n${guard}`, ANTHROPIC_BASE_URL: AT } });
+      // each row: what the file has now, the tabs that restart as they are sent to, and what each one's process is told
+      let said = { h: 0, k: 0, b: 0, g: 0 };
+      const kept = () => headerLines(m);
+      const KEPT = 'don\'t go with its requests: they are for another backend', BUT = 'don\'t go with its requests, but Amazon Bedrock\'s own: they are for another backend';
+      const step = async (file, restarts, gets, what) => {
+        settings(file);
+        const was = now, lines = kept().length; now = {};
+        for (const sid of ways) now[sid] = await say(sid, 'on');
+        for (const sid of restarts) said[sid]++;
+        assert.deepStrictEqual([ways.filter((sid) => now[sid] !== was[sid]), ways.filter((sid) => was[sid].disposed), ways.map((sid) => told(now[sid]))], [restarts, restarts, ways.map((sid) => gets[sid])], what);
+        assert.deepStrictEqual(ways.map((sid) => texts(sid)), ways.map((sid) => Array(said[sid]).fill(SAID)), what + ': said once');
+        assert.deepStrictEqual(kept().slice(lines), restarts.filter((sid) => sid in gets).map((sid) => [sid, gets[sid] ? BUT : KEPT]), what + ': the output channel');
+        assert.deepStrictEqual([await say('c', 'on') === c, texts('c')], [true, []], what + ': no matter to a Codex tab');
+      };
+      assert.deepStrictEqual(ways.map((sid) => told(now[sid])), [undefined, undefined, undefined, undefined], 'none on the machine: nothing said of them');
+      await step({ env: HEADERS }, ['b', 'g'], { b: '', g: '' }, 'the machine\'s own go to Anthropic: a sign-in and a key take them up as they run');
+      await step({ env: { ...HEADERS, ANTHROPIC_CUSTOM_HEADERS: 'x-api-key: another' } }, [], { b: '', g: '' }, 'another value for the same place');
+      await step({ env: {} }, ['h', 'k'], { b: '', g: '' }, 'gone: those that took them up would go on sending them');
+      await step({ env: HEADERS }, [], { b: '', g: '' }, 'back');
+      await step({ env: { ...HEADERS, ANTHROPIC_BASE_URL: AT } }, ['h', 'k', 'g'], { h: '', k: '', b: '' }, 'the gateway\'s now');
+      // Amazon Bedrock's own, a guardrail's, are for Bedrock whatever the others are for: a tab there has them, as they are now
+      await step(guarded(GUARD), ['b'], { h: '', k: '', b: GUARD }, 'a guardrail\'s beside them');
+      await step(guarded(GUARD + '-2'), ['b'], { h: '', k: '', b: GUARD + '-2' }, 'another guardrail');
+      // a file that can't be read says nothing; one a process starts on meanwhile gives it none, and once whole, what it has
+      await step('{ "env": { "ANTHROPIC_CUSTOM', [], { h: '', k: '', b: GUARD + '-2' }, 'half saved');
+      const late = await say('late', 'hello');
+      assert.deepStrictEqual([told(late), texts('late'), kept().filter(([sid]) => sid === 'late')], ['', [], []], 'nor is it known that there are any');
+      // nor does a gateway file no process could start on: the tab goes on with what it has
+      fs.rmSync(gwFile);
+      await step({ env: {} }, ['b'], { h: '', k: '' }, 'whole again, with none, but no gateway file');
+      write(gwFile, gwText);
+      await step({ env: {} }, ['g'], { h: '', k: '' }, 'the gateway\'s file back');
+      // in a turn: a message sent during it is queued with it, on the process that runs; the first one after it is not.
+      // What ran in the background ends with its process, and that is said
+      settings({ env: HEADERS });
+      const late2 = await say('late', 'hold on');
+      assert.deepStrictEqual([late.disposed, told(late2), late2.o.resume, texts('late')], [true, undefined, 'sess-' + created.indexOf(late), [SAID]]);
+      m.perch.get('late').post({ kind: 'background', tasks: [{ id: 't1', type: 'local_bash', description: 'a long check', since: Date.now() }] });
+      settings({ env: { ...HEADERS, CLAUDE_CODE_USE_BEDROCK: '1' } });
+      assert.deepStrictEqual([await say('late', 'this too') === late2, texts('late')], [true, [SAID]]);
+      late2.finish(); await flush();
+      const late3 = await say('late', 'again');
+      assert.deepStrictEqual([late2.disposed, told(late3), texts('late').slice(1)], [true, '', [SAID, 'The work this chat left running in the background was ended by the restart.']]);
+    });
+
+    await it('request headers the machine exports: a tab has them, or not, by what ~/.claude/settings.json has beside them now, or in their place', async (open) => {
+      process.env.ANTHROPIC_CUSTOM_HEADERS = 'x-team: acme';
+      try {
+        const m = open(tabs({ id: 'h', profile: 'p-0' }, { id: 'late', profile: 'p-0' }), { profiles: [HOME_P] }); await flush();
+        const v = view(m), settings = settingsOf(m), had = []; await flush();
+        // another in the file, or a blank, is taken up as the process runs. Taken out again, it would be sent on, not the
+        // exported one
+        const mine = { ANTHROPIC_CUSTOM_HEADERS: 'x-team: mine' };
+        for (const env of [{}, { ANTHROPIC_BASE_URL: 'https://gw.acme.example' }, {}, {}, mine, { ANTHROPIC_CUSTOM_HEADERS: '' }, mine, {}, {}]) {
+          settings({ env });
+          v.fire({ type: 'send', sid: 'h', text: 'on' }); await flush();
+          had.push([created.indexOf(m.perch.get('h').agent), m.perch.get('h').agent.o.env.ANTHROPIC_CUSTOM_HEADERS]);
+        }
+        const [[n]] = had;
+        assert.deepStrictEqual([had.map(([i, told]) => [i - n, told]), notes(v, 'h').length],
+          [[[0, undefined], [1, ''], [2, undefined], [2, undefined], [2, undefined], [2, undefined], [2, undefined], [3, undefined], [3, undefined]], 3]);
+        // a file with a comment in it stays as it is, and so does a tab started on it, without them: it says why
+        settings('{ "env": {} } // mine\n');
+        v.fire({ type: 'send', sid: 'late', text: 'hello' }); await flush();
+        assert.deepStrictEqual([m.perch.get('late').agent.o.env.ANTHROPIC_CUSTOM_HEADERS, headerLines(m)],
+          ['', [['h', 'don\'t go with its requests: they are for another backend'], ['late', 'don\'t go with its requests: whom they are for can\'t be told while ~/.claude/settings.json can\'t be read as plain JSON']]]);
+      } finally { delete process.env.ANTHROPIC_CUSTOM_HEADERS; }
+    });
+
+    // the machine's own requests may go to another of the company's addresses than the gateway's file has: only the company
+    // file says that it is the same gateway's
+    await it('the company file saved half done: a tab on its gateway keeps the machine\'s request headers, and runs on', async (open) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-company-half-')), company = path.join(dir, 'company.json');
+      try {
+        const [OWN, VPN] = ['https://gw.acme.example', 'https://vpn.acme.example'], GW_P = { id: 'p-g', name: 'Acme LLM', vendor: 'claude', way: 'gateway', gatewayFile: '~/.config/agentic-works/profiles/p-g/gateway.env' };
+        const whole = JSON.stringify({ name: 'Acme', gateway: { name: 'Acme Gateway', baseUrls: [OWN, VPN], keyPage: 'https://keys.acme.example/' } });
+        fs.writeFileSync(company, whole);
+        const m = open(tabs({ id: 'g', profile: 'p-g' }, { id: 'late', profile: 'p-g' }), { company, profiles: [HOME_P, GW_P] }); await flush();
+        require('../src/gateway').writeSecretFile(path.join(m.home, GW_P.gatewayFile.slice(2)), `export ANTHROPIC_BASE_URL=${OWN}\nexport ANTHROPIC_AUTH_TOKEN=sk-gw\n`);
+        const v = view(m), settings = settingsOf(m); await flush();
+        const say = async (sid, text) => { v.fire({ type: 'send', sid, text }); await flush(); return m.perch.get(sid).agent; }, told = (a) => a.o.env.ANTHROPIC_CUSTOM_HEADERS;
+        settings({ env: { ANTHROPIC_CUSTOM_HEADERS: 'x-team: acme', ANTHROPIC_BASE_URL: VPN } });
+        const g = await say('g', 'hello');
+        assert.deepStrictEqual([told(g), g.o.gateway.candidates], [undefined, [OWN, VPN]], 'another address of the same gateway\'s: along');
+        for (const half of [whole.slice(0, 40), JSON.stringify({ gateway: {} })]) {
+          fs.writeFileSync(company, half);
+          assert.deepStrictEqual([await say('g', 'on') === g, notes(v, 'g')], [true, []], half);
+        }
+        const late = await say('late', 'hello');
+        assert.deepStrictEqual([told(late), headerLines(m)], ['', [['late', 'don\'t go with its requests: whom they are for can\'t be told while the company\'s file can\'t be read']]], 'one started meanwhile is given none, and says why');
+        fs.writeFileSync(company, whole);
+        const late2 = await say('late', 'on');
+        assert.deepStrictEqual([await say('g', 'on') === g, late.disposed, told(late2)], [true, true, undefined], 'whole again');
+        // no company file, and so no company's gateway: the machine's own requests go elsewhere
+        fs.rmSync(company);
+        const g2 = await say('g', 'on');
+        assert.deepStrictEqual([g.disposed, told(g2), notes(v, 'g').length], [true, '', 1]);
+        // one that names no gateway says the same: it was read, and there is none
+        fs.writeFileSync(company, JSON.stringify({ name: 'Acme' }));
+        const late3 = await say('late', 'on');
+        assert.deepStrictEqual([late2.disposed, told(late3)], [true, ''], 'a company with no gateway');
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+
+    // what a tab was launched with is its process's: with none started, there is nothing a change could reach
+    await it('a start that fails: the next message starts the process as any first one does, though the key has changed since', async (open) => {
+      const KEY_P = { id: 'p-k', name: 'Work key', vendor: 'claude', way: 'apiKey', keyFile: '~/.config/agentic-works/anthropic-key' };
+      const m = open(tabs({ id: 'k', profile: 'p-k' }), { profiles: [HOME_P, KEY_P] }); await flush();
+      const write = (key) => require('../src/gateway').writeSecretFile(path.join(m.home, KEY_P.keyFile.slice(2)), key);
+      write('sk-ant-old');
+      const v = view(m), n = created.length; await flush();
+      m.perch.codeSearch = () => { throw new Error('made up'); };
+      assert.throws(() => v.fire({ type: 'send', sid: 'k', text: 'hello' }), /made up/); await flush();
+      assert.deepStrictEqual([created.length, m.perch.get('k').agent], [n, null], 'nothing started');
+      delete m.perch.codeSearch; write('sk-ant-new');
+      v.fire({ type: 'send', sid: 'k', text: 'hello' }); await flush();
+      assert.deepStrictEqual([created.length, created[n].o.env.ANTHROPIC_API_KEY, notes(v, 'k')], [n + 1, 'sk-ant-new', []]);
+    });
+
+    // ---- an Anthropic API key changed while a tab's process runs, which keeps the one it started with too. One pasted in
+    // Connect Claude for a profile that is there was written to its file, and the tabs open on it ran on with the old one:
+    // refused again where that was revoked, billed to it where not
+    await it('a new API key pasted in Connect Claude: each tab on that profile takes it as its next message is sent, one in a turn once that is over', async (open) => {
+      const realFetch = globalThis.fetch;
+      try {
+        const KEY_P = { id: 'p-k', name: 'Anthropic API key', vendor: 'claude', way: 'apiKey', keyFile: '~/.config/agentic-works/anthropic-key' };
+        const OTHER = { id: 'p-o', name: 'Other key', vendor: 'claude', way: 'apiKey', keyFile: '~/.config/agentic-works/profiles/p-o/anthropic-key' };
+        const m = open(tabs({ id: 'a', profile: 'p-k' }, { id: 'b', profile: 'p-k' }, { id: 'o', profile: 'p-o' }, { id: 'h', profile: 'p-0' }), { profiles: [HOME_P, KEY_P, OTHER] }); await flush();
+        const fileOf = (p) => path.join(m.home, p.keyFile.slice(2)), write = (p, key) => require('../src/gateway').writeSecretFile(fileOf(p), key);
+        write(KEY_P, 'sk-ant-old'); write(OTHER, 'sk-ant-other');
+        const v = view(m); await flush();
+        const say = async (sid, text) => { v.fire({ type: 'send', sid, text }); await flush(); return m.perch.get(sid).agent; };
+        const texts = (sid) => notes(v, sid).map((n) => n.text), key = (agent) => agent.o.env.ANTHROPIC_API_KEY;
+        const NEW = 'The API key changed, so this tab restarts on the new one; the conversation continues, the prompt cache starts over.';
+        const a = await say('a', 'hello'), b = await say('b', 'hold on'), o = await say('o', 'hello'), h = await say('h', 'hello');
+        assert.deepStrictEqual([key(a), key(b), v.tab('b').busy, key(o)], ['sk-ant-old', 'sk-ant-old', true, 'sk-ant-other']);
+        assert.deepStrictEqual([await say('a', 'on') === a, texts('a')], [true, []], 'the same key: it runs on');
+        globalThis.fetch = async () => answer(200, { data: [{ id: 'claude-opus-5-5' }] });
+        assert.strictEqual((await m.commands['perch.connectClaude.request']({ type: 'apiKey', key: 'sk-ant-new' })).pop().type, 'saved');
+        assert.deepStrictEqual([fs.readFileSync(fileOf(KEY_P), 'utf8'), m.profiles().profiles.length], ['sk-ant-new\n', 3], 'in the file of the profile that is there');
+        assert.deepStrictEqual([a.disposed, b.disposed, texts('a'), texts('b')], [false, false, [], []], 'as it is saved nothing stops, as with a gateway\'s');
+        // between turns: its next message goes to a new process, on the same session; the one after it to that same one
+        const a2 = await say('a', 'again');
+        assert.deepStrictEqual([a.disposed, key(a2), a2.o.resume, a2.sent, texts('a')], [true, 'sk-ant-new', 'sess-' + created.indexOf(a), ['again'], [NEW]]);
+        assert.deepStrictEqual([await say('a', 'and again') === a2, texts('a')], [true, [NEW]], 'once');
+        // in a turn: a message sent during it is queued with it, on the process that runs; the first one after it is not
+        assert.deepStrictEqual([await say('b', 'this too') === b, texts('b')], [true, []]);
+        b.finish(); await flush();
+        const b2 = await say('b', 'again');
+        assert.deepStrictEqual([b.disposed, key(b2), b2.o.resume, texts('b')], [true, 'sk-ant-new', 'sess-' + created.indexOf(b), [NEW]]);
+        for (const [sid, was] of [['o', o], ['h', h]]) assert.deepStrictEqual([await say(sid, 'again') === was, texts(sid)], [true, []], `${sid}: another key's tab, or a sign-in's, runs on`);
+        // by hand, or in another window: the same. Emptied or gone, no process could start on it: the tab goes on with what
+        // it has. What ran in the background ends with its process, and that is said
+        fs.writeFileSync(fileOf(KEY_P), '\n');
+        assert.deepStrictEqual([await say('a', 'on') === a2, texts('a')], [true, [NEW]], 'emptied');
+        fs.rmSync(fileOf(KEY_P));
+        assert.deepStrictEqual([await say('a', 'on') === a2, texts('a')], [true, [NEW]], 'gone');
+        fs.writeFileSync(fileOf(KEY_P), ' sk-ant-new \n');
+        assert.deepStrictEqual([await say('a', 'on') === a2, texts('a')], [true, [NEW]], 'back as it was, but for spaces');
+        m.perch.get('a').post({ kind: 'background', tasks: [{ id: 't1', type: 'local_bash', description: 'a long check', since: Date.now() }] });
+        fs.writeFileSync(fileOf(KEY_P), 'sk-ant-newer');
+        const a3 = await say('a', 'on');
+        assert.deepStrictEqual([a2.disposed, key(a3), texts('a').slice(1)], [true, 'sk-ant-newer', [NEW, 'The work this chat left running in the background was ended by the restart.']]);
+      } finally { globalThis.fetch = realFetch; }
+    });
+
     await it('Change… on a key: renamed, kept unchecked; nothing changed, the key saved is checked again and kept; a new one, renamed too, is checked, then written over its file, and the tabs on it take it', async (open) => {
       const realFetch = globalThis.fetch;
       try {
@@ -13646,6 +14173,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         v.fire({ type: 'send', sid: 'k', text: 'again' }); await flush();
         const next = created[created.length - 1];
         assert.deepStrictEqual([next.o.env.ANTHROPIC_API_KEY, next.o.resume], ['sk-ant-new', 'sess-' + created.indexOf(first)]);
+        assert.match(notes(v, 'k').pop().text, /^Acme API changed, /, 'said by Change…, and not again');
       } finally { globalThis.fetch = realFetch; }
     });
 
@@ -15102,14 +15630,17 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const ONLY = { value: 'claude-key-only', label: 'Key Only', resolved: 'claude-key-only', description: '', efforts: [], defaultEffort: '' };
       const OWN = Object.assign({}, CATALOGS.claude, { models: [...CATALOGS.claude.models, ONLY] });
       let come = null;
-      const m = open(tabs({ id: 'k', profile: 'p-5' }, { id: 'h', profile: 'p-0' }), { profiles: [HOME_P, KEY],
+      const settingsPath = path.join(cdir, 'list-settings.json');   // there as the window opens, which draws the tabs
+      fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_CUSTOM_HEADERS: 'x-api-key: made-up' } }));
+      const m = open(tabs({ id: 'k', profile: 'p-5' }, { id: 'h', profile: 'p-0' }), { profiles: [HOME_P, KEY], meter: { settingsPath },
         catalogs: { claude: (o) => (o.env && o.env.ANTHROPIC_API_KEY ? new Promise((r) => { come = r; }) : CATALOGS.claude) } }); await flush();
       const mine = () => (knobs.claudeLoads || []).filter((o) => o.env && o.env.ANTHROPIC_API_KEY === key);
       const v = view(m), shown = (sid) => vals(v.tab(sid).models); await flush(); await flush();
       const NATIVE = ['', ...vals(CATALOGS.claude.models)];
       const inPlus = () => vals(v.lastTabs().newTab['p-5']);   // under the key's name in the "+" list (note 221)
       assert.deepStrictEqual([mine().length, shown('k'), inPlus(), shown('h')], [1, NATIVE, NATIVE, NATIVE], 'asked for; the subscription\'s, whose names it shares, until it comes');
-      assert.deepStrictEqual(mine()[0].settings, require('../src/gateway').apiKeySettings(false), 'with a key\'s settings, the key in its environment alone');
+      const own = require('../src/gateway').apiKeySettings(false); Object.assign(own.env, { ANTHROPIC_API_KEY: key, ANTHROPIC_CUSTOM_HEADERS: '' });
+      assert.deepStrictEqual([mine()[0].settings, mine()[0].env.ANTHROPIC_CUSTOM_HEADERS], [own, ''], 'with a key\'s settings, the key in them too, over one in ~/.claude/settings.json, and none of the request headers there, which are a gateway\'s');
       come(OWN); await flush(); await flush();
       assert.deepStrictEqual([shown('k'), inPlus(), shown('h')], [[...NATIVE, ONLY.value], [...NATIVE, ONLY.value], NATIVE], 'its tab and the "+" list offer its own list, a sign-in on ~/.claude the subscription\'s');
       m.perch.sendTabs(); v.fire({ type: 'activate', sid: 'h' }); await flush();
@@ -15470,9 +16001,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const [t] = m.ui.terminals;
       // the line carries the sign-in's environment itself, through /usr/bin/env: the shell's startup files and a tmux
       // server run after the terminal's environment is set, and could put CLAUDE_CONFIG_DIR back. CLAUDE_SECURESTORAGE_CONFIG_DIR,
-      // which Claude Code reads before CLAUDE_CONFIG_DIR, is taken out (R34: -u; '' would be ~/.claude to it), and Bedrock
-      // and Vertex are off. The terminal's environment says the same, from the same values
-      const signIn = (dir) => ({ CLAUDE_SECURESTORAGE_CONFIG_DIR: null, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0' });
+      // which Claude Code reads before CLAUDE_CONFIG_DIR, is taken out (R34: -u; '' would be ~/.claude to it), Bedrock and
+      // Vertex are off, and the machine's own request headers, one of which can be a gateway's key, are blanked: a sign-in
+      // would send them to Anthropic as it ends. The terminal's environment says the same, from the same values. Claude Code
+      // keeps the machine's Console account in ~/.config/anthropic, whatever CLAUDE_CONFIG_DIR says, and a sign-in takes it
+      // away, so its --settings have it look in the profile's folder for one, where none is
+      const signIn = (dir) => ({ CLAUDE_SECURESTORAGE_CONFIG_DIR: null, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', ANTHROPIC_CUSTOM_HEADERS: '' });
       assert.deepStrictEqual([m.ui.terminals.length, t.o.name, t.o.env, t.sent], [1, 'Claude login', signIn(folder), [claudeLogin(folder)]], 'Claude Code\'s sign-in, in the profile\'s folder');
       // a second Sign In meanwhile: the one waiting, brought back, and said so
       m.perch.profileSignIn('p-1'); await flush(); await flush();
@@ -15484,13 +16018,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const home = m.ui.terminals[1];
       assert.deepStrictEqual([m.ui.terminals.length, home.o.env, home.sent], [2, signIn(null), [claudeLogin()]], '~/.claude, as Claude Code\'s default folder');
       home.dispose(); await flush();
-      // one exported into this window: given as it is, the folder its process runs on (whichever way R39 goes, both follow)
+      // one exported into this window: given as it is, the folder its process runs on (whichever way R39 goes, both follow).
+      // It is ~/.claude's own sign-in still, the one `claude` in a terminal has: Console accounts as there
       const exported = path.join(m.home, 'exported-claude'), had = process.env.CLAUDE_CONFIG_DIR;
       process.env.CLAUDE_CONFIG_DIR = exported;
       try {
         m.perch.profileSignIn('p-0'); await flush(); await flush();
         const again = m.ui.terminals[2];
-        assert.deepStrictEqual([m.ui.terminals.length, again.o.env, again.sent], [3, signIn(exported), [claudeLogin(exported)]], 'this window\'s CLAUDE_CONFIG_DIR, to the letter');
+        assert.deepStrictEqual([m.ui.terminals.length, again.o.env, again.sent], [3, signIn(exported), [claudeLogin(exported, '/opt/claude', SIGN_IN_SETTINGS)]], 'this window\'s CLAUDE_CONFIG_DIR, to the letter');
         const v = view(m); await flush();
         v.fire({ type: 'send', sid: 'h', text: 'hello' }); await flush();
         const agent = created[created.length - 1];
@@ -16204,6 +16739,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const codexTabs = (...sessions) => tabs(...sessions.map((s) => Object.assign({ kind: 'codex' }, s)));
     const keyIn = (m) => path.join(m.home, '.config', 'agentic-works', 'openai-key');
     const saveKey = (m, key) => { fs.mkdirSync(path.dirname(keyIn(m)), { recursive: true, mode: 0o700 }); fs.writeFileSync(keyIn(m), key + '\n', { mode: 0o600 }); };
+    // the files where the key is kept, leaving out the folders every window shares (the usage readings', the rules')
+    const filesBy = (m) => fs.readdirSync(path.dirname(keyIn(m)), { withFileTypes: true }).filter((f) => !f.isDirectory()).map((f) => f.name);
 
     await it('two Codex tabs on two profiles start their agents with their own key or Bedrock', async (open) => {
       const m = open(codexTabs({ id: 'k', profile: 'p-k' }, { id: 'b', profile: 'p-b' }), { profiles: [OKEY, CBED], config: { 'codex.executable': '/opt/codex' } }); await flush();
@@ -16490,7 +17027,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         let m;
         try { m = open(undefined, { meter: { secrets: { 'perch.codex.apiKey': 'sk-o' } } }); await flush(); await flush(); }
         finally { fs.linkSync = link0; }
-        assert.deepStrictEqual([fs.readFileSync(keyIn(m), 'utf8'), await m.secrets.get('perch.codex.apiKey'), fs.readdirSync(path.dirname(keyIn(m))).filter((f) => f !== 'usage' /* the usage readings every window shares */)], [file, secret, ['openai-key']], `theirs ${theirs}: kept, and no temp file left`);
+        assert.deepStrictEqual([fs.readFileSync(keyIn(m), 'utf8'), await m.secrets.get('perch.codex.apiKey'), filesBy(m)], [file, secret, ['openai-key']], `theirs ${theirs}: kept, and no temp file left`);
         assert(m.ui.traces.some((t) => t.endsWith(' profiles: ' + said)), said);
       }
     });
@@ -16512,7 +17049,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         let m;
         fail();
         try { m = open(undefined, SECRET); await flush(); await flush(); } finally { undo(); }
-        assert.deepStrictEqual([fs.readdirSync(path.dirname(keyIn(m))).filter((f) => f !== 'usage' /* the usage readings every window shares */), await m.secrets.get('perch.codex.apiKey')], [[], 'sk-o']);
+        assert.deepStrictEqual([filesBy(m), await m.secrets.get('perch.codex.apiKey')], [[], 'sk-o']);
         keptFor(m, '~/.config/agentic-works/openai-key could not be written: EIO');
       }
       // the file can't be read (a folder in its place): left as it is, and the secret kept
@@ -16686,6 +17223,25 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         // the stretch was made on the other provider than the one it was marked with: which one ran it is unknown again
         assert.deepStrictEqual([s.periods.length, s.periods[0].profile], [1, undefined], `stopped ${stopFirst ? 'before' : 'after'}: the stretch unmarked`);
       }
+    });
+
+    await it('a refused thread goes again as its turn ends: that the rule for Needs you changed in that turn is said first', async (open) => {
+      const file = () => require('../src/needsRule').ruleFile(), LUNCH = 'Lunch invites never matter to me.';
+      const m = open(undefined, { profiles: { version: 1, profiles: [CHAT, CBED], last: { claude: null, codex: 'p-b' } }, past: { transcripts: { 'thr-o': said(['plan the release', 'Three steps.']) } } }); await flush();
+      const v = view(m); await flush();
+      const s = m.perch.resumeSession({ kind: 'codex', id: 'thr-o', title: 'Release' }); await flush();
+      const mine = () => notes(v, s.id).map((x) => x.text).filter((t) => t.startsWith('Your rule for Needs you'));
+      const wasHolding = knobs.hold;
+      knobs.hold = true;
+      try {
+        v.fire({ type: 'send', sid: s.id, text: 'go on' }); await flush();
+        const a = created[created.length - 1];
+        require('fs').writeFileSync(file(), LUNCH + '\n');
+        a.emit({ kind: 'crossed' }); a.running = false; a.held = null; a.emit({ kind: 'busy', busy: false }); await flush();
+        const next = created[created.length - 1];
+        assert.deepStrictEqual([next !== a, s.busy, mine()], [true, true, [`Your rule for Needs you changed while this tab worked. New: "${LUNCH}"`]]);
+        next.finish(); await flush(); assert.deepStrictEqual([s.busy, mine().length], [false, 1], 'once');
+      } finally { knobs.hold = wasHolding; }
     });
 
     await it('back to an earlier Claude segment resumes it on the profile picked now', async (open) => {
@@ -17173,10 +17729,11 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert(fs.lstatSync(path.join(folder, 'projects')).isSymbolicLink(), 'its conversations are ~/.claude\'s');
       const v = view(m); await flush();
       const runs = []; m.perch.runArgv = async (argv, o) => { runs.push([argv, Object.assign({}, o && o.env)]); return { code: 0, stdout: '', stderr: '' }; };
-      // what a sign-in's process runs without, inherited (R34), the keys and token it runs with blanked, and every cloud it
-      // runs off, with Claude Code's own gateway: the sign-out as that process (Minor 3)
+      // what a sign-in's process runs without, inherited (R34), the keys, token and Console accounts' names it runs with
+      // blanked, and every cloud it runs off, with Claude Code's own gateway: the sign-out as that process (Minor 3)
       const OFF = { ...NO_CLOUD, CLAUDE_CODE_USE_GATEWAY: '0' }, ON = Object.fromEntries(Object.keys(OFF).map((k) => [k, '1']));
-      const INHERITED = { ...ON, CLAUDE_SECURESTORAGE_CONFIG_DIR: path.join(m.home, 'elsewhere'), ANTHROPIC_API_KEY: 'sk-ant-inherited-0123456789', ANTHROPIC_AUTH_TOKEN: 'sk-gw-inherited-0123456789', CLAUDE_CODE_OAUTH_TOKEN: 'inherited-oauth-0123456789' };
+      const NAMES = { ANTHROPIC_PROFILE: 'a-console-account', ANTHROPIC_FEDERATION_RULE_ID: 'a-rule' };
+      const INHERITED = { ...ON, ...NAMES, ANTHROPIC_CONFIG_DIR: path.join(m.home, 'accounts'), CLAUDE_SECURESTORAGE_CONFIG_DIR: path.join(m.home, 'elsewhere'), ANTHROPIC_API_KEY: 'sk-ant-inherited-0123456789', ANTHROPIC_AUTH_TOKEN: 'sk-gw-inherited-0123456789', CLAUDE_CODE_OAUTH_TOKEN: 'inherited-oauth-0123456789' };
       const was = Object.fromEntries(Object.keys(INHERITED).map((k) => [k, process.env[k]]));
       Object.assign(process.env, INHERITED);
       let said;
@@ -17186,10 +17743,13 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       // Claude Code's own sign-out, for that folder, as its sign-in ran there
       assert.strictEqual(runs.length, 1);
       const [argv, env] = runs[0];
-      assert.deepStrictEqual([argv.slice(0, 2), JSON.parse(argv[2]), argv.slice(3)], [['/opt/claude', '--settings'], { env: OFF }, ['auth', 'logout']], 'on any of those, Claude Code would forget the login and not end it at Anthropic');
-      assert.deepStrictEqual(Object.fromEntries(Object.keys(OFF).map((k) => [k, env[k]])), OFF, 'nor by the environment');
+      // a sign-out also ends the machine's Console account, the one `claude` in a terminal may run on: it looks for one in
+      // the profile's folder instead, where none is
+      const OWN = { ...OFF, ANTHROPIC_CONFIG_DIR: folder };
+      assert.deepStrictEqual([argv.slice(0, 2), JSON.parse(argv[2]), argv.slice(3)], [['/opt/claude', '--settings'], { env: OWN }, ['auth', 'logout']], 'on any of those, Claude Code would forget the login and not end it at Anthropic');
+      assert.deepStrictEqual(Object.fromEntries(Object.keys(OWN).map((k) => [k, env[k]])), OWN, 'nor by the environment');
       assert.deepStrictEqual([env.CLAUDE_CONFIG_DIR, 'CLAUDE_SECURESTORAGE_CONFIG_DIR' in env, env.PATH], [folder, false, process.env.PATH]);
-      assert.deepStrictEqual([env.ANTHROPIC_API_KEY, env.ANTHROPIC_AUTH_TOKEN, env.CLAUDE_CODE_OAUTH_TOKEN], ['', '', ''], 'blanked, as the profile\'s process has them');
+      assert.deepStrictEqual([env.ANTHROPIC_API_KEY, env.ANTHROPIC_AUTH_TOKEN, env.CLAUDE_CODE_OAUTH_TOKEN, ...Object.keys(NAMES).map((k) => env[k])], ['', '', '', '', ''], 'blanked, as the profile\'s process has them');
       assert(!m.ui.traces.join('\n').includes('0123456789'), 'no inherited key in the output');
       // then its folder, and the profile's own folder it was in; never what its links point at
       assert(!fs.existsSync(folder) && !fs.existsSync(path.dirname(folder)), 'its folder gone');
@@ -17877,9 +18437,12 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     // a program that answers by what it is asked: answer(exe, args, o) is { code, out, err }, or 'hang' for no answer
     const fake = (m, answer) => {
       const runs = [];
-      m.perch.spawnClaude = (exe, args, o) => {
+      m.perch.spawnClaude = (exe, argv, o) => {
         const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => { setImmediate(() => c.emit('close', null, 'SIGKILL')); };
-        const r = answer(exe, args, o); runs.push({ exe, args, o });
+        // a Claude profile's settings come first, as they are or in a file: `args` is the command's own part
+        const own = argv[0] === '--settings', args = own ? argv.slice(2) : argv;
+        const settings = own ? JSON.parse(argv[1].startsWith('{') ? argv[1] : fs.readFileSync(argv[1], 'utf8')) : null;
+        const r = answer(exe, args, o); runs.push({ exe, args, argv, settings, o });
         if (r !== 'hang') setImmediate(() => { if (r.out) c.stdout.emit('data', r.out); if (r.err) c.stderr.emit('data', r.err); c.emit('close', r.code || 0, null); });
         return c;
       };
@@ -17939,6 +18502,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(inst[0].exe, '/opt/claude');
     const onBed = (run) => Object.fromEntries(Object.entries(run.o.env).filter(([k]) => /^CLAUDE_CODE_USE_/.test(k)));
     assert.deepStrictEqual(onBed(inst[0]), require('../src/gateway').cloudSwitches(true), "the tab's profile's environment");
+    assert.deepStrictEqual(inst.map((r) => [r.settings.env.CLAUDE_CODE_USE_BEDROCK, r.settings.env.AWS_REGION]), [['1', 'us-east-1'], ['1', 'us-east-1']], 'and its settings');
     assert.deepStrictEqual(v.lastTabs().tabs.find((t) => t.id === sid).packInstall, { superpowers: 'installing' });
     // let it end: the row is clear, and the list was read again
     const hung = [...m.perch.headlessRuns];
@@ -17989,6 +18553,26 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(lists(runs).length, 1, 'right after an Install: read again');
     m.perch.dispose();
 
+    // each has the profile's settings too, as its tabs do (claudeAgent.backendSettings): ~/.claude/settings.json goes over an
+    // environment. With Anthropic's own address there, a gateway's token went to Anthropic with every list. With a key in
+    // them they are a file, there while the command runs, and with no profile there are none
+    {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-pack-gateway-')), file = path.join(dir, 'gateway.env'), AT = 'https://gw.acme.example';
+      fs.writeFileSync(file, `export ANTHROPIC_BASE_URL=${AT}\nexport ANTHROPIC_AUTH_TOKEN=gw-token\n`);
+      m = install(undefined, { config: { 'claude.executable': '/opt/claude' }, profiles: [{ id: 'p-gw', name: 'Acme', vendor: 'claude', way: 'gateway', gatewayFile: file }] }); await flush(); live(m);
+      runs = fake(m, (exe, args) => ({ out: args[1] === 'list' ? LIST : '' }));
+      assert.deepStrictEqual(await m.perch.installPackFor('claude', 'p-gw', 'pstack'), { ok: true });
+      assert.deepStrictEqual(runs.map((x) => x.args[1]), ['marketplace', 'install', 'disable', 'list']);
+      for (const { args, argv, settings } of runs) {
+        const { env, apiKeyHelper, disableAllHooks } = settings;
+        assert.deepStrictEqual([env.ANTHROPIC_BASE_URL, env.ANTHROPIC_AUTH_TOKEN, env.ANTHROPIC_API_KEY, /ANTHROPIC_AUTH_TOKEN/.test(apiKeyHelper), disableAllHooks], [AT, 'gw-token', '', true, true], `${args.join(' ')}: at its gateway, on its token and no other key, with no hooks`);
+        assert.deepStrictEqual([argv.join(' ').includes('gw-token'), fs.existsSync(argv[1])], [false, false], `${args.join(' ')}: in no argument, and the file gone`);
+      }
+      await m.perch.refreshInstalled('claude', '');
+      assert.deepStrictEqual(runs.pop().argv, ['plugin', 'list', '--json'], "no profile: the machine's own, as in a terminal");
+      m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+    }
+
     // Codex: its own program and commands, with no tab; the home is the machine's one, and only Trivialpowers stays on in it
     const chome = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-codex-home-')), hadHome = process.env.CODEX_HOME;
     process.env.CODEX_HOME = chome;
@@ -17996,7 +18580,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m = install(undefined, { config: { 'codex.executable': '/opt/codex' } }); await flush(); live(m);
     runs = fake(m, (exe, args) => { if (args[1] === 'add') fs.writeFileSync(path.join(chome, 'config.toml'), TOML); return { out: args[1] === 'list' ? '{"installed": [{"pluginId": "pstack@open-pstack", "name": "pstack", "enabled": true}], "available": []}' : 'Added.\n', err: 'WARNING: proceeding, even though we could not create PATH aliases\n' }; });
     assert.deepStrictEqual(await m.perch.installPackFor('codex', '', 'pstack'), { ok: true });
-    assert.deepStrictEqual(runs.filter((x) => x.args[1] !== 'list').map((x) => [x.exe, x.args]), [['/opt/codex', ['plugin', 'marketplace', 'add', 'ericlitman/open-pstack']], ['/opt/codex', ['plugin', 'add', 'pstack@open-pstack']]]);
+    assert.deepStrictEqual(runs.filter((x) => x.args[1] !== 'list').map((x) => [x.exe, x.argv]), [['/opt/codex', ['plugin', 'marketplace', 'add', 'ericlitman/open-pstack']], ['/opt/codex', ['plugin', 'add', 'pstack@open-pstack']]]);
     assert.strictEqual(fs.readFileSync(path.join(chome, 'config.toml'), 'utf8'), TOML.replace('enabled = true', 'enabled = false'), "turned off again in the home's config.toml, nothing else touched");
     assert.deepStrictEqual(m.perch.installedFor('codex', ''), [{ id: 'pstack@open-pstack', name: 'pstack', enabled: true }]);
     // the plugin written in a spelling that is not edited: left alone, and said
@@ -18421,8 +19005,8 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const listed = () => [{ id: 'trivialpowers@trivialpowers-dev', name: 'trivialpowers', enabled: true }, ...(has ? [{ id: 'pstack@open-pstack', name: 'pstack', enabled: false }] : [])];
       m.perch.spawnClaude = (exe, args) => {
         const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
-        if (args[1] === 'install') has = true;
-        setImmediate(() => { if (args[1] === 'list') c.stdout.emit('data', JSON.stringify(listed())); c.emit('close', 0, null); });
+        if (args.includes('install')) has = true;
+        setImmediate(() => { if (args.includes('list')) c.stdout.emit('data', JSON.stringify(listed())); c.emit('close', 0, null); });
         return c;
       };
       v = await go(m);
@@ -18659,14 +19243,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.installPackFor = async (kind, profile, id) => { installs.push([kind, id]); if (id === 'superpowers') return { ok: false, line: 'fatal: no network' }; have.push({ id: id + '@x', name: id, enabled: false }); return { ok: true }; };
     const ask = (msg) => m.commands['perch.skillPacks.request'](msg);
     const chosen = () => m.ui.contexts.filter((c) => c[0] === 'perch.skillPackChosen');
-    const list = await ask({ type: 'list' });
+    const list = await ask({ type: 'list' }), { ABOUT } = require('../src/skillPacks');
     assert.deepStrictEqual(list, { current: 'tstack', packs: [
-      { id: 'tstack', label: 'tstack', line: 'pstack, with no spec and no test written first.', installed: false },
-      { id: 'pstack', label: 'pstack', line: 'A playbook picked for each request.', installed: false },
-      { id: 'superpowers', label: 'Superpowers', line: "The same path as Trivialpowers, from Claude Code's official marketplace.", installed: false },
-      { id: 'trivialpowers', label: 'Trivialpowers', line: 'Design first, then plan, build and finish.', installed: true },
-      { id: 'none', label: 'None', line: 'No skill pack: the agent works on its own.', installed: true },
-    ] }, 'the quick pick\'s packs and lines, the default as current');
+      { id: 'tstack', label: 'tstack', line: ABOUT.tstack, installed: false },
+      { id: 'pstack', label: 'pstack', line: ABOUT.pstack, installed: false },
+      { id: 'superpowers', label: 'Superpowers', line: ABOUT.superpowers, installed: false },
+      { id: 'trivialpowers', label: 'Trivialpowers', line: ABOUT.trivialpowers, installed: true },
+      { id: 'none', label: 'None', line: ABOUT.none, installed: true },
+    ] }, 'the quick pick\'s packs, each with what it is against the others, as on a chat\'s card; the default as current');
     assert.deepStrictEqual(await ask({ type: 'pick', id: 'superpowers' }), { ok: false, line: 'fatal: no network' });
     assert.deepStrictEqual([m.globalState.get('perch.skillPack.default'), chosen()], [undefined, []], 'a failed install sets nothing');
     assert.deepStrictEqual(await ask({ type: 'pick', id: 'pstack' }), { ok: true });

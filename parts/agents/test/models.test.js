@@ -3,9 +3,12 @@
 // a run that stops before it prints 'MODELS OK' fails: on a wait that never ends, with nothing left to keep it running,
 // node stops, and with 0 unless this says otherwise
 process.exitCode = 1;
+require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml } = require('../src/models');
+
+process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'models-home-'));   // a key's settings are a file there, never in this machine's
 
 // ---- TOML: top-level string keys only, stops at the first table
 assert.deepStrictEqual(parseTopLevelToml('model = "gpt-5.6-sol"\nmodel_reasoning_effort = "ultra"  # mine\nn = 3\nflag = true\nsq = \'single\'\n\n[profiles.x]\nmodel = "other"\n'),
@@ -175,6 +178,26 @@ assert.deepStrictEqual([builtinCommand('brainstorming', normalizeCommands([{ nam
       await loadClaudeModels({ cwd: '/w', env: { CLAUDE_CONFIG_DIR: '/x/claude' }, unset: ['PERCH_MODELS_GONE'], sdk });
       assert.deepStrictEqual(['PERCH_MODELS_GONE' in seen[2].env, seen[2].env.CLAUDE_CONFIG_DIR, seen[2].env.PERCH_MODELS_KEPT, process.env.PERCH_MODELS_GONE], [false, '/x/claude', 'kept', 'inherited'], 'taken out of its environment, this process\'s own left as it was');
     } finally { delete process.env.PERCH_MODELS_KEPT; delete process.env.PERCH_MODELS_OVER; delete process.env.PERCH_MODELS_GONE; }
+  }
+
+  // settings with a key in them: given as a file (src/settingsFile.js), there while the list is asked for and gone after,
+  // whether it came or not; any others as they are
+  {
+    const KEYED = { env: { ANTHROPIC_API_KEY: 'sk-ant-acme' }, apiKeyHelper: '' }, PLAIN = { env: { ANTHROPIC_API_KEY: '' }, apiKeyHelper: '' };
+    const launches = path.join(process.env.HOME, '.cache', 'agentic-works', 'launches'), left = () => (fs.existsSync(launches) ? fs.readdirSync(launches) : []);
+    const given = [];
+    const ask = (settings, models) => loadClaudeModels({ settings, sdk: { query: ({ options }) => ({
+      supportedModels: async () => { given.push(typeof options.settings === 'string' ? ['file', JSON.parse(fs.readFileSync(options.settings, 'utf8'))] : ['itself', options.settings]); return models(); },
+      supportedCommands: async () => [],
+    }) } });
+    assert.deepStrictEqual((await ask(KEYED, () => [{ value: 'opus', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5' }])).models.map((m) => m.value), ['opus']);
+    assert.deepStrictEqual(left(), []);
+    await assert.rejects(ask(KEYED, () => { throw new Error('no answer'); }), /no answer/);
+    assert.deepStrictEqual(left(), []);
+    await ask(PLAIN, () => []);
+    assert.deepStrictEqual(given, [['file', KEYED], ['file', KEYED], ['itself', PLAIN]]);
+    await assert.rejects(loadClaudeModels({ settings: KEYED, sdk: { query: () => { throw new Error('spawn ENOENT'); } } }), /spawn ENOENT/);
+    assert.deepStrictEqual(left(), []);
   }
   process.exitCode = 0;   // it got here: the 1 set at the top is cleared
   console.log('MODELS OK');

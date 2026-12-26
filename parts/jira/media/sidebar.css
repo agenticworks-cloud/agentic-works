@@ -1,6 +1,5 @@
 [hidden] { display: none !important; }
 body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); }
-.account { margin: 6px 8px 2px; font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* the period picker's row: in a narrow sidebar the picker gives way, never Mine | All beside it (Sean, 2026-12-23) */
 .period { display: flex; align-items: baseline; gap: 8px; }
 .period select { flex: 1; width: auto; min-width: 0; }
@@ -20,6 +19,16 @@ select:focus, input.search:focus, input.project:focus, input.space:focus { borde
 button { font-family: inherit; font-size: 12px; padding: 3px 10px; border: none; border-radius: 2px; cursor: pointer; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
 button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 button.signin { margin: 8px; }
+/* the top line: Jira | Confluence, drawn as Email's Focused | Other is (Sean, 2026-12-25), and at its end the account's
+   address, which gives way in a narrow sidebar, never the switch. With Confluence off the address is there alone, where
+   the rest of the sidebar starts, with no line under it */
+.top-line { display: flex; align-items: baseline; gap: 12px; padding: 6px 8px 2px; }
+.top-line:has(.side-switch) { padding: 4px 8px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
+.side-switch { flex: none; display: flex; gap: 12px; }
+.side-switch button { padding: 2px 0; font: inherit; color: var(--vscode-descriptionForeground); background: none; border-bottom: 2px solid transparent; border-radius: 0; }
+.side-switch button[aria-pressed="true"] { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
+.account { flex: 0 1 auto; min-width: 0; font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.side-switch + .account { margin-left: auto; }
 .signin-form { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 8px; }
 .signin-form .field { display: flex; flex-direction: column; gap: 2px; }
 .signin-form label { font-size: 12px; color: var(--vscode-foreground); }
@@ -116,9 +125,6 @@ button.signin { margin: 8px; }
 .project-list .option, .space-list .option { padding: 1px 8px; font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .project-list .option:hover, .space-list .option:hover { background: var(--vscode-list-hoverBackground); }
 .project-list .option.active, .space-list .option.active { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
-.side-switch { display: flex; gap: 2px; margin: 6px 8px 0; }
-.side-switch button { flex: 1 1 0; padding: 2px 8px; }
-.side-switch button[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .section.toggle { cursor: pointer; padding-left: 0; display: flex; gap: 6px; align-items: baseline; }
 .section.toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .section.toggle .loading { margin-left: 6px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--vscode-descriptionForeground); animation: pulse 1.2s ease-in-out infinite; }

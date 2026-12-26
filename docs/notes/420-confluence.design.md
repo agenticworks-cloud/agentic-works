@@ -66,14 +66,18 @@ The anti-goals of 410 hold here too:
 
 - **The switch:** `Jira | Confluence` at the top of jay's sidebar, under
   Needs you since 1.1.41 ([note 621](621-needs-you.jira.md)).
-  jay remembers the side across reloads *(builder's call)*.
+  jay remembers the side across reloads *(builder's call)*. Since
+  2026-12-25 it is two underlined words, as Email's Focused | Other is,
+  with the account's address on the same line ([410](410-jira.design.md),
+  "The switch underlined, the address on its line").
 - **The header** follows the switch: JIRA or CONFLUENCE (Sean).
 - **The container title,** the Activity Bar tooltip, becomes "Jira
   and Confluence" (Sean).
 
 The Jira side is unchanged. The Confluence side has, top to bottom:
 
-- **The account line,** as on the Jira side.
+- **The account line,** as on the Jira side. Since 2026-12-25 it is the
+  switch's own line, one for both sides.
 - **A search box:**
   - It filters the loaded page tree by title as Sean types.
   - After 3 characters and a 400 ms pause, it also searches all of

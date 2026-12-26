@@ -93,11 +93,14 @@ to **Not for you** (its line reads "Not for you — model's guess"): a line at t
 count, closed at first, and open or closed as you
 leave it for the page's life. Needs you's count and the badge leave it out. Open, the line has **Clear all**, and each
 row shows the kind the model gave ("a newsletter", "a sales follow-up") in place of the first words, with **Needs
-me** beside its **Clear**. Needs me brings the thread back up to Needs you, in every window, until a newer email of it
-counts, which is judged afresh. Needs me and Clear all act only on a thread whose row is still the email shown, and
-Clear all clears it only up to that email, so one that came since stays. `needs-you.email` then ends with a *Not for
-you* part: each thread's subject, conversation id and kind. With this setting, the TL;DR's or the Agents part off,
-nothing is judged and every thread is in Needs you; the verdicts kept fold their threads again when it is back on
+me** beside its **Clear**. An email that a rule of your own words says doesn't matter to you goes there as "by your
+rule", unless another email of its thread waits for you
+([note 612](../../docs/notes/612-needs-you.in-your-own-words.md)). Needs me brings the thread back up to Needs you, in
+every window, until a newer email of it counts, which is judged afresh. Needs me and Clear all act only on a thread
+whose row is still the email shown, and Clear all clears it only up to that email, so one that came since stays.
+`needs-you.email` then ends with a *Not for you* part: each thread's subject, conversation id and kind. With this
+setting, the TL;DR's or the Agents part off, nothing is judged and every thread is in Needs you; the verdicts kept fold
+their threads again when it is back on
 ([note 610](../../docs/notes/610-needs-you.rules.md)). Where the Agents part ran the TL;DR on Codex, because the
 machine has no Claude, those counts carry `.codex`: `email.toYou.codex.down.<kind>`, `email.toYou.codex.up`,
 `email.toYou.codex.back` ([note 631](../../docs/notes/631-needs-you.on-codex.md)).

@@ -28,6 +28,14 @@ test('post sends json, 204 is null', async () => {
   assert.strictEqual(fetch.calls[0].init.headers['Content-Type'], 'application/json');
 });
 
+test('del deletes, with no body, and says when there was nothing', async () => {
+  const fetch = fakeFetch([new Response(null, { status: 204 }), json(404, { error: { code: 'ErrorItemNotFound' } })]);
+  const g = createGraph({ tokens: tokens(), fetch });
+  assert.strictEqual(await g.del('/me/events/x'), null);
+  assert.deepStrictEqual([fetch.calls[0].init.method, fetch.calls[0].init.body], ['DELETE', undefined]);
+  await assert.rejects(g.del('/me/events/x'), (e) => e.status === 404);
+});
+
 test('action posts with no body', async () => {
   const fetch = fakeFetch([new Response(null, { status: 204 })]);
   const g = createGraph({ tokens: tokens(), fetch });

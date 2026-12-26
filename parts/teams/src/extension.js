@@ -13,7 +13,7 @@ const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
-const { fromPerson, hideRecord, tldrMessages, lastOfHis, moreThanThanks, reasonOf, asksQuestion, nameCalls, tldrOf: recordTldr, later, readTo, mentionOver, lateBy, clearedAll } = require('./needsYou');
+const { fromPerson, hideRecord, tldrMessages, lastOfHis, marksOf, beneath, rowRecord, reasonOf, nameCalls, tldrOf: recordTldr, later, readTo, mentionOver, lateBy, clearedAll } = require('./needsYou');
 const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
 const { createCounts } = require('./counts');
 const { Sidebar } = require('./sidebar');
@@ -31,6 +31,7 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 const { readMeetings, dayBounds, remindBounds, onDay, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('./calendar');
 const { createCalendarTab, VIEW_TYPE: CALENDAR_VIEW } = require('./calendarTab');
 const { createNewMeeting, canCreate, readRoomAnswers } = require('./newMeeting');
+const { createTimeOff } = require('./timeOff');
 const { createReminderStore } = require('./reminderStore');
 const { createReminderHost } = require('./reminderHost');
 const { bellOf } = require('./reminders');
@@ -836,6 +837,16 @@ function activate(context, deps = {}) {
     openOutside: (url) => openOutside(url), warn: (text) => { vscode.window.showWarningMessage(text); },
     changed: () => { calendarTab.refresh(); calendarPoller.kick(); },
     refused: () => { createRefused = lastToken; calendarTab.redraw(); } });
+  // The tab's days off and holidays (note 314), from the company's own program, which Agentic Works offers when the company
+  // file names one
+  const timeOffUse = context.services ? context.services.use('timeOff') : undefined;
+  if (timeOffUse) context.subscriptions.push(timeOffUse, timeOffUse.onDidChange(() => timeOff.send()));
+  const timeOff = createTimeOff({ program: () => timeOffUse && timeOffUse.value, state: context.globalState, graph: { get: (p) => g.get(p), post: (p, b) => g.post(p, b), del: (p) => g.del(p) }, log, now, me: () => (s.me && s.me.id) || null,
+    canBlock: () => newMeeting.mode() === 'here',
+    ask: async (text, detail, yes) => (await vscode.window.showWarningMessage(text, { modal: true, detail }, yes)) === yes,
+    offer: async (text, button) => (await vscode.window.showWarningMessage(text, button)) === button,
+    info: (text) => { vscode.window.showInformationMessage(text); }, warn: (text) => { vscode.window.showWarningMessage(text); },
+    openOutside: (url) => openOutside(url), changed: () => { calendarTab.refresh(); calendarPoller.kick(); } });
   /** The meetings he organizes that aren't over, with their rooms' answers: read only when there are any. */
   async function withRooms(meetings, range) {
     if (!meetings.some((m) => m.response === 'organizer' && m.place && m.end > now())) return meetings;
@@ -856,7 +867,7 @@ function activate(context, deps = {}) {
         return null;
       }
     },
-    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinClicked(id), newMeeting, bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
+    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinClicked(id), newMeeting, timeOff, bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
   /** 'allowed' | 'notAsked' | 'asking' | 'refused' | 'noAccess'. A 403 with Agentic Works' own app means the grant was
    *  taken back: Allow calendar again; with a company app or the token file, that way's no-access line. */
   function calendarAccess() {
@@ -886,8 +897,8 @@ function activate(context, deps = {}) {
       cal.error = COULDNT_REFRESH; sendCalendar(); return;
     }
     if (g0 !== gen) return;
-    // Today shows the day's; the reminders get the whole read (note 313)
-    Object.assign(cal, { meetings: onDay(all, at), remind: all, day: localDay(at), error: null });
+    // Today shows the day's; the reminders get the whole read (note 313), without his own days off (note 314)
+    Object.assign(cal, { meetings: onDay(all, at), remind: all.filter((m) => !timeOff.isBlock(m.id)), day: localDay(at), error: null });
     sendCalendar();
     remindTick();
   }
@@ -1107,9 +1118,9 @@ function activate(context, deps = {}) {
     const replies = await api.postReplies(g, c.teamId, c.channelId, c.postId, { top: 20 });
     const { posts } = await api.channelMessages(g, c.teamId, c.channelId, { top: 20 });
     // the posts only, not their replies: a reply of his under another post doesn't answer (note 620's known limits)
-    const his = replies.concat(posts).filter((m) => fromPerson(m) && m.from.user.id === me.id).map((m) => m.createdDateTime);
-    const newest = his.reduce((a, t) => (!a || Date.parse(t) > Date.parse(a) ? t : a), null);
-    if (newest) needs.channelAnswered(c.key, c.messageId, newest, alive);
+    const his = (list) => list.filter((m) => fromPerson(m) && m.from.user.id === me.id).map((m) => m.createdDateTime).reduce(later, null);
+    const post = his(posts), newest = later(his(replies), post);
+    if (newest) needs.channelAnswered(c.key, c.messageId, newest, alive, post);
   }
   async function pollMentions() {
     if (!channelsOn()) return;
@@ -1127,10 +1138,13 @@ function activate(context, deps = {}) {
     if (mentions.flagged().join() !== before) sidebar.update({ teams: teamRows() });
     // the channel rows, one at a time. As a chat's read in pollChats: throttled, Microsoft out of reach, or the sign-in
     // lost stops the rest, and the pass fails once the check in flight ends; any other failure skips only its channel,
-    // logged unless it is one he can't read any more or that is gone (403, 404)
-    const toCheck = claimed ? needs.channelsToCheck() : [];
-    let stop = null;
-    for (const c of toCheck) {
+    // logged unless it is one he can't read any more or that is gone (403, 404). One that goes may leave the row to one
+    // from before it (note 612), which is checked in the same pass
+    const checked = new Set(), idOf = (c) => `${c.key} ${c.messageId}`;
+    const unchecked = () => (claimed ? needs.channelsToCheck().filter((c) => !checked.has(idOf(c))) : []);
+    let toCheck = unchecked(), stop = null;
+    while (toCheck.length) {
+      const c = toCheck.shift(); checked.add(idOf(c));
       // channels refused meanwhile (the first pass starts with the teams list) leave the rows unchecked: a login without
       // the channel permissions is refused (403) as a team he left would be, and would take out every window's rows
       if (g0 !== gen || !channelsOn()) break;
@@ -1138,6 +1152,7 @@ function activate(context, deps = {}) {
         if (stopsReads(e)) { stop = e; break; }
         if (!(e && (e.status === 403 || e.status === 404))) log(e);
       }
+      if (!toCheck.length) toCheck = unchecked();
     }
     needs.render();
     if (stop) throw stop;
@@ -1227,10 +1242,12 @@ function activate(context, deps = {}) {
     if (!alive()) return gone();
     // the Agents part ships apart from Teams: an answer is kept only in the shape the folder's TL;DRs are drawn in
     if (!tldrShape(answer)) { unjudged('failed'); return { none: 'an answer of another shape' }; }
-    const verdict = judge ? verdictOf(item, answer, messages, read, me.id) : null;
+    const verdict = judge ? verdictOf(item, answer, read, me.id) : null;
+    // a rule of his own words lets that message go (note 612): what the run read under it goes with its verdict
+    const under = verdict && verdict.kind === 'yourRule' ? beneath(read, me.id, item, needsStore.since(), hideShort) : null;
     // not kept (the sign-in lost meanwhile, so no row shows, or a write the folder refuses): the run failed, and the
     // same newest message is tried again after ten minutes
-    if (!needs.keepTldr(item.key, answer, alive, verdict)) { unjudged('failed'); return { none: 'not kept' }; }
+    if (!needs.keepTldr(item.key, answer, alive, verdict, under)) { unjudged('failed'); return { none: 'not kept' }; }
     // asked to judge, and no verdict kept: the message that put the row there not read whole, or none this build keeps
     if (judge && !verdict) {
       if (answer.unjudged === 'not read') unjudged('notRead');
@@ -1240,21 +1257,15 @@ function activate(context, deps = {}) {
   }
   /**
    * A run's verdict as the record keeps it (note 610): `asks` and `kind` as the Agents part answered them, `for` the
-   * time of the message that put the row there, `at` when the answer was made, and `question`, whether a question of
-   * theirs keeps the row up whatever the verdict (asksQuestion): in a one-to-one, in any of the messages the run read;
-   * for an @mention, in that message; else none. `more` is there, true, for a one-to-one's thanks that isn't all he has
-   * to read there (moreThanThanks), by what the run `read`. Null for an answer with no verdict, or one not of the shape this build
-   * keeps.
+   * time of the message that put the row there, `at` when the answer was made, and, by the messages the run `read`, what
+   * else has a say in where the row goes (marksOf). Null for an answer with no verdict, or one not of the shape this
+   * build keeps.
    */
-  function verdictOf(item, answer, messages, read, meId) {
+  function verdictOf(item, answer, read, meId) {
     const v = answer.verdict;
     if (!v || typeof v !== 'object') return null;
-    const reason = messages.find((m) => m.reason === true);
-    const question = item.rule === 'oneOnOne' ? messages.some((m) => asksQuestion(m.text))
-      : (item.rule === 'groupMention' || item.rule === 'channelMention') && !!reason && asksQuestion(reason.text);
-    const kept = Object.assign({ asks: v.asks, kind: v.kind, for: item.at, at: answer.at, question }, answer.by === undefined ? null : { by: answer.by });
-    if (item.rule === 'oneOnOne' && kept.kind === 'thanks'
-      && moreThanThanks(read, meId, { id: item.reasonId, read: item.record.read, verdict: item.record.verdict })) kept.more = true;
+    const kept = Object.assign({ asks: v.asks, kind: v.kind, for: item.at, at: answer.at }, marksOf(read, meId, item, v.kind, hideShort),
+      answer.by === undefined ? null : { by: answer.by });
     return verdictShape(kept) ? kept : null;
   }
   /** A chat's newest 50 messages; a channel's post that mentions him, and its newest 50 replies. */
@@ -1276,10 +1287,13 @@ function activate(context, deps = {}) {
    */
   function tldrOf(key) {
     if (!tldrOn() || !s.me || needsStore.accountId() !== s.me.id) return null;
-    const r = needsStore.get(key);
-    // also once its row has left because he read it (note 620, "One alert"): the chat he has just opened keeps it
-    const why = r && reasonOf(Object.assign({}, r, { done: null }), { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
-    return why ? recordTldr(r, why.message) : null;
+    const stored = needsStore.get(key);
+    // also once its row has left because he read it (note 620, "One alert"): the chat he has just opened keeps it. The
+    // row's own, where a rule of his own words let a newer message go (note 612); and that message's, read by itself
+    const unread = (x) => Object.assign({}, x, { done: null }), r = stored && Object.assign(unread(stored), { aside: unread(stored.aside) });
+    const row = r && foldOn() ? rowRecord(r) : r;
+    const why = row && reasonOf(row, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
+    return why ? recordTldr(row, why.message) : null;
   }
   /**
    * The TL;DRs in the files an agent reads (note 630), at each render of Needs you: after a change of its folder (this

@@ -63,7 +63,7 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
-assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null,
+assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
   version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: {} });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
@@ -94,6 +94,27 @@ assert.deepStrictEqual(min.notes, []);
     assert.deepStrictEqual([r.company.topic, r.notes], [want, [note]], JSON.stringify(topic));
   }
   assert.deepStrictEqual(read({ name: 'T', topic: { rule: 'r'.repeat(500) } }).company.topic, { rule: 'r'.repeat(500), words: 0 }, '500 characters is not too many');
+}
+// needsYou: the company's rule for Needs you, words the model that sorts Teams and Email goes by (note 612). A bad one is
+// dropped with a note; the rest of the file loads
+{
+  const rule = 'All-hands mail is an announcement.', needsYou = (v) => { const r = read({ name: 'T', needsYou: v }); return [r.ok, r.company.needsYou, r.notes]; };
+  assert.deepStrictEqual(needsYou({ rule }), [true, { rule }, []]);
+  assert.deepStrictEqual(needsYou({ rule: `  ${rule}\n` }), [true, { rule }, []], 'trimmed');
+  assert.deepStrictEqual(needsYou({ rule: `${rule}\n\tMail from Payroll matters.` }), [true, { rule: `${rule}\n\tMail from Payroll matters.` }, []], 'more than one line');
+  assert.deepStrictEqual(needsYou({ rule: 'r'.repeat(1000) }), [true, { rule: 'r'.repeat(1000) }, []], '1,000 characters is not too many');
+  for (const none of [undefined, null, {}]) assert.deepStrictEqual(needsYou(none), [true, null, []], JSON.stringify(none));
+  const bad = 'needsYou.rule: must be text of 1 to 1000 characters; it is ignored';
+  for (const [v, note] of [['x', 'needsYou: must be an object; it is ignored'], [[rule], 'needsYou: must be an object; it is ignored'],
+    [{ rule: '' }, bad], [{ rule: ' \n ' }, bad], [{ rule: 'r'.repeat(1001) }, bad], [{ rule: 7 }, bad], [{ rule: null }, bad]]) {
+    const r = read({ ...EXAMPLE, needsYou: v });
+    assert.deepStrictEqual([r.ok, r.company.name, r.company.needsYou, r.notes], [true, EXAMPLE.name, null, [note]], JSON.stringify(v));
+  }
+  // of the control characters, only a tab and a line break
+  for (let c = 0; c < 128; c++) {
+    const it = `a${String.fromCharCode(c)}b`, text = c === 9 || c === 10 || (c > 31 && c < 127);
+    assert.deepStrictEqual(needsYou({ rule: it }), text ? [true, { rule: it }, []] : [true, null, [bad]], JSON.stringify(it));
+  }
 }
 // skillPack: the pack new chats start with (note 251), one of SKILL_PACK_IDS. A bad value is dropped with a note.
 {
@@ -130,6 +151,21 @@ assert.deepStrictEqual(min.notes, []);
     assert.strictEqual(r.notes.length, 1, JSON.stringify(r.notes));
     assert.ok(r.notes[0].startsWith(note), r.notes[0]);
   }
+// teams.timeOff: what the company files days off in, its name and its program (note 314); a bad one goes, and leaves the rest
+{
+  const t = read({ name: 'T', teams: { timeOff: { name: ' Acme HR ', command: ['~/.local/bin/acme-hr', 'time-off'], other: 1 } } });
+  assert.deepStrictEqual([t.company.teams, t.notes], [{ timeOff: { name: 'Acme HR', command: ['/h/.local/bin/acme-hr', 'time-off'] } }, []]);
+  assert.deepStrictEqual(read({ name: 'T', teams: { timeOff: null } }).notes, []);
+  const command = ['/bin/x'];
+  for (const [timeOff, note] of [
+    ['Acme HR', 'teams.timeOff:'], [{ command }, 'teams.timeOff:'], [{ name: ' ', command }, 'teams.timeOff:'], [{ name: 'x'.repeat(41), command }, 'teams.timeOff:'],
+    [{ name: 'Acme HR' }, 'teams.timeOff.command:'], [{ name: 'Acme HR', command: [] }, 'teams.timeOff.command:'], [{ name: 'Acme HR', command: ['/bin/x', 7] }, 'teams.timeOff.command:'],
+    [{ name: 'Acme HR', command: ['acme-hr'] }, 'teams.timeOff.command[0]:'],
+  ]) {
+    const r = read({ name: 'T', teams: { rooms: 'Room-', timeOff } });
+    assert.deepStrictEqual([r.company.teams, r.notes.length, r.notes[0].startsWith(note)], [{ rooms: 'Room-' }, 1, true], JSON.stringify([timeOff, r.notes]));
+  }
+}
 // teams.rooms: how the names of the company's meeting rooms start (note 313); a bad one goes, and leaves codeCommand
 {
   assert.deepStrictEqual([read({ name: 'T', teams: { rooms: ' Room- ' } }).company.teams, read({ name: 'T', teams: { rooms: 'Room-' } }).notes], [{ rooms: 'Room-' }, []]);

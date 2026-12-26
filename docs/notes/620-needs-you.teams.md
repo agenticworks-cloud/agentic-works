@@ -672,7 +672,9 @@ messages it was for.
   ([note 610](610-needs-you.rules.md), *Which rows go to the fold*), an earlier @mention with a question mark in it,
   and one he said Needs me for. A run judges only the newest message, and its verdict takes the place of the one
   before, so the record keeps the time of the latest that asked (`asked`). The row is where its latest verdict puts it:
-  it can wait in *Not for you*.
+  it can wait in *Not for you*. *(Since [note 612](612-needs-you.in-your-own-words.md), the record also keeps the
+  messages that newer ones replaced, ten at most, whether he has a rule or not: when a rule of his own words lets the
+  newest go, the row is again what it was for before.)*
 - **An answer he gives on his phone** ends an ask in a one-to-one also when they have written again before the next
   poll: while an ask waits there, a new last message has the chat read once. The list alone has only that last
   message.
@@ -779,7 +781,8 @@ That day 14 one-to-one messages had come in, 7 had gone to *Not for you*, and 6 
 **The rules** *(Sean)*:
 
 1. **A one-to-one stays in Needs you, with the badge, until he has read it.** Only a plain thanks or ok still goes to
-   *Not for you* ([note 610](610-needs-you.rules.md), *Which rows go to the fold*).
+   *Not for you* ([note 610](610-needs-you.rules.md), *Which rows go to the fold*). *(Since, also what a rule of his own
+   words says doesn't matter: [note 612](612-needs-you.in-your-own-words.md).)*
 2. **A chat on screen isn't read until he goes to it,** by a click in it or on its tab; group chats too. Until then it
    is bold, its row stays, and whoever wrote doesn't see "Seen".
 3. **The model also sees his own last message.** Something he asked for that has come can then count as waiting on
@@ -820,8 +823,9 @@ Reading still ends the alert of a message that asks nothing (*One alert*, above)
    |                             | [yes: it stays until he answers or clears it]
 ```
 
-**Where it is:** `needsYou.js`: `mayFold` and `rowPlace` (the fold), `moreThanThanks`, `lastOfHis`. `conversation.js`:
-`maybeMarkRead` and `tellOpened`. In the Agents part, `itemLines.js`'s `prompt`.
+**Where it is:** `needsYou.js`: `mayFold` and `rowPlace` (the fold), `marksOf` (what a verdict is kept with; before note
+612, `moreThanThanks`), `lastOfHis`. `conversation.js`: `maybeMarkRead` and `tellOpened`. In the Agents part,
+`itemLines.js`'s `prompt`.
 
 **Known limits:**
 

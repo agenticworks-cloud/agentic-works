@@ -82,6 +82,21 @@
       "command": "agenticWorks.markdownPreview",
       "title": "Preview",
       "category": "Agentic Works"
+    },
+    {
+      "command": "agenticWorks.enterFullScreen",
+      "title": "Full Screen",
+      "category": "Agentic Works"
+    },
+    {
+      "command": "agenticWorks.exitFullScreen",
+      "title": "Exit Full Screen",
+      "category": "Agentic Works"
+    },
+    {
+      "command": "agenticWorks.escFullScreen",
+      "title": "Exit Full Screen (Esc)",
+      "category": "Agentic Works"
     }
   ],
   "menus": {
@@ -102,6 +117,16 @@
         "command": "agenticWorks.markdownPreview",
         "when": "activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i",
         "group": "navigation@90000"
+      },
+      {
+        "command": "agenticWorks.enterFullScreen",
+        "when": "!agenticWorks.off && !inZenMode && !isAuxiliaryWindowFocusedContext && activeCustomEditorId == 'imagePreview.previewEditor'",
+        "group": "navigation@99"
+      },
+      {
+        "command": "agenticWorks.exitFullScreen",
+        "when": "!agenticWorks.off && inZenMode && !isAuxiliaryWindowFocusedContext && activeCustomEditorId == 'imagePreview.previewEditor'",
+        "group": "navigation@99"
       }
     ],
     "commandPalette": [
@@ -156,9 +181,28 @@
       {
         "command": "agenticWorks.markdownPreview",
         "when": "false"
+      },
+      {
+        "command": "agenticWorks.enterFullScreen",
+        "when": "false"
+      },
+      {
+        "command": "agenticWorks.exitFullScreen",
+        "when": "false"
+      },
+      {
+        "command": "agenticWorks.escFullScreen",
+        "when": "false"
       }
     ]
   },
+  "keybindings": [
+    {
+      "command": "agenticWorks.escFullScreen",
+      "key": "escape",
+      "when": "!agenticWorks.off && agenticWorks.fullScreen && inZenMode && !inQuickOpen && !isAuxiliaryWindowFocusedContext && activeCustomEditorId == 'imagePreview.previewEditor'"
+    }
+  ],
   "views": {
     "perch": [
       {

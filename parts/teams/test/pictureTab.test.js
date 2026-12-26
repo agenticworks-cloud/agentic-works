@@ -2,7 +2,7 @@
 // A picture's tab (src/pictureTab.js) against a fake editor area, whose groups expand and come back, and whose layout's
 // sizes read, as VS Code 1.148's do (tried live, 2026-12-24).
 const test = require('node:test'); const assert = require('node:assert');
-const { createPictureTabs, total } = require('../src/pictureTab');
+const { createPictureTabs } = require('../src/pictureTab'); const { total } = require('../src/editorArea');
 
 const uri = (p) => ({ fsPath: p, toString: () => 'file://' + p });
 const PIC = uri('/tmp/agentic-works-files-a/pic.png'), PIC2 = uri('/tmp/agentic-works-files-b/two.png');
@@ -99,6 +99,14 @@ test('a second picture opened from the chat while the first is expanded: still e
     await a.pictures.close(PIC);
     assert.deepStrictEqual([a.expanded, a.tabs()], [null, []]);
   }
+});
+
+test('the window made wider between two pictures, then the others brought back by him: Close only closes it', async () => {
+  const a = area();
+  await a.open(); a.width = 1300; await a.open(PIC2); a.doubleClick();
+  const before = a.toggles;
+  await a.pictures.close(PIC2);
+  assert.deepStrictEqual([a.expanded, a.toggles], [null, before], 'nothing expands, even for a moment');
 });
 
 test('the others back with the second picture, then expanded by him: the first one\'s Close leaves it so', async () => {

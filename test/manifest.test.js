@@ -257,7 +257,7 @@ test('real tree builds', () => {
     const entries = m.contributes.menus.commandPalette.filter((e) => e.command === command);
     assert.ok(entries.length && entries.every((e) => e.when.startsWith(want)), `${command} gated by ${want}`);
   }
-  for (const k of m.contributes.keybindings) assert.ok(switches.some((s) => k.when.startsWith(s)), JSON.stringify(k));
+  for (const k of m.contributes.keybindings) assert.ok((/^agenticWorks\./.test(k.command) ? ['!agenticWorks.off'] : switches).some((s) => k.when.startsWith(s)), JSON.stringify(k));
   // Every path in contributes points into a part, or Agentic Works' own media/ for its walkthrough, and exists on disk.
   const pathKeys = new Set(['icon', 'path', 'image', 'markdown', 'svg', 'light', 'dark']);
   const walk = (v) => {
@@ -379,13 +379,32 @@ test('a Markdown file\'s tab row says Edit on its rendered page and Preview on i
   // entries: only what ends every row comes after (VS Code's Split Editor is at 100000), so the two words end at one
   // spot and a second click there switches back. Before VS Code's icons (they are at 1 and 2) the row moved under the
   // pointer: after a click on Edit the pointer was on VS Code's Open Preview to the Side.
-  assert.deepStrictEqual(m.contributes.menus['editor/title'].filter((e) => /^agenticWorks\./.test(e.command)), [
+  assert.deepStrictEqual(m.contributes.menus['editor/title'].filter((e) => /^agenticWorks\.markdown/.test(e.command)), [
     { command: 'agenticWorks.markdownEdit', when: "activeCustomEditorId == 'vscode.markdown.preview.editor' && !activeCustomEditorTextDiff", group: 'navigation@90000' },
     { command: 'agenticWorks.markdownPreview', when: 'activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i', group: 'navigation@90000' },
   ]);
   for (const id of ['agenticWorks.markdownEdit', 'agenticWorks.markdownPreview']) {
     assert.deepStrictEqual(m.contributes.menus.commandPalette.filter((e) => e.command === id), [{ command: id, when: 'false' }], `${id} hidden from the palette`);
   }
+});
+
+// note 115: in words, as Edit and Preview are; Esc is a command of its own, as a command's key is written beside its
+// words, over a second line
+test('a picture has Full Screen in its tab row, or the way out of it, and Esc leaves it', () => {
+  const m = buildManifest(root), picture = "activeCustomEditorId == 'imagePreview.previewEditor'", mine = (e) => /FullScreen$/.test(e.command);
+  assert.deepStrictEqual(m.contributes.commands.filter(mine), [
+    { command: 'agenticWorks.enterFullScreen', title: 'Full Screen', category: 'Agentic Works' },
+    { command: 'agenticWorks.exitFullScreen', title: 'Exit Full Screen', category: 'Agentic Works' },
+    { command: 'agenticWorks.escFullScreen', title: 'Exit Full Screen (Esc)', category: 'Agentic Works' },
+  ]);
+  assert.deepStrictEqual(m.contributes.menus['editor/title'].filter(mine), [
+    { command: 'agenticWorks.enterFullScreen', when: `!agenticWorks.off && !inZenMode && !isAuxiliaryWindowFocusedContext && ${picture}`, group: 'navigation@99' },
+    { command: 'agenticWorks.exitFullScreen', when: `!agenticWorks.off && inZenMode && !isAuxiliaryWindowFocusedContext && ${picture}`, group: 'navigation@99' },
+  ]);
+  assert.deepStrictEqual(m.contributes.keybindings.filter(mine), [
+    { command: 'agenticWorks.escFullScreen', key: 'escape', when: `!agenticWorks.off && agenticWorks.fullScreen && inZenMode && !inQuickOpen && !isAuxiliaryWindowFocusedContext && ${picture}` },
+  ], 'not while the Command Palette is open: Esc closes that');
+  assert.deepStrictEqual(m.contributes.menus.commandPalette.filter(mine).map((e) => e.when), ['false', 'false', 'false']);
 });
 
 test('the Get started walkthrough: Agentic Works\' own, each part\'s step shown only while it is on, every page and button real', () => {

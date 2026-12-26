@@ -13,8 +13,8 @@ const { readCodexUsage } = require('./codexMeter');
 const { sdkClaude, onPath, terminalRun } = require('./binaries');
 const { readSecretFile, anthropicKeyFile } = require('./claudeConnections');
 const { isDefaultFolder, writeAtomic } = require('./profileFolder');
-const { cloudSwitches } = require('./gateway');
-const { SIGN_IN_CLEARS, SIGN_IN_REMOVES } = require('./profileLaunch');
+const { cloudSwitches, HEADERS_VAR, SIGN_IN_CLEARS } = require('./gateway');
+const { SIGN_IN_REMOVES } = require('./profileLaunch');
 const Share = require('./usageShare');
 const SignInBrowser = require('./signInBrowser');
 const SignInProgram = require('./signInProgram');
@@ -23,31 +23,42 @@ const CACHE_KEY = 'perch.meter.limits';    // where ~/.claude's reading was kept
 const CODEX_SECRET = 'perch.codex.apiKey';   // where an earlier build kept the OpenAI key, in VS Code's secret storage (moveCodexKey)
 const POLL_RETRY_MS = Share.RETRY_MS;  // fast retry until the first successful fetch, by any window
 const LOGIN_WAIT_MS = 15 * 60000;      // how long a login is waited for
-// a sign-in's Bedrock and Vertex, off: a claude on either does not sign in to a claude.ai login (R83). A sign-out has every
-// cloud off (logoutRun)
-const OFF_CLOUDS = { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0' };
-// for `claude --settings`, which ranks above the user's settings files: env.CLAUDE_CODE_USE_BEDROCK=1 in ~/.claude/settings.json
-// is applied over the process's environment, and so would a Vertex switch there be
-const SIGN_IN_SETTINGS = JSON.stringify({ env: OFF_CLOUDS });
+// what a sign-in sets. Bedrock and Vertex, off: a claude on either does not sign in to a claude.ai login (R83). A sign-out
+// has every cloud off (logoutRun). The machine's own request headers, blanked: as it ends, a sign-in asks Anthropic what the
+// account may use, and would send them along (tried with 2.1.321), a gateway's key among them
+const SIGN_IN_SETS = { CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: '0', [HEADERS_VAR]: '' };
 /** A sign-in for `email` that opens as before (note 230, "Where a sign-in opens"): the account to sign in as, and what to do if another is there. */
 const asBefore = (email) => `Perch: sign in as ${email}. If claude.ai in your browser is signed in as another account, log out there first, or open the link the terminal shows in a private window.`;
 const unref = (t) => { if (t && typeof t.unref === 'function') t.unref(); return t; };
 /** A Claude Code folder as a sign-in is kept by: '' for ~/.claude (no CLAUDE_CONFIG_DIR), else its full path. */
 const folderKey = (claudeDir) => (!claudeDir || isDefaultFolder(claudeDir) ? '' : path.resolve(claudeDir));
 /**
+ * Where a sign-in or a sign-out in `claudeDir` looks for Anthropic Console accounts, as its settings say it. Claude Code
+ * keeps the one its /login saves in ~/.config/anthropic, whatever CLAUDE_CONFIG_DIR says: a sign-in takes it away, and a
+ * sign-out ends it at Anthropic too (tried with 2.1.321), so a `claude` in a terminal that runs on it would be signed out.
+ * So for a folder of its own it is that folder, where there is none. ~/.claude's sign-in is that `claude`'s own.
+ */
+const consoleAccountsIn = (claudeDir) => (folderKey(claudeDir) ? { ANTHROPIC_CONFIG_DIR: claudeDir } : {});
+/**
+ * A sign-in's `--settings`, which rank above the user's settings files: env.CLAUDE_CODE_USE_BEDROCK=1 in
+ * ~/.claude/settings.json is applied over the process's environment, and so would a Vertex switch or a header there be.
+ * Where it looks for Console accounts is said here alone: macOS cuts a typed line at 1,024 bytes until the shell reads it.
+ */
+const signInSettings = (claudeDir) => JSON.stringify({ env: Object.assign({}, SIGN_IN_SETS, consoleAccountsIn(claudeDir)) });
+/**
  * What a sign-in's terminal changes in the environment it inherits (login: its typed line and the terminal's own, both
  * from these values), and a sign-out's run, which changes more (logoutRun); null takes a name out, '' would set it. What
  * a sign-in's process runs without (SIGN_IN_REMOVES, R34) taken out; CLAUDE_CONFIG_DIR as the profile's process gets it,
  * to the letter, as on macOS the login's Keychain item is named from that string: a folder of its own as given, and for
  * ~/.claude this process's own, as that profile's process inherits it, else taken out (R79; R39, open, decides both
- * alike); Bedrock and Vertex off.
+ * alike); Bedrock and Vertex off, and no request headers of the machine's own (SIGN_IN_SETS).
  */
 function signInEnv(claudeDir) {
   const env = {};
   for (const k of SIGN_IN_REMOVES) env[k] = null;
   const inherited = process.env.CLAUDE_CONFIG_DIR;
   env.CLAUDE_CONFIG_DIR = folderKey(claudeDir) ? claudeDir : typeof inherited === 'string' ? inherited : null;
-  return Object.assign(env, OFF_CLOUDS);
+  return Object.assign(env, SIGN_IN_SETS);
 }
 /** A reading as the file shares it, taken into a window's own (the window's, or a folder's): what it shows and waits by. */
 function adopt(r, s) {
@@ -674,7 +685,7 @@ class MeterHost {
         }
       }
       const env = signInEnv(claudeDir);
-      const run = terminalRun(program, ['--settings', SIGN_IN_SETTINGS, 'auth', 'login'].concat(email ? ['--email', email] : []), process.platform, catcher ? Object.assign({}, env, { BROWSER: catcher.helper }) : env);
+      const run = terminalRun(program, ['--settings', signInSettings(claudeDir), 'auth', 'login'].concat(email ? ['--email', email] : []), process.platform, catcher ? Object.assign({}, env, { BROWSER: catcher.helper }) : env);
       if (catcher) run.options.env = env;   // BROWSER on the typed line alone: the terminal's shell outlives the sign-in
       const terminal = vscode.window.createTerminal(Object.assign({ name: 'Claude login' }, run.options));
       terminal.show();
@@ -703,9 +714,10 @@ class MeterHost {
    * sign-in runs (loginProgram), in a sign-in terminal's environment (signInEnv), and, as the profile's process has them,
    * the keys and token blanked (SIGN_IN_CLEARS) and every cloud off, with Claude Code's own gateway (cloudSwitches), in
    * its settings too. With one of those on, exported or in ~/.claude/settings.json, Claude Code says it has logged out,
-   * but only forgets the login: it isn't revoked, and stays good at Anthropic (tried with 2.1.321). `{ argv, env }`, env
-   * whole, for a run without a shell; null when there is no program. ~/.claude is signed in and out by its own Sign In
-   * only, and a folder that is a link is never signed out through it (R58): asked for either, this throws.
+   * but only forgets the login: it isn't revoked, and stays good at Anthropic (tried with 2.1.321). The machine's Console
+   * account is left alone (consoleAccountsIn). `{ argv, env }`, env whole, for a run without a shell; null when there is no
+   * program. ~/.claude is signed in and out by its own Sign In only, and a folder that is a link is never signed out
+   * through it (R58): asked for either, this throws.
    */
   logoutRun(claudeDir) {
     if (!folderKey(claudeDir)) throw new Error('~/.claude is never signed out here.');
@@ -714,10 +726,10 @@ class MeterHost {
     if (link) throw new Error(`${claudeDir} is a link: it is never signed out through it.`);
     const program = this.loginProgram();
     if (!program) return null;
-    const env = Object.assign({}, process.env), off = cloudSwitches(false);
+    const env = Object.assign({}, process.env), sets = Object.assign(cloudSwitches(false), consoleAccountsIn(claudeDir));
     for (const [k, v] of Object.entries(signInEnv(claudeDir))) { if (v === null) delete env[k]; else env[k] = v; }
     for (const k of SIGN_IN_CLEARS) env[k] = '';
-    return { argv: [program, '--settings', JSON.stringify({ env: off }), 'auth', 'logout'], env: Object.assign(env, off) };
+    return { argv: [program, '--settings', JSON.stringify({ env: sets }), 'auth', 'logout'], env: Object.assign(env, sets) };
   }
 
   /**

@@ -38,6 +38,15 @@ const PACKS = [
     repo: 'agenticworks-cloud/trivialpowers', entry: 'trivialpowers:using-superpowers', phases: true,
     codex: { plugin: 'superpowers', marketplace: 'superpowers-dev', repo: 'agenticworks-cloud/trivialpowers', entry: 'superpowers:using-superpowers' } },
 ];
+// What each pack is, against the others (Sean, 2026-12-26): on a chat's card, for the row the pointer is on, and in the
+// Get started step. The card has room for about three lines of 47 characters.
+const ABOUT = {
+  tstack: 'The lightest. A playbook for each request, as in pstack, but no spec or plan files, and the test comes after the fix.',
+  pstack: "A playbook for each request, and no waiting for your OK. Unlike tstack, a bug fix starts with a failing test where that's quick.",
+  superpowers: 'Design, plan, build, finish. Unlike pstack, it waits for your OK on the design and the plan, and every change starts with a test.',
+  trivialpowers: 'The fullest. Superpowers, but the design has diagrams and is kept up to date during the build and indexed.',
+  [NONE]: 'No pack. The agent works its own way, with just your own skills and rules.',
+};
 
 const byId = id => PACKS.find(p => p.id === id) || null;
 const isPack = id => id === NONE || !!byId(id);
@@ -226,4 +235,4 @@ function newChatPack({ pick, under, company } = {}) {
   return { pack: co, gaveWay: true };
 }
 
-module.exports = { PACKS, NONE, isPack, baseOf, samePlugin, codexSkillsOverride, hookCommand, newChatPack, TSTACK_RULES, TELL_RULES_ON, TELL_RULES_OFF, TELL_RULES, GAVE_WAY, packOfPlugin, claudeSettings, codexOverride, loadedPacks, parseList, readList, installArgs, codexInstallArgs, disableArgs, codexOffId, setPluginEnabled, TELL_OFF, TELL_ON };
+module.exports = { PACKS, NONE, ABOUT, isPack, baseOf, samePlugin, codexSkillsOverride, hookCommand, newChatPack, TSTACK_RULES, TELL_RULES_ON, TELL_RULES_OFF, TELL_RULES, GAVE_WAY, packOfPlugin, claudeSettings, codexOverride, loadedPacks, parseList, readList, installArgs, codexInstallArgs, disableArgs, codexOffId, setPluginEnabled, TELL_OFF, TELL_ON };

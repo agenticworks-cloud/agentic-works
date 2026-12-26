@@ -89,6 +89,7 @@ Two homes, by what they hold *(the split is my call; Sean approved the plan)*:
 | `~/.jay/refresh.lock` | `~/.local/share/agentic-works/jira/refresh.lock` | one window at a time refreshes a token file | Jira |
 | `~/.cache/perch/handoff/` | `~/.cache/agentic-works/handoff/` | chats' handoffs | Agents |
 | none; it was never elsewhere | `~/.cache/agentic-works/tldr/` | the folder that the TL;DR runs work in (note 630) | Agents |
+| none; it was never elsewhere | `~/.cache/agentic-works/launches/` | a running Claude process's settings, where they hold its key (note 213, *Backend-correct tabs*, 9) | Agents |
 | `~/.cache/kestrel/pr-origin.log` | `~/.cache/agentic-works/pr-origin.log` | the PR-origin hook's problems | the hook (note 250, row 7) |
 | `~/.local/share/perch/codeindex/`, `voice/` | `~/.local/share/agentic-works/codeindex/`, `voice/` | the code index's and voice's own Python and models | Agents, Audio |
 | `~/.local/share/perch/secret-check/` | `~/.local/share/agentic-works/secret-check/` | the secret check's program and settings (note 720) | Agents |

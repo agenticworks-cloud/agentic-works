@@ -362,7 +362,7 @@ function createConfluenceSide(o) {
   const litMentions = () => (s.conf && s.events ? s.conf.mentions.list() : []);
 
   /** The sidebar state's Confluence part: only what the page shows. */
-  function state(account) {
+  function state() {
     const c = s.conf;
     const stored = store.get('jay.space') || null;
     const t = c && c.tree && (!c.space || c.tree.spaceId === c.space.id) ? c.tree : null;
@@ -377,7 +377,7 @@ function createConfluenceSide(o) {
     return {
       side: side(), confluenceEnabled: enabled(),
       conf: {
-        account, note: note(),
+        note: note(),
         spaces: c ? c.spaces.map((x) => ({ key: x.key, name: x.name, type: x.type })) : [],
         space: c && c.space ? { key: c.space.key, name: c.space.name } : stored ? { key: stored, name: null } : null,
         recentSpaces: recentSpaces(),

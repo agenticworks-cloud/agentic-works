@@ -196,6 +196,8 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.strictEqual(on({}), false, 'settings.local.json overrides settings.json');
     write(home, '.claude/settings.local.json', '{ broken');
     assert.strictEqual(on({}), true, 'an unparsable file is skipped');
+    write(home, '.claude/settings.local.json', '\uFEFF{ "env": { "CLAUDE_CODE_USE_BEDROCK": "0" } }');
+    assert.strictEqual(on({}), false, 'one with a byte-order mark is read');
     fs.rmSync(home, { recursive: true, force: true });
   }
 
@@ -221,6 +223,8 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.deepStrictEqual(meter.settingsEnv(), { AWS_REGION: 'us-west-2', AWS_PROFILE: 'acme-local' }, 'whole again: as it is now');
     fs.rmSync(path.join(home, LOCAL));
     assert.deepStrictEqual(meter.settingsEnv(), { AWS_REGION: 'us-west-2' }, 'gone: it gives nothing');
+    write(home, USER, '\uFEFF{ "env": { "AWS_REGION": "eu-west-1" } }');
+    assert.deepStrictEqual(meter.settingsEnv(), { AWS_REGION: 'eu-west-1' }, 'one with a byte-order mark is read');
     for (const none of [{ model: 'opus' }, { env: 'none' }, null]) {
       write(home, USER, { env: { AWS_REGION: 'us-west-2' } }); meter.settingsEnv();
       write(home, USER, none);
@@ -241,8 +245,10 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.deepStrictEqual([mins({ ENABLE_PROMPT_CACHING_1H_BEDROCK: '1' }, 'api'), mins({ CLAUDE_CODE_USE_BEDROCK: '1', ENABLE_PROMPT_CACHING_1H_BEDROCK: '1' }, 'api')], [5, 60], 'the Bedrock flag counts only on Bedrock');
     assert.strictEqual(M.createMeter({ home, env: {} }).promptCacheMinutes('gateway', { ENABLE_PROMPT_CACHING_1H: '1' }), 60, 'a gateway file\'s variables count for a gateway tab');
     assert.strictEqual(mins({ CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' }, 'api'), 5, 'a variable Claude Code does not read is ignored');
-    write(home, '.claude/settings.json', { env: { ENABLE_PROMPT_CACHING_1H: '1' } });
-    assert.strictEqual(mins({}, 'api'), 60, 'the settings env block counts');
+    for (const mark of ['\uFEFF', '']) {
+      write(home, '.claude/settings.json', mark + '{ "env": { "ENABLE_PROMPT_CACHING_1H": "1" } }');
+      assert.strictEqual(mins({}, 'api'), 60, 'the settings env block counts, with a byte-order mark before it too');
+    }
     write(home, '.claude/settings.local.json', { env: { FORCE_PROMPT_CACHING_5M: '1' } });
     assert.strictEqual(mins({ ENABLE_PROMPT_CACHING_1H: '1' }, 'subscription'), 5, 'settings.local.json over settings.json over the environment, as Claude Code applies them');
     fs.rmSync(home, { recursive: true, force: true });

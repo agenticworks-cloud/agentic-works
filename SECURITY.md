@@ -84,7 +84,7 @@ company's tools and gh's sign-in. The tables say when each happens.
 
 | Host | What goes there | When | To stop it |
 | --- | --- | --- | --- |
-| `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. The Calendar tab's New meeting reads your company's rooms and when they and the people you add are free, and sends the meeting. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. |
+| `graph.microsoft.com` | Teams and Email, with your Microsoft sign-in: your chats, channels, mentions, calendar, mail and people's photos are read, and what you write is sent. The Calendar tab's New meeting reads your company's rooms and when they and the people you add are free, and sends the meeting. Its Time off, where your company has one, adds an "Out of office" entry to your own calendar when you leave that box ticked, and deletes it when you cancel. | Once you've signed in: Teams every 5 seconds to 30 minutes, the conversation in front most often; Email every 2 minutes. | Switch Teams or Email off, or sign out. |
 | `login.microsoftonline.com` | Microsoft's sign-in, for Agentic Works' Teams app, and its token's refresh. | When you sign in, and when the token runs out. | The same. |
 | SharePoint and OneDrive, at the addresses Microsoft gives | Requests for attachments' previews, without your token. | When a conversation shows an attachment. | Switch Teams off. |
 | Your Jira site and its Confluence | With your email and API token: searches, tickets, comments, pages and mentions are read, and your comments, edits and transitions sent. | Once you've signed in: every 30 seconds to 15 minutes. | Switch Jira & Confluence off, or sign out. |
@@ -110,8 +110,8 @@ These make their own connections, and their own documentation says what they sen
   - to name a tab's topic, after a message of six words or more, or a shorter reply once the agent has answered: the
     message's first 1,500 characters and a clip of the agent's last answer (`agents.topic.enabled`);
   - to write Needs you's lines and sort its rows: the Teams chats and emails other people sent you, and in Teams your
-    own last message before them, with their secrets hidden, a limited number of runs a day
-    (`agents.needsYouTldr.enabled`, `agents.needsYouFilter.enabled`);
+    own last message before them, with their secrets hidden, and the rules in words it goes by, yours and your
+    company's, a limited number of runs a day (`agents.needsYouTldr.enabled`, `agents.needsYouFilter.enabled`);
   - to read its list of models: the main one when the Agents view or a tab first loads in a window, and one more for
     each profile on an API key, on Bedrock or on a sign-in in a folder of its own that an open tab is on, or whose
     models you look at; that one again when what the profile runs with changes (its key, its region, the models named
@@ -133,7 +133,8 @@ These make their own connections, and their own documentation says what they sen
 - **VS Code** installs Claude Code, ChatGPT and Agentic Works Audio from its extension gallery with Agentic Works; and
   Agentic Works Audio 20 seconds after a start, where only the old Perch Audio answers.
 - **Your company's programs**, from its company file: MCP servers, sign-in and key commands, hooks. A gateway's budget
-  command runs every 5 minutes while a gateway tab is in view.
+  command runs every 5 minutes while a gateway tab is in view. The one for days off runs every 30 minutes at most while
+  the Calendar tab is in view, and files or cancels a request only once you've said yes to what it says it will do.
 - **Skill packs** for Claude Code and Codex, installed when you ask, from three repositories on `github.com`.
 - **The pull request hook** (`parts/pull-requests/hooks`), only if you install it by hand: it writes your machine's
   name, the Claude session's id, its folder and its transcript's path into each pull request Claude opens, hidden in

@@ -101,6 +101,13 @@ chirp shows your Microsoft 365 calendar, and makes a new meeting.
   - The rooms come from the setting `teams.calendar.rooms`: how your
     company's room names start, such as `Room-`. Empty (the default),
     the form has no Room field. The company file can fill it in.
+- **Time off**, in that tab's bar or a click on a day's all-day strip,
+  asks for days off, or some hours of a day. It is there only when the
+  company file names a program for it. The tab then also shows your
+  days off and the holidays of the location you pick. **Review** shows
+  what would be requested; **Submit** files it. A day off's card has
+  **Cancel request**. The design:
+  [note 314](../../docs/notes/314-teams.time-off.md).
 - Reading needs `Calendars.Read`. With chirp's own app, **Allow calendar** in
   Today asks for it by name, as **Allow mail** asks for mail: the admin
   link never asks your admin for it. A company's own app or a token file
@@ -303,7 +310,11 @@ Not for you: anything else stays in Needs you until you have read it, as
 does a thanks sent with a link or a file, or after a message you haven't
 read. A question of theirs keeps a row up,
 whatever the model says: in a one-to-one, a `?` outside a link in their
-messages since your last; for an @mention, in that message.
+messages since your last; for an @mention, in that message. A message
+that a rule of your own words says doesn't matter to you goes all the
+same, as if it hadn't come: an earlier message that still waits for you
+has the row again, and with none the row is in Not for you, "by your
+rule" ([note 612](../../docs/notes/612-needs-you.in-your-own-words.md)).
 `needs-you.teams` then ends with a *Not for you* part: each row's name,
 ids and kind.
 
@@ -349,7 +360,8 @@ text in VS Code's own image preview and text editor, and PDF, Word,
 Excel, PowerPoint and OpenDocument files (not the older `.doc`, `.xls`
 and `.ppt`) with the system's app. A picture's tab expands over the other
 editor groups, as a double-click on a tab does; **Close**, at the right of
-the tab bar, or the tab's own ×, brings them back. Any other file is Download only,
+the tab bar, or the tab's own ×, brings them back; **Full Screen** beside it
+fills the screen with the picture, and Esc leaves that. Any other file is Download only,
 since its app could run it; [the design](../../docs/notes/310-teams.design.md) has
 the list. Both write the file as it arrives, so its size doesn't
 matter, and keep it under a `.part` name until it is whole.

@@ -8,6 +8,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const G = require('../src/gateway');
+// the backend a developer's own machine exports for Claude Code decides whose the names and headers beside it are
+// (machineGoesTo): kept out, so what is expected here does not depend on the machine
+for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|CLAUDE_CODE)_/.test(k)) delete process.env[k];
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-gateway-'));
 const file = path.join(tmp, 'env');
@@ -58,6 +61,21 @@ try {
     PLAIN: 'value', HASHED: 'a#b', EMPTY: '', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   }, 'export or not, quotes stripped, a # with a space before it ends an unquoted value, a # inside a word does not; other lines are passed over');
   assert.deepStrictEqual(G.parseEnvFile('A=1\r\nB=2\r\n'), { A: '1', B: '2' }, 'Windows line ends');
+  // a value in quotes may go on over more lines, as a gateway's request headers do, one a line
+  const HEADERS = 'x-team: acme\nx-project: demo';
+  for (const [text, value, what] of [
+    [`export H="${HEADERS}"`, HEADERS, 'double quotes'],
+    [`  H='${HEADERS}'   # both`, HEADERS, 'single quotes, a comment after them'],
+    [`export H="${HEADERS}"`.replace('\n', '\r\n'), HEADERS, 'Windows line ends'],
+    ['export H="\nx-team: acme\n\n  x-project: demo\n"', '\nx-team: acme\n\n  x-project: demo\n', 'each line as it is, an empty one too'],
+    ['export H="x-note: it\'s acme\'s\nx-project: demo"', 'x-note: it\'s acme\'s\nx-project: demo', 'the other quote in it'],
+    ['export H= "x-team: acme"  # not "x-team: demo"', 'x-team: acme', 'to the quote that closes it'],
+    ['export H=acme  # or demo', 'acme', 'in no quotes'],
+  ]) assert.deepStrictEqual(G.parseEnvFile(`A=1\n${text}\nB=2\n`), { A: '1', H: value, B: '2' }, what);
+  // a quote left open is a slip: its line is read alone, as ever, and the other variables are there
+  for (const text of ['A=1\nH="x\nB=2', 'A=1\nH="x\n# a comment\nexport B="2"', 'A=1\nB=2\nH="x\n# a comment\n']) {
+    assert.deepStrictEqual(G.parseEnvFile(text), { A: '1', H: '"x', B: '2' }, JSON.stringify(text));
+  }
   assert.deepStrictEqual(G.parseEnvFile(''), {}); assert.deepStrictEqual(G.parseEnvFile(null), {});
 
   // ---- reading: missing, incomplete, usable
@@ -94,17 +112,24 @@ try {
   const sdk = fs.readFileSync(path.join(__dirname, '..', 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'sdk.mjs'), 'utf8');
   const sdkSwitches = [...new Set((sdk.match(/\["CLAUDE_CODE_USE_[^\]]*\]/g) || []).flatMap((list) => list.match(/\bCLAUDE_CODE_USE_[A-Z_]+/g)))].sort();
   assert.deepStrictEqual(Object.keys(G.cloudSwitches(false)).sort(), sdkSwitches, 'each of Claude Code\'s switches for where it runs');
+  const sdkModelVars = [...new Set(sdk.match(/"[A-Z_]+_MODEL"/g))].map((k) => JSON.parse(k)).sort();   // each variable that names a model
   assert.deepStrictEqual(G.cloudSwitches(false), ON_ANTHROPIC, 'on no cloud, nor a gateway of Claude Code\'s own kind');
   assert.deepStrictEqual(G.cloudSwitches(true), ON_BEDROCK, 'on Bedrock, and no other; Mantle, Bedrock\'s second endpoint, as the machine has it');
   G.cloudSwitches(false).CLAUDE_CODE_USE_VERTEX = '1';
   assert.deepStrictEqual(G.cloudSwitches(false), ON_ANTHROPIC, 'a new object each time');
 
-  // ---- the environment a tab gets: the file's variables, with every cloud off unless the file says otherwise; the token
-  // variable it doesn't set, and claude.ai's token, blanked, so neither rides along to the gateway (R83). Claude Code's
-  // switch for a gateway of its own kind isn't ours to set: the tab is on a gateway
+  // ---- the environment a tab gets: the file's variables, with every cloud off unless the file says otherwise; and no key
+  // or token but the file's, claude.ai's blanked, so that none rides along to the gateway (R83). Claude Code's switch for
+  // a gateway of its own kind isn't ours to set: the tab is on a gateway
   const BLANKS = { ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '' };
-  assert.deepStrictEqual(G.gatewayEnv({ ANTHROPIC_BASE_URL: 'u', ANTHROPIC_AUTH_TOKEN: 't' }), { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'u', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' });
+  // a token alone leaves the key's variable blank: each command in the tab has these variables, and one that knows the key's
+  // and not the address would send Anthropic the token. What keeps a key of the machine's own away is in the settings
+  // (below). A blank in the file is as none; a key alone needs no token, and a file with both has them as they are
+  for (const file of [{ ANTHROPIC_AUTH_TOKEN: 't' }, { ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: '' }]) {
+    assert.deepStrictEqual(G.gatewayEnv({ ANTHROPIC_BASE_URL: 'u', ...file }), { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'u', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' });
+  }
   assert.deepStrictEqual(G.gatewayEnv({ ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k' }), { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '' });
+  assert.deepStrictEqual(G.gatewayEnv({ ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k' }), { ...NO_CLOUD, ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: '' });
   const ALL_ON = Object.fromEntries(Object.keys(ON_ANTHROPIC).map((k) => [k, '1']));
   assert.deepStrictEqual(G.gatewayEnv(ALL_ON), { ...ALL_ON, ...BLANKS }, 'the file has the last word');
   assert.deepStrictEqual(G.gatewayEnv({ ANTHROPIC_AUTH_TOKEN: 't', CLAUDE_CODE_OAUTH_TOKEN: 'o' }).CLAUDE_CODE_OAUTH_TOKEN, '', 'claude.ai\'s token is only ever set to \'\'');
@@ -214,9 +239,10 @@ try {
     // the list unknown: as it is, and nothing said
     assert.deepStrictEqual([G.fitModels(env, null).env, G.fitNote(G.fitModels(env, null))], [env, '']);
     assert.deepStrictEqual(G.fitModels(undefined, ['x']).env, {});
-    // the model variables, and only they
-    assert.deepStrictEqual(['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'].map((k) => G.isModelVar(k)),
-      [true, true, true, true, false, false]);
+    // the model variables, and only they: each Claude Code has, and the slot of an alias it may have later
+    assert.deepStrictEqual(sdkModelVars.filter((k) => !G.isModelVar(k)), []);
+    assert.deepStrictEqual(['ANTHROPIC_DEFAULT_ACME_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL_NAME', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS', undefined].map((k) => G.isModelVar(k)),
+      [true, false, false, false, false, false]);
   }
 
   // the name a gateway model is sent by, at an effort
@@ -259,22 +285,39 @@ try {
     assert.deepStrictEqual(await G.checkGatewayKey({ ANTHROPIC_BASE_URL: 'u' }, { fetch: answer(200, {}) }), { result: 'unreachable', message: '' }, 'no key: nothing to check');
   })().catch((e) => { console.error(e); checkFailed = true; process.exitCode = 1; });
 
-  // ---- the same variables as the process's own settings, which Claude Code applies over ~/.claude/settings.json: without the token, to the relay
+  // ---- the same variables as the process's own settings, which Claude Code applies over ~/.claude/settings.json: the token
+  // among them, or one that file has would go before it; and no helper of the machine's, whose key would go to the gateway
+  // beside the tab's token. To the relay
   assert.deepStrictEqual(G.gatewaySettings(G.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.example.com/llm-api', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_API_KEY: 'key', ANTHROPIC_MODEL: 'router-auto[1m]' }), 'http://127.0.0.1:5000'),
-    { env: { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'http://127.0.0.1:5000', ANTHROPIC_MODEL: 'router-auto[1m]', CLAUDE_CODE_OAUTH_TOKEN: '' } }, 'every cloud off and the file\'s names over the user\'s settings; the tokens stay in the environment; claude.ai\'s token blanked; requests go to the relay');
+    { env: { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'http://127.0.0.1:5000', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_API_KEY: 'key', ANTHROPIC_MODEL: 'router-auto[1m]', CLAUDE_CODE_OAUTH_TOKEN: '' }, apiKeyHelper: '' }, 'every cloud off, and the file\'s tokens and names over the user\'s settings; claude.ai\'s token blanked; requests go to the relay');
   assert.deepStrictEqual(G.gatewaySettings(G.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.example.com/llm-api', ANTHROPIC_AUTH_TOKEN: 'tok' }), 'http://127.0.0.1:5000').env,
-    { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'http://127.0.0.1:5000', ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' }, 'a blank is no secret: the token the file doesn\'t set is blanked in the settings too (R83)');
-  assert.deepStrictEqual(G.gatewaySettings({ ANTHROPIC_AUTH_TOKEN: 'tok', CLAUDE_CODE_OAUTH_TOKEN: 'o' }), { env: {} }, 'no token in the settings, an argument of the process');
-  assert.deepStrictEqual(G.gatewaySettings(undefined), { env: {} });
+    { ...NO_CLOUD, ANTHROPIC_BASE_URL: 'http://127.0.0.1:5000', ANTHROPIC_AUTH_TOKEN: 'tok', ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: '' }, 'the key the file doesn\'t set is blank in the settings too (R83)');
+  // a token alone: to Claude Code a blank key is none, and it sends one its own /login saved beside the token, unless its
+  // settings have a helper, which goes before that one. The tab's own prints its token: run here as Claude Code runs it, by
+  // a shell with the tab's variables. The token isn't in its text, an argument that any user of the machine can read
+  {
+    const helper = (vars, ...more) => G.gatewaySettings(G.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.example.com', ...vars }), 'http://127.0.0.1:5000', ...more).apiKeyHelper;
+    const printed = (token) => require('child_process').execSync(helper({ ANTHROPIC_AUTH_TOKEN: token }), { encoding: 'utf8', env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot || '', ANTHROPIC_AUTH_TOKEN: token } }).trim();
+    for (const token of process.platform === 'win32' ? ['tok-1'] : ['tok-1', '-n', '%s\\n $HOME `id` "a" \'b\' c;d']) assert.deepStrictEqual([printed(token), helper({ ANTHROPIC_AUTH_TOKEN: token }).includes(token)], [token, false]);
+    assert.deepStrictEqual([helper({ ANTHROPIC_AUTH_TOKEN: 't' }, 'linux'), helper({ ANTHROPIC_AUTH_TOKEN: 't' }, 'win32')], ['printf %s "$ANTHROPIC_AUTH_TOKEN"', 'echo %ANTHROPIC_AUTH_TOKEN%'], 'as each platform\'s shell has it');
+    assert.deepStrictEqual([helper({ ANTHROPIC_API_KEY: 'k' }), helper({ ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_API_KEY: 'k' })], ['', ''], 'a file with a key of its own: that one, and no helper');
+  }
+  {
+    const env = G.gatewayEnv({ ANTHROPIC_BASE_URL: 'https://gw.example.com/llm-api', ANTHROPIC_AUTH_TOKEN: 'tok' }), was = { ...env };
+    assert.deepStrictEqual(G.gatewaySettings(env).env, was, 'with no relay, to the gateway itself');
+    G.gatewaySettings(env, 'http://127.0.0.1:5000');
+    assert.deepStrictEqual(env, was, 'the environment it is given stays as it is');
+  }
+  assert.deepStrictEqual(G.gatewaySettings(undefined), { env: {}, apiKeyHelper: '' });
 
   // ---- settings that take a non-gateway tab OFF a pod-pinned gateway: clear the base URL + apiKeyHelper + model, set the
   // Bedrock flag, and put the model slots back to what the tab inherits when that suits the backend (a Bedrock id only on Bedrock)
-  const noSlots = { ANTHROPIC_MODEL: '', ANTHROPIC_SMALL_FAST_MODEL: '', ANTHROPIC_DEFAULT_OPUS_MODEL: '', ANTHROPIC_DEFAULT_SONNET_MODEL: '',
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: '', ANTHROPIC_DEFAULT_FABLE_MODEL: '', CLAUDE_CODE_SUBAGENT_MODEL: '', CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '' };
-  // the slots are Claude Code's own, one for each alias, as the Agent SDK this repo runs names them: a new one there, as
-  // Fable's was until 2026-12-24, has to be in the list too
-  const aliasSlots = [...new Set(sdk.match(/\bANTHROPIC_DEFAULT_[A-Z]+_MODEL\b/g))].sort();
-  assert.deepStrictEqual(Object.keys(G.offGatewaySettings(false, {}).env).filter((k) => k.startsWith('ANTHROPIC_DEFAULT_')).sort(), aliasSlots, 'every alias\'s slot, none of them left at the gateway\'s name');
+  const noSlots = { ANTHROPIC_MODEL: '', ANTHROPIC_DEFAULT_MODEL: '', ANTHROPIC_SMALL_FAST_MODEL: '', ANTHROPIC_DEFAULT_OPUS_MODEL: '', ANTHROPIC_DEFAULT_SONNET_MODEL: '',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: '', ANTHROPIC_DEFAULT_FABLE_MODEL: '', CLAUDE_CODE_SUBAGENT_MODEL: '', CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL: '',
+    CLAUDE_CODE_AUTO_MODE_MODEL: '', CLAUDE_CODE_BG_CLASSIFIER_MODEL: '', CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '' };
+  // the names are Claude Code's own, each the Agent SDK this repo runs has: a new one there, as Fable's slot was until
+  // 2026-12-24 and the default's (ANTHROPIC_DEFAULT_MODEL) until 2026-12-25, has to be in the list too
+  assert.deepStrictEqual(Object.keys(G.offGatewaySettings(false, {}).env).filter((k) => k.endsWith('_MODEL')).sort(), sdkModelVars, 'every name of a model, none of them left at the gateway\'s');
   // a gateway's setup also switches Claude Code's side traffic off; left on, the subscription's model list is the short built-in one
   const TRAFFIC = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC';
   assert.deepStrictEqual(G.offGatewaySettings(false, {}), { env: { ...ON_ANTHROPIC, ANTHROPIC_BASE_URL: '', ...noSlots, [TRAFFIC]: '' }, apiKeyHelper: '', model: '' }, 'subscription: every cloud off, the pinned gateway, its model slots and its traffic switch cleared');
@@ -311,12 +354,14 @@ try {
     [{ CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_MANTLE: '1', ANTHROPIC_BEDROCK_BASE_URL: 'https://bedrock.acme.example' }, {}, true, 'Bedrock, its Mantle and an address for it'],
     [{ CLAUDE_CODE_USE_MANTLE: '1' }, {}, true, 'Mantle alone, which is Bedrock\'s'],
     [AT_GATEWAY, {}, false, 'a gateway'],
-    [{ CLAUDE_CODE_USE_BEDROCK: '1', ...AT_GATEWAY }, {}, false, 'a gateway\'s address beside Bedrock\'s switch'],
+    [{ CLAUDE_CODE_USE_BEDROCK: '1', ...AT_GATEWAY }, {}, true, 'Bedrock\'s switch beside a gateway\'s address, which goes after it'],
+    [{ ANTHROPIC_BASE_URL: 'https://api.anthropic.com/' }, {}, true, 'Anthropic\'s own address, which is no gateway\'s'],
     [{ CLAUDE_CODE_USE_VERTEX: '1' }, {}, false, 'Vertex'],
     [{ CLAUDE_CODE_USE_FOUNDRY: '1' }, {}, false, 'Foundry'],
     [{ CLAUDE_CODE_USE_ANTHROPIC_AWS: '1' }, {}, false, 'the Claude Platform on AWS'],
     [{ CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '1' }, {}, false, 'the Claude Platform on Google Cloud'],
-    [{ CLAUDE_CODE_USE_BEDROCK: '1' }, { CLAUDE_CODE_USE_FOUNDRY: '1' }, false, 'another cloud the machine exports, beside Bedrock\'s switch'],
+    [{ CLAUDE_CODE_USE_BEDROCK: '1' }, { CLAUDE_CODE_USE_FOUNDRY: '1' }, true, 'Bedrock\'s switch beside another cloud the machine exports, which goes after it'],
+    [{ CLAUDE_CODE_USE_MANTLE: '1' }, { CLAUDE_CODE_USE_FOUNDRY: '1' }, false, 'another cloud the machine exports, beside Mantle\'s switch, which goes after it'],
     [{}, AT_GATEWAY, false, 'a gateway the machine exports'],
     [{ ANTHROPIC_BASE_URL: '', CLAUDE_CODE_USE_VERTEX: '0', CLAUDE_CODE_USE_FOUNDRY: '0' }, { CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1', ...AT_GATEWAY }, true, 'exports the file takes back'],
   ]) assert.deepStrictEqual(G.bedrockNames({ ...A_NAME, ...file }, exported), bedrocks ? A_NAME : {}, what);
@@ -330,12 +375,82 @@ try {
   }
   assert.deepStrictEqual([G.offGatewaySettings(true, {}, { region: 'eu-west-1', profile: 'dev' }).env.AWS_REGION, G.offGatewaySettings(true, {}, { region: 'eu-west-1', profile: 'dev' }).env.AWS_PROFILE, G.offGatewaySettings(true, {}, { region: 'eu-west-1', profile: 'dev' }).apiKeyHelper], ['eu-west-1', 'dev', ''], 'off a pinned machine, onto Bedrock with Connect Claude\'s region and profile');
   assert.deepStrictEqual(['AWS_REGION' in G.offGatewaySettings(true, {}).env, 'AWS_PROFILE' in G.offGatewaySettings(true, {}, { region: 'eu-west-1' }).env], [false, false], 'none given: none set');
+  // the names the machine exports, for each kind of tab off a gateway: its own, unless it exports a gateway or another
+  // cloud too. They're that one's names then, and Anthropic and Bedrock refuse them
+  const MINE = Object.fromEntries(Object.keys(noSlots).map((k, i) => [k, k.startsWith('CLAUDE_CODE_DISABLE') ? '1' : `a-model-${i}`]));
+  const OFF = { 'a sign-in': (e) => G.signInSettings(e), 'an API key': (e) => G.apiKeySettings(false, e), 'an API key, a gateway pinned': (e) => G.apiKeySettings(true, e),
+    Bedrock: (e, names) => G.ownBackendSettings(true, e, {}, names), 'Bedrock, a gateway pinned': (e) => G.offGatewaySettings(true, e) };
+  const namesIn = ({ env }) => Object.fromEntries(Object.keys(noSlots).map((k) => [k, env[k]]));
+  for (const [exported, own, what] of [
+    [{}, true, 'names alone'],
+    [AT_GATEWAY, false, 'a gateway'],
+    [{ ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, true, 'Anthropic\'s own address'],
+    [{ ANTHROPIC_BASE_URL: '' }, true, 'a blank address'],
+    [{ CLAUDE_CODE_USE_BEDROCK: '1' }, true, 'Bedrock'],
+    [{ CLAUDE_CODE_USE_BEDROCK: '1', ...AT_GATEWAY }, true, 'Bedrock, beside a gateway\'s address'],
+    ...['VERTEX', 'FOUNDRY', 'ANTHROPIC_AWS', 'ANTHROPIC_GOOGLE_CLOUD'].flatMap((c) => [[{ ['CLAUDE_CODE_USE_' + c]: '1' }, false, c], [{ ['CLAUDE_CODE_USE_' + c]: '0' }, true, c + ' off']]),
+  ]) for (const [tab, settings] of Object.entries(OFF)) assert.deepStrictEqual(namesIn(settings({ ...MINE, ...exported })), own ? MINE : noSlots, `${tab}, with ${what} exported`);
+  // on Bedrock, those ~/.claude/settings.json gives for it still count; and a switch for Claude Code's side traffic is the
+  // machine's own wherever it is exported: it's how to stop that (SECURITY.md)
+  assert.deepStrictEqual(namesIn(OFF.Bedrock({ ...MINE, ...AT_GATEWAY }, { ANTHROPIC_MODEL: 'us.anthropic.claude-opus-4-8' })), { ...noSlots, ANTHROPIC_MODEL: 'us.anthropic.claude-opus-4-8' });
+  assert.strictEqual(G.signInSettings({ ...AT_GATEWAY, [TRAFFIC]: '1' }).env[TRAFFIC], '1');
+  // what goes before a login, blanked in a sign-in's settings: a key or a token, and the names by which the machine picks
+  // one of its Console accounts, or a federated identity (its organization's id alone picks none)
+  const CLEARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_PROFILE', 'ANTHROPIC_FEDERATION_RULE_ID'];
+  assert.deepStrictEqual([...G.SIGN_IN_CLEARS].sort(), [...CLEARS].sort());
+  for (const exported of [{}, Object.fromEntries([...CLEARS, 'ANTHROPIC_ORGANIZATION_ID'].map((k) => [k, 'the machine\'s']))]) {
+    const { env } = G.signInSettings(exported);
+    assert.deepStrictEqual([CLEARS.map((k) => env[k]), 'ANTHROPIC_ORGANIZATION_ID' in env], [CLEARS.map(() => ''), false]);
+  }
+  // ---- the request headers a machine's own Claude Code sends with its own (ANTHROPIC_CUSTOM_HEADERS), one of which can be
+  // a key: they go along with a process's only where the machine's own go: a gateway's address, Bedrock, or Anthropic.
+  // Claude Code (2.1.321) goes to the first of these: a gateway by its own switch, with an address and a token; a cloud
+  // that is on, in this order, Mantle being Bedrock's other endpoint; the address; Anthropic
+  {
+    const TO = { Anthropic: [G.ANTHROPIC_API], Bedrock: [G.BEDROCK], 'the gateway': ['https://gw.acme.example', 'https://vpn.acme.example/'], 'another gateway': ['https://other.example'] };
+    const HEADERS = { ANTHROPIC_CUSTOM_HEADERS: 'x-api-key: machine-key-0000' };
+    const CLOUDS = [['BEDROCK', 'Bedrock'], ['FOUNDRY', ''], ['ANTHROPIC_AWS', ''], ['ANTHROPIC_GOOGLE_CLOUD', ''], ['MANTLE', 'Bedrock'], ['VERTEX', '']];
+    const on = (clouds) => Object.fromEntries(clouds.map(([c]) => ['CLAUDE_CODE_USE_' + c, '1']));
+    assert.deepStrictEqual(Object.keys(on(CLOUDS)).sort(), Object.keys(NO_CLOUD).sort(), 'each cloud there is has its place in the order');
+    const BY_SWITCH = { ...on(CLOUDS), ...AT_GATEWAY, CLAUDE_CODE_USE_GATEWAY: '1', ANTHROPIC_AUTH_TOKEN: 'a-token' };
+    const answers = (env) => Object.fromEntries(Object.entries(TO).map(([k, to]) => [k, G.machineHeaders(to, env)]));
+    const ALL = { text: HEADERS.ANTHROPIC_CUSTOM_HEADERS, told: false }, OFF = { text: '', told: true };   // as they are, or blanked
+    for (const [env, own, what] of [
+      [{}, 'Anthropic', 'nothing'],
+      [{ ANTHROPIC_BASE_URL: '' }, 'Anthropic', 'a blank address'],
+      [{ ANTHROPIC_BASE_URL: 'https://api.anthropic.com/' }, 'Anthropic', 'Anthropic\'s own address'],
+      [NO_CLOUD, 'Anthropic', 'every cloud\'s switch, off'],
+      [AT_GATEWAY, 'the gateway', 'the gateway\'s address'],
+      [{ ANTHROPIC_BASE_URL: 'https://GW.acme.example/' }, 'the gateway', 'that address, written otherwise'],
+      [{ ANTHROPIC_BASE_URL: 'https://vpn.acme.example' }, 'the gateway', 'another address of that gateway\'s'],
+      ...CLOUDS.flatMap((c, i) => [[on([c]), c[1], c[0]], [on(CLOUDS.slice(i)), c[1], c[0] + ' and those after it'], [{ ...on([c]), ...AT_GATEWAY }, c[1], c[0] + ' and the gateway\'s address']]),
+      [{ ANTHROPIC_BEDROCK_BASE_URL: 'https://bedrock.acme.example' }, 'Bedrock', 'an address for Bedrock, which a profile switches on'],
+      [{ ANTHROPIC_BEDROCK_BASE_URL: 'https://bedrock.acme.example', ...AT_GATEWAY }, 'the gateway', 'that and the gateway\'s address'],
+      [BY_SWITCH, 'the gateway', 'a gateway by Claude Code\'s own switch, and every cloud'],
+      [{ ...BY_SWITCH, ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, 'Anthropic', 'that switch with Anthropic\'s own address'],
+      ...['CLAUDE_CODE_USE_GATEWAY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'].map((k) => [{ ...BY_SWITCH, [k]: '' }, 'Bedrock', 'that switch and every cloud, without ' + k]),
+      [{ ...BY_SWITCH, CLAUDE_CODE_USE_GATEWAY: '0' }, 'Bedrock', 'that switch off, and every cloud'],
+      [{ ANTHROPIC_BASE_URL: 'not an address' }, '', 'an address that is none'],
+    ]) assert.deepStrictEqual(answers({ ...HEADERS, ...env }), Object.fromEntries(Object.keys(TO).map((k) => [k, k === own ? ALL : OFF])), `beside ${what}`);
+    for (const env of [{}, AT_GATEWAY, { ANTHROPIC_CUSTOM_HEADERS: '', CLAUDE_CODE_USE_BEDROCK: '1' }]) for (const [k, got] of Object.entries(answers(env))) assert.deepStrictEqual(got, { text: '', told: false }, `${k}: none on the machine, so nothing to blank`);
+    // Amazon Bedrock's own among them, a guardrail's say, are for Bedrock wherever the rest go: a process there has those,
+    // and no other process has them for that. Read as Claude Code reads the lines: a name in any case, spaces around it
+    const GUARD = 'X-Amzn-Bedrock-GuardrailIdentifier: acme-guard', VERSION = ' x-amzn-bedrock-guardrailversion : 3';
+    const MIXED = { ANTHROPIC_CUSTOM_HEADERS: `x-api-key: machine-key-0000\r\n${GUARD}\r\nx-team: x-amzn-bedrock-acme\nX-Amzn-Trace-Id: acme\n${VERSION}` }, MIXED_ALL = { text: MIXED.ANTHROPIC_CUSTOM_HEADERS, told: false };
+    const GUARDS = { text: `${GUARD}\n${VERSION}`, told: true };
+    assert.deepStrictEqual(answers(MIXED), { Anthropic: MIXED_ALL, Bedrock: GUARDS, 'the gateway': OFF, 'another gateway': OFF });
+    assert.deepStrictEqual(answers({ ...MIXED, ...AT_GATEWAY }), { Anthropic: OFF, Bedrock: GUARDS, 'the gateway': MIXED_ALL, 'another gateway': OFF });
+    assert.deepStrictEqual(answers({ ...MIXED, CLAUDE_CODE_USE_BEDROCK: '1' }), { Anthropic: OFF, Bedrock: MIXED_ALL, 'the gateway': OFF, 'another gateway': OFF });
+    // not known where the machine's own go: none but those, whatever is beside them, and that is said where there are none
+    for (const env of [{ ...MIXED, CLAUDE_CODE_USE_BEDROCK: '1' }, MIXED]) assert.deepStrictEqual([G.machineHeaders([G.BEDROCK], env, false), G.machineHeaders([G.ANTHROPIC_API], env, false)], [GUARDS, OFF]);
+    assert.deepStrictEqual(G.machineHeaders([G.BEDROCK], {}, false), OFF);
+  }
   // an Anthropic API key's: on the API, with no other token, claude.ai token, gateway address or helper (R83); off a
   // pinned gateway as offGatewaySettings takes a tab off it
   const API_CLEARS = { ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_BASE_URL: '' };
   assert.deepStrictEqual(G.apiKeySettings(false, {}), { env: { ...ON_ANTHROPIC, ...noSlots, ...API_CLEARS }, apiKeyHelper: '' }, 'an API key on a machine that pins nothing');
   assert.deepStrictEqual(G.apiKeySettings(true, {}), { env: { ...ON_ANTHROPIC, ...noSlots, [TRAFFIC]: '', ...API_CLEARS }, apiKeyHelper: '', model: '' }, 'an API key off a pinned gateway');
-  assert.strictEqual('ANTHROPIC_API_KEY' in G.apiKeySettings(false, { ANTHROPIC_API_KEY: 'sk-ant-exported' }).env, false, 'its key is in its environment only');
+  assert.strictEqual('ANTHROPIC_API_KEY' in G.apiKeySettings(false, { ANTHROPIC_API_KEY: 'sk-ant-exported' }).env, false, 'no exported key: the profile\'s own comes with its launch (claudeAgent.launchSettings)');
 
   // ---- writing the file, from the set-up form: values quoted as a shell reads them back
   for (const v of ['https://gw.example.com/llm-api', 'sk-abc=def', 'router-auto[1m]', 'a b', 'it\'s', 'x#y', '#lead', '$HOME', 'a"b', '']) {
@@ -345,8 +460,12 @@ try {
   assert.strictEqual(G.shellQuote('router-auto[1m]'), "'router-auto[1m]'", 'brackets a shell would glob are quoted');
   assert.strictEqual(G.shellQuote('$HOME'), "'$HOME'", 'nothing is expanded');
   assert.strictEqual(G.shellQuote("it's"), '"it\'s"');
-  assert.throws(() => G.shellQuote("it's $HOME"), /single quote/, 'no quoting here keeps both');
-  assert.throws(() => G.shellQuote('a\nb'), /line break/);
+  for (const c of ['$HOME', '"', '`', '\\', '!']) assert.throws(() => G.shellQuote(`it's ${c}`), /single quote/, `no quoting here keeps both: ${c}`);
+  for (const v of ['x-team: acme\nx-project: demo', 'a\n\nb', "it's\nb", 'a\n# b', 'A=1\nb']) assert.strictEqual(G.parseEnvFile('export K=' + G.shellQuote(v)).K, v, `${JSON.stringify(v)} round-trips`);
+  assert.strictEqual(G.shellQuote('a\r\nb\rc'), "'a\nb\nc'", 'line breaks as a shell has them');
+  assert.throws(() => G.shellQuote('a\nB=1'), /line break/, 'read back, it would be a variable of its own');
+  assert.throws(() => G.shellQuote('a\nb\nexport C=1'), /line break/);
+  assert.throws(() => G.shellQuote('a\0b'), /null/);
 
   // the form's checks
   assert.strictEqual(G.checkForm({ baseUrl: '', token: 't' }), 'A base URL is needed.');
@@ -363,6 +482,13 @@ try {
     ['# mine', 'export ANTHROPIC_BASE_URL=https://new.example', 'export ANTHROPIC_AUTH_TOKEN=new', 'export OTHER=1', "export ANTHROPIC_MODEL='router[1m]'", 'export ENABLE_PROMPT_CACHING_1H=1', 'export ANTHROPIC_DEFAULT_HAIKU_MODEL=small', ''].join('\n'),
     'rewritten in place, a commented-out line taken back, a new one at the end; empty and undefined add nothing');
   assert.strictEqual(G.updateEnvText('ANTHROPIC_MODEL=m\nX=1', { ANTHROPIC_MODEL: '' }), '# export ANTHROPIC_MODEL=\nX=1', 'an emptied name is commented out, so it is not set at all');
+  // a value over more lines goes with all of them, and one is written so
+  const lines = 'A=1\nexport H="x-a: 1\nx-b: 2"  # both\nB=2\n';
+  assert.deepStrictEqual(['x-c: 3', 'x-c: 3\nx-d: 4', ''].map((H) => G.updateEnvText(lines, { H, B: '3', C: '4' })),
+    ["export H='x-c: 3'", "export H='x-c: 3\nx-d: 4'", '# export H='].map((h) => `A=1\n${h}\nexport B=3\nexport C=4\n`));
+  assert.strictEqual(G.updateEnvText('H="a\nb"\nX=1\nexport H="c\nd"\n', { H: 'e' }), 'export H=e\nX=1\nexport H=e\n', 'each of its assignments');
+  assert.strictEqual(G.updateEnvText('# export H=\nX=1\n', { H: ' x-c: 3\nx-d: 4 ' }), "export H='x-c: 3\nx-d: 4'\nX=1\n", 'where the template has it');
+  assert.strictEqual(G.updateEnvText('H="a\nX=1\nY="b\n', { H: 'e' }), 'export H=e\nX=1\nY="b\n', 'a quote left open costs no line but its own');
   assert.strictEqual(G.tokenVar({ ANTHROPIC_API_KEY: 'k' }), 'ANTHROPIC_API_KEY', 'a file that keeps its token as an API key keeps it there');
   assert.strictEqual(G.tokenVar({ ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 't' }), 'ANTHROPIC_AUTH_TOKEN');
   assert.strictEqual(G.tokenVar({}), 'ANTHROPIC_AUTH_TOKEN');
@@ -410,6 +536,20 @@ try {
   got = G.saveGateway(withEnv, { baseUrl: 'https://gw.example.com/llm-api', token: 'k', env: { ANTHROPIC_MODEL: 'router-auto', EXTRA: 'a b' } });
   assert.deepStrictEqual([got.ok, got.vars.ANTHROPIC_MODEL, got.vars.EXTRA, got.vars.ANTHROPIC_AUTH_TOKEN], [true, 'router-auto', 'a b', 'k']);
   assert(/^export EXTRA='a b'$/m.test(fs.readFileSync(withEnv, 'utf8')), 'quoted as a shell reads it');
+  // request headers among them, one a line: a shell has them too, and saved again they are there once
+  const form = { baseUrl: 'https://gw.example.com/llm-api', token: '', env: { ANTHROPIC_CUSTOM_HEADERS: 'x-team: acme\nx-project: demo' } };
+  got = G.saveGateway(withEnv, form);
+  const once = fs.readFileSync(withEnv, 'utf8');
+  assert.deepStrictEqual([got.ok, got.vars.ANTHROPIC_CUSTOM_HEADERS, got.vars.EXTRA, G.saveGateway(withEnv, form).vars, fs.readFileSync(withEnv, 'utf8')], [true, form.env.ANTHROPIC_CUSTOM_HEADERS, 'a b', got.vars, once]);
+  if (process.platform !== 'win32') {
+    assert.strictEqual(require('child_process').execFileSync('sh', ['-c', '. "$1"; printf %s "$ANTHROPIC_CUSTOM_HEADERS"', 'sh', withEnv], { encoding: 'utf8' }), form.env.ANTHROPIC_CUSTOM_HEADERS);
+  }
+  // the form's own values are one line each: a key of two, pasted wrong, is refused, and nothing is written; a line break
+  // at a value's end is none of it
+  for (const own of [{ token: 'a\nb' }, { token: 'a\rb' }, { token: 'k', models: { ANTHROPIC_MODEL: 'a\nb' } }]) assert.throws(() => G.saveGateway(withEnv, { baseUrl: form.baseUrl, ...own }), /line break/);
+  assert.strictEqual(fs.readFileSync(withEnv, 'utf8'), once);
+  got = G.saveGateway(withEnv, { baseUrl: form.baseUrl, token: 'k2\n', models: { ANTHROPIC_MODEL: ' router-auto \r\n' } });
+  assert.deepStrictEqual([got.vars.ANTHROPIC_AUTH_TOKEN, got.vars.ANTHROPIC_MODEL], ['k2', 'router-auto']);
 
   // ---- base URLs compared: the host's case and a trailing slash do not count; the path does
   assert.strictEqual(G.isOneOf('https://GW.Example.com/llm-api/', ['https://a.example.com', 'https://gw.example.com/llm-api']), true);

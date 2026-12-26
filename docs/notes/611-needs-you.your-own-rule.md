@@ -94,7 +94,8 @@ the Command Palette, lists them all, for when no row of one is showing.
 ## Non-goals
 
 - Needs me for a single email, without a rule ("that's it for now").
-- Rules he writes in words, judged by a model (note 610's *Later*).
+- Rules he writes in words, judged by a model (note 610's *Later*; since:
+  [note 612](612-needs-you.in-your-own-words.md)).
 - Rules that keep emails out of Needs you.
 - Rules in Teams, Jira or Confluence.
 - Matching on anything but the sender's address and the subject: the domain, the body, CC.

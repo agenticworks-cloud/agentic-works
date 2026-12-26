@@ -7,8 +7,6 @@ const Gateway = require('./gateway');
 const { isDefaultFolder } = require('./profileFolder');
 
 const { expandHome } = Gateway;
-/** What a sign-in clears from its process's environment, so nothing outranks the login. */
-const SIGN_IN_CLEARS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'];
 /**
  * What a sign-in's process, and its Sign In terminal, run without (R34): removed, not blanked. Claude Code reads
  * CLAUDE_SECURESTORAGE_CONFIG_DIR before CLAUDE_CONFIG_DIR for where its login is (its Keychain item, and off macOS the
@@ -30,20 +28,46 @@ const openaiKeyOf = (profile, ctx) => keyOf(profile, ctx) || String((ctx.env || 
 const bedrockNamesOf = (ctx) => { const file = ctx.settingsEnv(); return file && Gateway.bedrockNames(file, ctx.env); };
 
 /**
+ * What a process's requests carry of the request headers of the machine's own Claude Code (Gateway.HEADERS_VAR, in
+ * ~/.claude/settings.json or, where that says nothing of them, exported), from its launch (backendOf), as
+ * Gateway.machineHeaders has it; whether there are `any`, and whether they are `saved` in that file, a blank too. None
+ * where the gateway's own file has the variable, blank or not: it goes first. None but Bedrock's own while it can't be
+ * told where the machine's own go, and `unknown` is why: settings.json can't be read (ctx.settingsEnv() is null; of
+ * `any`, only exported ones are known then), or they go to none of the gateway's addresses that are known, and the
+ * company file, which has the others, can't be (ctx.companyGateway() is undefined).
+ */
+function headersOf({ gw, backend, opts }, ctx) {
+  if (gw && Gateway.HEADERS_VAR in gw.vars) return { text: '', told: false };
+  const file = ctx.settingsEnv(), env = Object.assign({}, ctx.env || process.env, file);
+  const to = gw ? [opts.gateway.target, ...opts.gateway.candidates] : [backend === 'bedrock' ? Gateway.BEDROCK : Gateway.ANTHROPIC_API];
+  const headers = Object.assign(Gateway.machineHeaders(to, env, !!file), { any: !!env[Gateway.HEADERS_VAR], saved: !!file && Gateway.HEADERS_VAR in file });
+  if (!file) headers.unknown = '~/.claude/settings.json can\'t be read as plain JSON';
+  else if (gw && headers.told && ctx.companyGateway() === undefined) headers.unknown = 'the company\'s file can\'t be read';
+  return headers;
+}
+
+/**
  * How a Claude profile's process reaches its backend, as ClaudeAgent takes it (env, unset, gateway, offGateway, backend,
- * signIn), with what that was decided from: the way, the gateway when on it, whether the machine pins a gateway.
- * @returns {{ backend: string, gw: object|null, pinned: boolean, opts: object }}
+ * signIn), with what that was decided from: the way, the gateway when on it, whether the machine pins a gateway, and what
+ * its requests carry of the machine's own request headers (headersOf). Where those aren't all the machine has, the
+ * process is told which: the others would come with its environment, or settings.json.
+ * @returns {{ backend: string, gw: object|null, pinned: boolean, headers: { text: string, told: boolean, any?: boolean, saved?: boolean, unknown?: string }, opts: object }}
  */
 function claudeLaunchOf(profile, ctx) {
+  const launch = backendOf(profile, ctx), headers = headersOf(launch, ctx);
+  if (headers.told) launch.opts.env[Gateway.HEADERS_VAR] = headers.text;
+  return Object.assign(launch, { headers });
+}
+
+/** claudeLaunchOf's, but for the machine's own request headers. */
+function backendOf(profile, ctx) {
   const way = profile.way;
-  // each way's process runs on its own way's credentials only, and where its way is (Gateway.cloudSwitches): what it
-  // clears is blanked in its environment, and in its settings (claudeAgent.launchSettings), which settings.json's env
-  // block can't outrank
+  // each way's process runs on its own way's credentials only, and where its way is (Gateway.cloudSwitches): its key, and
+  // a blank for what it clears, are in its environment (env here), and in its settings (claudeAgent.backendSettings),
+  // which settings.json's env block can't outrank. Settings with a key are given as a file (settingsFile)
   if (way === 'signIn') {
     // no backend or offGateway: signInSettings covers a pinned machine too
-    const env = {};
-    for (const k of SIGN_IN_CLEARS) env[k] = '';
-    Object.assign(env, Gateway.cloudSwitches(false));
+    const env = Object.assign(Object.fromEntries(Gateway.SIGN_IN_CLEARS.map((k) => [k, ''])), Gateway.cloudSwitches(false));
     if (!isDefaultFolder(profile.folder || '~/.claude', ctx.home)) env.CLAUDE_CONFIG_DIR = folderOf(profile, ctx);
     return { backend: way, gw: null, pinned: ctx.machinePinned(), opts: { env, unset: SIGN_IN_REMOVES.slice(), signIn: true } };
   }
@@ -58,13 +82,13 @@ function claudeLaunchOf(profile, ctx) {
   const ownAws = !gw && bedrock && profile.aws ? profile.aws : undefined;   // Bedrock's profile and region
   const names = (bedrock && bedrockNamesOf(ctx)) || {};   // and the models named for it
   const opts = {
-    // a gateway: the file's variables, the token variable it doesn't set and claude.ai's token blanked (gatewayEnv). A
-    // process on the Anthropic API key: the key in its environment, never in its arguments, and nothing that would send it
-    // elsewhere or another credential in its place (Gateway.API_KEY_CLEARS). Bedrock: on it, and off the others
+    // a gateway: the file's variables, and no key or token but its own (gatewayEnv). A process on the Anthropic API key:
+    // the key, and nothing that would send it elsewhere or another credential in its place (Gateway.API_KEY_CLEARS).
+    // Bedrock: on it, and off the others
     env: gw ? Gateway.gatewayEnv(gw.vars)
       : apiKey ? Object.assign({ ANTHROPIC_API_KEY: keyOf(profile, ctx) }, Object.fromEntries(Gateway.API_KEY_CLEARS.map((k) => [k, ''])), Gateway.cloudSwitches(false))
       : Gateway.cloudSwitches(bedrock),
-    // its settings clear the same, and an apiKeyHelper (Gateway.apiKeySettings)
+    // its settings clear an apiKeyHelper too (Gateway.apiKeySettings)
     apiKey: apiKey || undefined,
     // through the relay, which sees which model answers; to the first of the company's addresses that answers as the
     // process starts (claudeAgent.resolveGatewayTarget), when the file names one of them, else to the file's
@@ -116,4 +140,4 @@ function profileReady(profile, ctx) {
   }
 }
 
-module.exports = { SIGN_IN_CLEARS, SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY, bedrockNamesOf, claudeLaunchOf, codexLaunchOf, profileReady };
+module.exports = { SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY, keyOf, bedrockNamesOf, claudeLaunchOf, codexLaunchOf, profileReady };

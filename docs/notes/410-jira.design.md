@@ -121,9 +121,9 @@ A webview view in jay's own Activity Bar container, built with
 search box, the folders Assigned to me and Filed by me (since
 2026-12-23, see "Two folders above the pickers"), the project picker,
 then the period picker with Mine | All beside it (Sean put search
-first, 2026-11-19; above the account line are the Jira | Confluence
-switch, [420](420-confluence.design.md), and, first of all since
-1.1.41, Needs you, [note 621](621-needs-you.jira.md)):
+first, 2026-11-19; the account line starts with the Jira | Confluence
+switch, [420](420-confluence.design.md), and above it, first of all
+since 1.1.41, is Needs you, [note 621](621-needs-you.jira.md)):
 
 - **Mine / All**, beside the period picker: "**Mine** | All". From
   2026-11-19 until 2026-12-23 it was at the end of the account line
@@ -252,6 +252,40 @@ Jira, its reloads included. The folders' two searches were tried,
 read-only, on a real site. Built on jira-folders, from local main at
 `c614f72b`, merged locally into main in `2c53ae77` and included
 in 1.1.56.
+
+**The switch underlined, the address on its line (2026-12-25).** *("look
+at how we use underline for Focused or Others. Then, for jira sidebar,
+we use buttons, between jira and confluence. can we use the unerliine
+there as well. then on the same line, maybe we can show … . remove the
+signed in as and token file part? the same with teams sidebar, just …";
+both … are his address)* The sidebar had Jira | Confluence as two wide
+buttons, and under them a line "Signed in as … (token file)". Now both
+are one line, the same on the Jira and the Confluence side:
+
+- **Jira | Confluence** are two words, drawn as Email's Focused | Other
+  ([320](320-email.design.md)): the side shown is in the text's colour
+  and underlined, the other is grey, and a thin line goes under the row.
+- **The address alone** is at the row's right end, small and grey. In a
+  narrow sidebar it is cut short, and the two words never are
+  *(builder's call)*.
+- **Which sign-in it is** shows when Sean hovers the address: "Signed in
+  as … (API token)" or "(token file)" *(builder's call)*.
+- **While jay signs in,** "Signing in…" is in the address's place.
+  Signed out, the two words are there alone.
+- **With Confluence off** (`jira.confluence.enabled`) there is nothing to
+  switch, so the address is there alone, at the left, with no line under
+  it *(builder's call)*.
+
+Teams' sidebar shows the address alone too, where its account line was
+([311](311-teams.sign-in.md)). The Connections page and Get started
+still say "Signed in as …". Parts share no files, so
+`test/underlinedTabs.test.js` runs Email's page and Jira's and holds
+their tabs to one look. Checked in headless Chrome at 170, 230 and
+300 px, in VS Code's 2026 Dark and Light and in both High Contrast
+themes; in the dark one the old buttons were black on black, so they
+didn't show which side was on. Built on sidebar-account, from local main
+at `235463968`, merged locally into main in `71608151` and included
+in 1.1.59.
 
 **The tree** has three levels: epic → task (any standard issue type:
 Task, Story, Bug) → sub-task. Jira Cloud's standard hierarchy ends
@@ -1366,8 +1400,8 @@ mode 600, using chirp's `mirror.js`.
 
 jay supports two ways to sign in (Sean): an API token, or a token file
 another tool keeps. The token file can be in either of two formats.
-The sidebar shows which one is in use: "Signed in as … (API token)" or
-"(token file)".
+The sidebar shows which one is in use, since 2026-12-25 when Sean hovers
+his address at its top: "Signed in as … (API token)" or "(token file)".
 
 **1. API token, for everyone.**
 

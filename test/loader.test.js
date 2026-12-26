@@ -311,6 +311,22 @@ test('Edit and Preview run VS Code\'s own switch of the same tab, with every par
   await s.extension.deactivate();
 });
 
+// note 115
+test('Full Screen and its two ways out, with every part off', async () => {
+  const s = await markdownWords(['workbench.action.exitZenMode', 'workbench.action.toggleZenMode', 'workbench.action.toggleCenteredLayout', 'setContext', 'vscode.getEditorLayout']);
+  s.ui.vscode.window.tabGroups = { all: [], onDidChangeTabs: () => ({ dispose() {} }) };
+  const zen = () => s.ran.splice(0).map(([id]) => id).filter((id) => /ZenMode$/.test(id));
+  for (const out of ['agenticWorks.exitFullScreen', 'agenticWorks.escFullScreen']) {
+    await s.run('agenticWorks.enterFullScreen'); assert.deepStrictEqual(zen(), ['workbench.action.exitZenMode', 'workbench.action.toggleZenMode']);
+    await s.run(out); assert.deepStrictEqual(zen(), ['workbench.action.exitZenMode'], out);
+  }
+  assert.deepStrictEqual(s.ui.out.filter((l) => /^Full screen: /.test(l)), []);
+  delete s.ui.commands['workbench.action.toggleCenteredLayout'];   // a VS Code without it: full screen all the same
+  await s.run('agenticWorks.enterFullScreen'); assert.strictEqual(zen().length, 2);
+  assert.match(s.ui.out.filter((l) => /^Full screen: /.test(l)).join('\n'), /toggleCenteredLayout/, 'why, in the output channel');
+  await s.extension.deactivate();
+});
+
 // VS Code got those two commands with 1.119; Agentic Works runs on 1.94 and later
 test('on a VS Code without that switch, Edit and Preview run the older commands nearest to it', async () => {
   const s = await markdownWords(['workbench.action.reopenTextEditor', 'markdown.showPreview']);
@@ -1902,6 +1918,30 @@ test('the GitHub sign-in refreshes Repos as well as Pull Requests', async () => 
     assert.deepStrictEqual(executed, reposRuns ? ['kestrel.refresh', 'gannet.refresh'] : ['kestrel.refresh'], `Repos ${reposRuns ? 'runs' : 'is off'}`);
     await extension.deactivate();
   }
+});
+
+// teams.timeOff (note 314): the company's program for days off, for the Teams part's calendar
+test("the company's program for days off is offered to the parts, with the email step's environment, and stops with Agentic Works", async () => {
+  const made = [], asked = []; let disposed = 0, use = null;
+  const makeTimeOff = (o) => { made.push(o); return { name: o.name, ask: async (q) => { asked.push(q); return { ok: true }; }, dispose: () => { disposed++; } }; };
+  const start = async (teams) => {
+    const env = withCompanyFile({ ...EXAMPLE, name: 'Acme Works', email: { domain: 'example.com', env: 'EXAMPLE_EMAIL' }, teams });
+    fake.parts.teams = { activate: (c) => { use = c.services.use('timeOff'); } };
+    const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': everyStepDone(EXAMPLE), 'agenticWorks.email': 'ann@example.com' };
+    env.base.globalState = { get: (k) => state[k], update: async () => {} };
+    const aw = await env.extension.start(env.base, { ghLogins: async () => [], makeTimeOff }); await aw.ready;
+    return env;
+  };
+  const env = await start({ timeOff: { name: 'Acme HR', command: ['/opt/acme/hr', 'time-off'] } });
+  assert.deepStrictEqual([made.length, made[0].name, made[0].command, use.value.name], [1, 'Acme HR', ['/opt/acme/hr', 'time-off'], 'Acme HR']);
+  assert.strictEqual(made[0].env().EXAMPLE_EMAIL, 'ann@example.com');
+  made[0].log('Acme HR, list: no answer'); assert.ok(env.ui.out.some((l) => l.endsWith('Acme HR, list: no answer')), 'its failures are in the log');
+  assert.deepStrictEqual([await use.value.ask({ ask: 'kept' }), asked], [{ ok: true }, [{ ask: 'kept' }]]);
+  await env.extension.deactivate(); for (const s of env.base.subscriptions) s.dispose();
+  assert.strictEqual(disposed, 1);
+  const none = await start({ rooms: 'Room-' });
+  assert.deepStrictEqual([made.length, use.value], [1, undefined], 'none named, none offered');
+  await none.extension.deactivate();
 });
 
 test("a shared Teams row's Copy code & open runs the company's code helper", async () => {

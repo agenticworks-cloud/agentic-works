@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { Relay } = require('./relay');
 const { gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, ownBackendSettings } = require('./gateway');
+const { privateSettings } = require('./settingsFile');
 const { probeBaseUrls } = require('./gatewayCheck');
 const { EDIT_TOOLS } = require('./permissions');
 const { askFor, checkOutput, outputStrings, allowMarks, foundValues, canHide, holdsAnyOf, outsideSource, mcpAnswer, named, ASK_MATCHER, MAX_CHECK_CHARS, text: secretText } = require('./toolSecrets');
@@ -52,7 +53,8 @@ class AsyncQueue {
  * @param {string} [opts.executable]                  path to claude CLI
  * @param {number} [opts.costBefore]                   the session's cost so far, as last reported, so the first turn's own cost is known
  * @param {Record<string,string>} [opts.env]           variables added to the process's environment: a gateway's ANTHROPIC_BASE_URL and token,
- *   an API key, and the blanks ('') of what the profile's way clears (profileLaunch.claudeLaunchOf)
+ *   an API key, and the blanks ('') of what the profile's way clears (profileLaunch.claudeLaunchOf). They are in its settings too
+ *   (backendSettings), but for CLAUDE_CONFIG_DIR
  * @param {string[]} [opts.unset]                     variables the process runs without, though this one has them: a sign-in's
  *   (profileLaunch.SIGN_IN_REMOVES)
  * @param {string} [opts.topicRule]                   the tab's topic rule file, named to the process as AGENTIC_WORKS_TOPIC_RULE
@@ -110,6 +112,7 @@ class ClaudeAgent {
     // it was asked says, its result the last of it; 'result', asked with no turn under way, a result that comes before
     // any turn has started; '' when nothing is
     this.fastStale = '';
+    this.dropSettings = () => {};    // removes the file its settings are in, when they are in one (settingsFile)
     this.abort = new AbortController();
     this.done = this._run();
   }
@@ -148,7 +151,6 @@ class ClaudeAgent {
       includePartialMessages: true,
       abortController: this.abort,
       env,
-      ...(settings ? { settings } : {}),
       stderr: (d) => this.emit({ kind: 'stderr', text: String(d) }),
       canUseTool: (toolName, input, o) => this._ask(toolName, input, o || {}),
     };
@@ -168,6 +170,10 @@ class ClaudeAgent {
     if (this.opts.executable) options.pathToClaudeCodeExecutable = this.opts.executable;
     if (options.permissionMode === 'bypassPermissions') options.allowDangerouslySkipPermissions = true;
 
+    // settings with a key in them are a file, there as long as the process is (settingsFile); if it can't be written,
+    // nothing starts: neither with the key in its arguments nor without it
+    try { const given = privateSettings(settings); this.dropSettings = given.drop; if (given.settings) options.settings = given.settings; }
+    catch (err) { this.dispose(); this.ended = true; this.emit({ kind: 'error', text: 'Claude Code could not start: ' + err.message }); this.emit({ kind: 'busy', busy: false }); return; }
     this.emit({ kind: 'status', text: 'ready' });
     try {
       this.query = sdk.query({ prompt: this.queue, options });
@@ -182,6 +188,7 @@ class ClaudeAgent {
       compacting(this, false);   // nor does it compact any more
       this.replaced.clear();   // no result can come now: the values found are dropped
       if (this.relay) { this.relay.stop(); this.relay = null; }
+      this.dropSettings();
       this.emit({ kind: 'busy', busy: false });
     }
   }
@@ -577,7 +584,7 @@ class ClaudeAgent {
     return true;
   }
 
-  dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } }
+  dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } this.dropSettings(); }
 }
 
 /**
@@ -971,8 +978,9 @@ function carryMark(agent) {
 
 /**
  * The settings a tab's Claude Code is given for its backend, or null for none. They are applied over ~/.claude/settings.json,
- * so they decide the backend whatever the machine pins there. Gateway: the process's own gateway variables, with `baseUrl`
- * (the relay, or the gateway itself) as its address. Otherwise (subscription / API / Bedrock): clear a pinned gateway so
+ * so they decide the backend whatever the machine pins there. With a key or a token in them, they're given as a file, never as
+ * an argument (settingsFile). Gateway: the process's own gateway variables, its token too, with `baseUrl` (the relay, or the
+ * gateway itself) as its address. Otherwise (subscription / API / Bedrock): clear a pinned gateway so
  * the tab is truly on the chosen backend, not the gateway the machine sets for every Claude Code. An Anthropic API key:
  * with nothing that would send its key elsewhere, pinned machine or not (apiKeySettings). `inherited` is the environment
  * the process inherits, this one's.
@@ -1002,11 +1010,16 @@ function mergeSettings(base, extra) {
   return out;
 }
 function backendSettings(opts, baseUrl, inherited) {
-  return opts.signIn ? signInSettings(inherited)   // a sign-in: nothing outranks the login, a pinned gateway included
-    : opts.gateway ? gatewaySettings(opts.env, baseUrl)
+  if (opts.gateway) return gatewaySettings(opts.env, baseUrl);
+  const s = opts.signIn ? signInSettings(inherited)   // a sign-in: nothing outranks the login, a pinned gateway included
     : opts.apiKey ? apiKeySettings(!!opts.offGateway, inherited)
     : opts.offGateway ? offGatewaySettings(opts.offGateway.bedrock, inherited, opts.offGateway.aws)
     : opts.backend ? ownBackendSettings(opts.backend.bedrock, inherited, opts.backend.aws, opts.backend.names) : null;
+  // what the process's environment has for its profile, a key as well as a blank, is in its settings too: the env block of
+  // ~/.claude/settings.json, or of a folder's own settings, goes over the environment, and only these go over that. But
+  // not its folder: Claude Code finds its settings by it
+  if (s) for (const [k, v] of Object.entries(opts.env || {})) if (k !== 'CLAUDE_CONFIG_DIR') s.env[k] = v;
+  return s;
 }
 
 /**

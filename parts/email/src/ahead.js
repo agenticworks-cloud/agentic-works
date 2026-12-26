@@ -186,11 +186,13 @@ function tldrShape(t) {
 }
 
 // The kinds of a message that asks nothing of him, id to words: the same ids and words as parts/agents/src/itemLines.js
-// (a part can't require another's code): a change to one is made in the other.
+// (a part can't require another's code): a change to one is made in the other. The last is a no by a rule of his own
+// words (note 612), whatever the message asks.
 const VERDICT_KINDS = Object.freeze({
   fileShare: 'a file-share notice', service: 'a service notice', announcement: 'an announcement',
   newsletter: 'a newsletter', outOfOffice: 'an out-of-office', sales: 'a sales follow-up',
   thanks: 'a thanks or an ok', fyi: 'an FYI', passing: 'a mention in passing', nothing: 'nothing asked of you',
+  yourRule: 'by your rule',
 });
 
 /**
@@ -241,7 +243,8 @@ function tipOf(tldr, from, time) {
 /**
  * The list file's text: a title, the warning, then each entry ({ name, ids, line, tldr }): its name as a heading, then,
  * each indented, its ids, its newest message and its TL;DR. A name, a sender's name or a subject, which other people
- * set, starts no line but its own heading, so none can pass for an entry, nor stand in for its ids.
+ * set, starts no line but its own heading, so none can pass for an entry, nor stand in for its ids. Then the folded
+ * ones ({ name, ids, kind }), `kind` in words, under a heading that says how they got there.
  */
 function listText(title, entries, folded = []) {
   const out = [
@@ -254,7 +257,8 @@ function listText(title, entries, folded = []) {
   }
   if (!entries.length) out.push('', 'Nothing needs you.');
   if (folded.length) {
-    out.push('', `# Not for you: ${folded.length}, judged by a small model to ask nothing of you; ` +
+    const ruled = folded.some((f) => f.kind === VERDICT_KINDS.yourRule) ? ', or to go by your own rule' : '';
+    out.push('', `# Not for you: ${folded.length}, judged by a small model to ask nothing of you${ruled}; ` +
       'Needs me in the sidebar brings one back.');
     for (const f of folded) out.push('', `## ${f.name}`, `  ids: ${f.ids}`, `  not for you: ${f.kind}`);
   }

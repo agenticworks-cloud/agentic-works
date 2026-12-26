@@ -37,6 +37,7 @@ const PATH_FIELDS = [
   { at: 'mcpServers[].connect.doneWhen.file', paths: (d) => each(d.mcpServers).map((s) => obj(obj(obj(s).connect).doneWhen).file) },
   { at: 'mcpServers[].connect.check.command[0]', paths: (d) => each(d.mcpServers).map((s) => each(obj(obj(obj(s).connect).check).command)[0]) },
   { at: 'teams.codeCommand[0]', paths: (d) => [each(obj(d.teams).codeCommand)[0]] },
+  { at: 'teams.timeOff.command[0]', paths: (d) => [each(obj(obj(d.teams).timeOff).command)[0]] },
 ];
 
 const isHomeOrAbsolute = (p) => p === '~' || p.startsWith('~/') || path.isAbsolute(p);

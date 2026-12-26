@@ -1,18 +1,19 @@
 'use strict';
 // A profile as a process's settings: nothing here runs claude or codex, or touches a real home.
 const assert = require('assert');
-const { claudeLaunchOf, codexLaunchOf, profileReady, SIGN_IN_CLEARS, SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY } = require('../src/profileLaunch.js');
+const { claudeLaunchOf, codexLaunchOf, profileReady, SIGN_IN_REMOVES, CODEX_BACKEND_OF_WAY } = require('../src/profileLaunch.js');
 const { cloudSwitches } = require('../src/gateway.js');
+// the backend, the models and the headers a developer's own machine exports for Claude Code: kept out (gateway.test.js)
+for (const k of Object.keys(process.env)) if (/^(ANTHROPIC|CLAUDE_CODE)_/.test(k)) delete process.env[k];
 
 const gw = { ok: true, vars: { ANTHROPIC_BASE_URL: 'https://gw.acme.example', ANTHROPIC_AUTH_TOKEN: 't' } };
 const ctx = { home: '/h', env: {}, settingsEnv: () => ({}), gateway: () => gw, companyGateway: () => null, machinePinned: () => false, codexBedrock: () => ({ region: 'us-west-2' }),
   readKey: (f) => (f.endsWith('anthropic-key') ? 'sk-ant-x' : f.endsWith('openai-key') ? 'sk-o' : '') };
 
 const own = claudeLaunchOf({ id: 'p-1', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' }, ctx);
-assert.deepStrictEqual(own.opts.env, { CLAUDE_CONFIG_DIR: '/h/.config/agentic-works/profiles/p-1/claude', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ...cloudSwitches(false) });
+assert.deepStrictEqual(own.opts.env, { CLAUDE_CONFIG_DIR: '/h/.config/agentic-works/profiles/p-1/claude', ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_PROFILE: '', ANTHROPIC_FEDERATION_RULE_ID: '', ...cloudSwitches(false) });
 assert.strictEqual(own.opts.signIn, true);
 assert.strictEqual(own.backend, 'signIn');
-assert.deepStrictEqual(SIGN_IN_CLEARS, ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']);
 assert.strictEqual(own.pinned, false, 'a machine that pins no gateway');
 assert.strictEqual(claudeLaunchOf({ id: 'p-1', vendor: 'claude', way: 'signIn', folder: '~/x' }, Object.assign({}, ctx, { machinePinned: () => true })).pinned, true, 'pinned, so a tab is not restarted at every message (pinnedAtStart)');
 const home = claudeLaunchOf({ id: 'p-2', vendor: 'claude', way: 'signIn', folder: '~/.claude' }, ctx);
@@ -53,12 +54,73 @@ const BED = { id: 'b', vendor: 'claude', way: 'bedrock', aws: { profile: 'dev', 
 assert.deepStrictEqual(named(BED).backend, { bedrock: true, names: NAMES, aws: BED.aws }, 'the models it names, beside the profile and region');
 assert.deepStrictEqual(named({ id: 'b', vendor: 'claude', way: 'bedrock' }).backend, { bedrock: true, names: NAMES }, 'with the machine\'s own AWS settings too');
 assert.deepStrictEqual(named(BED, { env: { ANTHROPIC_BASE_URL: 'https://gw.acme.example' } }).backend, { bedrock: true, aws: BED.aws }, 'none beside a gateway the machine exports, whose names they are');
+assert.deepStrictEqual(named(BED, { env: { ANTHROPIC_BASE_URL: 'https://gw.acme.example', CLAUDE_CODE_USE_BEDROCK: '1' } }).backend, { bedrock: true, names: NAMES, aws: BED.aws }, 'but with Bedrock switched on beside it: the machine\'s own Claude Code goes there then');
 const offPin = named(BED, { machinePinned: () => true });
 assert.deepStrictEqual([offPin.backend, offPin.offGateway], [undefined, { bedrock: true, aws: BED.aws }], 'nor off a pinned one');
 assert.deepStrictEqual(named(BED, { settingsEnv: () => null }).backend, { bedrock: true, aws: BED.aws }, 'nor while the file can\'t be read, half saved say');
-// no other way's process has them: the file isn't asked
-for (const profile of [{ id: 'p-2', vendor: 'claude', way: 'signIn', folder: '~/.claude' }, key, { id: 'g', vendor: 'claude', way: 'gateway', gatewayFile: '~/g.env' }]) {
-  named(profile, { settingsEnv: () => { throw new Error(`${profile.way}: asked what the file names`); } });
+// no other way's process has them
+const HOME = { id: 'p-2', vendor: 'claude', way: 'signIn', folder: '~/.claude' }, GW = { id: 'g', vendor: 'claude', way: 'gateway', gatewayFile: '~/g.env' };
+for (const profile of [HOME, key, GW]) {
+  const o = named(profile);
+  assert.deepStrictEqual([(o.backend || {}).names, Object.keys(NAMES).filter((k) => k in o.env)], [undefined, []], profile.way);
+}
+// ---- the request headers of the machine's own (ANTHROPIC_CUSTOM_HEADERS, in ~/.claude/settings.json or exported), one of
+// which can be a key: they go along with a profile's only where the machine's own go (Gateway.machineHeaders), and are
+// blanked for its process where they don't. What was decided is said beside the launch
+{
+  const HEADERS = { ANTHROPIC_CUSTOM_HEADERS: 'x-api-key: machine-key-0000' }, AT = { ANTHROPIC_BASE_URL: 'https://gw.acme.example' };
+  const launch = (profile, file, env, c) => claudeLaunchOf(profile, { ...ctx, env, settingsEnv: () => file, ...c });
+  const headers = (...a) => { const l = launch(...a), { saved, any, ...said } = l.headers; return [said, l.opts.env.ANTHROPIC_CUSTOM_HEADERS]; };
+  const each = (file, env, c) => Object.fromEntries([HOME, key, BED, GW].map((p) => [p.way, headers(p, file, env, c)]));
+  const all = (answer) => ({ signIn: answer, apiKey: answer, bedrock: answer, gateway: answer });
+  const NONE = [{ text: '', told: false }, undefined], OFF = [{ text: '', told: true }, ''], UNKNOWN = [{ text: '', told: true, unknown: '~/.claude/settings.json can\'t be read as plain JSON' }, ''];
+  const ALONG = [{ text: HEADERS.ANTHROPIC_CUSTOM_HEADERS, told: false }, undefined];   // nothing said of them: Claude Code reads them itself
+  for (const [file, env, ways, what] of [
+    [HEADERS, {}, ['signIn', 'apiKey'], 'in the file, on Anthropic'],
+    [{}, HEADERS, ['signIn', 'apiKey'], 'exported, on Anthropic'],
+    [{ ...HEADERS, CLAUDE_CODE_USE_BEDROCK: '1' }, {}, ['bedrock'], 'on Bedrock'],
+    [{ ...HEADERS, ...AT, CLAUDE_CODE_USE_BEDROCK: '1' }, {}, ['bedrock'], 'on Bedrock, a gateway\'s address beside its switch'],
+    [{ ...HEADERS, ...AT }, {}, ['gateway'], 'on the gateway'],
+    [{ ...HEADERS, ANTHROPIC_BASE_URL: 'https://other.example' }, {}, [], 'on another gateway'],
+    [HEADERS, AT, ['gateway'], 'in the file, beside an exported address'],
+    [AT, HEADERS, ['gateway'], 'exported, beside the file\'s address'],
+    [{ ...HEADERS, ANTHROPIC_BASE_URL: '' }, AT, ['signIn', 'apiKey'], 'beside an exported address the file takes back'],
+  ]) assert.deepStrictEqual(each(file, env), { ...all(OFF), ...Object.fromEntries(ways.map((way) => [way, ALONG])) }, what);
+  assert.deepStrictEqual([each({}, {}), each({ ANTHROPIC_CUSTOM_HEADERS: '' }, HEADERS)], [all(NONE), all(NONE)], 'none, or an export the file takes back');
+  // whether the file has them, a blank too: a running process takes a change of those up by itself
+  for (const profile of [HOME, GW]) {
+    assert.deepStrictEqual([[HEADERS, {}], [{ ANTHROPIC_CUSTOM_HEADERS: '' }, HEADERS], [{ ...HEADERS, ...AT }, {}], [{}, HEADERS], [AT, HEADERS], [{}, {}], [null, HEADERS]].map(([file, env]) => launch(profile, file, env).headers.saved),
+      [true, true, true, false, false, false, false], profile.way);
+  }
+  // while the file can't be read there is no telling what it has: none go along
+  assert.deepStrictEqual([each(null, {}), each(null, HEADERS)], [all(UNKNOWN), all(UNKNOWN)]);
+  // whether there are any, for a tab that goes without them to say so: while the file can't be read, only exported ones are known of
+  assert.deepStrictEqual([[null, {}], [null, HEADERS], [{}, {}], [HEADERS, AT], [AT, HEADERS], [{ ANTHROPIC_CUSTOM_HEADERS: '' }, HEADERS]].map(([file, env]) => launch(HOME, file, env).headers.any),
+    [false, true, false, true, true, false]);
+  // Amazon Bedrock's own, a guardrail's say, stay on Bedrock wherever the rest are for: its process is told those alone
+  const GUARD = 'X-Amzn-Bedrock-GuardrailIdentifier: acme-guard', MIXED = { ANTHROPIC_CUSTOM_HEADERS: `x-api-key: machine-key-0000\n${GUARD}` };
+  assert.deepStrictEqual([headers(BED, { ...MIXED, ...AT }, {}), headers(BED, MIXED, {}), headers(key, { ...MIXED, ...AT }, {})], [[{ text: GUARD, told: true }, GUARD], [{ text: GUARD, told: true }, GUARD], OFF]);
+  assert.deepStrictEqual([headers(BED, null, MIXED), headers(HOME, null, MIXED)], [[{ ...UNKNOWN[0], text: GUARD }, GUARD], UNKNOWN], 'exported, while the file can\'t be read');
+  // a gateway's own file with headers of its own, or a blank: its process has those
+  for (const own of ['x-team: acme', '']) {
+    const file = { ok: true, vars: { ...gw.vars, ANTHROPIC_CUSTOM_HEADERS: own } };
+    for (const machine of [HEADERS, { ...HEADERS, ...AT }, null]) assert.deepStrictEqual(headers(GW, machine, {}, { gateway: () => file }), [{ text: '', told: false }, own], 'the file\'s own');
+  }
+  // a gateway the company has more addresses for: the machine's own on any of them; but on the file's alone, when the file
+  // names a gateway of another's
+  const company = { companyGateway: () => ({ baseUrls: ['https://gw.acme.example/', 'https://vpn.acme.example'] }) }, VPN = { ...HEADERS, ANTHROPIC_BASE_URL: 'https://vpn.acme.example' };
+  assert.deepStrictEqual([headers(GW, VPN, {}, company), headers(GW, VPN, {})], [ALONG, OFF]);
+  assert.deepStrictEqual(headers(GW, VPN, {}, { ...company, gateway: () => ({ ok: true, vars: { ...gw.vars, ANTHROPIC_BASE_URL: 'https://mine.example' } }) }), OFF);
+  // the company file can't be read (companyGateway() is undefined): its other addresses aren't known, so nor is it whether
+  // the machine's own go to one of them. Beside the file's own address it is; and no other way has to do with it
+  const unread = { companyGateway: () => undefined };
+  assert.deepStrictEqual([headers(GW, VPN, {}, unread), headers(GW, { ...HEADERS, ...AT }, {}, unread), headers(GW, {}, {}, unread)], [[{ ...UNKNOWN[0], unknown: 'the company\'s file can\'t be read' }, ''], ALONG, NONE]);
+  assert.deepStrictEqual(headers(GW, null, HEADERS, unread), UNKNOWN, 'neither can be: the settings are the first to put right');
+  assert.deepStrictEqual([HOME, key, BED].map((p) => headers(p, VPN, {}, unread)), [OFF, OFF, OFF]);
+  // the exports are this process's, where none are given
+  process.env.ANTHROPIC_CUSTOM_HEADERS = HEADERS.ANTHROPIC_CUSTOM_HEADERS;
+  try { assert.deepStrictEqual(headers(BED, {}, undefined), OFF); }
+  finally { delete process.env.ANTHROPIC_CUSTOM_HEADERS; }
 }
 
 assert.deepStrictEqual(codexLaunchOf({ id: 'c', vendor: 'codex', way: 'chatgpt' }, ctx), { backend: 'chatgpt' });

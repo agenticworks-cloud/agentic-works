@@ -11,6 +11,7 @@ const { typed: typedTopic, TYPED } = require('./topic');
 const { FAST_COST } = require('./models');
 const { MENU, listLeft, besideRow } = require('./menuPlace');
 const { fileLinks } = require('./fileLinks');
+const { ABOUT: PACK_ABOUT } = require('./skillPacks');
 
 // which links are the Jira part's (note 411): this file's source is written into the page, which gets `self.jiraLinks`
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
@@ -309,6 +310,11 @@ ${glyphCss}
      beside 1000 it was a fiftieth of a pixel, enough to cut it */
   #past .row[data-cat] .t { flex-basis: auto; }
   #past .row[data-cat] .w { flex: 0 99999 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* a rule: what it is for and whose it is, each lined up from row to row, then its words, cut at the row's end */
+  #past .row.rule .tw { display: none; }
+  #past .row.rule .t { flex: none; width: 4.8em; }
+  #past .row.rule .w { width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #past .row.rule .d { flex: 1; font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .none { padding: 4px; }
   #past .settings { margin-top: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer; color: var(--vscode-descriptionForeground); }
   #past .settings:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
@@ -570,6 +576,11 @@ ${glyphCss}
   .phasecard .pk.at { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .phasecard .pk button { font: inherit; font-size: 11px; padding: 0 6px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: none; border-radius: 3px; cursor: pointer; }
   .phasecard .pk button:hover { background: var(--vscode-button-hoverBackground); }
+  /* what a pack is: all five in one place and one of them seen, so it is as high as the longest at any width, and no row
+     moves under the pointer */
+  .phasecard .about { display: grid; padding: 2px 8px; white-space: normal; max-width: 300px; }
+  .phasecard .about > div { grid-area: 1 / 1; visibility: hidden; }
+  .phasecard .about > .on { visibility: visible; }
   .phasecard .foot { padding: 4px 8px 2px; color: var(--vscode-descriptionForeground); white-space: normal; max-width: 300px; }
   .phasecard .ph .sk { justify-self: end; padding-left: 12px; font-family: var(--vscode-editor-font-family); font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
   /* the page's own tooltips (the tooltips part of the script), in VS Code's hover look */
@@ -819,8 +830,8 @@ ${glyphCss}
   function letter(kind) { const s = document.createElement('span'); s.className = 'k ' + kind; s.textContent = LETTER[kind] || '?'; return s; }
   // The sidebar with no tab of its own is an explorer (the host's sendPast): tabs for this folder's past sessions, both agents',
   // and what Claude Code (and Codex, for MCP) load here: skills, MCP servers, agents, commands; and the rules the topic of the
-  // tab in front is asked with (told again as that changes: 'rules'). A tab shows its list across the view; the search
-  // searches the tab showing; the choice goes to the host, which keeps it for next time.
+  // tab in front is asked with, and those Needs you's model goes by (told again as they change: 'rules'). A tab shows its
+  // list across the view; the search searches the tab showing; the choice goes to the host, which keeps it for next time.
   const ETABS = [['sessions', 'Sessions'], ['skills', 'Skills'], ['rules', 'Rules'], ['mcp', 'MCP'], ['agents', 'Agents'], ['commands', 'Commands']];
   let pastFilter = '', etabOn = 'sessions', explorer = { sessions: [], failed: [] };
   const openNodes = new Set();   // the skills opened to show their files, by SKILL.md path
@@ -937,8 +948,9 @@ ${glyphCss}
     const row = trimRow(), had = was.contains(document.activeElement);
     was.replaceWith(row); if (had) row.querySelector('.sw').focus();
   }
-  // skills, MCP servers, agents, commands: by name and where each comes from (an MCP server also how it is, where a running
-  // Claude tab can say); what it is and its file on hover; a click opens the file, at the line its entry starts on where known
+  // skills, rules, MCP servers, agents, commands: by name and where each comes from (an MCP server also how it is, where a
+  // running Claude tab can say; a rule its words); what it is and its file on hover; a click opens the file, at the line its
+  // entry starts on where known
   function itemRows(rows, k) {
     const list = explorer[k] || [];
     // the company's skill catalog (note 101): first, a node with one switch for the whole set; Agentic Works registers its MCP
@@ -970,7 +982,7 @@ ${glyphCss}
         rows.append(n);
       }
       const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '') + (x.group ? ' in' : '')); if (x.group) r.dataset.in = x.group; r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
-      r.title = [x.name, x.description, x.file ? x.file + (x.line ? ':' + x.line : '') : ''].filter(Boolean).join('\\n');
+      r.title = [k === 'rules' ? x.name + ' · ' + x.source : x.name, x.description, x.file ? x.file + (x.line ? ':' + x.line : '') : ''].filter(Boolean).join('\\n');
       // a skill of more than its SKILL.md is a node: the twisty shows its files under it, each to open
       const more = Array.isArray(x.files) && x.files.length > 1, kids = [];
       const tw = el('span', 'tw', more ? (openNodes.has(x.file) ? '▾' : '▸') : '');
@@ -980,13 +992,14 @@ ${glyphCss}
           mkSwitch(!!x.company.on, x.name, (on) => vscode.postMessage({ type: 'skillChoice', ids: [x.name], on })));
       } else if (x.group) r.append(tw, el('span', 't', x.name.slice(x.group.length + 1)), el('span', 'w', ''));
       else r.append(tw, el('span', 't', x.name), el('span', 'w' + (x.status ? ' st-' + String(x.status).replace(/[^a-z-]/gi, '') : ''), x.source + (x.status ? ' · ' + x.status : '')));
-      if (x.file) r.addEventListener('click', () => vscode.postMessage({ type: 'open', target: x.file + (x.line ? '#L' + x.line : '') }));
+      if (k === 'rules') { r.classList.add('rule'); r.append(el('span', 'd', x.description || '')); }   // a rule is its words: shown, not only on hover
+      if (x.file) r.addEventListener('click', () => vscode.postMessage({ type: 'open', target: x.file + (x.line ? '#L' + x.line : ''), listed: true }));
       rows.append(r);
       if (more) {
         const dir = x.file.replace(/[\\/][^\\/]*$/, '');
         for (const f of x.files) {
           const c = el('div', 'file' + (x.group ? ' in' : ''), f); c.title = dir + '/' + f; c.hidden = !openNodes.has(x.file);
-          c.addEventListener('click', () => vscode.postMessage({ type: 'open', target: dir + '/' + f }));
+          c.addEventListener('click', () => vscode.postMessage({ type: 'open', target: dir + '/' + f, listed: true }));
           kids.push(c); rows.append(c);
         }
         tw.addEventListener('click', (e) => {
@@ -2862,16 +2875,19 @@ ${glyphCss}
   $msubs.addEventListener('click', (e) => { e.stopPropagation(); const t = cur(); if (t) toggleUsage(t.id); });
   // the skill pack and its workflow phase, just before the session stats (notes 252, 251). The pill reads what the chat's
   // process loaded (a Codex tab: what it was handed), in a phase the phase; its card shows the phases (pstack: its last
-  // skill; None: nothing), the four packs and None with the chat's own marked, Install on a missing one, and what a change does.
+  // skill; None: nothing), the four packs and None with the chat's own marked, Install on a missing one, what one of them
+  // is against the others (the one the pointer or the keyboard is on, else the chat's own), and what a change does.
   // The card is used: it opens on hover, focus or a click, stays while the pointer is on the pill or on it (a short delay
   // bridges the gap), and closes on leaving both, blur, Escape and a click outside. From the pill, arrow keys move between
   // the packs and Enter picks one, or installs a missing one.
   const PHASES = ['Design', 'Plan', 'Build', 'Finish'];   // src/phase.js's PHASES: the page cannot require it, and a test holds the two equal
   // src/skillPacks.js's PACKS and NONE, in order, and whether a pack has phases; a test holds the labels equal
   const PACK_ROWS = [{ id: 'tstack', label: 'tstack', phases: false, pstack: true }, { id: 'pstack', label: 'pstack', phases: false, pstack: true }, { id: 'superpowers', label: 'Superpowers', phases: true }, { id: 'trivialpowers', label: 'Trivialpowers', phases: true }, { id: 'none', label: 'None', phases: false }];
+  const PACK_ABOUT = ${JSON.stringify(PACK_ABOUT)};   // what each is, against the others
   const CARD_CLOSE_MS = 250;   // the pointer crossing from the pill to the card, or back
   const $mphase = $('m-phase'), $phaseCard = $('m-phasecard');
   let packTab = null, cardAt = -1, cardClose = 0;   // packTab: the tab shown, whose pill is shown; cardAt: the row the keyboard is on
+  let cardOver = '';   // the pack whose row the pointer is on
   const packRow = (id) => PACK_ROWS.find((r) => r.id === id) || null;
   /** The packs the pill and card take as the chat's: what a Claude process loaded once it has said, else the chosen one; a Codex tab's, what it was handed. */
   function packsOf(t) {
@@ -2879,6 +2895,7 @@ ${glyphCss}
     if (t.packConfirmed) return (t.packLoaded || []).filter((id) => packRow(id));
     return t.pack && t.pack !== 'none' ? [t.pack] : [];
   }
+  const markedPack = (t) => t.packWhenIdle || t.pack;   // the chat's own on the card: a pick that waits for the current work, else its pack
   const shortSkill = (s) => String(s || '').slice(String(s || '').lastIndexOf(':') + 1);
   /** What the pill reads, as note 251's table has it: { text, dim }. */
   function pillOf(t) {
@@ -2893,7 +2910,7 @@ ${glyphCss}
   function rowState(t, r) {
     const codex = t.kind === 'codex', notFor = codex && (t.packNoPlugin || []).includes(r.id);
     const inst = (t.packInstall || {})[r.id] || '', missing = !notFor && !!t.packInstalled && t.packInstalled[r.id] === false;
-    const mine = t.packWhenIdle || t.pack, packs = packsOf(t), notes = [];
+    const mine = markedPack(t), packs = packsOf(t), notes = [];
     if (notFor) notes.push('not for Codex');
     else if (inst === 'installing') notes.push('installing…');
     else if (inst) notes.push(inst);   // 'failed: <its last line>'
@@ -2925,25 +2942,37 @@ ${glyphCss}
     const list = el('div'); list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Skill pack');
     PACK_ROWS.forEach((r, i) => {
       const st = rowState(t, r), row = el('div', 'pk' + (st.on ? ' on' : '') + (st.dim ? ' dim' : '') + (i === cardAt ? ' at' : ''));
-      row.id = 'm-pack-' + r.id; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(st.on)); if (st.dim) row.setAttribute('aria-disabled', 'true');
+      row.id = 'm-pack-' + r.id; row.dataset.pack = r.id; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', String(st.on)); row.setAttribute('aria-describedby', 'm-about-' + r.id); if (st.dim) row.setAttribute('aria-disabled', 'true');
       row.append(el('span', 'rb', st.on ? '(•)' : '( )'), el('span', 'n', r.label), el('span', 'nt', st.note));
       if (st.install) { const b = el('button', '', 'Install'); b.type = 'button'; b.tabIndex = -1; b.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'installPack', sid: t.id, pack: r.id }); }); row.append(b); }
       row.addEventListener('click', () => { if (st.pick) vscode.postMessage({ type: 'setPack', sid: t.id, pack: r.id }); });
       list.append(row);
     });
-    $phaseCard.append(list, el('div', 'foot', 'A change is for this chat, from its next message, and new chats start with it.'));
+    const about = el('div', 'about');
+    for (const r of PACK_ROWS) { const a = el('div', '', PACK_ABOUT[r.id]); a.id = 'm-about-' + r.id; about.append(a); }
+    $phaseCard.append(list, el('div', 'msep'), about, el('div', 'msep'), el('div', 'foot', 'A change is for this chat, from its next message, and new chats start with it.'));
+    showAbout();
     if (cardAt >= 0) $mphase.setAttribute('aria-activedescendant', 'm-pack-' + PACK_ROWS[cardAt].id); else $mphase.removeAttribute('aria-activedescendant');
   }
+  /** Shows what one pack is: the one whose row the pointer is on, else the arrow keys are on, else the chat's own. */
+  function showAbout() {
+    const id = cardOver || (cardAt >= 0 ? PACK_ROWS[cardAt].id : markedPack(packTab));
+    for (const r of PACK_ROWS) $('m-about-' + r.id).classList.toggle('on', r.id === id);
+  }
+  function pointAt(id) { if (id !== cardOver) { cardOver = id; showAbout(); } }
   function showPhaseCard() {
     clearTimeout(cardClose); cardClose = 0;
     if ($mphase.hidden || !packTab || !$phaseCard.hidden) return;
     cardAt = -1; drawPhaseCard(); $phaseCard.hidden = false; $mphase.setAttribute('aria-expanded', 'true');
     const r = $mphase.getBoundingClientRect();
     $phaseCard.style.bottom = (window.innerHeight - r.top + 4) + 'px';
+    $phaseCard.style.maxHeight = (r.top - 18) + 'px';   // in a view too short for it, it scrolls: 4 kept above and below, and its padding and border
+    $phaseCard.style.left = '8px';   // measured from there, not from where it was last: a view made narrower since would squeeze it
     $phaseCard.style.left = Math.max(8, Math.min(r.left, window.innerWidth - $phaseCard.offsetWidth - 8)) + 'px';
+    $phaseCard.scrollTop = $phaseCard.scrollHeight;   // the packs and their words, before the phases
     vscode.postMessage({ type: 'packCard', sid: packTab.id });   // what is installed, read again (note 251, Installing)
   }
-  function hidePhaseCard() { clearTimeout(cardClose); cardClose = 0; $phaseCard.hidden = true; cardAt = -1; $mphase.setAttribute('aria-expanded', 'false'); $mphase.removeAttribute('aria-activedescendant'); }
+  function hidePhaseCard() { clearTimeout(cardClose); cardClose = 0; $phaseCard.hidden = true; cardAt = -1; cardOver = ''; $mphase.setAttribute('aria-expanded', 'false'); $mphase.removeAttribute('aria-activedescendant'); }
   function hidePhaseCardSoon() { clearTimeout(cardClose); cardClose = setTimeout(hidePhaseCard, CARD_CLOSE_MS); }
   function syncPhase(t) {
     const was = packTab && packTab.id;
@@ -2959,7 +2988,9 @@ ${glyphCss}
   $mphase.addEventListener('mouseenter', showPhaseCard); $mphase.addEventListener('focus', showPhaseCard); $mphase.addEventListener('click', showPhaseCard);
   $mphase.addEventListener('mouseleave', hidePhaseCardSoon); $mphase.addEventListener('blur', hidePhaseCard);
   $phaseCard.addEventListener('mouseenter', () => { clearTimeout(cardClose); cardClose = 0; });
-  $phaseCard.addEventListener('mouseleave', hidePhaseCardSoon);
+  $phaseCard.addEventListener('mouseleave', () => { pointAt(''); hidePhaseCardSoon(); });
+  // as the pointer moves, not as a row comes under one that rests: an arrow key draws the rows again, and its row counts then
+  $phaseCard.addEventListener('mousemove', (e) => { const r = e.target.closest('.pk'); pointAt(r ? r.dataset.pack : ''); });
   $phaseCard.addEventListener('mousedown', (e) => e.preventDefault());   // a press on the card leaves the focus on the pill, so its blur does not close it
   document.addEventListener('mousedown', (e) => { if (!$phaseCard.hidden && !$phaseCard.contains(e.target) && !$mphase.contains(e.target)) hidePhaseCard(); }, true);
   $mphase.addEventListener('keydown', (e) => {
@@ -2969,7 +3000,7 @@ ${glyphCss}
     if (e.key === 'ArrowDown') cardAt = Math.min(PACK_ROWS.length - 1, cardAt + 1);
     else if (e.key === 'ArrowUp') cardAt = Math.max(0, cardAt - 1);
     else { if (cardAt >= 0) pickPack(PACK_ROWS[cardAt].id); return; }
-    drawPhaseCard();
+    cardOver = ''; drawPhaseCard();
   });
   // Escape while the card is open only closes the card: caught first, so it neither closes a menu nor cancels dictation
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$phaseCard.hidden) { e.preventDefault(); e.stopPropagation(); hidePhaseCard(); } }, true);

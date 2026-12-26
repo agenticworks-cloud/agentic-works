@@ -381,7 +381,8 @@ He said "looks good" to each of my two proposals (2026-12-18).
 - **No delay** *(my call, in the proposal)*: a row shows in Needs you at once, as now. Its verdict comes with its
   TL;DR, seconds or minutes later, and moves it down if it must, so the badge may count it meanwhile.
 - **Later, not first:** his Needs me clicks and clears could teach it, through his recent corrections in what the
-  model is asked, or through rules he writes in words, such as "file shares from Kim matter to me".
+  model is asked, or through rules he writes in words, such as "file shares from Kim matter to me". *(The rules in
+  words, since: [note 612](612-needs-you.in-your-own-words.md).)*
 - **Jira and Confluence** have no TL;DR runs, so filtering them needs runs of their own.
 
 The mockup, with example names:
@@ -430,7 +431,8 @@ and opened:
 
 - Relaxing a rule: round one counts what each would let in, and relaxes none.
 - A verdict on Jira and Confluence rows.
-- Learning from his Needs me clicks and clears, and rules he writes in words.
+- Learning from his Needs me clicks and clears, and rules he writes in words (these since:
+  [note 612](612-needs-you.in-your-own-words.md)).
 - Any change in Outlook, Teams or Jira: the fold is Agentic Works' own, and nothing is marked read, moved or deleted.
   (Since 2026-12-23 a chat he clears, in the fold too, is marked read in Teams:
   [note 620](620-needs-you.teams.md#one-alert-2026-12-23).)
@@ -462,7 +464,8 @@ What would make it a failure even if it works:
 - **The kinds,** the words a row in the fold shows *(my call, from what he cleared; the builder may merge or split
   them, keeping "nothing asked of you" last)*: a file-share notice; a service notice (added to a team or group, a
   welcome, a case update); an announcement; a newsletter; an out-of-office; a sales follow-up; a thanks or an ok; an
-  FYI; a mention in passing; nothing asked of you.
+  FYI; a mention in passing; nothing asked of you. Someone with a rule in words has one more, "by your rule"
+  ([note 612](612-needs-you.in-your-own-words.md)).
 - **What the run is told, beyond note 630's** *(my call)*:
   - which message put the row there: the other person's newest in a one-to-one, the @mention, the others' newest in
     a group chat with mentions only off, or the thread's newest email that counts;
@@ -499,6 +502,9 @@ What would make it a failure even if it works:
 - **A question keeps a Teams row up** *(my call, from his one-to-ones)*, whatever the verdict: in a one-to-one, a
   question mark outside a link in a message of theirs since his last; for an @mention, in that message. Email has no
   such rule: sales follow-ups ask questions too.
+- **A no by a rule of his own words goes past those two,** the one-to-one's and the question's. The message is then as
+  if it hadn't come: the row is again what it was for before, while that waits for him
+  ([note 612](612-needs-you.in-your-own-words.md), *"By your rule"*). One by the company's rule goes past neither.
 - **The switch, the TL;DR's switch or the Agents part off:** no fold, and every row in Needs you, as today. The
   verdicts kept count again once they're on.
 - **No Claude sign-in, a failed run, or the day's runs used:** a row the model can't judge stays in Needs you, and the
@@ -892,7 +898,8 @@ the fold, the list then has a blank line and `# Not for you: <n>, judged by a sm
 me in the sidebar brings one back.`, then each such row, newest first, as `## <name>`, `  ids: <ids>` and
 `  not for you: <the kind's words>`: in Teams the chat's or channel's name, and `chat id …` or `team id …, channel id
 …`; in Email the thread's subject, and `conversation id …`. It has no newest line and no TL;DR. With nothing in Needs
-you, "Nothing needs you." comes before it.
+you, "Nothing needs you." comes before it. With a row there by his own rule in words
+([note 612](612-needs-you.in-your-own-words.md)), the line says "to ask nothing of you, or to go by your own rule".
 
 **The counts' names**, in `~/.config/agentic-works/<part>/counts/`:
 

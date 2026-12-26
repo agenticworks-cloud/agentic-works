@@ -382,9 +382,10 @@ That fix was merged locally into main in 02e8d73 and included in 1.1.34.
     expanded himself stay so, and ones he brings back while the picture
     is open are left as they are. VS Code has one command for both ways
     and doesn't say which way it is, so the layout's sizes are compared
-    before and after (`src/pictureTab.js`): one that went the wrong way
-    is undone, which can show as a flicker. Close isn't on the picture
-    itself, as the preview is VS Code's own.
+    before and after (`src/editorArea.js`): one that went the wrong way
+    is undone, which can show as a flicker. It has Full Screen too, as
+    every picture does ([note 115](115-full-screen.md)). Close isn't on
+    the picture itself, as the preview is VS Code's own.
   - with the system's app: PDF, the Word, Excel and PowerPoint files
     that can't hold macros (`.docx`, `.xlsx`, `.pptx`), and OpenDocument
     (`.odt`, `.ods`, `.odp`). Office runs no macros from these, and
@@ -1411,6 +1412,7 @@ containing the plan is `9fe4665`.
 | `src/conversation.js`, `media/conversation.*` | Chat and channel tabs and their page |
 | `src/files.js` | Images and files: what a message has, previews, Download and Open's content, safe names |
 | `src/pictureTab.js` | A picture's tab: expanded over the other editor groups, and its Close |
+| `src/editorArea.js` | An editor group expanded over the others, and the others brought back; Full Screen uses it too ([note 115](115-full-screen.md)) |
 | `src/extension.js` | Wires it all together |
 
 Added since, in `src/` too, with the note on each: `auth.js`,

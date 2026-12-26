@@ -144,10 +144,11 @@
     setErrors(errors);
     if (errors.clientId) fClient.input.focus(); else if (errors.tenant) fTenant.input.focus();
   }
+  /** The account line: the address alone (Sean, 2026-12-25), and hovering it says how he is signed in. */
   function renderAccount() {
-    const a = state.account;
-    account.hidden = !a;
-    account.textContent = a ? `Signed in as ${a.username} (${METHOD[a.method] || a.method})` : '';
+    const a = state.account, name = a && a.username;
+    account.hidden = !name; account.textContent = name;
+    account.title = name ? `Signed in as ${name} (${METHOD[a.method] || a.method})` : '';
   }
   /** The Teams section before channels are enabled, or when they can't be. */
   function renderChannels() {

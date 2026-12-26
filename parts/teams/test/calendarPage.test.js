@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 
 const BELL = fs.readFileSync(path.join(__dirname, '..', 'media', 'bell.js'), 'utf8');
 const KEPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');
-const FORM = fs.readFileSync(path.join(__dirname, '..', 'media', 'newMeeting.js'), 'utf8');
+const FORM = ['newMeeting.js', 'timeOff.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8')).join('\n');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
 
@@ -46,7 +46,7 @@ const HOUR = 48;   // the week view's pixels an hour (calendar.js)
 test('the bar: ‹ Today › the range, and Week | Month; the toggle posts show', () => {
   const p = page();
   assert.deepStrictEqual(p.posted.slice(0, 2), [{ type: 'ready' }, { type: 'show', view: 'week', start: '2026-12-14' }]);
-  assert.deepStrictEqual(all(p, '.bar button').map((b) => b.textContent), ['‹', 'Today', '›', 'New meeting', '↻', 'Week', 'Month']);
+  assert.deepStrictEqual(all(p, '.bar > button, .toggle button').map((b) => b.textContent), ['‹', 'Today', '›', 'New meeting', '↻', 'Week', 'Month']);
   assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 14 – 18, 2026');
   assert.deepStrictEqual([q(p, 'button.week').getAttribute('aria-pressed'), q(p, 'button.month').getAttribute('aria-pressed')], ['true', 'false']);
   click(p, q(p, 'button.month'));

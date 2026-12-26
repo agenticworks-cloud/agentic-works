@@ -358,9 +358,9 @@ test('pass: hands take whether the item is for talk', async () => {
 const KINDS = [['fileShare', 'a file-share notice'], ['service', 'a service notice'], ['announcement', 'an announcement'],
   ['newsletter', 'a newsletter'], ['outOfOffice', 'an out-of-office'], ['sales', 'a sales follow-up'],
   ['thanks', 'a thanks or an ok'], ['fyi', 'an FYI'], ['passing', 'a mention in passing'],
-  ['nothing', 'nothing asked of you']];
+  ['nothing', 'nothing asked of you'], ['yourRule', 'by your rule']];
 
-test('VERDICT_KINDS: the ten kinds, in order, frozen', () => {
+test('VERDICT_KINDS: the ten kinds, in order, then the no by a rule of his own words, frozen', () => {
   assert.deepStrictEqual(Object.entries(A.VERDICT_KINDS), KINDS);
   assert.ok(Object.isFrozen(A.VERDICT_KINDS));
 });
@@ -403,6 +403,16 @@ test('listText: the folded entries, after the list, under Not for you', () => {
     '## Kim Lee', '  ids: chat id 19:a', '  not for you: a thanks or an ok', '',
   ].join('\n'));
   assert.strictEqual(listText('T', [], []), listText('T', []));
+});
+
+test('listText: with a row folded by his own rule, the heading says that some go by it', () => {
+  const thanks = { name: 'Kim Lee', ids: 'chat id 19:a', kind: 'a thanks or an ok' }, ruled = { name: 'Ana Silva', ids: 'chat id 19:b', kind: 'by your rule' };
+  const heading = (...folded) => listText('T', [], folded).split('\n').find((l) => l.startsWith('# Not for you: '));
+  const both = '# Not for you: 2, judged by a small model to ask nothing of you, or to go by your own rule; Needs me in the sidebar brings one back.';
+  assert.strictEqual(heading(thanks, ruled), both);
+  assert.strictEqual(heading(ruled, thanks), both);
+  assert.strictEqual(heading(ruled), both.replace('2', '1'));
+  assert.ok(listText('T', [], [ruled]).endsWith('\n## Ana Silva\n  ids: chat id 19:b\n  not for you: by your rule\n'));
 });
 
 test('the copies are byte for byte the same', () => {

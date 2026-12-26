@@ -42,7 +42,7 @@
 // for it is on, whatever this workspace says and whether it started; the others while shown), the walkthrough is
 // finished on this machine (finishedFile), for every app, profile and window here; from then on Agentic Works opens
 // the page only when asked (Agentic Works: Get Started, an installer's request file), whatever a step's mark says
-// later (Sean, 2026-12-13).
+// later (Sean, 2026-12-13). "I'm done for now", under the steps, records it finished with steps left (doneForNow).
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -379,11 +379,11 @@ class GetStarted {
 
   // No step left: the walkthrough's finished record is written, once. Not while the company file is there but not
   // valid, its steps unknown (a file that isn't there is no company). A write that fails is logged, and tried again at
-  // the next start.
-  recordFinished() {
-    if (!this.finishedAt || this.finishedTried || this.finished()) return;
+  // the next start. `asked`: the user is done for now (doneForNow), whatever the steps are, or an earlier write did.
+  recordFinished({ asked = false } = {}) {
+    if (!this.finishedAt || this.finished()) return;
     const c = this.agenticWorks.company;
-    if (c && !c.ok && !c.missing) return;
+    if (!asked && (this.finishedTried || (c && !c.ok && !c.missing))) return;
     this.finishedTried = true;
     const tmp = `${this.finishedAt}.${process.pid}.${randomBytes(4).toString('hex')}`;
     try {
@@ -626,6 +626,14 @@ class GetStarted {
           await run('agenticWorks.codebaseSearchOn');
           break;
         case 'partsDone': this.partsChosen(); this.refresh(); break;
+        // "I'm done for now. I'll do the rest later." (Sean, 2026-12-26): no start opens the page by itself again, as
+        // once finished, though the steps left stay unticked; the Connections page, for the sign-ins left, takes its
+        // place
+        case 'doneForNow':
+          this.recordFinished({ asked: true });
+          await run('agenticWorks.connections');
+          if (panel) panel.dispose();
+          break;
         case 'openSettings':
           this.partsChosen();
           this.refresh();

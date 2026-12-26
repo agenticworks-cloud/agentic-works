@@ -96,7 +96,7 @@ function createGraph({ tokens, fetch, timeoutMs = 30000 }) {
     return { body: res.body ? Readable.fromWeb(res.body) : Readable.from([]), type: typeOf(res) };
   }
 
-  return { bytes, stream, get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), getAll };
+  return { bytes, stream, get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), del: (p) => request('DELETE', p), getAll };
 }
 
 module.exports = { createGraph, GraphError, GraphTimeout, TooBig, BASE };

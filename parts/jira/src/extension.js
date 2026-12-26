@@ -319,13 +319,15 @@ function activate(context, deps = {}) {
       const e = s.events.state(key);
       if (!events[key] && (e.mention || e.comment)) events[key] = { mention: e.mention, bold: true, newEpic: false };
     }
-    const account = !s.running && !s.starting ? null : s.me ? `Signed in as ${s.me.emailAddress || (s.auth.email && s.auth.email()) || s.me.displayName} (${s.auth.describe()})` : 'Signing in…';
+    // the account line: the address alone (Sean, 2026-12-25); its tooltip says which sign-in it is
+    const signedIn = s.running || s.starting, who = signedIn && s.me ? s.me.emailAddress || (s.auth.email && s.auth.email()) || s.me.displayName : null;
     sidebar.update({
-      signedIn: s.running || s.starting, error: s.error, note: note(), account,
+      signedIn, error: s.error, note: note(),
+      account: signedIn && !s.me ? 'Signing in…' : who, accountTip: who ? `Signed in as ${who} (${s.auth.describe()})` : null,
       // quarters/quarter: the period picker's choices and value, whatever the period kind
       projects: s.projects, project: c.project, recentProjects: recentProjects(), quarters: c.choices, quarter: c.id, periodKind: c.kind, periodNote: c.note,
       folders: shown, mode: c.mode, groups: tree.groups, others: tree.others, events, columns: columns(), loading: !!(s.running && c.project && !c.period), treeLoading,
-      ...conf.state(account),
+      ...conf.state(),
       // the sign-in form: with no token file; shown while signed out, or above the tree once Jira: Sign In asked for it
       signInForm: !userCfg('signIn.tokenFile', ''), formOpen: !!s.formOpen, site: userCfg('site', ''),
       connections: hasConnectionsPage,

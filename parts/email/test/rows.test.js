@@ -235,6 +235,40 @@ test("countsOf: a rule's record counts in, rule.in and rule.unconfirmed, and no 
   assert.deepStrictEqual(names({ verdict: VER({ asks: true, kind: null }) }), [['email.toYou.in', '1'], ['email.toYou.rule.in', '1']]);
 });
 
+// ---- a rule of his own words (note 612): its no is on a thread's newest email alone, whatever that one asks
+const OWN = VER({ kind: 'yourRule' });
+test('foldOf: by his own rule a thread folds while no other email of it waits, as the folder has them now', () => {
+  const folds = (others, over = { verdict: OWN }) => { const r = rec('2', 'c', over); return foldOf(r, true, [r].concat(others)); };
+  assert.strictEqual(folds([]), true, 'alone');
+  assert.strictEqual(folds([rec('1', 'c', { verdict: VER() })]), true, 'the other asks nothing');
+  assert.strictEqual(folds([rec('1', 'c', { verdict: OWN })]), true, 'nor one by his own rule');
+  for (const [why, over] of [['it asks him something', { verdict: VER({ asks: true, kind: null }) }], ['unsure', { verdict: VER({ asks: null, kind: null }) }],
+    ['not judged', {}], ['a verdict of another shape', { verdict: VER({ kind: 'gossip' }) }], ['Needs me', { verdict: VER(), held: local(5, 9, 0) }],
+    ['a rule he made with a click', { verdict: VER(), rule: RULE }]]) {
+    assert.strictEqual(folds([rec('1', 'c', over)]), false, why);
+    assert.strictEqual(folds([rec('1', 'c', { verdict: VER() }), rec('0', 'c', over)]), false, `${why}, the oldest of three`);
+    for (const state of ['answered', 'cleared', 'gone']) assert.strictEqual(folds([rec('1', 'c', Object.assign({ state }, over))]), true, `${why}, ${state}`);
+    assert.strictEqual(folds([rec('1', 'other', over)]), true, `${why}, in another thread`);
+    assert.strictEqual(folds([rec('1', 'c', over)], { verdict: VER() }), true, `${why}, under a no of another kind: the thread folds, as before`);
+  }
+  assert.strictEqual(folds([], { rule: RULE, verdict: OWN }), false, 'let in by a rule he made with a click: never');
+});
+
+test('countsOf: a no by his own rule counts down once it folds its thread, and as nothing while another email of it waits', () => {
+  const today = dayOf(Date.parse(VER().at));
+  const counted = (over, other) => {
+    const drawn = [rec('2', 'c', over), rec('3', 'another', { verdict: VER() })], all = drawn.concat(rec('1', 'c', other));
+    const out = countsOf(null, drawn, new Map(all.map((r) => [r.id, r])), { on: true, today });
+    assert.deepStrictEqual(out.filter((c) => c[1] === '3').map((c) => c[0]), ['email.toYou.in', 'email.toYou.down.newsletter'], 'the next row counts all the same');
+    return out.filter((c) => c[1] === '2').map((c) => c[0]);
+  };
+  assert.deepStrictEqual(counted({ verdict: OWN }, {}), ['email.toYou.in']);
+  assert.deepStrictEqual(counted({ verdict: OWN }, { state: 'answered' }), ['email.toYou.in', 'email.toYou.down.yourRule']);
+  // Needs me given for its email, or a no of another kind: as before
+  assert.deepStrictEqual(counted({ verdict: OWN, held: OWN.for }, { state: 'answered' }), ['email.toYou.in', 'email.toYou.down.yourRule']);
+  assert.deepStrictEqual(counted({ verdict: VER() }, {}), ['email.toYou.in', 'email.toYou.down.newsletter']);
+});
+
 test("messageRow: Needs me, with the address and the subject a rule would keep, only on a row that can have one", () => {
   const K = 'station-42';
   const ctx = { mine: new Set(['sean@example.com']), now: at('15:00'), hide: (x) => x.split(K).join('[hidden]'), ruleable: true };

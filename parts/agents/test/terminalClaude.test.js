@@ -37,6 +37,20 @@ assert.throws(() => T.desiredSettings('nope', {}), /nope/);
   put(f, '{ "env": { "ANTHROPIC_AUTH_TOKEN": "sk-secret-1234" }, }');
   const leak = T.readSettings(f);
   assert.deepStrictEqual([leak.ok, leak.error], [false, `${f} is not plain JSON`], 'fixed text, nothing of the file');
+  // read as Claude Code reads it: with a byte-order mark, and in UTF-16, as Windows PowerShell saves a file
+  for (const bytes of [Buffer.from('\uFEFF{ "a": "é" }'), Buffer.from('\uFEFF{ "a": "é" }', 'utf16le')]) {
+    fs.writeFileSync(f, bytes);
+    assert.deepStrictEqual(T.readSettings(f), { ok: true, json: { a: 'é' } }, bytes.toString('hex'));
+  }
+  // and an empty one holds nothing. But one emptied just now is half saved: an editor empties a file before it writes it
+  for (const empty of ['', ' \n', '\uFEFF']) {
+    put(f, empty);
+    assert.deepStrictEqual([T.readSettings(f).ok, T.readSettings(f).reason], [false, 'notPlain'], JSON.stringify(empty));
+    const then = Date.now() / 1000 - 10;
+    fs.utimesSync(f, then, then);
+    assert.deepStrictEqual(T.readSettings(f), { ok: true, json: {} }, JSON.stringify(empty));
+  }
+  put(f, '{ "env": { "ANTHROPIC_AUTH_TOKEN": "sk-secret-1234" }, }');
   assert.throws(() => T.writeSettings(f, { changes: [], conflicts: [], kept: {} }), (e) => !e.message.includes('sk-secret'), 'nor the write\'s refusal');
 }
 

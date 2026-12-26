@@ -17,7 +17,9 @@
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const post = (m) => vscode.postMessage(m);
 
+  // the top line, the same on both sides: Jira | Confluence, while Confluence is on, then the account
   const account = el('div', 'account'); account.hidden = true;
+  const topLine = el('div', 'top-line'); topLine.hidden = true; topLine.append(account);
   const error = el('div', 'error'); error.hidden = true;
   const signin = el('button', 'signin primary', 'Sign In'); signin.hidden = true;
   signin.addEventListener('click', () => post({ type: 'signIn' }));
@@ -200,7 +202,7 @@
   controls.append(searchWrap, foldersBox, projectBox.el, periodRow, periodNote);
 
   const tree = el('div', 'tree jira-tree'); tree.setAttribute('role', 'tree');
-  d.body.append(account, error, signin, form, note, connLink, controls, tree);
+  d.body.append(topLine, error, signin, form, note, connLink, controls, tree);
 
   // site-wide search (Jira's and Confluence's): asked after 3+ chars and a 400 ms pause; only the answer to the latest request is shown
   const SEARCH_MIN = 3, SEARCH_MS = 400;
@@ -391,7 +393,6 @@
 
   function render() {
     const out = !state.signedIn;
-    account.hidden = out || !state.account; account.textContent = out ? '' : state.account || '';
     error.hidden = !state.error; error.textContent = state.error || '';
     renderSignIn(out);
     note.hidden = !state.note; note.textContent = state.note || '';
@@ -598,7 +599,6 @@
 
   function renderConfluence() {
     const c = conf(), out = !state.signedIn;
-    account.hidden = out || !c.account; account.textContent = out ? '' : c.account || '';
     error.hidden = !state.error; error.textContent = state.error || '';
     renderSignIn(out);
     note.hidden = !c.note; note.textContent = c.note || '';
@@ -752,12 +752,19 @@
     else post({ type: 'needsOpen', key: row.dataset.needs });
   });
 
+  /** The account: its address alone (Sean, 2026-12-25), and hovering it says which sign-in it is. */
+  function renderAccount() {
+    const name = (state.signedIn && state.account) || '';
+    account.hidden = !name; account.textContent = name; account.title = (name && state.accountTip) || '';
+  }
+
   // Confluence off: always Jira, no switch, and the Confluence parts are not in the page at all
   function paint() {
     const on = !!state.confluenceEnabled;
     shownSide = on && state.side === 'confluence' ? 'confluence' : 'jira';
+    renderAccount(); topLine.hidden = !on && account.hidden;
     if (on) {
-      if (sideSwitch.parentNode !== d.body) d.body.prepend(sideSwitch);
+      if (!sideSwitch.parentNode) topLine.prepend(sideSwitch);
       jiraBtn.setAttribute('aria-pressed', String(shownSide === 'jira')); confBtn.setAttribute('aria-pressed', String(shownSide === 'confluence'));
     } else sideSwitch.remove();
     if (picking && (shownSide !== 'confluence' || !state.signedIn)) spaceBox.close();   // the list goes with the folder it is in

@@ -34,10 +34,10 @@ function rangeOf(view, start) {
 /**
  * `read` answers null when there is no calendar access: nothing read, nothing shown, no error.
  * @param {{ vscode, context, read: (from: Date, to: Date) => Promise<object[]|null>, openMeeting: (id: string) => Promise<void>,
- *   joinMeeting: (id: string) => Promise<void>, newMeeting?: object (newMeeting.js's, the form's host side), bell?: (id: string) => Promise<void>, views?: (meetings: object[]) => object[], now?: () => number, signedIn: () => boolean,
+ *   joinMeeting: (id: string) => Promise<void>, newMeeting?: object (newMeeting.js's, the form's host side), timeOff?: object (timeOff.js's), bell?: (id: string) => Promise<void>, views?: (meetings: object[]) => object[], now?: () => number, signedIn: () => boolean,
  *   timers?: { set: Function, clear: Function }, log?: (e) => void, handOverMs?: number }} o   handOverMs: savedTabs.js's
  */
-function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, newMeeting = null, bell, views = (list) => list.map((m) => meetingView(m)), now = Date.now, signedIn, timers = { set: setTimeout, clear: clearTimeout }, log = () => {}, handOverMs }) {
+function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, newMeeting = null, timeOff = null, bell, views = (list) => list.map((m) => meetingView(m)), now = Date.now, signedIn, timers = { set: setTimeout, clear: clearTimeout }, log = () => {}, handOverMs }) {
   // the one tab, by ITEM: { id, panel, title, view, start, meetings (whole), error, signedIn, seq, timer, missed }
   const tabs = new Map();
   const isOpen = (t) => tabs.get(ITEM) === t;
@@ -55,14 +55,15 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
     const nonce = crypto.randomBytes(16).toString('base64');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
     const csp = webview.cspSource;
-    const scripts = ['bell.js', 'keptPage.js', 'newMeeting.js', 'calendar.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('calendar.css')}"></head><body ${items.attributes(title)}>${scripts}</body></html>`;
   }
 
   function post(t) {
-    t.panel.webview.postMessage({ type: 'meetings', view: t.view, start: t.start, meetings: views(t.meetings), now: now(), error: t.error, signedIn: t.signedIn, create: newMeeting ? newMeeting.mode() : null });
+    const meetings = timeOff ? t.meetings.filter((m) => !timeOff.covers(m.id)) : t.meetings;   // his day off is drawn in its place
+    t.panel.webview.postMessage({ type: 'meetings', view: t.view, start: t.start, meetings: views(meetings), now: now(), error: t.error, signedIn: t.signedIn, create: newMeeting ? newMeeting.mode() : null });
   }
 
   /** Reads the range the page shows; an answer overtaken by a newer read is dropped. Signed out: reads nothing. */
@@ -70,6 +71,7 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
     if (!isOpen(t) || !t.start) return;
     const n = ++t.seq;
     if (!signedIn()) { Object.assign(t, { meetings: [], error: null, signedIn: false }); post(t); return; }
+    if (timeOff) timeOff.look().catch(log);   // not waited for: it takes some seconds
     const { from, to } = rangeOf(t.view, t.start);
     let meetings;
     try { meetings = await read(from, to); } catch (e) {
@@ -97,10 +99,12 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
   function receive(t, m) {
     if (!m) return;
     if (m.type === 'show' && shown(m.view, m.start)) { t.view = m.view; t.start = m.start; return load(t); }
-    if (m.type === 'refresh') return load(t);
+    if (m.type === 'ready' && timeOff) return timeOff.attach((x) => { if (isOpen(t)) t.panel.webview.postMessage(x); });
+    if (m.type === 'refresh') { if (timeOff && signedIn()) timeOff.look(true).catch(log); return load(t); }
     if (m.type === 'openMeeting' && m.id != null) return openMeeting(String(m.id));
     if (m.type === 'joinMeeting' && m.id != null) return joinMeeting(String(m.id));
     if (m.type === 'bell' && m.id != null && bell) return bell(String(m.id));
+    if (timeOff) { const done = timeOff.receive(m); if (done !== false) return done; }
     if (newMeeting) return newMeeting.receive(m, (answer) => { if (isOpen(t)) t.panel.webview.postMessage(answer); });
     // 'ready': the page's show follows it, with the range it keeps
   }
@@ -113,7 +117,7 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
     panel.webview.html = html(panel.webview, title);
     panel.webview.onDidReceiveMessage((m) => { Promise.resolve(receive(t, m)).catch(log); });
     panel.onDidChangeViewState(() => { if (panel.visible && t.missed) { t.missed = false; load(t).catch(log); } });
-    panel.onDidDispose(() => { disarm(t); tabs.delete(ITEM); });
+    panel.onDidDispose(() => { disarm(t); tabs.delete(ITEM); if (timeOff) timeOff.detach(); });
     arm(t);
     return t;
   }

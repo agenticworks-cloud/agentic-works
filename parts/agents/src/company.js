@@ -2,7 +2,7 @@
 // The company file: ~/.config/agentic-works/company.json, written by a company's installer (AGENTIC_WORKS_COMPANY_FILE overrides the
 // path). It names an LLM gateway and the MCP servers the company offers. readCompany validates it whole: any error
 // makes the file invalid, and the error starts with the path of the offending value (mcpServers[1].connect.kind: ...).
-// The exceptions are the optional jira, email, teams, topic and skillPack sections and a server's connect.button: a bad value there is dropped
+// The exceptions are the optional jira, email, teams, topic, needsYou and skillPack sections and a server's connect.button: a bad value there is dropped
 // with a note (readCompany's notes), and the rest of the file still loads.
 // This file is copied byte for byte to parts/agents/src/company.js (a part never requires Agentic Works' src/); an Agentic Works test
 // checks the copies match.
@@ -333,18 +333,30 @@ function email(e, notes) {
 // teams: codeCommand, the company's program that opens Microsoft's page for Teams' sign-in code, in a browser its other
 // sign-ins share (so Microsoft knows the person already). The Get started page's Copy code & open runs it with the page's
 // URL as its last argument and the code in AGENTIC_WORKS_DEVICE_CODE (src/codeCommand.js). rooms: how the names of its
-// meeting rooms start, which goes to the setting teams.calendar.rooms (note 313). A bad value is dropped with a note.
+// meeting rooms start, which goes to the setting teams.calendar.rooms (note 313). timeOff: what the company files days off
+// in, { name, command }: the program that answers for it, checked as codeCommand is, which the Calendar tab's Time off asks
+// (src/timeOff.js, note 314). A bad value is dropped with a note.
 function teams(t, home, notes) {
   if (t === undefined || t === null) return null;
   if (!isObject(t)) { notes.push('teams: must be an object; it is ignored'); return null; }
   const out = {};
-  const c = t.codeCommand;
-  if (c !== undefined && c !== null) {
-    if (!Array.isArray(c) || c.length === 0 || !c.every((s) => isString(s) && s)) notes.push('teams.codeCommand: must be a non-empty array of non-empty strings; it is ignored');
+  const program = (c, at) => {
+    if (!Array.isArray(c) || c.length === 0 || !c.every((s) => isString(s) && s)) { notes.push(`${at}: must be a non-empty array of non-empty strings; it is ignored`); return null; }
+    const argv = [expand(c[0], home), ...c.slice(1)];
+    if (path.isAbsolute(argv[0])) return argv;
+    notes.push(`${at}[0]: must be an absolute path or start with ~/; it is ignored`);
+    return null;
+  };
+  if (t.codeCommand !== undefined && t.codeCommand !== null) {
+    const argv = program(t.codeCommand, 'teams.codeCommand');
+    if (argv) out.codeCommand = argv;
+  }
+  if (t.timeOff !== undefined && t.timeOff !== null) {
+    const name = isObject(t.timeOff) && isString(t.timeOff.name) ? t.timeOff.name.trim() : '';
+    if (!name || name.length > 40) notes.push('teams.timeOff: must be an object with a name of 1 to 40 characters and a command; it is ignored');
     else {
-      const argv = [expand(c[0], home), ...c.slice(1)];
-      if (path.isAbsolute(argv[0])) out.codeCommand = argv;
-      else notes.push('teams.codeCommand[0]: must be an absolute path or start with ~/; it is ignored');
+      const command = program(t.timeOff.command, 'teams.timeOff.command');
+      if (command) out.timeOff = { name, command };
     }
   }
   if (t.rooms !== undefined && t.rooms !== null) {
@@ -401,6 +413,21 @@ function topic(t, notes) {
     else out.words = t.words;
   }
   return out.rule || out.words ? out : null;
+}
+
+// needsYou: the company's rule for Needs you (note 612), words that the model sorting Teams and Email goes by, for
+// everyone the file is for: { rule }. A person's own rule wins where the two disagree. A bad one is dropped with a note.
+const NEEDS_YOU_RULE_MAX = 1000;
+function needsYou(n, notes) {
+  if (n === undefined || n === null) return null;
+  if (!isObject(n)) { notes.push('needsYou: must be an object; it is ignored'); return null; }
+  if (n.rule === undefined) return null;
+  const r = isString(n.rule) ? n.rule.trim() : '';
+  if (!r || r.length > NEEDS_YOU_RULE_MAX || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(r)) {
+    notes.push(`needsYou.rule: must be text of 1 to ${NEEDS_YOU_RULE_MAX} characters; it is ignored`);
+    return null;
+  }
+  return { rule: r };
 }
 
 // skillPack: the skill pack new chats start with until the user picks one (note 251), { default: <id> }. The ids are those of
@@ -542,7 +569,7 @@ function publishing(data, notes) {
 function validate(data, home, notes = [], dir = home) {
   if (!isObject(data)) throw new Invalid('', 'the file must hold a JSON object');
   if (!isString(data.name) || !data.name) throw new Invalid('name', 'must be a non-empty string');
-  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, skillPack: null, signIn: null,
+  const company = { name: data.name, title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
     ...publishing(data, notes) };
   // optional wording for the Get started page: its title, and the names of its email, gateway, tools and signIn steps
   // (talk, the talk step's, is still checked and kept, and unused: the step is gone since 2026-12-18)
@@ -566,6 +593,7 @@ function validate(data, home, notes = [], dir = home) {
   company.teams = teams(data.teams, home, notes);
   company.signIn = signIn(data.signIn, home, notes, company);
   company.topic = topic(data.topic, notes);
+  company.needsYou = needsYou(data.needsYou, notes);
   company.skillPack = skillPack(data.skillPack, notes);
   if (data.gateway !== undefined && data.gateway !== null) company.gateway = gateway(data.gateway, home);
   if (data.mcpServers !== undefined) {
@@ -612,7 +640,7 @@ function hooks(v, home, dir) {
 // the user turns it off.
 const SKILL_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // The ids of Agentic Works' own skills (its skills/ folder, copied by src/skills.js): a company entry with one is dropped, with a note.
-const OWN_SKILL_IDS = ['agentic-works-items', 'agentic-works-search', 'agentic-works-topic'];
+const OWN_SKILL_IDS = ['agentic-works-items', 'agentic-works-needs-you', 'agentic-works-search', 'agentic-works-topic'];
 function skills(v, home, dir, notes) {
   if (!Array.isArray(v)) throw new Invalid('skills', 'must be an array');
   const seen = new Set();

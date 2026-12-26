@@ -24,9 +24,9 @@ function checkout(files) {
 }
 const scripts = (s) => JSON.stringify({ scripts: s });
 const envWith = (o) => { const env = { ...process.env, ...o }; delete env.NODE_TEST_CONTEXT; if (!o.JOBS) delete env.JOBS; return env; };
-/** The runner on `root`: its exit code, and what it said. */
-function run(root, env = {}) {
-  const r = spawnSync(process.execPath, [RUN, root], { env: envWith(env), encoding: 'utf8' });
+/** The runner on `root`, or on its one `part`: its exit code, and what it said. */
+function run(root, env = {}, ...part) {
+  const r = spawnSync(process.execPath, [RUN, root, ...part], { env: envWith(env), encoding: 'utf8' });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 const said = (tasks) => tasks.map((t) => [t.name, t.cwd, t.cmd, ...t.args]);
@@ -53,6 +53,24 @@ test("which files it runs: the root's but package.test.js, .github's, and each p
     ['parts/two/test/q.test.js', at('parts/two'), node, ...two, 'test/q.test.js'],
     ['test/a.test.js', root, node, 'test/a.test.js'],
   ]);
+});
+
+test("testFiles, where test:offline runs this: its patterns, one command for each file; with a part, only that part's", () => {
+  const files = 'node test/*.test.js && python3 test/*_test.py && node audio/test/*.test.js';
+  const root = checkout({
+    'test/a.test.js': "console.log('the root ran');",
+    'parts/one/package.json': JSON.stringify({ testFiles: files, scripts: { 'test:offline': 'node ../../test/runAll.js ../.. parts/one' } }),
+    'parts/one/test/x.test.js': "console.log('x ran');", 'parts/one/test/y_test.py': '#', 'parts/one/test/y_util.py': '#', 'parts/one/audio/test/z.test.js': '',
+    'parts/one-more/package.json': scripts({ test: 'node test/w.test.js' }), 'parts/one-more/test/w.test.js': '',
+  });
+  const mine = [['parts/one/audio/test/z.test.js', 'node'], ['parts/one/test/x.test.js', 'node'], ['parts/one/test/y_test.py', 'python3']];
+  const named = (tasks) => tasks.map((t) => [t.name, t.cmd === process.execPath ? 'node' : t.cmd]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  assert.deepStrictEqual(named(tasksOf(root, 'parts/one')), mine);
+  assert.deepStrictEqual(named(tasksOf(root)), [['parts/one-more/test/w.test.js', 'node'], ...mine, ['test/a.test.js', 'node']]);
+  const r = run(root, {}, 'parts/one');
+  assert.deepStrictEqual([r.code, /x ran/.test(r.out), /the root ran/.test(r.out)], [0, true, false], r.out + r.err);
+  const none = run(root, {}, 'parts/gone');
+  assert.strictEqual(none.code, 1); assert.match(none.err, /no test files in .*parts\/gone/);
 });
 
 test('the biggest file goes first, wherever it is', () => {
@@ -125,9 +143,9 @@ test('no more than JOBS at a time, and that many', () => {
 });
 
 test('no test file at all is a failure, not a pass', () => {
-  const r = run(checkout({ 'README.md': '' }));
+  const root = checkout({ 'README.md': '' }), r = run(root);
   assert.strictEqual(r.code, 1);
-  assert.match(r.err, /no test files/);
+  assert.ok(r.err.endsWith(`no test files in ${root}\n`), r.err);
 });
 
 test('Ctrl-C starts no more, waits for those running, says how many it left, and fails the run even when those passed', { skip: process.platform === 'win32' && 'signals are POSIX' }, async () => {
@@ -138,10 +156,11 @@ test('Ctrl-C starts no more, waits for those running, says how many it left, and
     'test/b.test.js': `require('fs').writeFileSync(${at('second')}, '');`,
   });
   const p = spawn(process.execPath, [RUN, root], { env: envWith({ JOBS: '1' }), stdio: ['ignore', 'pipe', 'ignore'], detached: true });   // a group of its own, as a terminal's
-  let out = '';
+  let out = '', over = false;
   p.stdout.on('data', (d) => { out += d; });
-  const ended = new Promise((resolve) => p.on('close', (code, signal) => resolve(code === null ? signal : code)));
-  while (!fs.existsSync(path.join(dir, 'up'))) await new Promise((r) => setTimeout(r, 20));
+  const ended = new Promise((resolve) => p.on('close', (code, signal) => { over = true; resolve(code === null ? signal : code); }));
+  while (!over && !fs.existsSync(path.join(dir, 'up'))) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(!over, `it ended with no file started: ${out}`);   // a failure, not a wait for ever
   process.kill(-p.pid, 'SIGINT');
   assert.strictEqual(await ended, 1);
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['ended', 'up']);
@@ -157,4 +176,32 @@ test("this checkout: every part's test files are among those run, but for the on
     for (const f of fs.readdirSync(path.join(ROOT, dir))) if (/(\.test\.js|_test\.py)$/.test(f) && !ran.has(`${dir}/${f}`)) left.push(`${dir}/${f}`);
   }
   assert.deepStrictEqual(left.sort(), ['parts/repos/test/live.test.js', 'test/package.test.js']);
+});
+
+const PARTS = fs.readdirSync(path.join(ROOT, 'parts'));
+const manifestOf = (p) => { const f = path.join(ROOT, 'parts', p, 'package.json'); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {}; };
+
+test("this checkout: a part's own test:offline, where it runs this, runs that part's files alone, in a temp folder of the run's own", () => {
+  const parts = PARTS.filter((p) => manifestOf(p).testFiles);
+  assert.ok(parts.includes('agents'), parts.join());
+  for (const p of parts) {
+    // the part's own two lines on a made-up checkout, with one file for each pattern; node's say where the temp folder is
+    const { testFiles, scripts: s } = manifestOf(p), files = testFiles.split('&&').map((c) => c.trim().split(' ').pop().replace('*', 'x'));
+    const root = checkout({ 'test/a.test.js': "console.log('the root ran');", [`parts/${p}/package.json`]: JSON.stringify({ testFiles, scripts: s }),
+      ...Object.fromEntries(files.map((f) => [`parts/${p}/${f}`, f.endsWith('.js') ? "console.log('temp ' + require('os').tmpdir());" : ''])) });
+    for (const f of ['runAll.js', 'ownTemp.js']) fs.copyFileSync(path.join(__dirname, f), path.join(root, 'test', f));
+    const r = spawnSync(s['test:offline'], { shell: true, cwd: path.join(root, 'parts', p), env: envWith({}), encoding: 'utf8' });
+    const temps = new Set([...r.stdout.matchAll(/^temp (.*)$/gm)].map((m) => m[1]));
+    assert.deepStrictEqual([r.status, /the root ran/.test(r.stdout), temps.size, temps.has(os.tmpdir())], [0, false, 1, false], r.stdout + r.stderr);
+    assert.match(r.stdout, new RegExp(`\\n${files.length} test files, `));
+  }
+});
+
+test("this checkout: no part has a script that runs a pattern's first file alone, and passes", () => {
+  // a shell hands a program all the names a pattern stands for: `node` runs the first and takes the rest as its arguments,
+  // and only `node --test` runs them all. This runner does too, which is why a part's patterns for it are no script
+  for (const p of [...PARTS, 'agents/audio']) for (const [name, script] of Object.entries(manifestOf(p).scripts || {})) {
+    const first = script.split(/&&|\|\||;/).filter((c) => /^\s*(node|python3)\s.*\*/.test(c) && !/\s--test\s/.test(c));
+    assert.deepStrictEqual(first, [], `parts/${p}'s ${name}`);
+  }
 });

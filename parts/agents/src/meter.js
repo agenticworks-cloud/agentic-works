@@ -17,6 +17,7 @@ const path = require('path');
 const https = require('https');
 const crypto = require('crypto');
 const childProcess = require('child_process');
+const { parseSettings } = require('./terminalClaude');
 
 const SESSION_MS = 5 * 3600000; // "session" = the last 5 hours, matching Claude's session window
 // A login read from the macOS Keychain, or its absence (`security`'s exit status 44: no such item), stands this long from
@@ -382,7 +383,7 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
     const out = {};
     for (const f of ['settings.json', 'settings.local.json']) {
       try {
-        const j = JSON.parse(fs.readFileSync(path.join(claudeDir, f), 'utf8'));
+        const j = parseSettings(path.join(claudeDir, f));
         envs.set(f, j && j.env && typeof j.env === 'object' ? j.env : {});
       } catch (e) { if (e.code === 'ENOENT') envs.delete(f); }
       Object.assign(out, envs.get(f));
@@ -394,7 +395,7 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
   function settingsBedrockValue() {
     for (const f of ['settings.local.json', 'settings.json']) {
       try {
-        const j = JSON.parse(fs.readFileSync(path.join(claudeDir, f), 'utf8'));
+        const j = parseSettings(path.join(claudeDir, f));
         if (j && j.env && j.env.CLAUDE_CODE_USE_BEDROCK !== undefined) return String(j.env.CLAUDE_CODE_USE_BEDROCK);
       } catch (_) { /* missing or unparsable settings file */ }
     }
@@ -422,7 +423,7 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
     const on = (v) => v !== undefined && v !== null && ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase().trim());
     const seen = Object.assign({}, env);
     for (const f of ['settings.json', 'settings.local.json']) {
-      try { const j = JSON.parse(fs.readFileSync(path.join(claudeDir, f), 'utf8')); if (j && j.env && typeof j.env === 'object') Object.assign(seen, j.env); } catch (_) { /* missing or unparsable */ }
+      try { const j = parseSettings(path.join(claudeDir, f)); if (j && j.env && typeof j.env === 'object') Object.assign(seen, j.env); } catch (_) { /* missing or unparsable */ }
     }
     Object.assign(seen, extra || {});   // a gateway tab's process is given these as settings of its own, over the user's
     if (on(seen.FORCE_PROMPT_CACHING_5M)) return 5;

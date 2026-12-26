@@ -39,6 +39,11 @@ try {
     { name: 'anthropic-skills:pptx', source: 'claude.ai', description: 'Slides.', file: synced, files: ['SKILL.md'], group: 'anthropic-skills' },
     { name: 'trivialpowers:brainstorming', source: 'trivialpowers', description: 'Before creative work.', file: plug, files: ['SKILL.md'], group: 'trivialpowers' },
   ], 'this folder\'s, then yours, each with the files of its folder, SKILL.md first, then claude.ai\'s, then each enabled plugin\'s; a folder with no SKILL.md, and a plugin turned off, left out');
+  // which plugins are on, from a settings file as Claude Code reads it: with a byte-order mark too, and none from a broken one
+  {
+    const settings = path.join(home, 'settings.json'), was = fs.readFileSync(settings, 'utf8'), plugged = (text) => { write(settings, text); return listSkills({ dir, home }).filter((x) => x.source === 'trivialpowers').length; };
+    try { assert.deepStrictEqual([was, '\uFEFF' + was, was.slice(0, -2), 'null'].map(plugged), [1, 1, 0, 0]); } finally { write(settings, was); }
+  }
   // claude.ai's, synced for each account signed in here: a name once, from the folder synced last (its mark, else its own
   // time), whatever the folders' order; a skill only an older one has is listed too, and all of them by name
   {
@@ -51,15 +56,16 @@ try {
     fs.utimesSync(path.join(h2, 'skills', 'synced', 'c_3'), 4000, 4000);
     assert.deepStrictEqual(said().map((x) => x[1]), ['only here', 'older', 'older'], 'one with no mark: by its own time');
   }
-  // Agentic Works' own three (Sean, 2026-12-24: "i have 3 agentic works skills, can we do the tree structure as well"): a
-  // group of their own, all three, by the names it ships and not by how a name begins, and only among the user's
+  // Agentic Works' own (Sean, 2026-12-24: "i have 3 agentic works skills, can we do the tree structure as well"): a
+  // group of their own, all of them, by the names it ships and not by how a name begins, and only among the user's
   {
     const h3 = path.join(tmp, 'own'), d3 = path.join(tmp, 'own-work'), put = (root, name) => write(path.join(root, 'skills', name, 'SKILL.md'), md(name, 'About ' + name + '.'));
     for (const n of [...OWN_SKILL_IDS, 'agentic-works-mine', 'zebra']) put(h3, n);
     put(path.join(d3, '.claude'), 'agentic-works-items');
     assert.deepStrictEqual(listSkills({ dir: d3, home: h3 }).map((x) => [x.name, x.source, x.group]), [
       ['agentic-works-items', 'this folder', undefined], ['agentic-works-items', 'agentic-works', 'agentic-works'], ['agentic-works-mine', 'yours', undefined],
-      ['agentic-works-search', 'agentic-works', 'agentic-works'], ['agentic-works-topic', 'agentic-works', 'agentic-works'], ['zebra', 'yours', undefined]]);
+      ['agentic-works-needs-you', 'agentic-works', 'agentic-works'], ['agentic-works-search', 'agentic-works', 'agentic-works'],
+      ['agentic-works-topic', 'agentic-works', 'agentic-works'], ['zebra', 'yours', undefined]]);
     const it = listSkills({ home: h3 })[0]; assert.deepStrictEqual([it.description, it.file, it.files], ['About agentic-works-items.', path.join(h3, 'skills', 'agentic-works-items', 'SKILL.md'), ['SKILL.md']]);
   }
   assert.deepStrictEqual(listSkills({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home') }), [], 'nothing there: none, and no error');
@@ -106,10 +112,15 @@ try {
   const tabRule = write(path.join(rules, 'tab-a.md'), "---\nwords: 8\n---\nIf it's a handoff note, name the session it came from, like works4.\n");
   const companyFile = write(path.join(tmp, 'company', 'company.json'), '{\n  "name": "Acme Works",\n  "topic": {\n    "rule": "Start with the Jira key when the message has one.",\n    "words": 6\n  }\n}\n');
   const AW = { name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' };
+  // and after them what Needs you's small model goes by (src/needsRule.js, note 612): the user's own, there with no rule
+  // too, so that it can be found; the company's; Agentic Works'
+  const myRule = path.join(ruleHome, '.config', 'agentic-works', 'needs-you', 'rule.md');
+  const NONE = { name: 'needs you', source: 'yours', description: 'None yet. Tell any tab what matters to you, or click to write it.', file: myRule };
+  const SURE = { name: 'needs you', source: 'Agentic Works', description: 'Only a sure "nothing asked of you" goes to Not for you', file: 'agentic-works:/needs-you-rule.md' };
   assert.deepStrictEqual(listRules({ tab: { id: 'tab-a', title: 'works4' }, companyFile, home: ruleHome }), [
     { name: 'topic', source: 'works4 (this tab)', description: "If it's a handoff note, name the session it came from, like works4. · up to 8 words", file: tabRule },
     { name: 'topic', source: 'Acme Works', description: 'Start with the Jira key when the message has one. · up to 6 words', file: companyFile, line: 3 },
-    AW,
+    AW, NONE, SURE,
   ]);
   // a rule alone, a limit alone
   write(path.join(rules, 'tab-b.md'), 'Name the topic after the ticket.');
@@ -119,11 +130,38 @@ try {
   // a tab with no rule of its own, a company with none or no file to read: Agentic Works' alone
   const plain = write(path.join(tmp, 'company', 'plain.json'), '{ "name": "Acme Works" }');
   for (const o of [{ tab: { id: 'tab-z', title: 'Z' } }, { companyFile: plain }, { companyFile: path.join(tmp, 'nowhere.json') }, { companyFile: write(path.join(tmp, 'company', 'bad.json'), '{') }, {}])
-    assert.deepStrictEqual(listRules(Object.assign({ home: ruleHome }, o)), [AW], JSON.stringify(o));
+    assert.deepStrictEqual(listRules(Object.assign({ home: ruleHome }, o)), [AW, NONE, SURE], JSON.stringify(o));
   // topics switched off (agents.topic.enabled false): one row says so, whatever rules there are, and opens the setting
   assert.deepStrictEqual(listRules({ off: true, tab: { id: 'tab-a', title: 'works4' }, companyFile, home: ruleHome }), [
     { name: 'topic', source: 'your settings', description: 'Off: no tab names or shows a topic (agents.topic.enabled)', file: 'setting:agents.topic.enabled' },
+    NONE, SURE,
   ]);
+  // Needs you's, each with its rule: the user's as the file has it now, without its comments; the company's, at its entry
+  const needs = (o) => listRules(Object.assign({ home: ruleHome }, o)).filter((x) => x.name === 'needs you');
+  const acme = write(path.join(tmp, 'company', 'needs.json'), '{\n  "name": "Acme Works",\n  "topic": { "words": 6 },\n  "needsYou": { "rule": "All-hands mail is an announcement." }\n}\n');
+  const ACME = { name: 'needs you', source: 'Acme Works', description: 'All-hands mail is an announcement.', file: acme, line: 4 };
+  assert.deepStrictEqual(needs({ companyFile: acme }), [NONE, ACME, SURE], "the company's, the user having none");
+  write(myRule, '<!-- how to write one -->\nFile shares from Kim matter to me.\nLunch invites never do.\n');
+  const MINE = Object.assign({}, NONE, { description: 'File shares from Kim matter to me.\nLunch invites never do.' });
+  assert.deepStrictEqual(needs({ companyFile: acme }), [MINE, ACME, SURE]);
+  assert.deepStrictEqual(needs({ off: true }), [MINE, SURE], "the user's, the company having none; topics being off changes nothing here");
+  // a rule that isn't used whole, or at all, says so first, since a row cuts the end of its text
+  const long = 'File shares from Kim matter to me, whatever they are about. '.repeat(10).trim();
+  write(myRule, long + '\n' + long + '\nLunch invites never do.\n');
+  assert.deepStrictEqual(needs(), [Object.assign({}, NONE, { description: 'Only what fits in 1,000 characters is used: ' + long }), SURE]);
+  write(myRule, (long + ' ').repeat(2) + '\nLunch invites never do.\n');
+  assert.deepStrictEqual(needs(), [Object.assign({}, NONE, { description: 'Its first line has more than 1,000 characters, so none of it is used.' }), SURE]);
+  fs.rmSync(myRule); fs.mkdirSync(myRule);   // unreadable whoever runs this: a file's mode of 000 wouldn't stop root
+  const cant = needs(); assert.strictEqual(cant.length, 2);
+  assert.match(cant[0].description, /^It can't be read, so it isn't used: EISDIR/); assert.strictEqual(cant[0].file, myRule);
+  fs.rmdirSync(myRule); write(myRule, 'Lunch invites never matter to me.');
+  // switched off: with no TL;DRs no rule is used, and one row says so; with Not for you alone off, a row before the rules
+  const OFF = { name: 'needs you', source: 'your settings', description: 'Off: no TL;DRs, and nothing goes to Not for you (agents.needsYouTldr.enabled)', file: 'setting:agents.needsYouTldr.enabled' };
+  const UP = { name: 'needs you', source: 'your settings', description: 'Off: nothing goes to Not for you, and the rules only shape the TL;DR (agents.needsYouFilter.enabled)', file: 'setting:agents.needsYouFilter.enabled' };
+  const LUNCH = Object.assign({}, NONE, { description: 'Lunch invites never matter to me.' });
+  for (const filter of [true, false]) assert.deepStrictEqual(needs({ tldr: false, filter, companyFile: acme }), [OFF], 'no TL;DRs, the filter ' + filter);
+  assert.deepStrictEqual(needs({ filter: false, companyFile: acme }), [UP, LUNCH, ACME, SURE]);
+  assert.deepStrictEqual(listRules({ tldr: false, home: ruleHome }), [AW, OFF], "the topic's row is as it was");
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
 // the company's skills (its company file's skills, and the user's choices, src/skillChoices.js): one row each, from its

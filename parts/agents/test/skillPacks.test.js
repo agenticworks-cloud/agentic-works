@@ -13,6 +13,15 @@ assert.strictEqual(sp.PACKS.find(p => p.id === 'pstack').entry, 'pstack:poteto-m
 // the entry skill a Codex chat is told to open: Trivialpowers' Codex plugin is still named superpowers
 assert.strictEqual(sp.PACKS.find(p => p.id === 'trivialpowers').codex.entry, 'superpowers:using-superpowers');
 assert.strictEqual(sp.PACKS.find(p => p.id === 'pstack').codex.entry, 'pstack:poteto-mode');
+// what each pack is, against the others: the words agreed with Sean (2026-12-26), Trivialpowers' his own; one for each
+assert.deepStrictEqual(sp.ABOUT, {
+  tstack: 'The lightest. A playbook for each request, as in pstack, but no spec or plan files, and the test comes after the fix.',
+  pstack: "A playbook for each request, and no waiting for your OK. Unlike tstack, a bug fix starts with a failing test where that's quick.",
+  superpowers: 'Design, plan, build, finish. Unlike pstack, it waits for your OK on the design and the plan, and every change starts with a test.',
+  trivialpowers: 'The fullest. Superpowers, but the design has diagrams and is kept up to date during the build and indexed.',
+  none: 'No pack. The agent works its own way, with just your own skills and rules.',
+});
+assert.deepStrictEqual(Object.keys(sp.ABOUT), [...sp.PACKS.map(p => p.id), sp.NONE]);
 
 // ---- packOfPlugin
 assert.strictEqual(sp.packOfPlugin('trivialpowers@trivialpowers-dev'), 'trivialpowers');

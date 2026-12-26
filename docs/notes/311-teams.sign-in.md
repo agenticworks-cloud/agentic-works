@@ -174,7 +174,10 @@ browser, Cancel is the way out.
     and show the Sign in button.
 - The sidebar's status line names the signed-in account and the method,
   for example "Signed in as alex@contoso.com (editor)" *(builder's call:
-  shown under the filter box, small)*.
+  shown under the filter box, small)*. Since 2026-12-25 it is the address
+  alone, and hovering it says the rest *(Sean, with the Jira sidebar's:
+  [410](410-jira.design.md), "The switch underlined, the address on its
+  line"; the tooltip is the builder's call)*.
 - The existing "sign in needed" state from 310 stays for `tokenFile`,
   with the message "Sign in with the tool that keeps <file>".
 
@@ -419,7 +422,7 @@ admin must approve:
   |               |               |<-- session ------------|<-- tokens -----------------|                  |
   |               |               |   [token appid != chirp's app id: discard; fall back to device code]   |
   |               |               |-- GET /me, /me/chats ---------------------------------------------->|
-  |<-- chats; "Signed in as …" ---|                        |                            |                  |
+  |<-- chats; the address --------|                        |                            |                  |
   |-- Enable channels ->|         |                        |                            |                  |
   |               |-- enableChannels ->|                   |                            |                  |
   |               |               |-- getSession(… + channel scopes, createIfNone) --->|                  |
@@ -454,7 +457,7 @@ app id:
   |               |               |-- store tokens ------------------------->|                     |                |
   |               |               |   (other windows reread on secrets.onDidChange)               |                |
   |               |               |-- GET /me, /me/chats ------------------------------------------------------------->|
-  |<-- chats; "Signed in as …" ---|                     |                  |                     |                |
+  |<-- chats; the address --------|                     |                  |                     |                |
 ```
 
 ## Builder's decisions from the plan
@@ -485,7 +488,8 @@ Made while planning on 2026-11-18. All count as *(builder's call)*.
   - a sign-in code: the code shown large, **Copy code & open**, and
     "Enter it at <link>";
   - the account line: "Signed in as <user> (editor | sign-in code |
-    token file)".
+    token file)"; since 2026-12-25 "<user>", with the rest in its
+    tooltip.
 - **The listing icon** is a speech bubble with a small bird.
 - **The version** becomes 0.2.0. The description ends "Not affiliated with
   Microsoft." A test checks that nothing shipped says `ms365` or `zig`

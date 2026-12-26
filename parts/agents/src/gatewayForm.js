@@ -52,7 +52,7 @@ function getGatewayFormHtml({ nonce, cspSource, newTab = true }) {
 </style></head>
 <body>
   <h1 id="title">Set up an LLM gateway</h1>
-  <p class="muted" id="about">An Anthropic-compatible endpoint, such as a company's LLM proxy. Claude tabs on the gateway use it; Claude Code's own settings are not touched. The token is checked with the gateway, then kept only in <code id="file"></code>, readable by you alone.</p>
+  <p class="muted" id="about">An Anthropic-compatible endpoint, such as a company's LLM proxy. Claude tabs on the gateway use it; Claude Code's own settings are not touched. The token is checked with the gateway, then kept in <code id="file"></code>, readable by you alone.</p>
   <p class="muted" id="aboutPreset" hidden>Get a key from <span id="presetName"></span>'s page, paste it below, and it is checked with the gateway before it is saved, in <code id="presetFile"></code>, readable by you alone.</p>
   <p class="muted" id="aboutCommand" hidden>Get a key signs you in to <span id="commandName"></span> and gets your key; it is checked with the gateway before it is saved, in <code id="commandFile"></code>, readable by you alone.</p>
   <div class="row" id="getKeyRow" hidden><button type="button" class="secondary" id="getKey">Get a key</button><button type="button" class="secondary" id="keyPage" hidden>Open the key page</button><button type="button" class="link" id="paste" hidden>Paste a key instead</button></div>

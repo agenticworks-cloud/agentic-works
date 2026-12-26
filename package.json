@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.58",
+  "version": "1.1.59",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -761,6 +761,21 @@
         "command": "agenticWorks.markdownPreview",
         "title": "Preview",
         "category": "Agentic Works"
+      },
+      {
+        "command": "agenticWorks.enterFullScreen",
+        "title": "Full Screen",
+        "category": "Agentic Works"
+      },
+      {
+        "command": "agenticWorks.exitFullScreen",
+        "title": "Exit Full Screen",
+        "category": "Agentic Works"
+      },
+      {
+        "command": "agenticWorks.escFullScreen",
+        "title": "Exit Full Screen (Esc)",
+        "category": "Agentic Works"
       }
     ],
     "menus": {
@@ -1282,6 +1297,18 @@
           "when": "false"
         },
         {
+          "command": "agenticWorks.enterFullScreen",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.exitFullScreen",
+          "when": "false"
+        },
+        {
+          "command": "agenticWorks.escFullScreen",
+          "when": "false"
+        },
+        {
           "command": "agenticWorks.openSettings",
           "when": "!agenticWorks.off"
         },
@@ -1554,6 +1581,16 @@
           "command": "agenticWorks.markdownPreview",
           "when": "activeEditor == workbench.editors.files.textFileEditor && resourceExtname =~ /^\\.md$/i",
           "group": "navigation@90000"
+        },
+        {
+          "command": "agenticWorks.enterFullScreen",
+          "when": "!agenticWorks.off && !inZenMode && !isAuxiliaryWindowFocusedContext && activeCustomEditorId == 'imagePreview.previewEditor'",
+          "group": "navigation@99"
+        },
+        {
+          "command": "agenticWorks.exitFullScreen",
+          "when": "!agenticWorks.off && inZenMode && !isAuxiliaryWindowFocusedContext && activeCustomEditorId == 'imagePreview.previewEditor'",
+          "group": "navigation@99"
         }
       ],
       "webview/context": [
@@ -1671,6 +1708,11 @@
         "key": "ctrl+alt+p",
         "mac": "cmd+alt+p",
         "when": "config.agenticWorks.agents.enabled && !agenticWorks.agents.failed && !agenticWorks.off"
+      },
+      {
+        "command": "agenticWorks.escFullScreen",
+        "key": "escape",
+        "when": "!agenticWorks.off && agenticWorks.fullScreen && inZenMode && !inQuickOpen && !isAuxiliaryWindowFocusedContext && activeCustomEditorId == 'imagePreview.previewEditor'"
       }
     ],
     "viewsWelcome": [

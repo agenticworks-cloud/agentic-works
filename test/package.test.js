@@ -21,6 +21,7 @@ for (const f of [
   // Agentic Works' own skills (a missing skills/ folder would remove them from the home at the next start: no longer
   // shipped), and what VS Code runs after an uninstall (vscode:uninstall)
   'extension/skills/agentic-works-items/SKILL.md',
+  'extension/skills/agentic-works-needs-you/SKILL.md',
   'extension/skills/agentic-works-search/SKILL.md',
   'extension/skills/agentic-works-topic/SKILL.md',
   'extension/src/uninstall.js',

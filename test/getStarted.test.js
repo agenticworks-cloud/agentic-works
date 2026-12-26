@@ -673,6 +673,78 @@ test('the last step done on the page records the walkthrough finished on this ma
   }
 });
 
+// "I'm done for now. I'll do the rest later." (Sean, 2026-12-26): recorded as a finished walkthrough is, with steps left,
+// so no later start opens the page; the Connections page in its place. `named`: the finished file, in a folder of its own
+async function withFinishedFile(named, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-finished-'));
+  temps.push(dir);
+  const file = path.join(dir, named);
+  process.env.AGENTIC_WORKS_GET_STARTED_FINISHED = file;
+  try { await fn(file, dir); } finally { delete process.env.AGENTIC_WORKS_GET_STARTED_FINISHED; }
+}
+const openPages = (ui, type) => ui.panels.filter((p) => p.viewType === type && !p.disposed).length;
+
+test("I'm done for now: the Connections page opens, Get started closes, and no later start opens it; no step is ticked, and the command still opens it", async () => {
+  await withFinishedFile('get-started-finished', async (file) => {
+    const s = await pageSetup(null);
+    await s.page.receive({ type: 'notNow', step: 'skillPack' });
+    const before = JSON.stringify(s.store.map.get('agenticWorks.getStarted.done'));
+    assert.strictEqual(fs.existsSync(file), false);
+    await s.page.receive({ type: 'doneForNow' }); await tick();
+    assert.ok(!Number.isNaN(Date.parse(JSON.parse(fs.readFileSync(file, 'utf8')).finished)), 'recorded, with when');
+    assert.deepStrictEqual([openPages(s.ui, 'agenticWorks.getStarted'), openPages(s.ui, 'agenticWorks.connections')], [0, 1]);
+    assert.strictEqual(JSON.stringify(s.store.map.get('agenticWorks.getStarted.done')), before, 'the steps left are still left');
+    await s.run('agenticWorks.getStarted');
+    assert.strictEqual(openPages(s.ui, 'agenticWorks.getStarted'), 1, 'asked for: it opens');
+    const again = s.ui.panels.filter((p) => p.viewType === 'agenticWorks.getStarted').pop();
+    await again.receive({ type: 'ready' });
+    await again.receive({ type: 'doneForNow' }); await tick();
+    assert.deepStrictEqual([openPages(s.ui, 'agenticWorks.getStarted'), openPages(s.ui, 'agenticWorks.connections')], [0, 1], 'and the link does the same again');
+    await s.extension.deactivate();
+    // the next start, with the same steps left; and a first one, in another app or profile
+    for (const saved of [{ ...Object.fromEntries(s.store.map) }, null]) {
+      const env = firstStartSetup({});
+      if (saved) for (const [k, v] of Object.entries(saved)) await env.store.update(k, v);
+      const agenticWorks = await activateFirst(env);
+      assert.deepStrictEqual([env.order.includes('page'), agenticWorks.getStarted.unfinished()], [false, true]);
+      await env.extension.deactivate();
+    }
+  });
+});
+
+test("I'm done for now is recorded with a company file that can't be read, and after an earlier write that failed", async () => {
+  await withFinishedFile('get-started-finished', async (file) => {
+    const s = await pageSetup({ nonsense: true });
+    assert.strictEqual(s.agenticWorks.company.ok, false, 'a file that is there, and not valid');
+    await s.page.receive({ type: 'doneForNow' }); await tick();
+    assert.strictEqual(fs.existsSync(file), true);
+    await s.extension.deactivate();
+  });
+  await withFinishedFile(path.join('held', 'get-started-finished'), async (file, dir) => {
+    fs.writeFileSync(path.join(dir, 'held'), '');   // a file where its folder goes: it can't be written
+    const s = await pageSetup(null);
+    await s.page.receive({ type: 'doneForNow' }); await tick();
+    assert.deepStrictEqual([openPages(s.ui, 'agenticWorks.getStarted'), openPages(s.ui, 'agenticWorks.connections')], [0, 1], 'not recorded: the pages change all the same');
+    fs.rmSync(path.join(dir, 'held'));
+    await s.run('agenticWorks.getStarted');
+    const again = s.ui.panels.filter((p) => p.viewType === 'agenticWorks.getStarted').pop();
+    await again.receive({ type: 'ready' }); await again.receive({ type: 'doneForNow' }); await tick();
+    assert.strictEqual(fs.existsSync(file), true, 'asked again, it is written then, not at the next start');
+    await s.extension.deactivate();
+  });
+});
+
+test("I'm done for now with no Connections page to show: Get started stays, and the click is recorded all the same", async () => {
+  await withFinishedFile('get-started-finished', async (file) => {
+    const s = await pageSetup(null);
+    s.agenticWorks.connections.open = () => { throw new Error('no page'); };
+    await s.page.receive({ type: 'doneForNow' }); await tick();
+    assert.strictEqual(openPages(s.ui, 'agenticWorks.getStarted'), 1);
+    assert.strictEqual(fs.existsSync(file), true, 'no later start opens it by itself');
+    await s.extension.deactivate();
+  });
+});
+
 // The company's short list (note 822): a step in agenticWorks.getStarted.stepsOff isn't shown and doesn't count toward
 // the walkthrough's finish
 test('a step in agenticWorks.getStarted.stepsOff is left out of the page and of the finish', async () => {

@@ -21,6 +21,7 @@ const skillChoices = require('./skillChoices');
 const { Tools } = require('./tools');
 const { filterShimPath } = require('./claudeMcp');
 const { startCodeCommand: realStartCodeCommand, DEVICE_CODE_ENV } = require('./codeCommand');
+const { createTimeOff } = require('./timeOff');
 const { getToolsHtml } = require('./toolsPage');
 const { watchContexts } = require('./contextWatch');
 const { GetStarted } = require('./getStarted');
@@ -31,6 +32,7 @@ const { dropWindowClassName } = require('./windowClass');
 const { publishCompany } = require('./publishCommand');
 const { offUntilTrusted, showNotice } = require('./off');
 const { closeInstallNote } = require('./installNote');
+const { createFullScreen } = require('./fullScreen');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -97,7 +99,7 @@ class AgenticWorks {
   // `readActivityBar`: src/publish.js's, which runs python on VS Code's state databases (a fake in tests; under the same
   // flag, none runs: it reads nothing); `spawnActivityBar`: child_process.spawn for the helper that writes the company's
   // activity bar once VS Code has exited (a fake in tests; under the same flag, the real one throws)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar } = {}) {
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar, makeTimeOff = createTimeOff } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
@@ -105,6 +107,7 @@ class AgenticWorks {
     this.services = new Services({ log: (l) => this.log(l) });   // what parts offer one another (note 320)
     this.makeTools = makeTools;
     this.startCodeCommand = startCodeCommand;   // the company's program for Teams' code page (a fake in tests)
+    this.makeTimeOff = makeTimeOff;    // the company's program for days off (a fake in tests)
     this.codeHelper = null;            // that program while it runs for a tools row's code: { id, stop }
     this.ghLogins = ghLogins || defaultGhLogins;
     this.spawnGh = spawnGh || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
@@ -528,6 +531,16 @@ class AgenticWorks {
     return true;
   }
 
+  // The company's program for days off (teams.timeOff), offered to the Teams part by name, as parts offer one another
+  // things: its calendar shows Time off only when there is one
+  offerTimeOff() {
+    const c = this.company.ok ? this.company.company : null, t = c && c.teams && c.teams.timeOff;
+    if (!t) return;
+    const program = this.makeTimeOff({ name: t.name, command: t.command, env: () => ({ ...process.env, ...companyEmailEnv(c, this.base.globalState.get(EMAIL_KEY)) }), log: (l) => this.log(l) });
+    this.services.offer('agenticWorks', 'timeOff', { name: program.name, ask: (q) => program.ask(q) });
+    this.base.subscriptions.push({ dispose: () => program.dispose() });
+  }
+
   stopCodeHelper() {
     const h = this.codeHelper;
     this.codeHelper = null;
@@ -851,6 +864,11 @@ function start(context, options = {}) {
   // Agentic Works' own, whatever parts are on: the Settings page filtered to this extension's switches and the parts' settings
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.openSettings', () => vscode.commands.executeCommand('workbench.action.openSettings', '@ext:agenticworks.agentic-works')));
   context.subscriptions.push(...markdownCommands());
+  // a picture's Full Screen, and the way back (note 115)
+  const full = createFullScreen({ vscode, log: (e) => output.appendLine(`Full screen: ${errorText(e)}`) });
+  context.subscriptions.push(full, vscode.commands.registerCommand('agenticWorks.enterFullScreen', () => full.enter()),
+    // the button's, and the key's: with a key, VS Code writes it beside the button's words, over a second line
+    ...['agenticWorks.exitFullScreen', 'agenticWorks.escFullScreen'].map((id) => vscode.commands.registerCommand(id, () => full.leave())));
   // the Get started page (the walkthrough stays on VS Code's Welcome page), at a step when one is asked for ({ step }:
   // the Agents part's Open Get Started, from its warning that no company email is saved; note 821)
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.getStarted', (opts) => {
@@ -960,6 +978,7 @@ function start(context, options = {}) {
   if (!r.company.ok && !r.company.missing) r.log(`${file} is not a valid company file: ${r.company.error}`);
   if (r.company.ok) for (const note of r.company.notes || []) r.log(`${file}: ${note}`);
   r.companySync = companySyncState(r, options);
+  r.offerTimeOff();
   // the company file's values for the settings the person has not changed; not awaited (it logs its own failure).
   // The activity bar's comes once the start is ready (below): its python read may take up to 10 s
   r.companyApplied = r.applyCompanyValues();

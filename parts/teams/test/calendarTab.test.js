@@ -60,7 +60,7 @@ test('open twice gives one panel; Week ↗ reveals it', async () => {
   assert.match(html, /calendar\.css/);
   // keptPage.js, which the page's own script asks what the tab held, before that one
   assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], path.basename(s[2])]),
-    ['bell.js', 'keptPage.js', 'newMeeting.js', 'calendar.js'].map((f) => [nonce, f]));
+    ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'].map((f) => [nonce, f]));
   assert.ok(html.includes(`<body data-kind="chirp.calendar" data-tab="${TITLE}"`), 'and its page writes down under its title');
   tab.open();
   assert.strictEqual(calendarPanels().length, 1, 'one Calendar tab');
@@ -449,6 +449,82 @@ test('New meeting: Outlook\'s form for a sign-in that only reads; nothing withou
   const out = tabWith({ signedIn: false }); out.tab.open(); const p = calendarPanels().at(-1); await show(p, 'week', '2026-12-14'); assert.strictEqual(lastMeetings(p).create, null);
 });
 
+// Time off (note 314): the company's program, as Agentic Works offers it, and what the tab makes of it
+test('Time off: none without a program; one offered later shows; asked for, his day is drawn for its Outlook entry, and both go again', async () => {
+  let heard = null; const service = { value: undefined, onDidChange: (fn) => { heard = fn; return { dispose() {} }; }, dispose() {} }, asked = [];
+  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read Calendars.ReadWrite' }), services: { use: (n) => (n === 'timeOff' ? service : { value: undefined, onDidChange: () => ({ dispose() {} }), dispose() {} }), offer: () => ({ dispose() {} }) } });
+  ui.resolveSidebar(); await settle();
+  await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); panel.webview._receive({ type: 'ready' }); await show(panel, 'week', '2026-12-14');
+  const last = (type) => panel.webview.posted.filter((m) => m.type === type).at(-1), say = async (m) => { panel.webview._receive(m); await settle(40); };
+  assert.deepStrictEqual(last('timeOff'), { type: 'timeOff', name: null });
+  let mine = []; const day = { id: '7', type: 'Vacation', from: '2026-12-18', to: '2026-12-18', status: 'pending', said: '' };
+  const answers = { kept: () => ({ ok: true, holidays: [], fresh: true, signedIn: true }), list: () => ({ ok: true, requests: mine }),
+    request: (q) => { if (!q.confirm) return { ok: true, line: 'One day.' }; mine = [day]; return { ok: true, id: '7', done: 'Filed.' }; }, cancel: (q) => { if (!q.confirm) return { ok: true, line: 'Cancel it.' }; mine = []; return { ok: true, done: 'Cancelled.' }; } };
+  service.value = { name: 'Acme HR', ask: async (q) => { asked.push(q.ask); return answers[q.ask](q); } }; heard(service.value);
+  assert.strictEqual(last('timeOff').name, 'Acme HR');
+  await say({ type: 'refresh' }); assert.deepStrictEqual([asked, last('timeOff').canBlock], [['kept', 'list'], true]);
+  await say({ type: 'refresh' }); assert.strictEqual(asked.length, 4, 'Refresh reads it again');
+  const request = { from: '2026-12-18', to: '2026-12-18', kind: 'Vacation', message: '', hours: null };
+  await say({ type: 'timeOffReview', n: 1, request }); assert.strictEqual(last('timeOffLine').line, 'One day.');
+  await say({ type: 'timeOffSubmit', n: 2, request, confirm: 'One day.', block: { zone: 'UTC' } });
+  assert.deepStrictEqual(last('timeOff').requests.map((r) => r.id), ['7']);
+  assert.strictEqual(h.made.length, 1, 'in Outlook'); assert.ok(!lastMeetings(panel).meetings.some((m) => m.id === 'away'), 'not drawn twice');
+  const was = vscode.window.showWarningMessage; vscode.window.showWarningMessage = async (text, o, yes) => { assert.deepStrictEqual([text, o, yes], ['Cancel this request?', { modal: true, detail: 'Cancel it.' }, 'Yes, Cancel It']); return yes; };
+  try { await say({ type: 'timeOffCancel', id: '7' }); } finally { vscode.window.showWarningMessage = was; }
+  assert.deepStrictEqual([h.made, last('timeOff').requests], [[], []]);
+  panel.dispose(); const n = panel.webview.posted.length; heard(service.value); assert.strictEqual(panel.webview.posted.length, n, 'a closed tab hears nothing');
+});
+
+test("Time off: looked at as the tab opens, and the meetings don't wait for it; signed out of Teams, Refresh asks nothing", async () => {
+  const looks = []; let signedIn = true;
+  const timeOff = { attach() {}, detach() {}, receive: () => false, covers: () => false, look: (...a) => { looks.push(a); return new Promise(() => {}); } };
+  const tab = createCalendarTab({ vscode, context: { extensionUri: { fsPath: path.join(__dirname, '..') } }, read: async () => [full()], openMeeting: async () => {}, joinMeeting: async () => {}, now: () => NOW, signedIn: () => signedIn, timers: fakeTimers(), timeOff }); made.push(tab);
+  tab.open(); const [panel] = calendarPanels(); await show(panel, 'week', '2026-12-14');
+  assert.deepStrictEqual([looks, panel.webview.posted.filter((m) => m.type === 'meetings').map((m) => m.meetings.length)], [[[]], [1]]);
+  signedIn = false; panel.webview._receive({ type: 'refresh' }); await settle(); assert.deepStrictEqual(looks, [[]]);
+});
+
+const DAY_OFF = { id: '7', type: 'Vacation', from: '2026-12-18', to: '2026-12-18', status: 'approved', said: '' };
+/** The tab over a company's program that has DAY_OFF, its entry in the calendar of `who`; scp: what the sign-in may do. */
+async function timeOffTab({ who = 'me', scp = 'Calendars.ReadWrite' } = {}) {
+  const asked = [], state = memento(); await state.update('chirp.timeOff.blocks', { 7: { event: 'away', who, from: DAY_OFF.from, to: DAY_OFF.to, allDay: true, at: 0 } });
+  const answers = { kept: () => ({ ok: true, holidays: [{ year: 2026, url: 'https://hr.example.com/2026', locations: [] }], fresh: true, signedIn: true }), list: () => ({ ok: true, requests: [DAY_OFF] }),
+    request: () => ({ ok: true, id: '8', done: 'Filed: 8.' }), cancel: () => ({ ok: true, line: 'Cancel it.', done: 'Cancelled.' }) };
+  const none = { value: undefined, onDidChange: () => ({ dispose() {} }), dispose() {} }, program = { name: 'Acme HR', ask: async (q) => { asked.push(q.confirm ? `${q.ask}: ${q.confirm}` : q.ask); return answers[q.ask](q); } };
+  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: `Chat.ReadWrite User.Read ${scp}` }), state, services: { use: (n) => (n === 'timeOff' ? { ...none, value: program } : none), offer: () => ({ dispose() {} }) } });
+  ui.resolveSidebar(); await settle(); await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); panel.webview._receive({ type: 'ready' }); await show(panel, 'week', '2026-12-14'); await settle(40);
+  const answering = async (yes, m) => { const was = vscode.window.showWarningMessage; vscode.window.showWarningMessage = async (text, ...more) => { was(text); return yes ? more.at(-1) : undefined; }; try { panel.webview._receive(m); await settle(40); } finally { vscode.window.showWarningMessage = was; } };
+  return { h, asked, answers, answering, last: (type) => panel.webview.posted.filter((m) => m.type === type).at(-1), deleted: () => h.fetch.calls.filter((c) => c.method === 'DELETE').map((c) => c.path) };
+}
+
+test("Time off: no box for Outlook in a sign-in that only reads; a year's document opens in the browser", async () => {
+  const { last, answering } = await timeOffTab({ scp: 'Calendars.Read' }); assert.deepStrictEqual([last('timeOff').requests.length, last('timeOff').canBlock], [1, false]);
+  await answering(true, { type: 'holidayDocument', year: 2026 }); assert.strictEqual(ui.opened.at(-1), 'https://hr.example.com/2026');
+});
+
+test('Time off: with his entry made, the tab and Today are read again, and he is told what was filed', async () => {
+  const { h, answering } = await timeOffTab(), reads = () => [14, 17].map((day) => calReads(h).filter((c) => c.path.includes('startDateTime=' + local(day).toISOString())).length), before = reads();
+  await answering(true, { type: 'timeOffSubmit', n: 1, request: { from: '2026-12-16', to: '2026-12-16', kind: 'Vacation', message: '', hours: null }, confirm: 'One day.', block: { zone: 'UTC' } });
+  assert.deepStrictEqual([h.made.length, reads(), ui.infos.at(-1)], [1, before.map((n) => n + 1), 'Filed: 8.']);
+});
+
+test("Time off: an entry in this account's calendar goes with its request; one in another's is left, and he is told", async () => {
+  for (const [who, gone] of [['me', ['/me/events/away']], ['else', []]]) {
+    const { asked, answering, deleted } = await timeOffTab({ who }); const said = ui.out.length;
+    await answering(true, { type: 'timeOffCancel', id: '7' }); assert.ok(asked.includes('cancel: Cancel it.'));
+    assert.deepStrictEqual([deleted(), ui.out.slice(said).some((l) => /^warning: .*the account you filed it with/.test(l))], [gone, !gone.length], who);
+    for (const p of ui.panels) p.dispose();
+  }
+});
+
+test('Time off: a question or a notice he closes changes nothing; what went wrong is said', async () => {
+  const { asked, answers, answering, deleted } = await timeOffTab();
+  await answering(false, { type: 'timeOffCancel', id: '7' }); assert.deepStrictEqual([asked.filter((q) => q.startsWith('cancel')), deleted()], [['cancel'], []]);
+  answers.cancel = () => ({ ok: false, error: 'locked' }); await answering(true, { type: 'timeOffCancel', id: '7' }); assert.strictEqual(ui.out.filter((l) => l.startsWith('warning: ')).at(-1), 'warning: locked');
+  answers.list = () => ({ ok: true, requests: [] }); await answering(false, { type: 'refresh' });
+  assert.match(ui.out.filter((l) => l.startsWith('warning: ')).at(-1), /^warning: Your request for Dec 18 was rejected or cancelled/); assert.deepStrictEqual(deleted(), []);
+});
+
 test('an answer for a form whose tab has closed goes nowhere', async () => {
   let answer; const tab = createCalendarTab({ vscode, context: { extensionUri: { fsPath: path.join(__dirname, '..') } }, read: async () => [], openMeeting: async () => {}, joinMeeting: async () => {}, now: () => NOW, signedIn: () => true, timers: fakeTimers(),
     newMeeting: { mode: () => 'here', receive: (m, post) => { answer = post; } } }); made.push(tab);
@@ -484,6 +560,8 @@ function graph(h) {
       const q = new URLSearchParams(u.search), from = Date.parse(q.get('startDateTime')), to = Date.parse(q.get('endDateTime'));
       return ok({ value: [...EVENTS, ...(h.made || [])].filter((ev) => Date.parse(ev.start.dateTime + 'Z') < to && Date.parse(ev.end.dateTime + 'Z') > from) });
     }
+    if (p === '/me/events' && init.method === 'POST' && JSON.parse(init.body).showAs === 'oof') { h.made = [event('away', new Date(Date.UTC(2026, 11, 18)), 1440, { subject: 'Out of office', isAllDay: true })]; return ok({ id: 'away' }); }
+    if (p === '/me/events/away' && init.method === 'DELETE') { h.made = []; return new Response(null, { status: 204 }); }
     if (p === '/me/events' && init.method === 'POST') {
       if (h.refuseNew) return new Response('{}', { status: 403 });
       h.made = [event('mine', local(18, 9), 30, { subject: 'Plan', location: { displayName: 'Room-2 Elm' }, responseStatus: { response: 'organizer' } })];
@@ -501,7 +579,7 @@ function graph(h) {
 const running = [];
 const calReads = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/calendarView?'));
 /** o.accessToken: the token file's token ('a', which lists no scopes, counts as holding the calendar). o.handOverMs: the
- *  wait for VS Code to give a tab in front its page. */
+ *  wait for VS Code to give a tab in front its page. o.state: what was kept before. */
 function host(o = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chirp-cal-'));
   const tokenFile = path.join(dir, 'token.json');
@@ -511,7 +589,7 @@ function host(o = {}) {
   ui.focused = true;
   const h = { refuse: false, writeToken };
   const fetch = graph(h), timers = fakeTimers();
-  const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: memento(), workspaceState: memento(), subscriptions: [] };
+  const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: o.state || memento(), workspaceState: memento(), subscriptions: [], ...(o.services ? { services: o.services } : {}) };
   const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'),
     watchFile: () => {}, unwatchFile: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config'),
     now: () => NOW, setTimeout: timers.set, clearTimeout: timers.clear, handOverMs: o.handOverMs });

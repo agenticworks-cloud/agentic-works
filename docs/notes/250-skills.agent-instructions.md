@@ -249,7 +249,7 @@ Agentic Works' skills passes keep the first two current, in Claude Code's skills
 
 | A skill about | Goes in | Who gets it |
 | --- | --- | --- |
-| Agentic Works' own parts, files and features | this repo's `skills/`, as `agentic-works-items`, `agentic-works-topic` and `agentic-works-search` (1.1.50, [note 242](242-search.everywhere.md)) are; the pass for Agentic Works' own skills copies it ([Built](#built)) | every user, with each release. No company names: the repo is public |
+| Agentic Works' own parts, files and features | this repo's `skills/`, as `agentic-works-items`, `agentic-works-topic`, `agentic-works-search` (1.1.50, [note 242](242-search.everywhere.md)) and `agentic-works-needs-you` ([note 612](612-needs-you.in-your-own-words.md)) are; the pass for Agentic Works' own skills copies it ([Built](#built)) | every user, with each release. No company names: the repo is public |
 | The company's servers and repos, and the works folder its installer makes | the company file's `skills`, from the company's repo, as its Teams skill is ([row 5](#now)) | the company build's users; each skill has its switch in the Agents part's Skills tab |
 | One person's own way of working | their own skills folders, or a plugin of theirs ([row 11](#now)) | that person |
 
@@ -574,8 +574,10 @@ Made while planning the build; the build follows them. The plan itself is delete
    (which removes each copy still as it was written), then the five copies deleted at their usual places. Each step
    runs on its own; it never throws, and exits 0. Added since: after the secret check's, each MCP server's own entry
    put back where the filter was in front of it (1.1.44, [note 722](722-secrets.mcp-answers.md)); with the five copies,
-   `current.email` (1.1.38) and the two `needs-you` lists (1.1.47); and last, the clean-up of an older version's
-   folders (1.1.47, [note 131](131-folders-under-one-name.md#when-nothing-older-is-left-the-clean-up)).
+   `current.email` (1.1.38) and the two `needs-you` lists (1.1.47); a Claude process's settings with a key in them,
+   left by a window that was killed ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 9); and
+   last, the clean-up of an older version's folders (1.1.47,
+   [note 131](131-folders-under-one-name.md#when-nothing-older-is-left-the-clean-up)).
 8. **The time line's code** is one small file, `src/frontTime.js` in each of the Teams, Jira and Repos parts
    (`parts/teams/src/frontTime.js` and the same path under `jira` and `repos`), and since 1.1.38 in the Email part, the
    same in all four, as `company.js` is in two places; a test keeps the copies the same.

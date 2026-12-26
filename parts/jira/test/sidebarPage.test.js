@@ -41,7 +41,7 @@ const tree = () => [{ id: 'g', title: 'Epics', nodes: [
     node('DEMO-2', 'Build the widget', { children: [node('DEMO-3', 'Wire the flange', { mine: true, kind: 'subtask' })] }),
     node('DEMO-4', 'Paint it', { done: true, status: 'Done' })] }),
   node('DEMO-5', 'Beta epic', { kind: 'epic', children: [node('DEMO-6', 'Other work')] })] }];
-const state = (o) => Object.assign({ type: 'state', signedIn: true, account: 'Signed in as Ann', projects: [{ key: 'DEMO', name: 'Demo' }, { key: 'OTH', name: 'Other' }],
+const state = (o) => Object.assign({ type: 'state', signedIn: true, account: 'ann@example.com', accountTip: 'Signed in as ann@example.com (API token)', projects: [{ key: 'DEMO', name: 'Demo' }, { key: 'OTH', name: 'Other' }],
   project: 'DEMO', quarters: [{ id: 'FY2027Q1', label: 'Q1 FY27' }, { id: 'any', label: 'Any quarter' }], quarter: 'FY2027Q1', mode: 'mine', groups: tree(), events: {}, note: null, error: null }, o);
 const rows = (p) => [...p.d.querySelectorAll('.tree .row')];
 const keys = (p) => rows(p).map((r) => r.dataset.key);
@@ -95,8 +95,8 @@ const mode = (p) => p.d.querySelector('.controls .mode');
 // Sean, 2026-12-23: it changes only the list below, so it sits beside the period picker; at the end of the account line a
 // narrow sidebar cut it off
 test('Mine | All: beside the period picker, the current one bold, the other a link; the account line is the account alone', () => {
-  const p = page(); p.send(state({ account: 'Signed in as ann@example.com (API token)' }));
-  assert.strictEqual(acct(p).textContent, 'Signed in as ann@example.com (API token)');
+  const p = page(); p.send(state());
+  assert.strictEqual(acct(p).textContent, 'ann@example.com');
   assert.strictEqual(mode(p).textContent, 'Mine | All');
   assert.strictEqual(mode(p).previousElementSibling, p.d.querySelector('select.quarter'), 'in the picker\'s own row, after it');
   const cur = mode(p).querySelector('.mode-current'), other = mode(p).querySelector('.mode-other');
@@ -104,7 +104,7 @@ test('Mine | All: beside the period picker, the current one bold, the other a li
   p.send(state({ mode: 'all' }));
   assert.strictEqual(mode(p).textContent, 'All | Mine');
   assert.strictEqual(mode(p).querySelector('.mode-current').textContent, 'All'); assert.strictEqual(mode(p).querySelector('.mode-other').textContent, 'Mine');
-  assert.strictEqual(acct(p).textContent, 'Signed in as Ann');
+  assert.strictEqual(acct(p).textContent, 'ann@example.com');
 });
 
 // it is a button that stays the same one, so the browser makes one click of a press of Enter or Space on it
@@ -125,7 +125,7 @@ test('Mine | All: gone with the pickers while signed out', () => {
   assert.strictEqual(hiddenBy(), null);
   p.send(state({ signedIn: false }));
   assert.strictEqual(hiddenBy(), p.d.querySelector('.controls')); assert.strictEqual(acct(p).hidden, true);
-  p.send(state({ account: 'Signing in…' }));
+  p.send(state({ account: 'Signing in…', accountTip: null }));
   assert.strictEqual(acct(p).textContent, 'Signing in…'); assert.strictEqual(hiddenBy(), null);
 });
 
@@ -1130,7 +1130,7 @@ test('search results are not stripped', () => {
 // ---- the Confluence side (note 420, "The sidebar")
 const citem = (id, kind, title, o) => Object.assign({ id, kind, title, parentId: null, children: [], childrenLoaded: true, hasMore: false }, o);
 const confData = (o) => Object.assign({
-  account: 'Signed in as Ann', note: null,
+  note: null,
   spaces: [{ key: 'DEMO', name: 'Demo space', type: 'global' }, { key: 'OPS', name: 'Operations', type: 'global' }, { key: '~ann', name: 'Ann Example', type: 'personal' }],
   space: { key: 'DEMO', name: 'Demo space' }, recentSpaces: ['OPS'],
   roots: ['1001', '1002', '1003'], rootsHasMore: false,
@@ -1164,11 +1164,10 @@ const PICKING = [false, true, true], NAMED = [true, false, false];
 /** A heading's words as they show, without its arrow and its ▾. */
 const headText = (h) => [...h.childNodes].filter((n) => !n.hidden).map((n) => n.textContent).join('').replace(/^›|▾$/g, '');
 
-test('switch: shown above the account line when Confluence is on, aria-pressed on the current side, a click posts setSide', () => {
+test('switch: shown before the account when Confluence is on, aria-pressed on the current side, a click posts setSide', () => {
   const p = page(); p.send(state({ side: 'jira', confluenceEnabled: true, conf: confData() }));
   const sw = p.d.querySelector('.side-switch');
   assert.ok(sw && !sw.hidden);
-  assert.strictEqual(sw.compareDocumentPosition(acct(p)) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, p.w.Node.DOCUMENT_POSITION_FOLLOWING);
   const [j, c] = [...sw.querySelectorAll('button')];
   assert.deepStrictEqual([j.textContent, c.textContent], ['Jira', 'Confluence']);
   assert.deepStrictEqual([j.getAttribute('aria-pressed'), c.getAttribute('aria-pressed')], ['true', 'false']);
@@ -1189,6 +1188,76 @@ test('switch: hidden with Confluence off, and the Jira side shows even when side
   assert.ok(!ctree(p) || ctree(p).hidden);
 });
 
+// Sean, 2026-12-25: "look at how we use underline for Focused or Others. Then, for jira sidebar, we use buttons, between
+// jira and confluence. can we use the unerliine there as well. then on the same line, maybe we can show" his address,
+// and "remove the signed in as and token file part?"
+const topLine = (p) => p.d.querySelector('.top-line');
+test('the top line: the switch, then the account\'s address alone, the same on both sides; hovering it says which sign-in it is', () => {
+  const p = page();
+  for (const s of [state({ side: 'jira', confluenceEnabled: true, conf: confData() }), cstate()]) {
+    p.send(s);
+    assert.deepStrictEqual([...topLine(p).children], [p.d.querySelector('.side-switch'), acct(p)], s.side);
+    assert.deepStrictEqual([topLine(p).hidden, acct(p).hidden, acct(p).textContent, acct(p).title], [false, false, 'ann@example.com', 'Signed in as ann@example.com (API token)'], s.side);
+  }
+});
+
+test('the top line while signing in says so and has no tooltip; signed out, the switch is alone on it', () => {
+  const p = page(); p.send(cstate());
+  p.send(cstate({}, { account: 'Signing in…', accountTip: null }));
+  assert.deepStrictEqual([acct(p).hidden, acct(p).textContent, acct(p).title], [false, 'Signing in…', '']);
+  p.send(cstate()); p.send(cstate({}, { signedIn: false }));
+  assert.deepStrictEqual([topLine(p).hidden, p.d.querySelector('.side-switch').closest('[hidden]')], [false, null], 'the other side is still a click away');
+  assert.deepStrictEqual([acct(p).hidden, acct(p).textContent, acct(p).title], [true, '', '']);
+  // a sign-in under way with nobody to name yet
+  p.send(cstate({}, { account: null, accountTip: null }));
+  assert.strictEqual(acct(p).hidden, true);
+});
+
+test('the top line with Confluence off is the account alone, and gone while signed out', () => {
+  const p = page(); assert.strictEqual(topLine(p).hidden, true, 'before the first state');
+  p.send(state());
+  assert.deepStrictEqual([...topLine(p).children], [acct(p)]);
+  assert.deepStrictEqual([topLine(p).hidden, acct(p).textContent, acct(p).title], [false, 'ann@example.com', 'Signed in as ann@example.com (API token)']);
+  p.send(state({ signedIn: false }));
+  assert.strictEqual(topLine(p).hidden, true);
+  // Confluence switched on, then off again
+  p.send(cstate()); p.send(state());
+  assert.deepStrictEqual([...topLine(p).children], [acct(p)]); assert.strictEqual(topLine(p).hidden, false);
+});
+
+test('a click on Jira | Confluence keeps the keyboard\'s focus on it as the other side shows', () => {
+  const p = page(); p.send(state({ side: 'jira', confluenceEnabled: true, conf: confData() }));
+  const c = p.d.querySelector('.side-switch .side-confluence'); c.focus(); c.click();
+  p.send(cstate());
+  assert.strictEqual(p.d.activeElement, c);
+});
+
+test('with the style sheet, a narrow sidebar takes the room from the address, never from the switch', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  p.send(cstate());
+  const of = (e) => { const s = p.w.getComputedStyle(e); return [s.flexGrow, s.flexShrink, s.minWidth]; };
+  const row = () => { const s = p.w.getComputedStyle(topLine(p)); return [s.display, s.alignItems, s.paddingLeft, s.paddingRight]; };
+  assert.deepStrictEqual(row(), ['flex', 'baseline', '8px', '8px'], 'one line, from the sidebar\'s 8 px to 8 px before its edge');
+  assert.ok(parseFloat(p.w.getComputedStyle(topLine(p)).gap) > 0, 'cut short, the address still stands clear of the switch');
+  assert.deepStrictEqual(of(p.d.querySelector('.side-switch')).slice(0, 2), ['0', '0']);
+  assert.deepStrictEqual(of(acct(p)), ['0', '1', '0px']);
+  const s = p.w.getComputedStyle(acct(p));
+  assert.deepStrictEqual([s.overflow, s.whiteSpace, s.textOverflow], ['hidden', 'nowrap', 'ellipsis'], 'cut short; its tooltip has it whole');
+  assert.strictEqual(s.marginLeft, 'auto', 'at the line\'s end');
+  // with Confluence off it starts where everything else in the sidebar does
+  p.send(state());
+  assert.deepStrictEqual([...row(), parseFloat(p.w.getComputedStyle(acct(p)).marginLeft)], ['flex', 'baseline', '8px', '8px', 0]);
+});
+
+test('with the style sheet, the address is small and grey, so it isn\'t taken for a third word of the switch', () => {
+  const p = page(), sheet = p.d.createElement('style'); sheet.textContent = CSS; p.d.head.append(sheet);
+  for (const s of [state({ side: 'jira', confluenceEnabled: true, conf: confData() }), cstate(), state()]) {
+    p.send(s);
+    const { fontSize, color } = p.w.getComputedStyle(acct(p));
+    assert.deepStrictEqual([fontSize, color.toLowerCase()], ['11px', 'var(--vscode-descriptionforeground)'], `${s.side || 'jira'}, Confluence ${s.confluenceEnabled ? 'on' : 'off'}`);
+  }
+});
+
 test('regression: the Jira side DOM is unchanged by the Confluence keys', () => {
   const a = page(); a.send(state());
   const b = page(); b.send(state({ side: 'jira', confluenceEnabled: false, conf: confData() }));
@@ -1201,9 +1270,9 @@ test('regression: the Jira side DOM is unchanged by the Confluence keys', () => 
   assert.strictEqual(e.d.body.innerHTML, a.d.body.innerHTML);
 });
 
-test('Confluence side: the account line, search, then the sections in order; no box for the space, no Mine | All', () => {
-  const p = page(); p.send(cstate({ account: 'Signed in as ann@example.com (API token)', mentions: [{ id: 'm1', pageId: '1001', title: 'Handbook', byName: 'Bo Sample', at: null, lit: true }] }));
-  assert.strictEqual(acct(p).textContent, 'Signed in as ann@example.com (API token)');
+test('Confluence side: the top line, search, then the sections in order; no box for the space, no Mine | All', () => {
+  const p = page(); p.send(cstate({ mentions: [{ id: 'm1', pageId: '1001', title: 'Handbook', byName: 'Bo Sample', at: null, lit: true }] }));
+  assert.strictEqual(acct(p).textContent, 'ann@example.com');
   assert.ok(p.d.querySelector('.tree:not(.conf-tree)').hidden); assert.ok(p.d.querySelector('.controls:not(.conf-controls)').hidden);
   assert.strictEqual(mode(p).closest('[hidden]'), p.d.querySelector('.controls:not(.conf-controls)'));
   assert.deepStrictEqual([...p.d.querySelectorAll('.conf-controls input')].map((i) => i.placeholder), ['Search pages']);
@@ -1533,11 +1602,12 @@ test('search: a pasted page URL offers Open this page, which posts openPage { ur
 test('Confluence text goes in as text only', () => {
   const bad = '<img src=x onerror=alert(1)>';
   const p = page(); p.send(cstate({
-    account: bad, note: bad, spaces: [{ key: 'DEMO', name: bad, type: 'global' }], space: { key: 'DEMO', name: bad },
+    note: bad, spaces: [{ key: 'DEMO', name: bad, type: 'global' }], space: { key: 'DEMO', name: bad },
     items: { 1001: citem('1001', 'page', bad) }, roots: ['1001'],
     mentions: [{ id: 'm1', pageId: '1001', title: bad, byName: bad, at: null, lit: true }],
     open: { mine: true, tree: true }, mine: { items: [{ id: '2001', title: bad, spaceKey: bad }], hasMore: false },
-  }));
+  }, { account: bad, accountTip: bad }));
+  assert.deepStrictEqual([acct(p).textContent, acct(p).title], [bad, bad]);
   csearch(p, 'img'); p.advance(400);
   p.send({ type: 'confSearchResults', id: sent(p, 'confSearch').pop().id, query: 'img', items: [{ id: '3001', title: bad, spaceKey: bad }] });
   assert.strictEqual(headText(shead(p)), bad);
@@ -1551,8 +1621,7 @@ test('Confluence text goes in as text only', () => {
   assert.strictEqual(p.d.querySelector('.note').textContent, bad);
 });
 
-test('the CSS styles the switch, the space list and the Confluence rows like the Jira ones', () => {
-  assert.ok(/\.side-switch button\[aria-pressed="true"\]/.test(CSS));
+test('the CSS styles the space list and the Confluence rows like the Jira ones', () => {
   assert.ok(/input\.space/.test(CSS) && /\.space-list \.option\.active/.test(CSS));
   assert.ok(/\.row \.col-title/.test(CSS) && /\.section\.toggle/.test(CSS));
 });
@@ -1892,8 +1961,8 @@ test('Needs you is first, above the switch, on both sides', () => {
     assert.ok(p.d.body.firstElementChild.classList.contains('needs-head'), `${conf} ${side}`);
     const kids = [...p.d.body.children];
     assert.strictEqual(kids[1], p.d.querySelector('.needs'), `${conf} ${side}`);
-    if (conf) assert.strictEqual(kids[2], p.d.querySelector('.side-switch'), `${conf} ${side}`);
-    else assert.strictEqual(p.d.querySelector('.side-switch'), null);
+    assert.strictEqual(kids[2], topLine(p), `${conf} ${side}`);
+    assert.strictEqual(!!topLine(p).querySelector('.side-switch'), conf, `${conf} ${side}`);
   }
 });
 

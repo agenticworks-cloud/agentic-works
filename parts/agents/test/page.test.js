@@ -1682,6 +1682,41 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
   { const kids = [...card().children], at = (q) => kids.indexOf(card().querySelector(q));
     assert(at('.ph') < at('.msep') && at('.msep') < at('[role=listbox]') && row('Trivialpowers').parentElement === card().querySelector('[role=listbox]'), 'the phases, a line, then the packs');
     assert.strictEqual(card().lastElementChild.textContent, FOOT, 'the line on what a change does, last'); }
+  // what a pack is, against the others, under the rows (Sean, 2026-12-26): of the row the pointer is on, else the one the
+  // arrow keys are on, else the chat's own
+  { const { ABOUT } = require('../src/skillPacks');
+    const about = () => $$('.phasecard .about > div').filter((n) => window.getComputedStyle(n).visibility === 'visible').map((n) => n.textContent);
+    const move = (n) => n.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+    const IDS = { tstack: 'tstack', pstack: 'pstack', Superpowers: 'superpowers', Trivialpowers: 'trivialpowers', None: 'none' };
+    const box = card().querySelector('.about');
+    assert.deepStrictEqual([box.previousElementSibling.className, box.previousElementSibling.previousElementSibling.getAttribute('role'), box.nextElementSibling.className, box.nextElementSibling.nextElementSibling.className], ['msep', 'listbox', 'msep', 'foot'], 'between the rows and the line on what a change does');
+    assert.deepStrictEqual(about(), [ABOUT.trivialpowers], 'no row under the pointer: the chat\'s own pack');
+    for (const [label, id] of Object.entries(IDS)) { move(row(label)); assert.deepStrictEqual(about(), [ABOUT[id]], label); }
+    move(row('Superpowers').querySelector('button')); assert.deepStrictEqual(about(), [ABOUT.superpowers], 'on Install: its row\'s');
+    move(card().querySelector('.foot')); assert.deepStrictEqual(about(), [ABOUT.trivialpowers], 'off the rows: the chat\'s own again');
+    const pressed = row('pstack'); move(pressed);
+    assert(pressed.isConnected, 'the row is not drawn again under the pointer: a press and its release land on the same one');
+    showA({ phase: PLAN, packInstall: { superpowers: 'installing' } });
+    assert.deepStrictEqual([about(), pressed.isConnected], [[ABOUT.pstack], false], 'the card drawn again: still of the row the pointer is on');
+    leave(card()); assert.deepStrictEqual(about(), [ABOUT.trivialpowers], 'the pointer gone from the card, to the pill: the chat\'s own');
+    // all five are there in one place, so the space is as high as the longest whichever shows, and no row moves
+    assert.deepStrictEqual($$('.phasecard .about > div').map((n) => [n.textContent, window.getComputedStyle(n).display]), Object.values(IDS).map((id) => [ABOUT[id], 'block']));
+    { const css = [...window.document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+      assert(/\.phasecard \.about \{[^}]*display: grid/.test(css) && /\.phasecard \.about > div \{[^}]*grid-area: 1 \/ 1/.test(css), 'one on another'); }
+    // a screen reader has it with the row
+    for (const [label, id] of Object.entries(IDS)) assert.strictEqual(d.getElementById(row(label).getAttribute('aria-describedby')).textContent, ABOUT[id], label);
+    // the arrow keys, and whichever of the two was used last
+    key($ph(), 'ArrowDown'); assert.deepStrictEqual(about(), [ABOUT.tstack], 'the arrow keys\' row');
+    move(row('None')); assert.deepStrictEqual(about(), [ABOUT.none], 'the pointer moved: its row');
+    key($ph(), 'ArrowDown'); assert.deepStrictEqual(about(), [ABOUT.pstack], 'an arrow key again, the pointer resting: the arrow keys\' row');
+    move(row('None')); move(card().querySelector('.foot')); assert.deepStrictEqual(about(), [ABOUT.pstack], 'the pointer off the rows: the arrow keys\'');
+    // opened again: of the chat's own, whatever row it was closed on
+    move(row('None')); key(d.body, 'Escape'); enter($ph()); assert.deepStrictEqual(about(), [ABOUT.trivialpowers]);
+    // the chat's own is the marked row: a pick that waits for the current work, and none
+    showA({ busy: true, packWhenIdle: 'none' }); assert.deepStrictEqual(about(), [ABOUT.none], 'a pick that waits');
+    showA({ pack: 'none', packLoaded: [] }); assert.deepStrictEqual(about(), [ABOUT.none], 'no pack');
+    showA({ pack: 'pstack', packLoaded: ['pstack'] }); assert.deepStrictEqual(about(), [ABOUT.pstack]);
+    showA({ phase: PLAN }); }
   out.length = 0;
   row('Superpowers').querySelector('button').click();
   assert.deepStrictEqual([out, shown(card())], [[{ type: 'installPack', sid: 'a', pack: 'superpowers' }], true], 'Install installs, and picks nothing');
@@ -1711,7 +1746,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
   showA({ pack: 'pstack', packLoaded: ['pstack'], packSkill: { skill: 'pstack:poteto-mode', now: true } });
   assert.deepStrictEqual(pill(), ['poteto-mode', false], 'while a turn uses it: the skill');
   showA({ pack: 'none', packLoaded: [] });
-  assert.deepStrictEqual([...pill(), rows().length, card().querySelector('.last'), card().querySelector('.msep'), card().querySelector('.h').nextElementSibling === card().querySelector('[role=listbox]')], ['no skill pack', true, 0, null, null, true], 'None: nothing above the line');
+  assert.deepStrictEqual([...pill(), rows().length, card().querySelector('.last'), card().querySelector('.h').nextElementSibling === card().querySelector('[role=listbox]')], ['no skill pack', true, 0, null, true], 'None: nothing between the title and the packs, no line either');
   assert.deepStrictEqual(packs().map((r) => r[0]), ['( )', '( )', '( )', '( )', '(•)']);
   showA({ packLoaded: ['trivialpowers', 'pstack'] });
   assert.deepStrictEqual(pill(), ['trivialpowers + pstack', true], 'two loaded (a setting the organization manages won): their names');
@@ -1758,6 +1793,8 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
     assert.deepStrictEqual([shown(card()), out], [true, [{ type: 'installPack', sid: 'a', pack: 'superpowers' }]], 'onto Install, and Install clicked: open');
     leave(card()); enter($ph()); runTimers(); assert(shown(card()), 'back on the pill: open');
     leave($ph()); runTimers(); assert(!shown(card()), 'gone from both: closed');
+    enter($ph()); leave($ph()); enter(card()); runTimers(); leave(card()); assert(shown(card()), 'not at once on leaving the card');
+    runTimers(); assert(!shown(card()), 'gone from the card: closed');
   } finally { freeTimers(); }
   // Escape, and a click outside, close it; a press inside does not
   enter($ph()); key(d.body, 'Escape'); assert(!shown(card()), 'Escape closes it');
@@ -1780,6 +1817,20 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
   key($ph(), 'ArrowDown'); assert.deepStrictEqual([shown(card()), at()], [true, 0], 'an arrow key opens it again');
   $ph().dispatchEvent(new window.FocusEvent('blur')); assert(!shown(card()), 'blur closes it');
   out.length = 0; $ph().click(); assert(shown(card()), 'a click opens it'); key(d.body, 'Escape');
+  // where it opens: as wide as the view allows, also in one made narrower since (a box placed by its left gets only what is
+  // right of that), and in a view too short for it no higher than the room above the pill, on its last rows
+  { const wide = window.innerWidth, at0 = $ph().getBoundingClientRect, c = card();
+    const at = (width, left, top) => { window.innerWidth = width; $ph().getBoundingClientRect = () => ({ left, top }); enter($ph()); const got = [c.style.left, c.style.maxHeight, c.scrollTop]; key(d.body, 'Escape'); return got; };
+    Object.defineProperty(c, 'offsetWidth', { configurable: true, get: () => Math.max(200, Math.min(326, window.innerWidth - 16, window.innerWidth - (parseFloat(c.style.left) || 0))) });
+    Object.defineProperty(c, 'scrollHeight', { configurable: true, get: () => 337 });
+    try {
+      assert.deepStrictEqual(at(760, 660, 620), ['426px', '602px', 337], 'its right edge 8 from the view\'s');
+      assert.deepStrictEqual(at(300, 113, 620), ['8px', '602px', 337], 'narrower since: the view\'s width, less 8 at each side');
+      assert.deepStrictEqual(at(760, 660, 280), ['426px', '262px', 337], 'too short: it scrolls, opened at its end, where the packs and their words are');
+      // a box scrolls only as far as it is too short, so it has its height before it is scrolled
+      let top = 0; Object.defineProperty(c, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = Math.min(v, Math.max(0, c.scrollHeight - parseFloat(c.style.maxHeight))); } });
+      assert.deepStrictEqual([at(760, 660, 620)[2], at(760, 660, 280)[2]], [0, 75], 'high enough: nothing to scroll; too short since: at its end');
+    } finally { window.innerWidth = wide; $ph().getBoundingClientRect = at0; delete c.offsetWidth; delete c.scrollHeight; delete c.scrollTop; } }
   host({ type: 'tabs', tabs: [with_(A, onProfile(ACME, PK({ phase: PLAN, backend: 'gateway' }))), B], active: 'a' });
   assert.deepStrictEqual([shown($ph()), $ph().textContent], [true, 'Plan'], 'on the company\'s gateway too');
   host({ type: 'tabs', tabs: [A, B], active: 'a' });
@@ -2325,22 +2376,24 @@ host({ type: 'past', tab: 'sessions', failed: [], sessions: [{ key: 'claude:c1',
   rules: [
     { name: 'topic', source: 'works4 (this tab)', description: "If it's a handoff note, name the session it came from, like works4. · up to 8 words", file: '/h/.config/agentic-works/topic-rules/t1.md' },
     { name: 'topic', source: 'Acme Works', description: 'Start with the Jira key when the message has one. · up to 6 words', file: '/h/.config/agentic-works/company.json', line: 3 },
-    { name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' }] });
+    { name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' },
+    { name: 'needs you', source: 'yours', description: 'File shares from Kim matter to me.\nLunch invites never do.', file: '/h/.config/agentic-works/needs-you/rule.md' }] });
 const items = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent]);
 const etab = (name) => $$('#past .etab').find((b) => b.textContent.startsWith(name));
-assert.deepStrictEqual($$('#past .etab').map((b) => b.textContent), ['Sessions 1', 'Skills 2', 'Rules 3', 'MCP 2', 'Agents 0', 'Commands 1']);
+assert.deepStrictEqual($$('#past .etab').map((b) => b.textContent), ['Sessions 1', 'Skills 2', 'Rules 4', 'MCP 2', 'Agents 0', 'Commands 1']);
 etab('Skills').click();
+assert.strictEqual($('#past .row .d'), null, 'what a skill is for: on hover alone');
 assert.deepStrictEqual(out.splice(0), [{ type: 'explorerTab', tab: 'skills' }], 'the choice, to keep');
 assert.deepStrictEqual([items(), $('#past input').placeholder, etab('Skills').classList.contains('on')], [[['example-skill', 'this folder'], ['trivialpowers:brainstorming', 'trivialpowers']], 'Search skills…', true], 'the skills, by name and where each comes from');
 assert.strictEqual($$('#past .row')[0].title, 'example-skill\nAn example skill.\n/w/.claude/skills/example-skill/SKILL.md');
-$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/p/skills/brainstorming/SKILL.md' }, 'a click opens its SKILL.md');
+$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/p/skills/brainstorming/SKILL.md', listed: true }, 'a click opens its SKILL.md');
 // a skill of more than its SKILL.md is a node: its files, under it, when opened
 assert.deepStrictEqual($$('#past .row').map((r) => (r.querySelector('.tw') || {}).textContent || ''), ['▸', ''], 'a twisty on a skill with more files; none on one with SKILL.md alone');
 $$('#past .row')[0].querySelector('.tw').click();
 assert.strictEqual(out.length, 0, 'opening the node opens no file');
 const files = () => $$('#past .file').filter(shown).map((r) => r.textContent);
 assert.deepStrictEqual([files(), $$('#past .row')[0].querySelector('.tw').textContent], [['SKILL.md', 'references/reference.md', 'scripts/check.py'], '▾']);
-$$('#past .file').filter(shown)[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/w/.claude/skills/example-skill/references/reference.md' }, 'a file opens');
+$$('#past .file').filter(shown)[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/w/.claude/skills/example-skill/references/reference.md', listed: true }, 'a file opens');
 $$('#past .row')[0].querySelector('.tw').click(); assert.deepStrictEqual(files(), [], 'and folds again');
 $('#past input').value = 'brain'; $('#past input').dispatchEvent(new window.Event('input'));
 assert.deepStrictEqual(items().map((r) => r[0]), ['trivialpowers:brainstorming'], 'the search searches the tab showing');
@@ -2348,20 +2401,28 @@ $('#past input').value = ''; $('#past input').dispatchEvent(new window.Event('in
 etab('MCP').click(); out.length = 0;
 assert.deepStrictEqual(items(), [['jira', 'this folder · connected'], ['docs', 'codex']], 'MCP servers, with how each is where a running tab can say');
 assert.strictEqual($$('#past .row')[0].title, 'jira\n/bin/jira-mcp\n/w/.mcp.json:8');
-$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/w/.mcp.json#L8' }, 'at the line its entry starts on');
-$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/c/config.toml#L3' });
+$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/w/.mcp.json#L8', listed: true }, 'at the line its entry starts on');
+$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/c/config.toml#L3', listed: true });
 etab('Agents').click(); out.length = 0;
 assert.deepStrictEqual([items(), $('#past .none').textContent], [[], 'No agents here.'], 'an empty tab says so');
 etab('Commands').click(); out.length = 0;
 assert.deepStrictEqual(items(), [['/ship', 'this folder']]);
-// the topic rules, the one that wins first: the tab in front's own, the company's, Agentic Works'; on hover the rule and its
-// limit; a click opens where it is kept, the company file at its entry, Agentic Works' own read-only
+// the topic rules, the one that wins first: the tab in front's own, the company's, Agentic Works', then Needs you's; each
+// with the rule's words and its limit beside it, and on hover; a click opens where it is kept, the company file at its
+// entry, Agentic Works' own read-only
 etab('Rules').click(); out.length = 0;
-assert.deepStrictEqual([items(), $('#past input').placeholder], [[['topic', 'works4 (this tab)'], ['topic', 'Acme Works'], ['topic', 'Agentic Works']], 'Search rules…']);
-assert.strictEqual($$('#past .row')[0].title, "topic\nIf it's a handoff note, name the session it came from, like works4. · up to 8 words\n/h/.config/agentic-works/topic-rules/t1.md");
-$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/topic-rules/t1.md' }, 'the tab\'s own file, to edit');
-$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/company.json#L3' }, 'the company file, at its topic entry');
-$$('#past .row')[2].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: 'agentic-works:/topic-rule.md' }, 'Agentic Works\' own');
+assert.deepStrictEqual([items(), $('#past input').placeholder], [[['topic', 'works4 (this tab)'], ['topic', 'Acme Works'], ['topic', 'Agentic Works'], ['needs you', 'yours']], 'Search rules…']);
+const ruleWords = () => $$('#past .row').filter(shown).map((r) => r.lastElementChild.className === 'd' && r.lastElementChild.textContent);
+assert.deepStrictEqual(ruleWords(), ["If it's a handoff note, name the session it came from, like works4. · up to 8 words",
+  'Start with the Jira key when the message has one. · up to 6 words', 'SAME, or a new topic of 2 to 4 words', 'File shares from Kim matter to me.\nLunch invites never do.']);
+$('#past input').value = 'lunch'; $('#past input').dispatchEvent(new window.Event('input'));
+assert.deepStrictEqual(items(), [['needs you', 'yours']], 'found by its words');
+$('#past input').value = ''; $('#past input').dispatchEvent(new window.Event('input'));
+assert.strictEqual($$('#past .row')[0].title, "topic · works4 (this tab)\nIf it's a handoff note, name the session it came from, like works4. · up to 8 words\n/h/.config/agentic-works/topic-rules/t1.md");
+$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/topic-rules/t1.md', listed: true }, 'the tab\'s own file, to edit');
+$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/company.json#L3', listed: true }, 'the company file, at its topic entry');
+$$('#past .row')[2].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: 'agentic-works:/topic-rule.md', listed: true }, 'Agentic Works\' own');
+$$('#past .row')[3].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/needs-you/rule.md', listed: true });
 // told again when another tab is in front, or a rule is saved or dropped: the list, and its count, at once
 host({ type: 'rules', rules: [{ name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' }] });
 assert.deepStrictEqual([items(), etab('Rules').textContent, etab('Rules').classList.contains('on')], [[['topic', 'Agentic Works']], 'Rules 1', true]);
@@ -2387,7 +2448,7 @@ assert(css.trimEnd().endsWith("/* the switch's end */"), "the switch's rules com
 out.length = 0;
 $$('#past .row')[1].querySelector('button.sw').click();
 assert.deepStrictEqual(out.splice(0), [{ type: 'skillChoice', ids: ['acme-extra'], on: true }], 'a switch: its skill, and no file opened');
-$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/s/acme-core/SKILL.md' }, 'the row still opens its SKILL.md');
+$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/s/acme-core/SKILL.md', listed: true }, 'the row still opens its SKILL.md');
 // the company's skill catalog: a node, first, with its On/Off switch, its server and a note; without a list (no skillList in
 // the company file) nothing under it
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
@@ -2525,7 +2586,7 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
   at('anthropic-skills').click();
   assert.deepStrictEqual([items(), tw('anthropic-skills').textContent, tw('packs').textContent, out.splice(0)], [open, '▾', '▸', []], 'opened by its row: that one alone');
   assert.strictEqual(at('docs').title, 'anthropic-skills:docs\nLiving docs.\n/s/docs/SKILL.md', 'its whole name on hover');
-  at('docs').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/s/docs/SKILL.md' }]);
+  at('docs').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/s/docs/SKILL.md', listed: true }]);
   tw('pdf').click(); assert.deepStrictEqual(files(), ['SKILL.md', 'forms.md'], 'its files under it');
   const inset = (n) => window.getComputedStyle(n).paddingLeft;
   assert.deepStrictEqual([at('mine'), at('anthropic-skills'), at('docs'), $$('#past .file').find(shown)].map(inset), ['4px', '4px', '16px', '38px'], 'set in under the node, its files under it');

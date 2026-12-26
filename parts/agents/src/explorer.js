@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const { isFilterEntry, unwrapEntry } = require('./mcpFiltered');
 const { OWN_SKILL_IDS } = require('./company');
+const { readSettings } = require('./terminalClaude');
 
 const HEAD_BYTES = 8192;
 const OWN = 'agentic-works';   // the group of Agentic Works' own skills, whose names begin with it
@@ -136,7 +137,7 @@ function listCompanySkills({ company, home = os.homedir() } = {}) {
 
 /** The plugins settings.json turns on, each with its name and install path. */
 function plugins(home) {
-  const enabled = ((json(path.join(home, 'settings.json')) || {}).enabledPlugins) || {};
+  const enabled = (readSettings(path.join(home, 'settings.json')).json || {}).enabledPlugins || {};
   const installed = ((json(path.join(home, 'plugins', 'installed_plugins.json')) || {}).plugins) || {};
   const out = [];
   for (const key of Object.keys(installed).sort()) {
@@ -247,25 +248,59 @@ function listCommands({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(o
   return out;
 }
 
+const YOUR_SETTINGS = 'your settings';   // the source of a row that says rules are switched off, and opens the setting
+
+/**
+ * The Rules tab's list: what a tab's topic is asked with (topicRules), then what Needs you's small model goes by
+ * (needsYouRules, note 612). `off`: topics are switched off (Topic.SETTING false). `tldr` and `filter`: the model runs at
+ * all, and its verdict moves rows (needsRule.js, its two settings).
+ * @param {{ off?: boolean, tab?: { id: string, title: string }, companyFile?: string, home?: string, tldr?: boolean, filter?: boolean }} o
+ */
+function listRules({ off, tab, companyFile, home = os.homedir(), tldr = true, filter = true } = {}) {
+  let text = ''; try { text = companyFile ? fs.readFileSync(companyFile, 'utf8') : ''; } catch (_) { /* none to read */ }
+  const c = companyFile ? require('./company').readCompany(companyFile, { home }) : null;
+  const company = c && c.ok ? c.company : null;
+  const its = (name, key, description) => ({ name, source: company.name, description, file: companyFile, line: keyLine(text, key) });
+  return [...topicRules({ off, tab, company, its, home }), ...needsYouRules({ tldr, filter, company, its, home })];
+}
+
 /**
  * The rules a tab's topic is asked with (src/topic.js), the one that wins first: the tab in front's own (the file its agent
  * writes), the company's (topic in the company file, at its entry), then Agentic Works' own, shown read-only. Each says its
- * rule and the most words it lets a topic have. With topics switched off (`off`, Topic.SETTING false), one row says so
- * instead, and opens the setting: no rule is used.
- * @param {{ off?: boolean, tab?: { id: string, title: string }, companyFile?: string, home?: string }} o
+ * rule and the most words it lets a topic have. With topics switched off, one row says so instead, and opens the setting:
+ * no rule is used.
  */
-function listRules({ off, tab, companyFile, home = os.homedir() } = {}) {
-  const Topic = require('./topic');
-  if (off) return [{ name: 'topic', source: 'your settings', description: `Off: no tab names or shows a topic (${Topic.SETTING})`, file: Topic.SETTING_TARGET }];
+function topicRules({ off, tab, company, its, home }) {
+  const Topic = require('./topic'), name = 'topic';
+  if (off) return [{ name, source: YOUR_SETTINGS, description: `Off: no tab names or shows a topic (${Topic.SETTING})`, file: Topic.SETTING_TARGET }];
   const say = (r) => (r.rule ? r.rule + (r.words ? ` · up to ${r.words} words` : '') : `Topics of up to ${r.words} words`);
-  const text = (f) => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch (_) { return ''; } };
-  const out = [];
-  const file = tab ? Topic.ruleFile(tab.id, home) : '';
-  const own = Topic.readRule(text(file));
-  if (own) out.push({ name: 'topic', source: `${tab.title} (this tab)`, description: say(own), file });
-  const c = companyFile ? require('./company').readCompany(companyFile, { home }) : null;
-  if (c && c.ok && c.company.topic) out.push({ name: 'topic', source: c.company.name, description: say(c.company.topic), file: companyFile, line: keyLine(text(companyFile), 'topic') });
-  out.push({ name: 'topic', source: 'Agentic Works', description: `SAME, or a new topic of 2 to ${Topic.limit()} words`, file: Topic.DEFAULT_RULE });
+  const out = [], file = tab ? Topic.ruleFile(tab.id, home) : '';
+  let own = null; try { own = file ? Topic.readRule(fs.readFileSync(file, 'utf8')) : null; } catch (_) { /* it has none */ }
+  if (own) out.push({ name, source: `${tab.title} (this tab)`, description: say(own), file });
+  if (company && company.topic) out.push(its(name, 'topic', say(company.topic)));
+  out.push({ name, source: 'Agentic Works', description: `SAME, or a new topic of 2 to ${Topic.limit()} words`, file: Topic.DEFAULT_RULE });
+  return out;
+}
+
+/**
+ * What Needs you's small model goes by (src/needsRule.js), the one that wins first: the user's own rule, there with none
+ * too, so that it can be found (a click makes its file); the company's (needsYou in the company file, at its entry); then
+ * Agentic Works' own, shown read-only. A rule not used whole, or that can't be read, says so before its text. With no
+ * TL;DRs one row says so instead, as no rule is used; with Not for you alone off, a row before them says what they still do.
+ */
+function needsYouRules({ tldr, filter, company, its, home }) {
+  const NeedsRule = require('./needsRule'), name = 'needs you';
+  const off = (setting, description) => ({ name, source: YOUR_SETTINGS, description: `Off: ${description} (${setting})`, file: NeedsRule.targetOf(setting) });
+  if (!tldr) return [off(NeedsRule.TLDR_SETTING, 'no TL;DRs, and nothing goes to Not for you')];
+  const own = NeedsRule.ownRule(home), max = `${NeedsRule.MAX_RULE.toLocaleString('en-US')} characters`;
+  const say = !own ? 'None yet. Tell any tab what matters to you, or click to write it.'
+    : own.error ? `It can't be read, so it isn't used: ${own.error}`
+      : !own.rule ? `Its first line has more than ${max}, so none of it is used.`
+        : (own.over ? `Only what fits in ${max} is used: ` : '') + own.rule;
+  const out = filter ? [] : [off(NeedsRule.FILTER_SETTING, 'nothing goes to Not for you, and the rules only shape the TL;DR')];
+  out.push({ name, source: 'yours', description: say, file: NeedsRule.ruleFile(home) });
+  if (company && company.needsYou) out.push(its(name, 'needsYou', company.needsYou.rule));
+  out.push({ name, source: 'Agentic Works', description: 'Only a sure "nothing asked of you" goes to Not for you', file: NeedsRule.DEFAULT_RULE });
   return out;
 }
 

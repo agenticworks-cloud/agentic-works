@@ -89,9 +89,10 @@ the top of `~/.cache/agentic-works/`; the parts' other copies are in its `copies
 from a part that is off; a window where the part is still on writes its copy again when an item comes to the front
 there. Uninstalling Agentic Works removes the secret check on what tools return (its program, and its entries in
 Claude Code's `~/.claude/settings.json`), Agentic Works' own skill (unless you edited it), those six copies of the
-item in front, and beside them the lists of what needs you (`needs-you.teams`, `needs-you.email`) and the names of
-your Teams chats (`chat-names.teams`); the company's skills stay. Uninstall then deletes the old folders (`~/.chirp`,
-`~/.jay`, `~/.cache/perch`, `~/.cache/kestrel`, `~/.local/share/perch`) once nothing older is installed or running.
+item in front, beside them the lists of what needs you (`needs-you.teams`, `needs-you.email`) and the names of your
+Teams chats (`chat-names.teams`), and any Claude key a window left in `launches/` there as it was killed; the
+company's skills stay. Uninstall then deletes the old folders (`~/.chirp`, `~/.jay`, `~/.cache/perch`,
+`~/.cache/kestrel`, `~/.local/share/perch`) once nothing older is installed or running.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
@@ -127,6 +128,11 @@ the walkthrough is finished on that machine, for good: it is recorded in `~/.con
 and no start opens the page by itself again, in any app or profile there. A sign-in or key that stops working later
 shows on the Connections page. Delete the file and the page comes back at each start until every step shown is done
 or dismissed again.
+
+To stop before that, click **I'm done for now. I'll do the rest later.** under the steps. The page closes and the
+Connections page opens in its place, and the walkthrough counts as finished: no start opens it by itself again. The
+sign-ins left are on the Connections page; the other steps (such as the skill pack, code search and the parts) are where
+they were, on **Agentic Works: Get Started**.
 
 While the page is open, a step you complete shows its part in the side bar: Sign in to GitHub shows Repos, the
 company's sign-in, Connect Claude and the skill pack show Perch, Teams and Jira their own, and so does a tool's step
@@ -172,8 +178,8 @@ files. Required keys are marked **required**.
   `your.name` without one). The Get started page then has an email step, its first: a box showing
   `<example>@<domain>` in grey, **Save** (only an address on that domain; a bare name gets `@<domain>`) and **Not Now**. The address stays in Agentic Works' own storage,
   is never logged, starts the Jira step's email, is the account of the `signIn` profile, and goes in `env` to the
-  gateway's `keyCommand`, to `teams.codeCommand`, to `signIn.browserCommand` and to the `command` sign-ins of
-  `mcpServers` (their environment, never their command line), so they can fill it in.
+  gateway's `keyCommand`, to `teams.codeCommand` and `teams.timeOff`'s program, to `signIn.browserCommand` and to the
+  `command` sign-ins of `mcpServers` (their environment, never their command line), so they can fill it in.
   With `gitOrgs`, a list of the company's GitHub organizations (such as `["acme-co"]`), each **Save** also has git
   (2.36 or later) commit as the address in their repos, over https or ssh: the address goes in
   `~/.config/agentic-works/company.gitconfig`, which the global git config includes for those repos (an `[includeIf
@@ -237,17 +243,21 @@ files. Required keys are marked **required**.
   carries `email`: it is each person's own. A user-level
   `jira.site` setting wins over the file's site. Never a token: any other key is ignored. Unlike the rest of the
   file, a bad value here is dropped with a note in the Agentic Works output channel, and the rest of the file still loads.
-- `teams` (optional): `codeCommand` and `rooms`. `codeCommand` is a non-empty array of strings, the program and its
-  arguments, its first word an absolute path or starting with `~/`. It names a program that opens Microsoft's page for
-  the Teams sign-in code in a browser the company's other sign-ins share, so Microsoft doesn't ask the person to sign in
-  again. The Get started page's **Copy code & open** copies the code and runs the program (no shell, no input or output,
-  at most 20 minutes). The page's URL is its last argument, and the code is in `AGENTIC_WORKS_DEVICE_CODE`, never on its
-  command line, so the program can fill it in. It is stopped once the code stops waiting (signed in, cancelled or run
-  out). Exit 0, or 2 when the window was closed, ends quietly. If the program can't be started or fails, Microsoft's
-  page opens in the browser instead. `rooms`, text of 1 to 100 characters, says how the names of the company's meeting
-  rooms start in its directory, such as `"Room-"`: the Calendar tab's **New meeting** then offers them. It fills in the
-  setting `teams.calendar.rooms`, whose own value wins. Each is optional, and a bad value is dropped with a note, as
-  `jira`'s is.
+- `teams` (optional): `codeCommand`, `rooms` and `timeOff`. `codeCommand` is a non-empty array of strings, the program
+  and its arguments, its first word an absolute path or starting with `~/`. It names a program that opens Microsoft's
+  page for the Teams sign-in code in a browser the company's other sign-ins share, so Microsoft doesn't ask the person
+  to sign in again. The Get started page's **Copy code & open** copies the code and runs the program (no shell, no
+  input or output, at most 20 minutes). The page's URL is its last argument, and the code is in
+  `AGENTIC_WORKS_DEVICE_CODE`, never on its command line, so the program can fill it in. It is stopped once the code
+  stops waiting (signed in, cancelled or run out). Exit 0, or 2 when the window was closed, ends quietly. If the
+  program can't be started or fails, Microsoft's page opens in the browser instead. `rooms`, text of 1 to 100
+  characters, says how the names of the company's meeting rooms start in its directory, such as `"Room-"`: the
+  Calendar tab's **New meeting** then offers them. It fills in the setting `teams.calendar.rooms`, whose own value
+  wins. `timeOff` is what the company files days off in: `name`, 1 to 40 characters, and `command`, a program as
+  `codeCommand` is. The Calendar tab then shows the person's days off and the company's holidays, and has a **Time
+  off** form. The program answers one JSON question a run, on its input and output: [note
+  314](docs/notes/314-teams.time-off.md#the-program) says which. Each is optional, and a bad value is dropped with a
+  note, as `jira`'s is.
 - `signIn` (optional; it needs `email`): a second Claude profile from the company, beside the gateway's, signed in on
   the address the email step saves, such as the company's Claude Enterprise. `name` (**required**: 1 to 200
   characters, not the company's `name`, which the gateway's profile has) names it. `browserCommand` (optional: a
@@ -271,6 +281,13 @@ files. Required keys are marked **required**.
   A person can give a tab its own rule by telling the tab, and Agentic Works' `agentic-works-topic` skill saves it.
   The tab's rule comes after the company's and wins over it, and so do its `words`. The AI sidebar's Rules tab lists
   the rules for the tab in front. A bad value is dropped with a note, as `jira`'s is.
+- `needsYou` (optional): what in Teams and Email matters to the company's people and what doesn't, in words. Its
+  `rule` is text of 1 to 1,000 characters, such as `"All-hands mail never needs a reply."`, and the small model that
+  writes Needs you's TL;DRs, and moves what asks nothing to Not for you, goes by it. It brings in nothing that Needs you
+  leaves out, and in Teams a question, and a one-to-one you haven't read, stay up whatever it says. A person can have a
+  rule of their own by telling any tab, and Agentic Works' `agentic-works-needs-you` skill saves it: it comes after the
+  company's and wins over it. The AI sidebar's Rules tab lists both. A bad value is dropped with a note, as `jira`'s is.
+  Its design: [note 612](docs/notes/612-needs-you.in-your-own-words.md).
 - `mcpServers` (optional): a list of servers with distinct ids, each `{ id, name, about, register, connect }`.
   - `id` (**required**): letters, digits, `_` or `-`. `name` and `about` (**required**): strings.
   - `register` (**required**) is what Claude Code is given: `{ "type": "http", "url", "headers" }` or
@@ -330,7 +347,8 @@ files. Required keys are marked **required**.
   version of each name. With the catalog on, the Skills tab shows them under its node by `category`: the groups named
   in `open` first and open, the rest by name and closed. The URL may not hold `${token}`.
 
-  Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`, `agentic-works-search`
+  Agentic Works' own skills (its `skills/` folder, today `agentic-works-items`, `agentic-works-needs-you`
+  ([note 612](docs/notes/612-needs-you.in-your-own-words.md)), `agentic-works-search`
   ([note 242](docs/notes/242-search.everywhere.md)) and `agentic-works-topic`) are copied the same way at every start,
   with a company file or without one, and recorded in `~/.config/agentic-works/own-skills-2.json` (begun as a copy of
   an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote, is left
@@ -449,7 +467,8 @@ A part is a folder under `parts/` with a `part.json` beside its own `package.jso
 
 Run `make manifest`: the root `package.json` is generated from the parts (never edit it by hand), and the new
 part gets its switch and its views with no other file edited. Then `make test`, which finds the part's tests by the
-`test:offline` script in its `package.json`, or else its `test` script.
+`test:offline` script in its `package.json`, or else its `test` script. A part whose `test:offline` runs them side by
+side, as Agents' does, names its files in `testFiles`, beside its scripts.
 
 ## Companion extensions
 

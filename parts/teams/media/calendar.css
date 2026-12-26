@@ -75,7 +75,7 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .mday .more { padding: 0 4px; font-size: 12px; color: var(--vscode-textLink-foreground); }
 
 /* a new meeting (newMeeting.js) */
-.slots .col { cursor: cell; }
+.slots .col, .offs .allday-cell { cursor: cell; }
 .block.draft { left: 0; right: 0; pointer-events: none; opacity: 0.85; border: 1px dashed var(--vscode-focusBorder); border-left: 3px solid var(--vscode-focusBorder); z-index: 1; }
 .new-meeting { flex: none; box-sizing: border-box; width: 300px; max-width: 60%; min-width: 0; margin: 0; padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
   border: none; border-left: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
@@ -113,3 +113,37 @@ body.vscode-light .new-meeting input, body.vscode-high-contrast-light .new-meeti
 .new-meeting .send { padding: 4px 8px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .new-meeting .send:hover { background: var(--vscode-button-hoverBackground); }
 .new-meeting:disabled { opacity: 0.7; }
+
+/* days off and holidays (timeOff.js, note 314): in the strip over the week and on the month's days, told from meetings by
+   the line at their left and, one not approved yet, by its dashes; the form is the new meeting's, with these besides */
+.offs .allday-cell { min-height: 20px; }
+.event.holiday, .mline.holiday { color: var(--vscode-foreground); background: transparent; border-left: 3px solid var(--vscode-charts-purple, var(--vscode-focusBorder)); }
+.event.off, .mline.off { color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border-left: 3px solid var(--vscode-charts-green, var(--vscode-focusBorder)); }
+.event.off.waiting, .mline.off.waiting { border-left-style: dashed; font-style: italic; }
+.bar { flex-wrap: wrap; }
+.off-bar { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
+.off-bar + .create { margin-left: 0; }
+.off-note { min-width: 0; max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.off-note .document { padding: 0; font-size: 12px; color: var(--vscode-textLink-foreground); background: transparent; }
+.off-bar select, .time-off select { font: inherit; padding: 2px 4px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, transparent); }
+.off-bar select { max-width: 150px; }
+.time-off select { box-sizing: border-box; width: 100%; min-width: 0; }
+.off-bar select:focus-visible, .time-off select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.off-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 0; border: none; }
+.off-fields:disabled { opacity: 0.7; }
+.time-off .times input { flex: 1 1 100px; width: auto; }
+.time-off .off-hours { flex: 0 0 60px; }
+.time-off .count { font-size: 12px; }
+.time-off .ahead:empty, .time-off .said:empty { display: none; }
+.time-off .said { padding: 6px 8px; font-size: 12px; overflow-wrap: anywhere; border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-editorWidget-background); }
+.time-off .said .already { margin-top: 4px; color: var(--vscode-editorWarning-foreground, var(--vscode-foreground)); }
+.time-off .send:disabled { opacity: 0.7; cursor: default; }
+
+/* a tab too narrow for a form beside the days: the form, a new meeting's or days off's, takes their place while it is open.
+   They stay laid out, unseen, so the week is where it was scrolled to when they are back */
+@media (max-width: 649px) {
+  .forming .main { position: relative; }
+  .forming .views { position: absolute; inset: 0; visibility: hidden; }
+  .forming .new-meeting { flex: 1; width: 100%; max-width: none; border-left: none; }
+  .forming .bar > :is(.prev, .today, .next, .range, .toggle) { display: none; }
+}

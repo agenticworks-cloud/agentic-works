@@ -467,9 +467,10 @@ function settingsChange(view, was, msg) {
  * it started with (the gateway's address and key, the API key, Bedrock's profile and region) for as long as it runs, so
  * a Claude tab on the profile ends its process now, between turns, or after its turn, and its next message resumes the
  * session on the profile as it is, as a change of codebase search does (searchChanged); each says so. A Codex tab's next
- * turn is given its profile's key as it is then (Session.syncCodexLaunch). A gateway's file saved any other way (the
- * gateway form, another window, by hand) is not told here: each tab on it sees the change as its next message is sent
- * (Session.gatewayChanged). A Claude profile's own model list, loaded with what it was before, goes too (modelsFollow).
+ * turn is given its profile's key as it is then (Session.syncCodexLaunch). A gateway's file or a key's saved any other way
+ * (Connect Claude, the gateway form, another window, by hand) is not told here: each tab on it sees the change as its
+ * next message is sent (Session.gatewayChanged, keyChanged). A Claude profile's own model list, loaded with what it was
+ * before, goes too (modelsFollow).
  */
 function tabsFollow(view, p) {
   view.modelsFollow(p);

@@ -41,8 +41,12 @@
   // create: 'here' (the form), 'outlook' (its own, on the web, for a sign-in that can't create meetings) or null (neither)
   let state = { meetings: [], error: null, signedIn: true, create: null };
   // the form for a new meeting (newMeeting.js), its words kept with the range, so a reload brings them back
-  const form = self.newMeetingForm({ d, el, post: (m) => vscode.postMessage(m), changed: () => { keep(); if (saved.view === 'week') renderWeek(); }, kept: valid(kept.state) ? kept.state.draft : null });
-  const keep = () => kept.keep(form.held() ? { ...saved, draft: form.held() } : saved);
+  const form = self.newMeetingForm({ d, el, post: (m) => vscode.postMessage(m), changed: () => { keep(); fronts(); if (saved.view === 'week') renderWeek(); }, kept: valid(kept.state) ? kept.state.draft : null });
+  // his days off, the holidays, and the form that asks for days off (timeOff.js, note 314), kept likewise
+  const off = self.timeOffForm({ d, el, post: (m) => vscode.postMessage(m), changed: () => { keep(); render(); }, kept: valid(kept.state) ? kept.state.off : null,
+    years: () => { const s = dayOf(saved.start); return [...new Set([s, saved.view === 'month' ? s : plus(s, 6)].map((x) => x.getFullYear()))]; } });
+  let front = off.isOpen() && !form.isOpen() ? 'off' : 'meeting';   // the form shown when both are open: the one asked for last
+  const keep = () => kept.keep({ ...saved, ...(form.held() ? { draft: form.held() } : {}), ...(off.held() ? { off: off.held() } : {}) });
   keep();
   let scrollPending = true;   // a new week shown opens at 8 AM, or now when that's later today
 
@@ -54,7 +58,7 @@
   const toggle = el('span', 'toggle'); toggle.append(weekBtn, monthBtn);
   prev.title = 'Back'; next.title = 'Forward';
   const create = el('button', 'create', 'New meeting'); create.hidden = true;
-  bar.append(prev, todayBtn, next, range, error, create, refresh, toggle);
+  bar.append(prev, todayBtn, next, range, error, off.bar, create, refresh, toggle);
   const signedOut = el('div', 'signed-out', 'Sign in to Teams to see the calendar.');
   const weekView = el('div', 'week-view'), monthView = el('div', 'month-view');
   const main = el('div', 'main'), views = el('div', 'views'); views.append(weekView, monthView);
@@ -109,6 +113,12 @@
     return items;
   }
 
+  /** A day off or a holiday of a day: its card on hover, focus or a click. */
+  function offItem(e, x) {
+    e.classList.add(...x.kind.split(' ')); e.dataset.off = x.key; e.tabIndex = 0; e.setAttribute('aria-label', x.lines.join('\n'));
+    return e;
+  }
+
   /** A meeting's block, all-day event or month line: its card on hover or focus, Enter opens it. */
   function item(e, m) {
     e.dataset.meeting = m.id; e.tabIndex = 0; e.setAttribute('aria-label', details(m));
@@ -124,21 +134,28 @@
 
   // ---- the card: a meeting's details, Join while it hasn't ended, and Open chat (Open in Outlook when not online).
   // It goes right after the item it's for, so Tab reaches its buttons next, and is drawn fixed over the grid.
+  const ITEM = '[data-meeting], [data-off]';
+  const idOf = (e) => (e.dataset.off !== undefined ? `off ${e.dataset.off}` : e.dataset.meeting);
   let cardId = null, hideTimer = 0;
   const meetingById = (id) => state.meetings.find((m) => m.id === id);
+  const offByKey = (key) => off.on(key.slice(key.lastIndexOf('@') + 1)).find((x) => x.key === key);
   function showCard(target) {
-    const m = meetingById(target.dataset.meeting);
-    if (!m) return hideCard();
+    const x = target.dataset.off !== undefined ? offByKey(target.dataset.off) : null, m = x ? null : meetingById(target.dataset.meeting);
+    if (!m && !x) return hideCard();
     clearTimeout(hideTimer); hideTimer = 0;
-    cardId = m.id;
-    const lines = details(m).split('\n').map((text, i) => el('div', 'card-line' + (i === 0 ? ' head' : ''), text));
+    cardId = idOf(target);
+    const lines = (x ? x.lines : details(m).split('\n')).map((text, i) => el('div', 'card-line' + (i === 0 ? ' head' : ''), text));
     const actions = el('div', 'actions');
-    const bell = window.reminderBell(d, el, m, Date.now());
-    if (bell) actions.append(bell);
-    if (m.joinable && m.end > Date.now()) actions.append(el('button', 'join', 'Join'));
-    actions.append(el('button', 'open', m.online ? 'Open chat' : 'Open in Outlook'));
-    card.setAttribute('aria-label', m.title);
-    card.replaceChildren(...lines, actions);
+    if (x) {
+      if (x.cancel) { const b = el('button', 'cancel-off', 'Cancel request'); b.dataset.request = x.id; actions.append(b); }
+    } else {
+      const bell = window.reminderBell(d, el, m, Date.now());
+      if (bell) actions.append(bell);
+      if (m.joinable && m.end > Date.now()) actions.append(el('button', 'join', 'Join'));
+      actions.append(el('button', 'open', m.online ? 'Open chat' : 'Open in Outlook'));
+    }
+    card.setAttribute('aria-label', x ? x.title : m.title);
+    card.replaceChildren(...lines, ...(actions.childNodes.length ? [actions] : []));
     target.after(card); card.hidden = false;
     // below the item, or above it when there's no room; inside the window
     const r = target.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
@@ -155,13 +172,13 @@
   function keepCard() {
     if (!cardId) return;
     const view = saved.view === 'week' ? weekView : monthView;
-    const target = [...view.querySelectorAll('[data-meeting]')].find((e) => e.dataset.meeting === cardId);
+    const target = [...view.querySelectorAll(ITEM)].find((e) => idOf(e) === cardId);
     if (target) showCard(target); else hideCard();
   }
 
   function renderWeek() {
     const mon = dayOf(saved.start), now = Date.now(), t = today();
-    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => plus(mon, i)).filter((day, i) => i < 5 || onDay(state.meetings, day).length);
+    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => plus(mon, i)).filter((day, i) => i < 5 || onDay(state.meetings, day).length || off.on(iso(day)).length);
     range.textContent = rangeText(days[0], days[days.length - 1]);
     const isToday = (day) => day.getTime() === t.getTime();
     const head = el('div', 'week-head'); head.append(el('div', 'gutter'));
@@ -174,7 +191,8 @@
       const mark = isToday(day) ? ' today' : '';
       const h = el('div', 'day-head' + mark); h.append(el('span', 'name', `${DAYS[day.getDay()]} ${day.getDate()}`)); head.append(h);
       const list = onDay(state.meetings, day);
-      const cell = el('div', 'allday-cell' + mark); strip.append(cell);
+      const cell = el('div', 'allday-cell' + mark); cell.dataset.day = iso(day); strip.append(cell);
+      for (const x of off.on(iso(day))) { anyAllDay = true; cell.append(offItem(el('div', 'event allday', x.title), x)); }
       for (const m of list.filter((x) => x.allDay)) {
         anyAllDay = true;
         cell.append(item(el('div', 'event allday' + (m.response === 'tentative' ? ' tentative' : ''), m.title), m));
@@ -200,7 +218,7 @@
       if (isToday(day)) { const line = el('div', 'now-line'); line.style.top = `${((now - from) / 3600000) * HOUR}px`; col.append(line); }
       cols.append(col);
     }
-    strip.hidden = !anyAllDay;
+    strip.hidden = !anyAllDay && !off.here();   // with days off to ask for, it is there to click
     // the hours keep their scroll across redraws; a new week opens at 8 AM, or now when that's later today
     const body = weekView.querySelector('.week-body') || el('div', 'week-body');
     const top = body.scrollTop;
@@ -226,10 +244,11 @@
         const cell = el('div', 'mday' + (day.getMonth() !== first.getMonth() ? ' other' : '') + (day.getTime() === t.getTime() ? ' today' : ''));
         cell.dataset.day = iso(day);
         cell.append(el('div', 'date', day.getDate() === 1 ? short(day) : String(day.getDate())));
-        const list = onDay(state.meetings, day);
+        const list = [...off.on(iso(day)), ...onDay(state.meetings, day)];
         const fits = list.length <= MONTH_LINES ? list.length : MONTH_LINES - 1;
         for (const m of list.slice(0, fits)) {
-          cell.append(item(el('div', 'mline' + (m.response === 'tentative' ? ' tentative' : ''), m.allDay ? m.title : `${clock(m.start)} ${m.title}`), m));
+          if (m.key) cell.append(offItem(el('div', 'mline', m.title), m));
+          else cell.append(item(el('div', 'mline' + (m.response === 'tentative' ? ' tentative' : ''), m.allDay ? m.title : `${clock(m.start)} ${m.title}`), m));
         }
         if (list.length > fits) cell.append(el('div', 'more', `+${list.length - fits} more`));
         week.append(cell);
@@ -239,11 +258,19 @@
     monthView.replaceChildren(head, weeks);
   }
 
+  /** One form shows at a time, the one asked for last; the other keeps its words. */
+  function fronts() {
+    const one = off.isOpen() && (front === 'off' || !form.isOpen() || state.create !== 'here');
+    form.root.classList.toggle('away', state.create !== 'here' || one); off.root.classList.toggle('away', !one);
+    d.body.classList.toggle('forming', one || (form.isOpen() && state.create === 'here'));   // in a narrow tab it has the tab to itself (calendar.css)
+  }
+
   function render() {
     const inView = state.signedIn;
     signedOut.hidden = inView; bar.hidden = !inView; main.hidden = !inView;
     create.hidden = !state.create; create.title = state.create === 'outlook' ? "In Outlook on the web: this sign-in can't create meetings" : '';
-    form.root.classList.toggle('away', state.create !== 'here'); weekView.classList.toggle('slots', state.create === 'here');
+    off.drawBar(); weekView.classList.toggle('offs', off.here());
+    fronts(); weekView.classList.toggle('slots', state.create === 'here');
     weekView.hidden = !inView || saved.view !== 'week'; monthView.hidden = !inView || saved.view !== 'month';
     weekBtn.setAttribute('aria-pressed', String(saved.view === 'week')); monthBtn.setAttribute('aria-pressed', String(saved.view === 'month'));
     error.textContent = state.error || '';
@@ -258,7 +285,9 @@
     if (t === next) return step(1);
     if (t === todayBtn) return go(saved.view, iso(today()));
     if (t === refresh) return vscode.postMessage({ type: 'refresh' });
+    if (t === off.ask) { front = 'off'; hideCard(); return off.open(); }
     if (t === create) {
+      front = 'meeting'; fronts();
       const at = firstSlot();
       return state.create === 'here' ? form.open(at) : vscode.postMessage({ type: 'newInOutlook', start: at, end: at + SLOT_MS });
     }
@@ -267,18 +296,24 @@
     if (t.closest('.card')) {   // its buttons post; the rest of it opens nothing
       const b = t.closest('button'), id = cardId;
       if (!b || !id) return;
+      if (b.classList.contains('cancel-off')) { hideCard(); return vscode.postMessage({ type: 'timeOffCancel', id: b.dataset.request }); }
       if (b.classList.contains('bell')) return vscode.postMessage({ type: 'bell', id });   // the card stays; the redraw brings the new bell
       hideCard();
       return vscode.postMessage({ type: b.classList.contains('join') ? 'joinMeeting' : 'openMeeting', id });
     }
     const hit = t.closest('[data-meeting]');
     if (hit) return vscode.postMessage({ type: 'openMeeting', id: hit.dataset.meeting });
+    const mine = t.closest('[data-off]');
+    if (mine) return showCard(mine);
+    const strip = t.closest('.allday-cell');
+    if (strip) { if (off.here()) { front = 'off'; off.open(strip.dataset.day); } return; }
     const day = t.closest('.mday');
     if (day) return go('week', day.dataset.day);
     // an empty slot of the week: a new meeting there, or the one being made moves there
     if (t.classList.contains('col') && state.create === 'here') {
       const s = dayOf(t.dataset.day), half = Math.max(0, Math.min(47, Math.floor((e.clientY - t.getBoundingClientRect().top) / (HOUR / 2))));
       const at = new Date(s.getFullYear(), s.getMonth(), s.getDate(), Math.floor(half / 2), (half % 2) * 30).getTime();
+      front = 'meeting';
       return form.isOpen() ? form.moveTo(at) : form.open(at);
     }
   });
@@ -286,18 +321,18 @@
     const t = e.target;
     if (!t || !t.closest) return;
     if (t.closest('.card')) { clearTimeout(hideTimer); hideTimer = 0; return; }
-    const hit = t.closest('[data-meeting]');
-    if (hit && (hit.dataset.meeting !== cardId || card.previousElementSibling !== hit)) return showCard(hit);
+    const hit = t.closest(ITEM);
+    if (hit && (idOf(hit) !== cardId || card.previousElementSibling !== hit)) return showCard(hit);
     if (hit) { clearTimeout(hideTimer); hideTimer = 0; return; }
     if (!card.contains(d.activeElement)) hideSoon();
   });
   d.addEventListener('focusin', (e) => {
-    const hit = e.target && e.target.closest && !e.target.closest('.card') && e.target.closest('[data-meeting]');
-    if (hit && hit.dataset.meeting !== cardId) showCard(hit);
+    const hit = e.target && e.target.closest && !e.target.closest('.card') && e.target.closest(ITEM);
+    if (hit && idOf(hit) !== cardId) showCard(hit);
   });
   d.addEventListener('focusout', (e) => {
     const to = e.relatedTarget;
-    if (!to || !to.closest || !(to.closest('.card') || to.closest('[data-meeting]'))) hideSoon();
+    if (!to || !to.closest || !(to.closest('.card') || to.closest(ITEM))) hideSoon();
   });
   d.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && cardId) {
@@ -313,7 +348,7 @@
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (!m) return;
-    if (m.type !== 'meetings') return form.receive(m);
+    if (m.type !== 'meetings') return off.receive(m) || form.receive(m);
     state = { meetings: Array.isArray(m.meetings) ? m.meetings : [], error: m.error || null, signedIn: m.signedIn !== false, create: m.create === 'here' || m.create === 'outlook' ? m.create : null };
     render();
     if (state.create === 'here') form.ready();
@@ -321,7 +356,7 @@
   // the minute: the now line, and at midnight today's mark, move without asking the host
   setInterval(render, 60000);
 
-  main.append(views, form.root);
+  main.append(views, form.root, off.root);
   render();
   vscode.postMessage({ type: 'ready' });
   vscode.postMessage({ type: 'show', view: saved.view, start: saved.start });

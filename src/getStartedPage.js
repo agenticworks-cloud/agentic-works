@@ -28,6 +28,7 @@
 //   key helper when there is one; cancelKey stops it; keyPage opens its key page); github; teamsCopyCode; teamsCancel;
 //   notNow {step}; skillPacks (the packs, asked as the step first opens); skillPackPick {id}; codebaseOn; teamsSignIn; jiraSignIn; jiraForm {site, email, token}; emailSave {email}; part {id, on}; partsDone;
 //   companySignIn {privateWindow?} (the sign-in step's Sign In; privateWindow: Sign In in a Private Window);
+//   doneForNow (the link under the steps, there while one is left);
 //   openSettings; tool {message} (a tools row's message, {type, id, ...}). No VS Code dependency. A link in the details
 //   (https only: src/stepDetails.js) VS Code opens itself, as it does any link clicked in a webview, and in a trusted
 //   workspace without asking; the host opening it too, with openExternal, opened it twice and asked first (2026-12-05).
@@ -277,6 +278,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
     }
     // the first not done opens; the one opened for that closes once done
     const first = steps.find((x) => !x.done);
+    document.getElementById('later').hidden = !first;
     const firstId = first ? first.id : null;
     const next = firstId !== auto ? views.get(firstId) : null;   // the step this state opens
     if (firstId !== auto) {
@@ -323,6 +325,7 @@ function GetStarted(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE) {
       if (v) v.skillPacks(m);
     } else if (m.type === 'openStep' && typeof m.step === 'string') openStep(m.step);
   });
+  document.querySelector('#later button').addEventListener('click', () => post({ type: 'doneForNow' }));
   post({ type: 'ready' });
 }
 
@@ -340,7 +343,7 @@ ${STEP_PAGE_CSS}  .gitLine:empty { margin: 0; }
 <body>
   <h1>Get started</h1>
   <div class="layout">
-    <div id="steps"></div>
+    <div><div id="steps"></div><p id="later" hidden><button class="link">I'm done for now. I'll do the rest later.</button></p></div>
     <aside id="details" class="details" aria-live="polite" hidden><h2 class="detailsTitle"></h2><div class="detailsText"></div></aside>
   </div>
 <script nonce="${nonce}">

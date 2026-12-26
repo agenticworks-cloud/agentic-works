@@ -224,12 +224,16 @@ puts the focus in it:
   fetches the list once a window, and again on ↻ or the switch turned
   on. The search finds them too. A line under the node and all it holds
   sets it apart from the skills below.
-- **Rules**: the rules the topic of the tab in front is picked by (see
-  below), the one that wins first: the tab's own, the company's, then
-  Agentic Works' own. Hover for the rule and its word limit. Click to open
-  the tab's rule file, to edit, the company file at its `topic` entry, or
-  Agentic Works' question, read-only. With topics switched off (below), one
-  row says so instead, and opens the setting.
+- **Rules**: what two small models go by, each rule with its words, the
+  one that wins first (see below, both): the topic of the tab in front, by
+  the tab's own rule, the company's, then Agentic Works' own; and Needs
+  you, by your own rule, the company's, then Agentic Works' own. Hover for
+  the whole rule, and a topic's word limit. Click to open the tab's rule
+  file or yours for Needs you, to edit (yours is made first when there is
+  none), the company file at its `topic` or `needsYou` entry, or what
+  Agentic Works asks, read-only. With topics, or Needs you's TL;DRs,
+  switched off, one row says so in place of its rules, and opens the
+  setting; with Not for you alone off, a row more says that.
 - **MCP**: the MCP servers of this folder's `.mcp.json`, of your
   `~/.claude.json` (for this folder and everywhere), of enabled plugins,
   and of Codex's `config.toml`, each with what it runs or where it is,
@@ -239,8 +243,10 @@ puts the focus in it:
   definitions (`.claude/agents`) and slash commands (`.claude/commands`).
 
 Each row says where it comes from; hover for what it is and its file;
-click to open the file, at its entry where the file can say. The tab you
-chose is kept.
+click to open the file, at its entry where the file can say. A Markdown
+file, as a skill's or a rule's is, opens rendered; **Edit** in its tab row
+turns it into text. Then they all open as text, in every window, until you
+turn one back with **Preview**. The tab you chose is kept.
 
 Both can be used at once. `Agents: Move Tab to the Editor Area` and
 `Agents: Move Tab to the Sidebar` move the active tab; the session, its
@@ -348,9 +354,11 @@ path, in an answer, in your own message or in a file tool's row, is such
 a link too when the file is there: `/tmp/chart.png`, `~/notes/a.md`,
 `src/app.js:12` (a relative path is looked for in the tab's folder, then
 in the window's). A name with no folder, such as `README.md`, a folder,
-and a path inside a code block or a command are left as text. A click on a link to
-a Jira ticket or a Confluence page of the Jira part's site opens it in
-the Jira part, or in the browser when the Jira part can't (Ctrl/Cmd-click
+and a path inside a code block or a command are left as text. A picture
+has **Full Screen** in its tab row; Esc leaves it
+([note 115](../../docs/notes/115-full-screen.md)). A click on a link to a
+Jira ticket or a Confluence page of the Jira part's site opens it in the
+Jira part, or in the browser when the Jira part can't (Ctrl/Cmd-click
 still opens the browser), and a ticket key of a project the Jira part
 knows, in an answer or in your own message, is a link to the ticket
 ([note 411](../../docs/notes/411-jira.links.md)). Each
@@ -613,10 +621,11 @@ Profile**: a name (at most 200 characters, as for Rename and Change…), then th
 
 - A Claude sign-in runs from `~/.claude` while no profile does. If `~/.claude` holds a login already, **Use This
   Login** adds it as it is, and **Sign In…** signs in another account in a folder of its own,
-  `~/.config/agentic-works/profiles/<id>/claude/`, so that login is never replaced. Sign In… runs `claude auth login`
-  for the folder in a terminal; the browser does the rest, a company's SSO included. On Linux and macOS the line it
-  types names the folder itself (through `/usr/bin/env`), as the profile's process gets it, so what your shell's
-  startup files export, or a tmux server holds, can't sign another folder in.
+  `~/.config/agentic-works/profiles/<id>/claude/`, so that login is never replaced, nor is an Anthropic Console account
+  that `claude` in a terminal is signed in to. Sign In… runs `claude auth login` for the folder in a terminal; the
+  browser does the rest, a company's SSO included. On Linux and macOS the line it types names the folder itself (through
+  `/usr/bin/env`), as the profile's process gets it, so what your shell's startup files export, or a tmux server holds,
+  can't sign another folder in.
 - Such a folder shares everything in `~/.claude` through links (`CLAUDE.md`, settings, skills, agents, commands,
   plugins, conversations and history), except what belongs to the account. Its `.claude.json` is its own, with your
   MCP servers and each project's trust copied in at each start; MCP servers that sign in with OAuth sign in again
@@ -666,7 +675,8 @@ page at the active tab's profile, and the list's plug at its own tab's.
   itself, in `~/.config/agentic-works/profiles/<id>/`: a sign-in's folder, once what its runs made there has moved
   into `~/.claude` and Claude Code's own sign-out has run there (not when another profile is on the same account, as
   the company's sign-in profile may be: the folder then goes without it); and its own key or gateway file. The
-  conversations stay, and so do `~/.claude`, `~/.codex` and the files Connect Claude saved.
+  conversations stay, and so do `~/.claude`, `~/.codex`, a Console account that `claude` in a terminal is signed in to,
+  and the files Connect Claude saved.
 
 **A profile's icon** shows on its tabs, in the editor and in the sidebar's tab strip, at the head of the working line,
 as the footer's mark, and in the pill's list. There are four: Claude's, Codex's, the cube (a cube in outline, Agentic
@@ -735,9 +745,13 @@ fresh remote has neither. Each tab runs on its profile
   An open tab restarts for a change with its next message, and its model
   menu follows. Where that file sets up a gateway (`ANTHROPIC_BASE_URL`
   or an `apiKeyHelper`) or another cloud, the names are for that, and a
-  Bedrock tab takes none. An exported `ANTHROPIC_API_KEY` is no AWS
-  credential: without one, a Bedrock profile, Claude's or Codex's, can't
-  run. An Anthropic API key profile runs on its key file only: its
+  Bedrock tab takes none. So are names exported beside a gateway's
+  address or another cloud's switch: no tab off it takes them, on a
+  sign-in or an API key either. With Bedrock's switch on beside that
+  address or that cloud's, though, `claude` goes to Bedrock, and the
+  names are Bedrock's. An exported `ANTHROPIC_API_KEY` is no
+  AWS credential: without one, a Bedrock profile, Claude's or Codex's,
+  can't run. An Anthropic API key profile runs on its key file only: its
   process has no other token, no `ANTHROPIC_BASE_URL` and no
   `apiKeyHelper`, so the key goes only to Anthropic's API. With nothing
   to run on, the first message is held back, and the note opens
@@ -748,29 +762,60 @@ fresh remote has neither. Each tab runs on its profile
   settings or by an export (`CLAUDE_CODE_USE_FOUNDRY=1`, say) is for
   `claude` in a terminal: a tab goes where its profile says. Only a
   gateway's own file can send its tabs to one.
+- **Whose key a tab uses**: a tab on a sign-in, an Anthropic API key or a
+  gateway runs on its own login or key, whatever key, token,
+  `apiKeyHelper` or Console account (`ANTHROPIC_PROFILE`) is named in
+  `~/.claude/settings.json`, in a folder's own settings or by an export,
+  and whatever key `/login` saved: those are for `claude` in a terminal.
+  A process gets its key in its environment and in its settings. Any user
+  of the machine can read a process's arguments, so settings with a key
+  are a file, in `~/.cache/agentic-works/launches`, that only you can
+  read and that goes as the process ends. A new API key, saved in Connect
+  Claude, in **Change…**, in another window or by hand, reaches each tab
+  on that profile with the first message sent after its current turn
+  ends: the tab says so and restarts, and the conversation goes on. A
+  message sent during the turn still goes on the old key. The request
+  headers set for `claude` in a terminal (`ANTHROPIC_CUSTOM_HEADERS`, in
+  `~/.claude/settings.json` or exported), one of which can be a key, go
+  with a tab's requests only where that `claude` sends them too: to
+  Anthropic, to Amazon Bedrock or to the same gateway. Bedrock's own, a
+  guardrail's say (`X-Amzn-Bedrock-GuardrailIdentifier`), always go with
+  a Bedrock tab's. The Perch output channel (View › Output › Perch) says
+  so when a tab starts without the others, and why. A header a gateway
+  needs goes in the gateway's own file. One thing a tab can't change:
+  with `~/.claude` signed in to a company's gateway by Claude Code's own
+  `/login`, every tab goes there, but one on a sign-in with a folder of
+  its own.
 - **LLM gateway**: a Claude tab can be put on a gateway, an
   Anthropic-compatible endpoint reached with `ANTHROPIC_BASE_URL` and a
   token, as a company's LLM proxy is. The variables live in a file of
   yours, `~/.config/gateway-claude/env` by default
   (`agents.claude.gatewayEnv`), written as a shell reads it: `export
   ANTHROPIC_BASE_URL=…`, `export ANTHROPIC_AUTH_TOKEN=…` (or
-  `ANTHROPIC_API_KEY`), and any model names (`ANTHROPIC_MODEL`,
-  `ANTHROPIC_DEFAULT_OPUS_MODEL`, …). The same file can drive a terminal
-  launcher. **Agents: Set Up a Gateway…** fills it in from a form in an
+  `ANTHROPIC_API_KEY`), any model names (`ANTHROPIC_MODEL`,
+  `ANTHROPIC_DEFAULT_OPUS_MODEL`, …) and any request headers the gateway
+  needs (`ANTHROPIC_CUSTOM_HEADERS`, one a line, all in one pair of
+  quotes). The same file can drive a terminal launcher.
+  **Agents: Set Up a Gateway…** fills it in from a form in an
   editor tab: the base URL, the token (shown only as set, with Replace;
   it is never sent back to the page) and, folded away, the model names.
   Saving makes the file from the template when there is none, else
   changes only those lines and keeps the rest (comments, your own lines,
   `ENABLE_PROMPT_CACHING_1H`); the file is left readable by you alone
   (0600), and a folder made for it by you alone (0700). The form then
-  offers **New Claude Tab on the Gateway**. A tab on the gateway runs its Claude Code process with those
-  variables added to its environment (Bedrock and every other cloud off
-  unless the file sets one; the token variable the file doesn't set, and
-  `CLAUDE_CODE_OAUTH_TOKEN`, blanked, so no exported key or claude.ai
-  token goes to the gateway), and that is all: nothing is
-  written to `~/.claude/settings.json`, the token is never in a file of
-  Perch's, and the session, its record, your `CLAUDE.md`, memory, and MCP
-  servers are the same as any other tab's. A gateway is a profile: the
+  offers **New Claude Tab on the Gateway**. A tab on the gateway runs its
+  Claude Code process with those variables, in its environment and as
+  settings of its own (Bedrock and every other cloud off unless the file
+  sets one; and no key or token but the file's, so none of your own goes
+  to the gateway), and that is all: nothing is written to
+  `~/.claude/settings.json`, and the session, its record, your
+  `CLAUDE.md`, memory, and MCP servers are the same as any other tab's.
+  The gateway is sent a token both ways, as a bearer token and as the key
+  (`x-api-key`). For one that refuses the second, put `export
+  ANTHROPIC_CUSTOM_HEADERS="x-api-key:"` in the file, which leaves that
+  key blank. A `claude` that a command starts in the tab reads your
+  `~/.claude/settings.json` for itself: a key named there, or saved by
+  `/login`, it sends the gateway too. A gateway is a profile: the
   company's, on this file, or one added with **AI gateway** in Add a
   Profile, with a file of its own. Put a tab on it from the footer's list
   under any Claude tab (or with `Agents: New Claude Tab on the Gateway`);
@@ -789,10 +834,10 @@ fresh remote has neither. Each tab runs on its profile
   the key, the turn stops, what you sent goes back in the box with any
   messages queued behind it, and a note has the gateway's reason, **Get a
   Key** and **Leave the Gateway**. What `~/.claude/settings.json`
-  says does not matter: with Claude set to Bedrock there, a tab on the
-  gateway still goes to the gateway, because Perch gives its process the gateway's
-  variables (all but the token) as settings of its own, which Claude Code
-  applies over the user's.
+  says does not matter: with Claude set to Bedrock there, or a key or an
+  `apiKeyHelper` named, a tab on the gateway still goes to the gateway,
+  on the gateway's token alone, because Claude Code applies the process's
+  own settings over the user's.
   A tab on the gateway runs its process through a small relay of
   Perch's on the loopback interface, which forwards each request to the
   gateway unchanged and reads the header in which a LiteLLM gateway
@@ -1088,6 +1133,21 @@ group chat's messages after the @mention that keeps its row, waits 15 minutes fr
 one for a message that puts the row there 2, as Teams' and Email's claims decide
 ([note 610](../../docs/notes/610-needs-you.rules.md)).
 
+**Rules in words.** A run also goes by your own rule for Needs you, and by the company's (`needsYou` in the company
+file, see Agentic Works' README): what matters to you in Teams and Email, and what doesn't
+([note 612](../../docs/notes/612-needs-you.in-your-own-words.md)). Tell any tab, as in *file shares from Kim matter to
+me* or *lunch invites never need me*, and its agent saves it with Agentic Works' `agentic-works-needs-you` skill; or
+click your row in the Rules tab and write it. It is one file for every tab, `~/.config/agentic-works/needs-you/rule.md`,
+read anew at each run: the lines that fit in 1,000 characters count, each whole, and a `<!-- comment -->` doesn't. Both
+rules go into what the run is asked, yours last, and where they disagree yours wins; with neither, it is asked as above,
+byte for byte. A no by your own rule has a kind of its own, "by your rule" (`yourRule`), offered and read only while you
+have one. A rule goes for messages from then on: no run is made again for it. In Teams, a message that was never judged,
+under one that your rule lets go, gets a run of its own.
+
+When your rule changed while a tab worked, the tab says so under its answer, with the lines that are new and those that
+are gone, and a button that opens the file. Something the agent read could have talked it into that, and a Codex tab
+writes there without asking. Each tab at work at the time says it, as nothing tells which one wrote it.
+
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from
 the last line comes forward, and past the newest the draft you were
@@ -1316,14 +1376,16 @@ Use the `↯` rather than `/fast`: Claude Code is expected to refuse
 `/fast on` typed in a tab where it is off.
 
 On default, a tab starts on the model `ANTHROPIC_MODEL` names, exported
-by the machine or, for Bedrock, in `~/.claude/settings.json`; else on
+by the machine or, for Bedrock, in `~/.claude/settings.json` (one beside
+a gateway or another cloud is for that, and no other tab's); else on
 Claude Code's own default (Opus 5.5 today). On Bedrock and on an API key
 the `model` in that file, where `/model` in a terminal saves one, comes
-between the two, unless the file has an `apiKeyHelper`. The pill names
-the model a new session starts on. Once the session runs, the pill and
-the effort list follow the model the session reports. Choosing default
-in a running session gives Claude Code's own default, not the model the
-session started on; the option's tooltip says which is which.
+between the two, unless the file has an `apiKeyHelper`; on a gateway it
+does too, where the gateway's own file has no `ANTHROPIC_MODEL`. The
+pill names the model a new session starts on. Once the session runs, the
+pill and the effort list follow the model the session reports. Choosing
+default in a running session gives Claude Code's own default, not the
+model the session started on; the option's tooltip says which is which.
 
 Claude Code itself can move a session to another model. When a model's
 safeguards refuse a response, it retries the response on a fallback
@@ -1704,9 +1766,12 @@ managed.
 
 Each chat works with one skill pack: tstack, pstack, Superpowers, Trivialpowers, or none, in that order. tstack is
 pstack with no spec and no test written first ([tstack](../../docs/notes/251-skills.packs.md#tstack)). The pill's card
-lists them under the phases; a pick is for that chat from its next message, and new chats start with the pack the user
-picked last, else the company file's `skillPack.default`, else Trivialpowers. A pick made before the company file named
-a pack gives way to it once; a pick made while it names one always wins. The first default is picked in the walkthrough.
+lists them under the phases. It says what the one you point at, or reach with the arrow keys, is against the others,
+and otherwise what the chat's own is; Get started says it of all five ([what each pack
+is](../../docs/notes/251-skills.packs.md#about)). A pick is for that chat from its next message, and new chats start
+with the pack the user picked last, else the company file's `skillPack.default`, else Trivialpowers. A pick made
+before the company file named a pack gives way to it once; a pick made while it names one always wins. The first
+default is picked in the walkthrough.
 A chat keeps its pack through a reload, and past its tab: opened again from Sessions, by its session id, or forked from
 the list, it starts with the pack it was last on ([kept by its session](../../docs/notes/251-skills.packs.md#kept)).
 A pack that is not installed is shown dimmed with an Install button. Claude and Codex tabs both have it. A Claude chat
@@ -1770,6 +1835,7 @@ itself is installed with `make install` in the repository's root.
 - `src/binaries.js` — where the agents' programs are: the SDK's own, or the vendor extension's
 - `src/codexMeter.js` — ChatGPT plan usage, read from Codex's session files
 - `src/markdown.js` — an answer's Markdown, drawn as DOM nodes; written into the page as source
+- `src/listedMarkdown.js` — a skill or a rule opened from the lists: rendered, or as text once you switched; no VS Code dependency
 - `src/fileLinks.js` — the files named in a message, as links; written into the page as source
 - `src/sessionStore.js` — past sessions and their names, read from and written to the agents' own records
 - `src/handoff.js` — a tab's conversation as text the other vendor's agent can read, for a switch; no VS Code dependency
@@ -1811,4 +1877,5 @@ itself is installed with `make install` in the repository's root.
 - `test/page.test.js` — the real page script in a DOM, no model calls
 - `test/harness.mjs` — one live turn through each agent, uses your logins
 
-`make test-offline` runs everything except the live harness. `make test` runs all of it.
+`make test-offline` runs everything except the live harness, several files at a time (`JOBS=<n>` says how many).
+`make test` runs all of it.

@@ -13,6 +13,7 @@ switch. There is no viewer of Agentic Works' own.
 | [What VS Code already has](#has) | The rendered editor, the switch, the two settings |
 | [What was built](#built) | The two defaults, and the build change that lets Agentic Works give them |
 | [The words Edit and Preview](#words) | The switch said in a word, where it shows, and what a tab row cannot do |
+| [Skills and rules](#listed) | The Agents part's lists open them rendered too, and keep a switch to text |
 | [Why this](#why) | The alternatives |
 | [What comes with it](#comes) | What changes for a user, each row marked seen or read |
 | [Turning it off](#off) | For a file, for a user, for everyone |
@@ -137,6 +138,40 @@ in VS Code's own editor:
 | The word in every group | Only the group in front shows it. Another group shows `···` until it is clicked into | Seen. What `···` holds was not opened |
 | A switch inside the page, at its top | The page is the Markdown extension's own: its script keeps to itself the one handle a page has for sending a message out, and links that run a command are off in it | Read, not tried |
 
+<a id="listed"></a>
+
+## Skills and rules
+
+Built on md-preview, merged locally into main in `b71460b7` and included in 1.1.59, 2026-12-26 *(Sean: "atm, a skill or
+a rule, they always show up in edittable tab. somewhere, i said md will show up in preview mode by default. can we do
+that same here, unless the user switched to editor mode, then, remember the decision")*. A row of the Agents side bar's
+lists opened its file in the text editor by name, which goes past the default above. Now:
+
+- **A `.md` file opens as the Explorer would open it**: rendered, or as text for a user whose own setting says so. That
+  is every such file of the Skills, Rules, Agents and Commands tabs *(my call: he named two, and the four share their
+  rows)*, a skill's other files too. Any other file, and an entry at its line in a JSON or TOML file, opens as text.
+- **A switch is kept.** Once one of them is turned into its text, they all open as text, in every window and after a
+  restart, until one is turned back *(my call: one choice for all of them, not one per file)*. It is kept in the
+  extension's own state (`agents.listedMarkdownAsText`), and no setting of the user's is written. The Explorer and the
+  Repos tree don't follow it.
+- **By the word, VS Code's icon or Ctrl+Shift+V alike.** Agentic Works isn't told of the last two, so it reads the
+  switch from the tabs: the file's other editor opens, comes to the front, and the one before closes, within a second
+  (`parts/agents/src/listedMarkdown.js`). A page closed with the file's text open beside it is no switch.
+- **Agentic Works' own rules**, the topic's and Needs you's, are always rendered, and a switch of one is not kept: they
+  are read-only, and VS Code 1.148 doesn't turn the text of a document an extension writes back into its page:
+  **Preview** does nothing there. A click on the row shows the page again.
+- **Your own rule for Needs you** ([note 612](612-needs-you.in-your-own-words.md)) opens as text while it holds no rule,
+  at the line where one is written, as before; with a rule in it, rendered.
+- **A link in an agent's answer** is as it was: text, at its line.
+
+**Seen** in a VS Code 1.148.0 window with a home of its own, with this module and two files: a row, **Edit**'s command,
+both rows again (text), **Preview**'s command, a row (rendered), the key's command each way, the text opened over the
+page, everything closed, and the older command behind **Edit**. The first try kept a switch when everything was closed;
+hence the second's limit. The whole extension was not run in a window, nor the words clicked.
+
+**Not kept:** a switch of a file that was open before the window was reloaded, until its row is clicked again; and, on
+a VS Code before 1.119, **Preview**, which opens a tab of its own there.
+
 <a id="why"></a>
 
 ## Why this
@@ -163,6 +198,7 @@ manifest, and not run.
 | Ctrl+Shift+V with the keyboard in the terminal | Paste, as before. The key switches only with the keyboard in the editor or on the rendered page | Seen: pressed with a terminal focused, it left the tab as it was. The condition is in the Markdown extension's manifest |
 | A file opened at a line, as a search hit and Ctrl+P with a line do | It opens rendered, and the line is not gone to | Seen, through `vscode.open` with a line |
 | A new, empty `.md` file | An empty page: it has to be switched to text before anything can be typed | Seen |
+| A skill or a rule opened from the Agents side bar | Rendered, or as text once the user has switched one: [Skills and rules](#listed) | Seen, with the module alone |
 | A link to a file in an agent's answer, in Perch | Unchanged: text, at its line. Perch opens those in the text editor itself | Seen for `showTextDocument`, which Perch calls |
 | A diff: Source Control's, **Compare** | Text, as before, and no word | Seen, both; that there is no word, on a comparison of two files |
 | A file a provider serves read-only, as gannet's files of a repo not checked out are | Rendered, with the lock on its tab. The words work on it both ways. **Edit** shows its text there, and the text stays read-only | Seen with a stand-in, by real clicks on the words: a read-only file system provider, registered as gannet registers its own. Gannet's own was not run: it wants a GitHub sign-in |

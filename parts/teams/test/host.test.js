@@ -1609,6 +1609,20 @@ test("a reply in the post's thread, or a post in the channel after it, takes the
   }
 });
 
+test('a channel mention is answered by the newest he wrote, a reply in its thread or a post, wherever that is in what the pass reads; an event is none, nor is a message he deleted', async () => {
+  const his = (time, o) => msg(`x${time}`, 'me', `2026-11-18T${time}:00Z`, 'on it', o), event = (id) => Object.assign(sys(id, '2026-11-18T11:00:00Z'), { replies: [] });
+  for (const [how, replies, posts, left] of [['a post after it', ['09:50'], ['10:30'], []], ['a reply after it', ['10:30'], ['09:50'], []], ['the last of the replies', ['09:50', '10:30'], [], []],
+    ['the last of the posts', [], ['09:50', '10:30'], []], ['both before it', ['09:50'], ['09:50'], [CHAN_KEY]], ['none', [], [], [CHAN_KEY]]]) {
+    ui.focused = true;
+    const w = mentionWorld(), h = start(w, { now: at18 }), view = ui.resolveSidebar(); await settle(60);
+    w.posts[CHAN][0].replies.unshift(event('e1'), his('10:40', { replyToId: 'p2', deletedDateTime: '2026-11-18T10:41:00Z' }), ...replies.map((time) => his(time, { replyToId: 'p2' })));
+    w.posts[CHAN].unshift(event('e2'), ...posts.map((time) => his(time, { replies: [] })));
+    await pass(h);
+    assert.deepStrictEqual(keys(view), left, how);
+    h.api.dispose();
+  }
+});
+
 test('a deleted mention post takes the row out, as does a 403 on its channel', async () => {
   for (const how of ['deleted', '403']) {
     ui.focused = true;
@@ -4921,6 +4935,15 @@ test('the badge adds needs and reminders and joins their tooltips', async () => 
   } finally { dropCompanion(); delete ui.config['teams.calendar.remind']; }
 });
 
+test('his own out-of-office entry for a day off has no reminder (note 314)', async () => {
+  const asked = fakeCompanion(), kept = await cachedMe();
+  await kept.update('chirp.timeOff.blocks', { 7: { event: 'okr', from: '2026-11-17', to: '2026-11-17', allDay: false, at: 0 } });
+  try {
+    start(calWorld(), { now: () => CAL_NOW, memento: kept, remind: true }); ui.resolveSidebar(); await settle();
+    assert.deepStrictEqual(asked.filter((r) => r.key.startsWith('okr@')), []);
+  } finally { dropCompanion(); delete ui.config['teams.calendar.remind']; }
+});
+
 test('sign-out stops reminders and keeps the silenced list for that account', async () => {
   ui.focused = true;
   const asked = fakeCompanion();
@@ -6267,10 +6290,21 @@ test('Not for you: a link, then a thanks in a message of its own: the row stays 
       const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
       await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
       assert.strictEqual(folderOf(h).get('chat:k').verdict.more, read ? undefined : true);
+      assert.ok(!('before' in folderOf(h).get('chat:k')), 'what the run read under it is kept only when a rule of his own let it go');
       assert.deepStrictEqual([upKeys(view), foldKeys(view), badge().value], read ? [[], ['chat:k'], 0] : [['chat:k'], [], 1], `read: ${read}`);
       h.api.dispose();
     } finally { agents.off(); }
   }
+});
+
+test('Not for you: a question mark inside a secret, which is hidden, asks nothing', async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    const h = start(kimWorld(`password: ${['Xk9?', 'vQ2m!zR7'].join('')}`), { now: nowAt }), view = ui.resolveSidebar();
+    await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
+    assert.deepStrictEqual([folderOf(h).get('chat:k').verdict.question, upKeys(view), foldKeys(view)], [false, [], ['chat:k']]);
+  } finally { agents.off(); }
 });
 
 test('Not for you: a second thanks after a plain one goes to the fold too', async () => {
@@ -6287,6 +6321,153 @@ test('Not for you: a second thanks after a plain one goes to the fold too', asyn
     await until(() => folderOf(h).get('chat:k').verdict.for === at('12:01')); await settle();
     assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [2, [], ['chat:k'], 0]);
   } finally { agents.off(); }
+});
+
+test('Not for you: a lunch invite his own rule covers goes to the fold, question mark and all, and the next one too; read, the row leaves (note 612)', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'yourRule' }) });
+  try {
+    let clock = nowAt();
+    const w = kimWorld('Lunch at 12:30?'), h = start(w, { now: () => clock }), view = ui.resolveSidebar();
+    await until(() => foldKeys(view).length > 0);
+    assert.deepStrictEqual(folderOf(h).get('chat:k').verdict,
+      { asks: false, kind: 'yourRule', for: at('11:50'), at: '2026-11-17T12:00:05.000Z', question: false });
+    assert.deepStrictEqual([upKeys(view), needsNow(view).folded.map((r) => [r.key, r.preview]), badge().value], [[], [['chat:k', 'by your rule']], 0]);
+    assert.deepStrictEqual(countsIn(h), { 'teams.oneOnOne.in': 1, 'teams.oneOnOne.down.yourRule': 1 });
+    const again = kim('k3', at('12:01'), 'Or at 1?');
+    w.messages.k.unshift(again); w.chats[0] = Object.assign({}, w.chats[0], { lastMessagePreview: again });
+    clock += 3 * 60000;
+    await h.api.refresh();
+    await until(() => folderOf(h).get('chat:k').verdict.for === at('12:01')); await settle();
+    assert.deepStrictEqual([agents.calls.length, upKeys(view), foldKeys(view), badge().value], [2, [], ['chat:k'], 0]);
+    assert.deepStrictEqual(folderOf(h).get('chat:k').ruled, [{ time: at('11:50') }, { time: at('12:01') }]);
+    await openTab(h, 'k');
+    assert.deepStrictEqual([upKeys(view), foldKeys(view)], [[], []], 'read');
+  } finally { agents.off(); }
+});
+
+/** As a model answers with his rule that lunch never matters: a no by it for an invite, and `asks` for any other message;
+ *  its lines say which message it judged. */
+const lunchNever = (asks) => (spec) => {
+  const its = spec.messages.find((m) => m.reason).text;
+  return Object.assign(judged(/lunch/i.test(its) ? { asks: false, kind: 'yourRule' } : { asks, kind: null })(spec), { lines: [`Judged: ${its}`] });
+};
+/** Needs you's rows on the page, each with its text and its time, the fold's keys, and the badge. */
+const drawnIn = (view) => [needsNow(view).rows.map((r) => [r.preview, r.at]), foldKeys(view), badge().value];
+
+test("Not for you: a lunch invite his own rule lets go is as if it hadn't come: the question just before it, which no poll had by itself, is the row, judged in its turn (note 612)", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: lunchNever(true) });
+  try {
+    let clock = nowAt();
+    const w = kimWorld('Lunch at 12:30?'), said = (key) => `Can you review the budget? The key is ${key}`;
+    // the question holds a secret; under it, one from before the look-back, which is none of Needs you's
+    w.messages.k = [w.messages.k[0], kim('k1b', at('11:45'), said(KEY)), kim('k0', '2026-11-08T09:00:00Z', 'Seen this?'), msg('k', 'me', '2026-11-07T09:00:00Z', 'hi')];
+    const h = start(w, { now: () => clock }), view = ui.resolveSidebar(), asked = [[[said(SHORT), at('11:45')]], [], 1];
+    await until(() => (folderOf(h).get('chat:k') || {}).verdict); await settle();
+    assert.deepStrictEqual([folderOf(h).get('chat:k').ruled, folderOf(h).get('chat:k').before.map((e) => e.theirs.id), drawnIn(view)], [[{ time: at('11:50') }], ['k1b'], asked]);
+    clock += 3 * 60000; await h.api.refresh();
+    await until(() => folderOf(h).get('chat:k').before[0].verdict); await settle();
+    assert.deepStrictEqual(agents.calls.map((c) => [c.trigger, c.messages.map((m) => [m.text, !!m.reason])]), [
+      ['reason', [['Seen this?', false], [said(SHORT), false], ['Lunch at 12:30?', true]]],
+      ['reason', [['Seen this?', false], [said(SHORT), true], ['Lunch at 12:30?', false]]]]);
+    await openTab(h, 'k');
+    assert.deepStrictEqual(drawnIn(view), asked, 'read, and it asks');
+    clearRow(view, 'chat:k'); await settle();
+    assert.deepStrictEqual(drawnIn(view), [[], [], 0], 'cleared, and the invite with it');
+  } finally { agents.off(); }
+});
+
+test("Not for you: in a channel, an invite his own rule lets go leaves the row, its TL;DR and Ask's to the mention before it, in its own thread (note 612)", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: lunchNever(true) }), specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    let clock = at18();
+    const w = mentionWorld(), h = start(w, { now: () => clock }), view = ui.resolveSidebar();
+    await until(() => chanVerdict(h)); await settle(60);
+    const first = drawnIn(view), its = w.posts[CHAN][0];
+    assert.deepStrictEqual([first[0].length, first[0][0][1]], [1, its.createdDateTime]);
+    w.posts[CHAN].unshift(msg('p3', 'b', '2026-11-18T11:00:00Z', 'Sean, lunch?', Object.assign({ replies: [] }, MENTION)));
+    w.search = [{ resource: { id: 'p3', createdDateTime: new Date(Date.now() + 60000).toISOString(), channelIdentity: { teamId: TEAM, channelId: CHAN } } }];
+    clock += 3 * 60000; await pass(h);
+    await until(() => chanVerdict(h).for === '2026-11-18T11:00:00Z'); await settle(60);
+    assert.deepStrictEqual([drawnIn(view), agents.calls.length], [first, 2], 'the mention before it, judged already');
+    const row = needsNow(view).rows[0];
+    assert.ok(row.tooltip.startsWith('Judged: ') && !/lunch/i.test(row.tooltip), row.tooltip);
+    await openChannel(h);
+    ui.panels.at(-1).webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(specs.map((s) => s.tldr.lines), [[row.tooltip.split('\n')[0]]], 'the TL;DR Ask sends is the row\'s');
+    assert.deepStrictEqual(drawnIn(view), first, 'the channel read, and it asks');
+    // the filter off: the row is the newest mention's again, and so is what Ask sends
+    ui.setConfig(FILTER, false);
+    assert.deepStrictEqual(drawnIn(view)[0].map((r) => r[1]), ['2026-11-18T11:00:00Z']);
+    ui.panels.at(-1).webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(specs.at(-1).tldr.lines, ['Judged: Sean, lunch?']);
+  } finally { agents.off(); delete ui.commands['perch.openItemChat']; delete ui.config[FILTER]; }
+});
+
+test("Not for you: a channel's invite that he opens from there leaves it, and keeps its TL;DR in Ask as any row he has read does, until he clears it (note 612)", async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn({ answer: lunchNever(true) }), specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    const w = mentionWorld(); w.posts[CHAN][0].body.content = 'Sean, lunch?';
+    const h = start(w, { now: at18 }), view = ui.resolveSidebar();
+    await until(() => chanVerdict(h)); await settle(60);
+    assert.deepStrictEqual(drawnIn(view), [[], [CHAN_KEY], 0]);
+    await openChannel(h);
+    assert.deepStrictEqual(drawnIn(view), [[], [], 0], 'read');
+    ui.panels.at(-1).webview._receive({ type: 'openChat' }); await settle();
+    folderOf(h).put({ key: CHAN_KEY, aside: { id: 'p2', cleared: '2026-11-18T10:00:00Z' } }); await settle(300);   // Clear in another window
+    ui.panels.at(-1).webview._receive({ type: 'openChat' }); await settle();
+    assert.deepStrictEqual(specs.map((s) => s.tldr && s.tldr.lines), [['Judged: Sean, lunch?'], undefined]);
+  } finally { agents.off(); delete ui.commands['perch.openItemChat']; }
+});
+
+test('Not for you: in a channel, a post of his in Teams, or a reply in each thread, answers at one pass both mentions that wait there under an invite his own rule let go; a reply in the thread of one, that one (note 612)', async () => {
+  for (const [how, left] of [['post', []], ['replies', []], ['reply', ['2026-11-18T10:00:00Z']]]) {
+    ui.focused = true; ui.panels.length = 0;
+    const agents = agentsStandIn({ answer: lunchNever(true) });
+    try {
+      const w = mentionWorld(), asked = calling('p3', '2026-11-18T10:30:00Z'), before = w.posts[CHAN][0], rows = () => needsNow(view).rows.map((r) => r.at);
+      w.posts[CHAN].unshift(calling('p4', '2026-11-18T11:00:00Z', 'Sean, lunch?'), asked); w.search = found('p2', 'p3', 'p4');
+      const h = start(w, { now: at18 }), view = ui.resolveSidebar();
+      await until(() => chanVerdict(h)); await settle(60);
+      assert.deepStrictEqual(rows(), ['2026-11-18T10:30:00Z'], how);
+      if (how === 'post') w.posts[CHAN].unshift(msg('x1', 'me', '2026-11-18T11:30:00Z', 'Done, both', { replies: [] }));
+      else for (const post of how === 'reply' ? [asked] : [asked, before]) post.replies.unshift(msg(`x-${post.id}`, 'me', '2026-11-18T11:30:00Z', 'Done', { replyToId: post.id }));
+      await pass(h);
+      assert.deepStrictEqual(rows(), left, how);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
+});
+
+test("Not for you: in a channel, a post of his answers the question from before an invite his own rule let go, though one more mention has come since; his reply to the invite, in whose thread that one is, doesn't (note 612)", async () => {
+  for (const [how, left] of [['post', []], ['reply', ['2026-11-18T11:45:00Z']]]) {
+    ui.focused = true; ui.panels.length = 0;
+    // (what a hello is, the model can't tell)
+    const agents = agentsStandIn({ answer: (spec) => lunchNever(spec.messages.some((m) => m.reason && /hello/.test(m.text)) ? null : true)(spec) });
+    try {
+      let clock = at18();
+      const w = channelWorld(), invite = calling('p4', '2026-11-18T11:00:00Z', 'Sean, lunch?'), rows = () => needsNow(view).rows.map((r) => r.at);
+      w.posts[CHAN].unshift(invite, calling('p3', '2026-11-18T10:30:00Z', 'Sean, can you check the deploy?')); w.search = found('p3', 'p4');
+      const h = start(w, { now: () => clock }), view = ui.resolveSidebar();
+      await until(() => chanVerdict(h)); await settle(60);
+      assert.deepStrictEqual(rows(), ['2026-11-18T10:30:00Z'], how);
+      const his = msg('x1', 'me', '2026-11-18T11:30:00Z', 'Done', how === 'reply' ? { replyToId: 'p4' } : { replies: [] });
+      (how === 'reply' ? invite.replies : w.posts[CHAN]).unshift(his);
+      invite.replies.unshift(msg('r1', 'b', '2026-11-18T11:45:00Z', 'Sean, hello', Object.assign({ replyToId: 'p4' }, MENTION)));
+      w.search = found('r1'); w.search[0].resource.replyToId = 'p4';
+      clock += 3 * 60000; await pass(h);
+      await until(() => chanVerdict(h).for === '2026-11-18T11:45:00Z'); await settle(60);
+      assert.deepStrictEqual(rows(), ['2026-11-18T11:45:00Z'], how);
+      await openChannel(h);
+      assert.deepStrictEqual(rows(), left, `${how}: read`);
+      h.api.dispose();
+    } finally { agents.off(); }
+  }
 });
 
 test("Not for you: the run is handed his last message with its secrets hidden, in a one-to-one and in a channel's thread", async () => {

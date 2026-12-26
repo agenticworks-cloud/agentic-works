@@ -379,14 +379,20 @@ test('the user code is text, never html', () => {
   assert.strictEqual(p.w.pwned, undefined);
 });
 
-test('the account line names the method', () => {
-  const p = page();
-  for (const [method, shown] of [['editor', 'editor'], ['deviceCode', 'sign-in code'], ['tokenFile', 'token file']]) {
-    p.send(state({ signIn: null, account: { username: 'alex@contoso.com', method } }));
-    assert.strictEqual(p.d.querySelector('.account').textContent, `Signed in as alex@contoso.com (${shown})`);
+// Sean, 2026-12-25: "remove the signed in as and token file part? the same with teams sidebar, just" his address
+test('the account line is the address alone; hovering it names the method', () => {
+  const p = page(), line = () => { const a = p.d.querySelector('.account'); return [a.hidden, a.textContent, a.title]; };
+  for (const [method, shown] of [['editor', 'editor'], ['deviceCode', 'sign-in code'], ['tokenFile', 'token file'], ['other', 'other']]) {
+    p.send(state({ signIn: null, account: { username: 'alex@example.com', method } }));
+    assert.deepStrictEqual(line(), [false, 'alex@example.com', `Signed in as alex@example.com (${shown})`]);
   }
   p.send(state({ signIn: null, account: null }));
-  assert.strictEqual(p.d.querySelector('.account').hidden, true);
+  assert.deepStrictEqual(line(), [true, '', '']);
+  // a sign-in that names nobody has no line, rather than an empty one
+  p.send(state({ signIn: null, account: { username: '', method: 'editor' } }));
+  assert.deepStrictEqual(line(), [true, '', '']);
+  p.send(state({ signIn: null, account: { username: '<b>alex</b>', method: 'editor' } }));
+  assert.deepStrictEqual(line(), [false, '<b>alex</b>', 'Signed in as <b>alex</b> (editor)'], 'text, never html');
 });
 
 test('the Teams section by channel state', () => {

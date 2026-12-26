@@ -26,10 +26,10 @@ const { bedrockConfig, bedrockModel, configArgs } = require('./codexBedrock');
 const { quietCodexArgs, codexDiagnostics, codexOwnProvider } = require('./quietCodex');
 const CodexCheck = require('./codexCheck');
 const Gateway = require('./gateway');
-const { isPack, NONE: NO_PACK, packOfPlugin, claudeSettings, codexOverride, codexSkillsOverride, readList, installArgs, codexInstallArgs, disableArgs, codexOffId, setPluginEnabled, PACKS, TELL_OFF, TELL_ON, TELL_RULES_ON, TELL_RULES_OFF, TELL_RULES, loadedPacks, baseOf, samePlugin, newChatPack, GAVE_WAY } = require('./skillPacks');
+const { isPack, NONE: NO_PACK, ABOUT: PACK_ABOUT, packOfPlugin, claudeSettings, codexOverride, codexSkillsOverride, readList, installArgs, codexInstallArgs, disableArgs, codexOffId, setPluginEnabled, PACKS, TELL_OFF, TELL_ON, TELL_RULES_ON, TELL_RULES_OFF, TELL_RULES, loadedPacks, baseOf, samePlugin, newChatPack, GAVE_WAY } = require('./skillPacks');
 /** A skill pack's name as the chat says it: tstack, pstack, Superpowers, Trivialpowers, None. */
 const packLabel = (id) => (id === NO_PACK ? 'None' : (PACKS.find((p) => p.id === id) || { label: id }).label);
-/** The line on a pack's row in the walkthrough's list (note 251, My call). */
+/** The line on a pack's row in the walkthrough's list, which cuts one longer than a row (note 251, My call); PACK_ABOUT has the card's and the Get started page's. */
 const PACK_LINES = {
   tstack: 'pstack, with no spec and no test written first.',
   trivialpowers: 'Design first, then plan, build and finish.',
@@ -53,6 +53,7 @@ const { companyFile, readCompany, companyEmail, companyEmailEnv, EMAIL_KEY } = r
 const { companyHookSettings } = require('./companyHooks');
 const { startBarIcon } = require('./barIcon');
 const { workingIcons } = require('./workingIcon');
+const SettingsFile = require('./settingsFile');
 const { splashIcons } = require('./splashIcon');
 const { knotIcons } = require('./knotIcon');
 const { chooseFirstTab } = require('./firstTab');
@@ -69,6 +70,7 @@ const { trimConfig, keptBySession, sizeText, tidyDaily } = require('./trimTransc
 const ItemChats = require('./itemChats');
 // a Needs you conversation's TL;DR, made ahead (note 630), its lines hidden again as the records hide them
 const ItemLines = require('./itemLines');
+const NeedsRule = require('./needsRule');   // his own rule for it, in words (note 612)
 const { createCounts, dayOf } = require('./counts');   // Needs you's runs a day, every window's together (note 610)
 const { hideText } = require('./secretHide');
 const Chips = require('./chips');
@@ -77,10 +79,11 @@ const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 // profiles (note 230): the named ways a tab connects, one list for the machine
 const P = require('./profiles');
 const { ProfileStore } = require('./profileStore');
-const { bedrockNamesOf, claudeLaunchOf, codexLaunchOf, profileReady, CODEX_BACKEND_OF_WAY } = require('./profileLaunch');
+const { keyOf, bedrockNamesOf, claudeLaunchOf, codexLaunchOf, profileReady, CODEX_BACKEND_OF_WAY } = require('./profileLaunch');
 const { legacyWay, profileForWay, upgradeInstall, setUpWalkthrough, SHAPES } = require('./profileUpgrade');
 const { isDefaultFolder, prepareFolder, syncAccountFile, accountEmail, folderKind, folderFor } = require('./profileFolder');
 const { ACCOUNTS_FILE, readAccounts, landedAccount, judge, setAccount, accountEntry, refusalText, wrongAccount, sameAccount } = require('./profileAccounts');
+const { ListedMarkdown } = require('./listedMarkdown');
 const PI = require('./profileIcons');   // the icons a profile can show, and the picks kept beside the list
 const LANDED_WAIT_MS = 30000;   // how long the account a sign-in landed on is waited for, after its login (note 230)
 const PRIVATE_SIGN_IN = 'Sign In in a Private Window';   // a refusal's button: the same sign-in again, its page in a private window (note 230)
@@ -545,10 +548,11 @@ const PACK_INSTALL_MS = 180000;  // one command of a skill pack's Install
 const PACK_FRESH_MS = 30000;     // a plugin list read this recently is not read again as a card opens (listFresh)
 const HEADLESS_END_MS = 5000;     // Remove waits this long at most for the headless runs it kills on a profile to end (endHeadless)
 /**
- * A headless `claude -p`'s --settings (a merged PR's note, a tab's topic): the settings its process is given, and no
- * hooks at all, so the run sets nothing else going (command-line settings rank above the user's files).
+ * A headless `claude`'s --settings (a merged PR's note, a tab's topic, a plugin command): the settings its process is
+ * given, and no hooks at all, so the run sets nothing else going (command-line settings rank above the user's files). As
+ * an object: runHeadless makes the argument of it, as its process starts.
  */
-function headlessSettingsArgs(settings) { return ['--settings', JSON.stringify(Object.assign({ disableAllHooks: true }, settings || {}))]; }
+function headlessSettingsArgs(settings) { return ['--settings', Object.assign({ disableAllHooks: true }, settings || {})]; }
 /**
  * The secret check program's folder (note 720), where a tab keeps its session's mark (Sends) beside the program's own, so a
  * session resumed in a terminal keeps it. Undefined when it can't be told (no home folder): the tab then marks nothing.
@@ -781,8 +785,9 @@ class Session {
     this.ranOn = '';                 // the profile its agent started on, or moved to (syncCodexLaunch); '' for none
     this.moveWhenIdle = false;       // a profile picked during a turn, which the process moves to once it ends (setProfile)
     // what its process was last given: on Codex, the key and Bedrock settings ({ apiKey, bedrock }, each or null); on
-    // Claude, its gateway file's variables ({ gateway }: gatewayChanged) or, on Bedrock, what ~/.claude/settings.json
-    // names for it ({ names }: namesChanged), null otherwise
+    // Claude, its gateway file's variables ({ gateway }: gatewayChanged), its Anthropic API key ({ key }: keyChanged) or, on
+    // Bedrock, what ~/.claude/settings.json names for it ({ names }: namesChanged), with what its requests carry of the
+    // machine's own request headers ({ headers }: headersChanged). Null while it has no process
     this.launched = null;
     // claude only, an org that refuses another account's session (note 230; ownerRefused): whether the running turn was
     // refused so, acted on as it ends (copyRefused); the message that started it, with its attachments, a Codex
@@ -875,6 +880,7 @@ class Session {
     this.history = [];
     this.pending = new Map();        // permission id -> resolve
     this.busy = false;
+    this.needsRuleWas = null;        // the user's own rule for Needs you, its lines as the work going on now began (needsRuleSaid)
     this.attention = false;          // a prompt is waiting while the tab is not active
     this.lastStatus = this.idleStatus();
     if (this.periods.length > 1) { this.history.push(this.resumed = { kind: 'note', text: 'earlier transcript is not shown yet, the agents still have it' }); this.loadPeriods(); }
@@ -906,6 +912,16 @@ class Session {
     return Object.keys({ ...given, ...gw.vars }).some((k) => gw.vars[k] !== given[k]) ? 'settings' : '';   // one added, changed or gone; their order is nothing
   }
   /**
+   * Whether this Claude tab's profile has another Anthropic API key in its file now than its process was started with
+   * (launched), which it keeps, as a gateway's keeps its file's: one pasted in Connect Claude for a profile that was there,
+   * or saved in another window, or by hand, reaches the tab only with a new one (send). A file with no key, on which no
+   * process could start, is no change: the process goes on with what it has.
+   */
+  keyChanged() {
+    const given = this.launched && this.launched.key, now = given ? keyOf(this.profileOf(), this.view.profileCtx()) : '';
+    return !!now && now !== given;
+  }
+  /**
    * Whether ~/.claude/settings.json gives Bedrock other models, or betas switch, now (gateway.bedrockNames) than this
    * Claude tab's process was started with (launched), which it keeps, as a gateway's keeps its file's: they reach the tab
    * only with a new one (send). A file that can't be read as JSON, half saved say, is no change: the process goes on.
@@ -913,6 +929,23 @@ class Session {
   namesChanged() {
     const given = this.launched && this.launched.names, now = given ? bedrockNamesOf(this.view.profileCtx()) : null;
     return !!now && JSON.stringify(now) !== JSON.stringify(given);
+  }
+  /**
+   * Whether this Claude tab's requests would carry others of the machine's own request headers now
+   * (profileLaunch.headersOf) than its process sends, so that a new one is needed (send). A process told which keeps to
+   * those (launched). One told nothing takes up what ~/.claude/settings.json has by itself, whomever it is for by then,
+   * and goes on sending what was taken out of the file. While it can't be told whose they are, or with a gateway file no
+   * process could start on, nothing has changed.
+   */
+  headersChanged() {
+    const had = this.launched && this.launched.headers;   // none on Codex
+    if (!had) return false;
+    const { gw, headers } = this.claudeLaunch();
+    if ((gw && !gw.ok) || headers.unknown) return false;
+    if (had.told || headers.told) return !had.told || headers.text !== had.text;
+    if (headers.text !== had.text && !headers.saved) return true;   // taken out of the file
+    this.launched.headers = headers;   // taken up as it runs
+    return false;
   }
   /**
    * Whether the machine's gateway pin (machinePinned) came or went since this Claude tab's process started. A running
@@ -1521,6 +1554,18 @@ class Session {
     } else if (failed) this.post({ kind: 'note', level: 'warn', text: fastUnsureNote(ev.text) });
     if (refused || was !== this.fastState) this.view.sendTabs();
   }
+  /**
+   * The work over, and the user's own rule for Needs you isn't what it was as that began (note 612): said under the
+   * answer, by its lines. A page or a ticket the tab read could have talked it into that, and a Codex tab writes there
+   * without asking, as a Claude tab does in a mode that asks for nothing. Nothing tells who wrote it, so each tab at work
+   * then says it.
+   */
+  needsRuleSaid() {
+    const was = this.needsRuleWas;
+    this.needsRuleWas = null;
+    const text = was === null ? '' : NeedsRule.changeNote(was, NeedsRule.ruleInUse());
+    if (text) this.post({ kind: 'note', text, actions: [{ id: 'needsYouRule', label: 'Open the File' }] });
+  }
   effortOptions() {
     const m = this.selectedModel(); const d = m && m.defaultEffort;
     return this.allowedEfforts().map((v) => (v ? { value: v, label: v } : { value: '', label: 'default' + (d ? ' · ' + d : '') }));
@@ -1574,6 +1619,7 @@ class Session {
         }
         const stopped = this.stopping;
         this.stopping = false;
+        if (ev.busy && !this.busy) this.needsRuleWas = NeedsRule.ruleInUse();   // looked at again as the work ends (needsRuleSaid)
         if (!ev.busy && this.kind === 'codex' && this.busy) { const t = setTimeout(() => this.view.meter.refreshCodex(), 400); if (t.unref) t.unref(); }   // Codex has just recorded its limits
         // a sign-in's turn over: its login's reading may have moved (the turn's use; a login its process renewed), asked
         // again, once a minute at most (R40)
@@ -1583,6 +1629,7 @@ class Session {
         else this.packSending = null;               // a turn that ended with no result told nothing: told again with the next message
         this.busy = !!ev.busy; if (!this.busy) this.collab.clear();   // a turn's sub-agents end with its process
         this.view.sendTabs(); this.view.sendEvent(this.id, ev); this.post({ kind: 'status', text: this.busy ? 'working' : 'ready' });
+        if (!this.busy) this.needsRuleSaid();              // before what follows can start the tab's next turn
         if (!this.busy) this.view.saveName(this);          // a tab named before its first turn: the agent has a record to write the name to now
         // an item's new chat whose first turn ended with no session id (not signed in, the gateway down): the claim goes,
         // the tab stays a plain chat, and the next click makes another
@@ -1851,22 +1898,24 @@ class Session {
     const prog = program(this.kind);
     if (prog.from === 'none') this.post({ kind: 'error', text: MISSING[this.kind] });
     // the tab's own topic rule, a file its agent writes when asked to (skills/agentic-works-topic): its folder is made
-    // for it, and named to a Codex tab as a folder it may write in
+    // for it, with the one of the user's rule for Needs you (skills/agentic-works-needs-you), and both are named to a
+    // Codex tab as folders it may write in
     const topicRule = Topic.ruleFile(this.id) || undefined;
-    try { require('fs').mkdirSync(Topic.ruleDir(), { recursive: true, mode: 0o700 }); this.view.watchRules(); } catch (_) { /* the agent says so if it cannot write there */ }
+    try { this.view.watchRules(); } catch (_) { /* the agent says so if it cannot write there */ }
     // the skill pack it runs with (note 251): the chat's own, or none where its program and profile lack it, which is said
     this.packCheck();
     this.runPack = this.packMissing ? NO_PACK : this.pack;
     if (this.kind === 'claude') {
-      const { backend, gw, pinned, opts: launch } = this.claudeLaunch();
+      const { backend, gw, pinned, headers, opts: launch } = this.claudeLaunch(), launched = { headers };
       if (baseOf(this.runPack) === 'pstack') this.pstackSheet(launch);   // before the process reads its CLAUDE.md
       this.backend = backend;   // fixed for the life of the agent process: a process cannot change how it authenticated
       this.ranOn = this.profile;
       if (gw) {
         this.view.prices.load();   // the list prices a streamed response is priced at, for the turn's figure
-        this.launched = { gateway: gw.vars };   // fixed for the life of the process too: a change to the file restarts the tab (send)
+        launched.gateway = gw.vars;   // fixed for the life of the process too: a change to the file restarts the tab (send)
       }
-      if (launch.backend && launch.backend.bedrock) this.launched = { names: launch.backend.names || {} };   // and so for the models named for Bedrock
+      if (launch.apiKey) launched.key = launch.env.ANTHROPIC_API_KEY;   // and so for a key in the profile's own file
+      if (launch.backend && launch.backend.bedrock) launched.names = launch.backend.names || {};   // and for the models named for Bedrock
       this.pinnedAtStart = pinned;   // Claude Code reads settings.json again while it runs; a change to the pin restarts the tab (send)
       this.view.modelsFollow(this.profileOf(), launch);   // its models, as this process would list them
       const launchCat = this.catalog();
@@ -1911,6 +1960,12 @@ class Session {
         // is held up on must be covered too
         autoAllow: (tool, input, o) => this.view.permissions.decide({ tool, input, mode: this.mode, workdir: this.workdir(), blockedPath: o && o.blockedPath, claudeDir: o && o.claudeDir }),
       });
+      this.launched = launched;   // once it is there: a start that failed leaves nothing a change could reach
+      // a gateway that needs one of them refuses the tab in words of its own: here is why. Never a value
+      if (headers.told && headers.any) {
+        const why = headers.unknown ? `whom they are for can't be told while ${headers.unknown}` : 'they are for another backend';
+        this.view.trace(`tab ${this.id.slice(0, 8)} "${this.title}": the request headers set for claude in a terminal (${Gateway.HEADERS_VAR}) don't go with its requests${headers.text ? ', but Amazon Bedrock\'s own' : ''}: ${why}`);
+      }
       this.view.permissions.refresh();   // the Repos part's workspaces, for the next question; never waited for
     } else {
       const search = this.view.codeSearch(this.workdir());
@@ -1924,7 +1979,7 @@ class Session {
       this.agent = new CodexAgent({
         search: search || undefined,
         cwd: this.workdir(), emit, resume, topicRule,
-        additionalDirectories: [...additionalCwds(), Topic.ruleDir()],
+        additionalDirectories: [...additionalCwds(), Topic.ruleDir(), NeedsRule.ruleDir()],
         sandboxMode: this.mode,
         approvalPolicy: cfg('codex.approvalPolicy'),
         model: this.model || undefined,
@@ -1945,15 +2000,16 @@ class Session {
   /**
    * How this Claude tab's process reaches its backend, as ClaudeAgent takes it (env, gateway, offGateway, backend, signIn),
    * with what that was decided from: the backend (in today's names), the gateway file when on it, whether the machine
-   * pins a gateway. Its profile's settings (profileLaunch.claudeLaunchOf); with none, the window's backend, taken off a
-   * gateway the machine pins. Read again at each call, as a new process would be started now.
+   * pins a gateway, and what its requests carry of the machine's own request headers. Its profile's settings
+   * (profileLaunch.claudeLaunchOf); with none, the window's backend, taken off a gateway the machine pins. Read again at
+   * each call, as a new process would be started now.
    */
   claudeLaunch() {
     const p = this.profileOf();
     if (p) return Object.assign(claudeLaunchOf(p, this.view.profileCtx()), { backend: BACKEND_OF_WAY[p.way] });
     const backend = this.view.meter ? this.view.meter.backend() : '';
     const pinned = this.view.machinePinned();
-    return { backend, gw: null, pinned, opts: { env: undefined, gateway: undefined, offGateway: pinned && backend ? { bedrock: backend === 'api' } : undefined, backend: undefined } };
+    return { backend, gw: null, pinned, headers: { text: '', told: false }, opts: { env: undefined, gateway: undefined, offGateway: pinned && backend ? { bedrock: backend === 'api' } : undefined, backend: undefined } };
   }
 
   /**
@@ -2143,12 +2199,15 @@ class Session {
       this.restart();
       this.post({ kind: 'note', text: 'Claude Code\'s gateway settings changed, so this tab restarts on its own backend; the conversation continues, the prompt cache starts over.' });
     }
-    // the gateway's file has a key, address or model name this process was not started with (gatewayChanged), or
-    // ~/.claude/settings.json other models for Bedrock (namesChanged): the message goes to a new one, which has them. What
-    // ran in the background ends with the old one, as with a switch of skill pack
+    // the gateway's file has a key, address or model name this process was not started with (gatewayChanged), an API key's
+    // another key (keyChanged), ~/.claude/settings.json other models for Bedrock (namesChanged), or this tab's requests
+    // would carry others of the machine's own headers (headersChanged): the message goes to a new one, which has things as
+    // they are. What ran in the background ends with the old one, as with a switch of skill pack
     const changed = this.busy ? '' : this.gatewayChanged();
     const why = changed ? `The gateway's ${changed} changed, so this tab restarts on ${changed === 'key' ? 'the new one' : 'them'}`
-      : !this.busy && this.namesChanged() ? 'The settings for Bedrock in ~/.claude/settings.json changed, so this tab restarts' : '';
+      : !this.busy && this.keyChanged() ? 'The API key changed, so this tab restarts on the new one'
+      : !this.busy && this.namesChanged() ? 'The settings for Bedrock in ~/.claude/settings.json changed, so this tab restarts'
+      : !this.busy && this.headersChanged() ? 'The request headers for this tab (ANTHROPIC_CUSTOM_HEADERS) changed, so this tab restarts' : '';
     if (why) {
       const background = (this.background || []).length > 0;
       this.restart();
@@ -3136,6 +3195,10 @@ class PerchView {
     this.sessionOpenShown = undefined;   // what perch.sessionOpen was last set to
     this.companySignInOpenedShown = '';  // what perch.companySignInOpened was last set to (syncCompanySignInOpened)
     this.claudeShown = new Map();        // what each context syncClaudeConnected sets was last set to, by its key
+    // a skill, a rule, an agent or a command, opened from the side bar's lists (note 105)
+    this.listedMarkdown = new ListedMarkdown({ store: context.globalState, groups: () => vscode.window.tabGroups.all,
+      rendered: (uri, viewColumn) => vscode.commands.executeCommand('vscode.open', uri, { viewColumn }),
+      text: async (uri, viewColumn) => vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { viewColumn }) });
     this.leftGroups = new Set();     // editor groups a Perch tab has just left, looked at by unlockGroups
     this.unlockTimer = null;
     this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
@@ -3158,12 +3221,15 @@ class PerchView {
     this.workingDir = require('path').join(storage, 'working-icons');
     this.workingIcons = workingIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
+    SettingsFile.clearLeftovers();   // and the settings with a key in them that such a window's processes were given
     // a working tab's icon when it shows Claude's own: Claude's splash breathing, made there from Claude Code's icon, one
     // file for each such icon, kept (src/splashIcon.js)
     this.splashIcons = splashIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     // a working Codex tab's when it shows the Codex extension's knot: the knot drawn, made there from the extension's
     // knots, one file for each, kept (src/knotIcon.js); drawn as the company's mark is, a copy every such tab shows
     this.knotIcons = knotIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
+    this.rulesWatch = new Map();          // the folders of rules a tab's agent writes, each with its watch (watchRules)
+    this.rulesTimer = null;
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
     this.onGatewayResolved = new Set();   // (baseUrl) => void: told the address a tab's start found answering, of a company's gateway
     this.root = (context.extensionUri && (context.extensionUri.fsPath || context.extensionUri.path)) || context.extensionPath || require('path').join(__dirname, '..');
@@ -4029,6 +4095,11 @@ class PerchView {
     let text = '';
     try { text = require('fs').readFileSync(Topic.ruleFile(s.id), 'utf8'); } catch (_) { /* none: the tab has no rule */ }
     return { company: this.companyTopic(), tab: Topic.readRule(text) };
+  }
+  /** The rules in words that Needs you goes by (note 612): the company's (needsYou in company.json), then his own, from its file; '' for none. */
+  needsYouRules() {
+    const c = this.company();
+    return { company: (c && c.ok && c.company.needsYou && c.company.needsYou.rule) || '', own: NeedsRule.ruleInUse() };
   }
   /** The company's gateway, or null: no company file, an invalid one, or one that names no gateway. */
   companyGateway() { const c = this.company(); return (c.ok && c.company.gateway) || null; }
@@ -5089,7 +5160,7 @@ class PerchView {
    * With none, the machine's own settings, as a plain tab's, where this window can sign in. With `prepare` false, its
    * folder is not made ready: for a question whether a run could go, which writes nothing there (a reading of a
    * profile may keep the account of one from before 2026-12-05, once: wrongAccountOf).
-   * @returns {{ exe: string, env: object, settings: string[], profile: string, name: string } | { why: string }}
+   * @returns {{ exe: string, env: object, settings: (string|object)[], profile: string, name: string } | { why: string }}
    */
   backgroundClaude({ prepare = true } = {}) {
     const prog = program('claude');
@@ -5097,8 +5168,8 @@ class PerchView {
     if (!exe) return { why: MISSING.claude };
     const p = this.profileOf(this.lastProfile().profile);
     if (!p) {
-      if (this.meter && !this.meter.canRun()) return { why: this.cannotSignIn() };
-      return { exe, env: process.env, settings: this.headlessSettings(), profile: '', name: '' };
+      const settings = this.meter && !this.meter.canRun() ? null : this.headlessSettings();
+      return settings ? { exe, env: process.env, settings, profile: '', name: '' } : { why: this.cannotSignIn() };
     }
     // its folder going (Remove, R57): as prepareProfile says, and also for a question that doesn't prepare it
     if (this.removingFolder(p.id)) return { why: `${p.name} is being removed.` };
@@ -5263,29 +5334,40 @@ class PerchView {
   cannotSignIn() { return `Claude has nothing to sign in with on ${require('os').hostname()} (${this.meter.backend() === 'api' ? 'no API / Bedrock credentials' : 'not logged in'})`; }
 
   /**
-   * A headless run's --settings with no profile: a new plain tab's process, that is this window's environment and, where
-   * the machine pins a gateway, the settings that take it off; and no hooks (headlessSettingsArgs).
+   * A headless run's --settings with no profile, and no hooks (headlessSettingsArgs): this window's environment and
+   * ~/.claude/settings.json decide, as for `claude` in a terminal. Where that file pins a gateway, the run is off it, with
+   * no key, token or request header of the gateway's, as a profile's process is (claudeLaunchOf): Bedrock's where the
+   * window is on Bedrock, else a sign-in's, on ~/.claude's login; with none there, an API key's, on the one exported here
+   * (canRun has seen one of the two). Null where the exports have `claude` go to a gateway or another cloud
+   * (setUpElsewhere): the key is that one's, and Anthropic isn't sent it.
    */
   headlessSettings() {
-    const pinned = this.machinePinned();
-    return headlessSettingsArgs(pinned ? Gateway.offGatewaySettings(this.meter ? this.meter.backend() !== 'subscription' : false) : null);
+    if (!this.machinePinned()) return headlessSettingsArgs();
+    const way = this.meter.backend() !== 'subscription' ? 'bedrock' : this.meter.credentialsOf() ? 'signIn' : 'apiKey';
+    if (way === 'apiKey' && Gateway.setUpElsewhere(process.env)) return null;
+    const { opts } = claudeLaunchOf({ way }, this.profileCtx());
+    if (way === 'apiKey') opts.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+    return headlessSettingsArgs(launchSettings(opts));
   }
 
   /**
    * Run a program headless once (`claude`, or `codex` for a Codex tab's topic or plugin commands), in `dir`, stopped after
    * `ms`: { ok, out } or { why }, with stderr's tail either way; `why` names the program run. On `profile` (its id, '' for
    * none), kept while it runs so that Remove can end it (endHeadless). `input`: text written to its stdin, which is
-   * then piped (`claude -p` with no prompt argument reads its prompt there); without it, stdin is not open.
+   * then piped (`claude -p` with no prompt argument reads its prompt there); without it, stdin is not open. An argument
+   * that is an object is a run's settings (headlessSettingsArgs): with a key in them, given as a file that is there while
+   * it runs (settingsFile), as any user of the machine can read its arguments.
    */
   runHeadless(exe, args, dir, ms, env = process.env, profile = '', { input } = {}) {
     const runs = this.headlessRuns || (this.headlessRuns = new Set()), run = { profile, child: null, ended: null };
     const name = require('path').basename(String(exe || '')).replace(/\.(exe|cmd|bat)$/i, '') || 'claude';
     const piped = typeof input === 'string';
     run.ended = new Promise((resolve) => {
-      let child, out = '', err = '', done = false;
-      const end = (r) => { if (done) return; done = true; clearTimeout(timer); runs.delete(run); resolve(Object.assign({ out, stderr: err }, r)); };
+      let child, out = '', err = '', done = false, drop = () => {};
+      const end = (r) => { if (done) return; done = true; clearTimeout(timer); runs.delete(run); drop(); resolve(Object.assign({ out, stderr: err }, r)); };
       const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } end({ why: `no answer in ${ms >= 1000 ? Math.round(ms / 1000) + ' s' : ms + ' ms'}; stopped` }); }, ms);
-      try { child = this.spawnClaude(exe, args, { cwd: dir, env: Object.assign({}, env), stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true }); }
+      const given = (arg) => { if (typeof arg !== 'object') return arg; const own = SettingsFile.privateSettings(arg); drop = own.drop; return typeof own.settings === 'string' ? own.settings : JSON.stringify(own.settings); };
+      try { child = this.spawnClaude(exe, args.map(given), { cwd: dir, env: Object.assign({}, env), stdio: [piped ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true }); }
       catch (e) { end({ why: `${name} could not start: ` + e.message }); return; }
       run.child = child; runs.add(run);
       if (piped && child.stdin) {
@@ -5462,6 +5544,9 @@ class PerchView {
    * (runCounts), counted just before it as runs.<part>.<trigger> (`part` teams or email, else other; `trigger` talk,
    * else reason); once they're used (runsUsed), none, and nothing is made ready or run.
    *
+   * By rules in words too (note 612): the company's and his own (needsYouRules), read again for each run, go with what
+   * it is asked, for the lines and the verdict. A no "by your rule" counts as a verdict only while he has one of his own.
+   *
    * On Codex (note 631): a machine with no Claude (machineHasClaude) runs the same prompt, on stdin, through `codex exec`
    * with no tool at all (backgroundCodex), on the catalog's small model at low effort, and reads its answer as Claude's.
    * Before its first run on a program and model, that program is checked (codexChecked), not counted; one that fails
@@ -5493,7 +5578,8 @@ class PerchView {
       const dir = tldrDir();   // once a run can go
       // a verdict asked for (note 610), and judged only when the message that put the row there was read whole
       const asked = verdictWanted === true && filterOn(), judged = asked && ItemLines.reasonRead(read.kept);
-      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept, last }, randomBytes(6).toString('hex'), { judge: judged });
+      const rules = this.needsYouRules();   // as they are now
+      const prompt = ItemLines.prompt({ name, me, unit, kind, messages: read.kept, last }, randomBytes(6).toString('hex'), { judge: judged, rules });
       const counts = this.runCounts();
       const runName = `runs.${part === 'teams' || part === 'email' ? part : 'other'}.${trigger === 'talk' ? 'talk' : 'reason'}`;
       const ms = Number(process.env.PERCH_LINES_TIMEOUT_MS) || LINES_TIMEOUT_MS;
@@ -5551,7 +5637,7 @@ class PerchView {
       if (!ended.ok) return none(ended.why, ended.stderr);
       const lines = tldrLines(judged ? ItemLines.withoutVerdict(ended.out) : ended.out);   // a verdict line never one
       if (!lines.length) return none('an empty answer');
-      const verdict = judged ? ItemLines.verdictOf(ended.out) : null;
+      const verdict = judged ? ItemLines.verdictOf(ended.out, { own: !!rules.own }) : null;
       const unjudged = !asked || verdict ? '' : judged ? 'no verdict' : 'not read';
       // the verdict said by its kind's id, never its words
       const said = verdict ? '; verdict: ' + (verdict.asks === true ? 'yes' : verdict.asks === false ? `no (${verdict.kind})` : 'unsure')
@@ -6804,7 +6890,8 @@ class PerchView {
       home,
       // the profile's own gateway file, else the window's, where the company's profile finds its file; never null
       gateway: (file) => (file ? Gateway.readGateway(Gateway.expandHome(file, home)) : this.gateway()),
-      companyGateway: () => this.companyGateway(),
+      // the company's gateway; null for none, undefined while the company file can't be used, saved half done say
+      companyGateway: () => { const c = this.company(); return c.ok ? c.company.gateway || null : c.missing ? null : undefined; },
       machinePinned: () => this.machinePinned(),
       // ~/.claude/settings.json's env block, {} for none; null while the file can't be read (userSettings)
       settingsEnv: () => { const s = this.userSettings(); return s && (s.env && typeof s.env === 'object' ? s.env : {}); },
@@ -6980,14 +7067,15 @@ class PerchView {
   /**
    * perch.skillPacks.request: the Agentic Development Skill Pack step, shown in place on the Get started page (note 251).
    * { type: 'list' } → { packs: [{ id, label, line, installed }], current } (the quick pick's packs, for the profile a new
-   * Claude tab gets; current: the pack new chats get now); { type: 'pick', id } → { ok } once one missing is installed and
-   * the default set (and the step's context with it), or { ok: false, line } with nothing set. Anything else: null.
+   * Claude tab gets; line: what the pack is, against the others; current: the pack new chats get now); { type: 'pick', id }
+   * → { ok } once one missing is installed and the default set (and the step's context with it), or { ok: false, line }
+   * with nothing set. Anything else: null.
    */
   async skillPacksRequest(msg) {
     const profile = this.newTabProfile().profile || '';
     if (msg && msg.type === 'list') {
       await Promise.resolve(this.refreshInstalled('claude', profile)).catch(() => null);
-      const packs = [...PACKS.map((p) => p.id), NO_PACK].map((id) => ({ id, label: packLabel(id), line: PACK_LINES[id], installed: this.packInstalled('claude', profile, id) }));
+      const packs = [...PACKS.map((p) => p.id), NO_PACK].map((id) => ({ id, label: packLabel(id), line: PACK_ABOUT[id], installed: this.packInstalled('claude', profile, id) }));
       return { packs, current: this.defaultPack() };
     }
     if (msg && msg.type === 'pick') {
@@ -7016,29 +7104,30 @@ class PerchView {
     return have ? have.list : null;
   }
   /**
-   * The program, and the environment, a plugin command runs with for a profile (a tab's launch, without a turn): { exe, env }
-   * or { why }. A profile that is not listed, or is another vendor's, is refused, never run on the machine's own.
+   * The program, and the environment, a plugin command runs with for a profile (a tab's launch, without a turn), and a
+   * Claude profile's settings, which go ahead of the command's own arguments: { exe, env, settings } or { why }. A profile
+   * that is not listed, or is another vendor's, is refused, never run on the machine's own.
    */
   packRun(kind, profile) {
     const p = profile ? this.profileOf(profile) : null;
     if (profile && (!p || p.vendor !== kind)) return { why: p ? `${p.name} is not a ${kind === 'codex' ? 'Codex' : 'Claude'} profile` : `the profile ${profile} is not listed` };
     if (kind === 'codex') {
       const prog = program('codex'), exe = prog.path || (prog.from === 'sdk' ? sdkCodex() : '');
-      return exe ? { exe, env: codexEnv() } : { why: MISSING.codex };
+      return exe ? { exe, env: codexEnv(), settings: [] } : { why: MISSING.codex };
     }
     const prog = program('claude'), exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
     if (!exe) return { why: MISSING.claude };
-    if (!p) return { exe, env: process.env };
+    if (!p) return { exe, env: process.env, settings: [] };
     const why = this.prepareProfile(p); if (why) return { why };
-    const { gw, opts } = claudeLaunchOf(p, this.profileCtx());
-    return { exe, env: headlessLaunch(opts, gw ? gw.vars.ANTHROPIC_BASE_URL : undefined).env };
+    const { env, settings } = headlessLaunch(claudeLaunchOf(p, this.profileCtx()).opts);
+    return { exe, env, settings: headlessSettingsArgs(settings) };
   }
   /** Run the program's plugin list for a profile: the list, or null (traced) where it failed, was not a list, or took over PACK_LIST_MS. */
   async readInstalled(kind, profile) {
     const where = `the ${kind} plugin list for ${profile || 'the machine'}`;
     const run = this.packRun(kind, profile);
     if (run.why) { this.trace(`skill packs: ${where}: ${run.why}`); return null; }
-    const ended = await this.runHeadless(run.exe, ['plugin', 'list', '--json'], require('os').homedir(), Number(process.env.PERCH_PACK_LIST_MS) || PACK_LIST_MS, run.env, profile || '');
+    const ended = await this.runHeadless(run.exe, [...run.settings, 'plugin', 'list', '--json'], require('os').homedir(), Number(process.env.PERCH_PACK_LIST_MS) || PACK_LIST_MS, run.env, profile || '');
     const list = ended.ok ? readList(ended.out) : null;
     if (!list) this.trace(`skill packs: ${where}: ${ended.ok ? 'not a list' : ended.why}` + (ended.stderr ? '\n' + String(ended.stderr).trim().split('\n').slice(-3).join('\n') : ''));
     return list;
@@ -7102,7 +7191,7 @@ class PerchView {
     const go = async () => {
       try {
         for (const args of commands) {
-          const ended = await this.runHeadless(via.exe, args, cwd, ms, via.env, profile);
+          const ended = await this.runHeadless(via.exe, [...via.settings, ...args], cwd, ms, via.env, profile);
           const all = [ended.out, ended.stderr].map((x) => String(x || '').trim()).filter(Boolean).join('\n');
           if (!ended.ok) {
             // the last line that is the program's say, not Codex's warning about helper binaries
@@ -7143,7 +7232,7 @@ class PerchView {
     try {
       if (kind === 'claude') {
         const args = disableArgs(packId); if (!args) return;
-        const ended = await this.runHeadless(via.exe, args, require('os').homedir(), Number(process.env.PERCH_PACK_INSTALL_MS) || PACK_INSTALL_MS, via.env, profile);
+        const ended = await this.runHeadless(via.exe, [...via.settings, ...args], require('os').homedir(), Number(process.env.PERCH_PACK_INSTALL_MS) || PACK_INSTALL_MS, via.env, profile);
         this.trace(`install ${what}: ${args.join(' ')}: ${ended.ok ? 'done' : ended.why}` + (ended.ok ? '' : '\n' + [ended.out, ended.stderr].filter(Boolean).join('\n')));
       } else {
         const id = codexOffId(packId); if (!id) return;
@@ -7341,6 +7430,7 @@ class PerchView {
 
   /** A Perch tab closed, or went to another group, which VS Code tells as a close in the group it left: that group is looked at. */
   tabsChanged(e) {
+    this.listedMarkdown.tabsChanged(e);
     for (const t of (e && e.closed) || []) if (isPerchTab(t) && t.group) this.leftGroups.add(t.group);
     if (!this.leftGroups.size || this.closing) return;
     clearTimeout(this.unlockTimer);
@@ -8018,7 +8108,7 @@ class PerchView {
       case 'close': this.closeSession(msg.sid); return;
       case 'rename': if (s) this.renameTab(s.id); return;
       case 'setTopic': if (s && typeof msg.topic === 'string') this.putTopic(s, msg.topic); return;   // typed where the topic shows
-      case 'open': this.openTarget(msg.target); return;
+      case 'open': this.openTarget(msg.target, msg.listed === true); return;
       case 'findFiles': if (s && Array.isArray(msg.paths)) this.findFiles(s, msg.paths, from); return;
       case 'copy': vscode.env.clipboard.writeText(String(msg.text || '')); return;
       case 'openPage': case 'openTicket': {
@@ -8040,6 +8130,7 @@ class PerchView {
         else if (msg.action === 'gatewayFile') this.openGatewayFile();
         else if (msg.action === 'gatewayLeave') { if (s && s.onGateway()) { this.putOnWay(s, ''); this.openProfiles(s); } }   // off it, on none: the list, to pick where
         else if (msg.action === 'gatewayKey') this.getKeyFor(s);   // straight to the key: the gateway's form, its Get a key pressed
+        else if (msg.action === 'needsYouRule') this.openTarget(NeedsRule.ruleFile());   // a tab's word that it changed (needsRuleSaid)
         else if (msg.action === 'connectClaude') vscode.commands.executeCommand('perch.connectClaude');
         // the ways into Claude and Codex. A button may be an old note's: each acts only on what still applies
         else if (msg.action === 'claudeSettings') this.openSettingsFile();
@@ -8348,19 +8439,28 @@ class PerchView {
     if (page) page.postMessage({ type: 'foundFiles', sid: s.id, asked: paths, files });
   }
 
-  /** A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. It is looked for in every workspace folder. */
-  async openTarget(target) {
+  /**
+   * A link in an answer that names a file, as `path`, `path#L12`, `path#L12-L20`, or `path:12`. It is looked for in every
+   * workspace folder. `listed`: a row of the side bar's lists, whose Markdown opens rendered (listedMarkdown.js).
+   */
+  async openTarget(target, listed = false) {
     const fs = require('fs'), path = require('path');
     // beside the sessions, not among them: in the first group that is not theirs
     const beside = () => { const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isPerchTab)); return other ? other.viewColumn : vscode.ViewColumn.Beside; };
-    if (target === Topic.SETTING_TARGET) {   // the Rules tab's row for topics switched off: the setting, in VS Code's Settings
-      try { await vscode.commands.executeCommand('workbench.action.openSettings', Topic.SETTING); } catch (e) { this.trace(`the topic setting could not be opened: ${e.message}`); }
+    const setting = target === Topic.SETTING_TARGET ? Topic.SETTING : NeedsRule.settingOf(target);
+    if (setting) {   // the Rules tab's row for rules switched off: the setting, in VS Code's Settings
+      try { await vscode.commands.executeCommand('workbench.action.openSettings', setting); } catch (e) { this.trace(`the setting ${setting} could not be opened: ${e.message}`); }
       return;
     }
-    if (target === Topic.DEFAULT_RULE) {   // Agentic Works' own topic rule, from the Rules tab: read-only, the extension's document
-      try { await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.parse(Topic.DEFAULT_RULE)), { viewColumn: beside() }); }
-      catch (e) { vscode.window.showWarningMessage(`Perch: Agentic Works' topic rule could not be shown. ${e.message}`); }
+    if (target === Topic.DEFAULT_RULE || target === NeedsRule.DEFAULT_RULE) {   // Agentic Works' own rules, from the Rules tab: read-only, the extension's documents
+      // always rendered, and no choice is read from them: VS Code doesn't turn such a document's text back into its page
+      try { await vscode.commands.executeCommand('vscode.open', vscode.Uri.parse(target), { viewColumn: beside() }); }
+      catch (e) { vscode.window.showWarningMessage(`Perch: Agentic Works' own rule could not be shown. ${e.message}`); }
       return;
+    }
+    if (target === NeedsRule.ruleFile()) {   // the user's own rule for Needs you, from the Rules tab: made first when there is none
+      try { target = NeedsRule.toOpen(); }
+      catch (e) { vscode.window.showWarningMessage(`Perch: your rule for Needs you could not be opened. ${e.message}`); return; }
     }
     const m = /^(.*?)(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?::\d+)?)?$/.exec(String(target || '').replace(/^file:\/\//, ''));
     let file = m[1]; try { file = decodeURIComponent(file); } catch (_) { /* it is not encoded */ }
@@ -8373,6 +8473,7 @@ class PerchView {
       const viewColumn = beside();
       // an image or a PDF is not text, which openTextDocument refuses: VS Code opens it as the Explorer would
       if (BINARY_VIEW.test(hit)) { await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(hit), { viewColumn }); return; }
+      if (listed && !from && ListedMarkdown.is(hit)) { await this.listedMarkdown.open(vscode.Uri.file(hit), viewColumn); return; }
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(hit));
       await vscode.window.showTextDocument(doc, Object.assign({ viewColumn }, from ? { selection: new vscode.Range(from - 1, 0, to - 1, 0) } : {}));
     } catch (e) { vscode.window.showWarningMessage(`Perch: ${file} could not be opened. ${e.message}`); }
@@ -8628,31 +8729,35 @@ class PerchView {
     return qp;
   }
 
-  /** The Rules tab's rows (explorer.listRules): the rules the topic of the tab in front is asked with, the one that wins first. */
+  /** The Rules tab's rows (explorer.listRules): what the topic of the tab in front is asked with, and what Needs you's model goes by. */
   rulesNow() {
     const s = this.usedLast();
-    try { return require('./explorer').listRules({ off: !topicsOn(), tab: s ? { id: s.id, title: s.title } : null, companyFile: companyFile() }); } catch (_) { return []; }
+    try { return require('./explorer').listRules({ off: !topicsOn(), tab: s ? { id: s.id, title: s.title } : null, companyFile: companyFile(), tldr: tldrOn(), filter: filterOn() }); } catch (_) { return []; }
   }
   /** Topics switched on or off (agents.topic.enabled): at once in open tabs, their pages and the Rules tab told again. */
   topicChanged() { this.sendTabs(); this.sendRules(); }
-  /** The Rules tab told again: another tab is in front, or one closed, or a rule was saved, changed or dropped. */
+  /** The Rules tab told again: another tab is in front, or one closed, or a rule was saved, changed, dropped or switched off. */
   sendRules() {
     if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage({ type: 'rules', rules: this.rulesNow() });
   }
   /**
-   * Follows the tabs' rule files (Topic.ruleDir), which their agents write when asked to (skills/agentic-works-topic), for
-   * the Rules tab: from the start where the folder is, else once a tab's agent starts and it is made (ensureAgent). The
-   * folder is watched, as an editor's save may replace a file. The watch alone never keeps the process running.
+   * Makes the two folders of rules a tab's agent writes when asked to, and follows them for the Rules tab: the tabs' topic
+   * rules (Topic.ruleDir, skills/agentic-works-topic), and the user's own rule for Needs you (NeedsRule.ruleDir,
+   * skills/agentic-works-needs-you), which a tab of any window may write. At the start, and again as a tab's agent starts
+   * (ensureAgent). A folder is watched, as an editor's save may replace a file; the watches never keep the process running.
    */
   watchRules() {
-    if (this.rulesWatch) return;
-    const fs = require('fs'), dir = Topic.ruleDir();
-    if (!fs.existsSync(dir)) return;
-    const w = this.rulesWatch = fs.watch(dir, { persistent: false }, (_event, name) => {
-      if (name && !Topic.ruleId(name)) return;   // not a tab's rule: an editor's copy, say
-      clearTimeout(this.rulesTimer); this.rulesTimer = setTimeout(() => this.sendRules(), 50);   // a write is often several events
-    });
-    w.on('error', () => { w.close(); if (this.rulesWatch === w) this.rulesWatch = null; });   // the folder gone: watched again once made
+    const fs = require('fs');
+    for (const [dir, ours] of [[Topic.ruleDir(), Topic.ruleId], [NeedsRule.ruleDir(), (name) => name === NeedsRule.RULE_NAME]]) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (this.rulesWatch.has(dir)) continue;
+      const w = fs.watch(dir, { persistent: false }, (_event, name) => {
+        if (name && !ours(name)) return;   // not a rule: an editor's copy, say
+        clearTimeout(this.rulesTimer); this.rulesTimer = setTimeout(() => this.sendRules(), 50);   // a write is often several events
+      });
+      this.rulesWatch.set(dir, w);
+      w.on('error', () => { w.close(); if (this.rulesWatch.get(dir) === w) this.rulesWatch.delete(dir); });   // the folder gone: watched again once made
+    }
   }
 
   /** The Sessions tab's switch for big old transcripts (note 280): the three settings, told again as they change. */
@@ -8932,11 +9037,12 @@ class PerchView {
     if (this.stopTidying) this.stopTidying();
     for (const s of this.sessions) s.dispose();
     this.workingIcons.dropAll();     // the drawing's copy, while tabs still work: VS Code's restored tabs get a new one
+    SettingsFile.dropAll();          // the settings of a headless run or a model list that is still out
     this.meter.dispose();
     if (this.profiles) this.profiles.dispose();   // the list's file is no longer followed
     if (this.iconsWatch) { this.iconsWatch.close(); this.iconsWatch = null; }   // nor the icons picked for its profiles
-    if (this.rulesWatch) { this.rulesWatch.close(); this.rulesWatch = null; }   // nor the tabs' topic rules
-    clearTimeout(this.rulesTimer);
+    for (const w of this.rulesWatch.values()) w.close();   // nor the rules a tab's agent writes
+    this.rulesWatch.clear(); clearTimeout(this.rulesTimer);
     this.budget.dispose();           // a reading or a sign-in going is stopped, with its timers
     if (this.windowWatch) this.windowWatch.dispose();
     this.voice.dispose();
@@ -8968,9 +9074,10 @@ function activate(context) {
   try { perch.profiles.watch(); } catch (e) { perch.trace(`profiles: the list's file is not followed: ${(e && e.message) || e}`); }
   // and so do the icons picked for its profiles
   try { perch.watchIconPicks(); } catch (e) { perch.trace(`profiles: the icons' file is not followed: ${(e && e.message) || e}`); }
-  // the Rules tab follows the tabs' topic rules; Agentic Works' own is a read-only document of the extension's scheme
-  try { perch.watchRules(); } catch (e) { perch.trace(`topic rules: their folder is not followed: ${(e && e.message) || e}`); }
-  context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(Topic.RULE_SCHEME, { provideTextDocumentContent: () => Topic.defaultRule() }));
+  // the Rules tab follows the rules tabs' agents write; Agentic Works' own are read-only documents of the extension's scheme
+  try { perch.watchRules(); } catch (e) { perch.trace(`rules: their folders are not followed: ${(e && e.message) || e}`); }
+  context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(Topic.RULE_SCHEME,
+    { provideTextDocumentContent: (uri) => (String(uri) === NeedsRule.DEFAULT_RULE ? NeedsRule.defaultRule() : Topic.defaultRule()) }));
   // terminal claude's gateway address follows the company address that answers: at a tab's start, and once now
   perch.onGatewayResolved.add((baseUrl) => perch.syncTerminalBaseUrl(baseUrl));
   // and a gateway saved again: terminal claude follows its address and key, where Agentic Works wrote them
@@ -9095,7 +9202,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
     vscode.commands.registerCommand('perch.secretCheck.offForFolder', () => perch.secretFolder(false)),
     vscode.commands.registerCommand('perch.secretCheck.onForFolder', () => perch.secretFolder(true)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter')) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );

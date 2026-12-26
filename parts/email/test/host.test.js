@@ -3109,6 +3109,46 @@ test("Not for you: the filter on, the run judges the thread's newest email that 
   } finally { w.stop(); }
 });
 
+test("Not for you: a rule of his own words on a thread's newest email moves the thread to the fold, unless an earlier email of it waits (note 612)", async () => {
+  // any other kind folds the thread whatever its earlier emails ask, as before
+  for (const [kind, words, earlier] of [['yourRule', 'by your rule', false], ['yourRule', 'by your rule', true], ['newsletter', 'a newsletter', true]]) {
+    const up = kind === 'yourRule' && earlier, graph = newsGraph();
+    if (earlier) {
+      const ask = mailOf('n0', 'conv-n', KIM, 40, 'Can you approve the budget?', { subject: 'Acme weekly', toRecipients: [SEAN] });
+      graph.threads['conv-n'].unshift(ask); graph.messages.push(ask);
+    }
+    const w = boot({ offered: true, graph });
+    try {
+      agentsStandIn({ answer: judged({ asks: false, kind }, { at: JUDGED_AT }) });
+      await until(() => recordIn(w, 'n1').verdict);
+      assert.deepStrictEqual(recordIn(w, 'n1').verdict, { asks: false, kind, for: iso(T0 - 30 * MIN), at: JUDGED_AT });
+      assert.deepStrictEqual([upIds(w), w.page().needs.folded.map((r) => [r.id, r.preview])], up ? [['conv-n'], []] : [[], [['conv-n', words]]]);
+      assert.deepStrictEqual(countsIn(w), { 'email.toYou.in': 1, ...(up ? null : { [`email.toYou.down.${kind}`]: 1 }) });
+    } finally { w.stop(); }
+  }
+});
+
+test("Not for you: a thread that his own words let go is up again when another email of it comes to wait, which Clear all leaves, and in the fold again once none does, with no run (note 612)", async () => {
+  const w = boot({ offered: true, graph: newsGraph() });
+  try {
+    const agents = agentsStandIn({ answer: judged({ asks: false, kind: 'yourRule' }, { at: JUDGED_AT }) });
+    await until(() => foldIds(w).length > 0);
+    const shown = w.page().needs.folded.map((r) => ({ id: r.id, emailId: r.emailId }));
+    // an earlier email of the thread, moved into the Inbox only now, as another window's check keeps it: this page
+    // still shows the thread in the fold
+    const ask = { id: 'n0', conversationId: 'conv-n', receivedDateTime: iso(T0 - 40 * MIN), from: { name: 'Kim Lee', address: 'kim.lee@example.com' },
+      subject: 'Acme weekly', preview: 'Can you approve the budget?', webLink: '', state: 'counting' };
+    w.store().put(ask);
+    await w.send({ type: 'clearAll', rows: shown });
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge().value, recordIn(w, 'n1').state], [['conv-n'], [], 1, 'counting']);
+    // he had answered it before the newest one came, which a check finds only now
+    w.store().put(Object.assign({}, ask, { state: 'answered' }));
+    await rerender(w);
+    assert.deepStrictEqual([upIds(w), foldIds(w), badge(), agents.calls.length], [[], ['conv-n'], undefined, 1]);
+    assert.deepStrictEqual(countsIn(w), { 'email.toYou.in': 1, 'email.toYou.down.yourRule': 1 }, 'counted once');
+  } finally { w.stop(); }
+});
+
 test("Not for you: the filter off, no verdict is asked or kept and his address is the run's `me`; one kept leaves the thread up, in the badge; on again it folds at once, with no run, and off again it is back", async () => {
   const graph = newsGraph();
   const w = boot({ offered: true, graph, config: { [FILTER]: false } });

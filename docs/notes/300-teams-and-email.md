@@ -11,6 +11,7 @@ signs in with Teams' sign-in. What waits on the user in either is in [600](600-n
 - [312](312-teams.setup.md) — a guide: setting it up
 - [313](313-teams.calendar.md) — today's calendar in the sidebar, the week and the month in a tab, meeting reminders,
   and making a meeting with its room
+- [314](314-teams.time-off.md) — days off and the company's holidays in that tab, and the company's program behind them
 
 ## Email
 

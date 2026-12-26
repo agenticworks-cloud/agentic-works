@@ -585,7 +585,7 @@ test('mention, channelAnswered: one found only after he wrote later in the chann
   };
   const answered = (id, time, alive = true) => { t.n.channelAnswered(key, id, hm(time), () => alive); return rows(); };
   t.n.signedIn('me');
-  assert.deepStrictEqual([found('p1', '09:00'), answered('p1', '10:30')], [[hm('09:00')], []]);
+  assert.deepStrictEqual([found('p1', '09:00'), answered('p1', '10:30'), 'missed' in t.store.get(key)], [[hm('09:00')], [], false]);
   assert.deepStrictEqual(found('r1', '10:00', 'p1'), [], 'in the thread he wrote in');
   assert.deepStrictEqual(found('p2', '10:10'), [hm('10:10')], 'in another');
   assert.deepStrictEqual(found('p2', '10:10'), [hm('10:10')], 'the same one, found by another window');
@@ -608,4 +608,215 @@ test('mention, channelAnswered: one found only after he wrote later in the chann
   // a mark left of another mention says nothing of this one's thread
   t.other.put({ key, missed: { id: 'p0', mine: hm('10:59') } });
   assert.deepStrictEqual([rows(), found('r6', '10:52', 'p6')], [[], []]);
+});
+
+// ---- What a row was for before a message that a rule of his own words let go (note 612)
+const hm = (time) => `2026-11-17T${time}:00Z`;
+const KEYS = { oneOnOne: 'chat:oneOnOne', group: 'chat:group', channel: 'channel:T/C' };
+/** A record whose newest message, `n` at 11:00, his own rule let go, with those of `list` ([id, time, more]) before it. */
+const under = (kind, list, o) => {
+  const channel = kind === 'channel', k = kind === 'oneOnOne' ? 'theirs' : 'mention', of = (id, time) => ({ [k]: fact(id, time, channel ? { postId: id } : null) });
+  const before = list.map(([id, time, more]) => ({ ...of(id, hm(time)), verdict: null, asked: null, missed: null, ...(channel ? { mine: null, read: null, tldr: null } : null), ...more }));
+  return { key: KEYS[kind], kind, id: channel ? 'C' : kind, ...(channel ? { teamId: 'T' } : null), name: kind, hidden: false, ...of('n', SENT), verdict: NO(SENT, 'yourRule'), before, ...o };
+};
+const asks = (time) => ({ verdict: JUDGED(true, hm(time)) }), unsure = (time) => ({ verdict: JUDGED(null, hm(time)) });
+/** A check with the filter on and these records in its folder. */
+const checked = (records, o) => { const t = setup({ foldOn: () => true, ...o }); t.n.signedIn('me'); for (const r of records) t.other.put(r); t.n.render(); return t; };
+const upAt = (t) => t.view().rows.map((r) => r.at);
+const beforeOf = (t, kind) => t.store.get(KEYS[kind]).before || [];
+
+test('the filter off, a row goes by its newest message, whatever his own rule let go', () => {
+  let on = true;
+  const t = checked([under('group', [['a', '10:00', asks('10:00')]])], { foldOn: () => on });
+  assert.deepStrictEqual(upAt(t), [hm('10:00')]);
+  on = false; t.n.render();
+  assert.deepStrictEqual(upAt(t), [SENT]);
+});
+
+test('a row from before, read, leaves at once, and with it the message his own rule let go', () => {
+  const t = checked([under('group', [['a', '10:00', unsure('10:00')]])]);
+  assert.deepStrictEqual(upAt(t), [hm('10:00')]);
+  t.n.read('group', READ);
+  assert.deepStrictEqual(shownKeys(t.view()), [[], []]);
+  // a channel's, with an FYI between them that is in the fold again once both have gone
+  const read = (time, verdict) => ({ verdict, read: hm(time) }), list = [['f', '10:30', read('10:30', NO(hm('10:30'), 'fyi'))], ['a', '10:00', read('10:00', JUDGED(null, hm('10:00')))]];
+  assert.deepStrictEqual(shownKeys(checked([under('channel', list, { read: SENT })]).view()), [[], []]);
+});
+
+test("a row from before is counted by its own verdict", () => {
+  const counts = mkCounts(), t = checked([under('group', [['a', '10:00']])], { counts });
+  t.n.keepTldr(KEYS.group, TL(SENT), () => true, JUDGED(true, hm('10:00'), { at: new Date(NOW).toISOString() }));
+  assert.deepStrictEqual([counts.total('teams.groupMention.up'), counts.total('teams.groupMention.down.yourRule')], [1, 0]);
+});
+
+test("a run for a row from before is claimed by its own message and the newest: one of its own, and one more for talk since", () => {
+  const t = checked([under('group', [['a', '10:00']])]);
+  assert.deepStrictEqual(t.n.tldrWanted().map((i) => [i.through, i.reasonId, i.at, i.talk]), [['a n', 'a', hm('10:00'), false]]);
+  t.other.put({ key: KEYS.group, theirs: fact('w', hm('11:30')) });
+  assert.deepStrictEqual(t.n.tldrWanted().map((i) => i.through), ['a w']);
+});
+
+test('judge: what the row was for before is what the folder has, also when one more came as the chat was read', () => {
+  const say = (id, time) => ({ id, messageType: 'message', createdDateTime: hm(time), from: ben, body: { content: 'x' } });
+  const t = checked([Object.assign({}, REC, { theirs: fact('b', hm('10:50')), before: [{ theirs: fact('a', hm('10:40')), verdict: null, asked: null, missed: null }] })]);
+  t.n.judge({ id: 'd', chatType: 'oneOnOne', members: [], viewpoint: {}, lastMessagePreview: say('x', '11:00') }, ['y', 'x', 'b', 'a'].map((id, i) => say(id, ['11:05', '11:00', '10:50', '10:40'][i])), 'me', () => true);
+  const r = t.store.get('chat:d');
+  assert.deepStrictEqual([r.theirs.id, r.before.map((e) => e.theirs.id)], ['y', ['b', 'a']]);
+});
+
+test("a channel's mentions from before are read and answered each in its own thread", () => {
+  const made = () => checked([under('channel', [['x', '10:30', unsure('10:30')], ['p', '10:00', asks('10:00')]])]);
+  const t = made(), its = (k) => beforeOf(t, 'channel').map((e) => [e.mention.id, e[k]]), shows = (id) => t.n.channelShown(KEYS.channel, (m) => m.postId === id);
+  shows('p');
+  assert.deepStrictEqual([its('read'), t.store.get(KEYS.channel).read], [[['x', null], ['p', hm('10:00')]], null]);
+  const views = t.views.length;
+  shows('p'); shows('elsewhere');
+  assert.strictEqual(t.views.length, views, 'read already, or not there: nothing to do');
+  /** What each has once the pass has read the thread of `id`: his newest there or as a post, and his newest post. */
+  const passed = (u, id, time, post = null) => { u.n.channelAnswered(KEYS.channel, id, hm(time), () => true, post && hm(post)); return beforeOf(u, 'channel').map((e) => [e.mention.id, e.mine]); };
+  const posted = [['x', hm('10:05')], ['p', hm('10:05')]];
+  assert.deepStrictEqual(passed(t, 'x', '10:05', '10:05'), posted, 'a post is for each');
+  assert.deepStrictEqual(passed(t, 'x', '10:03', '10:03'), posted, 'an older one, of a pass before');
+  assert.deepStrictEqual(passed(made(), 'x', '10:30'), [['x', hm('10:30')], ['p', null]], 'in its thread, as it came: for that one alone');
+  assert.deepStrictEqual(passed(made(), 'x', '10:30', '10:05'), [['x', hm('10:30')]], 'and a post before that: both are answered');
+  /** What the record says he has answered: each from before, the channel, and the one his rule had let go. */
+  const has = (u) => { const { mine, aside } = u.store.get(KEYS.channel); return [beforeOf(u, 'channel').map((e) => [e.mention.id, e.mine]), mine, aside]; };
+  const sends = (u, postId) => { u.n.answered({ kind: postId ? 'reply' : 'channel', teamId: 'T', channelId: 'C', postId }, hm('11:30')); return has(u); };
+  const none = [['x', null], ['p', null]], when = hm('11:30');
+  assert.deepStrictEqual(['p', 'x', 'elsewhere', 'n'].map((id) => sends(made(), id)), [[[['x', null], ['p', when]], null, undefined], [[['x', when], ['p', null]], null, undefined],
+    [none, null, undefined], [none, null, { id: 'n', mine: when }]], 'a reply in each thread');
+  assert.deepStrictEqual(sends(made(), null), [[['x', when]], when, undefined], 'a post answers them all: the newest says so');
+  const read = made();
+  read.n.channelAnswered(KEYS.channel, 'n', when, () => true);
+  assert.deepStrictEqual(has(read), [none, null, { id: 'n', mine: when }], "as the channel's pass reads it");
+  // the thread of the row's own message, with nothing let go: his answer to it, as ever
+  const u = checked([{ ...under('channel', []), verdict: JUDGED(true, SENT) }]);
+  assert.deepStrictEqual(upAt(u), [SENT]);
+  assert.deepStrictEqual([sends(u, 'n'), upAt(u), 'aside' in u.store.get(KEYS.channel)], [[[], when, undefined], [], false]);
+});
+
+test("channelAnswered: a reply is noted for each mention from before in that thread, whichever of them the pass checked", () => {
+  // x and p are in p's thread, q in its own; the record's own, n, is in its own or in p's
+  const made = (postId) => checked([under('channel', [['x', '10:30', { mention: fact('x', hm('10:30'), { postId: 'p' }) }], ['q', '10:20'], ['p', '10:00', asks('10:00')]], postId && { mention: fact('n', SENT, { postId }) })]);
+  const noted = (t, id, time, post = null) => { t.n.channelAnswered(KEYS.channel, id, hm(time), () => true, post && hm(post)); return ['x', 'q', 'p'].map((of) => (beforeOf(t, 'channel').find((e) => e.mention.id === of) || {}).mine); };
+  const when = hm('10:10');
+  assert.deepStrictEqual(noted(made(), 'x', '10:10'), [when, null, when], 'the pass checked the later one');
+  assert.deepStrictEqual(noted(made(), 'p', '10:10'), [when, null, when], 'or the earlier');
+  assert.deepStrictEqual(noted(made(), 'q', '10:10'), [null, when, null], 'the one in a thread of its own');
+  assert.deepStrictEqual(noted(made('p'), 'n', '10:10'), [when, null, when], "or the record's own, in that thread");
+  assert.deepStrictEqual(noted(made(), 'n', '10:10'), [null, null, null], 'in another');
+  assert.deepStrictEqual(noted(made(), 'gone', '10:10'), [null, null, null], 'one the record has no more');
+  assert.deepStrictEqual(noted(made(), 'x', '10:10', '10:05'), [when, hm('10:05'), when], 'and his newest post, for the others');
+  // nothing is noted for the record's own then, nor does a mark of how far he had written when that was found go
+  const t = made(), missed = { id: 'n', mine: hm('11:40') }, u = checked([under('channel', [['x', '10:30', unsure('10:30')]], { verdict: JUDGED(true, SENT), mine: hm('11:40'), missed })]);
+  noted(t, 'x', '10:10'); noted(u, 'x', '11:50'); u.n.render();
+  assert.deepStrictEqual(['aside' in t.store.get(KEYS.channel), u.store.get(KEYS.channel).missed, upAt(u)], [false, missed, [SENT]]);
+});
+
+test('channelAnswered: a check that ends once its message has gone, or the whole record, changes nothing, and nothing is logged', () => {
+  const left = [['a', '10:00', asks('10:00')]], gone = { key: KEYS.channel, gone: ['n'] };
+  for (const [told, records] of [['no record', []], ['its only mention', [under('channel', []), gone]], ['with one from before', [under('channel', left, { verdict: null }), gone]],
+    ['with a newer one too', [under('channel', left, { verdict: null }), { ...gone, mention: fact('o', hm('11:20'), { postId: 'o' }) }]]]) {
+    const t = checked(records), had = t.store.get(KEYS.channel);
+    t.n.channelAnswered(KEYS.channel, 'n', hm('11:30'), () => true);
+    assert.deepStrictEqual([t.store.get(KEYS.channel), t.logged], [had, []], told);
+  }
+});
+
+test("channelAnswered: what he wrote in a mention's thread before that came counts as with no rule, unless it may be his answer to one there that his rule had let go", () => {
+  const two = { ...under('channel', [['x', '10:30', unsure('10:30')]]), verdict: JUDGED(true, SENT) }, key = KEYS.channel;
+  const own = (time, o) => ({ key, kind: 'channel', id: 'C', teamId: 'T', verdict: NO(hm(time), 'yourRule'), ...o });
+  for (const id of ['n', 'x']) {   // the record's own mention, and one from before it
+    const there = (time, postId = id) => own(time, { mention: fact('l', hm(time), { postId }) }), more = (time, postId = id) => own(time, { mention: fact('k', hm(time), { postId }), verdict: null });
+    // the same with another there at `time` that it has from before
+    const twoAnd = (time) => ({ ...two, before: two.before.concat({ ...two.before[0], mention: more(time).mention, verdict: null }) });
+    for (const [told, records, counts] of [
+      ['none let go', [two], true],
+      ['one there, before he wrote', [there('10:10'), two], false],
+      ['one there, as he wrote', [there('10:20'), two], false],
+      ['one there, after he wrote', [there('10:25'), two], true],
+      ['two, the later in another thread', [there('10:10'), there('10:15', 'l'), two], false],
+      ['one in another thread', [there('10:10', 'l'), two], true],
+      ["one whose thread the record didn't have any more", [two, own('10:10')], false],
+      ['one there that he said Needs me for since', [there('10:10'), two, { key, held: hm('10:10') }], true],
+      ['one there, and another there after it', [there('10:10'), more('10:15'), two], true],
+      ['that as he wrote', [there('10:10'), more('10:20'), two], true],
+      ['that after he wrote', [there('10:10'), more('10:25'), two], false],
+      ['that in another thread', [there('10:10'), more('10:15', 'k'), two], false],
+      ['that before it', [there('10:10'), twoAnd('10:05')], false],
+      ['that between two', [there('10:10'), there('10:18'), twoAnd('10:15')], false],
+      ['that after one of no known thread', [more('10:15'), two, own('10:10')], true],
+    ]) {
+      for (const post of [null, hm('10:05')]) {   // his newest post, before what he wrote there
+        const t = checked(records);
+        t.n.channelAnswered(key, id, hm('10:20'), () => true, post);
+        const { mine, before } = t.store.get(key);
+        assert.strictEqual(id === 'n' ? mine : before.find((e) => e.mention.id === id).mine, counts ? hm('10:20') : post, `${id}: ${told}`);
+      }
+    }
+  }
+});
+
+test("channelsToCheck: the row's own message; with one in the fold by his own rule, the newest before that too, while it waits", () => {
+  // (a chat's go with its own reads)
+  const ids = (list, o) => checked([under('channel', list, o), under('group', list, o)]).n.channelsToCheck().map((c) => c.messageId);
+  const fyi = (id, time, o) => [id, time, { verdict: NO(hm(time), 'fyi'), ...o }], ask = ['a', '10:00', asks('10:00')];
+  assert.deepStrictEqual([ids([]), ids([fyi('f', '10:00')]), ids([fyi('g', '10:30'), fyi('f', '10:00')]), ids([ask])], [['n'], ['n', 'f'], ['n', 'g'], ['a']]);
+  assert.deepStrictEqual(ids([fyi('f', '10:00', { mine: hm('10:10') })]), ['n'], 'answered');
+  const read = { aside: { id: 'n', done: SENT } }, done = { mine: hm('10:40') };
+  assert.deepStrictEqual([ids([fyi('f', '10:00')], read), ids([fyi('g', '10:30', done), fyi('f', '10:00')]), ids([fyi('f', '10:00', done)], read)], [['f'], ['n', 'f'], []], 'the one from before, once he is done with the newest; nothing in Needs you any more');
+  assert.deepStrictEqual(ids([fyi('f', '10:00')], { verdict: NO(SENT, 'passing') }), ['n'], 'in the fold by no rule of his');
+  const [, was] = checked([under('channel', [fyi('f', '10:00')])]).n.channelsToCheck();
+  assert.deepStrictEqual(was, { key: KEYS.channel, teamId: 'T', channelId: 'C', messageId: 'f', replyToId: null, postId: 'f', time: hm('10:00') });
+});
+
+test("a channel's row from before a message his own rule let go is counted, brought back and cleared with all by its own verdict, and leaves by what he did with it", () => {
+  const fyi = ['f', '10:00', { verdict: { ...NO(hm('10:00'), 'fyi'), by: 'codex' } }];
+  const play = (list) => { const counts = mkCounts(), t = checked([under('channel', list)], { counts }); return [t, (...names) => names.map((name) => counts.total(`teams.channelMention.${name}`))]; };
+  const reads = (t, id) => t.n.channelShown(KEYS.channel, (m) => m.postId === id), sends = (t, postId) => t.n.answered({ kind: 'reply', teamId: 'T', channelId: 'C', postId }, hm('11:30'));
+  const folded = (t) => t.view().folded.map((r) => [r.at, r.preview]);
+  // an ask, answered in its own thread; then the newest, read
+  const [t, had] = play([['a', '10:00', asks('10:00')]]);
+  assert.deepStrictEqual([upAt(t), had('up', 'down')], [[hm('10:00')], [1, 0]]);
+  sends(t, 'a');
+  assert.deepStrictEqual([upAt(t), folded(t), had('answered.up', 'answered.fold', 'down.yourRule')], [[], [[SENT, 'by your rule']], [1, 0, 1]]);
+  reads(t, 'n');
+  assert.deepStrictEqual([shownKeys(t.view()), had('read.fold', 'read.up', 'answered')], [[[], []], [1, 0, 1]]);
+  // an FYI, in the fold again once the newest is read: brought back, and answered
+  const [u, its] = play([fyi]);
+  reads(u, 'n');
+  assert.deepStrictEqual([folded(u), its('read.fold', 'codex.down.fyi', 'down.yourRule')], [[[hm('10:00'), 'an FYI']], [1, 1, 1]]);
+  u.n.needsMe(KEYS.channel, hm('10:00'));
+  assert.deepStrictEqual([upAt(u), its('codex.back', 'back')], [[hm('10:00')], [1, 0]]);
+  sends(u, 'f');
+  assert.deepStrictEqual([shownKeys(u.view()), its('answered.up', 'answered.fold', 'read')], [[[], []], [1, 0, 1]]);
+  // or cleared, with all there
+  const [v, left] = play([fyi]);
+  reads(v, 'n');
+  assert.deepStrictEqual([v.n.clearAll(v.view().folded.map(({ key, at }) => ({ key, at }))), shownKeys(v.view()), left('cleared.fold', 'read.fold')], [[KEYS.channel], [[], []], [1, 1]]);
+});
+
+test('Clear, on a row from before that a Clear had once covered unseen (missed): it goes', () => {
+  const t = checked([under('group', [['a', '10:00', { missed: { id: 'a', cleared: hm('10:30') } }]], { cleared: hm('10:30') })]);
+  assert.deepStrictEqual(upAt(t), [hm('10:00')]);
+  t.n.clear(KEYS.group, hm('10:00'));
+  assert.deepStrictEqual(shownKeys(t.view()), [[], [KEYS.group]], 'what his rule let go since is still in the fold');
+});
+
+test("Clear, on what his own rule let go: a chat is cleared as far, as by any Clear; in a channel, that message alone", () => {
+  for (const kind of Object.keys(KEYS)) {
+    const t = checked([under(kind, [])]);
+    assert.strictEqual(t.n.clear(KEYS[kind], SENT), true, kind);
+    const { cleared, aside } = t.store.get(KEYS[kind]);
+    assert.deepStrictEqual([shownKeys(t.view()), cleared, aside], kind === 'channel' ? [[[], []], null, { id: 'n', cleared: SENT }] : [[[], []], SENT, undefined], kind);
+  }
+});
+
+test('missed: an @mention that his own rule had let go was known, so a Clear over it missed nothing; one the record alone had was not drawn', () => {
+  const say = (id, time) => ({ id, messageType: 'message', createdDateTime: hm(time), from: ben, body: { content: '@Sean' }, mentions: [{ mentioned: { user: { id: 'me' } } }] });
+  const list = [say('a', '10:00'), say('n', '11:00')], missed = (t, more = []) => t.n.missed(KEYS.group, hm('10:00'), list.concat(more), 'me', () => true);
+  const over = (o) => checked([under('group', [['a', '10:00', asks('10:00')]], { cleared: hm('11:30'), ...o })]);
+  assert.deepStrictEqual([missed(over()), missed(over({ verdict: null }))], [false, true]);
+  const t = over();
+  assert.deepStrictEqual([missed(t, [say('late', '11:10')]), upAt(t)], [true, [hm('11:10')]], 'one after it');
 });

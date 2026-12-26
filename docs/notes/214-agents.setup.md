@@ -165,22 +165,29 @@ own that shares the rest of `~/.claude` through links. It runs the
 `claude` the tabs run, off Bedrock and Vertex even if
 `~/.claude/settings.json` says otherwise; on Linux and macOS the line it
 types names the folder itself, so a shell's own `CLAUDE_CONFIG_DIR` can't
-send the login elsewhere. Sign in in the browser, a company's SSO
+send the login elsewhere. Signing a folder of its own in, or out with
+**Remove**, leaves the login of `claude` in a terminal as it is, a Console
+account included. Sign in in the browser, a company's SSO
 included ([which window it opens in](230-profiles.how-a-tab-connects.md#where-a-sign-in-opens)).
 Perch notices when the login lands, and refuses another account's.
 A tab on a sign-in with no login holds its message and offers **Sign
 In**; send the message again once it lands. The footer then shows that
-login's windows (5-hour, weekly), which open the usage panel.
+login's windows (5-hour, weekly), which open the usage panel. The tab
+runs on that login: a key, a token or a Console account
+(`ANTHROPIC_PROFILE`) named in `~/.claude/settings.json` or exported is
+for `claude` in a terminal.
 
 ### Claude, an Anthropic API key
 
 Add → **Anthropic API key**: paste the key. It is checked with
 Anthropic, then kept in a file of the profile's own, readable by you
 alone. The key Connect Claude saves, in
-`~/.config/agentic-works/anthropic-key`, is a profile too. A tab on it
-runs on that key alone: an exported token, `ANTHROPIC_BASE_URL`, another
-cloud's switch or an `apiKeyHelper` in `~/.claude/settings.json` doesn't
-change where it goes.
+`~/.config/agentic-works/anthropic-key`, is a profile too. A new key
+saved for the profile, there or in **Change…**, reaches its open tabs
+with their next message. A tab on it runs on that key alone: another key
+or token, exported or named in `~/.claude/settings.json`, isn't used in
+its place, and `ANTHROPIC_BASE_URL`, another cloud's switch or an
+`apiKeyHelper` there doesn't change where it goes.
 
 ### Claude, Amazon Bedrock
 
@@ -203,7 +210,18 @@ out the region's prefix (`claude-opus-4-8`, not
 
 An open tab restarts for a change with its next message, and its model
 menu follows. Names in a file that also sets up a gateway or another
-cloud are for that, and Bedrock tabs take none of them.
+cloud are for that, and Bedrock tabs take none of them. Nor does any tab
+off a gateway take names exported beside that gateway's address. With
+Bedrock's switch (`CLAUDE_CODE_USE_BEDROCK`) on beside that address or
+cloud, though, `claude` goes to Bedrock, and the names are Bedrock's.
+
+Request headers set for `claude` in a terminal
+(`ANTHROPIC_CUSTOM_HEADERS`, in that file or exported) go with a Bedrock
+tab's requests only when that `claude` is on Bedrock too. Amazon
+Bedrock's own, such as a guardrail's
+(`X-Amzn-Bedrock-GuardrailIdentifier`), always do
+([note 213](213-agents.quality-and-open-work.md), *Backend-correct
+tabs*, 11).
 
 ### Claude, through a gateway
 
@@ -216,6 +234,8 @@ export ANTHROPIC_BASE_URL=https://gateway.example/llm-api
 export ANTHROPIC_AUTH_TOKEN=…        # or ANTHROPIC_API_KEY
 export ANTHROPIC_MODEL=…             # optional: the gateway's model names
 export ANTHROPIC_DEFAULT_OPUS_MODEL=…
+export ANTHROPIC_CUSTOM_HEADERS="x-team: acme
+x-project: demo"                     # optional: request headers, one a line
 ```
 
 A company's install comes with the company's gateway profile, on
@@ -227,11 +247,17 @@ the key and, folded away, the model names, checked with the gateway
 before it is saved. `Agents: New Claude Tab on the Gateway` opens a tab
 on the window's gateway. A tab whose file is missing or incomplete
 holds its first message and offers **Open the File**. Nothing is
-written to `~/.claude/settings.json`; the token stays in its file.
-Under a remote the file lives on the remote. The model menu is the
-gateway's list, else the file's names; the line under each answer says
-which model the gateway actually used and what it charged or, with `≈`,
-what the tokens come to at list prices.
+written to `~/.claude/settings.json`, and a key named there, or an
+`apiKeyHelper`'s, doesn't go to the gateway. Nor do request headers
+(`ANTHROPIC_CUSTOM_HEADERS`), unless that file, or an export, sets up the
+same gateway's address beside them: a header the gateway needs goes in
+the gateway's own file. The token stays in its file, but for a copy only
+you can read that a tab's process is given while it runs
+([note 213](213-agents.quality-and-open-work.md), *Backend-correct
+tabs*, 9). Under a remote the file lives on the remote. The model menu is
+the gateway's list, else the file's names; the line under each answer
+says which model the gateway actually used and what it charged or, with
+`≈`, what the tokens come to at list prices.
 
 ### Codex, ChatGPT login
 

@@ -30,8 +30,13 @@ assert.deepStrictEqual(COPIES, [
   '.cache/agentic-works/chat-names.teams',
 ]);
 
+// Claude's settings with a key in them, one file for each process: of a window that was killed, just written, and of one
+// that still runs (this test's parent, for one)
+const KEYS = path.join('.cache', 'agentic-works', 'launches'), ENDED = spawnSync(process.execPath, ['-e', '']).pid;
+const LEFT = path.join(KEYS, `${ENDED}-0a0a0a0a0a0a0a0a.json`), IN_USE = path.join(KEYS, `${process.ppid}-0b0b0b0b0b0b0b0b.json`);
+
 // A temp home with the own skill (its ~/.agents copy edited), a company skill, the current files and the lists of what
-// needs him, two files beside them, and the secret check's program and entries.
+// needs him, two files beside them, Claude's settings with a key, and the secret check's program and entries.
 function setup() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-uninstall-'));
   temps.push(home);
@@ -44,6 +49,7 @@ function setup() {
   for (const c of COPIES) put(path.join(home, c), '# a copy\n');
   put(path.join(home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira'), 'issue\n');
   put(path.join(home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams'), 'chat\n');
+  for (const f of [LEFT, IN_USE]) put(path.join(home, f), '{"env":{"ANTHROPIC_API_KEY":"sk-ant-made-up"}}');
   const { dir, file } = secret.paths({ HOME: home });
   secret.installProgram({ dir, srcDir: path.join(root, 'parts', 'agents', 'src') });
   secret.installEntries({ file, node: process.execPath, dir });
@@ -83,6 +89,7 @@ function fillOld(home) {
   assert.ok(exists(path.join(s.home, '.claude', 'skills', 'acme-tool', 'SKILL.md')), 'the company skill stays');
   assert.ok(exists(path.join(s.home, RECORD)), 'the company record stays');
   for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
+  assert.deepStrictEqual([exists(path.join(s.home, LEFT)), exists(path.join(s.home, IN_USE))], [false, true], 'a key that was left behind is gone; one in use stays');
   assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira')), 'files beside the copies stay');
   assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams')));
 
@@ -171,6 +178,7 @@ for (const older of [false, true]) {
   const logs = [];
   uninstallAll({ home: s.home, env: { HOME: s.home, USERPROFILE: s.home }, log: (l) => logs.push(l) });
   assert.ok(!exists(s.dir), 'the secret check went');
+  assert.deepStrictEqual([exists(path.join(s.home, LEFT)), exists(path.join(s.home, IN_USE))], [false, true], 'the key left in the home it was given');
   assert.ok(!fs.readFileSync(s.file, 'utf8').includes('secretHook.js'), 'its entries went');
   assert.ok(!exists(path.join(s.home, '.claude', 'skills', 'agentic-works-items')), 'the own skill went');
   for (const c of COPIES.filter((c) => c !== '.cache/agentic-works/current.jira')) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);

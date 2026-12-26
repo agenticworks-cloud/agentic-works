@@ -712,7 +712,7 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   const aside = pd.getElementById('details');
   const heading = () => aside.querySelector('.detailsTitle').textContent;
   const D = (id, name, done = false, details = `<p>${id} text</p>`) => ({ id, name, done, waiting: '', details });
-  assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id), ['steps', 'details'], 'the details after the steps: under them when narrow');
+  assert.deepStrictEqual([...pd.querySelector('.layout').children].map((e) => e.id || e.firstElementChild.id), ['steps', 'details'], 'the details after the steps: under them when narrow');
   assert.ok(!shown(aside), 'no state yet: no details');
   const three = (o = {}) => st({ steps: [D('github', 'Sign in to GitHub', true, '<p>github text <a href="https://cli.github.com/">cli.github.com</a></p>'),
     { ...D('tool:docs', o.docsName || 'Connect Example Docs', !!o.docsDone, '<p>docs text</p>'), tool: 'docs' }, D('parts', 'Choose your parts')] });
@@ -870,6 +870,30 @@ assert.ok(!d.querySelectorAll('input[type=password]').length || [...d.querySelec
   p = fresh([GITHUB, done(DOCS), MAIL]);
   p.show(done(DOCS), MAIL);
   assert.deepStrictEqual([p.opened(), p.went, p.at('tool:mail').contains(p.focus())], [['tool:mail'], [], false]);
+}
+
+// ---- "I'm done for now": a link under the steps while one is left, whichever is open, and for nothing before the first state
+{
+  const LATER = "I'm done for now. I'll do the rest later.";
+  const sent = [];
+  const page = new JSDOM(html, { runScripts: 'dangerously', virtualConsole, beforeParse(v) { v.acquireVsCodeApi = () => ({ postMessage: (m) => sent.push(m) }); } }).window;
+  const show = (...steps) => page.dispatchEvent(new page.MessageEvent('message', { data: { type: 'state', state: st({ steps }) } }));
+  const link = [...page.document.querySelectorAll('button.link')].find((b) => b.textContent === LATER);
+  const inSight = () => { for (let e = link; e; e = e.parentElement) if (e.hidden) return false; return true; };
+  assert.strictEqual(inSight(), false, 'no steps yet');
+  show(S('github', 'Sign in to GitHub'), S('parts', 'Choose your parts'));
+  assert.strictEqual(inSight(), true, 'a first run, nothing done');
+  show(S('github', 'Sign in to GitHub', true), S('parts', 'Choose your parts'));
+  assert.strictEqual(inSight(), true, 'one done, one left');
+  assert.ok(page.document.getElementById('steps').compareDocumentPosition(link) & page.Node.DOCUMENT_POSITION_FOLLOWING, 'under the steps');
+  assert.ok(link.compareDocumentPosition(page.document.getElementById('details')) & page.Node.DOCUMENT_POSITION_FOLLOWING, 'and before the details, which go below in a narrow window');
+  sent.length = 0;
+  link.click();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(sent)), [{ type: 'doneForNow' }]);
+  show(S('github', 'Sign in to GitHub', true), S('parts', 'Choose your parts', true));
+  assert.strictEqual(inSight(), false, 'none left: nothing to put off');
+  show(S('github', 'Sign in to GitHub'), S('parts', 'Choose your parts', true));
+  assert.strictEqual(inSight(), true, 'one to do again');
 }
 
 console.log('getStartedPage.test.js passed');

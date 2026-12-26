@@ -2,8 +2,8 @@
 // A gateway: an Anthropic-compatible endpoint that Claude Code reaches through its environment (ANTHROPIC_BASE_URL and a
 // token), as a company's LLM proxy is. The variables live in a file of the user's, in the form a shell reads
 // (`export KEY=VALUE`), so the same file serves a terminal launcher and perch. A tab on the gateway runs its Claude Code
-// process with those variables added; nothing is written to Claude Code's settings, and the token is never in a file of
-// perch's. No VS Code dependency.
+// process with those variables, in its environment and as settings of its own (a file that goes with the process:
+// settingsFile.js); nothing is written to ~/.claude/settings.json. No VS Code dependency.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -59,26 +59,39 @@ function tildePath(p, home = os.homedir(), paths = path) {
 /** Where the file is: the setting, or the default. */
 function gatewayFile(setting, home) { return expandHome(setting || DEFAULT_FILE, home); }
 
+/** An assignment in a shell-style env file, `export K=V` or `K=V`: its name, and what its line has after the `=`. */
+const ASSIGNMENT = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+
 /**
- * The assignments in a shell-style env file. `export K=V` and `K=V`; a value may be in single or double quotes, and an
- * unquoted one ends at a `#`. Lines that are not assignments are passed over, so a comment or a stray command breaks nothing.
- * @returns {Record<string,string>}
+ * The assignments in a shell-style env file, each with its lines' numbers, `from` to `to`. A value may be in single or
+ * double quotes, and go on in them over the next lines, as request headers do, one a line; an unquoted one ends at a `#`.
+ * A quote not closed before the next assignment is a slip: its line is read alone, so that it costs no other variable.
+ * Lines that are not assignments are passed over, so a comment or a stray command breaks nothing.
+ * @returns {{ name: string, value: string, from: number, to: number }[]}
  */
-function parseEnvFile(text) {
-  const vars = {};
-  for (const raw of String(text || '').split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+function assignments(text) {
+  const lines = String(text || '').split('\n').map((l) => l.replace(/\r$/, '')), found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = ASSIGNMENT.exec(lines[i]);
     if (!m) continue;
-    let v = m[2].trim();
-    const quoted = /^"([^"]*)"|^'([^']*)'/.exec(v);   // what follows a closing quote is a comment, or nothing a shell would keep
-    if (quoted) v = quoted[1] !== undefined ? quoted[1] : quoted[2];
-    else { const hash = v.search(/\s#/); if (hash >= 0) v = v.slice(0, hash).trim(); }
-    vars[m[1]] = v;
+    const from = i, rest = m[2].trim(), quote = /^["']/.test(rest) ? rest[0] : '';
+    if (quote) {
+      let inside = m[2].trimStart().slice(1), to = i;
+      while (!inside.includes(quote) && to + 1 < lines.length && !ASSIGNMENT.test(lines[to + 1])) inside += '\n' + lines[++to];
+      if (inside.includes(quote)) {   // what follows a closing quote is a comment, or nothing a shell would keep
+        found.push({ name: m[1], value: inside.slice(0, inside.indexOf(quote)), from, to });
+        i = to;
+        continue;
+      }
+    }
+    const hash = rest.search(/\s#/);
+    found.push({ name: m[1], value: hash >= 0 ? rest.slice(0, hash).trim() : rest, from, to: from });
   }
-  return vars;
+  return found;
 }
+
+/** The variables a shell-style env file sets (assignments); of a name set twice, the last. @returns {Record<string,string>} */
+function parseEnvFile(text) { return Object.fromEntries(assignments(text).map((a) => [a.name, a.value])); }
 
 /**
  * The gateway as the file describes it.
@@ -113,46 +126,57 @@ function cloudSwitches(bedrock) {
 
 /** Claude Code's claude.ai token: Agentic Works only ever sets it to ''. */
 const OAUTH_VAR = 'CLAUDE_CODE_OAUTH_TOKEN';
+/** The variables that hold a key or a token Claude Code signs in with. */
+const CREDENTIAL_VARS = [...TOKEN_VARS, OAUTH_VAR];
 
 /**
  * The variables a tab's process is given: the file's, and every cloud turned off unless the file says otherwise, since a
- * gateway speaks the Anthropic protocol. The token variable the file does not set is blanked, and claude.ai's token
- * always is: the relay forwards every header unchanged, so an exported key or token would ride along to the gateway.
+ * gateway speaks the Anthropic protocol. No other key or token may ride along, as the relay forwards every header
+ * unchanged: claude.ai's token is blanked, and so is the key's or the token's variable, where the file has the other alone.
+ * A token isn't given as the key too: each command, hook and MCP server of the tab has these variables, and one that knows
+ * the key's and not the address would send Anthropic the token.
  */
 function gatewayEnv(vars) {
   const v = vars || {};
-  const env = Object.assign({}, NO_CLOUD, v);
-  for (const k of TOKEN_VARS) if (!v[k]) env[k] = '';
-  env[OAUTH_VAR] = '';
-  return env;
+  return Object.assign({}, NO_CLOUD, v, { ANTHROPIC_AUTH_TOKEN: v.ANTHROPIC_AUTH_TOKEN || '', ANTHROPIC_API_KEY: v.ANTHROPIC_API_KEY || '', [OAUTH_VAR]: '' });
 }
 
 /**
  * The same variables as settings for that one process (the SDK's `settings`, Claude Code's --settings). Claude Code applies
  * the `env` block of ~/.claude/settings.json over a process's environment, so a window set to API / Bedrock there
- * (CLAUDE_CODE_USE_BEDROCK=1) would send a gateway tab to Bedrock whatever its environment said; settings given on the
- * command line are applied over the user's, and put the gateway's variables back on top. The token is left out: these
- * settings are an argument of the process, which other users of the machine can read, and the environment carries it.
- * A blanked token is no secret, and is kept, so settings.json cannot set it either. `baseUrl` is where the process is to
- * send its requests (the relay), in place of the file's.
- * @returns {{ env: Record<string,string> }}
+ * (CLAUDE_CODE_USE_BEDROCK=1) would send a gateway tab to Bedrock whatever its environment said, and a key or a token
+ * there would go to the gateway in place of the file's; settings given on the command line are applied over the user's,
+ * and put the gateway's variables back on top, its token among them (settingsFile.js keeps it out of the process's
+ * arguments). An apiKeyHelper there would send its key beside that token: cleared. Where the file has a token alone, one of
+ * the tab's own takes its place, and prints that token: beside a blank key Claude Code would send one its own /login saved,
+ * and a helper goes before that. `baseUrl` is where the process is to send its requests (the relay), in place of the file's.
+ * @param {Record<string,string>} env  the variables the tab's process is given (gatewayEnv)
+ * @returns {{ env: Record<string,string>, apiKeyHelper: string }}
  */
-function gatewaySettings(env, baseUrl) {
-  const out = {};
-  for (const [k, v] of Object.entries(env || {})) if (typeof v === 'string' && (v === '' || !(TOKEN_VARS.includes(k) || k === OAUTH_VAR))) out[k] = v;
-  if (baseUrl) out[URL_VAR] = baseUrl;
-  return { env: out };
+function gatewaySettings(env, baseUrl, platform = process.platform) {
+  const { ANTHROPIC_AUTH_TOKEN: token, ANTHROPIC_API_KEY: key } = env || {};
+  return { env: Object.assign({}, env, baseUrl ? { [URL_VAR]: baseUrl } : {}), apiKeyHelper: token && !key ? printToken(platform) : '' };
 }
 
+/** A command that prints the token in its environment, for the shell Claude Code runs a helper with: sh, or cmd.exe. */
+function printToken(platform) { return platform === 'win32' ? 'echo %ANTHROPIC_AUTH_TOKEN%' : 'printf %s "$ANTHROPIC_AUTH_TOKEN"'; }
+
 /**
- * What a pinned gateway also sets in settings.json and a tab off it must not keep: the model slots, which name the
- * gateway's own models (a gateway's login script may point the Opus, Sonnet, Haiku and Fable slots at its routes) that
- * the subscription and Bedrock refuse, and the gateway's switch-off of Anthropic's betas. Claude Code has a slot for each
- * of its aliases: test/gateway.test.js checks that none is missing here.
+ * Each variable in which Claude Code takes a model's name: the default's two, small work's, one for each of its aliases,
+ * the sub-agents', a workflow's and auto mode's, which checks commands. The last one 2.1.321 has but doesn't read.
+ * test/gateway.test.js checks that none the Agent SDK has is missing here. ANTHROPIC_CUSTOM_MODEL_OPTION, one more model
+ * for the menu, isn't one of them (note 213, "Backend-correct tabs", 4).
  */
-const OFF_GATEWAY_VARS = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL',
-  'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'];
+const ALL_MODEL_VARS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL',
+  'CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL', 'CLAUDE_CODE_AUTO_MODE_MODEL', 'CLAUDE_CODE_BG_CLASSIFIER_MODEL'];
+
+/**
+ * What a pinned gateway also sets in settings.json and a tab off it must not keep: the names of models, which are the
+ * gateway's own (a gateway's login script may point the Opus, Sonnet, Haiku and Fable slots at its routes) and which the
+ * subscription and Bedrock refuse, and the gateway's switch-off of Anthropic's betas.
+ */
+const OFF_GATEWAY_VARS = [...ALL_MODEL_VARS, 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'];
 
 /**
  * The switch a gateway's setup also throws, since a gateway serves none of it: Claude Code's side traffic (feature flags,
@@ -169,26 +193,90 @@ const TRAFFIC_VAR = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC';
 /** Whether a switch is on, as Claude Code reads one (2.1.321). */
 const isOn = (v) => ['1', 'true', 'yes', 'on'].includes(String(v).trim().toLowerCase());
 
+/** Anthropic's own API: an address that says so sets up no gateway. */
+const ANTHROPIC_API = 'https://api.anthropic.com';
+/** Where a machine's own Claude Code goes when that isn't an address (machineGoesTo): Bedrock, or a cloud no profile runs on. */
+const BEDROCK = 'bedrock', OTHER_CLOUD = 'other cloud';
+/** The clouds' switches in the order Claude Code looks at them (2.1.321): the first that is on is where it goes. */
+const CLOUD_ORDER = ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+  'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_VERTEX'];
+
+/**
+ * Where `env` has a machine's own Claude Code go, which is what the models and request headers set beside it are for. In
+ * Claude Code's own order (2.1.321): a gateway's address, where its switch for one is on and there is a token too; a
+ * cloud, Bedrock or one no profile runs on (OTHER_CLOUD), whatever address is beside its switch; the address; Anthropic
+ * (ANTHROPIC_API). An address for Bedrock alone counts as Bedrock before that last one: a Bedrock profile turns the
+ * switch on itself.
+ */
+function machineGoesTo(env) {
+  const address = env[URL_VAR] && !isOneOf(env[URL_VAR], [ANTHROPIC_API]) ? env[URL_VAR] : ANTHROPIC_API;
+  if (isOn(env.CLAUDE_CODE_USE_GATEWAY) && env[URL_VAR] && env.ANTHROPIC_AUTH_TOKEN) return address;
+  const cloud = CLOUD_ORDER.find((k) => isOn(env[k]));
+  if (cloud) return cloud in OTHER_CLOUDS ? OTHER_CLOUD : BEDROCK;
+  return address === ANTHROPIC_API && env.ANTHROPIC_BEDROCK_BASE_URL ? BEDROCK : address;
+}
+
+/**
+ * Whether `env` sets a machine's Claude Code up for a gateway or for another cloud than Bedrock: the models named beside
+ * that are that one's, and neither Anthropic nor Bedrock knows them.
+ */
+const setUpElsewhere = (env) => ![ANTHROPIC_API, BEDROCK].includes(machineGoesTo(env));
+
+/** The request headers Claude Code sends with its own, one `Name: value` a line. One can be a key: Authorization, x-api-key. */
+const HEADERS_VAR = 'ANTHROPIC_CUSTOM_HEADERS';
+/** A line of Amazon Bedrock's own among them, a guardrail's say: it is for Bedrock, wherever the rest go. */
+const BEDROCK_HEADER = /^\s*x-amzn-bedrock-/i;
+
+/**
+ * What a process's requests carry of the request headers of a machine's own Claude Code (`env`, as it has it), so that a
+ * key among them gets to nobody it isn't for: all of them, where its own requests go to the same place; else none, but
+ * on Bedrock those of Bedrock's own.
+ * @param {string[]} to  where the process's requests go: its addresses, or BEDROCK
+ * @param {boolean} [known]  false while it can't be told where the machine's own go
+ * @returns {{ text: string, told: boolean }}  `told`: the process has to be told so (HEADERS_VAR set to `text`), as
+ *   it would have them all; where not, it reads them itself, those there are
+ */
+function machineHeaders(to, env, known = true) {
+  const all = env[HEADERS_VAR] ? String(env[HEADERS_VAR]) : '', own = machineGoesTo(env);
+  if (known && (!all || to.includes(own) || isOneOf(own, to))) return { text: all, told: false };
+  return { text: to.includes(BEDROCK) ? all.split(/\r?\n/).filter((line) => BEDROCK_HEADER.test(line)).join('\n') : '', told: true };
+}
+
 /**
  * What ~/.claude/settings.json gives a tab on Bedrock of OFF_GATEWAY_VARS: the models it names, and its betas switch.
- * None where the machine's Claude Code is set up for another backend, a gateway or another cloud: the names are that
- * one's then, and Bedrock refuses them. Any other, Claude Code runs there: Bedrock's ids and ARNs, the aliases, and
- * Anthropic's own names, for which it has Bedrock's (tried with 2.1.321).
+ * None where the machine's Claude Code is set up for another backend (setUpElsewhere). Any other, Claude Code runs there:
+ * Bedrock's ids and ARNs, the aliases, and Anthropic's own names, for which it has Bedrock's (tried with 2.1.321).
  * @param {Record<string,unknown>} file  the file's env block, which Claude Code applies over the environment
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @returns {Record<string,string>}
  */
 function bedrockNames(file, inherited = process.env) {
-  const env = Object.assign({}, inherited, file);
-  if (env[URL_VAR] || Object.keys(OTHER_CLOUDS).some((k) => isOn(env[k]))) return {};
+  if (setUpElsewhere(Object.assign({}, inherited, file))) return {};
   return Object.fromEntries(OFF_GATEWAY_VARS.filter((k) => k in file).map((k) => [k, String(file[k])]));
 }
 
 /**
+ * OFF_GATEWAY_VARS for a tab off a gateway: `names`, else what the machine exports, when that suits the backend (a
+ * Bedrock id such as us.anthropic.claude-sonnet-4-6 only on Bedrock), else '', Claude Code's default. A machine that
+ * exports a gateway or another cloud too (setUpElsewhere) exports that one's names: none of them are taken.
+ * @param {boolean} bedrock  true for API / Bedrock, false for the subscription
+ * @param {Record<string,string|undefined>} inherited  the environment the tab's Claude Code inherits
+ * @param {Record<string,string>} [names]  what goes over the machine's exports (bedrockNames)
+ * @returns {Record<string,string>}
+ */
+function ownNames(bedrock, inherited, names = {}) {
+  const machine = Object.assign({}, setUpElsewhere(inherited) ? {} : inherited, names);
+  return Object.fromEntries(OFF_GATEWAY_VARS.map((k) => {
+    const v = typeof machine[k] === 'string' ? machine[k] : '';
+    return [k, bedrock || !PROVIDER_MODEL.test(v) ? v : ''];
+  }));
+}
+
+/**
  * Settings that put one tab on a backend of its own, whatever ~/.claude/settings.json says for the window: command-line
- * settings rank above the file, so the switches given here decide (cloudSwitches). The model slots are set as
- * offGatewaySettings sets them, for the same reason: a Bedrock id the file pins for the window is no name the
- * subscription knows. On Bedrock, those the file gives for it (`names`) go over the machine's exports.
+ * settings rank above the file, so the switches given here decide (cloudSwitches), and so do the model slots (ownNames):
+ * a Bedrock id the file pins for the window is no name the subscription knows. On Bedrock, those the file gives for it
+ * (`names`) go over the machine's exports.
  * @param {boolean} bedrock  true for API / Bedrock, false for the subscription
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @param {{ region?: string, profile?: string }} [aws]  Bedrock's region and profile, as Connect Claude saved them: set
@@ -197,13 +285,7 @@ function bedrockNames(file, inherited = process.env) {
  * @returns {{ env: Record<string,string> }}
  */
 function ownBackendSettings(bedrock, inherited = process.env, aws = {}, names = {}) {
-  const env = cloudSwitches(bedrock);
-  const machine = Object.assign({}, inherited, names);
-  for (const k of OFF_GATEWAY_VARS) {
-    const v = typeof machine[k] === 'string' ? machine[k] : '';
-    env[k] = (bedrock || !PROVIDER_MODEL.test(v)) ? v : '';
-  }
-  return { env: Object.assign(env, awsEnv(aws)) };
+  return { env: Object.assign(cloudSwitches(bedrock), ownNames(bedrock, inherited, names), awsEnv(aws)) };
 }
 
 /** AWS_REGION and AWS_PROFILE from Connect Claude's Bedrock choice, each only when set. */
@@ -219,10 +301,9 @@ function awsEnv(aws) {
  * (ANTHROPIC_BASE_URL + an apiKeyHelper). Command-line settings rank above the file, so empty values clear the pin
  * (verified 2026-10-22: the CLI then left the gateway), and the switches say where it runs instead (cloudSwitches). The
  * model is cleared too — the gateway's own name for a model is not one a subscription or Bedrock knows, and would 400 —
- * and so are the model slots (OFF_GATEWAY_VARS): each goes back to what this process inherited, the machine's own export,
- * when that suits the backend (a Bedrock id such as us.anthropic.claude-sonnet-4-6 only on Bedrock), else to '', Claude
- * Code's default. On the subscription the gateway's traffic switch (TRAFFIC_VAR) goes back the same way: to the machine's
- * own export, else to ''.
+ * and the model slots go back to the machine's own exports (ownNames). On the subscription so does the gateway's traffic
+ * switch (TRAFFIC_VAR), else to '': to a gateway's that is exported too, as exporting it is how to stop that traffic
+ * (SECURITY.md).
  * @param {boolean} bedrock  true for API / Bedrock, false for the subscription
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @param {{ region?: string, profile?: string }} [aws]  Bedrock's region and profile, as Connect Claude saved them: set
@@ -230,26 +311,30 @@ function awsEnv(aws) {
  * @returns {{ env: Record<string,string>, apiKeyHelper: string, model: string }}
  */
 function offGatewaySettings(bedrock, inherited = process.env, aws = {}) {
-  const env = Object.assign(cloudSwitches(bedrock), { ANTHROPIC_BASE_URL: '' });
-  for (const k of OFF_GATEWAY_VARS) {
-    const v = typeof inherited[k] === 'string' ? inherited[k] : '';
-    env[k] = (bedrock || !PROVIDER_MODEL.test(v)) ? v : '';
-  }
+  const env = Object.assign(cloudSwitches(bedrock), { ANTHROPIC_BASE_URL: '' }, ownNames(bedrock, inherited));
   if (!bedrock) env[TRAFFIC_VAR] = typeof inherited[TRAFFIC_VAR] === 'string' ? inherited[TRAFFIC_VAR] : '';
   Object.assign(env, awsEnv(aws));
   return { env, apiKeyHelper: '', model: '' };
 }
 
 /**
- * Settings for a tab on a Claude sign-in: off a pinned gateway as offGatewaySettings(false) does, and with the three
- * variables that could outrank the login (an exported key or token, an OAuth token) cleared. Command-line settings rank
- * above settings.json, so an apiKeyHelper there cannot outrank it either. No login is read or passed.
+ * What a tab on a Claude sign-in clears, in its environment and in its settings, as Claude Code takes each before a login:
+ * a key or a token, a Console account of the machine's picked by its name (ANTHROPIC_PROFILE), and a federated identity,
+ * which takes this id and its organization's (tried with 2.1.321). Blank, not a name that is no account's: that would keep
+ * an active federated account from going first too, but Anthropic's own tools, run in the tab, would then find none.
+ */
+const SIGN_IN_CLEARS = [...CREDENTIAL_VARS, 'ANTHROPIC_PROFILE', 'ANTHROPIC_FEDERATION_RULE_ID'];
+
+/**
+ * Settings for a tab on a Claude sign-in: off a pinned gateway as offGatewaySettings(false) does, and with what could
+ * outrank the login (SIGN_IN_CLEARS) blanked. Command-line settings rank above settings.json, so an apiKeyHelper there
+ * cannot outrank it either. No login is read or passed.
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @returns {{ env: Record<string,string>, apiKeyHelper: string, model: string }}
  */
 function signInSettings(inherited = process.env) {
   const s = offGatewaySettings(false, inherited);
-  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', OAUTH_VAR]) s.env[k] = '';
+  for (const k of SIGN_IN_CLEARS) s.env[k] = '';
   return s;
 }
 
@@ -263,8 +348,8 @@ const API_KEY_CLEARS = ['ANTHROPIC_AUTH_TOKEN', OAUTH_VAR, URL_VAR];
 /**
  * Settings for a tab on an Anthropic API key: on the API as ownBackendSettings(false) puts it, or off a pinned gateway as
  * offGatewaySettings(false) takes it; with API_KEY_CLEARS blanked and an apiKeyHelper settings.json names cleared, as
- * the environment can't clear a setting. The key itself is in the process's environment only: these settings are an
- * argument of the process.
+ * the environment can't clear a setting. The key itself is the launch's to add, from the process's environment
+ * (claudeAgent.launchSettings).
  * @param {boolean} pinned  whether the machine pins a gateway for every Claude Code (~/.claude/settings.json)
  * @param {Record<string,string|undefined>} [inherited]  the environment the tab's Claude Code inherits (this process's)
  * @returns {{ env: Record<string,string>, apiKeyHelper: string, model?: string }}
@@ -346,9 +431,8 @@ function gatewayModelName(value, effort) {
   return m[1] + (effort ? '-' + effort : '') + (m[2] || '');
 }
 
-/** Claude Code's model variables: the default, the small fast model, the aliases' (ANTHROPIC_DEFAULT_<NAME>_MODEL) and the subagents'. */
-const MODEL_VAR = /^(ANTHROPIC_MODEL|ANTHROPIC_SMALL_FAST_MODEL|ANTHROPIC_DEFAULT_[A-Z0-9_]+_MODEL|CLAUDE_CODE_SUBAGENT_MODEL)$/;
-function isModelVar(name) { return MODEL_VAR.test(String(name || '')); }
+/** Whether a variable names a model: one of ALL_MODEL_VARS, or the slot of an alias this repo doesn't know yet. */
+function isModelVar(name) { return ALL_MODEL_VARS.includes(name) || /^ANTHROPIC_DEFAULT_[A-Z0-9_]+_MODEL$/.test(String(name || '')); }
 
 /** Names of models Claude can't chat with: embeddings, rerankers, images, speech. Never a stand-in (fitModels). */
 const NOT_CHAT = /embed|rerank|bge-|dall-e|image|whisper|tts|speech|transcri|moderation/i;
@@ -489,11 +573,13 @@ function formModels(models) {
 
 /**
  * A value as a shell reads it back, and as parseEnvFile does: bare when it is plain, else in single quotes, else (it holds
- * a single quote) in double quotes when nothing in it means something there. Throws for what no quoting here keeps.
+ * a single quote) in double quotes when nothing in it means something there. In quotes it may be of more than one line.
+ * Throws for what no quoting here keeps.
  */
 function shellQuote(value) {
-  const s = String(value === undefined || value === null ? '' : value);
-  if (/[\r\n\0]/.test(s)) throw new Error('A value cannot hold a line break.');
+  const s = String(value === undefined || value === null ? '' : value).replace(/\r\n?/g, '\n');
+  if (s.includes('\0')) throw new Error('A value cannot hold a null character.');
+  if (s.split('\n').slice(1).some((line) => ASSIGNMENT.test(line))) throw new Error('A value cannot hold a line break with NAME= after it.');
   if (/^[A-Za-z0-9_@%+=:,./-]*$/.test(s)) return s;
   if (!s.includes("'")) return `'${s}'`;
   if (!/["$`\\!]/.test(s)) return `"${s}"`;
@@ -508,9 +594,9 @@ function tokenVar(vars) {
 
 /**
  * The file's text with the given variables set, and every other line as it was. A key's assignments are rewritten in
- * place (`export KEY=value`); with none, the template's commented-out line (`# export KEY=`) is taken back in, else the
- * line goes at the end. An empty value comments the key's assignments out, so the variable is not set at all. A key
- * given as undefined is left alone.
+ * place (`export KEY=value`), each with all its lines; with none, the template's commented-out line (`# export KEY=`)
+ * is taken back in, else the line goes at the end. An empty value comments the key's assignments out, so the variable is
+ * not set at all. A key given as undefined is left alone.
  * @param {string} text  the file as it is ('' or the template for a new one)
  * @param {Record<string,string|undefined>} values
  */
@@ -519,15 +605,13 @@ function updateEnvText(text, values) {
   for (const [key, value] of Object.entries(values || {})) {
     if (value === undefined) continue;
     const v = String(value).trim();
-    const line = 'export ' + key + '=' + shellQuote(v);
-    const active = new RegExp('^\\s*(?:export\\s+)?' + key + '='), commented = new RegExp('^\\s*#\\s*(?:export\\s+)?' + key + '=\\s*$');
-    let found = false;
-    for (let i = 0; i < lines.length; i++) if (active.test(lines[i])) { lines[i] = v ? line : '# export ' + key + '='; found = true; }
-    if (found || !v) continue;
-    const at = lines.findIndex((l) => commented.test(l));
-    if (at >= 0) { lines[at] = line; continue; }
-    if (lines.length && lines[lines.length - 1] === '') lines.splice(lines.length - 1, 0, line);
-    else lines.push(line);
+    const set = `export ${key}=${shellQuote(v)}`.split('\n');
+    const there = assignments(lines.join('\n')).filter((a) => a.name === key).reverse();   // from the last: the others keep their numbers
+    for (const { from, to } of there) lines.splice(from, to - from + 1, ...(v ? set : ['# export ' + key + '=']));
+    if (there.length || !v) continue;
+    const commented = new RegExp('^\\s*#\\s*(?:export\\s+)?' + key + '=\\s*$'), at = lines.findIndex((l) => commented.test(l));
+    if (at >= 0) lines.splice(at, 1, ...set);
+    else lines.splice(lines[lines.length - 1] === '' ? lines.length - 1 : lines.length, 0, ...set);
   }
   return lines.join('\n');
 }
@@ -566,6 +650,7 @@ function saveGateway(file, form) {
   const values = { [URL_VAR]: String(f.baseUrl).trim() };
   if (token) values[tokenVar(vars)] = token;
   for (const k of MODEL_VARS) if (f.models && typeof f.models[k] === 'string') values[k] = f.models[k];
+  if (Object.values(values).some((v) => /[\r\n]/.test(v.trim()))) throw new Error('A value cannot hold a line break.');   // only a company's may, a header's say
   for (const [k, v] of Object.entries(f.env || {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string') values[k] = v;
   const out = updateEnvText(text, values);
   writeAtomic(file, out);
@@ -653,4 +738,4 @@ function formState(gw) {
   return { file: gw ? gw.file : '', exists: !!(gw && gw.exists), ok: !!(gw && gw.ok), baseUrl: v[URL_VAR] || '', tokenSet: TOKEN_VARS.some((k) => v[k]), models };
 }
 
-module.exports = { checkGatewayKey, normalBaseUrl, isOneOf, writeAtomic, writeSecretFile, saveKeyFiles, MODEL_VARS, formModels, shellQuote, tokenVar, updateEnvText, checkForm, saveGateway, formState, DEFAULT_FILE, URL_VAR, TOKEN_VARS, TEMPLATE, expandHome, tildePath, gatewayFile, parseEnvFile, readGateway, cloudSwitches, TRAFFIC_VAR, API_KEY_CLEARS, gatewayEnv, gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, bedrockNames, ownBackendSettings, gatewayModels, gatewayCatalog, gatewayModelName, isModelVar, fitModels, fitNote, fetchGatewayModels, describe, createTemplate };
+module.exports = { checkGatewayKey, normalBaseUrl, isOneOf, writeAtomic, writeSecretFile, saveKeyFiles, MODEL_VARS, formModels, shellQuote, tokenVar, updateEnvText, checkForm, saveGateway, formState, DEFAULT_FILE, URL_VAR, TOKEN_VARS, CREDENTIAL_VARS, TEMPLATE, expandHome, tildePath, gatewayFile, parseEnvFile, readGateway, cloudSwitches, TRAFFIC_VAR, SIGN_IN_CLEARS, API_KEY_CLEARS, gatewayEnv, gatewaySettings, offGatewaySettings, signInSettings, apiKeySettings, bedrockNames, ANTHROPIC_API, BEDROCK, HEADERS_VAR, setUpElsewhere, machineHeaders, ownBackendSettings, gatewayModels, gatewayCatalog, gatewayModelName, isModelVar, fitModels, fitNote, fetchGatewayModels, describe, createTemplate };

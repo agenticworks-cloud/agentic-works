@@ -14,6 +14,7 @@ The Teams part's own design is [note 310](310-teams.design.md), its sign-in [not
 [Settled while building](#settled-while-building-2026-12-17). Meeting reminders, designed and built on 2026-12-18 (and the
 READMEs of [Teams](../../parts/teams/README.md#reminders) and [Agentic Works Audio](../../parts/agents/audio/README.md)), are in [Reminders](#reminders-designed-2026-12-18).
 Making a meeting, designed and built on 2026-12-25, is in [A new meeting](#a-new-meeting-2026-12-25).
+Days off and the company's holidays in the tab are in [note 314](314-teams.time-off.md).
 
 **Built.** The plan was `docs/superpowers/plans/2026-12-17-teams-calendar.md`; the last commit that has it is
 `30941c71` (`git show 30941c71:docs/superpowers/plans/2026-12-17-teams-calendar.md`). There is no PR: works2 was merged
@@ -590,9 +591,10 @@ my call *(Sean: "yes")*.
 
 ### What Sean sees
 
-- **New meeting**, a button in the Calendar tab's bar, opens a form at the right of the week or month (under it in a
-  narrow tab). A click on an empty slot of the week opens it at that half hour; with the form open, the click moves the
-  meeting there, as long as it was. The week shows the meeting being made as a dashed block.
+- **New meeting**, a button in the Calendar tab's bar, opens a form at the right of the week or month (in their place
+  in a tab under 650 px: [note 314](314-teams.time-off.md)). A click on an empty slot of the week opens it at that
+  half hour; with the form open, the click moves the meeting there, as long as it was. The week shows the meeting
+  being made as a dashed block.
 - **When:** the button starts it at the next half hour when today is in the range shown, at 9 AM of the first day in a
   later range, and goes back to this week or month from one that is over *(my call)*. Half an hour long; the end moves
   with the start. It ends the day it starts *(my call)*.

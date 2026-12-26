@@ -86,6 +86,12 @@ const builtJson = (buffer) => {
     assert.strictEqual(again.company.icons.claude.light, path.join(out.dir, 'icons', 'claude.svg'));
   }
 
+  // the program for days off is one of the paths a colleague has to have (note 314)
+  {
+    const c = companyDir({ teams: { timeOff: { name: 'Acme HR', command: ['~/.local/bin/acme-hr', 'time-off'] } } });
+    assert.ok(gather({ company: c.company, companyPath: c.companyPath, choices: noChoices, readActivityBar: noBar }).mustBeThere.includes('~/.local/bin/acme-hr'));
+  }
+
   // stops on a secret in a carried file
   {
     const c = companyDir();

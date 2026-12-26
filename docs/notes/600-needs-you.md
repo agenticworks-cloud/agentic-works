@@ -8,6 +8,7 @@ on its icon. Start with 610, which has every part's rules in one place.
 - [610](610-needs-you.rules.md) — what the code puts in it, part by part, and the model that then moves what asks
   nothing of you to *Not for you*
 - [611](611-needs-you.your-own-rule.md) — your own rule: emails like this one, from the sidebar
+- [612](612-needs-you.in-your-own-words.md) — rules in your own words, and the company's, for that model
 
 ## By part
 

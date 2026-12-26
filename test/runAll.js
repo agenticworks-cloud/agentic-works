@@ -1,8 +1,9 @@
 'use strict';
 // Runs every offline test file, several at a time, each a process of its own (note 101, "Tests and packaging"):
 // `make test` runs it. The files are the root's (but package.test.js, which needs a built .vsix), those of the scripts
-// in .github/, and each part's, by the part's own test script. JOBS=<n> says how many run at a time.
-//   node test/runAll.js [checkout]
+// in .github/, and each part's, by the part's own test script. JOBS=<n> says how many run at a time. With a part
+// (parts/agents), only that part's: its own `test:offline` runs it so.
+//   node test/runAll.js [checkout [part]]
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -28,7 +29,7 @@ function commandsOf(root, part, script) {
     const [cmd, ...args] = command.trim().split(/\s+/), last = args.pop();
     if (/[^\w\s./*=-]/.test(command) || cmd.includes('=')) refuse('more than commands joined by &&');
     if (!last) refuse('a command with no test file');
-    const star = /^([^*]+)\/\*(\.[\w.]+)$/.exec(last);
+    const star = /^([^*]+)\/\*([\w.]+)$/.exec(last);
     const files = !star ? [last] : !fs.existsSync(path.join(cwd, star[1])) ? []
       : fs.readdirSync(path.join(cwd, star[1])).filter((f) => f.endsWith(star[2])).sort().map((f) => `${star[1]}/${f}`);
     if (!files.length) refuse(`no file is ${last}`);
@@ -40,8 +41,9 @@ function commandsOf(root, part, script) {
   return out;
 }
 
-/** Every offline test file of the checkout, as { name, cwd, cmd, args }: the biggest first, as those take longest. */
-function tasksOf(root) {
+/** Every offline test file of the checkout, or of its one `part`, as { name, cwd, cmd, args }: the biggest first, as those
+ *  take longest. */
+function tasksOf(root, part = '') {
   const node = (file) => ({ name: file, cwd: root, cmd: process.execPath, args: [file] });
   const within = (dir) => (fs.existsSync(path.join(root, dir)) ? fs.readdirSync(path.join(root, dir)).sort() : []);
   const tasks = testFiles(root, 'test').filter((f) => f !== 'test/package.test.js').map(node);
@@ -49,12 +51,14 @@ function tasksOf(root) {
   for (const p of within('parts')) {
     const manifest = path.join(root, 'parts', p, 'package.json');
     if (!fs.existsSync(manifest)) continue;
-    const scripts = JSON.parse(fs.readFileSync(manifest, 'utf8')).scripts || {};
-    const script = scripts['test:offline'] || scripts.test;   // where there are both, `test` also uses real sign-ins
+    const { testFiles, scripts = {} } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    // testFiles is there where test:offline runs this. It is no script: a shell would hand node all the names of a
+    // pattern, and node runs the first alone. Where there is test:offline, `test` also uses real sign-ins
+    const script = testFiles || scripts['test:offline'] || scripts.test;
     if (script) tasks.push(...commandsOf(root, `parts/${p}`, script));
   }
   const size = (t) => fs.statSync(path.join(root, t.name)).size;
-  return tasks.map((t) => [size(t), t]).sort((a, b) => b[0] - a[0]).map(([, t]) => t);
+  return tasks.filter((t) => !part || t.name.startsWith(`${part}/`)).map((t) => [size(t), t]).sort((a, b) => b[0] - a[0]).map(([, t]) => t);
 }
 
 /** How many run at a time: what JOBS says, else half the cores, so tests with a time limit have room; MOST at most. */
@@ -82,9 +86,9 @@ function runOne(task, dir, n) {
   });
 }
 
-async function main(root) {
-  const tasks = tasksOf(root), jobs = jobsOf(process.env.JOBS, os.availableParallelism()), t0 = Date.now();
-  if (!tasks.length) throw new Error(`no test files in ${root}`);
+async function main(root, part) {
+  const tasks = tasksOf(root, part), jobs = jobsOf(process.env.JOBS, os.availableParallelism()), t0 = Date.now();
+  if (!tasks.length) throw new Error(`no test files in ${path.join(root, part || '')}`);
   let stopped = false, next = 0;
   process.on('SIGINT', () => { stopped = true; });   // Ctrl-C reaches those running too: they end, and no more start
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-')), failed = [];
@@ -105,7 +109,7 @@ async function main(root) {
 }
 
 if (require.main === module) {
-  main(path.resolve(process.argv[2] || path.join(__dirname, '..'))).catch((e) => { console.error(e.message); process.exitCode = 1; });
+  main(path.resolve(process.argv[2] || path.join(__dirname, '..')), process.argv[3]).catch((e) => { console.error(e.message); process.exitCode = 1; });
 }
 
 module.exports = { tasksOf, jobsOf };

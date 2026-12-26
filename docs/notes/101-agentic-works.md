@@ -263,7 +263,8 @@ a company gateway, which a refused key undoes. The order and each step's signal:
 *Since 2026-12-13, finished once, finished for good:* once every step the user's parts call for has been done or Not
 Now'd, the machine records the walkthrough finished (`~/.config/agentic-works/get-started-finished`), and no start in
 any app or profile there opens the page by itself again, whatever a step's mark says later (*Get started, finished
-once, finished for good*, in the follow-ups).
+once, finished for good*, in the follow-ups). *Since 2026-12-26 a link under the steps records it with steps left: I'm
+done for now, in the follow-ups.*
 
 *Since 2026-12-18 there is no Talk step (Talk to Claude or Codex, `steps.talk`, done by `perch.messageSent`), on the
 page or in VS Code's walkthrough: No talk step, in the follow-ups.* *Since 2026-12-21 there is no secrets step
@@ -629,10 +630,10 @@ must not need a built artifact.
 parallelize the tests without thread-safety worries?", and "yes" to the design below)*. One after another, the 316
 files took 429 s on a 20-core machine; 8 at a time they take about 75 s.
 
-- **`test/runAll.js` runs them all from one queue.** Each file is a process of its own, as it was before, so they
-  share no memory. The list is made from what is there: the root's test files, those of the scripts in `.github/`, and
-  each part's `test:offline` script, or else its `test`, taken apart into one command for each file. A script it can't
-  take apart, or that names a file that isn't there, fails the run rather than run fewer tests.
+- **`test/runAll.js` runs them all from one queue.** Each file is a process of its own, as it was before, so they share
+  no memory. The list is made from what is there: the root's test files, those of the scripts in `.github/`, and each
+  part's `testFiles`, or its `test:offline` script, or else its `test`, taken apart into one command for each file. One
+  it can't take apart, or that names a file that isn't there, fails the run rather than run fewer tests.
 - **Eight at a time**, or half the cores where that is fewer. More is no faster: Teams' `host.test.js` alone takes some
   75 s, and at 16 or 20 at a time the run took as long. The biggest files start first, so that none is left to run
   alone at the end. `make test JOBS=<n>` says how many. *(the numbers are my call)*
@@ -651,6 +652,15 @@ files took 429 s on a 20-core machine; 8 at a time they take about 75 s.
     itself, so the most a Teams test file may take is 300 s, not 120.
 - `make test` still brings the parts' packages up to date first (`npm install`), now for every part. Built on
   parallel-tests, merged locally into main in `1bea74b8` and included in 1.1.58.
+- **The Agents part's tests by themselves run so too (2026-12-26)** *(Sean: "other works session, they all do
+  parallelize tests when they run tests, right?", then "do as you suggest")*. In `parts/agents`, `npm run test:offline`
+  and `make test-offline` run `test/runAll.js` for that part only: 60 to 72 s, where one after another took 153. Of
+  those, `host.test.js` alone takes some 60. Its files are named by three patterns in `testFiles`, in its
+  `package.json`, no longer one by one, so a new test file is run without being added to a list. That is not a script on
+  purpose: as one, run by itself, it ran 3 of the 88 files and passed, since the shell hands Node all the names of a
+  pattern and Node runs the first. Teams, Email, Jira and PRs already ran theirs side by side, with `node --test`.
+  Built on agents-tests-together, merged locally into main on 2026-12-26, with its head at `bf00663c`, and included
+  in 1.1.59.
 
 **Every test's report reaches the runner (2026-12-15)** *(Sean, to the works session's recommendation: "do as you
 recommend")*. Email, Jira, PRs and Teams run their files under `node --test --test-force-exit`, which ends a file's
@@ -920,7 +930,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - **A key without the company's models** *(Sean, 2026-12-03: "if [the company's] model is not available, use
     whatever available")*. A key that works without `requiredModel` is saved all the same, and the models it lists
     decide the env's model names (Claude Code's model variables: `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`,
-    `ANTHROPIC_DEFAULT_<NAME>_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`). Each name the key doesn't list becomes a stand-in:
+    `ANTHROPIC_DEFAULT_<NAME>_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL` and the others of `ALL_MODEL_VARS` in
+    `parts/agents/src/gateway.js`). Each name the key doesn't list becomes a stand-in:
     the first chat model of the gateway's model menu, Claude first, then OpenAI, the routers and the rest, never an
     effort variant and never a model that isn't for chat (embeddings, reranking, images, speech, moderation). It is
     sent as the menu sends it, `anthropic/<name>`, and keeps its `[1m]` ending; the names the key lists stay as they
@@ -1022,8 +1033,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       `perch.terminal.written`). The key file for `apiKeyHelper` is `keyFiles[0]`, else
       `~/.config/agentic-works/gateway-key`. Agentic Works records what it wrote: a later choice removes Agentic Works' own values and treats
       any other value as the user's (shown, masked when its name says token, key or secret, and replaced only on
-      **Replace**). A settings file that isn't a plain JSON object is never rewritten. Agents treats any `apiKeyHelper`
-      in `settings.json` as a pinned machine (non-gateway tabs then take it off).
+      **Replace**). A settings file that isn't a plain JSON object is never rewritten. It is read as Claude Code reads
+      it (`parseSettings`, 2026-12-25): with a byte-order mark too, or in UTF-16, both of which Windows PowerShell
+      saves, and an empty one as `{}`, once it has been empty for five seconds: an editor empties a file before it
+      writes it. Written, it is in UTF-8. The list of a Claude tab's skills reads the plugins turned on the same way.
+      Agents treats any `apiKeyHelper` in `settings.json` as a pinned machine (non-gateway tabs then take it off).
     - *Connect Claude* is an Agents panel (`perch.connectClaude`); its gateway way opens the gateway form. The choice is
       recorded (`perch.claude.connection`) and new Claude tabs follow it until a tab's footer picks a backend: the
       gateway picked there is recorded as the choice, another backend lets the choice go, except a company gateway's
@@ -1428,8 +1442,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     change, and a lock file (taken over after a minute) keeps windows from running passes at once. A source with a
     link, no `SKILL.md`, over 200 entries or 1 MB isn't used.
   - *Agentic Works' own skills* ([note 250](250-skills.agent-instructions.md)): the same pass copies each folder of the
-    extension's own `skills/` (`ownSkills`, today `agentic-works-items`, `agentic-works-search` and
-    `agentic-works-topic`) to the same two places, at every start, with a
+    extension's own `skills/` (`ownSkills`, today `agentic-works-items`, `agentic-works-needs-you`,
+    `agentic-works-search` and `agentic-works-topic`) to the same two places, at every start, with a
     company file or without one; a folder whose name isn't a valid id isn't copied, as its record would drop it. Its
     record is `~/.config/agentic-works/own-skills-2.json` (begun as a copy of an older version's `own-skills.json`,
     which it leaves as it was), with a lock of its own beside it, so the two kinds never touch each other's copies. An
@@ -1551,7 +1565,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       tree structure as well"; built on own-skills-node, merged locally into main in `59ec99cb` and included
       in 1.1.58)*: `agentic-works-items`, `-search` and `-topic` are under **agentic-works**, the first of the
       nodes, closed at first, as items, search and topic, the whole name on hover. Only the names it ships go there:
-      a skill of the user's own that begins so stays a row, as does a folder's copy *(my call)*.
+      a skill of the user's own that begins so stays a row, as does a folder's copy *(my call)*. *(Four since
+      [note 612](612-needs-you.in-your-own-words.md), with `-needs-you`.)*
     - *claude.ai's skills once each (2026-12-24)* *(my call)*: Claude Code keeps a synced copy for each account signed
       in on the machine (`~/.claude/skills/synced/<account>`), so with three accounts each skill was listed three times.
       The list shows a name once, from the account synced last. It doesn't tell which account a chat runs on, so a skill
@@ -2017,10 +2032,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     (*SAME, or a new topic of 2 to 4 words*). Hover shows the rule and its limit. A click opens the tab's file, to
     edit, the company file at its `topic` entry, or Agentic Works' question as a read-only document
     (`agentic-works:/topic-rule.md`, made from the code's own prompt). The list follows the tab in front, a rule
-    saved, changed or dropped (the folder is watched), and a tab closed.
+    saved, changed or dropped (the folder is watched), and a tab closed. *(Since
+    [note 612](612-needs-you.in-your-own-words.md) each row shows its rule's words too, the folder is made as Agentic
+    Works starts, and the rules of Needs you's model come after the topic's. Since 2026-12-26 a
+    rule or a skill opens rendered: note [105](105-markdown.md#listed).)*
   - *Not built:* a personal rule for every tab (CLAUDE.md already reaches a Claude tab's question), rules for
-    anything but the topic, and prefixed names for Agentic Works' own skills in the Skills list (only a plugin's
-    skills get one; left as it is).
+    anything but the topic (Needs you's since, note 612), and prefixed names for Agentic Works' own skills in the
+    Skills list (only a plugin's skills get one; left as it is).
   - *Checked:* the topic, company, explorer, host and page tests, and `make test`. Not yet seen in VS Code.
 - **The user sets a tab's topic — Built (1.1.38)** *(Sean, 2026-12-05: "in the session, the topic is not
   quite right, but before we fix the rules, we need a way for user to override it", then "Haiku allowed", and on
@@ -2859,6 +2877,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     isn't tried again in that window when Done is pressed.
   Built on get-started-once, from local main at `612dd4f5`; merged locally into main in `5642c634` (2026-12-14) and
   included in 1.1.42.
+- **I'm done for now — Built** *(Sean, 2026-12-26: "in the middle of walkthrough, some people may not want to finish
+  all connections, then, can we have a link for I'm done for now, i'll do the rest later, when clicked, connections
+  page is open and walkthrough will not show up again")*.
+  - *The link:* **I'm done for now. I'll do the rest later.**, under the steps and above the details in a narrow window,
+    whichever step is open. It is there while a step is left, and not once all are done or Not Now'd.
+  - *A click* writes the finished record (*Get started, finished once, finished for good*, above), opens the
+    Connections page and closes Get started. No start opens it by itself again, in any app or profile on the machine.
+    **Agentic Works: Get Started** still opens it, with the steps left unticked *(my call: they weren't done)*, and so
+    does an installer's request file, once, as for any finished walkthrough.
+  - *Recorded whatever the steps are:* also with a company file that is there but not valid, which holds the finish back
+    otherwise, and after a write that failed earlier in the window. A write that fails now is logged and the pages still
+    change; the next start then opens Get started again. With no Connections page to show, Get started stays open.
+  - *What isn't on the Connections page:* the company email, the skill pack, code search and Choose your parts aren't
+    connections, so they have no row there ([note 110](110-connections.md)); Get started and the settings have them.
+  - *Not changed:* VS Code's own walkthrough, on its Welcome page, has no such link, and never opens by itself.
+  Built on done-for-now, merged locally into main in `d6e700ff` and included in 1.1.59.
 - **Secrets in the copies: hidden when written, used by handle — Built (1.1.42)** *(Sean, 2026-12-13, that a hidden
   value must still be usable: "there's no point of doing all these, if we cannot use claude to do the work";
   [note 721](721-secrets.copies.md), approved the same day, works4, from local main at `df640d08`; merged locally
@@ -3688,9 +3722,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *Checked* with a stand-in gateway and the real Claude Code, the one his tabs run (2.1.351, the Claude Code
     extension's) among them: [note
     213](213-agents.quality-and-open-work.md#verified-against-real-services-on-the-development-machine).
-  - *Known limits:* a message queued during a turn whose key still works runs in the same process, on that key. An
-    Anthropic API key or Bedrock settings changed with Change… reach the tabs of that window only. A company's address
-    is still chosen once per process, so a tab doesn't follow a VPN.
+  - *Known limits:* a message queued during a turn whose key still works runs in the same process, on that key.
+    Bedrock settings changed with Change… reach the tabs of that window only, as an Anthropic API key did until
+    2026-12-25 ([note 213](213-agents.quality-and-open-work.md), *Backend-correct tabs*, 10). A company's address is
+    still chosen once per process, so a tab doesn't follow a VPN.
 - **A Publish Company File… button on the Connections page** *(Sean, 2026-12-23: "will we have a ui button or something
   that a user can publish?"; built on works8, merged locally into main in `0c2e09c7` and included in 1.1.55)*.
   Publishing ([note 822](822-company.publishing-the-file.md)) was in the Command Palette and behind a link in a

@@ -5,7 +5,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const SCRIPTS = ['bell.js', 'keptPage.js', 'newMeeting.js', 'calendar.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8'));
+const SCRIPTS = ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8'));
 const T = (day, h = 0, m = 0, month = 11) => new Date(2026, month, day, h, m).getTime();
 const ROOMS = [{ name: 'Room-2 Elm', mail: 'elm@example.com' }, { name: 'Room-1 Oak', mail: 'oak@example.com' }, { name: 'Room-3 Fir', mail: 'fir@example.com' }];
 const BEN = { name: 'Ben Doe', mail: 'ben@example.com' };
