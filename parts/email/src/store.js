@@ -15,7 +15,11 @@ const LOCK_LEFT_MS = 10000;   // a lock this old was left by a window that died 
 
 const sha1 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex');
 
-function createStore({ dir, now, watch = fs.watch }) {
+/**
+ * @param o.now()      this computer's time: when a record changed, and how old a lock is, as the disk dates it
+ * @param o.siteNow()  the time at Microsoft (serverClock.js), which a reply's record goes by
+ */
+function createStore({ dir, now, siteNow = now, watch = fs.watch }) {
   const emailsDir = path.join(dir, 'emails');
   const pendingDir = path.join(dir, 'pending');
   const rulesDir = path.join(dir, 'rules');
@@ -132,7 +136,7 @@ function createStore({ dir, now, watch = fs.watch }) {
 
   // A reply's outcome stays in its record for 10 minutes (settled: 'sent' | 'refused'), so every window's tab learns it.
   const SETTLED_KEEP_MS = 10 * 60 * 1000;
-  const expired = (p) => !!p && !!p.settled && !(now() - p.settledAt <= SETTLED_KEEP_MS);
+  const expired = (p) => !!p && !!p.settled && !(siteNow() - p.settledAt <= SETTLED_KEEP_MS);
 
   /** The thread's reply record, as it is now; one settled more than 10 minutes ago reads as none, and is left for
    *  prune to remove under its lock. */

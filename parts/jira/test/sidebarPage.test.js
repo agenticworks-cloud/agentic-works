@@ -2012,6 +2012,66 @@ test('count on the heading; Nothing needs you.; Checking… before the first pol
   assert.strictEqual(p.d.querySelector('.needs .empty').textContent, 'Checking…');
 });
 
+const OFF = { line: '1 rule off', hover: 'Switched off: tickets assigned to you.\nIts switch is …',
+  empty: 'Nothing needs you. Switched off: tickets assigned to you.' };
+
+test('the heading says how many rules are off, with their names on hover, folded or not', () => {
+  const head = (o, rs = [nrow()]) => { const p = page(); p.send(state({ needs: needs(rs, o) })); const e = p.d.querySelector('.needs-off');
+    return [p.d.querySelector('.needs-line').textContent, e.hidden, e.textContent, e.title]; };
+  assert.deepStrictEqual(head({ off: null }), ['1', true, '', '']);
+  assert.deepStrictEqual(head({ off: OFF }), ['1', false, '1 rule off', OFF.hover]);
+  assert.deepStrictEqual(head({ off: OFF }, []), ['', false, '1 rule off', OFF.hover]);
+  const p = page(); p.send(state({ needs: needs([nrow()], { off: OFF }) }));
+  const h = p.d.querySelector('.needs-head'), e = p.d.querySelector('.needs-off');
+  assert.strictEqual(e.previousElementSibling, p.d.querySelector('.needs-line'));
+  h.click();
+  assert.deepStrictEqual([e.hidden, e.textContent], [false, '1 rule off']);
+  p.send(state({ needs: needs([nrow()], { off: null }) }));   // while folded too
+  assert.deepStrictEqual([e.hidden, e.textContent], [true, '']);
+  p.send(state({ needs: needs([nrow()], { off: OFF }) }));
+  assert.deepStrictEqual([e.hidden, e.textContent], [false, '1 rule off']);
+  h.click();
+  p.send(state({ needs: needs([nrow()], { off: null }) }));   // on again
+  assert.deepStrictEqual([e.hidden, e.textContent, e.title], [true, '', '']);
+  p.send(state({ needs: needs([nrow()], { off: OFF }) }));
+  p.send(state({ needs: needs([nrow()], { off: OFF, signedIn: false }) }));   // the section is hidden
+  assert.deepStrictEqual([e.hidden, e.textContent, e.title], [true, '', '']);
+});
+
+test('the empty line names what is off, once Needs you has been checked', () => {
+  const p = page();
+  const empty = (o) => { p.send(state({ needs: needs([], o) })); return p.d.querySelector('.needs .empty').textContent; };
+  assert.deepStrictEqual([empty({ off: null }), empty({ off: OFF }), empty({ off: null, checked: false }), empty({ off: OFF, checked: false })],
+    ['Nothing needs you.', OFF.empty, 'Checking…', 'Checking…']);
+  // the line that names what is off has the heading's hover; the two others have none
+  const hover = (o) => { p.send(state({ needs: needs([], o) })); return p.d.querySelector('.needs .empty').title; };
+  assert.deepStrictEqual([hover({ off: OFF }), hover({ off: null }), hover({ off: OFF, checked: false })], [OFF.hover, '', '']);
+  // with a row there, there is no empty line, with no rule off or with one
+  for (const off of [null, OFF]) {
+    p.send(state({ needs: needs([nrow()], { off }) }));
+    assert.strictEqual(p.d.querySelector('.needs .empty'), null, off ? 'one off' : 'none off');
+  }
+});
+
+test('css: "1 rule off" is dim as the count is, and in a narrow side bar the words before it are cut first', () => {
+  const p = page(), { css, px } = styled(p); p.send(state({ needs: needs([nrow()], { off: OFF }) }));
+  const h = p.d.querySelector('.needs-head'), line = h.querySelector('.needs-line'), off = h.querySelector('.needs-off');
+  const dim = (e) => ['fontWeight', 'textTransform', 'letterSpacing', 'color'].map((x) => css(e, x));
+  assert.deepStrictEqual(dim(off), dim(line));
+  assert.deepStrictEqual(dim(off).slice(0, 3), ['400', 'none', 'normal']);
+  // the words before it shrink, with an ellipsis, on one line
+  assert.deepStrictEqual(['minWidth', 'overflow', 'textOverflow'].map((x) => css(line, x)), ['0px', 'hidden', 'ellipsis']);
+  assert.notStrictEqual(css(line, 'flexShrink'), '0');
+  // it doesn't shrink. Nothing in the row wraps, neither it nor the heading's name, a bare text node (jsdom doesn't
+  // hand the heading's white-space down to them)
+  assert.deepStrictEqual([css(off, 'flexShrink'), css(h, 'whiteSpace')], ['0', 'nowrap']);
+  // with no count it is as far from the name as the count is: an empty line takes no room, nor the gap before it
+  assert.strictEqual(px(h, 'gap') + px(off, 'marginLeft'), 6);
+  assert.notStrictEqual(css(line, 'display'), 'none');
+  p.send(state({ needs: needs([], { off: OFF }) }));
+  assert.strictEqual(css(line, 'display'), 'none');
+});
+
 // the arrow was on the name's first letter, as My pages' had been until 1.1.22 (in Sean's screenshot of 2026-12-25)
 test("Needs you's arrow is the other headings', clear of its name and over the start of its rows, on both sides", () => {
   for (const send of [state, (o) => cstate({}, o)]) {
@@ -2033,6 +2093,26 @@ test('the heading folds with a click, Enter and Space, and stays folded across u
   p.send(state({ needs: needs([nrow(), nrow({ key: 'z' })]) })); assert.ok(p.d.querySelector('.needs').hidden);
   h.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); assert.ok(!list.hidden);
   h.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: ' ', bubbles: true })); assert.ok(list.hidden);
+});
+
+// Sean, 2026-12-27: "need you folders on sidebars, they currently are still clickable when empty. can we make it not
+// clickable when empty?"
+test('empty, the heading is a plain line: no click, key or arrow, its words under it also after he had folded it', () => {
+  const p = page(); p.d.head.append(Object.assign(p.d.createElement('style'), { textContent: fs.readFileSync(path.join(__dirname, '..', 'media', 'sidebar.css'), 'utf8') }));
+  p.send(state({}));   // it is in the page from the first state on
+  const h = p.d.querySelector('.needs-head'), list = p.d.querySelector('.needs'), key = (k) => h.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+  const is = () => [h.getAttribute('role'), h.tabIndex, h.getAttribute('aria-expanded'), h.querySelector('.twisty').textContent, p.w.getComputedStyle(h).cursor, list.hidden];
+  const PLAIN = [null, -1, null, '', 'default', false], OPEN = ['button', 0, 'true', '›', 'pointer', false], FOLDED = ['button', 0, 'false', '›', 'pointer', true];
+  p.send(state({ needs: needs([], { checked: false }) })); assert.deepStrictEqual(is(), PLAIN, 'Checking… too');
+  p.send(state({ needs: needs([]) }));
+  h.click(); key('Enter'); key(' '); h.click();
+  assert.deepStrictEqual([is(), list.textContent], [PLAIN, 'Nothing needs you.'], 'a click or a key does nothing');
+  key('Enter'); p.send(state({ needs: needs([nrow()]) })); assert.deepStrictEqual(is(), OPEN, 'a ticket comes: it folds again, and is open');
+  h.click(); assert.deepStrictEqual(is(), FOLDED);
+  p.send(state({ needs: needs([]) })); assert.deepStrictEqual([is(), list.textContent], [PLAIN, 'Nothing needs you.'], 'folded by him: its words show all the same');
+  p.send(state({ needs: needs([nrow()]) })); assert.deepStrictEqual(is(), FOLDED, 'and his fold is kept');
+  h.click(); p.d.querySelector('.needs-row .clear').focus(); p.send(state({ needs: needs([]) }));
+  assert.strictEqual(p.d.activeElement, h, 'the last row cleared by the keyboard: the focus is on the heading, not lost');
 });
 
 test('clicking a row posts needsOpen; Clear posts needsClear and does not open; Enter on Clear clears', () => {

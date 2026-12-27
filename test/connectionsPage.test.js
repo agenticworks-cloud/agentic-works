@@ -6,7 +6,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const { JSDOM, VirtualConsole } = require(require.resolve('jsdom', { paths: [path.join(root, 'parts', 'agents')] }));
 const { connectionsHtml } = require(path.join(root, 'src', 'connectionsPage'));
-const { pageRows, addAt, LINES } = require(path.join(root, 'src', 'connectionRows'));
+const { pageRows, pageGroups, cleanAnswer, addAt, LINES } = require(path.join(root, 'src', 'connectionRows'));
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -451,6 +451,235 @@ test("a row's name keeps about 6em beside its line, and wraps anywhere", () => {
   // a long line and its time can't squeeze the name to a letter a line; a 200-character name wraps, whole
   assert.match(raw, /\.step \.name \{ min-width: 6em; overflow-wrap: anywhere; \}/);
   assert.match(raw, /\.details \.detailsTitle \{ overflow-wrap: anywhere; \}/);
+});
+
+// ---- groups of profiles (note 232)
+
+const account = (id, name, over = {}) => ({ id: `profile:${id}`, name, vendor: 'claude', way: 'signIn', company: false, walkthrough: false, removable: true, state: 'connected', who: name, asOf: NOW, ...over });
+const OFF = { on: false, resets: '' }, ON = { on: true, resets: 'Monday 9:00 PM' };
+const ACCOUNTS = [account('a', 'first@example.com', { due: ON }), account('b', 'second@example.com', { due: OFF }), account('c', 'third@example.com')];
+const PERSONAL = { key: 'personal', name: 'personal', ids: ['profile:a', 'profile:b'] };
+// the state the host sends: the accounts' rows as pageRows makes them from the answer, and the groups it draws
+function groupState(groups = [PERSONAL], profiles = ACCOUNTS, over = {}) {
+  const answer = { rows: profiles, groups };
+  const rows = rowsOf({ ...ANSWERS, agents: answer });
+  return stateOf({ rows, groups: pageGroups(rows, cleanAnswer(answer, NOW)), addAt: addAt(rows, { company: ACME, shown: ALL }), ...over });
+}
+// what the page shows of the boxes, by selector, and what it posted of one type, without the type
+const inBox = (p) => ({
+  texts: (sel) => [...p.d.querySelectorAll(sel)].filter(p.shown).map((e) => e.textContent),
+  sw: (id) => p.row(`profile:${id}`).querySelector('button.sw[role="switch"]'),
+  on: () => [...p.d.querySelectorAll('.step')].filter((r) => [...r.querySelectorAll('.sw')].some((b) => p.shown(b))).map((r) => [r.dataset.id.replace('profile:', ''), r.querySelector('.sw').getAttribute('aria-checked') === 'true', r.querySelector('.due .when').textContent]),
+  button: (words) => p.button(p.d.querySelector('.group'), words),
+  sent: (type) => p.out.filter((m) => m.type === type).map(({ type: _, ...rest }) => rest),
+  list: () => [...p.d.getElementById('rows').children].map((e) => (e.classList.contains('group') ? [e.dataset.key, ...[...e.querySelectorAll('.step')].map((s) => s.dataset.id)] : e.dataset.id || e.textContent)),
+});
+
+test("a group is a box around its accounts' rows, with its name, its buttons and each account's Due date", () => {
+  const p = page();
+  p.state(groupState());
+  const { texts, sw, on, button, sent, list } = inBox(p);
+  assert.deepStrictEqual([texts('.group h3'), texts('.group .step .name'), texts('.groupHead button')], [['personal'], ['first@example.com', 'second@example.com'], ['Rename', 'Remove Group']]);
+  // on the closed rows of the box, and no other row; with no reset known, nothing is said of it
+  const opened = () => p.open().filter((id) => id.startsWith('profile:'));
+  assert.deepStrictEqual([on(), opened()], [[['a', true, 'week resets Monday 9:00 PM'], ['b', false, '']], []]);
+  assert.deepStrictEqual([sw('a').classList.contains('on'), sw('b').classList.contains('on'), sw('a').type, sw('a').getAttribute('aria-label'), sw('b').getAttribute('aria-label')], [true, false, 'button', 'Due date, first@example.com', 'Due date, second@example.com']);
+  // what it does, on hover; its knob, as every switch has; and its place, between the row's name and what the row opens
+  const does = '. Neighbours in the group with Due date on: the one whose week resets first is used first.';
+  assert.deepStrictEqual([sw('a').title, sw('b').title], ['On: click to turn off' + does, 'Off: click to turn on' + does]);
+  assert.deepStrictEqual([...sw('a').children].map((e) => e.className), ['knob']);
+  assert.deepStrictEqual([...p.row('profile:a').children].map((e) => e.className), ['head', 'due', 'body']);
+  sw('a').click(); sw('b').click(); button('Remove Group').click(); button('Rename').click();
+  assert.deepStrictEqual(sent('groupAction'), [{ action: 'due', group: 'personal', id: 'a', on: false }, { action: 'due', group: 'personal', id: 'b', on: true }, { action: 'remove', group: 'personal' }, { action: 'rename', group: 'personal' }]);
+  assert.deepStrictEqual([opened(), sent('select')], [[], []], 'a switch opens no row');
+  // its words switch it too
+  p.out.length = 0; p.row('profile:b').querySelector('.due label').click();
+  assert.deepStrictEqual(sent('groupAction'), [{ action: 'due', group: 'personal', id: 'b', on: true }]);
+  assert.deepStrictEqual(texts('.group .groupUse'), ['The first that has room is used; of neighbours with Due date on, the one whose week resets first.']);
+  assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  // each account's row keeps its own controls, and opens
+  p.row('profile:a').querySelector('.name').click();
+  assert.ok(p.button(p.row('profile:a'), 'Sign In'));
+});
+
+test('a switch is what the last state says, whatever was clicked, and keeps the focus', () => {
+  const p = page(), { sw, on } = inBox(p), ab = (a, b) => groupState([PERSONAL], [account('a', 'first@example.com', { due: a }), account('b', 'second@example.com', { due: b })]);
+  p.state(ab(ON, OFF));
+  const [first, second] = [sw('a'), sw('b')]; first.focus(); first.click();
+  p.state(ab(ON, OFF));
+  assert.deepStrictEqual(on().map((x) => x[1]), [true, false]);
+  p.state(ab(OFF, ON));
+  assert.deepStrictEqual([on(), first.classList.contains('on'), second.classList.contains('on')], [[['a', false, ''], ['b', true, 'week resets Monday 9:00 PM']], false, true]);
+  assert.deepStrictEqual([sw('a') === first, p.d.activeElement === first], [true, true]);
+  p.out.length = 0; first.click(); assert.strictEqual(p.out.pop().on, true, 'the other way from what is drawn');
+  // out of its group it has none, and in it again the one it had
+  p.state(groupState([], ACCOUNTS)); assert.deepStrictEqual(on(), []);
+  p.state(ab(OFF, ON)); assert.deepStrictEqual(on().length, 2);
+});
+
+test('a state with no groups draws what it drew before', () => {
+  const html = (s) => { const p = page(); p.state(s); return p.d.getElementById('rows').innerHTML; };
+  const before = html(profileState());
+  assert.strictEqual(html({ ...profileState(), groups: [] }), before);
+  assert.ok(!before.includes('group'));
+  // one that had a group, and no longer, is as one that never had
+  const p = page();
+  p.state(groupState([PERSONAL], [account('a', 'first@example.com', { use: { text: 'in use by 1 tab', tone: 'green' } }), ACCOUNTS[1]]));
+  p.state(groupState([], ACCOUNTS.slice(0, 2)));
+  assert.strictEqual(p.d.getElementById('rows').innerHTML, html(groupState([], ACCOUNTS.slice(0, 2))));
+});
+
+test("a group comes, is renamed, gains an account and goes: its rows stay open or closed, and what is typed elsewhere stays", () => {
+  const p = page();
+  const { list, texts } = inBox(p);
+  p.state(groupState([]));
+  p.row('profile:a').querySelector('.name').click();
+  p.row('jira').querySelector('.name').click();
+  const box = p.row('jira').querySelector('input');
+  box.value = 'half typed'; box.focus();
+  const same = () => { assert.strictEqual(p.d.activeElement, box, 'the focus stays'); assert.strictEqual(box.value, 'half typed'); assert.deepStrictEqual(p.open().filter((id) => id.startsWith('profile:')), ['profile:a']); };
+  const rows = ['profile:a', 'profile:b', 'profile:c'].map((id) => p.row(id));
+  p.state(groupState()); same();
+  assert.deepStrictEqual(list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  const first = p.d.querySelector('.group');
+  p.state(groupState([{ ...PERSONAL, name: 'Personal' }])); same();
+  assert.deepStrictEqual([texts('.group h3'), p.d.querySelector('.group') === first], [['Personal'], true], 'the box is kept');
+  p.state(groupState([{ ...PERSONAL, ids: ['profile:a', 'profile:b', 'profile:c'] }])); same();
+  assert.deepStrictEqual(list()[0], ['personal', 'profile:a', 'profile:b', 'profile:c']);
+  // the group's order changes: the rows move within it
+  p.state(groupState([{ ...PERSONAL, ids: ['profile:c', 'profile:a', 'profile:b'] }])); same();
+  assert.deepStrictEqual(list()[0], ['personal', 'profile:c', 'profile:a', 'profile:b']);
+  // one account leaves it
+  p.state(groupState([{ ...PERSONAL, ids: ['profile:a', 'profile:b'] }])); same();
+  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…']);
+  p.state(groupState([])); same();
+  assert.deepStrictEqual(list(), ['profile:a', 'profile:b', 'profile:c', '＋ Add a profile…', 'github', 'tools', 'teams', 'jira']);
+  assert.ok(rows.every((r, i) => r === p.row(`profile:${'abc'[i]}`)), 'the rows are the same elements');
+  // a group of another key takes its place
+  p.state(groupState()); p.state(groupState([{ ...PERSONAL, key: 'work', name: 'work' }])); same();
+  assert.deepStrictEqual([list()[0], p.d.querySelectorAll('.group').length], [['work', 'profile:a', 'profile:b'], 1]);
+});
+
+// a field in account `id`'s row, typed in and focused
+function fieldIn(p, id) {
+  const field = p.d.createElement('input');
+  p.row(id).append(field);
+  field.focus();
+  return field;
+}
+const ids = (letters) => [...letters].map((x) => `profile:${x}`);
+
+test('rows that stay in a box are not moved when an earlier one leaves it, nor the focused one by a new order', () => {
+  for (const next of ['bc', 'bca']) {
+    const p = page();
+    p.state(groupState([{ ...PERSONAL, ids: ids('abc') }]));
+    const field = fieldIn(p, 'profile:b');
+    p.state(groupState([{ ...PERSONAL, ids: ids(next) }]));
+    assert.strictEqual(p.d.activeElement, field, next);
+    assert.deepStrictEqual(inBox(p).list()[next === 'bc' ? 1 : 0], ['personal', ...ids(next)]);
+    // and the other way about
+    p.state(groupState([{ ...PERSONAL, ids: ids('abc') }]));
+    assert.strictEqual(p.d.activeElement, field, `back from ${next}`);
+    assert.deepStrictEqual(inBox(p).list()[0], ['personal', ...ids('abc')]);
+  }
+});
+
+test('with nothing focused too, the rows that stay in a box are left where they are', () => {
+  const p = page();
+  p.state(groupState([{ ...PERSONAL, ids: ids('abc') }]));
+  const seen = new p.w.MutationObserver(() => {});
+  seen.observe(p.d.querySelector('.groupRows'), { childList: true });
+  p.state(groupState([{ ...PERSONAL, ids: ids('bc') }]));
+  assert.deepStrictEqual(seen.takeRecords().flatMap((m) => [...m.removedNodes].map((n) => n.dataset.id)), ids('a'));
+});
+
+test('a group renamed to another key keeps its box, and the focus in it', () => {
+  const p = page();
+  const renamed = { ...PERSONAL, key: 'home', name: 'Home' }, other = { key: 'work', name: 'work', ids: ids('cd') };
+  const profiles = [...ACCOUNTS, account('d', 'fourth@example.com')];
+  p.state(groupState([PERSONAL, other], profiles));
+  const [box] = p.d.querySelectorAll('.group');
+  const first = inBox(p).sw('a');
+  first.focus();
+  p.state(groupState([renamed, other], profiles));
+  assert.deepStrictEqual([p.d.querySelector('.group') === box, p.d.activeElement === first, box.dataset.key], [true, true, 'home']);
+  const field = fieldIn(p, 'profile:b');
+  p.state(groupState([PERSONAL, other], profiles));
+  assert.deepStrictEqual([p.d.querySelector('.group') === box, p.d.activeElement === field], [true, true]);
+  p.button(box, 'Rename').click();
+  assert.deepStrictEqual(inBox(p).sent('groupAction').map((m) => m.group), ['personal'], 'and the old one, once it is back');
+  p.state(groupState([renamed, other], profiles));
+  p.out.length = 0;
+  p.button(box, 'Rename').click(); p.button(box, 'Remove Group').click(); first.click();
+  assert.deepStrictEqual(inBox(p).sent('groupAction').map((m) => m.group), ['home', 'home', 'home'], 'its buttons post the new key');
+  // other accounts under another key: a box of their own
+  const had = [...p.d.querySelectorAll('.group')];
+  p.state(groupState([{ ...renamed, key: 'else', ids: ids('ac') }], profiles));
+  assert.ok(!had.includes(p.d.querySelector('.group')));
+});
+
+test("a row named by an address is marked, so that its line wraps before the address breaks", () => {
+  const p = page();
+  p.state(groupState([PERSONAL], [...ACCOUNTS.slice(0, 2), account('k', 'Work key', { way: 'apiKey' }), account('m', 'me @ home'), account('c', 'third@example.com')]));
+  const marked = [...p.d.querySelectorAll('.step.address')].map((r) => r.dataset.id);
+  assert.deepStrictEqual(marked, ids('abc'), 'in a box and outside one, and no other row');
+  const raw = connectionsHtml({ nonce: 'n', cspSource: 'x' });
+  assert.match(raw, /\.step\.address \.head \{ flex-wrap: wrap; justify-content: flex-end; \}/);
+  assert.match(raw, /\.step\.address \.name \{ flex: 1 0 auto; max-width: calc\(100% - 1\.2em - 8px\); \}/);
+});
+
+test('two groups, each its own box; a row gone from a group leaves the box', () => {
+  const p = page();
+  const more = [...ACCOUNTS, account('d', 'fourth@example.com')];
+  const two = [{ ...PERSONAL, ids: ['profile:c', 'profile:a'] }, { key: 'work', name: 'work', ids: ['profile:b', 'profile:d'] }];
+  p.state(groupState(two, more));
+  const { list, sw, sent, texts } = inBox(p);
+  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], ['work', 'profile:b', 'profile:d'], '＋ Add a profile…']);
+  assert.deepStrictEqual(texts('.group h3'), ['personal', 'work']);
+  [...p.d.querySelectorAll('.group')][1].querySelector('button').click();
+  sw('b').click(); sw('a').click();
+  assert.deepStrictEqual(sent('groupAction'), [{ action: 'rename', group: 'work' }, { action: 'due', group: 'work', id: 'b', on: true }, { action: 'due', group: 'personal', id: 'a', on: false }]);
+  p.state(groupState([two[0]], more.filter((r) => r.id !== 'profile:d')));
+  assert.deepStrictEqual(list().slice(0, 3), [['personal', 'profile:c', 'profile:a'], 'profile:b', '＋ Add a profile…']);
+});
+
+test('with no row but the accounts, ＋ Add a profile… is under them', () => {
+  const p = page(), s = groupState();
+  const rows = s.rows.filter((r) => r.id.startsWith('profile:'));
+  p.state({ ...s, rows, addAt: addAt(rows, { company: ACME, shown: ALL }) });
+  assert.deepStrictEqual(inBox(p).list(), [['personal', 'profile:a', 'profile:b'], 'profile:c', '＋ Add a profile…']);
+});
+
+test("a group's name with markup is text", () => {
+  const p = page();
+  const evil = '<img src=x onerror=alert(1)><b>"Acme\'s" & co</b>';
+  p.state(groupState([{ ...PERSONAL, key: evil, name: evil }]));
+  assert.deepStrictEqual([p.d.querySelector('.group h3').textContent, p.d.querySelectorAll('.group img, .group b').length], [evil, 0]);
+});
+
+test('a signed-out row in a box is open, with its Sign In', () => {
+  const p = page();
+  p.state(groupState([PERSONAL], [account('a', 'first@example.com', { state: 'signedOut' }), ACCOUNTS[1]]));
+  assert.ok(p.open().includes('profile:a') && !p.open().includes('profile:b'));
+  p.button(p.row('profile:a'), 'Sign In').click();
+  assert.deepStrictEqual(inBox(p).sent('profile'), [{ action: 'signIn', id: 'a' }]);
+});
+
+test('what an account says of its use: in place of the line of a connected row, before that of any other', () => {
+  const head = (p, id) => [...p.row(id).querySelector('.head').children].filter(p.shown).slice(2).map((e) => [e.className, e.textContent, e.title]);
+  const uses = [['out until 4:00 PM', 'yellow', ''], ['Fable out until Friday 8:00 AM', 'yellow', ''], ['refused', 'yellow', ''], ['in use by 5 tabs', 'green', 'Tabs open in this window.'], ['in use by 1 tab', 'green', 'Tabs open in this window.']];
+  const p = page();
+  const of = (use, over) => p.state(groupState([PERSONAL], [account('a', 'first@example.com', { use, ...over }), ACCOUNTS[1]]));
+  const time = rowsOf({ ...ANSWERS, agents: { rows: ACCOUNTS } }).find((r) => r.id === 'profile:a').asOfText;
+  const plain = [['line', 'Signed in as first@example.com', ''], ['asOf', time, '']];
+  for (const [words, tone, title] of uses) {
+    of({ text: words, tone });
+    assert.deepStrictEqual(head(p, 'profile:a'), [[`use ${tone}`, words, title]], words);
+    of({ text: words, tone }, { state: 'unchecked' });
+    assert.deepStrictEqual(head(p, 'profile:a'), [[`use ${tone}`, words, title], ['line', 'Not checked yet', ''], ['asOf', time, '']], words);
+  }
+  of(undefined);
+  assert.deepStrictEqual(head(p, 'profile:a'), plain, 'as it was');
 });
 
 test('the CSP is nonce-only, with no inline handlers', () => {

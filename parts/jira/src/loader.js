@@ -76,6 +76,9 @@ function createLoader({ api, cacheDir, now = Date.now, fields }) {
     return save({ key: viewKeyOf(project, quarter), project, quarter, owner, epics, children, index, loadedAt: t, fullAt: t });
   }
 
+  // Whether to load it all again: every 15 minutes, and once the clock was put back to before the last load.
+  const stale = (view, t) => t < view.loadedAt || t - view.fullAt > FULL_EVERY_MS;
+
   // The issues of `next` that are new or whose `updated` moved since `prev`.
   const diff = (prev, next) => [...next.index.values()].filter((i) => !prev.index.has(i.key) || prev.index.get(i.key).updated !== i.updated);
 
@@ -146,7 +149,7 @@ function createLoader({ api, cacheDir, now = Date.now, fields }) {
 
   async function refreshMembers(view) {
     const t = now();
-    if (t - view.fullAt > FULL_EVERY_MS) {
+    if (stale(view, t)) {
       const next = await loadMembers(view.project, view.period, view.owner);
       return { view: next, changed: diff(view, next) };
     }
@@ -175,7 +178,7 @@ function createLoader({ api, cacheDir, now = Date.now, fields }) {
   async function refresh(view, { patterns } = {}) {
     if (view.period) return refreshMembers(view);
     const t = now();
-    if (t - view.fullAt > FULL_EVERY_MS) {
+    if (stale(view, t)) {
       const next = await load({ project: view.project, quarter: view.quarter, patterns, owner: view.owner });
       return { view: next, changed: diff(view, next) };
     }

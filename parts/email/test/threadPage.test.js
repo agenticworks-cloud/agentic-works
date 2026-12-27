@@ -672,6 +672,24 @@ test('the page keeps the Send that is out in its state, and reports it when it l
   assert.strictEqual(box(q).text.value, 'Restarting it now.');
 });
 
+test("the Send a page keeps is timed by the clock the host's posts tell, whatever its own computer's says", () => {
+  const T = 1700000000000, HOUR = 3600000;
+  const p = page();
+  let own = T + HOUR;                             // the page's computer (a tablet, say) is an hour ahead of Microsoft
+  p.w.Date.now = () => own;
+  withReply(p, {}, { now: T });
+  own += 60000;
+  type(p, 'On it.'); key(p, { ctrlKey: true });
+  assert.strictEqual(state(p).out.at, T + 60000);
+  // each post tells it anew: that computer's clock was put right meanwhile
+  p.send({ type: 'sent', pendingId: sends(p)[0].pendingId, answers: sends(p)[0].pendingId, text: 'On it.' });
+  own = T + 90000;
+  withReply(p, {}, { now: T + 90000 });
+  own += 30000;
+  type(p, 'And done.'); key(p, { ctrlKey: true });
+  assert.strictEqual(state(p).out.at, T + 120000);
+});
+
 test('a page loaded again with a Send out shows its text locked until the host answers for it', () => {
   const kept = { conversationId: 'conv-1', draft: 'older draft', all: true, out: { pendingId: 'p1', text: 'On it.', at: 1000 } };
   const p = withReply(page({ state: kept }));

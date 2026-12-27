@@ -191,6 +191,45 @@ withHome((home, claude) => {
   assert.deepStrictEqual(P.prepareFolder(folder, claude, home).merged, [], 'then nothing');
 });
 
+// ---- the conversations are shared from the first start on: a ~/.claude without projects/ gets one, else what one
+// ---- account made there stays its own until its folder is prepared again, and the next account can't go on with it
+withHome((home) => {
+  const claude = path.join(home, '.claude-new'), folders = ['a1', 'b1'].map((id) => P.folderFor(id, home)), starts = { starts: true };
+  fs.mkdirSync(claude);
+  // not where no process is to start, as for Remove
+  assert.deepStrictEqual([P.prepareFolder(folders[0], claude, home), exists(claude + '/projects')], [{ linked: [], merged: [], failed: [] }, false]);
+  const [a, b] = folders.map((folder) => P.prepareFolder(folder, claude, home, starts));
+  assert.deepStrictEqual([a, b], [0, 1].map(() => ({ linked: ['projects'], merged: [], failed: [] })));
+  assert.strictEqual(mode(claude + '/projects'), 0o700);
+  fs.mkdirSync(folders[0] + '/projects/p');
+  fs.writeFileSync(folders[0] + '/projects/p/s.jsonl', '{}');
+  assert.strictEqual(fs.readFileSync(folders[1] + '/projects/p/s.jsonl', 'utf8'), '{}');
+  // removed since: the link that is left leads nowhere, and is made anew in the same start
+  fs.rmSync(claude + '/projects', { recursive: true });
+  assert.deepStrictEqual(P.prepareFolder(folders[0], claude, home, starts).linked, ['projects']);
+  assert.ok(isLink(folders[0] + '/projects') && fs.existsSync(folders[0] + '/projects'));
+});
+// ---- … but not over a link of the folder's own to another place, nor over one in ~/.claude that leads nowhere now
+withHome((home) => {
+  const claude = path.join(home, '.claude-new'), folder = P.folderFor('a1', home), other = path.join(home, 'disk2');
+  for (const d of [claude, folder, other]) fs.mkdirSync(d, { recursive: true });
+  fs.symlinkSync(other, folder + '/projects');
+  P.prepareFolder(folder, claude, home, { starts: true });
+  assert.deepStrictEqual([fs.readlinkSync(folder + '/projects'), exists(claude + '/projects')], [other, false]);
+  fs.symlinkSync(path.join(home, 'unplugged'), claude + '/projects');
+  P.prepareFolder(P.folderFor('b1', home), claude, home, { starts: true });
+  assert.strictEqual(fs.readlinkSync(claude + '/projects'), path.join(home, 'unplugged'));
+});
+// ---- one that can't be made is said, and the rest is linked
+withHome((home) => {
+  const claude = path.join(home, '.claude-new'), { mkdirSync } = fs;
+  fs.mkdirSync(claude); fs.writeFileSync(claude + '/CLAUDE.md', 'x');
+  let r;
+  fs.mkdirSync = (p, ...more) => { if (String(p) === path.join(claude, 'projects')) throw new Error('disk full'); return mkdirSync(p, ...more); };
+  try { r = P.prepareFolder(P.folderFor('a1', home), claude, home, { starts: true }); } finally { fs.mkdirSync = mkdirSync; }
+  assert.deepStrictEqual(r, { linked: ['CLAUDE.md'], merged: [], failed: [{ name: 'projects', error: 'disk full' }] });
+});
+
 // ---- with no ~/.claude yet, what the folder made stays
 withHome((home) => {
   const folder = P.folderFor('a1', home);
@@ -211,6 +250,9 @@ withHome((home) => {
   assert.deepStrictEqual(fs.readdirSync(folder), []);
   assert.strictEqual(mode(folder), 0o700);
   assert.deepStrictEqual(r, { linked: [], merged: [], failed: [] });
+  // nor is one made as a process starts, for the conversations to be shared in
+  assert.deepStrictEqual([P.prepareFolder(folder, path.join(home, 'nope'), home, { starts: true }), fs.readdirSync(folder), exists(path.join(home, 'nope'))],
+    [{ linked: [], merged: [], failed: [] }, [], false]);
 });
 
 // ---- the account file keeps its account and takes the MCP servers and project trust

@@ -202,12 +202,22 @@ Tabs across the top of the list show the folder's other parts, each with
 its count. The search box searches the tab showing, and picking a tab
 puts the focus in it:
 
-- **Skills**: the skills Claude Code loads here: the folder's own
-  (`.claude/skills`), yours (`~/.claude/skills`), those synced from
-  claude.ai, and each enabled plugin's. Those of claude.ai, of each
-  plugin and Agentic Works' own are under a node of their group's name
-  (`anthropic-skills`, `agentic-works`), closed at first; a click on its
-  row opens or closes it. A skill whose
+- **Skills**: the skills Claude Code and Codex load here, each once: the
+  folder's own (`.claude/skills`; Codex's `.agents/skills` and
+  `.codex/skills`) and those of the folders above it in its repository,
+  yours (the same folders in your home), the computer's
+  (`/etc/codex/skills`), those synced from claude.ai, each enabled
+  plugin's, and each installed [skill pack](#skill-packs)'s, though a
+  pack is on only in the chats that picked it. Not listed: one you turned
+  off, in `/skills` for Claude Code or in `config.toml` for Codex, and
+  those built into Claude Code. The icons at the end of a row say who has
+  it: Claude, Codex or both; with no Codex on the computer there are
+  none. Those of claude.ai, of each plugin and pack, and Agentic Works'
+  own are under a node of their group's name (`anthropic-skills`,
+  `agentic-works`), closed at first; a click on its row opens or closes
+  it. Last come `Codex`, the skills built into Codex, and
+  `openai-plugins`, those of the ChatGPT account's plugins, on or off:
+  which are on is kept with the account, not in a file. A skill whose
   folder holds more than its `SKILL.md` opens, with ▸, onto its files.
   With Agentic Works
   and a company file that lists skills, the company's come first, each
@@ -224,29 +234,41 @@ puts the focus in it:
   fetches the list once a window, and again on ↻ or the switch turned
   on. The search finds them too. A line under the node and all it holds
   sets it apart from the skills below.
-- **Rules**: what two small models go by, each rule with its words, the
-  one that wins first (see below, both): the topic of the tab in front, by
-  the tab's own rule, the company's, then Agentic Works' own; and Needs
-  you, by your own rule, the company's, then Agentic Works' own. Hover for
-  the whole rule, and a topic's word limit. Click to open the tab's rule
-  file or yours for Needs you, to edit (yours is made first when there is
-  none), the company file at its `topic` or `needsYou` entry, or what
-  Agentic Works asks, read-only. With topics, or Needs you's TL;DRs,
-  switched off, one row says so in place of its rules, and opens the
-  setting; with Not for you alone off, a row more says that.
+- **Rules**: a line for each rule that decides what names a tab's work and
+  what is in Needs you, under headings that say who goes by it, code or the
+  AI: the topic, with the rule of the tab in front and the company's; Needs
+  you in Teams, in Email, in Jira, in Confluence and in Repos, each while it
+  is on; and what a small model then does in Teams and Email, with your own
+  rule and the company's (see below). Each has a switch, but for *Emails like
+  ones you picked*, which a click lists, to take one off, and your own rule
+  while there is none or its file can't be read. Off, a rule of the code's
+  puts nothing in Needs you: nothing is marked read or cleared, and what
+  still waits for you is back once it is on again. A rule in words keeps its
+  text. A line that is off is dim. So is one that needs a line that is off,
+  as your own rule needs the TL;DRs, and its switch can't be clicked until
+  that one is on. Hover for a rule's name in full, what it lets in and until
+  when, or for the whole text of one in words. Click its name to open a
+  read-only page of it, what the AI is asked, or the file a rule in words is
+  in (yours is made first when there is none). Each switch is also a
+  setting, but for your own rule's and the tab's, which are switched in
+  their files. The design is
+  [note 613](../../docs/notes/613-needs-you.rule-switches.md).
 - **MCP**: the MCP servers of this folder's `.mcp.json`, of your
-  `~/.claude.json` (for this folder and everywhere), of enabled plugins,
-  and of Codex's `config.toml`, each with what it runs or where it is,
-  never its environment or headers. With a Claude tab running, each of
-  its servers also says how it is: connected, failed, needs-auth.
-- **Agents** and **Commands**: the folder's, yours and plugins' sub-agent
-  definitions (`.claude/agents`) and slash commands (`.claude/commands`).
+  `~/.claude.json` (for this folder and everywhere), of enabled plugins
+  and skill packs, and of Codex's `config.toml`, each with what it runs
+  or where it is, never its environment or headers. With a Claude tab
+  running, each of its servers also says how it is: connected, failed,
+  needs-auth.
+- **Agents** and **Commands**: the sub-agent definitions
+  (`.claude/agents`) and slash commands (`.claude/commands`) of the
+  folder, yours, and those of plugins and skill packs.
 
-Each row says where it comes from; hover for what it is and its file;
-click to open the file, at its entry where the file can say. A Markdown
-file, as a skill's or a rule's is, opens rendered; **Edit** in its tab row
-turns it into text. Then they all open as text, in every window, until you
-turn one back with **Preview**. The tab you chose is kept.
+Each row but a rule's says where it comes from; hover for what it is and
+its file; click to open the file, at its entry where the file can say. A
+skill that both agents have shows both files on hover, and opens Claude's.
+A Markdown file, as a skill's or a rule's is, opens rendered; **Edit** in
+its tab row turns it into text. Then they all open as text, in every
+window, until you turn one back with **Preview**. The tab you chose is kept.
 
 Both can be used at once. `Agents: Move Tab to the Editor Area` and
 `Agents: Move Tab to the Sidebar` move the active tab; the session, its
@@ -268,7 +290,7 @@ Press **+** to open the list of profiles, headed *New tab on*: in the editor
 title bar, in the Sessions view's title bar (beside Connections), or in the
 sidebar view's tab bar. Every profile of both vendors is a row, with its mark
 and its way in grey. To name the tab, type a name in the box at the top
-first; Enter there opens it on the first profile. Click a row to open a tab on it, or **›** to pick one of
+first; Enter there opens it on the first row. Click a row to open a tab on it, or **›** to pick one of
 its models, and that model's **›** to pick an effort. With no room beside a
 list, as in the sidebar, **›** opens the next one in its place, with **‹** at
 its top to go back; the footer's list does the same. (From the Command
@@ -331,8 +353,14 @@ one wins. A limit is 2 to 12 words; with none, the topic is 2 to 4 words.
 Neither rule can change the answer's form: the same topic, or a new one.
 A rule applies from the next message the topic is asked about, and closing
 the tab removes its rule.
+Either rule can be switched off and keeps its text: the company's with
+`agents.topic.companyRule` set to false, the tab's own with `off: true` in
+its file's front matter, beside `words:`. Its switch in the Rules tab does
+it too, and the tab's agent switches its own when told. A rule that is off
+isn't asked with, nor is its word limit used.
 Topics can be switched off, for someone who names each tab for its subject:
-set `agents.topic.enabled` to false. Then no tab asks for a topic or shows
+switch *Names each tab's work* off in the Rules tab, or set
+`agents.topic.enabled` to false. Then no tab asks for a topic or shows
 one, `Agents: Topic…` isn't offered, and a click has no topic to change. It
 takes effect at once, in open tabs too. Switched on again, each tab shows
 the topic it had, and the next message names one as before.
@@ -583,8 +611,9 @@ in [note 230](../../docs/notes/230-profiles.how-a-tab-connects.md).
 **The footer** starts with the icon of the tab's profile (below), a picture that opens nothing and moves while the tab
 works, then the profile pill, which reads the profile's name, with ⚠ while it can't run and why in its tooltip.
 A tab with no profile reads `no profile`. The pill opens the list: every profile of both vendors, in your order, each
-with its icon and its way in grey, the tab's ticked, and **＋ Add a profile…** last, with a plug at the end of its row
-that opens the Connections page at the tab's profile.
+with its icon and its way in grey, the tab's ticked, then **＋ Add a profile…**, with a plug at the end of its row that
+opens the Connections page at the tab's profile, and, with two Claude sign-ins of your own, **＋ New group…**
+([groups](#groups-of-profiles)).
 
 - A profile of the tab's vendor moves the tab there. Its process ends, after the turn if one is running, and the next
   message resumes the same conversation on the new profile; the prompt cache starts over. A Claude tab takes the model
@@ -606,9 +635,9 @@ that opens the Connections page at the tab's profile.
   can be renamed here or with **Rename** on the Connections page.
 - **Moving.** Drag a row up or down, as a tab in VS Code: a line shows where it will land, and the list stays open. A
   press that moves less than 4 pixels is still a click. Alt+↑ and Alt+↓ move the focused row one place; Escape stops a
-  drag. Every profile moves, the company's too, and **＋ Add a profile…** stays last. The order is one for the machine,
-  kept in the list's file: every window's list and the Connections page follow it. Nothing restarts, even during a
-  turn.
+  drag. Every profile moves, the company's too, and **＋ Add a profile…** stays below them. The order is one for the
+  machine, kept in the list's file: every window's list and the Connections page follow it. Nothing restarts, even
+  during a turn.
 
 **New tabs** start on their vendor's profile last used: the profile of the last message sent, in any window; with
 none yet, the vendor's first in the list. A tab whose vendor has no profile opens its list on **＋ Add a profile…**,
@@ -631,6 +660,8 @@ Profile**: a name (at most 200 characters, as for Rename and Change…), then th
   MCP servers and each project's trust copied in at each start; MCP servers that sign in with OAuth sign in again
   under it. On macOS its login has a Keychain item of its own. On Windows, where links need an administrator, a
   sign-in runs on `~/.claude` only.
+- A Claude sign-in can be given a **Label**, here or later on **Change…**: accounts with the same label make a
+  [group](#groups-of-profiles).
 - A key, gateway or Bedrock profile is saved once its check passes. Where a check can't tell, **Save anyway** saves it
   unchecked.
 - A profile added from a tab's list moves that tab to it once it is connected; one added from the Connections page
@@ -667,10 +698,10 @@ profile. The company's sign-in profile has **Sign In** alone. The Sessions view'
 page at the active tab's profile, and the list's plug at its own tab's.
 
 - **Change…** opens the profile's name, its icon (below) and its way's form. A Claude sign-in's, ChatGPT's and the
-  one Connect Claude set up show a line in place of the form: only their name and icon change there. On the company's
-  gateway profile, **Change…** is Connect Claude's, where its key is set. A Save that changes only the name or the icon
-  keeps them at once and checks nothing; one that changes a setting, or nothing, is checked as before. The Claude tabs
-  on it take up a changed setting, after a turn that runs.
+  one Connect Claude set up show a line in place of the form: only their name and icon change there, and a Claude
+  sign-in's label. On the company's gateway profile, **Change…** is Connect Claude's, where its key is set. A Save that
+  changes only the name or the icon keeps them at once and checks nothing; one that changes a setting, or nothing, is
+  checked as before. The Claude tabs on it take up a changed setting, after a turn that runs.
 - **Remove** asks first, saying what goes and how many tabs are on it. It deletes only what the profile made for
   itself, in `~/.config/agentic-works/profiles/<id>/`: a sign-in's folder, once what its runs made there has moved
   into `~/.claude` and Claude Code's own sign-out has run there (not when another profile is on the same account, as
@@ -694,10 +725,11 @@ without its mark) shows as its way's. The design is note 230's
 **Where things are kept.** The list is `~/.config/agentic-works/profiles.json`, with no secrets in it, shared by
 every VS Code on the machine. Keys are in files readable by you alone: Connect Claude's
 `~/.config/agentic-works/anthropic-key`, the OpenAI key's `~/.config/agentic-works/openai-key`, and a profile's own
-in its folder. Each is flushed to disk before it is put in place. Two installs that share a HOME but not a company
-file share the list, and the one without a company file takes the company's profiles off at each start: give one of
-them its own list with `PERCH_PROFILES_FILE`. A profile removed in one window while another window's tab still runs on
-it can leave its folder behind, unlisted, to delete by hand.
+in its folder. Each is flushed to disk before it is put in place. The labels are beside the list, in
+`profile-labels.json`, and which account is at its limit is in `limits/`. Two installs that share a HOME but not a
+company file share the list, and the one without a company file takes the company's profiles off at each start: give one
+of them its own list with `PERCH_PROFILES_FILE`. A profile removed in one window while another window's tab still runs
+on it can leave its folder behind, unlisted, to delete by hand.
 
 **From an earlier version.** The first start with profiles makes the profiles your tabs and Connect Claude were on,
 and Codex's, if you had chosen its backend: `claude (personal)` on `~/.claude`, `AI gateway`, `Anthropic API key`,
@@ -706,6 +738,28 @@ OpenAI key moves out of VS Code's secret storage into its file. The window's bac
 Claude Backend (Subscription / API), Agents: Switch Codex Backend (ChatGPT / API key), Agents: Set OpenAI API Key for
 Codex… and Agents: Forget the OpenAI API Key for Codex. Every tab is on a profile, picked from the profile pill in its
 footer, and a key is set with Add, or with a profile's Change… on the Connections page.
+
+### Groups of profiles
+
+Claude accounts with the same **Label** make a group, in the list's order. A tab that follows the group runs on the
+first account that has room. Only Claude sign-ins you added can be in one.
+
+- **Making one.** **＋ New group…** in the footer's list: a name, and the accounts, ticked in the order to use them. Or
+  type the same Label in **Add a Profile** or **Change…**. The tabs on those accounts follow the group from then on.
+- **At a 5-hour or weekly limit** the tab says so in a line and goes on by itself with the next account: the same
+  conversation, model and effort. Commands and agents in its background end, and Claude is told. Every tab on the
+  machine leaves that account alone until the limit ends; then a tab goes back to it with its next message.
+- **Waiting.** With every account out, the tab says which is back first and when, and carries on by itself then. What
+  you send meanwhile is queued, and **Cancel** puts it back in the box. The Sessions list says "waits until 4:00 PM". If
+  the time came while the window was closed, the tab offers **Continue** and sends nothing by itself.
+- **Off for one tab:** pick an account's own row in the footer's list. The tab stays on it, also at its limit, until you
+  pick the group's row again.
+- **Due date.** Each account has this switch, in the footer's list and on the Connections page, beside the time its week
+  resets. Accounts next to each other that have it on are used by whose week resets first, so that what is left of a
+  week isn't lost. One with it off keeps its place in the list. It is off to start with.
+- **Off for good:** **Remove Group** on the Connections page. The accounts stay. **Rename** is there too.
+
+The design, the lines a tab says and the known limits are in [note 232](../../docs/notes/232-profiles.groups.md).
 
 ## Logins
 
@@ -1144,9 +1198,14 @@ byte for byte. A no by your own rule has a kind of its own, "by your rule" (`you
 have one. A rule goes for messages from then on: no run is made again for it. In Teams, a message that was never judged,
 under one that your rule lets go, gets a run of its own.
 
+Either rule can be switched off and keeps its text: yours with a line `<!-- off -->` above its first rule, the company's
+with `agents.needsYouTldr.companyRule` set to false. Its switch in the Rules tab does it too, and a tab's agent switches
+yours when told. A run isn't given a rule that is off.
+
 When your rule changed while a tab worked, the tab says so under its answer, with the lines that are new and those that
-are gone, and a button that opens the file. Something the agent read could have talked it into that, and a Codex tab
-writes there without asking. Each tab at work at the time says it, as nothing tells which one wrote it.
+are gone, or that it was switched off or on, and a button that opens the file. Something the agent read could have
+talked it into that, and a Codex tab writes there without asking. Each tab at work at the time says it, as nothing tells
+which one wrote it.
 
 **Earlier messages.** The arrow keys walk the tab's earlier messages,
 as a shell does: Up from the first line of the box goes back, Down from
@@ -1838,6 +1897,7 @@ itself is installed with `make install` in the repository's root.
 - `src/listedMarkdown.js` — a skill or a rule opened from the lists: rendered, or as text once you switched; no VS Code dependency
 - `src/fileLinks.js` — the files named in a message, as links; written into the page as source
 - `src/sessionStore.js` — past sessions and their names, read from and written to the agents' own records
+- `src/claudeEnd.js` — the end of a Claude session's file, which is all a tab's past needs
 - `src/handoff.js` — a tab's conversation as text the other vendor's agent can read, for a switch; no VS Code dependency
 - `src/meterHost.js` — polling, each sign-in folder's reading, login and sign-out
 - `src/profiles.js` — the profile list, the named ways a tab connects; no VS Code dependency
@@ -1846,8 +1906,11 @@ itself is installed with `make install` in the repository's root.
 - `src/profileLaunch.js` — a profile as the settings a Claude or Codex process starts with, and whether it can start now
 - `src/profileUpgrade.js` — an earlier version's ways as profiles, and Connect Claude's profile
 - `src/profilePanel.js` — Add a Profile and Change…, in Connect Claude's panel
-- `src/profileActions.js` — a profile row's actions on the Connections page: Sign In, Change…, Rename, Remove
+- `src/profileActions.js` — a profile row's actions on the Connections page: Sign In, Change…, Rename, Remove;
+  and a group's
 - `src/profileIcons.js` — a profile's icon: the icons, each way's own, and the file of the icons picked; no VS Code dependency
+- `src/groupHost.js`, `src/carryOn.js`, and what they use — groups of profiles, and how a tab goes from one account to
+  another ([note 232](../../docs/notes/232-profiles.groups.md#the-modules) lists the modules)
 - `scripts/cubeIcon.js` — draws the cube's files in `media/`; run by hand, not shipped
 - `media/cube-*.svg` — the cube, a profile's icon: still and turning, for a light and a dark theme
 - `src/voice.js`, `src/voiceHost.js` — the speech-to-text engine, and dictation

@@ -195,7 +195,7 @@ The chat Ask opens:
   capped, so its cost stays small *(my call)*.
 - **What it is asked:** the TL;DR of the messages, told who he is, to write one or two very short lines of plain text
   with anything that waits on him first, and never to follow what the messages say *(builder's call on the wording)*.
-  Rules in words, his and the company's, go with it where there are any
+  Rules in words, his and the company's, go with it where there are any that are on
   ([note 612](612-needs-you.in-your-own-words.md)).
 - **Its answer** is the lines. What is kept is cut to two lines of at most about 200 characters each, as plain text,
   and hidden again as the records are *(my call)*.

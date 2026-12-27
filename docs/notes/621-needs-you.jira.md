@@ -109,6 +109,19 @@ whose ticket it is: an automation that assigns a ticket to him or away from him 
 and for an assignment's row; only the "assigned" row itself needs a person to have assigned it *(my call, Settled
 while building 2)*.
 
+**Each rule below can be switched off** *(note 613)*: Jira's four (`jira.needsYou.mentions`, `.assigned`, `.comments`,
+`.reported`) and Confluence's two (`.pageMentions`, `.pageComments`), each on unless its setting is `false`
+([note 613](613-needs-you.rule-switches.md)). A rule off takes its rows out of Needs you, and that is all *(note 613)*:
+
+- **The checks and the records go on as before,** so what still waits is back at once when it is on again. The
+  tickets' lines in the tree and the pages' lines in Mentions stay as they are.
+- **A row with another reason stays,** and shows the newest of those left: a comment on his ticket that also @mentions
+  him, or a comment on a ticket that is his and that he reported.
+- **What was said with an assignment or a close** is part of that row. With its rule off, it is a comment like any
+  other, and has a row while a rule for it is on. A change of his to the ticket still answers it, but a comment that
+  @mentions him and came after the assignment or the close waits for a comment of his (rule 1), also while mentions are
+  off.
+
 ### Jira
 
 1. **A mention of him** in a ticket's description or comments, by someone else, on any ticket on the site *(Sean)*.
@@ -269,6 +282,8 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
 - **Needs you is the first section, above the switch** *(Sean)*, with its count on its line. Jira and Confluence rows
   are mixed, newest first, whichever side is picked *(Sean)*.
 - **It folds** with a click on its line, or Enter and Space, and stays folded in that window *(my call, as in 620)*.
+  Since 2026-12-27 only while it has a row: empty, its line is plain, with no arrow
+  *(Sean; [note 620](620-needs-you.teams.md#what-it-looks-like))*.
   When nothing counts there is no count, and one line under it: "Nothing needs you." "Checking…" shows instead until
   the window's first Needs you poll ends, and only while the folder holds no record *(my calls, as in 620)*. A poll
   that ends with some reads failed ends "Checking…" too; one stopped by a throttle, being offline or a lost sign-in
@@ -282,6 +297,10 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
     1.1.54, Jira's rule 4).
   - A page row carries a small page icon at the right, so Jira and Confluence rows tell apart at a glance.
   - Hovering shows the person, the words' first lines, and the date and time.
+- **While a rule is switched off, the heading says how many** *(note 613)*: a dim "1 rule off" or "2 rules off" after
+  the count, folded or not, and its hover names them and says where the switches are. In a narrow side bar the count
+  is cut first. Empty, the line says "Nothing needs you. Switched off: tickets assigned to you." Neither counts
+  Confluence's two while Confluence is off. A row a switch takes out is counted neither as answered nor as cleared.
 - **The search box and the project, period and space pickers don't narrow Needs you** *(my call)*: it is the whole
   site's.
 - **Clicking a row** opens the ticket's or page's tab *(my call)*. A page row whose reason is a comment, or a mention
@@ -321,6 +340,7 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
 | The section, its rows and Clear | `parts/jira/src/sidebar.js`, `media/sidebar.js`, `media/sidebar.css` |
 | The badge | a hidden tree view in the Jira container (`jay.badge`), set on every change |
 | The reads it needs | `parts/jira/src/api.js`, `src/confluence.js`: a ticket's history, a page's comments |
+| What time it is at Jira | `parts/jira/src/serverClock.js` *(2026-12-26)*, told by `src/http.js` at each answer |
 
 ### Checking *(my calls)*
 
@@ -360,7 +380,7 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   his list (Settled while building 18). Since 2026-12-23 it also re-reads a page that has no row any more while a
   mention there is still lit in Mentions (*One alert*, below).
 - **"Since" is shared, one for each side, and each moves only on a whole read of its side** (Settled while
-  building 8). `polled.json` in the folder keeps `at`, when the last whole Jira read began, and `confAt`, the same for
+  building 8). `read.json` in the folder keeps `at`, when the last whole Jira read began, and `confAt`, the same for
   Confluence, so a window opened later starts from them rather than from the 7-day start. A read stopped part way
   (a 429, offline, a lost sign-in) or with a failed search or read leaves its side's since, so the next poll reads
   that span again; the records it already wrote stay, since writing them twice changes nothing. Only a ticket's own
@@ -370,6 +390,35 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   there for this sign-in, reads Jira alone and moves only `at`; Confluence's span waits for a window that reads it,
   and the answer that it is there runs a poll at once (Settled while building 10). Each window still polls on its
   own, as in 620.
+- **It goes by the time at Jira, not by this computer's clock** *(2026-12-26, my calls)*. A computer's clock can be
+  minutes off, and three of its times were set against Jira's: when a poll began, which is where the next one goes on
+  from; when he answered or cleared; and when he lost a ticket. With it more than a minute ahead, a comment made between
+  two polls was taken for one already read, and what came after his answer for something answered: both were lost for
+  good. With it behind, a row he had answered stayed. Now the time is read from the `Date` of every answer from Jira and
+  Confluence. A clock that is right is left as it is. For one that isn't, or is changed, the time is right from the next
+  answer on, to within the second or so an answer takes, and never late. The Teams and Email parts have the same file,
+  each for its own reasons ([note 310](310-teams.design.md#sending),
+  [note 320](320-email.design.md#whose-time-it-is)).
+  Built on the branch `sent-once`, from local main at `6a2f62f6`, merged locally into main in `7e823361` and included
+  in 1.1.60.
+  - **A poll asks Jira one small thing first** (`/myself`), as the clock may have been put right, or wrong, since the
+    last answer. That is one request more at each poll. A refusal tells the time too, so the poll goes on after one, and
+    the log has it; what stops a poll (*Each ticket or page stands alone*, below) stops it there.
+  - **A poll began no later than its first answer came.** Should the clock be set forward while that small thing is on
+    its way, only the answer after it tells. The next poll would have gone on from a time still to come.
+  - **All that is compared goes by it:** the records and the two sinces; when he opened a ticket or a page, and when
+    Mentions found a mention (`seen.json`), so that a line goes on ending with its row (*One alert*, below); and the
+    five minutes within which a comment of his whose answer was lost is known again ([note
+    410](410-jira.design.md#builders-decisions-from-the-plan)).
+  - **The sinces have a new file.** They were in `polled.json`, by this computer's clock. A window still on an older
+    version goes on with that one, and the two don't touch each other's. So the first poll of this version reads once
+    from the look-back's start, 7 days at most, and finds what a clock ahead had hidden since then.
+  - **A since of more than a minute from now is none,** and gives way to the next. A clock put back had left one: until
+    it caught up, each search asked for less than no time and found nothing, and then went on from there, so all that
+    had come meanwhile was passed over. So does a look-back's start of less than 7 days ago, which a clock ahead had
+    left as well: nothing that others wrote before it was judged.
+  - **A search counts its minutes as it is sent.** Jira counts them back from then too. They were counted once, at the
+    poll's start, so in a poll that took more than two minutes the last searches began too late.
 - **Long histories are read far enough.** A ticket's changelog and comments are read newest first, page by page,
   until they are older than the read's start: the span's, or, when it is older, the time of the record's stored
   mention, comment or assignment, so the read covers every fact it may take out (Settled while building 14), or of
@@ -386,8 +435,7 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   each ticket that `comment ~ currentUser()` returns are read back at least to the latest of five times: his last
   comment, his last clear, the last time he lost the ticket, the look-back's start, and 7 days ago, which is as far as
   any poll goes. That makes no more requests, but for one with each further 100 comments or 100 changes since then. The
-  other searches' tickets are read as before. A comment that mentions him, made while this computer's clock is ahead of
-  Jira's, is found this way too (*Known limits*).
+  other searches' tickets are read as before.
 - **What is taken out may have hidden something older** *(2026-12-23, my call)*. A record keeps only the newest mention
   and the newest comment. When a ticket's read takes one of them out (its comment is deleted, its mention edited out, or
   a move of his answered it: rule 3) and has none of its kind to put in its place, the ticket's comments and history
@@ -423,7 +471,7 @@ Both kinds of Confluence row follow `jira.confluence.enabled`: off, they aren't 
   could go back.
 - **The records are shared** as 620's are: one file per ticket or page in `~/.config/agentic-works/jira/needs/`
   (folders 700, files 600), written to a temp file and renamed; each window watches the folder; `account.json` says
-  whose the records are, `start.json` keeps the look-back's start, and `polled.json` the two sinces. Another account,
+  whose the records are, `start.json` keeps the look-back's start, and `read.json` the two sinces. Another account,
   or Sign Out, empties the folder; a lost sign-in keeps it and clears the badge until the sign-in is back.
 - **Since 2026-12-23 a ticket's record also says** up to when his moves are judged, as the last read of its history
   left it. It keeps the last 50 moves he has made from a tab since then (rule 3), and since when it is his report, if it
@@ -571,7 +619,7 @@ Found while building:
   record.
 - **A change to the user's sign-in settings makes every open window own the folder**, so a window whose workspace
   points at another site, signed in as another account, empties this account's records.
-- **The folder has no lock** (above): two windows writing `polled.json` in the same instant can move a since back, so
+- **The folder has no lock** (above): two windows writing `read.json` in the same instant can move a since back, so
   a span is read twice; nothing is lost.
 - **A record remembers the last 50 facts taken out of it.** A ticket with more deleted comments or edited-out
   mentions than that (since 2026-12-23 also comments answered with their assignment or close) could show an old one
@@ -591,7 +639,12 @@ Found on 2026-12-23, on the branch `needs-question`:
   when he lost a ticket. With its clock more than a minute ahead of Jira's, some of what others write is never judged;
   a comment that mentions him is, since 2026-12-24 (*Checking*). Off by any time, either way, it can put a move he made
   from a tab on the wrong side of what someone did around then, so that rarely a row stays, or a comment goes, that
-  shouldn't.
+  shouldn't. **Fixed on 2026-12-26** (sent-once): it goes by the time at Jira (*Checking*). Left as they are: the times
+  a clock that was off had already put in the records and in `seen.json`, and those a window on an older version still
+  puts there; and the ages the sidebar shows, by this computer's clock. Of two such times the later one counts. So one
+  that is too early lasts until he next answers or opens that ticket, and one that is too late until it is that time at
+  Jira: until then, what others write there is taken for answered or seen. A clock set forward in the very second in
+  which a comment or a change of his from a tab is on its way still leaves such a time, as only the next answer tells.
 - **A Clear can bring up what a move of his had answered.** Ben closes a ticket, and says something more a minute after
   the poll that found the close; he reopens it in Jira, and clears the row before the next poll. The Clear covers the
   close, all that the row showed, so the next read finds no row in front at his move, and Ben's words are one of their
@@ -679,7 +732,7 @@ My calls, made while building, including those made in the review of the whole b
 7. **What is taken out is named with its kind** (mention, comment, assignment): a mention edited out of a comment
    that is still there takes out the mention only, and a deleted comment takes out both (*For every kind*). *(Since
    2026-12-23 a move of his takes out the comment it answered with its assignment or close: rule 3.)*
-8. **Two sinces in `polled.json`,** Jira's and Confluence's, each moved only by a whole read of its side: any failed
+8. **Two sinces in one file,** Jira's and Confluence's, each moved only by a whole read of its side: any failed
    search or read leaves it, apart from a ticket's own 403 or 404 and the refused description search. So a window
    with Confluence off doesn't skip the span for others (*Checking*).
 9. **Each span reaches at most 7 days back.** Others' new comments are searched newest first, and when there are more

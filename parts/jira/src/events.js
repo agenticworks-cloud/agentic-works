@@ -10,6 +10,7 @@ const confOf = (c) => ({ baseline: c && Number.isFinite(c.baseline) ? c.baseline
 
 /**
  * @param o.file    seen.json
+ * @param o.now     what time it is at Jira, in ms (serverClock.js): "seen" is set against its comments' times
  * @param o.doneTo  (key) → up to when what the ticket's line lit up for is done with in Needs you (needsYou.js's doneTo),
  *                  as an ISO time, or null: asked at each look, never kept in seen.json (note 621, "One alert"); optional
  */

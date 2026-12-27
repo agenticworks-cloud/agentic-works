@@ -31,6 +31,13 @@ agent's message box. It never sends it: you press Enter.
   hidden rows back, dimmed, each starting with an **eye with a slash** that
   shows it again. A PR leaves the hidden list once it is merged or closed.
 
+The pull requests that ask for your review aren't in this tab. They are at
+the top of the Repos sidebar, with your own that need you
+([note 512](../../docs/notes/512-repos.review-requests.md)). Two
+[settings](#settings) keep either kind out of **Needs you** there. They are
+switches in the Rules tab of AI: Sessions as well, and this tab doesn't go by
+them ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
+
 kestrel is not made by or affiliated with GitHub.
 
 ## What a row says
@@ -179,6 +186,8 @@ kestrel works without perch or any agent.
 | --- | --- | --- |
 | `pullRequests.accounts` | `[]` | `gh` logins whose PRs to list. Empty means every account `gh` is signed in to. |
 | `pullRequests.mergeMethod` | `squash` | `squash`, `merge` or `rebase`: how **merge** merges, if the repo allows it. |
+| `pullRequests.needsYou.reviews` | `true` | A pull request that asks for your review by name needs you, in the Repos sidebar. Off: none does; it stays in **Review requests**. |
+| `pullRequests.needsYou.yours` | `true` | A pull request of your own needs you, in the Repos sidebar, while it has a conflict, failed CI, changes requested or a branch to update, or can be merged. Off: none does; it stays in the PRs tab. |
 
 Commands: **Pull Requests: Refresh** (also in the panel's title bar).
 

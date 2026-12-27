@@ -165,6 +165,25 @@ function moveProfile(list, id, before) {
 }
 
 /**
+ * The list with profiles `ids` moved together, in that order, before profile `before`, or last for none. With `before`
+ * one of them, they are gathered where the topmost of them stands (note 232, "New group…"). An id not listed is passed
+ * over; a `before` not listed throws.
+ */
+function moveProfiles(list, ids, before) {
+  const to = before === undefined || before === null || before === '' ? null : before;
+  if (to !== null && !byId(list, to)) throw new Error('No such profile.');
+  const next = clone(list);
+  const moved = [...new Set(ids)].map((id) => next.profiles.find((q) => q.id === id)).filter(Boolean);
+  const rest = next.profiles.filter((q) => !moved.includes(q));
+  let at = rest.length;
+  if (moved.some((q) => q.id === to)) at = next.profiles.findIndex((q) => moved.includes(q));
+  else if (to !== null) at = rest.findIndex((q) => q.id === to);
+  rest.splice(at, 0, ...moved);
+  next.profiles = rest;
+  return next;
+}
+
+/**
  * The profiles in the order to show: the list's own, as the user put them (moveProfile). A company's profile that comes
  * is put first (ensureCompany), a profile added goes last.
  */
@@ -254,6 +273,6 @@ function ensureCompanySignIn(list, entry, { holdLast = false } = {}) {
 module.exports = {
   PROFILES_FILE, COMPANY_ID, COMPANY_SIGN_IN_ID, WAYS, WAY_LABELS,
   emptyList, cleanList, nameError, uniqueName, newProfileId,
-  addProfile, renameProfile, changeProfile, removeProfile, moveProfile, ordered, byId, noteUsed, lastUsed, walkthroughOf, ensureCompany,
+  addProfile, renameProfile, changeProfile, removeProfile, moveProfile, moveProfiles, ordered, byId, noteUsed, lastUsed, walkthroughOf, ensureCompany,
   ensureCompanySignIn,
 };

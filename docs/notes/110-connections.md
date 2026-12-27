@@ -288,9 +288,11 @@ From src/sender.js:38-65:
 - It shows as pending.
 - 429 or 503: it waits for Retry-After (5 s if none) and sends again, once, by itself. Since 2026-12-23 not when that is
   over a minute: "Not sent: Microsoft is busy. Try again in 5 minutes.", with Retry; after a 503, "May not have gone
-  out" in place of "Not sent".
-- A timeout, a network error or another 5xx: it looks for its own text among the 20 latest messages. If it isn't
-  there, it says "Not sent (no answer from Teams)", with Retry.
+  out" in place of "Not sent". Since 2026-12-26 it looks for its own text after a 503 too, and sends again only when it
+  isn't there ([note 310](310-teams.design.md#sending)).
+- A timeout, a network error or another 5xx: it looks for its own text among the 50 latest messages (20 until
+  2026-12-24), since 2026-12-26 once it has had 5 s to show. If it isn't there, it says "Not sent (no answer from
+  Teams)", with Retry.
 - Signed out: "Sign in needed", with Retry.
 - Retry looks for the first attempt first, and posts nothing if it can't check.
 - Nothing is queued or sent again by itself. The text lives only in the tab's page (media/conversation.js:153), so
@@ -472,8 +474,9 @@ One Claude Code process per tab: started by the tab's first message, and kept un
   again goes on the new key ([gap 3](#gaps-agents)).*
 - **Bedrock refused:** only Claude Code's own words, with no button (extension.js:801). Its check before a turn looks
   only for `~/.aws` or `AWS_*` variables, not whether they still work (meter.js:366-370).
-- **Rate limits:** a rate limit that isn't "allowed" becomes a note, "rate limit: …" (claudeAgent.js:332-334). 5xx and
-  overload are retried silently, as above.
+- **Rate limits:** a rate limit that isn't "allowed" becomes a note, "rate limit: …" (extension.js, from the agent's
+  `limit` event). A tab that follows a group of profiles goes on with another account instead
+  ([note 232](232-profiles.groups.md)). 5xx and overload are retried silently, as above.
 - **Gateway checks:**
   - when a gateway tab's process starts, for the company's addresses only: the first address that answers
     `GET /v1/models` within 3 s, else the file's own address (claudeAgent.js:459-475; test/claudeAgent.test.js:139);
@@ -1102,9 +1105,10 @@ the number in the context key `<prefix>.connection`. The prefixes: `perch` (Agen
 `kestrel` (Pull Requests), `gannet` (Repos). The command answers `{ rows: [...] }`: Agents two rows, `claude` and
 `codex` (since 1.1.34 a row per profile, `profile:<id>`, for Claude's and Codex's alike: [note
 230](230-profiles.how-a-tab-connects.md)); Teams `teams`; Jira `jira`; Pull Requests and Repos each a `github` row
-with its accounts. A plain ask answers from what the part knows. `{ fresh: true }` asks the service now, and waits
-for it up to 8 s, then answers with what the part has ([call 47](#design-calls)). Calls 21 to 24 and 38 to 49 say
-what a row carries and how each part reaches it.
+with its accounts. Agents' answer also holds the groups of profiles, and the page draws a box around each group's
+rows ([note 232](232-profiles.groups.md)). A plain ask answers from what the part knows. `{ fresh: true }` asks the
+service now, and waits for it up to 8 s, then answers with what the part has ([call 47](#design-calls)). Calls 21 to
+24 and 38 to 49 say what a row carries and how each part reaches it.
 
 <a id="design-tab"></a>
 

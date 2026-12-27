@@ -17,10 +17,11 @@
 // message while its row is drawn, a profile row's button while that row is drawn and Agents runs) and a link only when
 // it is https (call 35); a message of a sign-in flow that runs (a code, Copy code & open, Cancel) is taken whenever the
 // flow runs, so the user can always stop it. The sign-in controls' go to src/signInActions.js, made with `again` (call
-// 29), a tools row's to Connect Your Tools' host, and a profile row's to Agents (perch.profileAction, note 230).
+// 29), a tools row's to Connect Your Tools' host, a profile row's to Agents (perch.profileAction, note 230), and a
+// group box's (perch.groupAction, note 232), for a group of the last state sent.
 const { randomBytes } = require('node:crypto');
 const { connectionsHtml } = require('./connectionsPage');
-const { cleanAnswer, pageRows, addAt, clock, PROFILE } = require('./connectionRows');
+const { cleanAnswer, pageRows, pageGroups, addAt, clock, PROFILE } = require('./connectionRows');
 const { SignInActions, HANDLED } = require('./signInActions');
 const { STEPS_OFF_ALLOWED } = require('./company');
 
@@ -39,6 +40,8 @@ const CONTROL_ROW = {
 };
 // what a profile row's buttons ask of Agents' perch.profileAction (R56), with the profile's id; Add a profile… asks 'add'
 const PROFILE_ACTIONS = ['signIn', 'deviceCode', 'change', 'rename', 'remove'];
+// what a group box's buttons and choice ask of Agents' perch.groupAction (note 232), with the group's key
+const GROUP_ACTIONS = ['rename', 'remove', 'due'];
 /** The parts' change signals: context keys Agentic Works watches (src/extension.js) for this page alone. */
 const CONNECTION_KEYS = [...SIGNAL_OF.keys()];
 // a configuration change of these draws the page again: the parts' switches, Jira's site and token file, Teams' token file
@@ -67,14 +70,18 @@ class Connections {
     this.disposed = false;
     this.panel = null;
     this.active = false;        // the panel was in front when VS Code last said
-    this.answers = {};          // part id → its last answer, as kept: { rows } (cleaned), or { error: 'notRunning' | 'timeout' }
+    this.answers = {};          // part id → { rows, groups } (cleaned), or { error: 'notRunning' | 'timeout' }
     this.slots = new Map();     // part id → { out, next }: the ask out to it, and the one waiting behind it
+    this.asked = 0;             // numbers each ask as it begins
+    this.since = new Map();     // part id → the earliest ask whose answer is still kept
+    this.holding = 0;           // while not 0, no state is sent: what a group's command changed is being asked
     this.limits = new Set();    // the timers of what is out (the asks, the tools' check), cleared when Agentic Works stops
     this.checkedAt = null;      // when every part was last asked: opening, coming to the front, Check all
     this.checking = false;      // a Check all is out
     this.pick = null;           // the row the page was opened at
     this.pickSeq = 0;           // goes up with each open at a row: the page then selects `pick`, and opens it
     this.drawn = [];            // the rows of the last state sent: what the page's messages may name
+    this.drawnGroups = [];      // and its groups
     // the GitHub, Claude, Teams and Jira controls' host half (src/signInActions.js)
     this.signIn = new SignInActions({ agenticWorks, vscode, post: (m) => this.post(m), onChange: () => this.send(), log,
       label: 'Connections', again: true, reveal: () => this.open(), timers });
@@ -101,13 +108,14 @@ class Connections {
     this.panel = panel;
     this.active = true;
     this.drawn = [];
+    this.drawnGroups = [];
     const subs = [
       panel.webview.onDidReceiveMessage((m) => this.onMessage(m)),
       panel.onDidChangeViewState(() => this.viewChanged(panel)),
     ];
     panel.onDidDispose(() => {
       for (const d of subs) d.dispose();
-      if (this.panel === panel) { this.panel = null; this.active = false; this.drawn = []; }
+      if (this.panel === panel) { this.panel = null; this.active = false; this.drawn = []; this.drawnGroups = []; }
     });
     panel.webview.html = connectionsHtml({ nonce: randomBytes(16).toString('hex'), cspSource: panel.webview.cspSource });
     this.askAll();
@@ -185,9 +193,9 @@ class Connections {
 
   // The part's request command, within its limit: the answer is kept cleaned; past the limit the ask ends with a
   // timeout, and an answer after that is dropped. A command that throws, or an answer that can't be cleaned, is a part
-  // not running. Never rejects.
+  // not running. An answer too old to keep (keep) is dropped, and a fresh one asked for again, plainly. Never rejects.
   askOnce(id, fresh) {
-    const command = `${PREFIX[id]}.connectionState`;
+    const command = `${PREFIX[id]}.connectionState`, seq = ++this.asked;
     return new Promise((resolve) => {
       let timer = null;
       let ended = false;
@@ -196,7 +204,7 @@ class Connections {
         ended = true;
         this.timers.clear(timer);
         this.limits.delete(timer);
-        if (!this.disposed && this.running(id)) this.answers[id] = answer;
+        if (!this.keep(id, seq, answer) && fresh) this.ask(id);
         resolve();
         this.send();
       };
@@ -212,9 +220,39 @@ class Connections {
     });
   }
 
-  // An answer as it is kept: its rows cut to Row's fields and sizes; anything but { rows: [...] } is a part not running
+  // The answer of ask number `seq` kept, unless one of a later ask is, or a group's command has ended since it began
+  keep(id, seq, answer) {
+    if (this.disposed || !this.running(id) || seq < (this.since.get(id) || 0)) return false;
+    this.since.set(id, seq);
+    this.answers[id] = answer;
+    return true;
+  }
+
+  // A part's answer read anew once a group's command is over, ahead of the queue: an ask that is out may take 10 s, and
+  // until an answer is kept the page would show what was there before. No ask begun before now is kept, and nothing is
+  // sent until this one has answered, failed or passed its limit. The last two leave the answer as it was, and the part
+  // is asked again, plainly: what the command changed would show only with the next ask else
+  async readAfter(id) {
+    this.since.set(id, ++this.asked);
+    const seq = ++this.asked, command = `${PREFIX[id]}.connectionState`;
+    this.holding += 1;
+    let kept = false;
+    try {
+      const answer = await this.within(Promise.resolve().then(() => this.vscode.commands.executeCommand(command)).then((raw) => this.cleaned(raw)), PLAIN_MS);
+      if (answer && answer.rows) kept = this.keep(id, seq, answer);
+    } catch (err) {
+      this.log(`Connections: ${command}: ${errorMessage(err)}`);
+    } finally {
+      this.holding -= 1;
+      this.send();
+      if (!kept) this.ask(id);
+    }
+  }
+
+  // An answer as it is kept: its rows and groups cut to their fields and sizes; anything but { rows: [...] } is a part
+  // not running
   cleaned(raw) {
-    return isObject(raw) && Array.isArray(raw.rows) ? { rows: cleanAnswer(raw, this.now()) } : { error: 'notRunning' };
+    return isObject(raw) && Array.isArray(raw.rows) ? cleanAnswer(raw, this.now()) : { error: 'notRunning' };
   }
 
   // Check all: every part asked fresh and the tools checked, each within Check all's limit. The page says it is
@@ -330,6 +368,7 @@ class Connections {
       checkedText: this.checkedAt === null ? '' : `Checked ${clock(this.checkedAt, this.now())}`,
       checking: this.checking,
       rows,
+      groups: pageGroups(rows, this.answers.agents),   // the boxes around the rows (note 232)
       addAt: addAt(rows, { company: c, shown: this.shown() }),   // where ＋ Add a profile… goes among the rows, or null
       pick: this.pick,
       pickSeq: this.pickSeq,
@@ -346,10 +385,11 @@ class Connections {
 
   // The state to the page; what it drew is noted, for the messages it sends back
   send(panel = this.panel) {
-    if (this.disposed || !panel || panel !== this.panel) return;
+    if (this.disposed || this.holding || !panel || panel !== this.panel) return;
     try {
       const state = this.state();
       this.drawn = state.rows;
+      this.drawnGroups = state.groups;
       this.post({ type: 'state', state }, panel);
     } catch (err) {
       this.log(`Connections: the state could not be sent: ${errorMessage(err)}`);
@@ -374,6 +414,7 @@ class Connections {
           if (this.drew('codex') && this.running('agents')) await this.vscode.commands.executeCommand('perch.codexLogin', { device: m.device === true });
           break;
         case 'profile': await this.profileAction(m); break;
+        case 'groupAction': await this.groupAction(m); break;
         case 'githubAccount': await this.githubAccount(m); break;
         case 'tool':
           if (isObject(m.message)) await this.agenticWorks.onToolsMessage(m.message, { reveal: () => this.open() });
@@ -401,6 +442,19 @@ class Connections {
     if (m.action === 'add') { await this.vscode.commands.executeCommand('perch.profileAction', { action: 'add' }); return; }
     if (!PROFILE_ACTIONS.includes(m.action) || typeof m.id !== 'string' || !m.id || !this.drew(PROFILE + m.id)) return;
     await this.vscode.commands.executeCommand('perch.profileAction', { action: m.action, id: m.id });
+  }
+
+  // A group box's button, or the Due date of an account in it (note 232), run by Agents' perch.groupAction while Agents
+  // runs, for a group drawn. Whatever came of it Agents is then asked again and the state sent, so the switch shows
+  // what was kept. The drawn name goes along for the command's messages
+  async groupAction(m) {
+    const group = this.drawnGroups.find((g) => g.key === m.group);
+    if (!this.running('agents') || !GROUP_ACTIONS.includes(m.action) || !group) return;
+    const due = m.action === 'due';
+    if (due && (typeof m.on !== 'boolean' || typeof m.id !== 'string' || !group.ids.includes(PROFILE + m.id))) return;
+    try {
+      await this.vscode.commands.executeCommand('perch.groupAction', { action: m.action, group: group.key, name: group.name, ...(due ? { id: m.id, on: m.on } : {}) });
+    } finally { await this.readAfter('agents'); }
   }
 
   // A sign-in control's message is taken while the row it belongs to is drawn (call 35). One of a flow that runs is

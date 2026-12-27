@@ -1005,6 +1005,34 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { delete process.env.AGENTIC_WORKS_USAGE_DIR; fs.rmSync(path.dirname(blocker), { recursive: true, force: true }); }
   }
   {
+    // when a reading was asked for, which tells whether it speaks for an account that has refused since (note 232). The
+    // file has the last ask's time: one later than the reading is of an ask since, under way or failed
+    const S = require('../src/usageShare'), os = require('os'), fs = require('fs'), path = require('path');
+    const m = install(undefined, { meter: { usage: { limits: LIM(20), error: null } }, extensions: {} }); await flush();
+    const h = m.perch.meter, T = Date.now() - 3600000;
+    const has = async (name, askedAt, fetchedAt, error = null) => {
+      const folder = path.join(m.home, name), of = () => h.usageOf(folder);
+      S.write(h.shareFile(folder), { folder, limits: LIM(10), error, askedAt, fetchedAt }); h.readingOf(folder);
+      await until(() => of().fetchedAt === fetchedAt && of().error === error); return of().askedAt;
+    };
+    assert.deepStrictEqual([await has('one', T, T + 5), await has('one', T + 60, T + 5, 'network'), await has('one', T + 90, T + 95), await has('one', T + 300, T + 200)], [T, T, T + 90, null]);
+    assert.strictEqual(await has('two', T + 300, T + 200), null, 'nor as it is first read');
+    m.perch.dispose();
+    // the window's own ask: the time it went out, not the answer's, where the reading can be shared and where it can't
+    const blocker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aw-usage-')), 'plain-file'); fs.writeFileSync(blocker, '');
+    for (const dir of [null, path.join(blocker, 'usage')]) {
+      if (dir) process.env.AGENTIC_WORKS_USAGE_DIR = dir;
+      try {
+        const m = install(undefined, { meter: { usage: { limits: LIM(20), error: null } }, extensions: {} }); await flush();
+        const h = m.perch.meter, from = Date.now(); let answer; m.box.usage = new Promise((r) => { answer = r; });
+        const poll = h.poll(), to = Date.now(); await until(() => Date.now() > to); answer({ limits: LIM(30), error: null }); await poll;
+        const { askedAt, fetchedAt } = h.usageOf(''); assert(from <= askedAt && askedAt <= to && to < fetchedAt, JSON.stringify([dir, from, askedAt, to, fetchedAt]));
+        m.perch.dispose();
+      } finally { delete process.env.AGENTIC_WORKS_USAGE_DIR; }
+    }
+    fs.rmSync(path.dirname(blocker), { recursive: true, force: true });
+  }
+  {
     // a forced ask (a Sign In, Refresh) that finds another window asking tries again once that one is done
     const m = install(undefined, { meter: { usage: { limits: LIM(20), error: null } }, extensions: {} }); await flush();
     const file = m.perch.meter.shareFile('');
@@ -2197,16 +2225,46 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     answer(1, 'works4 handoff of the topic rules list for each tab'); await until(() => v.tab('tab-r').topic !== 'abc-123 handoff of the topic rules list');
     assert.strictEqual(v.tab('tab-r').topic, 'works4 handoff of the topic rules list for each tab', 'ten words: too many by the company\'s 6 and two over, not by the tab\'s 8');
 
+    // either rule switched off (note 613) isn't asked with, its limit with it, from the next message; on again, it is
+    {
+      let before = LONG2;
+      const said = () => m.ui.traces.filter((l) => l.includes(' topic of tab tab-r ')).length;
+      /** A message of tab-r's: what it is asked with (`rules`), and whether an answer of `reply` is its topic */
+      const goes = async (message, rules, reply, taken, what) => {
+        const i = spawns.length, was = v.tab('tab-r').topic, lines = said();
+        v.fire({ type: 'send', sid: 'tab-r', text: message }); await until(() => spawns.length > i);
+        assert.strictEqual(spawns[i].args[spawns[i].args.length - 1], Topic.prompt(was, message, rules, 'answer to ' + before), what);
+        answer(i, reply); await until(() => said() > lines);
+        assert.strictEqual(v.tab('tab-r').topic, taken ? reply : was, what);
+        before = message;
+      };
+      const file = (off) => fs.writeFileSync(ruleR, `---\nwords: 8\n${off ? 'off: true\n' : ''}---\n${TAB.rule}\n`);
+      const company0 = (on) => m.changeConfig({ 'topic.companyRule': on });
+      file(true);
+      await goes('now the tab rule is off, so only the company one counts', { company: COMPANY }, 'one two three four five six seven eight nine', false, 'nine words: too many by the company\'s 6, the tab\'s 8 being off');
+      file(false); company0(false);
+      await goes('the company rule is off now, and the tab has its own', { tab: TAB }, 'one two three four five six seven eight nine ten', true, 'ten words, by the tab\'s 8');
+      file(true);
+      await goes('both of the rules are switched off for this message', {}, 'alpha beta gamma delta epsilon zeta eta', false, 'seven words: too many with neither');
+      fs.rmSync(ruleR);
+      await goes('only the company rule is there now and it is off', {}, 'one two three four five six seven', false, 'seven words: too many, the company\'s 6 being off');
+      file(false); company0(true);
+      await goes('and here both of the rules are switched on again', { company: COMPANY, tab: TAB }, 'works4 rules all on again for this tab now', true, 'both on');
+    }
+
     // a closed tab's file goes with it
     v.fire({ type: 'close', sid: 'tab-r' }); await flush();
     assert(!fs.existsSync(ruleR), 'removed with its tab');
     m.perch.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  // ---- the Rules tab (note 613): its lines as the page had them last (explorer.listRules), what the switch on each
+  // writes, and what a click on its name opens
+  const ruleLinesOf = (v) => (v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || [];
+  const ruleLine = (v, id) => ruleLinesOf(v).find((r) => r.id === id) || {};
   {
-    // the Rules tab (explorer.listRules), with the explorer's other lists: the tab in front's own rule first, then the
-    // company's at its entry, then Agentic Works', which opens read-only. A rule saved or dropped is shown at once, as is
-    // the tab brought to the front, and one closed
+    // the topic rule of the tab in front, with the explorer's other lists, and the company's. A rule saved or dropped
+    // is shown at once, as is the tab brought to the front, and one closed
     const fs = require('fs'), os = require('os'), path = require('path');
     const Topic = require('../src/topic');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-rules-list-'));
@@ -2218,39 +2276,34 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const [p1, p2] = m.ui.panels, [, b] = m.perch.sessions;
     p2.fire({ type: 'ready' }); p2.fire({ type: 'send', sid: b.id, text: 'hi' }); await flush();   // its agent started, the folder its rule goes in made
     assert(created.some((x) => x.o.topicRule === Topic.ruleFile(b.id)), 'its agent started');
-    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).filter((x) => x.name === 'topic').map((x) => [x.source, x.file, x.line || 0]);
-    const ACME = ['Acme Works', company, 3], AW = ['Agentic Works', Topic.DEFAULT_RULE, 0], OWN = ['hi (this tab)', Topic.ruleFile(b.id), 0];   // by its name, from its first message
+    const rows = () => ruleLinesOf(v).filter((x) => /^topic\./.test(x.id)).map((x) => [x.id, x.name, x.whose, x.on]);
+    const ACME = ['topic.company', 'Start with the Jira key when the message has one.', 'Acme Works', true], OWN = ['topic.tab:' + b.id, 'Name the topic after the ticket.', 'this tab', true];
     p2.show(true, true); await until(() => rows().length);
-    assert.deepStrictEqual(rows(), [ACME, AW], 'no rule of its own');
-    fs.writeFileSync(Topic.ruleFile(b.id), 'Name the topic after the ticket.'); await until(() => rows().length === 3);
-    assert.deepStrictEqual(rows(), [OWN, ACME, AW], 'saved by its agent');
-    p1.show(true, true); await until(() => rows().length === 2);
-    assert.deepStrictEqual(rows(), [ACME, AW], 'another tab in front: its own, none');
-    p2.show(true, true); await until(() => rows().length === 3);
-    assert.deepStrictEqual(rows(), [OWN, ACME, AW]);
+    assert.deepStrictEqual(rows(), [ACME], 'no rule of its own');
+    fs.writeFileSync(Topic.ruleFile(b.id), 'Name the topic after the ticket.'); await until(() => rows().length === 2);
+    assert.deepStrictEqual(rows(), [OWN, ACME], 'saved by its agent');
+    assert.match(ruleLine(v, OWN[0]).hover, /\nThis tab: hi\n/, 'by its name, from its first message');
+    p1.show(true, true); await until(() => rows().length === 1);
+    assert.deepStrictEqual(rows(), [ACME], 'another tab in front: its own, none');
+    p2.show(true, true); await until(() => rows().length === 2);
+    assert.deepStrictEqual(rows(), [OWN, ACME]);
     v.fire({ type: 'pastRefresh' }); const n = v.got.length; await until(() => v.got.slice(n).some((g) => g.type === 'past'));
-    assert.deepStrictEqual(rows(), [OWN, ACME, AW], 'and with the explorer\'s other lists');
-    fs.rmSync(Topic.ruleFile(b.id)); await until(() => rows().length === 2);
-    assert.deepStrictEqual(rows(), [ACME, AW], 'dropped');
-    // Agentic Works' own: the extension's own document, read-only, the question as it is asked
-    v.fire({ type: 'open', target: Topic.DEFAULT_RULE }); await until(() => m.ui.executedWith.some((x) => x[0] === 'vscode.open'));
-    const own = m.ui.executedWith.find((x) => x[0] === 'vscode.open');   // rendered, as a .md file is (note 105)
-    assert.deepStrictEqual([own[1].toString(), own[2], m.ui.opened], [Topic.DEFAULT_RULE, { viewColumn: -2 }, []]);
-    assert.strictEqual(m.ui.providers[Topic.RULE_SCHEME].provideTextDocumentContent(m.vscode.Uri.parse(Topic.DEFAULT_RULE)), Topic.defaultRule());
+    assert.deepStrictEqual(rows(), [OWN, ACME], 'and with the explorer\'s other lists');
+    fs.rmSync(Topic.ruleFile(b.id)); await until(() => rows().length === 1);
+    assert.deepStrictEqual(rows(), [ACME], 'dropped');
     // a tab closed: the one in front after it, with its own rule; and a closed tab's rule goes with it
-    fs.writeFileSync(Topic.ruleFile(b.id), 'Name the topic after the ticket.'); await until(() => rows().length === 3);
-    p1.show(true, true); await until(() => rows().length === 2);
-    p1.dispose(); await until(() => rows().length === 3);
-    assert.deepStrictEqual(rows(), [OWN, ACME, AW], 'the tab in front after it');
-    p2.dispose(); await until(() => rows().length === 2);
-    assert.deepStrictEqual([rows(), fs.existsSync(Topic.ruleFile(b.id))], [[ACME, AW], false]);
+    fs.writeFileSync(Topic.ruleFile(b.id), 'Name the topic after the ticket.'); await until(() => rows().length === 2);
+    p1.show(true, true); await until(() => rows().length === 1);
+    p1.dispose(); await until(() => rows().length === 2);
+    assert.deepStrictEqual(rows(), [OWN, ACME], 'the tab in front after it');
+    p2.dispose(); await until(() => rows().length === 1);
+    assert.deepStrictEqual([rows(), fs.existsSync(Topic.ruleFile(b.id))], [[ACME], false]);
     m.perch.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
   }
   {
-    // and after the topic's, what Needs you's small model goes by (note 612): the user's own rule, there with none, its
-    // file made by the click that opens it; the company's, at its entry; Agentic Works', read-only. A rule saved, changed
-    // or dropped shows at once, by whatever wrote it, and so do its two settings
+    // and the rules in words that Needs you's small model goes by (note 612): the user's own, there with none, its file
+    // made by a click on it; and the company's. One saved, changed or dropped shows at once, whatever wrote it
     const fs = require('fs'), os = require('os'), path = require('path');
     const Topic = require('../src/topic'), NeedsRule = require('../src/needsRule');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-needs-rules-')), LUNCH = 'Lunch invites never matter to me.';
@@ -2259,54 +2312,38 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const m = install(undefined, { company }), file = NeedsRule.ruleFile(); await flush();   // in the home install made
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const told = () => v.got.filter((g) => g.type === 'rules' || g.type === 'past');
-    const rows = () => ((told().pop() || {}).rules || []).filter((x) => x.name === 'needs you').map((x) => [x.source, x.description, x.file + (x.line ? '#L' + x.line : '')]);
-    const own = (text) => ['yours', text, file], NONE = own('None yet. Tell any tab what matters to you, or click to write it.');
-    const ACME = ['Acme Works', 'All-hands mail is an announcement.', company + '#L3'], SURE = ['Agentic Works', 'Only a sure "nothing asked of you" goes to Not for you', NeedsRule.DEFAULT_RULE];
-    // as the page asks it; what opened, a page said as 'rendered' (note 105)
+    const rows = () => ((told().pop() || {}).rules || []).filter((x) => /^words\./.test(x.id)).map((x) => [x.id, x.name, x.whose, x.on]);
+    const own = (text) => ['words.own', text, 'yours', true], NONE = ['words.own', 'None yet. Tell any tab what matters to you, or click to write it.', 'yours', undefined];
+    const ACME = ['words.company', 'All-hands mail is an announcement.', 'Acme Works', true];
+    // what a click on his line opens, a page said as 'rendered' (note 105)
     const pages = () => m.ui.executedWith.filter((x) => x[0] === 'vscode.open');
-    const click = async (target) => {
-      const n = pages().length; v.fire({ type: 'open', target, listed: true });
+    const click = async () => {
+      const n = pages().length; v.fire({ type: 'ruleOpen', id: 'words.own' });
       await until(() => m.ui.opened.length || m.ui.warnings.length || pages().length > n);
       return pages().length > n ? [pages().at(-1)[1].fsPath, 'rendered'] : m.ui.opened.pop();
     };
     v.fire({ type: 'pastRefresh' }); await until(() => rows().length);
-    assert.deepStrictEqual(rows(), [NONE, ACME, SURE]);
+    assert.deepStrictEqual(rows(), [NONE, ACME]);
     // no tab's agent has started here: the folder is there and followed all the same, as another window's tab may write in it
     fs.writeFileSync(file, LUNCH + '\n'); await until(() => rows()[0][1] === LUNCH);
-    assert.deepStrictEqual(rows(), [own(LUNCH), ACME, SURE], 'saved');
+    assert.deepStrictEqual(rows(), [own(LUNCH), ACME], 'saved');
     fs.writeFileSync(file, 'File shares from Kim matter to me.\n' + LUNCH); await until(() => rows()[0][1] !== LUNCH);
-    assert.deepStrictEqual(rows()[0], own('File shares from Kim matter to me.\n' + LUNCH), 'changed');
+    assert.deepStrictEqual(rows()[0], own('File shares from Kim matter to me. ' + LUNCH), 'changed');
     await wait(80);
     const n = told().length; fs.writeFileSync(file + '~', LUNCH); await wait(120);
     assert.strictEqual(told().length, n, "an editor's copy beside it tells nothing"); fs.rmSync(file + '~');
     fs.rmSync(file); await until(() => rows()[0][1] === NONE[1]);
-    assert.deepStrictEqual(rows(), [NONE, ACME, SURE], 'dropped');
+    assert.deepStrictEqual(rows(), [NONE, ACME], 'dropped');
     // a click with none: the file made, which says how to write one, and opened where one goes; it is no rule yet
-    assert.deepStrictEqual(await click(file), [file, [9, 9]]);
+    assert.deepStrictEqual(await click(), [file, [9, 9]]);
     const how = fs.readFileSync(file, 'utf8'); assert(how.startsWith('<!--\n') && how.endsWith('-->\n'), how);
     await wait(120); assert.deepStrictEqual(rows()[0], NONE);
     fs.appendFileSync(file, LUNCH + '\n'); await until(() => rows()[0][1] === LUNCH);
-    assert.deepStrictEqual([await click(file), fs.readFileSync(file, 'utf8'), rows()[0]], [[file, 'rendered'], how + LUNCH + '\n', own(LUNCH)], 'with a rule: rendered, and as it is');
-    // the others: the company's at its entry; Agentic Works' own, read-only, beside the topic's of the same scheme
-    assert.deepStrictEqual(await click(ACME[2]), [company, [2, 2]]);
-    assert.deepStrictEqual(await click(NeedsRule.DEFAULT_RULE), [NeedsRule.DEFAULT_RULE, 'rendered']);
-    const doc = (target) => m.ui.providers[Topic.RULE_SCHEME].provideTextDocumentContent(m.vscode.Uri.parse(target));
-    assert.deepStrictEqual([doc(NeedsRule.DEFAULT_RULE), doc(Topic.DEFAULT_RULE)], [NeedsRule.defaultRule(), Topic.defaultRule()]);
-    // switched off, and on again: told at once, and each row opens its setting
-    m.changeConfig({ 'needsYouFilter.enabled': false }); await flush();
-    assert.deepStrictEqual([rows()[0][0], rows()[0][2], rows().slice(1)], ['your settings', 'setting:agents.needsYouFilter.enabled', [own(LUNCH), ACME, SURE]]);
-    v.fire({ type: 'open', target: rows()[0][2] }); await flush();
-    assert.deepStrictEqual(m.ui.executedWith.pop(), ['workbench.action.openSettings', 'agents.needsYouFilter.enabled']);
-    m.changeConfig({ 'needsYouTldr.enabled': false }); await flush();
-    assert.deepStrictEqual(rows().map((x) => [x[0], x[2]]), [['your settings', 'setting:agents.needsYouTldr.enabled']]);
-    v.fire({ type: 'open', target: rows()[0][2] }); await flush();
-    assert.deepStrictEqual(m.ui.executedWith.pop(), ['workbench.action.openSettings', 'agents.needsYouTldr.enabled']);
-    m.changeConfig({ 'needsYouTldr.enabled': true, 'needsYouFilter.enabled': true }); await flush();
-    assert.deepStrictEqual(rows(), [own(LUNCH), ACME, SURE]);
+    assert.deepStrictEqual([await click(), fs.readFileSync(file, 'utf8'), rows()[0]], [[file, 'rendered'], how + LUNCH + '\n', own(LUNCH)], 'with a rule: rendered, and as it is');
     // where the file can't be made, the click says why
     assert.deepStrictEqual(m.ui.warnings, []);
     fs.rmSync(NeedsRule.ruleDir(), { recursive: true }); fs.writeFileSync(NeedsRule.ruleDir(), '');
-    assert.strictEqual(await click(file), undefined);
+    assert.strictEqual(await click(), undefined);
     assert.match(m.ui.warnings.pop(), /^Perch: your rule for Needs you could not be opened\. (EEXIST|ENOTDIR)/);
     fs.rmSync(NeedsRule.ruleDir());
     // a folder gone since the start is made again as a tab's agent starts, for it to write in; one watch a folder, however
@@ -2329,9 +2366,238 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     fs.rmSync(dir, { recursive: true, force: true });
   }
   {
+    // a first run: no company, no tab, no rule of his own, Jira off. The lines that do something show, and the switch
+    // on each works, off and on
+    const fs = require('fs'), NeedsRule = require('../src/needsRule');
+    const m = install(undefined, { config: { 'agenticWorks.jira.enabled': false } }), GLOBAL = m.vscode.ConfigurationTarget.Global; await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
+    const shown = () => ruleLinesOf(v).map((r) => (r.heading ? '# ' + r.heading : r.id + (r.on === undefined ? '' : r.on ? ' on' : ' off') + (r.held ? ' held' : '')));
+    const FIRST = ['# Topic', 'topic on', '# Needs you in Teams', 'teams.oneToOne on', 'teams.groupMentions on', 'teams.everyMessage off', 'teams.channelMentions on',
+      '# Needs you in Email', 'email.toYou on', 'email.picked', '# Needs you in Repos', 'repos.reviews on', 'repos.yours on', '# Then, in Teams and Email', 'tldr on', 'notForYou on', 'words.own'];
+    assert.deepStrictEqual([m.perch.sessions.length, shown()], [0, FIRST]);
+    const KEYS = { topic: 'topic.enabled', 'teams.oneToOne': 'teams.needsYou.oneToOne', 'teams.groupMentions': 'teams.needsYou.groupMentions', 'teams.everyMessage': 'teams.needsYou.mentionsOnly',
+      'teams.channelMentions': 'teams.needsYou.channelMentions', 'email.toYou': 'email.needsYou.toYou', 'repos.reviews': 'pullRequests.needsYou.reviews', 'repos.yours': 'pullRequests.needsYou.yours',
+      tldr: 'needsYouTldr.enabled', notForYou: 'needsYouFilter.enabled' };
+    for (const [id, key] of Object.entries(KEYS)) {
+      const was = ruleLine(v, id).on;
+      for (const on of [!was, was]) {
+        v.fire({ type: 'ruleSwitch', id, on }); await flush();
+        assert.deepStrictEqual([m.ui.configUpdates.splice(0), ruleLine(v, id).on], [[[key, id === 'teams.everyMessage' ? !on : on, GLOBAL]], on], `${id}: ${on}`);
+      }
+    }
+    assert.deepStrictEqual(shown(), FIRST, 'each as it was again');
+    // the two with no switch: nothing is written, or made
+    for (const id of ['email.picked', 'words.own']) for (const on of [true, false]) { v.fire({ type: 'ruleSwitch', id, on }); await flush(); }
+    assert.deepStrictEqual([m.ui.configUpdates, fs.existsSync(NeedsRule.ruleFile()), shown(), m.ui.errors, m.ui.warnings], [[], false, FIRST, [], []]);
+    m.perch.dispose();
+  }
+  {
+    // a switch writes its setting, and the page has the lines again, that one as it is in force now
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-rule-switch-')), company = path.join(dir, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', topic: { words: 6 }, needsYou: { rule: 'All-hands mail is an announcement.' } }));
+    const m = install(undefined, { company }), T = m.vscode.ConfigurationTarget; await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
+    const told = () => v.got.filter((g) => g.type === 'rules').length;
+    const click = async (id, on) => { v.fire({ type: 'ruleSwitch', id, on }); await flush(); return [...m.ui.configUpdates.splice(0), ruleLine(v, id).on]; };
+    assert.deepStrictEqual(await click('teams.oneToOne', false), [['teams.needsYou.oneToOne', false, T.Global], false]);
+    assert.deepStrictEqual(await click('teams.everyMessage', true), [['teams.needsYou.mentionsOnly', false, T.Global], true], 'the other way round');
+    assert.deepStrictEqual(await click('teams.everyMessage', false), [['teams.needsYou.mentionsOnly', true, T.Global], false]);
+    assert.deepStrictEqual([await click('jira.mentions', false), await click('confluence.mentions', false)], [[['jira.needsYou.mentions', false, T.Global], false], [['jira.needsYou.pageMentions', false, T.Global], false]]);
+    assert.deepStrictEqual([await click('topic.company', false), await click('words.company', false)], [[['topic.companyRule', false, T.Global], false], [['needsYouTldr.companyRule', false, T.Global], false]]);
+    // neither on nor off, or an id that is no line's: nothing is written
+    for (const on of ['false', 0, null, undefined]) assert.deepStrictEqual(await click('jira.reported', on), [true], String(on));
+    for (const id of ['teams', '', undefined, null, {}, 'constructor', 'topic.tab', 'topic.tab:', 'topic.tab:../x', 'agents.topic.enabled', 'teams.needsYou.oneToOne'])
+      assert.deepStrictEqual(await click(id, false), [undefined], JSON.stringify(id));
+    assert.deepStrictEqual([m.ui.errors, m.ui.warnings], [[], []]);
+    // the workspace's own value: an agents.* setting is changed there, where his own would change nothing; Teams' never
+    m.ui.workspaceConfig = { 'needsYouFilter.enabled': true, 'needsYouTldr.enabled': false, 'teams.needsYou.groupMentions': true };
+    const wrote = async (id, on) => (await click(id, on))[0];
+    assert.deepStrictEqual([await wrote('notForYou', false), await wrote('tldr', true), await wrote('topic', false), await wrote('teams.groupMentions', false)],
+      [['needsYouFilter.enabled', false, T.Workspace], ['needsYouTldr.enabled', true, T.Workspace], ['topic.enabled', false, T.Global], ['teams.needsYou.groupMentions', false, T.Global]]);
+    // refused: why, and the lines again, that one as it is still in force
+    m.ui.failConfigUpdate = 'Unable to write into user settings.';
+    for (const [id, on, word] of [['jira.comments', false, 'off'], ['jira.mentions', true, 'on']]) {
+      const n = told();
+      assert.deepStrictEqual([await click(id, on), m.ui.errors.splice(0), told() - n], [[!on], [`Perch: the rule could not be switched ${word}: Unable to write into user settings.`], 1]);
+    }
+    m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // his own rule, switched in its file: one line put first, or taken out, and the rest the same bytes. The file is
+    // written in place, so its mode stays, and where it is a link to one kept elsewhere it stays that
+    const fs = require('fs'), path = require('path'), NeedsRule = require('../src/needsRule');
+    const m = install(), file = NeedsRule.ruleFile(), kept = path.join(m.home, 'needs-you.md'); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
+    const click = async (on) => { v.fire({ type: 'ruleSwitch', id: 'words.own', on }); await flush(); return [fs.readFileSync(kept), ruleLine(v, 'words.own').on]; };
+    const REST = '<!-- mine -->\r\nFile shares from Kim matter to me: caf\u00e9.\r\n\r\nLunch invites never do.', ON = Buffer.from('\ufeff' + REST), OFF = Buffer.from('\ufeff<!-- off -->\r\n' + REST);
+    fs.writeFileSync(kept, ON); fs.chmodSync(kept, 0o640); fs.symlinkSync(kept, file);
+    assert.deepStrictEqual(await click(false), [OFF, false]);
+    assert.strictEqual(fs.readlinkSync(file), kept);
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(kept).mode & 0o777, 0o640);
+    // off already, as when a tab's agent was first: not written again
+    fs.utimesSync(kept, 1, 1);
+    assert.deepStrictEqual([await click(false), fs.statSync(kept).mtimeMs], [[OFF, false], 1000]);
+    assert.deepStrictEqual(await click(true), [ON, true]);
+    assert.deepStrictEqual(m.ui.errors, []);
+    // a file that can't be written, and one with bytes that no text would keep: why, and its line as it is
+    if (process.getuid && process.getuid() !== 0) {   // root writes it all the same
+      fs.chmodSync(kept, 0o440);
+      assert.deepStrictEqual(await click(false), [ON, true]);
+      assert.match(m.ui.errors.pop(), /^Perch: the rule could not be switched off: EACCES/);
+      fs.chmodSync(kept, 0o640);
+    }
+    const LATIN = Buffer.from('File shares from the caf\u00e9 matter to me.\n', 'latin1'); fs.writeFileSync(kept, LATIN);
+    assert.deepStrictEqual(await click(false), [LATIN, true]);
+    assert.deepStrictEqual(m.ui.errors.splice(0), ['Perch: the rule could not be switched off: its file is not all UTF-8 text']);
+    // one that can no longer be read, here a folder: why
+    fs.rmSync(kept); fs.mkdirSync(kept); v.fire({ type: 'ruleSwitch', id: 'words.own', on: false }); await flush();
+    assert.match(m.ui.errors.pop(), /^Perch: the rule could not be switched off: EISDIR/);
+    // a link to nothing, no rule in it any more, or no file: nothing to switch, and the line says that there is none
+    for (const gone of [() => fs.rmdirSync(kept), () => fs.writeFileSync(kept, '<!-- mine -->\n'), () => fs.rmSync(file)]) {
+      gone(); v.fire({ type: 'ruleSwitch', id: 'words.own', on: false }); await flush();
+      assert.match(ruleLine(v, 'words.own').name, /^None yet\./);
+    }
+    assert.deepStrictEqual([fs.readFileSync(kept, 'utf8'), fs.existsSync(file), m.ui.errors], ['<!-- mine -->\n', false, []]);
+    m.perch.dispose();
+  }
+  {
+    // either rule's file a link that leads, by way of a second one, to what is no .md file, as a Codex tab could put
+    // there: that file is left as it is, and the message names it
+    const fs = require('fs'), path = require('path'), Topic = require('../src/topic'), NeedsRule = require('../src/needsRule');
+    const m = install(), own = NeedsRule.ruleFile(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); v.fire({ type: 'new', kind: 'claude' }); await flush();
+    const [s] = m.perch.sessions, home = fs.realpathSync(m.home), [settings, second, kept] = ['settings.json', 'second.md', 'needs-you.md'].map((name) => path.join(home, name));
+    const TEXT = '{ "theme": "dark" }\n', RULE = 'File shares from Kim matter to me.\n';
+    fs.writeFileSync(settings, TEXT); fs.symlinkSync(settings, second);
+    for (const [file, id] of [[own, 'words.own'], [Topic.ruleFile(s.id), 'topic.tab:' + s.id]]) {
+      fs.symlinkSync(second, file); v.fire({ type: 'ruleSwitch', id, on: false }); await flush();
+      assert.deepStrictEqual([m.ui.errors.splice(0), fs.readFileSync(settings, 'utf8'), ruleLine(v, id).on],
+        [[`Perch: the rule could not be switched off: its file is a link to ${settings}, not to a .md file`], TEXT, true], id);
+    }
+    // the file whose name was looked at is the one read and written, also when the link leads elsewhere by then
+    const real = fs.realpathSync, put = (to) => { fs.rmSync(own); fs.symlinkSync(to, own); };
+    fs.writeFileSync(kept, RULE); put(kept);
+    fs.realpathSync = (p, ...o) => { const at = real(p, ...o); if (p === own) put(settings); return at; };
+    try { v.fire({ type: 'ruleSwitch', id: 'words.own', on: false }); await flush(); } finally { fs.realpathSync = real; }
+    assert.deepStrictEqual([fs.readFileSync(kept, 'utf8'), fs.readFileSync(settings, 'utf8'), m.ui.errors], ['<!-- off -->\n' + RULE, TEXT, []]);
+    m.perch.dispose();
+  }
+  {
+    // "this tab"'s topic rule is that of the tab the line showed, also when another tab has come to the front just
+    // before the click
+    const fs = require('fs'), Topic = require('../src/topic');
+    const m = install(undefined, { config: { newTabs: 'editor' } }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    await m.commands['perch.newClaude'](); await m.commands['perch.newCodex']();
+    const [p1, p2] = m.ui.panels, [a, b] = m.perch.sessions.map((s) => 'topic.tab:' + s.id), files = m.perch.sessions.map((s) => Topic.ruleFile(s.id));
+    const RULE = '---\nwords: 8\n---\nName the topic after the ticket.\n', OFF = RULE.replace('8\n', '8\noff: true\n'), texts = () => files.map((f) => fs.readFileSync(f, 'utf8'));
+    for (const f of files) fs.writeFileSync(f, RULE);
+    p1.show(true, true); await until(() => ruleLine(v, a).on);
+    p2.show(true, true); await until(() => ruleLine(v, b).on);
+    v.fire({ type: 'ruleSwitch', id: a, on: false }); await flush();
+    assert.deepStrictEqual([texts(), ruleLine(v, b).on], [[OFF, RULE], true]);
+    p1.show(true, true); await flush(); assert.strictEqual(ruleLine(v, a).on, false);
+    v.fire({ type: 'ruleSwitch', id: a, on: true }); await flush();
+    assert.deepStrictEqual([texts(), ruleLine(v, a).on], [[RULE, RULE], true]);
+    // its file gone meanwhile, as with a tab just closed: none is made
+    fs.rmSync(files[0]); v.fire({ type: 'ruleSwitch', id: a, on: false }); await flush();
+    assert.deepStrictEqual([fs.existsSync(files[0]), ruleLine(v, a), m.ui.errors], [false, {}, []]);
+    m.perch.dispose();
+  }
+  {
+    // the lines follow every setting they read, wherever it is changed, and what an agent does to either rule's mark
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const Topic = require('../src/topic'), NeedsRule = require('../src/needsRule');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-rules-follow-')), company = path.join(dir, 'company.json');
+    fs.writeFileSync(company, JSON.stringify({ name: 'Acme Works', topic: { words: 6 }, needsYou: { rule: 'All-hands mail is an announcement.' } }));
+    const m = install(undefined, { company }); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
+    const change = async (key, value, id) => { m.changeConfig({ [key]: value }); await flush(); return ruleLine(v, id).on; };
+    for (const [key, id] of Object.entries({ 'topic.enabled': 'topic', 'topic.companyRule': 'topic.company', 'needsYouTldr.enabled': 'tldr', 'needsYouTldr.companyRule': 'words.company', 'needsYouFilter.enabled': 'notForYou',
+      'teams.needsYou.oneToOne': 'teams.oneToOne', 'teams.needsYou.groupMentions': 'teams.groupMentions', 'teams.needsYou.channelMentions': 'teams.channelMentions', 'email.needsYou.toYou': 'email.toYou',
+      'jira.needsYou.mentions': 'jira.mentions', 'jira.needsYou.assigned': 'jira.assigned', 'jira.needsYou.comments': 'jira.comments', 'jira.needsYou.reported': 'jira.reported',
+      'jira.needsYou.pageMentions': 'confluence.mentions', 'jira.needsYou.pageComments': 'confluence.comments',
+      'pullRequests.needsYou.reviews': 'repos.reviews', 'pullRequests.needsYou.yours': 'repos.yours' })) {
+      assert.deepStrictEqual([ruleLine(v, id).on, await change(key, false, id), await change(key, true, id)], [true, false, true], key);
+    }
+    assert.deepStrictEqual([await change('teams.needsYou.mentionsOnly', false, 'teams.everyMessage'), await change('teams.needsYou.mentionsOnly', true, 'teams.everyMessage')], [true, false]);
+    // a part's own switch: its lines go, and are back
+    for (const [key, id] of [['agenticWorks.teams.enabled', 'teams.oneToOne'], ['agenticWorks.email.enabled', 'email.toYou'], ['agenticWorks.jira.enabled', 'jira.mentions'], ['jira.confluence.enabled', 'confluence.mentions'],
+      ['agenticWorks.repos.enabled', 'repos.reviews'], ['agenticWorks.pullRequests.enabled', 'repos.yours']]) {
+      assert.deepStrictEqual([await change(key, false, id), await change(key, true, id)], [undefined, true], key);
+    }
+    // one that no line reads tells nothing
+    const told = () => v.got.filter((g) => g.type === 'rules').length, n = told();
+    for (const key of ['teams.pollSeconds', 'jira.url', 'pullRequests.mergeMethod', 'needsYou', 'meter.enabled']) m.changeConfig({ [key]: false });
+    await flush(); assert.strictEqual(told(), n);
+    // a section written in settings.json as one object: VS Code names the section alone
+    m.changeConfig({ 'teams.needsYou': { oneToOne: false } }); await flush(); assert.strictEqual(told(), n + 1);
+    // marked, and unmarked, by a tab's agent, in either file
+    v.fire({ type: 'new', kind: 'claude' }); await flush();
+    const [s] = m.perch.sessions, tabRule = Topic.ruleFile(s.id), RULE = 'File shares from Kim matter to me.\n';
+    for (const [file, id, of] of [[NeedsRule.ruleFile(), 'words.own', NeedsRule], [tabRule, 'topic.tab:' + s.id, Topic]]) {
+      for (const text of [RULE, of.setOff(RULE, true), RULE]) {
+        const on = text === RULE; fs.writeFileSync(file, text); await until(() => ruleLine(v, id).on === on);
+        assert.strictEqual(ruleLine(v, id).on, on, `${id}: ${text}`);
+      }
+    }
+    m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // a click on a line's name: the page says which line, and the host knows what opens. Each of the code's has a
+    // read-only page of its own, the model's own lines the documents of what it is asked, and a rule in words its file
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const Topic = require('../src/topic'), NeedsRule = require('../src/needsRule'), RuleLines = require('../src/ruleLines');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-rule-open-')), company = path.join(dir, 'company.json');
+    fs.writeFileSync(company, '{\n  "name": "Acme Works",\n  "topic": { "words": 6 },\n  "needsYou": { "rule": "All-hands mail is an announcement." }\n}\n');
+    const m = install(undefined, { company, config: { newTabs: 'editor' } }), mine = NeedsRule.ruleFile(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await until(() => ruleLinesOf(v).length);
+    await m.commands['perch.newClaude'](); const [s] = m.perch.sessions, tabRule = Topic.ruleFile(s.id);
+    // what a click did: each command with what it opens and where, and each file opened as text with the lines selected
+    const click = async (id, msg = { type: 'ruleOpen', id }) => {
+      const n = m.ui.executedWith.length; v.fire(msg); for (let i = 0; i < 6; i++) await flush();
+      return [...m.ui.executedWith.slice(n).map(([cmd, uri, o]) => [cmd, ...(uri ? [uri.fsPath, o] : [])]), ...m.ui.opened.splice(0)];
+    };
+    const page = (at) => [['vscode.open', at, { viewColumn: -2 }]];   // rendered (note 105), beside the sessions
+    const doc = (at) => m.ui.providers[Topic.RULE_SCHEME].provideTextDocumentContent(m.vscode.Uri.parse(at));
+    const code = ruleLinesOf(v).filter((r) => RuleLines.codeRuleDoc(r.id)); assert.strictEqual(code.length, 13);
+    for (const { id, name } of code) {
+      const at = `agentic-works:/needs-you-code/${id}.md`;
+      assert.deepStrictEqual(await click(id), page(at), id);
+      assert.ok(doc(at).startsWith(`# ${name}\n\n`) && doc(at) === RuleLines.codeRule(at), id);
+    }
+    assert.deepStrictEqual([await click('topic'), await click('tldr'), await click('notForYou')], [page(Topic.DEFAULT_RULE), page(NeedsRule.DEFAULT_RULE), page(NeedsRule.DEFAULT_RULE)]);
+    assert.deepStrictEqual([doc(Topic.DEFAULT_RULE), doc(NeedsRule.DEFAULT_RULE)], [Topic.defaultRule(), NeedsRule.defaultRule()]);
+    assert.deepStrictEqual(await click('email.picked'), [['pigeon.rules']], "Email's own list of them, and nothing opens");
+    // his own with no rule in it: as text, where one is written; the company's: as text, each at its entry
+    assert.deepStrictEqual([await click('words.own'), await click('topic.company'), await click('words.company')], [[[mine, [9, 9]]], [[company, [2, 2]]], [[company, [3, 3]]]]);
+    // with a rule in it, his and the tab's rendered; as text once he has switched one of them to text (note 105)
+    fs.writeFileSync(mine, 'Lunch invites never matter to me.\n'); fs.writeFileSync(tabRule, 'Name the topic after the ticket.');
+    assert.deepStrictEqual([await click('words.own'), await click('topic.tab:' + s.id)], [page(mine), page(tabRule)]);
+    await m.globalState.update('agents.listedMarkdownAsText', true);
+    assert.deepStrictEqual([await click('words.own'), await click('topic.tab:' + s.id), await click('jira.reported')], [[[mine, null]], [[tabRule, null]], page('agentic-works:/needs-you-code/jira.reported.md')]);
+    // an id that is no line's opens nothing, nor does a target, a setting or a command in place of one
+    for (const id of [undefined, null, '', {}, 'teams', 'constructor', 'topic.tab:', 'topic.tab:../x', 'agents.topic.enabled', 'setting:agents.topic.enabled', Topic.DEFAULT_RULE,
+      'agentic-works:/needs-you-code/teams.oneToOne.md', company, 'src/extension.js', 'pigeon.rules']) assert.deepStrictEqual(await click(id), [], JSON.stringify(id));
+    assert.deepStrictEqual(m.ui.warnings, []);
+    // a page's address opens it from a link too; one of that scheme with no page is no file here, as before, and nor is
+    // the target that once opened a setting
+    const link = (target) => click('', { type: 'open', target });
+    assert.deepStrictEqual(await link('agentic-works:/needs-you-code/jira.reported.md'), page('agentic-works:/needs-you-code/jira.reported.md'));
+    for (const at of ['agentic-works:/needs-you-code/email.picked.md', 'agentic-works:/other.md', 'setting:agents.topic.enabled', 'setting:agents.needsYouTldr.enabled']) {
+      assert.deepStrictEqual([await link(at), m.ui.warnings.splice(0)], [[], [`Perch: ${at} is not a file in this workspace.`]]);
+    }
+    // no Email part here to list them: said
+    m.ui.commandAnswers = { 'pigeon.rules': () => { throw new Error("command 'pigeon.rules' not found"); } };
+    await click('email.picked');
+    assert.deepStrictEqual(m.ui.warnings, ["Perch: the rule could not be opened. command 'pigeon.rules' not found"]);
+    m.perch.dispose(); fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
     // the user's own rule for Needs you changed while a tab worked: the tab says so under its answer, the lines that came
     // and those that went. What a tab reads could have talked it into that, and a Codex tab writes there without asking
-    const fs = require('fs'), NeedsRule = require('../src/needsRule');
+    const fs = require('fs'), Topic = require('../src/topic'), NeedsRule = require('../src/needsRule');
     const KIM = 'File shares from Kim matter to me.', LUNCH = 'Lunch invites never matter to me.';
     const SAYS = 'Your rule for Needs you changed while this tab worked.';
     const m = install(), file = NeedsRule.ruleFile(); await flush();   // in the home install made
@@ -2375,13 +2641,54 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const press = async () => { v.fire({ type: 'noteAction', sid: claude.id, action: 'needsYouRule' }); await until(() => m.ui.opened.length); return m.ui.opened.pop(); };
     assert.deepStrictEqual(await press(), [file, null]);
     fs.rmSync(file); assert.deepStrictEqual(await press(), [file, [9, 9]]);
+    // switched off or on as it worked (note 613): said too, and what is new is told while it is off
+    const HEAD = 'Your rule for Needs you ';
+    for (const s of [claude, codex]) {
+      save(KIM);
+      assert.deepStrictEqual(await turn(s, () => save('<!-- off -->', KIM)), [`${HEAD}was switched off while this tab worked.`], s.kind);
+      assert.deepStrictEqual(await turn(s, () => {}), [], 'off all along: nothing to say');
+      assert.deepStrictEqual(await turn(s, () => save('<!-- off -->', KIM, LUNCH)), [`${SAYS} New: "${LUNCH}" It is switched off.`]);
+      assert.deepStrictEqual(await turn(s, () => save(KIM, LUNCH)), [`${HEAD}was switched on while this tab worked.`]);
+      fs.rmSync(file);
+    }
+    // his own click on the switch isn't told in any tab at work here (note 613); a line that came meanwhile still is,
+    // and so is what is switched after it, by whatever wrote that
+    const tabs = [claude, codex], click = async (on) => { v.fire({ type: 'ruleSwitch', id: 'words.own', on }); await flush(); };
+    /** What both tabs, at work together, say of `change` */
+    const both = async (change) => {
+      const n = tabs.map((s) => notes(s).length);
+      for (const s of tabs) await send(s, 'hold on');
+      await change(); for (const s of tabs) s.agent.finish(); await flush();
+      const [one, other] = tabs.map((s, i) => notes(s).slice(n[i]).map((e) => e.text)); assert.deepStrictEqual(one, other);
+      return one;
+    };
+    save(KIM);
+    assert.deepStrictEqual(await both(() => click(false)), [], 'off');
+    assert.deepStrictEqual(await both(() => click(true)), [], 'on');
+    assert.deepStrictEqual(await both(async () => { save(KIM, LUNCH); await click(false); }), [`${SAYS} New: "${LUNCH}" It is switched off.`]);
+    assert.deepStrictEqual(await both(async () => { await click(true); save('<!-- off -->', KIM, LUNCH); }), [`${HEAD}was switched off while this tab worked.`]);
+    // a click that is refused changed nothing, and nothing is told of it; root writes the file all the same
+    if (process.getuid && process.getuid() !== 0) {
+      assert.deepStrictEqual(await both(async () => { fs.chmodSync(file, 0o400); await click(true); fs.chmodSync(file, 0o600); }), []);
+      assert.match(m.ui.errors.pop(), /EACCES/);
+    }
+    // with no rule as their work began, its lines are told however he switched it, and nothing once it is gone again
+    fs.rmSync(file); assert.deepStrictEqual(await both(async () => { save(KIM); await click(false); }), [`${SAYS} New: "${KIM}" It is switched off.`]);
+    fs.rmSync(file); assert.deepStrictEqual(await both(async () => { save(KIM); await click(false); fs.rmSync(file); }), []);
+    // the switch of a tab's topic rule is no word on his own
+    save(KIM); fs.writeFileSync(Topic.ruleFile(claude.id), 'Name the topic after the ticket.\n');
+    assert.deepStrictEqual(await both(async () => { v.fire({ type: 'ruleSwitch', id: 'topic.tab:' + claude.id, on: false }); await flush(); }), []);
+    // with no tab at work, the click leaves nothing behind for the next one that ends
+    const quiet = tabs.map((s) => notes(s).length); await click(false);
+    for (const s of tabs) s.agent.emit({ kind: 'busy', busy: false });
+    await flush(); assert.deepStrictEqual([tabs.map((s) => notes(s).length), m.ui.errors], [quiet, []]);
     m.perch.dispose();
   }
   {
     // topics switched off (agents.topic.enabled false; Sean, 2026-12-12: "not everyone will want it", as someone who
     // names each tab for its subject): no tab asks for one or shows one, Topic… and a topic typed in the page change
-    // nothing, and the Rules tab says so. Switched on, at once in open tabs: each shows the topic it kept, and the next
-    // message asks as before. Switched off while a question is out: the answer is not taken
+    // nothing, and its line in the Rules tab is off. Switched on there, at once in open tabs: each shows the topic it
+    // kept, and the next message asks as before. Switched off while a question is out: the answer is not taken
     const { EventEmitter } = require('events');
     const saved = { active: 'tab-r', counters: { claude: 1, codex: 1 }, sessions: [
       { id: 'tab-r', kind: 'claude', title: 'R', titled: true, location: 'sidebar', topic: 'skill packs in works' },
@@ -2394,7 +2701,6 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
     const quiet = async (text, sid = 'tab-r') => { const n = spawns.length; v.fire({ type: 'send', sid, text }); await flush(); await wait(20); return spawns.length === n; };
     const told = () => m.ui.traces.filter((l) => l.includes(' topic of tab '));
-    const rows = () => ((v.got.filter((g) => g.type === 'rules' || g.type === 'past').pop() || {}).rules || []).filter((x) => x.name === 'topic').map((x) => [x.source, x.file]);
     const tab = m.perch.get('tab-r');
 
     // off from the start: the topic kept with the tab isn't shown
@@ -2412,16 +2718,14 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert.strictEqual(tab.topic, 'skill packs in works', 'not kept');
     assert(v.got.slice(before).some((g) => g.type === 'tabs'), 'the page told again');
     assert.strictEqual(v.tab('tab-r').topic, '', 'without it');
-    // the Rules tab: one row says it's off, and opens the setting
-    v.fire({ type: 'pastRefresh' }); await until(() => rows().length);
-    assert.deepStrictEqual(rows(), [['your settings', 'setting:agents.topic.enabled']]);
-    v.fire({ type: 'open', target: 'setting:agents.topic.enabled' }); await flush();
-    assert.deepStrictEqual(m.ui.executedWith.pop(), ['workbench.action.openSettings', 'agents.topic.enabled']);
+    // its line in the Rules tab is off
+    v.fire({ type: 'pastRefresh' }); await until(() => ruleLinesOf(v).length);
+    assert.strictEqual(ruleLine(v, 'topic').on, false);
 
-    // switched on: at once, each tab shows the topic it kept, the Rules tab lists the rules, and a long message asks
-    m.changeConfig({ 'topic.enabled': true }); await flush();
+    // switched on there: at once, each tab shows the topic it kept, and a long message asks
+    v.fire({ type: 'ruleSwitch', id: 'topic', on: true }); await flush();
     assert.strictEqual(v.tab('tab-r').topic, 'skill packs in works', 'the topic it kept');
-    assert.deepStrictEqual(rows(), [['Agentic Works', 'agentic-works:/topic-rule.md']], 'the rules again');
+    assert.strictEqual(ruleLine(v, 'topic').on, true);
     const n = spawns.length;
     v.fire({ type: 'send', sid: 'tab-r', text: 'now the panel changes the release notes skip' }); await until(() => spawns.length > n);
     assert.strictEqual(spawns.length, n + 1, 'asked');
@@ -3103,6 +3407,18 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         await goes({ company: THEIRS }, 'no verdict', 'his own not readable: as with none');
         fs.rmdirSync(N.ruleFile()); company({ rule: 7 });
         await goes(null, 'no verdict', "a bad one of the company's");
+        // either switched off (note 613) isn't sent, from the next run; on again, it is
+        const onCompany = (on) => m.changeConfig({ 'needsYouTldr.companyRule': on });
+        company({ rule: THEIRS }); own(`<!-- off -->\n${HIS}\n`);
+        await goes({ company: THEIRS }, 'no verdict', "his own marked off: the company's alone, and no verdict by his rule");
+        own(`${HIS}\n`); onCompany(false);
+        await goes({ own: HIS }, byRule, "the company's switched off: his own alone");
+        own(`<!-- off -->\n${HIS}\n`);
+        await goes(null, 'no verdict', 'both off: as with no rule');
+        fs.rmSync(N.ruleFile());
+        await goes(null, 'no verdict', "none of his, and the company's off");
+        own(`${HIS}\n`); onCompany(true);
+        await goes({ company: THEIRS, own: HIS }, byRule, 'both on again');
       } finally { process.env.AGENTIC_WORKS_COMPANY_FILE = had; }
       assert.deepStrictEqual(told(m, n).slice(0, 2), ['TL;DR of teams:chat-1: 1 line from 2 messages; unjudged: no verdict', 'TL;DR of teams:chat-1: 1 line from 2 messages; verdict: no (yourRule)']);
       for (const text of [HIS, THEIRS, 'Only what Kim asks']) assert(!m.ui.traces.join('\n').includes(text), 'no rule in the output');
@@ -4683,15 +4999,31 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const MCP = { name: 'jira', source: 'folder', description: '/bin/jira-mcp', file: '/w/.mcp.json', line: 8 }, AGENT = { name: 'reviewer', source: 'folder', description: 'Reviews.', file: '/w/.claude/agents/reviewer.md' }, CMD = { name: '/ship', source: 'folder', description: 'Ship it.', file: '/w/.claude/commands/ship.md' };
     const m = install(undefined, { past }); await flush(); Object.assign(m.box, { skills: [SKILL], mcp: [MCP], agents: [AGENT], commands: [CMD] });
     const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await m.listed();
-    // (the rules: no tab, no company file, so Agentic Works' alone, and where the user's own for Needs you goes)
-    const RULES = [{ name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' },
-      { name: 'needs you', source: 'yours', description: 'None yet. Tell any tab what matters to you, or click to write it.', file: require('../src/needsRule').ruleFile() },
-      { name: 'needs you', source: 'Agentic Works', description: 'Only a sure "nothing asked of you" goes to Not for you', file: 'agentic-works:/needs-you-rule.md' }];
+    // (the rules: no tab, no company file, no rule of the user's, and each switch as it comes)
+    const RULES = require('../src/ruleLines').rows({ get: () => undefined, own: null, tab: null, company: null });
     assert.deepStrictEqual(v.past(), { type: 'past', tab: 'sessions', skills: [SKILL], rules: RULES, mcp: [MCP], agents: [AGENT], commands: [CMD], sessions: [
       { key: 'claude:c-old', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/home/me/.claude/projects/-w/c-old.jsonl', size: '' },
-      { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '', size: '' }], failed: [], trim: { enabled: false, days: 7, megabytes: 20 } }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
-    assert.deepStrictEqual(m.box.explorerLists.splice(0).map((x) => x[0] + ' ' + x[1].dir), ['skills ' + process.cwd(), 'mcp ' + process.cwd(), 'agents ' + process.cwd(), 'commands ' + process.cwd()], 'each of the workspace folder');
-    // the explorer's tab, chosen in the page, is kept for the next time
+      { key: 'codex:x-old', kind: 'codex', title: 'hello', when: '26m', open: false, file: '', size: '' }], waits: {}, failed: [], trim: { enabled: false, days: 7, megabytes: 20 } }, 'newest first, by name, agent and age, with the file each is kept in; and the skills Claude Code loads here');
+    assert.deepStrictEqual(m.box.explorerLists.splice(0).map((x) => x[0] + ' ' + x[1].dir), ['skills ' + process.cwd(), 'codexSkills ' + process.cwd(), 'mcp ' + process.cwd(), 'agents ' + process.cwd(), 'commands ' + process.cwd()], 'each of the workspace folder');
+    // with Codex on this computer, the skills it loads too, each row with who has it (src/explorer.js allSkills); where
+    // its own can't be read, or no list can be made with them, the list is as it is without Codex, and the side bar whole
+    const CODEXS = { name: 'imagegen', label: 'imagegen', group: 'Codex', source: 'Codex', description: 'Draws.', file: '/home/me/.codex/skills/.system/imagegen/SKILL.md', files: ['SKILL.md'] };
+    m.box.codexSkills = [CODEXS]; v.fire({ type: 'pastRefresh' }); await m.listed();
+    assert.deepStrictEqual(v.past().skills, [{ ...SKILL, by: ['claude'] }, { ...CODEXS, by: ['codex'] }]);
+    for (const bad of [new Error('EACCES: permission denied'), [{}]]) {
+      m.box.codexSkills = [CODEXS]; v.fire({ type: 'pastRefresh' }); await m.listed(); assert.strictEqual(v.past().skills.length, 2);
+      m.box.codexSkills = bad; v.fire({ type: 'pastRefresh' }); await m.listed();
+      assert.deepStrictEqual([v.past().skills, v.past().mcp, v.past().sessions.length], [[SKILL], [MCP], 2]);
+    }
+    m.box.codexSkills = null; m.box.explorerLists = [];
+    // the explorer's tab, chosen in the page, is kept for the next time: each one that the page has, by its own list of
+    // them, so that one added there and not here is seen (last to first, as with none chosen the first shows)
+    const ETABS = JSON.parse(/const ETABS = (\[\[.*?\]\]);/.exec(require('fs').readFileSync(require.resolve('../src/webview'), 'utf8'))[1].replace(/'/g, '"')).map((t) => t[0]);
+    assert.deepStrictEqual(ETABS, ['sessions', 'skills', 'rules', 'mcp', 'agents', 'commands']);
+    for (const tab of [...ETABS].reverse()) {
+      v.fire({ type: 'explorerTab', tab }); v.fire({ type: 'pastRefresh' }); await m.listed();
+      assert.strictEqual(v.past().tab, tab);
+    }
     v.fire({ type: 'explorerTab', tab: 'mcp' }); v.fire({ type: 'pastRefresh' }); await m.listed();
     assert.strictEqual(v.past().tab, 'mcp');
     v.fire({ type: 'explorerTab', tab: 'nonsense' }); v.fire({ type: 'pastRefresh' }); await m.listed();
@@ -7592,6 +7924,32 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.perch.dispose();
   }
 
+  // ---- a limit comes from the agent as a record (note 232), and a refusal as one beside its words. For now a tab
+  // shows what it did while the agent put the limit in words: a line for any status but allowed, then the refusal's own
+  {
+    const m = install(); await flush();
+    const v = fakeView(); m.registered['perch.main'].resolveWebviewView(v.view); v.fire({ type: 'ready' }); await flush();
+    const WORDS = "You've hit your 5-hour limit · resets 4pm", FIVE = { of: 'limit', limit: 'five_hour', model: '', ends: 1798156800000, code: '' };
+    const limit = (status) => ({ kind: 'limit', status, limit: 'five_hour', ends: FIVE.ends, credits: false, code: '' });
+    // what a new tab's page is told of a turn, from `say` on, and what the tab keeps of it for a page made again
+    const shown = async (say) => {
+      v.fire({ type: 'new', kind: 'claude' }); const c = v.lastTabs().active, s = m.perch.get(c);
+      v.fire({ type: 'send', sid: c, text: 'hold' }); await flush();
+      const n = v.events(c).length; say(created[created.length - 1]); await flush();
+      return { page: v.events(c).slice(n), kept: s.history.map((e) => Object.assign({}, e)), busy: s.busy, last: s.lastStatus };
+    };
+    const before = await shown((a) => {
+      for (const text of ['rate limit: allowed_warning', 'rate limit: rejected']) a.emit({ kind: 'status', text });
+      for (const e of [{ kind: 'text', text: WORDS }, { kind: 'result', ok: false, duration_ms: 1, error: WORDS }, { kind: 'busy', busy: false }]) a.emit(e);
+    });
+    assert.deepStrictEqual(before.page.filter((e) => e.kind === 'note' || e.kind === 'text').map((e) => e.text), ['rate limit: allowed_warning', 'rate limit: rejected', WORDS]);
+    assert.deepStrictEqual(await shown((a) => { a.emit(limit('allowed')); a.emit(limit('allowed_warning')); a.refuse(FIVE, WORDS); }), before);
+    // a sub-agent's, while the turn goes on: nothing is shown of the record
+    const sub = await shown((a) => a.emit({ kind: 'refusal', refusal: FIVE, words: WORDS, sub: true }));
+    assert.deepStrictEqual([sub.page, sub.kept.map((e) => e.kind), sub.busy], [[], ['user'], true]);
+    m.perch.dispose();
+  }
+
   // ---- the lock is for the tab's own group. A tab is active as soon as it is made, before VS Code has put it in a group
   // and the tab API has been told; the group the API calls active is still the one from before, and the lock goes to the
   // group VS Code has active when it runs the command. Sean's first run (2026-11-29): a Claude tab opened from Get
@@ -9224,43 +9582,112 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     } finally { for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
   }
 
-  // ---- the real Claude agent: a queued message carries a uuid, can be taken back before a turn takes it up, and is said to start
+  // ---- the real Claude agent: a queued message carries a uuid, can be taken back before a turn takes it up, and is
+  // said to start. Its bubble has an id of its own (q1), as the uuid (u1) is new each time a message is sent
   {
     const { ClaudeAgent, AsyncQueue } = require('module').prototype.require.call(module, '../src/claudeAgent.js');
     const P = ClaudeAgent.prototype, out = [];
-    const a = { running: true, pending: 1, waiting: [], sessionId: 's1', queue: new AsyncQueue(), query: null, emit: (e) => out.push(e) };
-    P.send.call(a, 'first queued'); P.send.call(a, 'second queued');
+    const a = { running: true, pending: 1, waiting: [], sentAs: new Map(), sessionId: 's1', queue: new AsyncQueue(), query: null, emit: (e) => out.push(e) };
+    const u1 = P.send.call(a, 'first queued'), u2 = P.send.call(a, 'second queued');
     const users = out.filter((e) => e.kind === 'user');
     assert.deepStrictEqual(users.map((u) => [u.text, u.queued, typeof u.qid]), [['first queued', true, 'string'], ['second queued', true, 'string']]);
     const [q1, q2] = users.map((u) => u.qid);
-    assert.deepStrictEqual([a.waiting, a.queue.items.map((m) => [m.uuid, m.priority]), a.pending], [[q1, q2], [[q1, 'next'], [q2, 'next']], 3], 'each goes to Claude Code with its uuid, behind the turn');
+    assert.deepStrictEqual([a.waiting, a.queue.items.map((m) => [m.uuid, m.priority]), a.pending], [[q1, q2], [[u1, 'next'], [u2, 'next']], 3], 'each goes to Claude Code with its uuid, behind the turn');
     // not yet handed to Claude Code: taken out of perch's own input stream
     assert.deepStrictEqual(await P.unqueue.call(a, q1), { ok: true });
-    assert.deepStrictEqual([a.waiting, a.queue.items.map((m) => m.uuid), a.pending], [[q2], [q2], 2]);
+    assert.deepStrictEqual([a.waiting, a.queue.items.map((m) => m.uuid), a.pending], [[q2], [u2], 2]);
     // handed over already: Claude Code is asked, and says whether it still had it
     a.queue.items.length = 0; const asked = [];
     a.query = { cancelAsyncMessage: async (u) => { asked.push(u); return true; } };
-    assert.deepStrictEqual([await P.unqueue.call(a, q2), asked, a.waiting, a.pending], [{ ok: true }, [q2], [], 1], 'cancelled in Claude Code; the turn that runs still counts');
+    assert.deepStrictEqual([await P.unqueue.call(a, q2), asked, a.waiting, a.pending], [{ ok: true }, [u2], [], 1], 'cancelled in Claude Code; the turn that runs still counts');
     P.send.call(a, 'third'); const q3 = out.filter((e) => e.kind === 'user').pop().qid;
     a.queue.items.length = 0; a.query = { cancelAsyncMessage: async () => false };
     assert.deepStrictEqual([await P.unqueue.call(a, q3), a.waiting], [{ ok: false, why: 'taken' }, []], 'a turn had taken it up: too late, and it waits no longer');
-    P.send.call(a, 'fourth'); const q4 = out.filter((e) => e.kind === 'user').pop().qid;
+    const u4 = P.send.call(a, 'fourth'), q4 = out.filter((e) => e.kind === 'user').pop().qid;
     a.queue.items.length = 0; a.query = {};
     assert.deepStrictEqual([await P.unqueue.call(a, q4), a.waiting], [{ ok: false, why: 'unsupported' }, [q4]], 'a Claude Code that cannot be asked: it stays queued, and will run');
     a.query = { cancelAsyncMessage: async () => { throw new Error('unknown subtype'); } };
     assert.deepStrictEqual(await P.unqueue.call(a, q4), { ok: false, why: 'unsupported' });
     assert.deepStrictEqual(await P.unqueue.call(a, 'nope'), { ok: false, why: 'taken' }, 'one never queued, or long gone');
     // a turn takes queued messages up: said for each, by the uuids Claude Code stamps on the turn's first messages
-    P.send.call(a, 'fifth'); const q5 = out.filter((e) => e.kind === 'user').pop().qid; out.length = 0;
-    P._taken.call(a, { type: 'stream_event', user_message_uuids: [q4, 'other'], user_message_uuid: q5 });
+    const u5 = P.send.call(a, 'fifth'), q5 = out.filter((e) => e.kind === 'user').pop().qid; out.length = 0;
+    P._taken.call(a, { type: 'stream_event', user_message_uuids: [u4, 'other'], user_message_uuid: u5 });
     assert.deepStrictEqual([out, a.waiting], [[{ kind: 'dequeued', qid: q4 }, { kind: 'dequeued', qid: q5 }], []]);
-    P._taken.call(a, { type: 'assistant', user_message_uuids: [q4] }); assert.strictEqual(out.length, 2, 'each once');
+    P._taken.call(a, { type: 'assistant', user_message_uuids: [u4] }); assert.strictEqual(out.length, 2, 'each once');
     // idle, or the process gone: nothing is queued any more
     P.send.call(a, 'sixth'); const q6 = out.filter((e) => e.kind === 'user').pop().qid; out.length = 0;
     P._settle.call(a); assert.deepStrictEqual([out, a.waiting], [[{ kind: 'dequeued', qid: q6 }], []]);
-    // a message sent while nothing runs is no queued one: no uuid, nothing to take back
-    const b = { running: false, pending: 0, waiting: [], sessionId: '', queue: new AsyncQueue(), emit: (e) => out.push(e) };
-    P.send.call(b, 'now'); assert.deepStrictEqual([out.pop().qid, out.pop().qid, b.queue.items[0].uuid, b.waiting], [undefined, undefined, undefined, []]);
+    // a message sent while nothing runs is no queued one: a uuid, as each has, no bubble's id, nothing to take back
+    const b = { running: false, pending: 0, waiting: [], sentAs: new Map(), sessionId: '', queue: new AsyncQueue(), emit: (e) => out.push(e) };
+    const now = P.send.call(b, 'now'); assert.deepStrictEqual([out.pop().qid, out.pop().qid, typeof now, b.queue.items[0].uuid, b.waiting], [undefined, undefined, 'string', now, []]);
+  }
+
+  // ---- the tests' own Claude agent (stubs.js), its turn refused: it says what the real one says of such a turn. A
+  // test chooses how many of the messages queued behind it come back, and when its process is gone
+  {
+    const P = require('module').prototype.require.call(module, '../src/claudeAgent.js').ClaudeAgent.prototype, { FakeAgent } = require('./stubs');
+    const WORDS = 'Claude Code said why.', INFO = { status: 'rejected', rateLimitType: 'five_hour', resetsAt: 1798156800 };
+    const start = () => { const out = [], a = new FakeAgent({ emit: (e) => out.push(e), askPermission: async () => ({}) }); a.send('hold'); return { a, said: () => out.splice(0) }; };
+    // the real one's events, from Claude Code's on the limit, when it gives one, its message and the turn's result
+    const real = (info, message) => {
+      const out = [], a = { live: '', waiting: [], running: true, pending: 1, lastCost: null, emit: (e) => out.push(e), _context() {}, _taken: P._taken, _answered: P._answered };
+      const say = (m) => P._onMessage.call(a, m);
+      if (info) say({ type: 'rate_limit_event', rate_limit_info: info });
+      say(Object.assign({ type: 'assistant', parent_tool_use_id: null, message: { model: '<synthetic>', content: [{ type: 'text', text: WORDS }] } }, message));
+      say({ type: 'result', subtype: 'success', is_error: true, result: WORDS, duration_ms: 1 });
+      return out.filter((e) => e.kind !== 'responded').map((e) => (e.kind === 'result' ? { kind: 'result', ok: e.ok, duration_ms: e.duration_ms, error: e.error } : e));
+    };
+    const record = (of, o) => Object.assign({ of, limit: '', model: '', ends: 0, code: '' }, o), five = record('limit', { limit: 'five_hour', ends: 1798156800000 });
+    // a process's first refusal at a limit, with Claude Code's event; a later one, without; and those of other reasons
+    for (const [refusal, o, info, message] of [
+      [five, {}, INFO, { error: 'rate_limit' }],
+      [five, { event: false }, null, { error: 'rate_limit', api_error_params: { rate_limit_info: INFO } }],
+      [record('model', { code: 'credits_required' }), {}, { status: 'rejected', errorCode: 'credits_required' }, { error: 'rate_limit' }],
+      [record('model', { code: 'model_not_found' }), {}, null, { error: 'model_not_found' }],
+      [record('account', { code: 'authentication_failed' }), {}, null, { error: 'authentication_failed' }],
+      [record('account', { code: 'account_on_hold' }), {}, null, { error: 'account_on_hold' }],
+      [null, {}, null, { error: 'server_error' }],
+    ]) {
+      const { a, said } = start(); said(); a.refuse(refusal, WORDS, o);
+      assert.deepStrictEqual([said(), a.running, a.lastAnswer], [real(info, message), false, WORDS], JSON.stringify([refusal, o]));
+    }
+
+    // what is queued stays for unqueue: all of it comes back, or the first so many, a turn having had the rest. Queued
+    // again in the next turn, under its bubble, a message comes back whatever was said of the last
+    const OK = { ok: true }, TAKEN = { ok: false, why: 'taken' };
+    try {
+      for (const [n, want] of [[undefined, [OK, OK, OK]], [1, [OK, TAKEN, TAKEN]], [0, [TAKEN, TAKEN, TAKEN]]]) {
+        knobs.givesBack = n;
+        const { a, said } = start(); said(); for (const t of ['two', 'three', 'four']) a.send(t);
+        const qids = said().map((e) => e.qid); a.refuse(five, WORDS);
+        assert.deepStrictEqual([a.waiting.map(String), await Promise.all(qids.map((q) => a.unqueue(q))), a.waiting], [['two', 'three', 'four'], want, []], `givesBack: ${n}`);
+        a.send('hold'); a.send('four', [], undefined, { qid: qids[2], unseen: true });
+        assert.deepStrictEqual(await a.unqueue(qids[2]), OK);
+      }
+    } finally { delete knobs.givesBack; }
+
+    // its ids are as the real one's: a message has a new one each time, its bubble keeps its own, and one sent unseen
+    // has no bubble but the one it is given
+    {
+      const { a, said } = start(), bubbles = () => said().filter((e) => e.kind === 'user' || e.kind === 'dequeued').map((e) => [e.kind, e.qid]);
+      const ids = [a.ids[0], a.send('two')], bubble = bubbles()[1][1];
+      await a.unqueue(bubble);
+      ids.push(a.send('two', [], undefined, { qid: bubble, unseen: true }), a.send('three', [], undefined, { unseen: true }));
+      assert.deepStrictEqual([a.ids, new Set([...ids, bubble]).size, bubbles()], [ids, 5, []]);
+      a.finish(); assert.deepStrictEqual(bubbles(), [['dequeued', bubble]], 'taken up as the turn before it ends');
+      a.send('hold', [], undefined, { qid: bubble, unseen: true }); assert.deepStrictEqual(bubbles(), [['dequeued', bubble]], 'or at once, with no turn to wait for');
+    }
+
+    // gone as it is disposed of, or once a test lets it
+    try {
+      const { a } = start(), { a: b } = start(), gone = []; let end;
+      a.done.then(() => gone.push('a')); b.done.then(() => gone.push('b'));
+      await flush(); assert.deepStrictEqual(gone, []);
+      a.dispose(); knobs.keepDone = new Promise((r) => { end = r; }); b.dispose();
+      assert.deepStrictEqual([a.disposed, b.disposed], [true, true]);
+      await flush(); assert.deepStrictEqual(gone, ['a']);
+      end(); await flush(); assert.deepStrictEqual(gone, ['a', 'b']);
+    } finally { delete knobs.keepDone; }
   }
 
   // ---- the real Claude agent takes Claude Code's word on whether a turn runs: a lost result must not leave a tab working
@@ -9958,6 +10385,20 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     assert(entries.some(([menu]) => menu === 'commandPalette'), 'in the command palette: ' + JSON.stringify(entries));
     assert(entries.length >= 3 && entries.every(([, when]) => /\bconfig\.agents\.topic\.enabled\b/.test(when)), JSON.stringify(entries));
   }
+  // the company's two rules in words have a setting each (note 613), on unless set to false, with no scope, each right
+  // after the setting it stands beside
+  {
+    const props = require('../package.json').contributes.configuration.properties, names = Object.keys(props);
+    for (const [name, after, description] of [
+      ['agents.topic.companyRule', 'agents.topic.enabled',
+        "Go by the company's rule when a tab's topic is picked: its words and its word limit, from the company file. Off, topics are picked without it. It does nothing with no such rule."],
+      ['agents.needsYouTldr.companyRule', 'agents.needsYouTldr.enabled',
+        "Go by the company's rule when Needs you is sorted and each row's TL;DR is written: its words, from the company file. Off, that is done without it, and your own rule still counts. It does nothing with no such rule."],
+    ]) {
+      assert.deepStrictEqual(props[name], { type: 'boolean', default: true, description }, name);
+      assert.strictEqual(names.indexOf(name), names.indexOf(after) + 1, name);
+    }
+  }
 
   // the composer's secret check (note 212): the settings and the remembered hashes go to every page; "Not a secret" is
   // kept as a hash in globalState; the clear command forgets them; an invalid ignore expression is noted once in a tab
@@ -10390,23 +10831,23 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     m.store.transcripts[id1] = { events: [{ kind: 'user', text: 'design the flush fix', queued: false }], earlier: 0, phase: { phase: 'Build', skill: 'executing-plans' } };
     assert(s.switchVendor('codex')); await flush();
     assert.deepStrictEqual([v.tab(c).kind, v.tab(c).phase, s.phase], ['codex', null, null], 'Codex has no phase');
-    const reads = () => m.store.loads.filter((l) => l[0] === 'claude' && l[1] === id1).length, read0 = reads();
+    const reads = () => m.store.phaseLoads.filter((l) => l[0] === id1).length, read0 = reads();
     assert(s.switchVendor('claude')); await flush(); await flush();
     assert.strictEqual(s.agentSessionId, id1);
     assert.deepStrictEqual(v.tab(c).phase, { phase: 'Plan', skill: 'writing-plans' }, 'the phase of the session it is back on, as it was');
     assert.strictEqual(reads(), read0, 'kept, not read again');
     // a session the tab has no phase for yet is read once, then kept
-    v.fire({ type: 'new', kind: 'claude' }); const c3 = v.lastTabs().active, s3 = m.perch.get(c3);
-    v.fire({ type: 'send', sid: c3, text: 'look at the logs' }); await flush();
-    const id3 = s3.agentSessionId, reads3 = () => m.store.loads.filter((l) => l[0] === 'claude' && l[1] === id3).length;
+    v.fire({ type: 'new', kind: 'claude' }); const other = v.lastTabs().active, s3 = m.perch.get(other);
+    v.fire({ type: 'send', sid: other, text: 'look at the logs' }); await flush();
+    const id3 = s3.agentSessionId, reads3 = () => m.store.phaseLoads.filter((l) => l[0] === id3).length;
     assert(id3 && s3.phase === null);
     m.store.transcripts[id3] = { events: [], earlier: 0, phase: { phase: 'Build', skill: 'executing-plans' } };
     assert(s3.switchVendor('codex')); await flush();
     assert(s3.switchVendor('claude')); await flush(); await flush();
-    assert.deepStrictEqual([v.tab(c3).phase, reads3()], [{ phase: 'Build', skill: 'executing-plans' }, 1], 'the phase of the session it is back on, from its record');
+    assert.deepStrictEqual([v.tab(other).phase, reads3()], [{ phase: 'Build', skill: 'executing-plans' }, 1], 'the phase of the session it is back on, from its record');
     assert(s3.switchVendor('codex')); await flush();
     assert(s3.switchVendor('claude')); await flush(); await flush();
-    assert.deepStrictEqual([v.tab(c3).phase, reads3()], [{ phase: 'Build', skill: 'executing-plans' }, 1], 'read once');
+    assert.deepStrictEqual([v.tab(other).phase, reads3()], [{ phase: 'Build', skill: 'executing-plans' }, 1], 'read once');
     // a new Claude thread starts with no phase
     v.fire({ type: 'new', kind: 'codex' }); const x = v.lastTabs().active;
     const sx = m.perch.get(x); sx.phase = { phase: 'Plan', skill: 'writing-plans' };   // as if left over
@@ -10423,12 +10864,39 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const vr = fakeView(); r.registered['perch.main'].resolveWebviewView(vr.view); vr.fire({ type: 'ready' }); await flush(); await flush(); await flush();
     assert.deepStrictEqual(vr.tab(c).phase, { phase: 'Finish', skill: 'finishing-a-development-branch' });
     assert.deepStrictEqual(vr.tab('P2').phase, { phase: 'Design', skill: 'brainstorming' });
-    const p2 = r.perch.get('P2'), readsP2 = () => r.store.loads.filter((l) => l[0] === 'claude' && l[1] === 'cl-2').length, readP2 = readsP2();
+    const p2 = r.perch.get('P2'), readsP2 = () => r.store.phaseLoads.filter((l) => l[0] === 'cl-2').length, readP2 = readsP2();
     assert(p2.switchVendor('codex')); await flush();
     assert(p2.switchVendor('claude')); await flush(); await flush();
     assert.deepStrictEqual([p2.agentSessionId, vr.tab('P2').phase, readsP2()], ['cl-2', { phase: 'Design', skill: 'brainstorming' }, readP2], 'kept from the read as the tab reopened');
     assert.strictEqual(vr.tab(x).phase, null, 'a tab with no workflow skill on record has none');
     r.perch.dispose(); m.perch.dispose();
+    // the transcript waits for no phase (note 281): shown, and the tab ready, while the phase is still looked for; found
+    // too when the transcript can't be read. A tab on Codex asks for none
+    let found; const holdPhase = new Promise((done) => { found = done; });
+    tabs.push(Object.assign({}, tabs.find((t) => t.id === c), { id: 'P3', kind: 'codex', resume: 'cx-9', periods: undefined }));
+    const q = install(dump, { past: { holdPhase, transcripts: {
+      [id1]: { events: [{ kind: 'user', text: 'design the flush fix', queued: false }], earlier: 0, phase: { phase: 'Finish', skill: 'finishing-a-development-branch' } }, 'cl-2': new Error('unreadable'),
+    } } }); await flush();
+    const vq = fakeView(); q.registered['perch.main'].resolveWebviewView(vq.view); vq.fire({ type: 'ready' }); await flush(); await flush();
+    await q.perch.get(c).past;
+    assert(q.perch.get(c).history.some((e) => e.text === 'design the flush fix'), 'shown');
+    assert.deepStrictEqual([vq.tab(c).phase, q.store.phaseLoads.filter((l) => l[0] === id1).length, q.store.phaseLoads.filter((l) => l[0] === 'cl-2').length], [null, 1, 1], 'asked for once each, not known yet');
+    assert(q.store.loads.some((l) => l[0] === 'codex' && l[1] === 'cx-9') && !q.store.phaseLoads.some((l) => l[0] === 'cx-9'), 'a Codex tab: its transcript, and no phase');
+    // where it is kept: the folder's own memory, so another window's folder has its own; the newest hundred
+    const kept = q.store.phaseLoads[0][1].kept, saved = () => q.memento._dump()['perch.phaseBySession.v1'];
+    assert.strictEqual(q.store.phaseLoads[0][1].dir, q.perch.get(c).workdir());
+    assert.strictEqual(kept.get('k0'), undefined);
+    for (let i = 0; i < 100; i++) kept.set('k' + i, { at: i });
+    kept.set('k0', { at: 7 }); kept.set('k100', { at: 100 });
+    assert.deepStrictEqual([Object.keys(saved()).length, saved().k0, saved().k1, saved().k100, kept.get('k0')], [100, { at: 7 }, undefined, { at: 100 }, { at: 7 }]);
+    // the other is cleared meanwhile: what is found then was the conversation's before, and doesn't show on the new one
+    vq.fire({ type: 'send', sid: 'P2', text: '/clear' }); await flush();
+    created[created.length - 1].emit({ kind: 'session', id: 'cl-3' }); await flush();
+    q.store.transcripts['cl-2'] = { phase: { phase: 'Design', skill: 'brainstorming' } };
+    found(); await flush(); await flush();
+    assert.deepStrictEqual(vq.tab(c).phase, { phase: 'Finish', skill: 'finishing-a-development-branch' });
+    assert.deepStrictEqual([q.perch.get('P2').agentSessionId, vq.tab('P2').phase], ['cl-3', null]);
+    q.perch.dispose();
   }
 
   // ---- Build's task count (Sean, 2026-11-24): from the SDD ledgers the session's tool calls named, the newest that can be
@@ -10901,7 +11369,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         m.perch.dispose();
         fs.rmSync(path.join(dir, '.claude.json'));
         const n = await mk({ profiles: [] });
-        assert.deepStrictEqual(await n.commands['perch.connectionState'](), { rows: [] });
+        assert.deepStrictEqual(await n.commands['perch.connectionState'](), { rows: [], groups: [] });
         n.perch.dispose();
       }
 
@@ -10964,6 +11432,31 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         w = await rowOf(m, 'p-1', { fresh: true });
         assert.deepStrictEqual(pick(w, 'state', 'who', 'asOf'), ['connected', 'lee@acme.example', t], 'a fresh ask asks again, with its login');
         assert.deepStrictEqual(m.box.usageAsked, ['work-login'], 'with its own login');
+        m.perch.dispose();
+        fs.rmSync(path.join(dir, '.config', 'agentic-works', 'profiles'), { recursive: true, force: true });
+      }
+
+      // as of the last answer there was for its login, whichever window asked (usageShare): another window's as it
+      // comes in, by the computer's clock; this window's own by its own clock, which the time the file has for it
+      // doesn't replace. The same for ~/.claude and for a folder of its own, with no tab on either
+      {
+        const S = require('../src/usageShare'), HOUR = 3600000, first = Date.now() - 6 * HOUR;
+        const HOME_P = { id: 'p-home', name: 'claude (personal)', vendor: 'claude', way: 'signIn' }, WORK = { id: 'p-1', name: 'Work', vendor: 'claude', way: 'signIn', folder: '~/.config/agentic-works/profiles/p-1/claude' };
+        const folder = path.join(dir, '.config', 'agentic-works', 'profiles', 'p-1', 'claude'), [home, work] = ['', folder].map((f) => S.fileFor(S.usageDir(), f));
+        // another window's answer, at `at`; no window asks again before `wait`
+        const answered = (file, at, wait = Date.now() + HOUR) => S.write(file, { limits: LIM(30), error: null, askedAt: at - 5, fetchedAt: at, answeredAt: at, backoffMs: 0, backoffUntil: wait });
+        fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(folder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'work-login' } }), { mode: 0o600 });
+        fs.rmSync(S.usageDir(), { recursive: true, force: true }); answered(home, first); answered(work, first);
+        const m = install(undefined, { profiles: [HOME_P, WORK], meter: { usageByToken: { 'work-login': { five_hour: { utilization: 30, resets_at: new Date(Date.now() + HOUR).toISOString() } } } } }); await flush();
+        const t = Date.now() + HOUR; m.perch.now = () => t;
+        const asOf = async (...want) => { const now = () => m.perch.connectionRows().map((r) => r.asOf); await until(() => String(now()) === String(want)); assert.deepStrictEqual(now(), want); };
+        await asOf(first, first);
+        answered(home, first + HOUR); answered(work, first + HOUR); await asOf(first + HOUR, first + HOUR);
+        answered(home, first + HOUR, 0); answered(work, first + HOUR, 0); await rowsOf(m, { fresh: true }); await asOf(t, t);
+        assert.deepStrictEqual([m.box.fetches, m.box.usageAsked], [1, ['work-login']], 'this window asked for both');
+        answered(work, first + 2 * HOUR); await asOf(t, first + 2 * HOUR);   // both files are read again as one changes
+        answered(home, first + 3 * HOUR); await asOf(first + 3 * HOUR, first + 2 * HOUR);
         m.perch.dispose();
         fs.rmSync(path.join(dir, '.config', 'agentic-works', 'profiles'), { recursive: true, force: true });
       }
@@ -11293,7 +11786,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
         assert.deepStrictEqual(ran, ['Device Code', 'Log In', 'Log In'], 'logged in already: no new login');
         assert.deepStrictEqual(m.ui.infos, ['Perch: Codex is logged in.'], 'the page\'s wording: no message to send again');
         const pkg = require('../package.json');
-        for (const id of ['perch.connectionState', 'perch.codexLogin', 'perch.profileAction']) {
+        for (const id of ['perch.connectionState', 'perch.codexLogin', 'perch.profileAction', 'perch.groupAction']) {
           assert(!JSON.stringify(pkg.contributes).includes(id), `${id} hidden: not in package.json`);
           assert.strictEqual(typeof m.commands[id], 'function', `${id} registered`);
         }
@@ -11830,7 +12323,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const m = open(undefined, { profiles: [], meter: { login: false }, config: { 'claude.executable': '/opt/claude' } }); await flush();
       m.perch.meter.loginPollMs = 5;
       const p = await addPanel(m, { vendor: 'claude' });
-      assert.deepStrictEqual(addState(p), { names: [], chatgpt: true, codexLogin: true, claudeLogin: '', claudeDirFree: true, ownFolders: process.platform !== 'win32', privateRetry: '' });
+      assert.deepStrictEqual(addState(p), { names: [], chatgpt: true, codexLogin: true, claudeLogin: '', claudeDirFree: true, ownFolders: process.platform !== 'win32', privateRetry: '', label: '' });
       assert.strictEqual(p.title, 'Add a Profile');
       p.fire({ type: 'addProfile', name: 'Mine', vendor: 'claude', way: 'signIn', account: 'dev@acme.example' }); await flush(); await flush();
       assert.deepStrictEqual(m.profiles().profiles.map((x) => [x.name, x.vendor, x.way, x.folder, x.made]), [['Mine', 'claude', 'signIn', '~/.claude', undefined]], 'saved as Sign In is pressed, on ~/.claude');
@@ -14386,7 +14879,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const tiles = (p) => addState(p).icons.map((t) => [t.id, t.name, t.own]);
       let p = await addPanel(m, { edit: 'p-1' });
       assert.deepStrictEqual([p.title, addState(p).edit, tiles(p), addState(p).icon], ['Change a Profile',
-        { id: 'p-1', name: 'Work', vendor: 'claude', way: 'signIn', section: 'line', line: 'Claude sign-in, as dev@acme.example. To sign in as another account, remove the profile and add it again.' },
+        { id: 'p-1', name: 'Work', vendor: 'claude', way: 'signIn', section: 'line', label: '', line: 'Claude sign-in, as dev@acme.example. To sign in as another account, remove the profile and add it again.' },
         [['claude', 'Claude', true], ['codex', 'Codex', false], ['cube', 'Bedrock', false]], 'claude']);
       assert.deepStrictEqual(addState(p).icons[2], { id: 'cube', name: 'Bedrock', own: false, light: 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg', dark: 'vscode-resource://host/ext/fennets.perch/media/cube-dark.svg' });
       assert(p.options.localResourceRoots.some((u) => u.path === '/ext/anthropic.claude-code'), 'the panel may show Claude Code\'s');
@@ -16104,7 +16597,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       logIn(work, 'work-login');
       const v = view(m); await flush(); await flush();
       v.fire({ type: 'meterRefresh' }); await until(() => m.perch.meter.usageOf(work).error === 'rate-limited');
-      assert.deepStrictEqual(Object.keys(m.perch.meter.usageOf(work)).sort(), ['error', 'fetchedAt', 'limits', 'polledAt', 'retryAt']);
+      assert.deepStrictEqual(Object.keys(m.perch.meter.usageOf(work)).sort(), ['askedAt', 'error', 'fetchedAt', 'limits', 'polledAt', 'retryAt']);
       assert(m.perch.meter.usageOf(work).retryAt > Date.now(), 'when its wait ends, for the footer to say');
       const n = asked('work-login');
       v.fire({ type: 'meterRefresh' }); await flush(); await flush();
@@ -17215,8 +17708,9 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       for (const stopFirst of [false, true]) {
         v.fire({ type: 'send', sid: s.id, text: 'hold on, go on' }); await flush();
         const a = created[created.length - 1], n = created.length, said0 = notes(v, s.id).length;
-        // Stop before the refusal is said (the real agent's turn ends after it), or after
-        if (stopFirst) { a.running = false; v.fire({ type: 'stop', sid: s.id }); a.emit({ kind: 'crossed' }); a.emit({ kind: 'busy', busy: false }); }
+        // Stop before the refusal is said (the real agent's turn ends after it, and its result, where Codex gives one,
+        // comes ahead of it), or after
+        if (stopFirst) { a.running = false; v.fire({ type: 'stop', sid: s.id }); a.emit({ kind: 'result', ok: false, duration_ms: 1, error: 'it failed' }); a.emit({ kind: 'crossed' }); a.emit({ kind: 'busy', busy: false }); }
         else { a.emit({ kind: 'crossed' }); v.fire({ type: 'stop', sid: s.id }); }
         await flush();
         assert.deepStrictEqual([created.length, a.disposed, s.agentSessionId, notes(v, s.id).length, v.tab(s.id).busy], [n, false, 'thr-o', said0, false], `stopped ${stopFirst ? 'before' : 'after'}: no new thread, nothing said`);
@@ -17964,6 +18458,19 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       assert.deepStrictEqual([fs.readFileSync(path.join(claude, 'CLAUDE.md'), 'utf8'), fs.readFileSync(path.join(claude, 'agents', 'a.md'), 'utf8')], ['remember this', 'an agent']);
       assert(!fs.existsSync(folder), 'the folder gone');
       assert.deepStrictEqual([m.profiles().profiles.map((p) => p.id), m.ui.errors], [['p-0'], []]);
+    });
+
+    await it('Remove makes no projects/ in ~/.claude, as a start would, so a ~/.claude that can\'t be written stops none', async (open) => {
+      for (const readOnly of [false, true]) {
+        const m = open(undefined, { profiles: [HOME_P, MINE], config: { 'claude.executable': '/opt/claude' } }); await flush();
+        const claude = path.join(m.home, '.claude'), folder = folderIn(m, MINE);
+        fs.mkdirSync(claude, { recursive: true }); fs.rmSync(path.join(claude, 'projects'), { recursive: true, force: true });
+        logIn(folder, 'work-login');
+        m.perch.runArgv = async () => ({ code: 0, stdout: '', stderr: '' });
+        if (readOnly) fs.chmodSync(claude, 0o555);
+        try { await removeWith(m, 'p-1'); } finally { fs.chmodSync(claude, 0o755); }
+        assert.deepStrictEqual([m.ui.errors, fs.existsSync(folder), fs.existsSync(path.join(claude, 'projects')), m.profiles().profiles.map((p) => p.id)], [[], false, false, ['p-0']]);
+      }
     });
 
     await it('Remove keeps the profile, and its login, when what its runs made can\'t be moved into ~/.claude, and names it (R59)', async (open) => {

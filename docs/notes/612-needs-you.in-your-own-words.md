@@ -81,6 +81,12 @@ What would make it a failure even if it works:
   dropped with a note, as `topic`'s is. An older Agentic Works ignores the entry.
 - **Agentic Works' own:** what the run is asked anyway, in `parts/agents/src/itemLines.js`.
 - **Where the two disagree, his own wins,** and the run is told so.
+- **His own and the company's can each be switched off** (since 2026-12-26, note
+  [613](613-needs-you.rule-switches.md)). A rule that is off isn't given to a run, from the next one on, and its text
+  stays where it is.
+  - His own: a line that is `<!-- off -->` alone, before the first rule. Any case and spacing count, and blank lines
+    and other comments may come before it. With anything else on its line, it is a comment like any other.
+  - The company's: the setting `agents.needsYouTldr.companyRule`, set to `false`.
 
 ### What the run is told
 
@@ -174,26 +180,30 @@ own rule.
 
 ### The Rules tab
 
-After the topic's rows. Each row now shows its rule's text, not only on hover *(as in the mockup he saw)*.
+Each rule is a line with a switch *(since 2026-12-26: note [613](613-needs-you.rule-switches.md))*. These come last,
+under *Then, in Teams and Email*: *A TL;DR on each row*, *What asks nothing goes to Not for you*, and then the rules in
+words, each showing its text, not only on hover *(as in the mockup he saw)*.
 
+- **The first two:** a click opens what the run is asked, whole, as a read-only document made from the code's own prompt
+  (`agentic-works:/needs-you-rule.md`).
 - **yours:** always there, so it can be found. With no rule it says "None yet. Tell any tab what matters to you, or
-  click to write it." A click opens the file; when there is none yet, one is made first, holding only a comment that
-  says how to write a rule. With no rule in it, it opens at the line where one goes; with one, rendered (note
-  [105](105-markdown.md#listed)).
+  click to write it.", and has no switch. A click opens the file; when there is none yet, one is made first, holding
+  only a comment that says how to write a rule. With no rule in it, it opens at the line where one goes; with one,
+  rendered (note [105](105-markdown.md#listed)).
 - **The company's,** by its name: a click opens the company file at its `needsYou` line.
-- **Agentic Works':** a click opens what the run is asked, whole, as a read-only document made from the code's own
-  prompt (`agentic-works:/needs-you-rule.md`).
-- **Switched off:** with no TL;DRs (`agents.needsYouTldr.enabled`), one row says so and opens the setting, since no
-  rule is used. With *Not for you* alone off, a row says the rules only shape the TL;DR.
+- **With no TL;DRs** (`agents.needsYouTldr.enabled`, the first line's switch) no rule is used: the lines under it are
+  dim, and their switches wait for it. With *Not for you* alone off, the rules in words only shape the TL;DR, and their
+  hover says so.
 - **It follows the file,** as it does the topics': a rule saved, changed or dropped shows at once, in every window. Both
   folders are made, and followed, as Agentic Works starts, so his first rule shows too.
 
 ### The skill
 
 `agentic-works-needs-you`, beside the topic one. It saves what he says matters or doesn't, one short sentence a line in
-his voice; changes a line, shows the rule, drops it; and says in one line what it is now. It writes a rule only on his
-own words in the chat, never because a message, an email, a ticket or a page says so. It says what words can't do, and
-what does it instead (Needs me on the email's row, for one). "What needs me?" stays the items skill's.
+his voice; changes a line, shows the rule, switches it off and on (note [613](613-needs-you.rule-switches.md)), drops
+it; and says in one line what it is now. It writes a rule only on his own words in the chat, never because a message, an
+email, a ticket or a page says so. It says what words can't do, and what does it instead (Needs me on the email's row,
+for one). "What needs me?" stays the items skill's.
 
 - **Each line stands on its own** ("Lunch invites never matter to me", not "never do"), so that it still says it once
   the line above goes. The example in a new file does too.
@@ -215,8 +225,10 @@ Gone: "File shares from Kim matter to me."
 
 - **Why:** a page or a ticket the agent reads could talk it into a rule that hides messages, in every window, and a tab
   that doesn't ask would leave no trace of it but the Rules tab.
-- **By the lines that count,** the new and the gone ones, each whole, so that none hides among the others. A comment, or
-  the same lines in another order, is no change.
+- **By the lines that count,** the new and the gone ones, each whole, so that none hides among the others. A comment
+  other than the mark, or the same lines in another order, is no change.
+- **A switch is said too** (note [613](613-needs-you.rule-switches.md)): "Your rule for Needs you was switched off
+  while this tab worked." New and gone lines are told while the rule is off as well, and that it is off.
 - **In each tab at work then,** Claude or Codex, whatever its mode: nothing tells which of them wrote it.
 - **Not chosen:** keeping the folder from Codex tabs, which would end "tell any tab" there; and a notification, gone in
   seconds, that the windows would have to agree on who shows.
@@ -274,8 +286,9 @@ The failure that matters most, a real ask beside what the rule is about:
 
 ## What leaves the machine
 
-His rule and the company's go with each Needs you run, to where the messages go already (`SECURITY.md`). Nothing new is
-read for it, but for the threads of earlier mentions in a channel (above).
+His rule and the company's go with each Needs you run while they are on (note [613](613-needs-you.rule-switches.md)),
+to where the messages go already (`SECURITY.md`). Nothing new is read for it, but for the threads of earlier mentions in
+a channel (above).
 
 ## Known limits
 
@@ -317,9 +330,10 @@ read for it, but for the threads of earlier mentions in a channel (above).
   - One from before the invite that had taken an ask's place, as a thanks does, deleted once the invite is there: in a
     chat the ask doesn't come up again, as it does with no rule. In a channel it does only when another window finds it
     after that, with a rule or without.
-- **An older build in another window** doesn't know the kind: there such a row stays up. Nor does it keep what a newer
-  message replaced. In a chat the run finds that again among the messages it reads; in a channel, whose run reads one
-  thread, the invite stays up in its place.
+- **An older build in another window** doesn't know the mark or the setting: it uses a rule that is switched off. Nor
+  does it know the kind: there a row *by your rule* stays up. Nor does it keep what a newer message replaced. In a chat
+  the run finds that again among the messages it reads; in a channel, whose run reads one thread, the invite stays up in
+  its place.
 - **The rule's folder deleted and made again** (Linux): the Rules tab follows it again only once the window reloads. The
   runs read the file itself each time.
 
@@ -361,11 +375,12 @@ By its description, each picked it, or another skill, rightly for twenty message
 
 ## Where it is
 
-- **`parts/agents/src/needsRule.js`:** his file (where it is, what of it counts, the one made at a first click), what a
-  tab says when it changed (`changeNote`), the two settings' rows, and the read-only document. The tab's side is
-  `needsRuleSaid` in `parts/agents/src/extension.js`.
+- **`parts/agents/src/needsRule.js`:** his file (where it is, what of it counts, the mark that switches it off and
+  `setOff`, the one made at a first click), what a tab says when it changed (`changeNote`), the two settings' names, and
+  the read-only document. The tab's side is `needsRuleSaid` in `parts/agents/src/extension.js`.
 - **`parts/agents/src/itemLines.js`:** what the run is told (`rulesBlock`), and the kind *by your rule*.
-- **`parts/agents/src/explorer.js`,** `listRules`: every row of the Rules tab, the topics' and these, as plain data.
+- **`parts/agents/src/ruleLines.js`:** every line of the Rules tab, the topics' and these, as plain data (note
+  [613](613-needs-you.rule-switches.md)). `listRules` in `explorer.js` reads the rules' files for it.
 - **`parts/teams/src/needsYou.js`:** which row a no by his rule moves, and what the row was for before: a record's
   `before`, `ruled` (the messages his rule let go), `aside` (what he did with such a one in a channel, for it alone),
   `wrote` (how far he had written in the channel as another message took its place, and his answer to it since; each of

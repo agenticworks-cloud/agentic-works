@@ -109,24 +109,57 @@ function gist(answer) {
 }
 
 /**
+ * The front matter a rule file starts with, a byte-order mark before it or not: `head` (the mark and the first `---`
+ * line), `lines` (what is between, each with its end), `close` (the last `---` line) and `length`, of all of it. null
+ * with none, or one that isn't closed.
+ */
+function frontMatter(text) {
+  const m = /^(\ufeff?---\r?\n)[\s\S]*?(?:\r?\n)?---(?:\r?\n|$)/.exec(text);
+  if (!m) return null;
+  const at = m[0].lastIndexOf('---');
+  return { head: m[1], lines: m[0].slice(m[1].length, at).match(/[^\n]*\n|[^\n]+$/g) || [], close: m[0].slice(at), length: m[0].length };
+}
+const isOffLine = (line) => line.startsWith('off:');
+const saysOff = (line) => isOffLine(line) && /^off:[ \t]*true[ \t]*\r?\n?$/i.test(line);   // the key as written, `true` in any case
+
+/**
  * A tab's rule, from its file: the text, its first 500 characters, and a word limit from front matter (`words: 8`
- * between `---` lines, as a skill's head is written). null when it holds neither.
+ * between `---` lines, as a skill's head is written). `off`: its front matter says `off: true` (note 613), and only
+ * then there. null when it holds neither text nor limit.
  */
 function readRule(text) {
-  const t = String(text == null ? '' : text).replace(/\r\n/g, '\n');
-  const m = /^---\n([\s\S]*?)\n?---(?:\n|$)/.exec(t);
-  const w = m && /^words:[ \t]*(\S*)[ \t]*$/m.exec(m[1]);
+  const t = String(text == null ? '' : text), f = frontMatter(t);
+  const w = f && /^words:[ \t]*(\S*)[ \t]*$/m.exec(f.lines.join('').replace(/\r\n/g, '\n'));
   const n = w && /^\d+$/.test(w[1]) ? limitOf(Number(w[1])) : 0;
-  const rule = (m ? t.slice(m[0].length) : t).trim().slice(0, MAX_RULE).trim();
-  return rule || n ? { rule, words: n } : null;
+  const rule = (f ? t.slice(f.length) : t).replace(/\r\n/g, '\n').trim().slice(0, MAX_RULE).trim();
+  if (!rule && !n) return null;
+  return { rule, words: n, ...(f && f.lines.some(saysOff) ? { off: true } : {}) };
+}
+
+/**
+ * The file's text with its rule switched off, or on: `off: true` as the front matter's last line, or no `off:` line in
+ * it, the front matter made where there is none and gone when nothing is left in it. The rest is as it was; a text that
+ * is so already, too.
+ */
+function setOff(text, off) {
+  const t = String(text == null ? '' : text), f = frontMatter(t);
+  const lines = f ? f.lines : [], said = lines.filter(isOffLine);
+  if (!!off === said.some(saysOff) && (!off || said.length === 1)) return t;   // of two such lines, one is left
+  const eol = (/\r?\n/.exec(t) || ['\n'])[0], bom = t.startsWith('\ufeff') ? '\ufeff' : '';
+  if (!f) return `${bom}---${eol}off: true${eol}---${eol}` + t.slice(bom.length);
+  const left = lines.filter((l) => !isOffLine(l));
+  // before a last line the closing `---` runs on from (`words: 8---`), which stays as it is
+  const runOn = left.length && !left[left.length - 1].endsWith('\n') ? 1 : 0;
+  if (off) left.splice(left.length - runOn, 0, 'off: true' + eol);
+  else if (!left.some((l) => l.trim())) return bom + t.slice(f.length);
+  return f.head + left.join('') + f.close + t.slice(f.length);
 }
 
 /** Agentic Works' own rule, as a document of the extension's own scheme: read-only, opened from the Rules tab. */
 const RULE_SCHEME = 'agentic-works';
 const DEFAULT_RULE = RULE_SCHEME + ':/topic-rule.md';
-/** The setting that switches topics off (Sean, 2026-12-12), and the Rules tab's row for it, which opens it there. */
+/** The setting that switches topics off (Sean, 2026-12-12). */
 const SETTING = 'agents.topic.enabled';
-const SETTING_TARGET = 'setting:' + SETTING;
 /** What that document says: the questions as they are asked with no other rule, and how the others are added to them. */
 function defaultRule() {
   const indent = (q) => q.split('\n').map((l) => '    ' + l).join('\n');
@@ -145,7 +178,9 @@ function defaultRule() {
     + 'A tab with no topic yet is asked for one, with this question:\n\n'
     + none + '\n\n'
     + 'The company\'s rule (topic in its company file) and the tab\'s own (tell the tab how to pick its topics) are added after any of these questions, the tab\'s last; where they disagree, the later one wins. '
-    + `Either may let a topic have up to ${MAX_LIMIT} words.\n`;
+    + `Either may let a topic have up to ${MAX_LIMIT} words.\n\n`
+    + `The switches are in the Rules tab of AI: Sessions. "Names each tab's work" switches topics off (${SETTING}). `
+    + "A rule in words that is switched off isn't added: the company's with a setting (agents.topic.companyRule), the tab's own with `off: true` in its file's front matter.\n";
 }
 
 const RULE_ID = /^[A-Za-z0-9_-]+$/;
@@ -250,4 +285,4 @@ function codexModelMissing(text) {
   return line ? line.trim().slice(0, MODEL_LINE) : '';
 }
 
-module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, kept, typed, smallModel, modelMissing, codexModelMissing, limit, limitOf, readRule, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, SETTING, SETTING_TARGET, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };
+module.exports = { words, isReply, worthAsking, prompt, gist, parse, unlabel, kept, typed, smallModel, modelMissing, codexModelMissing, limit, limitOf, readRule, setOff, ruleDir, ruleFile, ruleId, defaultRule, RULE_SCHEME, DEFAULT_RULE, SETTING, MIN_WORDS, MAX_MESSAGE, MAX_RULE, TYPED };

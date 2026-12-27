@@ -12,6 +12,11 @@ const SENT_OVERLAP_MS = 5 * 60000;     // Sent Items is read from this long befo
 const iso = (ms) => new Date(ms).toISOString();
 const time = (s) => Date.parse(s);
 
+/** The time at Microsoft up to which the last check read. null: there is none, or it is still to come, written by a clock
+ *  that was off (an older version's), so how long ago it was isn't known. Asked once Microsoft has answered: from then on
+ *  siteNow() is the time there. */
+const checkedUntil = (check, siteNow) => (check && check.sentUntil <= siteNow() ? check.sentUntil : null);
+
 /** The check's sign-in is over (Sign Out, another account, here or in another window): it writes nothing more. */
 class Stale extends Error { constructor() { super('The sign-in of this check is over'); this.name = 'Stale'; } }
 
@@ -28,10 +33,12 @@ function recordOf(m, state, hide = (t) => t) {
 }
 
 /**
- * @param o.alive()  whether the check's sign-in is still the current one, and the folder's records still its account's:
- *                   asked after each of its asks to Microsoft and just before each write (R37)
+ * @param o.now()      this computer's time: when a check was made, for the line he reads and the skip
+ * @param o.siteNow()  the time at Microsoft (serverClock.js), which its emails' times are compared with
+ * @param o.alive()    whether the check's sign-in is still the current one, and the folder's records still its account's:
+ *                     asked after each of its asks to Microsoft and just before each write (R37)
  */
-function createChecker({ mail, store, now, log = () => {}, alive = () => true, hide = (t) => t }) {
+function createChecker({ mail, store, now, siteNow = now, log = () => {}, alive = () => true, hide = (t) => t }) {
   const live = () => { if (!alive()) throw new Stale(); };
   let addressesAsked = null;
   /** His addresses, asked once; a failure is forgotten so the next check asks again. */
@@ -79,9 +86,9 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
       if (!e || e.name !== 'DeltaExpired') throw e;
     }
     const counting = store.emails().filter((r) => r.state === 'counting');
-    const candidates = counting.map((r) => time(r.receivedDateTime));
-    if (prev.lastChecked) candidates.push(prev.lastChecked - EXPIRED_BACK_MS);
-    const from = Math.max(Math.min(...candidates), time(since));
+    const until = checkedUntil(prev, siteNow);
+    const last = until != null ? until - EXPIRED_BACK_MS : siteNow() - LOOK_BACK_MS;
+    const from = Math.max(Math.min(last, ...counting.map((r) => time(r.receivedDateTime))), time(since));
     log('the delta link expired; reading again from ' + iso(from));
     return { delta: await mail.inboxDelta({ since: iso(from) }), expiredCounting: counting };
   }
@@ -96,13 +103,17 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
 
   async function checkOnce({ force = false } = {}) {
     const prev = store.check();
-    if (!force && prev && now() - prev.lastChecked < SKIP_UNDER_MS) return 'skipped';
     const start = now();
+    // one made later than now, by a clock that was ahead and is put right since, says nothing of how fresh the list is
+    if (!force && prev && Math.abs(start - prev.lastChecked) < SKIP_UNDER_MS) return 'skipped';
     const mine = await addresses();
     live();
-    const since = (prev && prev.since) || iso(start - LOOK_BACK_MS);
+    const since = (prev && prev.since) || iso(siteNow() - LOOK_BACK_MS);
     const { delta, expiredCounting } = await readDelta(prev, since);
     live();
+    // taken here: after an answer, which put right a clock that was off, and before Sent Items is read, so an answer that
+    // goes meanwhile is read next time
+    const until = checkedUntil(prev, siteNow), sentUntil = siteNow();
 
     const stored = new Map(store.emails().map((r) => [r.id, r]));
     const put = (r) => { live(); store.put(r); };
@@ -132,14 +143,16 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
       if (as) starting.set(m.id, { m, as });
     }
 
-    // Sent Items, read at most once: from the last check, and from the arrival of an email starting to count.
+    // Sent Items, read at most once: from the last check, or, when it isn't known how long ago that was, from the arrival
+    // of each email that counts; and from the arrival of one starting to count.
     const counting = [...stored.values()].filter((r) => r.state === 'counting');
-    const reads = [];
-    if (prev && prev.sentUntil != null) reads.push(prev.sentUntil - SENT_OVERLAP_MS);
-    for (const { m } of starting.values()) reads.push(time(m.receivedDateTime));
-    if (!reads.length) for (const r of counting) reads.push(time(r.receivedDateTime));
     let sent = [];
-    if ((counting.length || starting.size) && reads.length) { sent = await mail.sentSince(iso(Math.min(...reads))); live(); }
+    if (counting.length || starting.size) {
+      const reads = until != null ? [until - SENT_OVERLAP_MS] : counting.map((r) => time(r.receivedDateTime));
+      for (const { m } of starting.values()) reads.push(time(m.receivedDateTime));
+      sent = await mail.sentSince(iso(Math.min(...reads)));
+      live();
+    }
 
     const answeredAfter = (conversationId, receivedDateTime) =>
       sent.some((s) => s.conversationId === conversationId && time(s.sentDateTime) > time(receivedDateTime));
@@ -151,11 +164,11 @@ function createChecker({ mail, store, now, log = () => {}, alive = () => true, h
     live();
     store.prune();
     live();
-    store.setCheck({ since, deltaLink: delta.deltaLink, lastChecked: start, sentUntil: start });
+    store.setCheck({ since, deltaLink: delta.deltaLink, lastChecked: start, sentUntil });
     return 'checked';
   }
 
   return { check };
 }
 
-module.exports = { createChecker, recordOf, SENT_OVERLAP_MS, LOOK_BACK_MS };
+module.exports = { createChecker, recordOf, checkedUntil, SENT_OVERLAP_MS, LOOK_BACK_MS };

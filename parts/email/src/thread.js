@@ -14,15 +14,16 @@
 // its Send, kept across Retries), `attempt` counts its POSTs, `triedAt` is when the latest left or turned unclear, and
 // `settled` ('sent' | 'refused') says how it ended, for 10 minutes. Every POST follows a won update that made the record
 // or moved it on from the very attempt its try knew, and leaves only once its try has renewed triedAt with the attempt
-// still its own; an unclear attempt is replaced only after a look begun 2 minutes after its triedAt found nothing. A tab
-// never guesses: after every look, and on every store change, it answers from the record, and with no sign-in it keeps
-// what it shows.
+// still its own; an unclear attempt is replaced, by a Retry, by a Send of other words or by the try's own second POST
+// after a 503, only after a look begun 2 minutes after its triedAt found nothing. A tab never guesses: after every look,
+// and on every store change, it answers from the record, and with no sign-in it keeps what it shows.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 const { cleanSubject, fromHim } = require('./rules');
 const { dayClock } = require('./time');
+const { rowsOf } = require('./list');
 const { segments } = require('./text');
 const { replyTarget, recipients, replyLine, createReplier, LOOK_FOR_MS, COULD_NOT_CHECK } = require('./reply');
 const { sameText } = require('./html');
@@ -114,9 +115,11 @@ const draftIn = (state) => !outOf(state.out) && typeof state.draft === 'string' 
 class Threads {
   /**
    * @param o.extensionUri  the part's folder: the page is in its media folder
-   * @param o.now()         the clock, for the day of each message
+   * @param o.now()         this computer's time, for the day of each message
+   * @param o.siteNow()     the time at Microsoft (serverClock.js), for a reply's record; optional, o.now
    * @param o.signIn()      the current sign-in's { mail, addresses() } (addresses: a promise of his own), or null
    * @param o.store()       the store of records, or null before the first sign-in
+   * @param o.toYouOn()     whether "email to you from a person" is on (note 613), for the rows; optional, on
    * @param o.account()     the account whose mailbox the folder keeps (account.json), or null: each page keeps it
    * @param o.saved         the open tabs, kept (savedTabs.js); optional
    * @param o.onCleared()   a thread was cleared in a tab: the list shows it
@@ -135,7 +138,9 @@ class Threads {
    */
   constructor(o) {
     Object.assign(this, o);
+    if (!this.toYouOn) this.toYouOn = () => true;
     if (!this.treeWorker) this.treeWorker = { htmlTreeOf, stopHtmlTrees };   // Email's own
+    if (!this.siteNow) this.siteNow = this.now;
     this.tabs = new Map();   // conversationId -> tab
     // The page kept which thread it was, in whose mailbox, and what he had typed. A page of a mailbox the folder no
     // longer keeps (signed out, or another account, since; or saved before pages kept theirs) would show that mailbox's
@@ -301,7 +306,7 @@ class Threads {
       if (!was) { tab.toFront = true; this._copy(tab); }   // a thread not yet read is copied when it has been
     });
     panel.onDidDispose(() => {
-      tab.closed = true;   // its looks end; a POST in flight still settles the record
+      tab.closed = true;   // a look for a reply it only follows ends; its own reply goes on to its end (_postRun)
       if (tab.trees) tab.trees.abort();   // the tree its read is making is stopped
       clearInterval(tab.chatTimer); tab.chatTimer = null;
       this.tabs.delete(id);
@@ -376,7 +381,11 @@ class Threads {
     if (m.type === 'clear') {
       const store = this.store();
       if (!store) return;
-      store.clear(tab.id);
+      // as far as the thread's row at the click; when its rule was switched off just before it, and the row went with
+      // it, as far as the row there would be with the rule on (note 613)
+      const emails = store.emails();
+      const row = this._rowOf(emails, tab.id, this.toYouOn()) || this._rowOf(emails, tab.id, true);
+      if (row) store.clear(tab.id, { through: row.receivedDateTime });
       this.recount();
       if (this.onCleared) this.onCleared();
     }
@@ -409,7 +418,15 @@ class Threads {
   }
 
   /** The replier of the current sign-in. */
-  _replier(sign) { return createReplier({ mail: sign.mail, addresses: () => sign.addresses(), now: this.now, sleep: this.sleep }); }
+  _replier(sign) { return createReplier({ mail: sign.mail, addresses: () => sign.addresses(), now: this.siteNow, sleep: this.sleep }); }
+
+  /** One look for a reply on its thread: { result, at }, how it went and when it began. Its answer can put right a clock
+   *  that was ahead as it began, so it began by the time it is after it at the latest. */
+  async _lookOnce(sign, id, r) {
+    const began = this.siteNow();
+    const result = await this._replier(sign).lookFor({ conversationId: id, text: r.text, since: r.startedAt });
+    return { result, at: Math.min(began, this.siteNow()) };
+  }
 
   /** The thread's reply record as it is now, or null; a record that isn't one is removed, under its lock. */
   _record(store, id) {
@@ -448,10 +465,10 @@ class Threads {
   }
 
   /** When a look for this reply ends: 2 minutes after its latest attempt, read again at each round. null: the record is
-   *  no longer that reply out, or the tab closed, or the sign-in changed. */
-  _deadline(tab, store, sign, pendingId) {
-    if (tab.closed || this.store() !== store || this.signIn() !== sign) return null;
-    const r = this._record(store, tab.id);
+   *  no longer that reply out, or the sign-in changed. */
+  _deadline(store, id, sign, pendingId) {
+    if (this.store() !== store || this.signIn() !== sign) return null;
+    const r = this._record(store, id);
     return r && !r.settled && r.pendingId === pendingId ? r.triedAt + LOOK_FOR_MS : null;
   }
 
@@ -473,7 +490,7 @@ class Threads {
     try { store.clear(id, { before: new Date(r.startedAt).toISOString() }); } catch (e) { this.log(e); }
     this._update(store, id, (cur) => {
       const c = asRecord(cur);
-      return c && !c.settled && c.pendingId === r.pendingId ? Object.assign({}, c, { settled: 'sent', settledAt: this.now() }) : undefined;
+      return c && !c.settled && c.pendingId === r.pendingId ? Object.assign({}, c, { settled: 'sent', settledAt: this.siteNow() }) : undefined;
     });
     this._showCounting();
     if (this.onCleared) this.onCleared();
@@ -572,7 +589,7 @@ class Threads {
       if (tab.look && tab.look.pendingId === r.pendingId) { this._tell(tab, this._word('checking', r, answers)); return undefined; }
       if (this._busyWith(tab, r.pendingId)) return undefined;   // its Send or Retry answers when it is done
       if (!this.signIn()) { this._owe(tab); return undefined; }   // it can't look: what the page shows stays
-      if (this.now() >= r.triedAt + LOOK_FOR_MS) {
+      if (this.siteNow() >= r.triedAt + LOOK_FOR_MS) {
         if (looked) { this._tell(tab, this._retryWord(r, answers, looked)); return undefined; }
         if (!look && this._showsRetry(tab, r)) return undefined;
       }
@@ -585,7 +602,8 @@ class Threads {
     return undefined;
   }
 
-  /** Looks for the reply on the thread while its record's 2 minutes run, then answers from the record. */
+  /** Looks for the reply on the thread while its record's 2 minutes run and the tab is open, then answers from the
+   *  record: a look cut off before its end says nothing of whether it went. */
   async _follow(tab, store, r, answers) {
     const sign = this.signIn();
     const look = { pendingId: r.pendingId };
@@ -594,14 +612,14 @@ class Threads {
     let result = 'failed';
     try {
       result = await this._replier(sign).lookUntil({ conversationId: tab.id, text: r.text, since: r.startedAt },
-        () => this._deadline(tab, store, sign, r.pendingId));
+        () => (tab.closed ? null : this._deadline(store, tab.id, sign, r.pendingId)));
     } finally { if (tab.look === look) tab.look = null; }
     if (result === 'found') {
       this._found(store, tab.id, r);
       if (tab.reply && tab.reply.pendingId === r.pendingId) { tab.reply = null; this._tell(tab, this._word('sent', r, answers)); }
       return undefined;
     }
-    return this._fromRecord(tab, { answers, looked: result });
+    return this._fromRecord(tab, { answers, looked: result === 'left' ? null : result });
   }
 
   /** What a Send does, decided under the lock against the record as it is (R29): 'post' (it makes the record),
@@ -637,14 +655,14 @@ class Threads {
     const all = fromHim(target, tab.mine) ? true : m.all;   // Reply would go to himself
     // the box answers a message from another person that came after a reply began: the same words are a new reply to
     // it, not that reply pressed again (R35); a message of his own, his reply included, never is. Nor is the message
-    // that reply answered, which came before it, though Microsoft's time for it reads later while this machine's
-    // clock is behind
+    // that reply answered, which came before it, though the record may have the reply begin earlier: it was written by
+    // a clock that was behind, moved since Microsoft last answered
     const answersNewer = (r) => target.id !== r.answering && !fromHim(target, tab.mine) && Date.parse(target.receivedDateTime) > r.startedAt;
     tab.asks.add(id);
     try {
       let looked = null;   // the one look for another reply that is out: { pendingId, attempt, at, result }
       for (;;) {
-        const now = this.now();
+        const now = this.siteNow();
         const fresh = { conversationId: tab.id, text: m.text, all, answering: m.answering, pendingId: id, attempt: 1, startedAt: now, triedAt: now };
         let step = null, cur = null;
         // written before the POST, by this Send alone: whatever happens to this window, the reply is known to be out
@@ -662,8 +680,7 @@ class Threads {
           return;
         }
         if (step === 'unclear') { answer(UNCLEAR); return; }
-        const at = this.now();
-        const result = await this._replier(sign).lookFor({ conversationId: tab.id, text: cur.text, since: cur.startedAt });
+        const { result, at } = await this._lookOnce(sign, tab.id, cur);
         if (result === 'found') this._found(store, tab.id, cur);   // it went: this one is sent after it
         looked = { pendingId: cur.pendingId, attempt: cur.attempt, at, result };
       }
@@ -690,19 +707,18 @@ class Threads {
     if (r && r.pendingId === x) {
       // a Retry acts only on the attempt it was offered for; when the record has moved on, the tab follows it
       if (r.settled || r.attempt !== m.attempt || this._busyWith(tab, x)) return this._fromRecord(tab, { answers: x, look: true });
-      let next = null, result;
+      let next = null, result, at;
       tab.asks.add(x);
       try {
         this._tell(tab, this._word('checking', r, x));
-        const at = this.now();
-        result = await this._replier(sign).lookFor({ conversationId: tab.id, text: r.text, since: r.startedAt });
+        ({ result, at } = await this._lookOnce(sign, tab.id, r));
         if (result === 'notFound') {
           // not there, looked for 2 minutes after its latest attempt: the next attempt is this Retry's, if the record is
           // still at the one it was offered for
           const won = this._update(store, tab.id, (cur) => {
             const c = asRecord(cur);
             if (!c || c.settled || c.pendingId !== x || c.attempt !== m.attempt || at < c.triedAt + LOOK_FOR_MS) return undefined;
-            next = Object.assign({}, c, { attempt: c.attempt + 1, triedAt: this.now() });
+            next = Object.assign({}, c, { attempt: c.attempt + 1, triedAt: this.siteNow() });
             return next;
           });
           if (!won.ok) next = null;
@@ -730,7 +746,8 @@ class Threads {
     return this._send(tab, { text: reply.text, all: reply.all, answering: reply.answering, pendingId: x });
   }
 
-  /** Posts the attempt this tab has just won in the record, and answers from how it went. */
+  /** Posts the attempt this tab has just won in the record, and answers from how it went. It goes on to its end though
+   *  the tab closes meanwhile (another email opened in its place closes it): the reply was sent, and is not left there. */
   async _postRun(tab, store, sign, r, answers) {
     let own = r;   // the attempt this try owns, as last written
     const posting = { pendingId: r.pendingId };
@@ -741,9 +758,9 @@ class Threads {
     try {
       outcome = await this._replier(sign).send({
         conversationId: tab.id, answering: r.answering, all: r.all, text: r.text, since: r.startedAt,
-        // after a 429 or 503, the second POST is the next attempt, taken only while this try still owns its own
+        // Microsoft was busy: the second POST is the next attempt, taken only while this try still owns its own
         again: () => {
-          const next = this._own(store, tab.id, own, (c) => ({ attempt: c.attempt + 1, triedAt: this.now() }));
+          const next = this._own(store, tab.id, own, (c) => ({ attempt: c.attempt + 1, triedAt: this.siteNow() }));
           if (next) { own = next; tab.reply = next; }
           return !!next;
         },
@@ -751,14 +768,14 @@ class Threads {
         // and it goes only while the attempt is still this try's own (R36)
         beforePost: () => {
           if (ended) return false;
-          const next = this._own(store, tab.id, own, () => ({ triedAt: this.now() }));
+          const next = this._own(store, tab.id, own, () => ({ triedAt: this.siteNow() }));
           if (!next) return false;
           own = next; tab.reply = next;
           return true;
         },
         // the outcome is unknown: its 2 minutes begin now, for every window's look
         onChecking: () => {
-          const next = this._own(store, tab.id, own, () => ({ triedAt: this.now() }));
+          const next = this._own(store, tab.id, own, () => ({ triedAt: this.siteNow() }));
           if (tab.posting === posting) tab.posting = null;
           if (!next) return false;
           own = next; tab.reply = next;
@@ -766,7 +783,7 @@ class Threads {
           this._tell(tab, this._word('checking', next, answers));
           return true;
         },
-        deadline: () => this._deadline(tab, store, sign, own.pendingId),
+        deadline: () => this._deadline(store, tab.id, sign, own.pendingId),
       });
     } catch (e) {
       this.log(`Sending a reply failed: ${(e && e.name) || 'Error'}: ${(e && e.message) || e}`);
@@ -784,8 +801,13 @@ class Threads {
       return undefined;
     }
     if (!outcome.lost && !outcome.retry) {
-      // refused: Microsoft took nothing. Settled by this try alone, while the attempt is still its own
-      const settled = this._own(store, tab.id, own, () => ({ settled: 'refused', settledAt: this.now(), error: outcome.error }));
+      // refused: Microsoft took nothing. Settled by this try alone, while the attempt is still its own. With its tab
+      // closed, and none here that follows it, nobody would hear of it, and his words would go: it stays out instead,
+      // its 2 minutes over, so its thread offers Retry with them when it is opened again
+      const { reply } = this.tabs.get(tab.id) || {};   // the one its thread's tab here is on: this, as long as its own is open
+      const heard = !!reply && reply.pendingId === own.pendingId;
+      const settled = this._own(store, tab.id, own, () => (heard ? { settled: 'refused', settledAt: this.siteNow(), error: outcome.error }
+        : { triedAt: this.siteNow() - LOOK_FOR_MS }));
       if (settled) {
         if (tab.reply && tab.reply.pendingId === own.pendingId) tab.reply = null;
         this._tell(tab, this._word('failed', own, answers, { error: outcome.error, retry: false }));
@@ -867,7 +889,8 @@ class Threads {
 
   /** The tab's view, to its page: each email's tree once (tab.sent), since the page was loaded, which keeps it till it's
    *  built (media/thread.js). A later post names it by its key alone, while each post names it: one that doesn't (the
-   *  email shows as text) lets it go, and its tree is sent again. A post that couldn't be sent leaves them all to be. */
+   *  email shows as text) lets it go, and its tree is sent again. A post that couldn't be sent leaves them all to be.
+   *  Each says what time it is at Microsoft (`now`), by which the page times the Send it keeps. */
   _postView(tab) {
     const sent = new Map();
     const messages = tab.view.messages.map((v) => {
@@ -879,13 +902,16 @@ class Threads {
       return named;
     });
     tab.sent = sent;
-    this._post(tab, { ...tab.view, messages }, () => { tab.sent = new Map(); });
+    this._post(tab, { ...tab.view, now: this.siteNow(), messages }, () => { tab.sent = new Map(); });
   }
 
+  /** Whether the thread has a row in Needs you: Clear is offered only then. */
   _counting(id) {
     const store = this.store();
-    return !!store && store.emails().some((r) => r.conversationId === id && r.state === 'counting');
+    return !!store && !!this._rowOf(store.emails(), id, this.toYouOn());
   }
+
+  _rowOf(emails, id, toYou) { return rowsOf(emails, { toYou }).find((r) => r.conversationId === id); }
 
   /** Each tab shows whether its thread still counts. */
   _showCounting() {

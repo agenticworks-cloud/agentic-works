@@ -7,7 +7,19 @@ account it came from.
 ## What you see
 
 A cat icon in the activity bar, **Repos**, opens one sidebar with two sections: **Workspaces**, the directories you
-keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below.
+keep checkouts in, on top, and **GitHub**, your repos grouped by owner, below. While the PRs part is on and `gh` has an
+account, two folders come first, for the pull requests that wait on you:
+
+- **Needs you:** those that ask for your review by name, and your own that need something from you (conflicts, failed
+  CI, changes requested, a branch to update, or ready to merge). The cat's badge is how many. ✓ clears a row until
+  something new happens on its pull request. Each of the two kinds has a switch, in the Rules tab of AI: Sessions and
+  among [Pull Requests' settings](../pull-requests/README.md#settings). Off, its pull requests leave this folder and
+  the badge, and nothing else, and the folder's line says "1 rule off"
+  ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
+- **Review requests:** every open one that asks for your review: **You**, by name, then **Your teams**, with those that
+  bots opened in a folder of their own.
+
+A click opens the pull request's page in its repo's tab ([note 512](../../docs/notes/512-repos.review-requests.md)).
 
 ```
 REPOS                                [+ account] [⟳]

@@ -126,6 +126,12 @@
           "type": "boolean",
           "default": true,
           "description": "Write copies of the email threads you open, for agents to read."
+        },
+        "email.needsYou.toYou": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "An email a person sent with you in To needs you. Off: only one that a rule you made with Needs me lets in does."
         }
       }
     }

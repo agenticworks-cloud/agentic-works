@@ -29,9 +29,10 @@ before reading the notes. Their main points were then checked against the code b
 
 - **One row per conversation:** an email thread, a chat or channel, a ticket or a page. It shows its newest reason.
 - **A person** is never an app, a bot, an automation rule or a system message, and never him.
-- **A row stays until he answers it or clears it,** or its reason goes (per part, below). Opening or reading it
-  doesn't take it out, except in Teams: a group chat's new-message row (rule 3 there) and, since 2026-12-23, a row whose
-  message asks nothing of him ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
+- **A row stays until he answers it or clears it,** or its reason goes (per part, below), or its rule is switched off
+  ([note 613](613-needs-you.rule-switches.md)). Opening or reading it doesn't take it out, except in Teams: a group
+  chat's new-message row (rule 3 there) and, since 2026-12-23, a row whose message asks nothing of him
+  ([note 620](620-needs-you.teams.md#one-alert-2026-12-23)).
 - **A row and its own line in the lists are one alert,** since 2026-12-23: clearing or answering the row also ends the
   bold, the @ or the pulse on its chat, channel, ticket or page
   ([note 620](620-needs-you.teams.md#one-alert-2026-12-23), [note 621](621-needs-you.jira.md#one-alert-2026-12-23)).
@@ -40,7 +41,10 @@ before reading the notes. Their main points were then checked against the code b
   empties the records.
 - **The badge counts the rows,** and only them: since 1.1.50 not those in *Not for you* (below). On the Teams icon, a
   due meeting's reminder adds to it ([note 313](313-teams.calendar.md#reminders-designed-2026-12-18)).
-- **No setting changes a rule, a window or an interval,** but Teams' mentions only and Confluence's switch.
+- **No setting changes a window or an interval, or what a rule lets in,** but Teams' mentions only and Confluence's own
+  switch (`jira.confluence.enabled`). Each rule has a switch too, which takes its rows out of Needs you
+  ([note 613](613-needs-you.rule-switches.md)), but for those he made with Needs me
+  ([note 611](611-needs-you.your-own-rule.md)).
 
 ## Email
 
@@ -72,11 +76,18 @@ An email counts while all of these hold:
 
 Focused and Other, read or unread, and the subject play no part.
 
+**The switch** *(note [613](613-needs-you.rule-switches.md))*: with `email.needsYou.toYou` off ("email to you from a
+person"), an email that counts has a row only if a rule he made let it in, and a thread's row is its newest such email.
+The check and the records go on as before, so what still waits is back at once when it is on again.
+
 ### Out, and back
 
 - **A reply, a reply all or a forward,** sent from anywhere: the next check finds it in Sent Items, and the thread's
   older emails are answered. One sent from the thread tab's box answers them at once.
-- **Clear,** on the row or in the tab, clears the thread's recorded emails.
+- **Clear,** on the row or in the tab, goes as far as the thread's row: it clears the thread's recorded emails up to
+  the one the row shows. A newer one stays, such as one that came since the row was drawn, or one the switch keeps
+  out. In the sidebar that is the email the row was drawn with; in a tab, the row's email at the click. The tab offers
+  Clear only while the thread has a row.
 - **Leaving the Inbox** (moved, archived, deleted, sent to Junk) takes an email out. Moved back in, it is judged again
   from the start.
 - **A newer email on the thread** is judged on its own.
@@ -88,8 +99,8 @@ Focused and Other, read or unread, and the subject play no part.
 - **What it reads,** every page of each, with no cap:
   - the Inbox's changes since the last check (a Graph delta: id, conversation, time, from, To, subject, preview, link);
   - the headers of each email still passing, and of each from outside that a rule of his matches (note 611);
-  - Sent Items, only while something counts or starts to: from 5 minutes before the last check began, or from the
-    arrival of an email starting to count, if that is older.
+  - Sent Items, only while something counts or starts to: from 5 minutes before the last check had read the Inbox, or
+    from the arrival of an email starting to count, if that is older.
 - **The records:** counting and cleared emails are kept; answered and gone ones for 30 days.
 
 ## Teams
@@ -118,15 +129,14 @@ asks nothing of him, or can't tell, unless a question or his Needs me keeps them
    - In: while the other person's newest message is after his last.
    - Out: when he posts (at once from the part's box) or clears it; or once read, as above.
 2. **A group chat that @mentions him:**
-   - In: while the newest @mention of him is after his last, however the switch is set.
+   - In: while the newest @mention of him is after his last, with mentions only (rule 3) on or off.
    - Out: when a post of his is among the messages read (or sent from the part's box), or he clears it; or once read, as
      above.
-3. **A group chat's new message,** only with mentions only off. The switch is `teams.needsYou.mentionsOnly`, on by
-   default.
+3. **A group chat's new message,** only with mentions only off. That is `teams.needsYou.mentionsOnly`, on by default.
    - In: while the others' newest message is after his last and after Teams' read time for him.
    - Out: once read, here or in Teams; when he posts; when he clears it; or when mentions only goes back on.
-4. **A channel post or reply that @mentions him,** while channels are on. Channels have no setting: they follow the
-   permissions the sign-in holds.
+4. **A channel post or reply that @mentions him,** while channels are on. No setting says whether they are: they follow
+   the permissions the sign-in holds. The rule itself has one, `teams.needsYou.channelMentions` (below).
    - In: while the channel's newest mention of him is after his last.
    - Out: when he replies in that thread or posts in the channel, when he clears it, or when the mention is deleted,
      gone or refused; or once read, as above.
@@ -134,6 +144,10 @@ asks nothing of him, or can't tell, unless a question or his Needs me keeps them
      post, or one of its last two replies).
 
 A deleted message stops counting: the row falls back to an older message among those read, or goes.
+
+**The switches** *(note [613](613-needs-you.rule-switches.md))*: `teams.needsYou.oneToOne` is rule 1's, `.groupMentions`
+rule 2's and `.channelMentions` rule 4's, each on by default. Off, its rule puts no row in Needs you, and the checks and
+the records go on as before. [Note 620](620-needs-you.teams.md#the-switch) has the details.
 
 ### The checks
 
@@ -197,6 +211,10 @@ wasn't said with it. Every other comment, and every mention, waits for a comment
      Either goes when he clears it or loses access, and while the ticket is another's report. Once it is his again, what
      waited on him does so again.
 
+**The switches** *(note [613](613-needs-you.rule-switches.md))*: `jira.needsYou.mentions`, `.assigned`, `.comments` and
+`.reported`, for rules 1 to 4, each on by default. Off, its rule puts no row in Needs you, and the checks and the
+records go on as before. [Note 621](621-needs-you.jira.md#what-counts) has the details.
+
 ### The checks
 
 - **The poll:** every 2 minutes focused, every 8 not. It runs six searches, 100 a page, every page:
@@ -215,8 +233,11 @@ wasn't said with it. Every other comment, and every mention, waits for a comment
 
 ## Confluence
 
-The same code as Jira's; `confluence.js` reads pages and comments. Its switch is `jira.confluence.enabled`, on by
-default. Off, Confluence isn't polled, and page rows are hidden.
+The same code as Jira's; `confluence.js` reads pages and comments. All of Confluence is switched by
+`jira.confluence.enabled`, on by default. Off, it isn't polled, and page rows are hidden.
+
+**The switches** *(note [613](613-needs-you.rule-switches.md))*: `jira.needsYou.pageMentions` for a mention of him, and
+`.pageComments` for a comment on his page, each on by default. They work as Jira's do.
 
 4. **A mention of him.**
    - In: an @mention in a comment, or a one-level reply, by someone else. Or a page the mention search finds whose last
@@ -236,6 +257,23 @@ default. Off, Confluence isn't polled, and page rows are hidden.
   - Comments are kept only when on his pages.
   - Each page brought in gets every comment and one level of replies.
 - **The sweep:** his pages again, every row's page, and one search for each row whose mention is in the page's body.
+
+## Repos *(added 2026-12-26)*
+
+Code: `parts/pull-requests/src/waiting.js`; its note is [512](512-repos.review-requests.md). A row is a pull request,
+and no model judges it. Its rules are its own: *What every part shares*, above, was written of the other parts.
+
+- In, while either holds:
+  - it asks for his review by name (a request to a team of his is in **Review requests** alone);
+  - it is his, not hidden in the PRs tab, and has a conflict, failed CI, changes requested, a branch to update, or can
+    be merged.
+- Out: when he reviews it, when his own needs no move of his, or when he clears it.
+- Back after a clear: when GitHub's updated time on it moves, or its state changes.
+- Read after the PRs tab's rounds, at most every 30 seconds.
+
+**The switches** *(note [613](613-needs-you.rule-switches.md), 2026-12-27)*: `pullRequests.needsYou.reviews` for a
+request by name, and `.yours` for a PR of his own, each on by default. Off, its rule puts no row in Needs you, and the
+readings go on as before. [Note 512](512-repos.review-requests.md#out-and-back) has the details.
 
 ## What the rules let through, and what they miss *(my reading)*
 
@@ -464,8 +502,8 @@ What would make it a failure even if it works:
 - **The kinds,** the words a row in the fold shows *(my call, from what he cleared; the builder may merge or split
   them, keeping "nothing asked of you" last)*: a file-share notice; a service notice (added to a team or group, a
   welcome, a case update); an announcement; a newsletter; an out-of-office; a sales follow-up; a thanks or an ok; an
-  FYI; a mention in passing; nothing asked of you. Someone with a rule in words has one more, "by your rule"
-  ([note 612](612-needs-you.in-your-own-words.md)).
+  FYI; a mention in passing; nothing asked of you. Someone with a rule in words of their own that is on has one more,
+  "by your rule" ([note 612](612-needs-you.in-your-own-words.md)).
 - **What the run is told, beyond note 630's** *(my call)*:
   - which message put the row there: the other person's newest in a one-to-one, the @mention, the others' newest in
     a group chat with mentions only off, or the thread's newest email that counts;
@@ -541,9 +579,10 @@ What would make it a failure even if it works:
   him, and a newer message brings one back.
 - **Clear all and Needs me act only on what was shown** *(my call, after the builder check)*. Each carries the message
   its row was shown for. A row whose message has changed since, such as one a newer message has just brought up, is
-  left alone. In Email, a thread's clear stops at that email (the store's `before`). *(Since 2026-12-23 a single Clear
+  left alone. In Email, a thread's clear stops at that email (the store's `through`). *(Since 2026-12-23 a single Clear
   in Teams carries it too, and covers what the row showed, not the newer message:
-  [note 620](620-needs-you.teams.md#one-alert-2026-12-23).)*
+  [note 620](620-needs-you.teams.md#one-alert-2026-12-23). Since 2026-12-26 a single Clear in Email does so as well:
+  [note 613](613-needs-you.rule-switches.md#what-a-switch-does).)*
 - **The badge counts Needs you's rows only.**
 - **The lists** (`needs-you.teams`, `needs-you.email`) end with a *Not for you* part: each row's name, ids and kind.
   The items skill answers "what needs me?" from Needs you, and says how many are in the fold and of what kinds
@@ -747,8 +786,8 @@ Made while planning the build (2026-12-18), each my call, for Sean to check. A c
 - **Runs for a message that puts a row there go before runs for talk,** each newest first, so the cap is spent on them
   first.
 - **Clear all and Needs me** act on a row only while its message is the one shown, and Clear all only while the row is
-  still in the fold. A single Clear works as now. *(Until 2026-12-23, in Teams: see* Clear all and Needs me act only on
-  what was shown*, above.)*
+  still in the fold. A single Clear works as now. *(Until 2026-12-23 in Teams, and until 2026-12-26 in Email: see*
+  Clear all and Needs me act only on what was shown*, above.)*
 - **The fold's line** shows Clear all only while open. Teams keeps the fold open across a reload, as its Today; Email
   for the page's life, as its Needs you.
 - **The counts:** one file per thing counted, `days/<day>/<name>/<the key's sha1>`, made only if absent, so windows
@@ -886,7 +925,8 @@ to do.
   (the verdict, the day's 100 and talk's 15 minutes; and, in
   [Permissions](../../parts/agents/README.md#permissions), that a tab asks before it reads the counts). The items skill
   (`skills/agentic-works-items/SKILL.md`) answers "what needs me?" from Needs you, then says how many are in *Not for
-  you*, and of what kinds. Note 101's entry says it was built.
+  you*, and of what kinds, and last what is switched off (note [613](613-needs-you.rule-switches.md)). Note 101's entry
+  says it was built.
 - **The tests.** `test/counts.test.js`, new, and `test/ahead.test.js`, which also check the copies and that the
   Agents part's kinds are `ahead.js`'s. The Agents part's `itemLines` and `host` tests. Teams' `needsYou`,
   `needsCheck`, `sidebarPage` and `host`; Email's `store`, `rows`, `ask`, `mail`, `rules`, `sidebar`, `listPage` and
@@ -905,7 +945,9 @@ you, "Nothing needs you." comes before it. With a row there by his own rule in w
 
 - Teams: `teams.<rule>.<event>`, the rule `oneOnOne`, `groupMention`, `channelMention` or `groupNew`, keyed by the
   record's key and the time of the message that put the row there; and `teams.firstName.message` and
-  `teams.firstName.chat`, by the message's and the chat's ids.
+  `teams.firstName.chat`, by the message's and the chat's ids. While a group chat's @mentions are off
+  ([note 613](613-needs-you.rule-switches.md)), its row counts as `groupNew`, and what a run left unjudged under the
+  rule it judged for.
 - Email: `email.toYou.<event>`, by the email's id; since 1.1.54 `email.toYou.rule.in` and
   `email.toYou.rule.unconfirmed`, for the rules he makes; and `email.cc.email` and `email.cc.thread`, by the email's
   id and its conversation's. `cc-read.json`, beside them, is where the last CC read began.
@@ -998,9 +1040,9 @@ test-only change outside the plan, for a flake older than this build; else a tes
 - **Email's CC count** (Task 12). The read runs after a check that worked, not awaited by it, and its failure is
   logged. It runs only while that check's sign-in is current and the folder his account's, looked at again before any
   count or the mark is written: a superseded sign-in writes nothing, and the day's turn is then spent. The mark is the
-  read's start; one that can't be read, isn't an ISO time, is later than now or is over 24 hours old counts as
-  missing, 24 hours back. A sender with no address isn't a person. The keys are the message's id and its
-  conversation's.
+  read's start, by the time at Microsoft since 2026-12-27 ([note 320](320-email.design.md#whose-time-it-is)); one that
+  can't be read, isn't an ISO time, is later than now or is over 24 hours old counts as missing, 24 hours back. A
+  sender with no address isn't a person. The keys are the message's id and its conversation's.
 - **Jira's counts** (Task 13). A ticket's rule is `jira.<why>`; a page's mention in a comment is
   `confluence.mentionComment`, in the body `confluence.mentionPage`, and a comment `confluence.comment`. A row that
   left counts cleared when its record's clear reaches its time, else answered when his comment does (on a ticket, his

@@ -133,9 +133,10 @@ What would make it a failure even if it works:
 ### Adding one *(my calls, but where marked)*
 
 - **Needs me shows** on a row's hover when the Inbox is the folder shown, the email isn't his or a draft, and its thread
-  isn't in Needs you or Not for you, whose rows have their own buttons. In a search's results too, on the emails that
-  are in the Inbox: see [In a search](#in-a-search). On a screen that
-  can't hover, it shows as Clear does (note 320).
+  isn't in Needs you or Not for you, whose rows have their own buttons. So it shows on an email that the switch of
+  [note 613](613-needs-you.rule-switches.md) keeps out, and Add rule brings that one in. In a search's results too, on
+  the emails that are in the Inbox: see [In a search](#in-a-search). On a screen that can't hover, it shows as Clear
+  does (note 320).
 - **A click** opens the line under the row's subject, as in the mockup. Cancel closes it *(builder's call: Escape and
   a click elsewhere too)*.
 - **Add rule sends the email's id, and only that.** The extension reads the email from Microsoft, in one call: its
@@ -159,10 +160,11 @@ What would make it a failure even if it works:
   record), a rule matches when the sender's address is the same, in any case, the subject is the same once RE:, FW:
   and Fwd: are dropped, in any case and with the spaces at its ends trimmed, and the email arrived after the rule's
   start *(my calls)*.
-- **A rule's start** is when the last check before it was made began, less the 5 minutes a check reads Sent Items back
-  *(my call)*. A check reports again any Inbox email that changed, such as an older notice he opens in Outlook, and an
-  email with no record is judged again. The start keeps those older ones out, as Sean agreed, while a notice that came
-  between that check and his click is still taken in.
+- **A rule's start** is when the last check before it was made had read the Inbox, less the 5 minutes a check reads Sent
+  Items back *(my call)*, by the time at Microsoft since 2026-12-27
+  ([note 320](320-email.design.md#whose-time-it-is)). A check reports again any Inbox email that changed, such as an
+  older notice he opens in Outlook, and an email with no record is judged again. The start keeps those older ones out,
+  as Sean agreed, while a notice that came between that check and his click is still taken in.
 - **A match counts the email,** skipping rule 2 (To him) and rule 3's sender and header checks, when it isn't from him
   and isn't a meeting message. From outside, its sender is checked, and its row marked if Microsoft doesn't confirm it
   (*Trust*).
@@ -203,7 +205,10 @@ What would make it a failure even if it works:
 - **On a screen that can't hover,** a tap on "your rule" shows the rule and Remove rule, as a tap shows Clear *(my
   call: the root test that every button shown on hover can be reached by a tap)*.
 - **Never in the fold.** The TL;DR (note 630) still runs, and its verdict is kept but not acted on.
-- **Clear** works as on any row, and a newer email on its thread brings it back, as today.
+- **Clear** works as on any row: it goes as far as the row, and a newer email on its thread that a rule lets in brings
+  it back.
+- **It stays with "email to you from a person" switched off** *([note 613](613-needs-you.rule-switches.md))*, which
+  takes out only the rows no rule of his let in: a thread's row is then its newest email that one did.
 
 ### Taking one off
 
@@ -338,7 +343,8 @@ check with the plan.
 - **The mark's tooltip:** "Microsoft didn't confirm this sender: it may not be who it says."
 - **The palette:** **Email: Needs You Rules** (`pigeon.rules`), there while Email is ready, lists the rules by subject
   and address, oldest first, and removes the one picked after a modal **Remove rule**; with none, it says how to add
-  one.
+  one. Run while signed out, as the Rules tab can ([note 613](613-needs-you.rule-switches.md)), it says "Sign in to
+  Email first: the rules you made with Needs me are kept for each account."
 - **A rule's file that can't be read:** Needs you's line ends "; a rule can't be read" (or "; 2 rules can't be
   read").
 

@@ -14,6 +14,8 @@ const { createLocalOrigins } = require('./origins');
 const { createMergeWatch } = require('./mergedElsewhere');
 const { PanelProvider } = require('./panel');
 const { createRepoView } = require('./repoView');
+const { createWaiting } = require('./waiting');
+const { offRules } = require('./switches');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 
 let current = null;
@@ -98,8 +100,25 @@ function activate(context, deps = {}) {
     const waiting = conn.waiters.splice(0);
     for (const fn of waiting) fn();
   };
-  const runRound = async () => { try { await sync.run(); } finally { setImmediate(roundEnded); } };
+  // Needs you and Review requests in the Repos side bar (design 530, "Review requests"). What was cleared is read from
+  // globalState each time, not kept here: another window's clears count too.
+  const clearedKept = () => {
+    const v = context.globalState ? context.globalState.get('kestrel.cleared', []) : [];
+    return Array.isArray(v) ? v.filter((c) => c && typeof c.url === 'string' && typeof c.mark === 'string') : [];
+  };
+  const waiting = createWaiting({
+    client, now, tokenFor: sync.tokenFor, rows: () => tracker.rows(), note: () => conn.pollNote,
+    logins: () => { const st = sync.status(); return st.logins.filter((l) => !st.expired.has(l)); },
+    off: () => offRules((key) => cfg().get(key)),   // each rule's switch (note 613)
+    cleared: { get: clearedKept, set: (v) => { if (context.globalState) context.globalState.update('kestrel.cleared', v); } },
+    // the Repos part asks again; it may be off, or not started yet
+    onChange: () => { Promise.resolve(vscode.commands.executeCommand('gannet.waitingChanged')).catch(() => { /* no Repos part */ }); },
+  });
+  const runRound = async () => {
+    try { await sync.run(); await waiting.run(); } finally { setImmediate(roundEnded); }
+  };
   tracker.onChange(signalConnection);
+  tracker.onChange(() => waiting.changed());
 
   const poller = createPoller({
     run: runRound,
@@ -164,22 +183,28 @@ function activate(context, deps = {}) {
     // for the Connections page in Agentic Works: one row, never throwing; { fresh: true } runs a round first
     vscode.commands.registerCommand('kestrel.connectionState', (opts) => connectionState(opts)),
     vscode.extensions.onDidChange(() => { showConnectionsLink().catch((e) => log(describe(e))); }),
-    vscode.commands.registerCommand('kestrel.refresh', () => { sync.relist(); sync.fast(); poller.kick(); }),
+    vscode.commands.registerCommand('kestrel.refresh', () => { sync.relist(); sync.fast(); waiting.again(); poller.kick(); }),
     vscode.commands.registerCommand('kestrel.watch', (url) => { if (sync.watch(url)) poller.kick(); }),
     // A repo's tab asks these (note 520): internal, as perch.insertText is, so not in package.json.
     vscode.commands.registerCommand('kestrel.repoPulls', (spec) => repoView.repoPulls(spec)),
     vscode.commands.registerCommand('kestrel.repoBases', (spec) => repoView.repoBases(spec)),
     vscode.commands.registerCommand('kestrel.pullPage', (spec) => repoView.pullPage(spec)),
     vscode.commands.registerCommand('kestrel.pullAct', (spec) => repoView.pullAct(spec)),
+    // The Repos side bar asks these two (design 530, "Review requests"), internal too.
+    vscode.commands.registerCommand('kestrel.waiting', () => waiting.view()),
+    vscode.commands.registerCommand('kestrel.clearWaiting', (spec) => !!spec && waiting.clear(spec.url, spec.mark)),
     vscode.commands.registerCommand('kestrel.openPullChat', (spec) => repoView.openPullChat(spec)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('pullRequests.accounts')) { sync.relist(); poller.kick(); } }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('pullRequests.accounts')) { sync.relist(); poller.kick(); }
+      if (e.affectsConfiguration('pullRequests.needsYou')) waiting.changed();
+    }),
     vscode.window.onDidChangeWindowState((s) => { if (s.focused) poller.kick(); }),
     { dispose: () => poller.stop() },
   );
 
   showConnectionsLink().catch((e) => log(describe(e)));
   poller.start();
-  current = { tracker, sync, poller, panel, merger, setSignedIn };
+  current = { tracker, sync, poller, panel, merger, setSignedIn, waiting };
   return current;
 }
 

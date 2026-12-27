@@ -4,6 +4,7 @@
 // but `now`. A part answers { rows: [Row] }; the page's host collects the answers, and anything a part sends that is not
 // a field of Row (a token, a key, a code, file contents) stops here. Agents answers a row per profile (note 230),
 // `profile:<id>`, which the page puts in Claude's place (an older Agents part's `claude` and `codex` rows show as before).
+// With them it answers the groups of profiles (note 232), whose rows stand together.
 const path = require('node:path');
 const { meetsRequired, plainUrls } = require('./companySource');
 
@@ -55,6 +56,7 @@ const PROFILE = 'profile:';   // a profile's row (note 230): `profile:<id>`
 // Change… (under its own label, R65); the row with Connect Claude's control says what that does (DOES.claude)
 const SIGN_IN_DOES = "Runs Claude Code's sign-in for this profile, in a terminal.";
 const NAME_ICON_DOES = "Opens this profile's name and icon, to change them.";
+const LABELLED_DOES = "Opens this profile's name, icon and label, to change them.";   // a Claude sign-in's (note 232)
 const CHANGE_DOES = "Opens this profile's form, to change it and check it.";
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -87,13 +89,33 @@ function cleanRow(r, now) {
   for (const k of ['since', 'asOf']) if (cleanTime(r[k], now) !== undefined) out[k] = r[k];
   if (Array.isArray(r.notes)) out.notes = r.notes.map(text).filter(Boolean).slice(0, MAX_NOTES);
   if (Array.isArray(r.accounts)) out.accounts = r.accounts.map(cleanAccount).filter(Boolean).slice(0, MAX_ACCOUNTS);
+  // what a group's account says of its use (note 232)
+  if (isObject(r.use) && text(r.use.text)) out.use = { text: text(r.use.text), tone: r.use.tone === 'green' || r.use.tone === 'yellow' ? r.use.tone : '' };
+  // and whether its Due date is on, and when its week resets, in words
+  if (isObject(r.due)) out.due = { on: r.due.on === true, resets: text(r.due.resets) };
   return out;
 }
 
-/** The rows of a part's answer, each cut to Row's fields and sizes; anything but { rows: [...] } gives []. */
+// The groups of `raw` that can be drawn around `rows`: each of two or more of them, a row in the first group that names
+// it. A key is never cut: a cut one names no group
+function cleanGroups(raw, rows) {
+  const ids = new Set(rows.map((r) => r.id)), keys = new Set(), taken = new Set(), out = [];
+  for (const g of Array.isArray(raw) ? raw : []) {
+    if (!isObject(g) || typeof g.key !== 'string' || !g.key || g.key.length > MAX_REASON || keys.has(g.key) || !Array.isArray(g.ids)) continue;
+    const own = dedupe(g.ids.filter((id) => ids.has(id) && !taken.has(id)));
+    if (own.length < 2) continue;
+    keys.add(g.key);
+    for (const id of own) taken.add(id);
+    out.push({ key: g.key, name: text(g.name), ids: own });
+  }
+  return out;
+}
+
+/** A part's answer, `{ rows, groups }`, each cut to its fields and sizes; anything but { rows: [...] } gives none. */
 function cleanAnswer(raw, now) {
-  if (!isObject(raw) || !Array.isArray(raw.rows)) return [];
-  return raw.rows.map((r) => cleanRow(r, now)).filter(Boolean);
+  if (!isObject(raw) || !Array.isArray(raw.rows)) return { rows: [], groups: [] };
+  const rows = raw.rows.map((r) => cleanRow(r, now)).filter(Boolean);
+  return { rows, groups: cleanGroups(raw.groups, rows) };
 }
 
 // ---- states, worst first
@@ -226,6 +248,27 @@ function profileRows(answer) {
   return answer.rows.filter((r) => isProfile(r.id));
 }
 
+// the profiles' rows with each group's together, in the order of its `ids`, where the topmost of them stood
+function together(profiles, groups) {
+  const byId = new Map(profiles.map((r) => [r.id, r]));
+  const groupOf = new Map(groups.flatMap((g) => g.ids.map((id) => [id, g]))), placed = new Set();
+  return profiles.flatMap((r) => {
+    const g = groupOf.get(r.id);
+    if (!g) return [r];
+    if (placed.has(g)) return [];
+    placed.add(g);
+    return g.ids.map((id) => byId.get(id));
+  });
+}
+
+/**
+ * The groups the page draws a box for, `[{ key, name, ids }]`: those of Agents' answer whose rows are among
+ * `rows` (pageRows'), so none while Claude's place shows today's rows or isn't shown.
+ */
+function pageGroups(rows, answer) {
+  return cleanGroups(answer && answer.groups, rows.filter((r) => isProfile(r.id)));
+}
+
 /**
  * The page's rows, in Get started's order, for the rows `shown`. `answers` maps a part id to its answer as the host got
  * it: { rows }, { error: 'notRunning' } or { error: 'timeout' }, or { rows: [], pending: true } while it hasn't answered
@@ -236,7 +279,7 @@ function profileRows(answer) {
 function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, companyFile = null, now }) {
   const clean = {};
   for (const [part, a] of Object.entries(answers || {})) {
-    clean[part] = isObject(a) && Array.isArray(a.rows) ? { rows: cleanAnswer(a, now), pending: a.pending === true } : { error: isObject(a) && a.error === 'timeout' ? 'timeout' : 'notRunning' };
+    clean[part] = isObject(a) && Array.isArray(a.rows) ? { ...cleanAnswer(a, now), pending: a.pending === true } : { error: isObject(a) && a.error === 'timeout' ? 'timeout' : 'notRunning' };
   }
   const names = { ...NAMES, claude: (company && company.steps && company.steps.gateway) || NAMES.claude, tools: (company && company.steps && company.steps.tools) || NAMES.tools };
   const title = (part) => (titles && titles[part]) || PART_NAMES[part];
@@ -302,15 +345,17 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
   const profileRow = (r) => {
     const vendor = r.vendor === 'claude' || r.vendor === 'codex' ? r.vendor : '';
     const v = { ...r, stopped: r.stopped || (vendor && STOPPED[vendor]) || '' };
-    const what = r.id === holder ? { does: DOES.claude, ...(r.company === true ? {} : { change: NAME_ICON_DOES }) }
-      : r.way === 'signIn' ? { does: SIGN_IN_DOES, ...(r.company === true ? {} : { change: NAME_ICON_DOES }) }
+    const named = r.way === 'signIn' ? LABELLED_DOES : NAME_ICON_DOES;
+    const what = r.id === holder ? { does: DOES.claude, ...(r.company === true ? {} : { change: named }) }
+      : r.way === 'signIn' ? { does: SIGN_IN_DOES, ...(r.company === true ? {} : { change: named }) }
         : r.way === 'chatgpt' ? { does: DOES.codex, change: NAME_ICON_DOES } : { change: CHANGE_DOES };
-    return { ...pageRow(r.id, r.name || r.id, v, what), vendor: r.vendor || '', way: r.way || '', company: r.company === true, walkthrough: r.walkthrough === true, removable: r.removable === true };
+    return { ...pageRow(r.id, r.name || r.id, v, what), vendor: r.vendor || '', way: r.way || '', company: r.company === true, walkthrough: r.walkthrough === true, removable: r.removable === true, use: r.use || null, due: r.due || null };
   };
+  const ordered = profiles && together(profiles, cleanGroups(clean.agents.groups, profiles));
 
   return (company ? ORDER_COMPANY : ORDER_AGENTIC_WORKS)
     .filter((id) => shown && shown[id] && !(profiles && id === 'codex'))
-    .flatMap((id) => (id === 'claude' && profiles ? profiles.map((r) => profileRow(r)) : [stepRow(id)]));
+    .flatMap((id) => (id === 'claude' && profiles ? ordered.map((r) => profileRow(r)) : [stepRow(id)]));
 }
 
 /**
@@ -327,4 +372,4 @@ function addAt(rows, { company, shown }) {
   return rows.filter((r) => before.includes(r.id)).length;
 }
 
-module.exports = { STATES, LINES, ACCOUNT_DOES, PROFILE, cleanAnswer, pageRows, addAt, asOfText, clock, lineOf };
+module.exports = { STATES, LINES, ACCOUNT_DOES, PROFILE, cleanAnswer, pageRows, pageGroups, addAt, asOfText, clock, lineOf };

@@ -69,7 +69,7 @@ test('a folder that names no account holds only strays: the account claiming it 
 test('wipe removes account.json first, and the temp files a window killed between its write and its rename left', () => {
   const dir = tmp(); const s = createNeedsStore({ dir });
   s.account('me'); s.start(1000); s.setPolled({ at: 5 }); s.put(rec());
-  const left = jsons(dir).find((n) => n !== 'account.json' && n !== 'start.json' && n !== 'polled.json') + '.4242.7.tmp';
+  const left = jsons(dir).find((n) => n !== 'account.json' && n !== 'start.json' && n !== 'read.json') + '.4242.7.tmp';
   fs.writeFileSync(path.join(dir, left), JSON.stringify(rec()));   // a whole record, message text included
   // whatever order the folder lists its files in (here account.json last), account.json goes first
   const { readdirSync, rmSync } = fs; const removed = [];
@@ -85,6 +85,13 @@ test('start is written once', () => {
   assert.strictEqual(s.start(1000), 1000);
   assert.strictEqual(s.start(2000), 1000);
   assert.strictEqual(s.since(), 1000);
+});
+
+test('but a start later than the one asked for, which a clock that was ahead wrote, gives way to it', () => {
+  const s = createNeedsStore({ dir: tmp() });
+  s.start(5000);
+  assert.deepStrictEqual([s.start(3000), s.since()], [3000, 3000]);
+  assert.deepStrictEqual([s.start(4000), s.since()], [3000, 3000], 'which then stays');
 });
 
 test('wipe empties the folder and keeps it; records() skips what is not a record', () => {
@@ -120,18 +127,38 @@ test('setPolled keeps two sinces, Jira\'s and Confluence\'s, each only moving fo
   assert.deepStrictEqual(s.polled(), { at: 400, confAt: 250 }, 'each field on its own');
   s.setPolled({ confAt: 500 });
   assert.deepStrictEqual(s.polled(), { at: 400, confAt: 500 });
-  // an older build's file ({ at } alone) reads as Jira's since, Confluence's unknown
-  fs.writeFileSync(path.join(dir, 'polled.json'), JSON.stringify({ at: 700 }));
-  assert.deepStrictEqual(s.polled(), { at: 700, confAt: null });
 });
 
-test("wipe removes polled.json, and account('other') empties it", () => {
+test("a since later than it can be is unknown, and gives way to one that isn't", () => {
+  const s = createNeedsStore({ dir: tmp() });
+  s.setPolled({ at: 900, confAt: 200 });   // `at` by a clock that was ahead, and has been put right
+  assert.deepStrictEqual([s.polled(500), s.polled(900)], [{ at: null, confAt: 200 }, { at: 900, confAt: 200 }]);
+  s.setPolled({ at: 400 }, 500);
+  assert.deepStrictEqual(s.polled(), { at: 400, confAt: 200 });
+  s.setPolled({ at: 300 }, 500);
+  assert.deepStrictEqual(s.polled(), { at: 400, confAt: 200 }, 'else only forward');
+  s.setPolled({ confAt: 950 });
+  s.setPolled({ at: 450 }, 500);
+  assert.deepStrictEqual(s.polled(), { at: 450, confAt: null }, "the other side's isn't kept either");
+});
+
+test("an older version's sinces, by this computer's clock, are left to it", () => {
+  const dir = tmp(); const s = createNeedsStore({ dir });
+  s.account('me');
+  const file = path.join(dir, 'polled.json'), its = JSON.stringify({ at: 700, confAt: 700 });
+  fs.writeFileSync(file, its);
+  assert.deepStrictEqual(s.polled(), { at: null, confAt: null });
+  s.setPolled({ at: 100, confAt: 100 });
+  assert.deepStrictEqual([s.polled(), fs.readFileSync(file, 'utf8')], [{ at: 100, confAt: 100 }, its]);
+});
+
+test("wipe removes read.json, and account('other') empties it", () => {
   const dir = tmp(); const s = createNeedsStore({ dir });
   s.account('me'); s.setPolled({ at: 200, confAt: 200 });
-  assert.ok(fs.existsSync(path.join(dir, 'polled.json')));
-  assert.strictEqual(fs.statSync(path.join(dir, 'polled.json')).mode & 0o777, 0o600);
+  assert.ok(fs.existsSync(path.join(dir, 'read.json')));
+  assert.strictEqual(fs.statSync(path.join(dir, 'read.json')).mode & 0o777, 0o600);
   s.account('other');
-  assert.deepStrictEqual([s.polled(), fs.existsSync(path.join(dir, 'polled.json'))], [{ at: null, confAt: null }, false]);
+  assert.deepStrictEqual([s.polled(), fs.existsSync(path.join(dir, 'read.json'))], [{ at: null, confAt: null }, false]);
   s.setPolled({ at: 300 }); s.wipe();
   assert.deepStrictEqual(s.polled(), { at: null, confAt: null });
 });

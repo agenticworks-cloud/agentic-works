@@ -2,6 +2,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const { SignInNeeded } = require('../src/auth');
 const { JiraError, ConfluenceUnavailable, Replaced, Offline, Timeout, createHttp } = require('../src/http');
+const { createServerClock } = require('../src/serverClock');
 
 const json = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers });
 function fake(responses) {
@@ -159,6 +160,28 @@ test('whatever a read fails with is Replaced once the sign-in was; a change stil
     gone = true;
     for (const ask of [get, search]) await assert.rejects(ask(http()), Replaced);
     await assert.rejects(write(http()), until);
+  }
+});
+// A computer's clock can be minutes off: what is compared with Jira's times goes by Jira's clock, which its answers tell
+test("any answer tells the time there, a refusal's and a change's too, from when it was asked for to when it came in", async () => {
+  const AHEAD = 5 * 60000, get = (h) => h.get('/x');
+  let t = Date.parse('2026-11-10T10:05:00Z');
+  const now = () => t, date = (off) => ({ date: new Date(t - off).toUTCString() });
+  const takes = (ms, res) => { t += ms; return res; };
+  const slowBody = (off) => Object.assign(json(200, {}, date(off)), { text: async () => takes(10000, '{}') });
+  for (const [what, ask, off, ...answers] of [
+    ['a read', get, AHEAD, () => json(200, {}, date(AHEAD))],
+    ['a failed one', get, AHEAD, () => json(500, {}, date(AHEAD))],
+    ['a refused one, before its second try', get, AHEAD, () => json(401, {}, date(AHEAD)), new TypeError('fetch failed')],
+    ['one that may be refused', (h) => h.get('/x', {}, { refresh: false }), AHEAD, () => json(403, {}, date(AHEAD))],
+    ['a change', (h) => h.send('PUT', '/x', {}), AHEAD, () => json(204, null, date(AHEAD))],
+    ['one whose body is slow', get, AHEAD, () => slowBody(AHEAD)],
+    ['a slow one, on a clock that is right', get, 0, () => takes(20000, json(200, {}, date(0)))],
+    ['one with no date', get, 0, () => json(200, {})],
+  ]) {
+    const clock = createServerClock({ now });
+    await ask(createHttp({ auth: mkAuth(), fetch: fake(answers).fetch, now, clock })).catch(() => {});
+    assert.strictEqual(new Date(clock.now()).toISOString(), new Date(t - off).toISOString(), what);
   }
 });
 test("ConfluenceUnavailable's message is the spec's copy", () => {

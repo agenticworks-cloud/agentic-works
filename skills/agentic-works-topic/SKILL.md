@@ -1,6 +1,6 @@
 ---
 name: agentic-works-topic
-description: Save, change, show or drop this Agentic Works tab's topic rule, which says how the few words on its working line are picked and how many there may be. Use when the user tells you how topics should be chosen ("when deciding topic, …", "name the topic after the ticket", "topics of up to eight words"), or asks to see or drop that rule.
+description: Save, change, show, switch off or on, or drop this Agentic Works tab's topic rule, which says how the few words on its working line are picked and how many there may be. Use when the user tells you how topics should be chosen ("when deciding topic, …", "name the topic after the ticket", "topics of up to eight words"), or asks to see, switch off or on, or drop that rule.
 ---
 
 # This tab's topic rule
@@ -32,16 +32,39 @@ Write the whole file, making its folder if it isn't there:
   is the text alone, with no `---` lines.
 - A new instruction replaces the old text and keeps the length; a new length keeps the text. When the user adds to the
   rule ("also, …"), keep the old text and add the new after it.
+- A line `off: true` between the `---` lines means that the rule is switched off (below). Saving a new instruction or a
+  new length switches it on again: leave that line out.
 
-Then tell the user in one line what the rule is now, with its length if it has one, and that it applies from their
-next message.
+Then tell the user in one line what the rule is now, with its length if it has one; that it is on again, if it was
+switched off; and that it applies from their next message.
+
+## Switch the rule off, or on
+
+    ---
+    off: true
+    words: 8
+    ---
+    If it's a handoff note, use the name of the session the work was done in, like works4.
+
+With `off: true` between the `---` lines, the rule is off: its text and its length stay in the file, and the model gets
+neither.
+
+- **Off** ("switch the topic rule off for now"): add that line, with the two `---` lines around it when there are none,
+  and change nothing else in the file.
+- **On:** take that line out, the `---` lines too when nothing is left between them, and change nothing else.
+
+Then tell the user in one line that the rule is off, or on again, from their next message.
+
+Two more switches are lines under *Topic* in the Rules tab of AI: Sessions: *Names each tab's work*, for topics
+altogether, and the company's rule for them. When the user wants one of those off or on, name the line and leave the
+click to them: write no setting for it.
 
 ## Show the rule
 
-Say the rule, and its length if it has one. With no file, this tab has no rule of its own. The AI sidebar's Rules tab
-shows it too, with the company's rule and Agentic Works' own.
+Say the rule, its length if it has one, and that it is switched off when it is. With no file, this tab has no rule of
+its own. The Rules tab of AI: Sessions shows it too, and the company's, each with its switch.
 
 ## Drop the rule
 
-Delete the file. The tab is back to the company's rule if there is one, else to Agentic Works' own; the AI sidebar's
-Rules tab shows which.
+Delete the file. The tab is back to the company's rule, if there is one and it isn't switched off, else to Agentic
+Works' own.

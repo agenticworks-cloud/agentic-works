@@ -1362,3 +1362,90 @@ test('countsOf keys a row by its time: a newer row of the same record is a new r
   assert.deepStrictEqual(ny.countsOf(before, rows, new Map([['jira:ACME-1', { key: 'jira:ACME-1', myMove: at(6) }]])), [
     ['jira.comment.in', `jira:ACME-1|${at(9)}`], ['jira.comment.answered', `jira:ACME-1|${at(5)}`]]);
 });
+
+// ---- the switches (note 613): a rule off takes its reason out of Needs you, and nothing else
+const { SWITCHES } = require('../src/switches');
+const reads = (r, ...off) => { const w = reasonOf(r, new Set(off)); return w && w.why; };
+const AFTER = at(20);
+const toHim = doc(para(text('can you check '), mention(ME)));
+const pageFact = (id) => ({ id, time: at(1), by: 'Ben Doe', byId: 'acc-ben', avatar: null, text: 'hi', where: 'comment' });
+const his = (o = {}) => read(Object.assign({ issue: issue({ assignee: me }) }, o));
+const given = [entry('h1', ana, 1, assign(null, ME))];
+const shut = [entry('h1', ana, 1, ...closeTo('Closed', 'Done'))];
+// each let in by one rule alone
+const by = {
+  mentions: read({ comments: [comment('c1', ben, 1, toHim)] }),
+  assigned: his({ changelog: given }),
+  comments: his({ comments: [comment('c1', ben, 1)] }),
+  reported: read({ issue: reported(), comments: [comment('c1', ben, 1)] }),
+  pageMentions: merge(null, { key: 'conf:1', kind: 'conf', id: '1', title: 'A', mention: pageFact('m1') }),
+  pageComments: merge(null, { key: 'conf:2', kind: 'conf', id: '2', title: 'B', own: true, comment: pageFact('k1') }),
+};
+// where two rules meet
+const CALLED = his({ comments: [comment('c1', ben, 1, toHim)] });
+const BOTH = read({ issue: reported({ assignee: me }), comments: [comment('c1', ben, 1)] });
+const GIVEN = his({ changelog: given, comments: [comment('c1', ana, 2, doc(para(text('take this one'))))] });
+const DONE = read({ issue: reported({ assignee: me }), changelog: shut, comments: [comment('c1', ana, 2, doc(para(text('done now'))))] });
+const CLOSED = read({ issue: reported(), changelog: shut, comments: [comment('c1', ana, 2, doc(para(text('done now'))))] });
+
+test('a switch off takes out the rows its own rule let in, and no others', () => {
+  assert.deepStrictEqual(Object.keys(by), SWITCHES.map((s) => s.rule));
+  for (const [rule, r] of Object.entries(by)) {
+    assert.ok(reads(r), rule);
+    for (const s of SWITCHES) assert.strictEqual(!!reads(r, s.rule), s.rule !== rule, `${rule} with ${s.rule} off`);
+  }
+  // a close of one he only reported, too
+  assert.deepStrictEqual([reads(CLOSED), reads(CLOSED, 'reported')], ['closed', null]);
+});
+
+test('a row two rules let in stays while either is on', () => {
+  // a comment on his ticket that @mentions him; one on a ticket that is his and that he reported
+  assert.deepStrictEqual([reads(CALLED), reads(CALLED, 'mentions'), reads(CALLED, 'comments'), reads(CALLED, 'mentions', 'comments')],
+    ['mention', 'comment', 'mention', null]);
+  assert.deepStrictEqual([reads(BOTH, 'comments'), reads(BOTH, 'reported'), reads(BOTH, 'comments', 'reported')],
+    ['comment', 'comment', null]);
+});
+
+test('what was said with an assignment or a close is a comment like any other once that rule is off', () => {
+  assert.deepStrictEqual([reads(GIVEN), reads(GIVEN, 'assigned'), reads(GIVEN, 'assigned', 'comments')], ['assigned', 'comment', null]);
+  // and a change of his still answers it
+  assert.strictEqual(reads({ ...GIVEN, myMove: AFTER, moved: [AFTER] }, 'assigned'), null);
+  // the same with a close: his own ticket that he reported, closed with a comment
+  assert.deepStrictEqual([reads(DONE), reads(DONE, 'reported'), reads(DONE, 'reported', 'comments')], ['closed', 'comment', null]);
+  assert.strictEqual(reads({ ...DONE, myMove: AFTER, moved: [AFTER] }, 'reported'), null);
+});
+
+test('the row of a reason left shows that reason, the newest of those left', () => {
+  const rows = (r, ...off) => rowsOf([r], { confluenceOn: true, off: new Set(off) }).map((x) => [x.why, x.text, x.by, x.time]);
+  assert.deepStrictEqual(rows(GIVEN, 'assigned'), [['comment', 'take this one', 'Ana Lima', at(2)]]);
+  // a newer comment in front of an older mention: the mention once the comments are off
+  const two = his({ comments: [comment('c1', ana, 1, toHim), comment('c2', ben, 2)] });
+  assert.deepStrictEqual(rows(two), [['comment', 'plain words', ben.displayName, at(2)]]);
+  assert.deepStrictEqual(rows(two, 'comments'), [['mention', 'can you check @x', 'Ana Lima', at(1)]]);
+});
+
+test('a mention that is off still counts in what his change answers, but not in which row is in front', () => {
+  const asked = [comment('c1', ana, 2, doc(para(mention(ME), text(' can you take this'))))];
+  const before = his({ changelog: given, comments: asked });
+  const after = his({ changelog: [...given, entry('h2', me, 3, status)], comments: asked });
+  const rows = (r, ...off) => rowsOf([r], { confluenceOn: true, off: new Set(off) }).map((x) => [x.why, x.text]);
+  assert.deepStrictEqual([rows(before, 'mentions'), rows(after, 'mentions')],
+    [[['assigned', '@x can you take this']], [['comment', '@x can you take this']]]);
+  assert.deepStrictEqual([reads(before), reads(after)], ['mention', 'mention']);
+  // the same change made from the ticket's tab, which no read of the history has judged yet
+  const tab = merge(before, { key: before.key, myMove: at(3), moved: [at(3)] });
+  assert.deepStrictEqual(rows(tab, 'mentions'), [['comment', '@x can you take this']]);
+  assert.strictEqual(reads(tab), 'mention');
+});
+
+test('a comment on his page that @mentions him stays while either of its rules is on', () => {
+  const r = merge(null, { key: 'conf:3', kind: 'conf', id: '3', title: 'C', own: true, mention: pageFact('k1'), comment: pageFact('k1') });
+  assert.deepStrictEqual([reads(r), reads(r, 'pageMentions'), reads(r, 'pageComments'), reads(r, 'pageMentions', 'pageComments')],
+    ['mention', 'comment', 'mention', null]);
+});
+
+// doneTo and mentionOver are told nothing of the switches: a click of his ends nothing while its reason is unanswered
+test("a ticket's own line and a page's line in Mentions go by every rule", () => {
+  assert.strictEqual(ny.doneTo({ ...CALLED, clickedAt: AFTER }), null);
+  assert.strictEqual(ny.mentionOver({ ...by.pageMentions, clickedAt: AFTER }, { id: 'm1', type: 'comment', lastModified: at(1) }, T0), false);
+});

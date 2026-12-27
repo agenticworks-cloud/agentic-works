@@ -584,10 +584,20 @@
           "default": true,
           "description": "Name each tab's topic, the few words on its working line, with a small model in the background. Off, no tab names or shows one, and Topic… isn't offered; on again, each tab shows the topic it had."
         },
+        "agents.topic.companyRule": {
+          "type": "boolean",
+          "default": true,
+          "description": "Go by the company's rule when a tab's topic is picked: its words and its word limit, from the company file. Off, topics are picked without it. It does nothing with no such rule."
+        },
         "agents.needsYouTldr.enabled": {
           "type": "boolean",
           "default": true,
           "description": "Make a TL;DR of each chat and email in Needs you before you ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines, which show on the row's hover and at the end of the chat Ask opens. Off, nothing is read or run for it."
+        },
+        "agents.needsYouTldr.companyRule": {
+          "type": "boolean",
+          "default": true,
+          "description": "Go by the company's rule when Needs you is sorted and each row's TL;DR is written: its words, from the company file. Off, that is done without it, and your own rule still counts. It does nothing with no such rule."
         },
         "agents.needsYouFilter.enabled": {
           "type": "boolean",

@@ -34,7 +34,8 @@ class EmailSidebar {
         case 'show': call('pick', m.key); break;
         case 'tab': call('tab', m.tab); break;
         case 'open': call('open', m.id); break;
-        case 'clear': call('clear', m.id); break;
+        // ✓ on a row: the thread's id, and the id of the email its row showed, which Clear goes as far as (note 613)
+        case 'clear': call('clear', m.id, typeof m.emailId === 'string' ? m.emailId : undefined); break;
         // Needs me on a Not for you row, and Clear all on its line (note 610): each thread's id and the id of the email
         // its row was shown for, as strings; Clear all's, 200 at most. One without them is dropped
         case 'needsMe': if (typeof m.id === 'string' && typeof m.emailId === 'string') call('needsMe', { id: m.id, emailId: m.emailId }); break;

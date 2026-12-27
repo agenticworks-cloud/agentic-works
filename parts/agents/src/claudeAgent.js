@@ -16,6 +16,8 @@ const { answerParts, hideHere, foundOf, answerWhere, itemOf } = require('./mcpOu
 const { markOutside, outsideOf } = require('./secretHook');
 const { claudeFiles } = require('./sessionStore');
 const { trim, keptOf, told, MB } = require('./trimTranscripts');
+const { limitSaid, refusalOf } = require('./limitRefusal');
+const { grantedPermissions } = require('./sessionGrants');
 // the look for held values (note 721), in the windows' sockets. A module that fails to load, or has no look, leaves the
 // check to its rules; each tab says so, and why (secretHooks), as nothing else would show it
 let lookForHeld = null, lookMissing = '';
@@ -84,8 +86,15 @@ class AsyncQueue {
  *   and ignore, by which the tab hides an MCP answer itself; with none, the config's own
  * @param {boolean} [opts.fast]                       fast mode from the start: `fastMode` in this process's own settings (never a
  *   headless run's), without which Claude Code refuses it to a session of the Agent SDK; setFast changes it since
+ * @param {boolean} [opts.noLimitWait]                Claude Code's own wait for a usage limit's end is off, in this
+ *   process's own settings too. A tab's process doesn't wait today; if an update makes it, it and the tab would both go
+ *   on (note 232)
+ * @param {{rules: string[], folders: string[]}} [opts.grants]  what an Always allowed in the tab's process before this
+ *   one (sessionGrants.js, note 232), given to this one as it starts (_grant)
+ * @param {boolean} [opts.mayBypass]                  it may be put in Bypass later, whatever mode it starts in
  * @param {{config: () => {enabled: boolean, days: number, megabytes: number}}} [opts.trim]  a big old session's transcript is
  *   trimmed before the process starts on it (note 280, trimFirst), by the settings `config()` gives then
+ * @param {(line: string) => void} [opts.trace]       a line for the output, with no words of the conversation
  * @param {object} [opts.sdk]                         stands in for the Agent SDK (the tests', which start no claude)
  */
 class ClaudeAgent {
@@ -99,7 +108,9 @@ class ClaudeAgent {
     this.sessionId = opts.fork ? null : opts.resume || null;   // a copy's id is its own, said (session) when it comes
     this.running = false;
     this.pending = 0;                // messages sent and not yet answered
-    this.waiting = [];               // the uuids of queued messages Claude Code has not yet taken up, oldest first
+    this.waiting = [];               // the queued messages Claude Code has not yet taken up, by bubble id, oldest first
+    this.sentAs = new Map();         // the id that each queued message went under last, by bubble id (send)
+    this.limitLast = null;           // what Claude Code last said of a usage limit in the turn under way (limitSaid)
     this.lastAnswer = '';
     this.lastCost = typeof opts.costBefore === 'number' ? opts.costBefore : null;   // Claude Code reports the session's whole cost; a turn's is the difference
     this.live = '';          // streamed text for the in-flight assistant message
@@ -114,7 +125,7 @@ class ClaudeAgent {
     this.fastStale = '';
     this.dropSettings = () => {};    // removes the file its settings are in, when they are in one (settingsFile)
     this.abort = new AbortController();
-    this.done = this._run();
+    this.done = this._run();         // settled once its process is gone, when another may go on with its session
   }
 
   async _run() {
@@ -141,10 +152,12 @@ class ClaudeAgent {
       try { this.relay = new Relay({ target, onCall: (c) => this.emit(Object.assign({ kind: 'relay' }, c)), onRefused: (r) => this.emit(Object.assign({ kind: 'gatewayRefused' }, r)) }); await this.relay.start(); env.ANTHROPIC_BASE_URL = this.relay.url(); }
       catch (err) { this.ended = true; this.emit({ kind: 'error', text: 'the gateway relay could not start: ' + String(err && err.message || err) }); this.emit({ kind: 'busy', busy: false }); return; }
     }
-    // fast mode, for this tab's process alone (a headless run beside it is given launchSettings, never this): Claude Code
-    // refuses it to a session of the Agent SDK unless the flag settings ask for it
+    // for this tab's process alone (a headless run beside it is given launchSettings, never these): fast mode, which
+    // Claude Code refuses to a session of the Agent SDK unless the flag settings ask for it, and no wait of its own at
+    // a usage limit
     const launch = launchSettings(this.opts, env.ANTHROPIC_BASE_URL);
-    const settings = this.fastFlag ? Object.assign({}, launch, { fastMode: true }) : launch;
+    const own = { ...(this.fastFlag ? { fastMode: true } : {}), ...(this.opts.noLimitWait ? { autoContinueAtUsageLimit: false } : {}) };
+    const settings = Object.keys(own).length ? Object.assign({}, launch, own) : launch;
     const options = {
       cwd: this.opts.cwd,
       permissionMode: this.opts.permissionMode || 'default',
@@ -168,7 +181,7 @@ class ClaudeAgent {
     // stays as it was
     if (this.opts.resume) { options.resume = this.opts.resume; if (this.opts.fork) options.forkSession = true; }
     if (this.opts.executable) options.pathToClaudeCodeExecutable = this.opts.executable;
-    if (options.permissionMode === 'bypassPermissions') options.allowDangerouslySkipPermissions = true;
+    if (options.permissionMode === 'bypassPermissions' || this.opts.mayBypass) options.allowDangerouslySkipPermissions = true;
 
     // settings with a key in them are a file, there as long as the process is (settingsFile); if it can't be written,
     // nothing starts: neither with the key in its arguments nor without it
@@ -178,6 +191,7 @@ class ClaudeAgent {
     try {
       this.query = sdk.query({ prompt: this.queue, options });
       this.alive = true;
+      this._grant(settings);   // before anything else is asked of it, so that it holds from the first tool call
       this._commands(); this._context();
       for await (const m of this.query) this._onMessage(m);
       this.emit({ kind: 'status', text: 'session ended' });
@@ -190,6 +204,22 @@ class ClaudeAgent {
       if (this.relay) { this.relay.stop(); this.relay = null; }
       this.dropSettings();
       this.emit({ kind: 'busy', busy: false });
+    }
+    await exited(this.query, this.opts.trace);
+  }
+
+  /**
+   * What an Always allowed in the process before this one (opts.grants), given to this one while it runs, beside the
+   * permissions of the `settings` it was launched with. Not waited for: the messages go on. Claude Code's own words on
+   * a refusal can quote a rule, so they are not said. A process that has ended refuses too, and its own error says why.
+   */
+  async _grant(settings) {
+    const permissions = grantedPermissions(this.opts.grants, settings);
+    if (!permissions) return;
+    try { await this.query.applyFlagSettings({ permissions }); }
+    catch (_) {
+      // that the process has ended is known a moment after its refusal
+      setImmediate(() => { if (!this.ended) this.emit({ kind: 'error', text: 'what you allowed for this session could not be passed on: Claude Code asks again' }); });
     }
   }
 
@@ -231,6 +261,8 @@ class ClaudeAgent {
     const res = permissionResult(toolName, input, answer, suggestions);
     // a call the secret check asked about (secretHooks): the user's yes lets its output through; any other answer leaves it checked
     if (o.toolUseID && this.pendingAsks.delete(o.toolUseID) && res.behavior === 'allow') this.asked.add(o.toolUseID);
+    // an Always: what it allowed is this process's alone, so the tab is told, for the next one (note 232)
+    if (res.updatedPermissions && res.updatedPermissions.length) this.emit({ kind: 'granted', updates: res.updatedPermissions });
     if (res.interrupt && !(signal && signal.aborted)) await this._stop();
     return res;
   }
@@ -281,7 +313,7 @@ class ClaudeAgent {
     if (!this.waiting.length || !m) return;
     const ids = new Set([].concat(Array.isArray(m.user_message_uuids) ? m.user_message_uuids : [], typeof m.user_message_uuid === 'string' ? [m.user_message_uuid] : []));
     if (!ids.size) return;
-    this.waiting = this.waiting.filter((q) => { if (!ids.has(q)) return true; this.emit({ kind: 'dequeued', qid: q }); return false; });
+    this.waiting = this.waiting.filter((q) => { if (!ids.has(this.sentAs.get(q))) return true; this.emit({ kind: 'dequeued', qid: q }); return false; });
   }
   /** Nothing is queued any more (the session is idle, or its process ended): any bubble still marked queued is not. */
   /**
@@ -331,12 +363,20 @@ class ClaudeAgent {
 
   _onMessage(m) {
     if (m.session_id && !this.sessionId) { this.sessionId = m.session_id; this.emit({ kind: 'session', id: m.session_id }); carryMark(this); }
+    // /clear, or a plan approved with its context cleared: another conversation in the same process, which its init names
+    // (a conversation_reset's ids don't). Unsaid, the next process would resume the one that was cleared (note 232).
+    // Its cost starts at 0
+    else if (m.type === 'system' && m.subtype === 'init' && m.session_id && m.session_id !== this.sessionId) { this.sessionId = m.session_id; this.lastCost = 0; this.emit({ kind: 'session', id: m.session_id }); }
     this._taken(m);
     switch (m.type) {
       case 'system':
         // the mode Claude Code is in, said at its start and at each change: it can enter plan by itself (EnterPlanMode), and
         // in plan no switch answers (_ask)
-        if ((m.subtype === 'init' || m.subtype === 'status') && typeof m.permissionMode === 'string') this.reportedMode = m.permissionMode;
+        if ((m.subtype === 'init' || m.subtype === 'status') && typeof m.permissionMode === 'string') {
+          this.reportedMode = m.permissionMode;
+          // the tab hears each: where the process goes by itself, the next account's goes on from (note 232)
+          this.emit({ kind: 'mode', mode: m.permissionMode, changed: m.subtype === 'status' });
+        }
         // compacting the conversation (Sean, 2026-12-11): Claude Code says "compacting" as it starts, again every 30
         // seconds, and as it ends a status that names no mode, "failed" and why when it failed; one naming the mode it
         // changed to says nothing of it. A failure is said with Claude Code's reason, unless the user stopped it
@@ -394,6 +434,9 @@ class ClaudeAgent {
           // only when the turn ends (model_refusal_fallback, _fellBack). `early`: the move, without the notice
           else if (b.type === 'fallback' && b.to && b.to.model) this.emit({ kind: 'fallback', from: String((b.from && b.from.model) || ''), to: String(b.to.model), scope: m.parent_tool_use_id ? 'local' : 'session', category: b.trigger && typeof b.trigger.category === 'string' ? b.trigger.category : '', text: '', early: true });
         }
+        // why the account couldn't answer, just before the words that say so: a tab can act on it and not show them
+        const refusal = refusalOf(m, this.limitLast);
+        if (refusal) this.emit({ kind: 'refusal', refusal, words: texts.join('\n'), sub: !!m.parent_tool_use_id });
         // Claude Code refused the login it holds (expired past renewal, revoked): its message says so, as the API's error
         if (!m.parent_tool_use_id && m.error === 'authentication_failed') this.emit({ kind: 'loginFailed', text: texts.join('\n') });
         if (texts.length) { this.lastAnswer = texts.join('\n'); this.emit(Object.assign({ kind: 'text', text: this.lastAnswer }, m.parent_tool_use_id ? { sub: true } : {})); }
@@ -423,6 +466,7 @@ class ClaudeAgent {
         // as a turn of its own the moment this one ends. Its word decides when it gives one: running until it says idle
         this.running = this.pending > 1 || this.said === 'running';
         this.pending = Math.max(0, this.pending - 1);
+        this.limitLast = null;   // the next turn's refusal is another one
         this.emit({ kind: 'responded', at: Date.now() });   // the prompt cache is warm from now
         this._context();
         fastSaid(this, m);
@@ -435,13 +479,18 @@ class ClaudeAgent {
         // a turn Claude Code answered with an error of its own making (is_error: a session it won't continue, say) failed, in
         // its words, though it ran to its end
         const ok = m.subtype === 'success' && !m.is_error;
-        this.emit(Object.assign({ kind: 'result', ok, cost, costTurn, duration_ms: m.duration_ms, turns: m.num_turns, usage: m.usage && { input: m.usage.input_tokens, cache_read: m.usage.cache_read_input_tokens, cache_write: m.usage.cache_creation_input_tokens, output: m.usage.output_tokens }, error: ok ? undefined : m.result || (m.subtype !== 'success' ? m.subtype : undefined), at, session: m.session_id || this.sessionId }, models.length ? { models } : {}));
+        // a turn Claude Code began by itself, for work in the background that ended, and ended without asking the
+        // model: a tab of a group has nothing to show of it (note 232)
+        const unasked = ok && m.num_turns === 0 && !!m.origin && m.origin.kind === 'task-notification';
+        this.emit(Object.assign({ kind: 'result', ok, ...(unasked ? { unasked } : {}), cost, costTurn, duration_ms: m.duration_ms, turns: m.num_turns, usage: m.usage && { input: m.usage.input_tokens, cache_read: m.usage.cache_read_input_tokens, cache_write: m.usage.cache_creation_input_tokens, output: m.usage.output_tokens }, error: ok ? undefined : m.result || (m.subtype !== 'success' ? m.subtype : undefined), at, session: m.session_id || this.sessionId }, models.length ? { models } : {}));
         if (!this.running) this.emit({ kind: 'busy', busy: false });
         return;
       case 'system_commands': return;
-      case 'rate_limit_event':
-        if (m.rate_limit_info && m.rate_limit_info.status && m.rate_limit_info.status !== 'allowed') this.emit({ kind: 'status', text: 'rate limit: ' + m.rate_limit_info.status });
+      case 'rate_limit_event': {
+        const said = limitSaid(m.rate_limit_info);
+        if (said) { this.limitLast = said; this.emit({ kind: 'limit', ...said }); }
         return;
+      }
       default:
         return;
     }
@@ -453,37 +502,42 @@ class ClaudeAgent {
    * @param {{mime: string, data: string}[]} [images]  base64, placed before the text, where the model reads them best
    * @param {{text: string, tag?: string}} [shown]  what the transcript shows, when that differs (IDE context is attached to
    *   the message but not repeated in the transcript)
+   * @param {{qid?: string, unseen?: boolean}} [o]  `qid`: the bubble it has in the transcript already, a queued one
+   *   until a turn takes it up; `unseen`: the transcript isn't told of it (no `user` event)
+   * @returns {string} the id it goes under, which the conversation's file has too; '' when there is nothing to send
    */
-  send(text, images, shown) {
+  send(text, images, shown, { qid, unseen } = {}) {
     text = String(text || '');
     const pics = Array.isArray(images) ? images : [];
-    if (!text.trim() && !pics.length) return;
+    if (!text.trim() && !pics.length) return '';
     const queued = this.running;
-    // a queued message carries a uuid of perch's: Claude Code can be asked to drop it by that uuid while it waits, and says
-    // by it when a turn takes it up
-    const qid = queued ? randomUUID() : undefined;
+    // Claude Code can be asked to drop a queued message by its id, and says by it when a turn takes it up. The id is
+    // new each time, for a message sent again too: Claude Code passes over one whose id it has had before, without a
+    // word. So a queued message's bubble has an id of its own, which it keeps, and sentAs the one it went under last
+    const id = randomUUID(), bubble = qid || (queued && !unseen ? randomUUID() : '');
     this.pending++;
     this.running = true;
-    this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text, queued }, qid ? { qid } : {}, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}));
+    if (!unseen) this.emit(Object.assign({ kind: 'user', text: shown ? shown.text : text, queued }, bubble ? { qid: bubble } : {}, pics.length ? { images: pics.length } : {}, shown && shown.tag ? { tag: shown.tag } : {}, shown && shown.files ? { files: shown.files } : {}));
     this.emit({ kind: 'busy', busy: true });
     const content = pics.map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data } }));
     if (text.trim()) content.push({ type: 'text', text });
-    if (qid) this.waiting.push(qid);
-    this.queue.push(Object.assign({ type: 'user', session_id: this.sessionId || '', parent_tool_use_id: null, priority: queued ? 'next' : undefined, message: { role: 'user', content } }, qid ? { uuid: qid } : {}));
+    if (bubble) { this.waiting.push(bubble); this.sentAs.set(bubble, id); }
+    this.queue.push({ type: 'user', session_id: this.sessionId || '', parent_tool_use_id: null, priority: queued ? 'next' : undefined, message: { role: 'user', content }, uuid: id });
+    return id;
   }
 
   /**
-   * Take a queued message back before a turn takes it up: from perch's own input stream if Claude Code has not been handed
-   * it yet, else from Claude Code's queue (`cancel_async_message`, which Claude Code answers with whether it was still
-   * there). @returns {Promise<{ok: boolean, why?: 'taken'|'unsupported'}>} taken: a turn has taken it up already;
-   *   unsupported: this Claude Code cannot be asked, and the message stays queued
+   * Take a queued message back, by its bubble's id, before a turn takes it up: from perch's own input stream if Claude
+   * Code has not been handed it yet, else from Claude Code's queue (`cancel_async_message`, which Claude Code answers
+   * with whether it was still there). @returns {Promise<{ok: boolean, why?: 'taken'|'unsupported'}>} taken: a turn has
+   *   taken it up already; unsupported: this Claude Code cannot be asked, and the message stays queued
    */
   async unqueue(qid) {
     if (!this.waiting.includes(qid)) return { ok: false, why: 'taken' };
     let ok = false, why = 'taken';
-    const k = this.queue.items.findIndex((x) => x && x.uuid === qid);
+    const id = this.sentAs.get(qid), k = this.queue.items.findIndex((x) => x && x.uuid === id);
     if (k >= 0) { this.queue.items.splice(k, 1); ok = true; }
-    else if (this.query && typeof this.query.cancelAsyncMessage === 'function') { try { ok = !!(await this.query.cancelAsyncMessage(qid)); } catch (_) { why = 'unsupported'; } }
+    else if (this.query && typeof this.query.cancelAsyncMessage === 'function') { try { ok = !!(await this.query.cancelAsyncMessage(id)); } catch (_) { why = 'unsupported'; } }
     else why = 'unsupported';
     const i = this.waiting.indexOf(qid);
     if (i >= 0 && (ok || why === 'taken')) this.waiting.splice(i, 1);   // either way it waits no longer; an unsupported cancel leaves it waiting
@@ -585,6 +639,28 @@ class ClaudeAgent {
   }
 
   dispose() { this.queue.close(); this.abort.abort(); if (this.relay) { this.relay.stop(); this.relay = null; } this.dropSettings(); }
+}
+
+const EXIT_MS = 6000;   // the SDK kills its process 5 s after telling it to end
+/**
+ * The process of the SDK's `query` has exited, or was given EXIT_MS to, which `trace` is told, as the conversation may
+ * lose something then. The SDK itself waits for it 2 s, and one told to end in the middle of an answer can write to its
+ * session's file for longer (note 232). It gives the process no public name: where there is none to see, nothing is
+ * waited for.
+ */
+async function exited(query, trace = () => {}) {
+  const child = query && query.transport && query.transport.process;
+  if (!child || child.exitCode != null || child.signalCode != null) return;
+  let timer;
+  await new Promise((resolve) => {
+    timer = setTimeout(() => {
+      trace(`its process hasn't exited ${EXIT_MS / 1000} s after its last message; nothing waits for it any longer`);
+      resolve();
+    }, EXIT_MS);
+    if (timer.unref) timer.unref();
+    child.once('exit', resolve);
+  });
+  clearTimeout(timer);
 }
 
 /**
@@ -1054,5 +1130,10 @@ function headlessLaunch(opts, baseUrl, inherited = process.env) {
  */
 const OWNER_REFUSAL = /This session belongs to another account/;
 function isOwnerRefusal(text) { return typeof text === 'string' && OWNER_REFUSAL.test(text); }
+/**
+ * Whether an agent's event is its org's refusal of another account's session: an error, when Claude Code's run ends on
+ * it, or the turn's failed result, when it goes on.
+ */
+function ownerRefused(ev) { return (ev.kind === 'error' && isOwnerRefusal(ev.text)) || (ev.kind === 'result' && !ev.ok && isOwnerRefusal(ev.error)); }
 
-module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly, secretHooks, launchSettings, mergeSettings, headlessLaunch, processEnv, OWNER_REFUSAL, isOwnerRefusal };
+module.exports = { ClaudeAgent, AsyncQueue, permissionResult, resolveGatewayTarget, personOnly, secretHooks, launchSettings, mergeSettings, headlessLaunch, processEnv, OWNER_REFUSAL, isOwnerRefusal, ownerRefused };

@@ -3,6 +3,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
 const { createChecker } = require('../src/checker');
 const { createStore } = require('../src/store');
+const { createServerClock } = require('../src/serverClock');
 const { ruleSubject } = require('../src/rules');
 
 const MIN = 60000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
@@ -45,17 +46,31 @@ function fakeMail() {
     return Object.assign({ changed: [], removed: [], deltaLink: 'delta-next' }, next);
   };
   m.headers = async (id) => { m.calls.headers.push(id); if (m.hooks.headers) await m.hooks.headers(id); return m.headerMap[id] || []; };
-  m.sentSince = async (when) => { m.calls.sentSince.push(when); if (m.hooks.sentSince) await m.hooks.sentSince(when); return m.sent; };
+  m.sentSince = async (when) => {
+    m.calls.sentSince.push(when);
+    if (m.hooks.sentSince) await m.hooks.sentSince(when);
+    return m.sent.filter((s) => Date.parse(s.sentDateTime) >= Date.parse(when));
+  };
   return m;
 }
 const expired = () => Object.assign(new Error('The delta link has expired'), { name: 'DeltaExpired' });
 
-function setup() {
-  const clock = { t: T0, now: () => clock.t };
+/** `clock.t` is the time at Microsoft, and `clock.off` how far this computer's clock is ahead of it. Each of the mail's
+ *  answers tells the time there, as in graph.js. */
+function setup({ off = 0 } = {}) {
+  const clock = { t: T0, off, now: () => clock.t + clock.off };
+  const site = createServerClock({ now: clock.now });
   const store = createStore({ dir: tmp(), now: clock.now, watch: () => ({ close() {} }) });
   store.account('u1');
   const mail = fakeMail();
-  const checker = createChecker({ mail, store, now: clock.now, log: () => {} });
+  for (const what of ['me', 'inboxDelta', 'headers', 'sentSince']) {
+    const ask = mail[what];
+    mail[what] = async (...a) => {
+      const askedAt = clock.now();
+      try { return await ask(...a); } finally { site.heard(new Date(clock.t).toUTCString(), askedAt); }
+    };
+  }
+  const checker = createChecker({ mail, store, now: clock.now, siteNow: site.now, log: () => {} });
   const byId = () => Object.fromEntries(store.emails().map((r) => [r.id, r]));
   const states = () => Object.fromEntries(store.emails().map((r) => [r.id, r.state]));
   return { clock, store, mail, checker, byId, states };
@@ -148,7 +163,7 @@ test('a new email on an answered thread counts on its own', async () => {
   const first = msg('first', { conversationId: 'conv-x', receivedDateTime: iso(T0 - 3 * HOUR) });
   mail.deltas.push({ changed: [first] });
   await checker.check();
-  mail.sent = [sentMsg('conv-x', T0 - 2 * HOUR)];
+  mail.sent = [sentMsg('conv-x', T0 + MIN / 2)];
   clock.t += 2 * MIN;
   mail.deltas.push({});
   await checker.check();
@@ -245,7 +260,8 @@ test('an expired delta link starts from an hour before the last check when that 
     await checker.check();
     assert.deepStrictEqual(mail.calls.delta[1], { since: iso(T0 - 4 * HOUR) });
 
-    store.setCheck({ since: iso(T0 - 7 * DAY), deltaLink: 'l', lastChecked: T0 - 6 * DAY - 23 * HOUR, sentUntil: T0 });
+    const long = T0 - 6 * DAY - 23 * HOUR;
+    store.setCheck({ since: iso(T0 - 7 * DAY), deltaLink: 'l', lastChecked: long, sentUntil: long });
     mail.deltas.push(expired(), { changed: [] });
     await checker.check({ force: true });
     assert.deepStrictEqual(mail.calls.delta[3], { since: iso(T0 - 7 * DAY) }, 'not before since');
@@ -294,7 +310,7 @@ test('a check does not undo a clear made while it ran', async () => {
   const a = msg('a', { receivedDateTime: iso(T0 - 3 * HOUR) });
   store.put(recordOf(a));
   store.setCheck({ since: iso(T0 - 7 * DAY), deltaLink: 'd', lastChecked: T0 - 2 * MIN, sentUntil: T0 - 2 * MIN });
-  mail.sent = [sentMsg(a.conversationId, T0 - HOUR)];
+  mail.sent = [sentMsg(a.conversationId, T0 - MIN)];
   mail.hooks.sentSince = async () => { store.clear(a.conversationId); };
   mail.deltas.push({});
   await checker.check();
@@ -330,6 +346,112 @@ test('a failed check keeps what it wrote, leaves the delta link, and asks for hi
   assert.deepStrictEqual(mail.calls.delta.at(-1), { deltaLink: 'd' });
   assert.deepStrictEqual(states(), { a: 'counting' });
   assert.strictEqual(mail.calls.me, 2, 'asked once more, then kept');
+});
+
+// ---- a computer's clock that is off (note 320): what is compared with Microsoft's times goes by the time there, which its
+// answers tell; when a check was made, for the line he reads and the skip, by this computer's
+
+test('an email he answers elsewhere is answered at the next check, however far off the clock is', async () => {
+  for (const off of [6 * MIN, 3 * HOUR, -3 * HOUR]) {
+    const { clock, store, mail, checker, states } = setup({ off });
+    mail.deltas.push({ changed: [msg('a')] }, {});
+    await checker.check();
+    clock.t += 2 * MIN;
+    mail.sent = [sentMsg('conv-a', T0 + MIN / 2)];
+    assert.strictEqual(await checker.check(), 'checked');
+    assert.deepStrictEqual(states(), { a: 'answered' }, 'off by ' + off);
+    assert.deepStrictEqual(mail.calls.sentSince, [iso(T0 - HOUR), iso(T0 - 5 * MIN)]);
+    const { lastChecked, sentUntil } = store.check();
+    assert.deepStrictEqual([lastChecked, sentUntil], [T0 + 2 * MIN + off, T0 + 2 * MIN]);
+  }
+});
+
+test("a clock set forward since the last check is put right by this one's own answers", async () => {
+  const { clock, store, mail, checker, states } = setup();
+  mail.deltas.push({ changed: [msg('a')] }, {}, {});
+  await checker.check();
+  clock.t += 2 * MIN; clock.off = 3 * HOUR;
+  await checker.check();
+  assert.strictEqual(store.check().sentUntil, T0 + 2 * MIN);
+  clock.t += 2 * MIN;
+  mail.sent = [sentMsg('conv-a', T0 + 3 * MIN)];
+  await checker.check();
+  assert.deepStrictEqual(states(), { a: 'answered' });
+});
+
+test('an answer that goes while Sent Items is being read is read by the next check', async () => {
+  const { clock, mail, checker, states } = setup();
+  mail.deltas.push({ changed: [msg('a')] }, {});
+  mail.hooks.sentSince = async () => { clock.t += 10 * MIN; };   // weeks of mail, page by page
+  await checker.check();
+  mail.hooks.sentSince = null;
+  mail.sent = [sentMsg('conv-a', T0 + MIN)];
+  clock.t += 2 * MIN;
+  await checker.check();
+  assert.deepStrictEqual(states(), { a: 'answered' });
+});
+
+test('the first check looks back 7 days from the time at Microsoft', async () => {
+  for (const off of [2 * DAY, -2 * DAY]) {
+    const { store, mail, checker } = setup({ off });
+    await checker.check();
+    assert.deepStrictEqual(mail.calls.delta, [{ since: iso(T0 - 7 * DAY) }], 'off by ' + off);
+    assert.strictEqual(store.check().since, iso(T0 - 7 * DAY));
+  }
+});
+
+test('a check made later than now, by a clock put right since, holds up no other', async () => {
+  const { store, mail, checker } = setup();
+  const madeAt = (t) => store.setCheck({ since: iso(T0 - 7 * DAY), deltaLink: 'd', lastChecked: t, sentUntil: t });
+  madeAt(T0 + MIN - 1);
+  assert.strictEqual(await checker.check(), 'skipped', 'less than a minute either way is the same moment');
+  for (const t of [T0 + MIN, T0 + 3 * HOUR]) {
+    madeAt(t);
+    assert.strictEqual(await checker.check(), 'checked');
+    assert.strictEqual(store.check().lastChecked, T0);
+  }
+  assert.strictEqual(mail.calls.delta.length, 2);
+});
+
+// A clock that was off, an older version's say, left the last check's time later than now, or there is none: how long ago
+// it was isn't known.
+test('Sent Items is read from the oldest email that counts when the last check has no time, or one still to come', async () => {
+  for (const sentUntil of [undefined, T0 + 1000, T0 + 3 * HOUR]) {
+    for (const [older, old] of [['a', 'b'], ['b', 'a']]) {   // whichever of them the store reads first
+      const { store, mail, checker, states } = setup();
+      store.put(recordOf(msg(older, { receivedDateTime: iso(T0 - 6 * DAY) })));
+      store.put(recordOf(msg(old, { receivedDateTime: iso(T0 - 3 * DAY) })));
+      store.setCheck({ since: iso(T0 - 7 * DAY), deltaLink: 'd', lastChecked: T0 - 2 * MIN, sentUntil });
+      mail.sent = [sentMsg('conv-' + older, T0 - 5 * DAY)];
+      mail.deltas.push({ changed: [msg('fresh')] });   // one that starts counting reads no less
+      await checker.check();
+      assert.deepStrictEqual(mail.calls.sentSince, [iso(T0 - 6 * DAY)], String(sentUntil));
+      assert.deepStrictEqual(states(), { [older]: 'answered', [old]: 'counting', fresh: 'counting' });
+      assert.strictEqual(store.check().sentUntil, T0);
+    }
+  }
+});
+
+test("an expired delta link goes by the last check's time at Microsoft; with none, or one still to come, 7 days back", async () => {
+  const read = async ({ off = 0, counting, since, lastChecked, sentUntil }) => {
+    const { store, mail, checker } = setup({ off });
+    if (counting) store.put(recordOf(msg('x', { receivedDateTime: iso(counting) })));
+    store.setCheck({ since: iso(since), deltaLink: 'l', lastChecked, sentUntil });
+    mail.deltas.push(expired(), {});
+    await checker.check({ force: true });
+    return mail.calls.delta[1].since;
+  };
+  const LONG = T0 - 30 * DAY;
+  for (const off of [2 * HOUR, -2 * HOUR]) {
+    assert.strictEqual(await read({ off, since: LONG, lastChecked: T0 - 3 * HOUR + off, sentUntil: T0 - 3 * HOUR }), iso(T0 - 4 * HOUR));
+  }
+  for (const sentUntil of [undefined, T0 + HOUR, T0 + 3 * HOUR]) {   // still to come at Microsoft, whatever this clock says
+    const last = { off: 2 * HOUR, lastChecked: T0 + 3 * HOUR, sentUntil };
+    assert.strictEqual(await read({ ...last, since: LONG }), iso(T0 - 7 * DAY));
+    assert.strictEqual(await read({ ...last, since: LONG, counting: T0 - 2 * HOUR }), iso(T0 - 7 * DAY));
+    assert.strictEqual(await read({ ...last, since: LONG, counting: T0 - 9 * DAY }), iso(T0 - 9 * DAY), 'or the oldest email that counts');
+    assert.strictEqual(await read({ ...last, since: T0 - 3 * DAY }), iso(T0 - 3 * DAY), 'never before since');
+  }
 });
 
 test('a message with no sender name keeps an empty name', async () => {

@@ -34,6 +34,7 @@ rules name, and a PR merges by itself only when both checks pass.
 | [Which file does what](#files) | |
 | [The flows](#flows) | Three diagrams |
 | [The dependency audit](#dependency-audit) | npm audit at a PR's base and head; it fails only on what the PR adds |
+| [Dependabot's PRs](#dependabot) | GitHub's own PR for an alert: asks for Sean's review, read as any, tested here, merged by hand; on since 2026-12-26 |
 | [My calls](#calls) | Every decision here that is not Sean's |
 | [Decided for the build](#builder) | What the build settled |
 | [Known limits](#limits) | |
@@ -418,6 +419,8 @@ here.
   - Merge: `contents: write`, `pull-requests: write`, `checks: read`; runs `merge.js` when Review said so.
 - `.github/workflows/secret-scan.yml`: TruffleHog only; it lost its Merge job, and its opening comment says where
   merging went.
+- `.github/CODEOWNERS`: whose review GitHub asks for as a PR opens ([Dependabot's PRs](#dependabot)); not part of the
+  review, though its test, `codeowners.test.js`, is with the review's.
 - `.github/security-review/review.js`: the Review job's script: reads the PR, runs the word check, counts tokens, asks
   the model part by part, posts the comment and the status, signs in with the OIDC token. It never lets a PR of
   Dependabot's, or one that changes `.github/`, merge by itself ([Dependabot's PRs](#dependabot)).
@@ -617,6 +620,20 @@ How a PR that GitHub's Dependabot opens on awp gets in. Built on the branch `dep
   *(my call)*: the review that runs is main's copy, and before this it merges by itself a PR that changes only a
   lockfile, when it finds nothing. An alert's "Create Dependabot security update" button waits until then too, as it
   opens the same PR.
+- **On since 2026-12-26.** An alert of 2026-12-22 had no PR, as the security updates were still off: "there's a
+  vulnerablity in awp project, didn't we say that we will make a PR request for that?", then "turn it on" *(Sean)*. Done
+  with GitHub's API (`PUT /repos/agenticworks-cloud/awp/automated-security-fixes`), and the alert had its PR, #48, 90
+  seconds later. Grouping is a switch of its own on the settings page, for Sean to turn on; without it each package's
+  fix comes in a PR of its own.
+- **It asks for Sean's review** (2026-12-26), so that he sees it in Agentic Works: "can we show the dependabot PR on
+  agentic works's PRs window?", then "actually, maybe to the needs me folder" *(Sean)*. That is Needs you in the Repos
+  sidebar ([note 512](512-repos.review-requests.md)), which lists a PR that asks for his review by name, whoever
+  opened it. So awp asks, and the folder needs no rule for Dependabot: `.github/CODEOWNERS` names him for every file
+  *(Sean: "yes", to my suggestion)*. GitHub asks a code owner as a PR opens, and nobody on a PR of their own, so here
+  only Dependabot's ask. It reads the file from main, on GitHub: #48 was open before it, and was asked by hand. No merge
+  waits for the review, as main's ruleset requires no approval. A rule in the folder, by repository, would have brought
+  in hundreds: the repositories checked out on his machine had 383 PRs of Dependabot's open that day. Built on branch
+  `dependabot-note`, from local main at `7ad32cac`, merged locally into main in `5ff4216f` and included in 1.1.60.
 - **Reviewed, never merged by itself.** GitHub gives a `pull_request_target` run on a PR of Dependabot's into main the
   secrets and the token any PR's run gets: only a PR whose base branch Dependabot made runs read-only
   ([GitHub's docs](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-on-actions)),
@@ -628,7 +645,9 @@ How a PR that GitHub's Dependabot opens on awp gets in. Built on the branch `dep
   can't run fails it as any other, and the comment, after that outcome's advice, still says how to test it, as nobody
   has *(my call)*. TruffleHog and the dependency audit run on it as on any PR. The branch's first commit took GitHub
   to give these runs no secrets, and gave such a PR a job of its own, unreviewed, with Check main started after its
-  merge; the code review of that build found the docs said otherwise, and its second commit took all that out.
+  merge; the code review of that build found the docs said otherwise, and its second commit took all that out. #48
+  showed the docs right: the review signed in, the model read the PR, its status passed, its comment said to test it,
+  and nothing merged.
 - **Merging it.** Sean, or a session for him, runs the tests on its branch here, as its comment says. First the new
   versions' dates, as `make deps` runs their install scripts on this machine: `npm view <package> time` gives them
   (the week-old rule, below). Then `make deps`, so the tests run on the new packages rather than the ones installed
@@ -645,10 +664,17 @@ How a PR that GitHub's Dependabot opens on awp gets in. Built on the branch `dep
   PR's head, so Publish carries the merge out on its push, as it does a PR that changes `.github/`
   ([note 910](910-repo.going-public.md#publish)). A session then pulls awp's main into local main, so the next work
   lands on top of it.
-- **The week-old rule** ([The dependency audit](#dependency-audit)) isn't Dependabot's: a security update takes the
-  lowest version that fixes the advisory, however new it is, and Dependabot's cooldown is for version updates only.
-  When the root's or `.github/security-review`'s lockfile changes, Sean waits until each new version is a week old
-  before he merges it, or merges knowing; the comment says so.
+- **The week-old rule** ([The dependency audit](#dependency-audit)) isn't Dependabot's, and what it takes can be days
+  old:
+  - for a package that our `package.json` names, the lowest version that fixes the advisory;
+  - for one that only another package brings in, the newest its parents' ranges allow, as npm can't be told a version
+    for it. #48 took `hono` from 4.13.21 to 4.13.28, four days old, though 4.13.26, two weeks old, has the fix.
+
+  No setting of ours changes that: Dependabot's cooldown is for version updates only, and for a security update it
+  turns npm's own `min-release-age` off. (Read in its source on 2026-12-26: `update_checker.rb` and
+  `update_checker/subdependency_version_resolver.rb`, in dependabot-core's `npm_and_yarn`.) When the root's or
+  `.github/security-review`'s lockfile changes, Sean waits until each new version is a week old before he merges it, or
+  merges knowing; the comment says so.
 - **What it costs.** Dependabot's own runs are free. Each run of the review on its PRs is one review by the model, of
   a lockfile's lines mostly: when Dependabot opens the PR, and again each time it pushes to it, as when it rebases the
   PR on a newer main. Actions bills each job by the minute, rounded up, so the review, TruffleHog and the audit count
@@ -658,6 +684,7 @@ How a PR that GitHub's Dependabot opens on awp gets in. Built on the branch `dep
 Dependabot    GitHub                        Sean                          Publish
   |             |                             |                             |
   |-- a PR ---->|                             |                             |
+  |             |-- asks for his review ----->|                             |
   |             | [the review reads it, the model too: passes, merges nothing]
   |             |-- its comment: test it ---->|                             |
   |             |                             | [the dates; make deps; make test]
@@ -906,10 +933,11 @@ Settled with the build, all *(my calls)*:
 - `make deps` and `make test` cover npm's lockfiles only: a PR of Dependabot's that changes a Python requirement
   (`parts/agents/codeindex/requirements.txt`, `parts/agents/voice/requirements.txt`) is tested by nothing here, short
   of trying that part by hand.
-- Not seen live yet: that GitHub gives the review's run on a PR of Dependabot's its secrets and OIDC, as its docs say
-  of the secrets. If it doesn't, the review can't run and fails, with a comment saying so, or with no comment or
-  status at all if the token is read-only too; nothing merges by itself either way, and Publish stops at Sean's merge
-  by hand until Check main passes it or `allow` names it. The first PR of Dependabot's shows which.
+- Not seen live yet: Publish carrying out Sean's merge of a PR of Dependabot's, and `.github/CODEOWNERS` asking for his
+  review on one.
+- A PR of Dependabot's asks for his review as it opens, before its versions are a week old and before its tests have
+  run: that it asks doesn't say it is ready to merge.
+- GitHub goes by `CODEOWNERS` in a private repository only on a paid plan, such as the Team plan the organization is on.
 - The week-old rule doesn't hold for a PR of Dependabot's: a fix less than a week old can reach the root's lockfile,
   which the .vsix carries, or `.github/security-review`'s, which runs beside the review's secrets, if Sean merges it
   before then.

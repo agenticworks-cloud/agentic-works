@@ -9,7 +9,7 @@ One VS Code extension with six parts:
 - **Jira & Confluence**: tickets and pages in tabs, with the space tree and your own work in the sidebar.
 - **PRs**: your open pull requests in a panel tab, with their checks and reviews, and the chat that made each one.
 - **Repos**: your GitHub accounts' repos in the sidebar, to browse on GitHub, check out where you keep them, and pull
-  and push as the account they belong to.
+  and push as the account they belong to. Above them, the pull requests that need you and those asking for your review.
 
 Agents (the Perch icon), Teams, Email, Jira & Confluence and Repos (the GitHub icon) each have their own icon in the
 activity bar; PRs is a tab in the bottom panel. Each part but Email was a separate extension before (Perch, chirp,
@@ -97,6 +97,10 @@ A part that fails to start is reported once and left off; the others keep workin
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
 **Pull Requests: …** and **Repos: …**.
+
+**Needs you**, the list of what waits on you in a part's side bar, has switches of its own. The **Rules** tab of the AI
+sidebar has one for each of Agentic Works' rules that put something in that list in Teams, Email, Jira, Confluence and
+Repos, and one for each rule the AI goes by ([note 613](docs/notes/613-needs-you.rule-switches.md)).
 
 The first section also has `agenticWorks.sideBar.keep`, off by default. VS Code hides the side bar when its edge is
 dragged under the minimum width, and the window then starts without it until you press Ctrl+B. With the setting on,
@@ -279,14 +283,17 @@ files. Required keys are marked **required**.
   the most words a topic may have, a whole number from 2 to 12 (4 by default). Both are optional, and both are added
   after Agentic Works' own question to the small model that names the topic; where they disagree, the company's wins.
   A person can give a tab its own rule by telling the tab, and Agentic Works' `agentic-works-topic` skill saves it.
-  The tab's rule comes after the company's and wins over it, and so do its `words`. The AI sidebar's Rules tab lists
-  the rules for the tab in front. A bad value is dropped with a note, as `jira`'s is.
+  The tab's rule comes after the company's and wins over it, and so do its `words`. A person can leave the company's
+  rule out with the setting `agents.topic.companyRule`. The AI sidebar's Rules tab lists the rules for the tab in front,
+  each with a switch. A bad value is dropped with a note, as `jira`'s is.
 - `needsYou` (optional): what in Teams and Email matters to the company's people and what doesn't, in words. Its
   `rule` is text of 1 to 1,000 characters, such as `"All-hands mail never needs a reply."`, and the small model that
   writes Needs you's TL;DRs, and moves what asks nothing to Not for you, goes by it. It brings in nothing that Needs you
   leaves out, and in Teams a question, and a one-to-one you haven't read, stay up whatever it says. A person can have a
   rule of their own by telling any tab, and Agentic Works' `agentic-works-needs-you` skill saves it: it comes after the
-  company's and wins over it. The AI sidebar's Rules tab lists both. A bad value is dropped with a note, as `jira`'s is.
+  company's and wins over it. A person can leave the company's rule out with the setting
+  `agents.needsYouTldr.companyRule`. The AI sidebar's Rules tab lists both, each with a switch. A bad value is dropped
+  with a note, as `jira`'s is.
   Its design: [note 612](docs/notes/612-needs-you.in-your-own-words.md).
 - `mcpServers` (optional): a list of servers with distinct ids, each `{ id, name, about, register, connect }`.
   - `id` (**required**): letters, digits, `_` or `-`. `name` and `about` (**required**): strings.

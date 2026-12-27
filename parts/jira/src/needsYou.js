@@ -10,6 +10,7 @@ const MOVED_MAX = 50;
 const DROPPED_MAX = 50;
 const ANSWERED_MAX = 50;
 const BADGE_NAMES = 3;
+const NONE_OFF = new Set();
 // closed: a ticket he reported, closed or resolved by anyone else, automation too (Sean, 2026-12-22)
 const FACTS = ['mention', 'assigned', 'comment', 'closed'];
 // becameAt: when the ticket last became his, from a real history read only (never moved forward to a read's since);
@@ -319,14 +320,17 @@ function hideRecord(r, hide) {
 const newestReason = (reasons) => reasons.reduce((a, x) => (!a || ms(x.fact.time) > ms(a.fact.time) ? x : a), null);
 
 /** Why a record is a row: the newest of its reasons (reasonsOf), or null. */
-function reasonOf(r) { return newestReason(reasonsOf(r)); }
+function reasonOf(r, off) { return newestReason(reasonsOf(r, off)); }
 
-/** Each reason a record is a row for: not yet answered, cleared or lost. */
-function reasonsOf(r) {
+/** Each reason a record is a row for: not yet answered, cleared or lost, and its rule not in `off` (switches.js). What
+ *  he has answered goes by the record, whatever is off. */
+function reasonsOf(r, off = NONE_OFF) {
   const base = later(r.clearedAt, r.lostAt);
   const reasons = [];
-  if (after(r.mention, later(base, r.myComment))) reasons.push({ why: 'mention', fact: r.mention });
-  if (r.kind !== 'conf' && after(r.assigned, later(base, later(r.myMove, r.myComment)))
+  if (!off.has(r.kind === 'conf' ? 'pageMentions' : 'mentions') && after(r.mention, later(base, r.myComment))) {
+    reasons.push({ why: 'mention', fact: r.mention });
+  }
+  if (!off.has('assigned') && r.kind !== 'conf' && after(r.assigned, later(base, later(r.myMove, r.myComment)))
     && !after({ time: r.awayAt }, r.assigned.time)) reasons.push({ why: 'assigned', fact: r.assigned });
   const ours = r.kind === 'conf' ? !!r.own : !!r.mineAt && (!r.awayAt || ms(r.mineAt) > ms(r.awayAt));
   // a comment made before the ticket last became his isn't one on his ticket (becameAt unknown: since the read's since)
@@ -336,7 +340,7 @@ function reasonsOf(r) {
   const toReporter = (f) => r.kind !== 'conf' && r.reported === true && !!f && (!r.reporterAt || ms(f.time) >= ms(r.reporterAt));
   const closed = toReporter(r.closed) ? r.closed : null;
   // a close is answered by any move of his (a reopen, a comment) and ended by a reopen by anyone
-  if (after(closed, later(base, later(r.myMove, r.reopenAt)))) reasons.push({ why: 'closed', fact: closed });
+  if (!off.has('reported') && after(closed, later(base, later(r.myMove, r.reopenAt)))) reasons.push({ why: 'closed', fact: closed });
   // the comment the assigner or the closer made with it is that row's text, not a row of its own, while that row is the
   // one in front. A move of his then answers the two together: the next read of the history takes the comment out
   // (ticketFacts), and until then it is no row here, by the same rule and what the record knows
@@ -345,7 +349,9 @@ function reasonsOf(r) {
   const made = [{ fact: r.assigned, ends: [r.awayAt] }, { fact: closed, ends: [r.reopenAt] }].filter((x) => after(x.fact, over));
   const isAnswered = answeredBy((r.moved || []).concat(r.myMove || []), made, [].concat(r.mention || []));
   const itsText = (c) => !!front && front.why !== 'mention' && madeWith(c, front.fact);
-  if (after(r.comment, later(base, r.myComment)) && ((ours && sinceHis(r.comment)) || toReporter(r.comment))
+  const onHis = () => !off.has(r.kind === 'conf' ? 'pageComments' : 'comments') && ours && sinceHis(r.comment);
+  const onReported = () => !off.has('reported') && toReporter(r.comment);
+  if (after(r.comment, later(base, r.myComment)) && (onHis() || onReported())
     && !itsText(r.comment) && !isAnswered(r.comment)) reasons.push({ why: 'comment', fact: r.comment });
   return reasons;
 }
@@ -389,12 +395,12 @@ function mentionOver(r, hit, found) {
 }
 
 /** The rows, newest first. Confluence's only while it is on. `upTo`: how far Clear goes on a row that shows what was said
- *  with a close or an assignment, the later of the two; on any other, its `time`. */
-function rowsOf(records, { confluenceOn }) {
+ *  with a close or an assignment, the later of the two; on any other, its `time`. `off`: the rules switched off. */
+function rowsOf(records, { confluenceOn, off }) {
   const rows = [];
   for (const r of records) {
     if (r.kind === 'conf' && !confluenceOn) continue;
-    const w = reasonOf(r);
+    const w = reasonOf(r, off);
     if (!w) continue;
     const f = w.fact;
     const row = { key: r.key, kind: r.kind, id: r.id, title: r.title, url: r.url, why: w.why, by: f.by, avatar: f.avatar, text: f.text, where: f.where, time: f.time };

@@ -44,7 +44,7 @@ function graph(world) {
   /** A page of a newest-first list, `top` long from `skip`, with Graph's link to the next page when there is more. */
   const page = (all, path, top, skip) => Object.assign({ value: all.slice(skip, skip + top) },
     skip + top < all.length ? { '@odata.nextLink': `https://graph.microsoft.com/v1.0${path}&$skip=${skip + top}` } : {});
-  const fetch = async (url, init) => {
+  const answer = async (url, init) => {
     if (String(url).startsWith('https://login.microsoftonline.com/')) return login(world, url, init, calls);
     const u = new URL(url);
     const auth = (init.headers || {}).Authorization;
@@ -150,6 +150,12 @@ function graph(world) {
     m = /^\/chats\/([^/?]+)$/.exec(p);
     if (m && init.method === 'GET') { const c = (world.chats || []).concat(world.meetingChats || []).find((x) => x.id === m[1]); return c ? ok(c) : new Response('{}', { status: 404 }); }
     return new Response('{}', { status: 404 });
+  };
+  /** world.dated: its answers say what time it is there, as Graph's do; a new message has that time too (new Date()). */
+  const fetch = async (url, init) => {
+    const res = await answer(url, init);
+    if (world.dated) res.headers.set('date', new Date().toUTCString());
+    return res;
   };
   fetch.calls = calls;
   return fetch;
@@ -1568,6 +1574,94 @@ test('Count Every New Message sets the setting for the user, and the rows follow
   assert.deepStrictEqual([ui.updates.at(-1), keys(view)], [['teams.needsYou.mentionsOnly', true, 1], []]);
 });
 
+// ---- the switches of Needs you's rules (note 613)
+const RULE_KEYS = ['oneToOne', 'groupMentions', 'channelMentions'].map((k) => `teams.needsYou.${k}`);
+const ruleSwitchesGone = () => { for (const k of RULE_KEYS) delete ui.config[k]; };
+/** What the window wrote to Microsoft: every request but a read, a search and a sign-in's. */
+const graphWrites = (h) => h.fetch.calls.filter((c) => (c.method || 'GET') !== 'GET' && c.path !== '/search/query' && !c.path.startsWith('login:'));
+
+test('one-to-one chats off and on again: the row, the badge, the TL;DR and the list follow, and the chat stays as it was', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const agents = agentsStandIn();
+  try {
+    const last = msg('m1', 'b', at('11:00'), 'Can you look?');
+    const world = { chats: [one('d1', last)], messages: { d1: [last] } };
+    ui.config['teams.needsYou.oneToOne'] = false;
+    const h = start(world, { now: nowAt }); const view = ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('Nothing needs you.')); await settle(60);
+    assert.deepStrictEqual([keys(view), agents.calls.length], [[], 0], 'no run for a row that is switched off');
+    ui.setConfig('teams.needsYou.oneToOne', true);
+    await until(() => tldrIn(h, 'chat:d1'));
+    assert.strictEqual(agents.calls.length, 1, 'its run, with no poll');
+    assert.deepStrictEqual(graphWrites(h), []);
+    // while it is unread: its own line is bold, off as on
+    const bold = () => lastState(view).chats.map((r) => [r.id, r.unread]);
+    for (const value of [true, false, true]) {
+      ui.setConfig('teams.needsYou.oneToOne', value); await settle(60);
+      assert.deepStrictEqual(bold(), [['d1', true]], `the switch: ${value}`);
+    }
+    await openTab(h, 'd1');   // which marks the chat read
+    const copy = () => fs.readFileSync(h.api.mirror.pathFor('d1'), 'utf8');
+    await until(() => copy().includes('TL;DR')); await settle(60);
+    const was = bold(), written = graphWrites(h).length;
+    assert.deepStrictEqual([keys(view), needsOf(view).off, badge().value], [['chat:d1'], null, 1]);
+    assert.ok(!listOf(h).includes('Switched off'));
+    ui.setConfig('teams.needsYou.oneToOne', false); await settle(60);
+    assert.deepStrictEqual([keys(view), needsOf(view).off.line, badge().value, bold()], [[], '1 rule off', 0, was]);
+    assert.ok(listOf(h).includes('\n# Switched off: one-to-one chats\n'), listOf(h));
+    assert.ok(!copy().includes('TL;DR'), "Ask's and the copy's TL;DR goes with the row");
+    ui.setConfig('teams.needsYou.oneToOne', true); await settle(60);
+    assert.deepStrictEqual([keys(view), needsOf(view).off, badge().value], [['chat:d1'], null, 1]);
+    assert.ok(copy().includes('TL;DR'));
+    assert.strictEqual(graphWrites(h).length, written, 'the switch writes nothing to Teams');
+  } finally { agents.off(); ruleSwitchesGone(); }
+});
+
+test('both group rules off: the heading leaves out "mentions only"; with every new message on, it says so', async () => {
+  ui.focused = true;
+  try {
+    const h = start({ chats: [] }, { configDir: folderWith([]), memento: await cachedMe() }); const view = ui.resolveSidebar(); await settle();
+    const said = () => [needsOf(view).noGroups, needsOf(view).mentionsOnly];
+    assert.deepStrictEqual(said(), [false, true]);
+    ui.setConfig('teams.needsYou.oneToOne', false); await settle();
+    assert.deepStrictEqual(said(), [false, true], "another rule's switch");
+    ui.setConfig('teams.needsYou.groupMentions', false); await settle();
+    assert.deepStrictEqual(said(), [true, true]);
+    assert.strictEqual(needsOf(view).off.line, '2 rules off');
+    const list = listOf(h);
+    assert.ok(list.includes('\n# Switched off: one-to-one chats, @mentions of you in group chats\n'), list);
+    ui.setConfig('teams.needsYou.mentionsOnly', false); await settle();
+    assert.deepStrictEqual(said(), [false, false]);
+  } finally { ruleSwitchesGone(); }
+});
+
+test("the channels' rule off is said only while channels are on", async () => {
+  ui.focused = true;
+  try {
+    ui.config['teams.needsYou.channelMentions'] = false;
+    for (const on of [true, false]) {
+      const w = channelWorld();
+      if (!on) w.fail = (p) => (p === '/me/joinedTeams' ? new Response('{}', { status: 403 }) : undefined);
+      const h = start(w, { now: at18 }); const view = ui.resolveSidebar(); await until(() => listOf(h)); await settle(60);
+      assert.strictEqual(lastState(view).channels, on ? 'enabled' : 'forbidden');
+      assert.deepStrictEqual([needsOf(view).off && needsOf(view).off.line, listOf(h).includes('# Switched off: @mentions of you in channels')], on ? ['1 rule off', true] : [null, false]);
+    }
+  } finally { ruleSwitchesGone(); }
+});
+
+test('Count Mentions Only switches the @mentions of group chats on too, when they are off; Count Every New Message leaves them', async () => {
+  ui.focused = true;
+  try {
+    start({ chats: [] }, { configDir: folderWith([]), memento: await cachedMe(), mentionsOnly: false }); ui.resolveSidebar(); await settle();
+    const written = async (name = 'countMentionsOnly') => { const from = ui.updates.length; await ui.commands['chirp.' + name](); await settle(); return ui.updates.slice(from); };
+    assert.deepStrictEqual(await written(), [['teams.needsYou.mentionsOnly', true, 1]]);
+    ui.setConfig('teams.needsYou.groupMentions', false);
+    assert.deepStrictEqual(await written(), [['teams.needsYou.groupMentions', true, 1], ['teams.needsYou.mentionsOnly', true, 1]]);
+    ui.setConfig('teams.needsYou.groupMentions', false);
+    assert.deepStrictEqual(await written('countEveryMessage'), [['teams.needsYou.mentionsOnly', false, 1]]);
+  } finally { ruleSwitchesGone(); }
+});
+
 // ---- channel mentions (Task 13), and in Needs you (note 620)
 const CHAN_KEY = `channel:${TEAM}/${CHAN}`;
 const at18 = () => Date.parse('2026-11-18T12:00:00Z');
@@ -2424,6 +2518,77 @@ test('a message nobody heard of since its page went: looked for in the chat, and
   assert.strictEqual(POSTED(h), 0);
 });
 
+test('one that Teams took without saying so, and shows some seconds later, is found before he is offered Retry; so is one that a page left at once', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const world = chatWorld(), late = [], slept = [];
+  const h = start(world, { sleep: async (ms) => { slept.push(ms); world.messages[PLAT].unshift(...late.splice(0)); } }); ui.resolveSidebar(); await settle();
+  const panel = await openTab(h, PLAT), said = () => panel.webview.posted.filter((x) => x.pendingId).map((x) => [x.type, x.pendingId, x.message && x.message.id]);
+  world.fail = (p, init) => {
+    if (init.method !== 'POST' || !p.endsWith('/messages')) return undefined;
+    late.push(msg('s1', 'me', minutesAgo(0), 'hello'));
+    return new Response('{}', { status: 504 });
+  };
+  panel.webview._receive({ type: 'send', text: 'hello', pendingId: 'p1' }); await settle();
+  assert.deepStrictEqual([said(), slept], [[['sent', 'p1', 's1']], [5000]]);
+  late.push(msg('s2', 'me', minutesAgo(0), 'lunch?'));
+  panel.webview._receive({ type: 'look', text: 'lunch?', pendingId: 'p2', ago: 1000 }); await settle();
+  assert.deepStrictEqual(said().at(-1), ['sent', 'p2', 's2']);
+  assert.ok(slept[1] > 3000 && slept[1] <= 4000, `the rest of its 5 s: ${slept[1]}`);
+});
+
+for (const where of ['a chat', 'a channel', 'a thread']) {
+  test(`the same words sent twice in ${where}, the second not taken: the first isn't taken for it, by a Retry or a page that comes back either`, async () => {
+    ui.focused = true; ui.panels.length = 0;
+    const h = start(where === 'a chat' ? chatWorld() : channelWorld()); ui.resolveSidebar(); await settle();
+    // the thread of the later of two posts
+    const panel = await (where === 'a chat' ? openTab(h, PLAT) : openChannel(h)), to = where === 'a thread' ? { target: { postId: 'p2' } } : {};
+    const all = () => (where === 'a chat' ? h.world.messages[PLAT] : where === 'a channel' ? h.world.posts[CHAN] : h.world.posts[CHAN].find((x) => x.id === 'p2').replies);
+    const oks = () => all().filter((x) => x.body.content === 'ok').map((x) => x.id);
+    const answer = async (type, pendingId) => { panel.webview._receive({ type, text: 'ok', pendingId, ago: 0, ...to }); await settle(); const x = panel.webview.posted.at(-1); return x.type === 'sent' ? x.message.id : x.error; };
+    const first = await answer('send', 'a');
+    assert.deepStrictEqual(oks(), [first]);
+    // what each post is answered, in order, and none of these is taken; the rest are
+    const posts = [503]; let blind = false;
+    h.world.fail = (p, init) => {
+      const status = init.method === 'POST' ? posts.shift() : blind && /\/(messages|replies)\?/.test(p) ? 500 : 0;
+      return status ? new Response('{}', { status, headers: { 'retry-after': '1' } }) : undefined;
+    };
+    const second = await answer('send', 'b');
+    assert.deepStrictEqual(oks(), [second, first]);
+    posts.push(500); blind = true;
+    assert.strictEqual(await answer('send', 'c'), 'Not sent (no answer from Teams)');
+    blind = false;
+    assert.strictEqual(await answer('look', 'c'), 'Not sent', 'a page that comes back');
+    const third = await answer('send', 'c');
+    assert.deepStrictEqual(oks(), [third, second, first], 'his Retry');
+  });
+}
+
+test('one that the tab has shown since is still found, by his Retry and by a page that comes back', async () => {
+  const { h, panel } = await chatTab();
+  const answer = async (type, pendingId, text, ago) => { panel.webview._receive({ type, text, pendingId, ago }); await settle(); const x = panel.webview.posted.at(-1); return x.type === 'sent' ? x.message.id : x.error; };
+  const shows = async (id) => { await h.api.conversations.poll('chat:' + PLAT); assert.deepStrictEqual(panel.webview.posted.at(-1).messages.map((x) => x.id), [id]); };
+  // Teams takes it but doesn't say so, and can't be asked at first; then the tab's own poll brings it
+  let blind = true;
+  h.world.fail = (p, init) => {
+    const post = init.method === 'POST' && p.endsWith('/messages');
+    if (post) h.world.messages[PLAT].unshift(msg('s' + POSTED(h), 'me', minutesAgo(0), JSON.parse(init.body).body.content));
+    return post || (blind && p.startsWith(`/chats/${PLAT}/messages?`)) ? new Response('{}', { status: 500 }) : undefined;
+  };
+  for (const [type, pendingId, text, id] of [['send', 'a', 'hello', 's1'], ['look', 'b', 'lunch?', 's2']]) {
+    blind = true;
+    assert.strictEqual(await answer('send', pendingId, text), 'Not sent (no answer from Teams)');
+    blind = false;
+    await shows(id);
+    assert.strictEqual(await answer(type, pendingId, text, 0), id, type);
+  }
+  // one that a page came back with, and that wasn't there yet
+  assert.strictEqual(await answer('look', 'c', 'later', 60000), 'Not sent');
+  h.world.messages[PLAT].unshift(msg('s3', 'me', minutesAgo(1), 'later'));
+  await shows('s3');
+  assert.deepStrictEqual([await answer('send', 'c', 'later'), POSTED(h)], ['s3', 2]);
+});
+
 test('the Retry of one not found looks again before it posts, by when it was first sent', async () => {
   const { h, panel } = await chatTab();
   const press = async (pendingId, text) => { panel.webview._receive({ type: 'send', text, pendingId }); await settle(); const x = panel.webview.posted.at(-1); return [x.type, x.pendingId, POSTED(h)]; };
@@ -2431,6 +2596,34 @@ test('the Retry of one not found looks again before it posts, by when it was fir
   h.world.messages[PLAT].unshift(msg('s1', 'me', minutesAgo(4), 'hello'));   // Teams shows it late
   assert.deepStrictEqual([await press('p1', 'hello'), await press('p2', 'lunch?')], [['sent', 'p1', 0], ['sent', 'p2', 1]]);
 });
+
+for (const minutes of [10, -10, 0]) {
+  test(`a message is looked for by Teams' own time, on a computer whose clock is ${minutes} minutes ahead of it: one that went out is found, and the same words from before it aren't it`, async (t) => {
+    const real = Date.now;
+    t.mock.method(Date, 'now', () => real.call(Date) + minutes * 60000);
+    ui.focused = true; ui.panels.length = 0;
+    const world = Object.assign(chatWorld(), { dated: true }), h = start(world); ui.resolveSidebar(); await settle();
+    const panel = await openTab(h, PLAT), ago = (n) => new Date(real.call(Date) - n * 60000).toISOString();
+    const answer = async (m) => { panel.webview._receive(m); await settle(); const x = panel.webview.posted.at(-1); return x.type === 'sent' ? x.message.id : x.error; };
+    const posts = (p, init) => init.method === 'POST' && p.endsWith('/messages'), unknown = () => new Response('{}', { status: 500 });
+    // Teams takes the first message and not the second, and says so of neither; the first can't be asked after at once
+    let blind = true;
+    world.fail = (p, init) => {
+      if (posts(p, init) && JSON.parse(init.body).body.content === 'hello') world.messages[PLAT].unshift(msg('went', 'me', new Date().toISOString(), 'hello'));
+      return posts(p, init) || (blind && p.startsWith(`/chats/${PLAT}/messages?`)) ? unknown() : undefined;
+    };
+    world.messages[PLAT].unshift(msg('before', 'me', ago(3), 'ok'));
+    const hello = { type: 'send', pendingId: 'p1', text: 'hello' }, noAnswer = 'Not sent (no answer from Teams)';
+    assert.strictEqual(await answer(hello), noAnswer);
+    blind = false;
+    assert.deepStrictEqual([await answer(hello), POSTED(h)], ['went', 1], 'his Retry');
+    assert.strictEqual(await answer({ type: 'send', pendingId: 'p2', text: 'ok' }), noAnswer);
+    // a page that comes back says how long ago he sent it
+    world.messages[PLAT].unshift(msg('a minute ago', 'me', ago(1), 'lunch?'));
+    const look = (pendingId, sent) => answer({ type: 'look', pendingId, text: 'lunch?', ago: sent * 60000 });
+    assert.deepStrictEqual([await look('p3', 1), await look('p4', 0.5), POSTED(h)], ['a minute ago', 'Not sent', 2]);
+  });
+}
 
 test("one Microsoft refused, looked for by the tab's page as it loads again: refused once more at his Retry, it is known not to have gone out", async () => {
   const { h, panel } = await chatTab();
@@ -5154,6 +5347,15 @@ test("the saved last message is hidden as it reads, a value in a code span too, 
   }
 });
 
+test("a secret in the text that puts a chat in Needs you is hidden in the record's file and in the row", async () => {
+  ui.focused = true;
+  const h = start(aheadWorld(), { now: nowAt }); const view = ui.resolveSidebar();
+  await until(() => rowOf(view, 'chat:g'));
+  const file = JSON.stringify(folderOf(h).get('chat:g')), row = JSON.stringify(rowOf(view, 'chat:g'));
+  assert.ok(!file.includes(KEY) && file.includes(SHORT), file);
+  assert.ok(!row.includes(KEY) && row.includes(SHORT), row);
+});
+
 test('records from before are rewritten hidden, once; and the copies from before go', async () => {
   const REC = Object.assign({}, BEN_REC, { theirs: { id: 'm1', time: '2026-11-17T11:00:00Z', from: 'Ben Carter', text: 'the key ' + KEY, tip: 'the key ' + KEY } });
   const cfg = folderWith([REC]);
@@ -5737,6 +5939,30 @@ test("Needs you ahead: Ask, the conversation's or a message's, sends the chat's 
     assert.deepStrictEqual((await ask()).map((s) => 'tldr' in s), [false, false]);
     assert.deepStrictEqual(tldrIn(h, 'chat:g'), made);
   } finally { agents.off(); delete ui.commands['perch.openItemChat']; for (const k of SWITCHES) delete ui.config[k]; }
+});
+
+test('Needs you ahead: a mention he has cleared, under a plain newer message, has no TL;DR for Ask or the copy while only mentions count', async () => {
+  ui.panels.length = 0;
+  const plain = ana('g2', at('10:30'), 'Deploy moved to Thursday');
+  const w = { chats: [chat('g', { topic: 'Ops', lastMessagePreview: plain })], messages: { g: [plain] } };
+  const tldr = { lines: ['Ana says the deploy moved.'], count: 2, unit: 'message', to: at('10:30'), at: '2026-11-17T12:00:05.000Z' };
+  const rec = { key: 'chat:g', kind: 'group', id: 'g', name: 'Ops', hidden: false, cleared: at('10:20'), tldr,
+    mention: { id: 'g1', time: at('10:15'), from: 'Ana Silva', text: '@Sean can you check?', tip: 'x' } };
+  const specs = [];
+  ui.commands['perch.openItemChat'] = (spec) => { specs.push(spec); return { result: 'opened', filled: true }; };
+  try {
+    const h = start(w, { now: nowAt, configDir: folderWith([rec]) }); const view = ui.resolveSidebar();
+    await settle(60);
+    ui.focused = false;   // so the tab doesn't mark the chat read, which would end the row of a new message
+    const panel = await openTab(h, 'g');
+    const got = async () => {
+      panel.webview._receive({ type: 'openChat' }); await settle(60);
+      return [keys(view), specs.at(-1).tldr, fs.readFileSync(h.api.mirror.pathFor('g'), 'utf8').includes('TL;DR')];
+    };
+    assert.deepStrictEqual(await got(), [[], undefined, false], 'mentions only');
+    ui.setConfig('teams.needsYou.mentionsOnly', false); await settle(60);
+    assert.deepStrictEqual(await got(), [['chat:g'], tldr, true], 'every new message');
+  } finally { ui.focused = true; delete ui.commands['perch.openItemChat']; }
 });
 
 test('Needs you ahead: a TL;DR kept after the copy was written goes into the copy and current.teams; either switch off, or the row cleared, takes it out again', async () => {
@@ -6614,8 +6840,9 @@ test("Not for you: needs-you.teams lists Needs you's rows, then the fold's: how 
   const agents = agentsStandIn({ answer: (spec) => (spec.key === 'teams:chat:k' ? thanks(spec) : linesOf(spec)) });
   try {
     const w = aheadWorld(); const k = kimWorld(); w.chats.push(...k.chats); Object.assign(w.messages, k.messages);
-    const h = start(w, { now: nowAt }); ui.resolveSidebar();
+    const h = start(w, { now: nowAt }); const view = ui.resolveSidebar();
     await until(() => (listOf(h) || '').includes('# Not for you'));
+    assert.strictEqual(needsOf(view).count, 1, "one row up and one in the fold: the count is Needs you's");
     const ops = ['## Ops', '  ids: chat id g', `  newest: Ana Silva, ${stamp(at('11:55'))}: @Sean the key is ${SHORT}, can you check?`, ...headerLines(tldrIn(h, 'chat:g'), '  ')];
     assert.strictEqual(listOf(h), [...LIST_HEAD, '', ...ops, '',
       '# Not for you: 1, judged by a small model to ask nothing of you; Needs me in the sidebar brings one back.',
@@ -6632,6 +6859,19 @@ test("Not for you: needs-you.teams lists Needs you's rows, then the fold's: how 
       ...headerLines(tldrIn(h, 'chat:k'), '  '),
       ''].join('\n'));
   } finally { agents.off(); delete ui.config[FILTER]; }
+});
+
+test("Not for you: with two chats in the fold, needs-you.teams counts and lists both", async () => {
+  ui.focused = true;
+  const agents = agentsStandIn({ answer: thanks });
+  try {
+    const w = kimWorld(), ok = msg('d2', 'b', at('11:45'), 'Thanks!');
+    w.chats.push(one('d', ok)); w.messages.d = [ok, msg('d1', 'me', at('11:35'), 'sent it')];
+    const h = start(w, { now: nowAt }); ui.resolveSidebar();
+    await until(() => (listOf(h) || '').includes('# Not for you: 2, '));
+    const fold = (listOf(h) || '').split('# Not for you: 2, ')[1] || '';
+    assert.ok(fold.includes('\n## Kim Lee\n') && fold.includes('\n## ' + BEN_REC.name + '\n'), listOf(h));
+  } finally { agents.off(); }
 });
 
 test('Not for you: a run for the message that put the row there, left unjudged, is counted by why with the filter on; off, or after Sign Out, not', async () => {

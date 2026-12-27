@@ -241,10 +241,10 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
   assert.deepStrictEqual(await read(0), [[], 4]); }
 
   rollout(home, '2026-09-25', 'hhh', roll, NOW - 6 * D);
-  assert.deepStrictEqual(await S.loadTranscript('codex', 'hhh', { home }), { events: expected, earlier: 0, phase: null });
-  assert.deepStrictEqual(await S.loadTranscript('codex', 'hhh', { home, limit: 3 }), { events: expected.slice(5), earlier: 5, phase: null }, 'the most recent, and how many came before');
-  assert.deepStrictEqual(await S.loadTranscript('codex', 'hh', { home }), { events: [], earlier: 0, phase: null }, 'an id is matched whole');
-  assert.deepStrictEqual(await S.loadTranscript('codex', 'gone', { home: path.join(home, 'nowhere') }), { events: [], earlier: 0, phase: null });
+  assert.deepStrictEqual(await S.loadTranscript('codex', 'hhh', { home }), { events: expected, earlier: 0 });
+  assert.deepStrictEqual(await S.loadTranscript('codex', 'hhh', { home, limit: 3 }), { events: expected.slice(5), earlier: 5 }, 'the most recent, and how many came before');
+  assert.deepStrictEqual(await S.loadTranscript('codex', 'hh', { home }), { events: [], earlier: 0 }, 'an id is matched whole');
+  assert.deepStrictEqual(await S.loadTranscript('codex', 'gone', { home: path.join(home, 'nowhere') }), { events: [], earlier: 0 });
   // a thread's whole record, read at once (a thread handed over whole, note 230): none for a thread with no file, or no
   // sessions folder at all. Asked to tell them apart (strict), a sessions folder that can't be listed is not "no record"
   assert.deepStrictEqual([S.codexTranscript('hhh', { home }), S.codexTranscript('hhh', { home, strict: true })], [expected, expected]);
@@ -261,9 +261,9 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
   }
   const asked = [];
   const reader = { getSessionMessages: async (...a) => { asked.push(a); return [U('hi'), A([{ type: 'text', text: 'hello' }])]; } };
-  assert.deepStrictEqual(await S.loadTranscript('claude', 'c-1', { dir: '/w', sdk: reader, claudeDir: path.join(home, 'no-claude') }), { events: [{ kind: 'user', text: 'hi', queued: false }, { kind: 'text', text: 'hello' }], earlier: 0, phase: null });
+  assert.deepStrictEqual(await S.loadTranscript('claude', 'c-1', { dir: '/w', sdk: reader, claudeDir: path.join(home, 'no-claude') }), { events: [{ kind: 'user', text: 'hi', queued: false }, { kind: 'text', text: 'hello' }], earlier: 0 });
   assert.deepStrictEqual(asked, [['c-1', { dir: '/w', includeSystemMessages: true }]], 'with the system records too: where Claude Code\'s notices were said');
-  assert.deepStrictEqual(await S.loadTranscript('claude', '', { sdk: reader }), { events: [], earlier: 0, phase: null });
+  assert.deepStrictEqual(await S.loadTranscript('claude', '', { sdk: reader }), { events: [], earlier: 0 });
   await assert.rejects(S.loadTranscript('claude', 'c-1', { sdk: { getSessionMessages: async () => { throw new Error('unreadable'); } } }), /unreadable/);
   // a session that has moved into a worktree. Claude Code moves a session's record into the worktree's own project folder
   // when the session enters one (EnterWorktree). The Agent SDK finds a session from a folder only in that folder's records
@@ -317,18 +317,6 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
     for (const id of Object.keys(rows)) assert.deepStrictEqual(await S.titleOf('claude', id, { dir: '/w', sdk }), { title: want[id][0], named: want[id][1] }, id);
     assert.deepStrictEqual((await S.listClaude({ dir: '/w', sdk, claudeHome: mk() })).map((r) => [r.id, r.title, r.named]), Object.keys(rows).map((id) => [id, ...want[id]]), 'the list says the same');
   }
-  // phase found beyond the shown transcript: the phase is the whole record's, read before the cut
-  {
-    const many = [A([{ type: 'tool_use', id: 'sk', name: 'Skill', input: { skill: 'x:writing-plans' } }]), U([{ type: 'tool_result', tool_use_id: 'sk', content: 'Launching skill', is_error: false }])];
-    for (let i = 0; i < 599; i++) many.push(U('step ' + i), A([{ type: 'text', text: 'ok ' + i }]));
-    assert.strictEqual(many.length, 1200);
-    const noClaude = mk();   // no session files: the phase is read from what the SDK returns
-    const r = await S.loadTranscript('claude', 'c-long', { sdk: { getSessionMessages: async () => many }, limit: 1000, claudeDir: noClaude });
-    assert(r.earlier > 0, 'the skill call is not among the entries shown');
-    assert.deepStrictEqual(r.phase, { phase: 'Plan', skill: 'x:writing-plans' });
-    assert.strictEqual((await S.loadTranscript('codex', 'hhh', { home })).phase, null, 'Codex has no phase');
-    fs.rmSync(noClaude, { recursive: true, force: true });
-  }
   // the phase across compactions: the SDK returns only what follows the last compact_boundary, so the phase is read from
   // the session's own file, main conversation only (a sub-agent's records are isSidechain), a Skill call once its result is ok
   {
@@ -351,14 +339,12 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
       const after = [U('go on with the plan'), A([{ type: 'text', text: 'Mentions "Skill" in passing.' }])];   // what the SDK returns: after the boundary
       const sdk = { getSessionMessages: async () => after };
       const r = await S.loadTranscript('claude', 'c-cmp', { dir: '/w', sdk, claudeDir });
+      assert.deepStrictEqual(Object.keys(r), ['events', 'earlier'], 'the phase is asked for by itself: its search never holds the transcript up');
       assert.deepStrictEqual(r.events, [{ kind: 'user', text: 'go on with the plan', queued: false }, { kind: 'text', text: 'Mentions "Skill" in passing.' }], 'the transcript is what the SDK returns');
-      assert.deepStrictEqual(r.phase, { phase: 'Plan', skill: 'trivialpowers:writing-plans' }, 'the last workflow skill before the boundary');
-      assert.deepStrictEqual((await S.loadTranscript('claude', 'c-cmp', { dir: '/elsewhere', sdk, claudeDir })).phase, { phase: 'Plan', skill: 'trivialpowers:writing-plans' }, 'the file found in another project folder');
-      // a file with no workflow skill has no phase, whatever the SDK's messages say
+      assert.deepStrictEqual(await S.claudePhase('c-cmp', { dir: '/w', claudeDir }), { phase: 'Plan', skill: 'trivialpowers:writing-plans' }, 'the last workflow skill before the boundary');
+      assert.deepStrictEqual(await S.claudePhase('c-cmp', { dir: '/elsewhere', claudeDir }), { phase: 'Plan', skill: 'trivialpowers:writing-plans' }, 'the file found in another project folder');
       fs.writeFileSync(path.join(proj, 'c-none.jsonl'), rec({ type: 'user', message: { role: 'user', content: 'hello' } }) + '\n');
-      const said = [A([{ type: 'tool_use', id: 'k', name: 'Skill', input: { skill: 'writing-plans' } }]), U([{ type: 'tool_result', tool_use_id: 'k', content: 'ok' }])];
-      assert.strictEqual((await S.loadTranscript('claude', 'c-none', { dir: '/w', sdk: { getSessionMessages: async () => said }, claudeDir })).phase, null, 'the file is the record');
-      assert.strictEqual((await S.loadTranscript('claude', 'c-gone', { dir: '/w', sdk: { getSessionMessages: async () => said }, claudeDir })).phase.phase, 'Plan', 'no file: from what the SDK returns');
+      assert.deepStrictEqual([await S.claudePhase('c-none', { dir: '/w', claudeDir }), await S.claudePhase('c-gone', { dir: '/w', claudeDir }), await S.claudePhase('../-w/c-cmp', { dir: '/w', claudeDir })], [null, undefined, undefined], 'no workflow skill; no file; no session id');
     } finally { fs.rmSync(claudeDir, { recursive: true, force: true }); }
   }
 
@@ -457,7 +443,7 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
       const reader2 = { getSessionMessages: async () => [U('scan this'), Sys('s1'), Sys('s2'), A([{ type: 'text', text: 'Done.' }]), Sys('s9')] };
       assert.deepStrictEqual(await S.loadTranscript('claude', 'c-2', { dir: '/w', sdk: reader2, claudeDir }), { events: [
         { kind: 'user', text: 'scan this', queued: false }, { kind: 'note', level: 'warn', text: NOTICE }, { kind: 'text', text: 'Done.' },
-      ], earlier: 0, phase: null }, 'the notice where it was said; any other system record says nothing');
+      ], earlier: 0 }, 'the notice where it was said; any other system record says nothing');
     } finally { fs.rmSync(claudeDir, { recursive: true, force: true }); }
   }
 
@@ -674,6 +660,99 @@ assert.deepStrictEqual(S.codexEvents([msg('user', 'a'), msg('assistant', 'A'), m
       ['tool_result', 'c1#0', '', '/w', false], ['tool_result', 'c1#1', '', 'fatal: not a repo', true],
       ['tool_use', 'c2#0', 'shell', 'echo "hi"', ''], ['tool_result', 'c2#0', '', 'hi', false],
     ]);
+  }
+
+  // ---- a group's move (note 232): which messages the conversation's file holds, and the one that carries it on
+  {
+    const W = require('../src/groupWords.js');
+    const claudeDir = mk(), proj = path.join(claudeDir, 'projects', '-w'); fs.mkdirSync(proj, { recursive: true });
+    const SID = 'c-held', where = { dir: '/w', claudeDir };
+    const file = (lines) => fs.writeFileSync(path.join(proj, SID + '.jsonl'), lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n');
+    const CM = (type, content, uuid, o) => Object.assign({ type, uuid, session_id: 's-1', parent_tool_use_id: null, message: { role: type, content } }, o);
+    const NOW = new Date(2026, 11, 24, 15, 54).getTime();
+
+    // a message is in the conversation by its own id, by the one it was taken up with, or as one taken up between two steps
+    file([
+      { type: 'user', uuid: 'm-1', mergedSendUuids: ['m-2', 'm-3'], message: { role: 'user', content: 'x' } },
+      { type: 'attachment', uuid: 'q-0', attachment: { type: 'queued_command', prompt: 'y', source_uuid: 'm-4' } },
+      { type: 'queue-operation', operation: 'remove', commandUuid: 'm-5' },
+      { type: 'assistant', uuid: 'm-6', message: { role: 'assistant', content: [{ type: 'text', text: 'm-7' }] } },
+    ]);
+    assert.deepStrictEqual([...await S.claudeHolds(SID, ['m-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7', 'm-8'], where)].sort(), ['m-1', 'm-2', 'm-3', 'm-4'], "the queue's own record proves nothing");
+    assert.deepStrictEqual([(await S.claudeHolds('no-such-session', ['m-1'], where)).size, (await S.claudeHolds(SID, [], where)).size], [0, 0]);
+    // a sub-agent's line counts too; a torn line, a parent's id and what is no id are passed over
+    file([
+      '{"type":"user","uuid":"t-1"',
+      '"t-4"',
+      { type: 'user', uuid: 's-9', isSidechain: true, message: { role: 'user', content: 'x' } },
+      { type: 'user', uuid: 'u-2', parentUuid: 't-2', message: { role: 'user', content: 't-3' } },
+      { type: 'attachment', uuid: 'q-1', parentUuid: 't-5' },
+    ]);
+    assert.deepStrictEqual([...await S.claudeHolds(SID, [undefined, 7, '', 't-1', 't-2', 't-3', 't-4', 't-5', 'q-1', 's-9'], where)], ['s-9']);
+    assert.strictEqual((await S.claudeHolds('../-w/' + SID, ['s-9'], where)).size, 0, "a session's id names a file: nothing else does");
+    // an id named before the record that counts, as a queued message's is; and a last line with no newline behind it
+    file([
+      { type: 'queue-operation', operation: 'enqueue', commandUuid: 'm-8' },
+      { type: 'user', uuid: 'm-8', message: { role: 'user', content: 'x' } },
+    ]);
+    assert.deepStrictEqual([...await S.claudeHolds(SID, ['m-8'], where)], ['m-8']);
+    fs.writeFileSync(path.join(proj, SID + '.jsonl'), '{"type":"queue-operation"}\n' + JSON.stringify({ type: 'user', uuid: 'm-9', message: { role: 'user', content: 'x' } }));
+    assert.deepStrictEqual([...await S.claudeHolds(SID, ['m-9'], where)], ['m-9']);
+    // none only when there is no file: one that can't be read says so
+    fs.mkdirSync(path.join(proj, 'c-dir.jsonl'));
+    await assert.rejects(S.claudeHolds('c-dir', ['m-1'], where), { code: 'EISDIR' });
+    const readFile = fs.promises.readFile;   // the file gone between finding it and reading it
+    fs.promises.readFile = async () => { throw Object.assign(new Error('gone'), { code: 'ENOENT' }); };
+    try { assert.strictEqual((await S.claudeHolds(SID, ['m-9'], where)).size, 0); } finally { fs.promises.readFile = readFile; }
+
+    // read back: the message that carries on is a line, the refusal before it isn't shown, and the turn is one
+    const refused = { type: 'assistant', uuid: 'r', message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit · resets 4pm" }] } };
+    const on = CM('user', W.carryOnText({ stoppedAt: NOW, now: NOW }), 'c');
+    const LINE = 'A usage limit stopped this conversation at 3:54 PM. It carried on with another account.';
+    assert.deepStrictEqual(S.claudeEvents([CM('user', 'go', 'u'), CM('assistant', [{ type: 'text', text: 'half' }], 'a'), refused, on, CM('assistant', [{ type: 'text', text: 'rest' }], 'b')], null, { turns: true }).map((e) => [e.kind, e.text]),
+      [['user', 'go'], ['text', 'half'], ['note', LINE], ['text', 'rest'], ['turnEnd', undefined]]);
+    const both = CM('user', W.carryOnText({ stoppedAt: NOW, now: NOW }) + '\nand the tests?', 'd');
+    assert.deepStrictEqual(S.claudeEvents([CM('user', 'go', 'u'), refused, CM('user', 'queued', 'q'), refused, both]).map((e) => [e.kind, e.text]), [['user', 'go'], ['user', 'queued'], ['note', LINE], ['user', 'and the tests?']], 'queued ones refused too, and one taken up with it');
+    assert.deepStrictEqual(S.claudeEvents([CM('user', 'go', 'u'), refused]).map((e) => e.kind), ['user', 'text'], 'a refusal nothing followed is shown as today');
+
+    const read = (list) => S.claudeEvents(list, null, { turns: true }).map((e) => (e.kind === 'turnEnd' ? ['turnEnd', e.at] : [e.kind, e.text]));
+    const answer = (text, uuid) => CM('assistant', [{ type: 'text', text }], uuid);
+    const REFUSAL = refused.message.content[0].text;
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, CM('user', 'queued', 'q'), { ...refused, uuid: 'r2' }, both, answer('done', 'b')]),
+      [['user', 'go'], ['user', 'queued'], ['note', LINE], ['user', 'and the tests?'], ['text', 'done'], ['turnEnd', 'b']], 'one turn, from the stop to its real end');
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), answer('half', 'a'), refused, on]), [['user', 'go'], ['text', 'half'], ['note', LINE], ['turnEnd', 'c']]);
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), answer('half', 'a'), refused, CM('user', 'next', 'n')]),
+      [['user', 'go'], ['text', 'half'], ['text', REFUSAL], ['turnEnd', 'r'], ['user', 'next'], ['turnEnd', 'n']], 'nothing carried it on: as today');
+    // a real answer closes what came before it: an earlier refusal stays, and turns end as ever
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, CM('user', 'again', 'v'), answer('ok', 'a'), CM('user', 'more', 'w'), { ...refused }, on, answer('rest', 'b'), CM('user', 'last', 'x')]),
+      [['user', 'go'], ['text', REFUSAL], ['turnEnd', 'r'], ['user', 'again'], ['text', 'ok'], ['turnEnd', 'a'], ['user', 'more'], ['note', LINE], ['text', 'rest'], ['turnEnd', 'b'], ['user', 'last'], ['turnEnd', 'x']]);
+    // refused again on the next account; and a later turn ends as ever
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, on, refused, CM('user', on.message.content, 'c2'), answer('rest', 'b'), CM('user', 'last', 'x')]),
+      [['user', 'go'], ['note', LINE], ['note', LINE], ['text', 'rest'], ['turnEnd', 'b'], ['user', 'last'], ['turnEnd', 'x']]);
+    // the queued ones behind the message are a record of their own, each a block: one turn still, until it is answered
+    const queued = CM('user', [{ type: 'text', text: 'and the tests?\n' }, { type: 'text', text: 'then push\n' }], 'q2');
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, on, queued, answer('done', 'b'), CM('user', 'last', 'x')]),
+      [['user', 'go'], ['note', LINE], ['user', 'and the tests?\nthen push'], ['text', 'done'], ['turnEnd', 'b'], ['user', 'last'], ['turnEnd', 'x']]);
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, on, answer('done', 'b'), queued]).map((e) => e[0]), ['user', 'note', 'text', 'turnEnd', 'user', 'turnEnd'], 'answered: the next ends it as ever');
+    // a sub-agent's records are no answer of the main conversation, and carry nothing on
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, CM('assistant', [{ type: 'text', text: 'sub' }], 'z', { parent_tool_use_id: 't' }), on]).map((e) => e[0]), ['user', 'note', 'turnEnd']);
+    assert.deepStrictEqual(read([CM('user', 'go', 'u'), refused, CM('user', on.message.content, 'z', { parent_tool_use_id: 't' })]).map((e) => e[0]), ['user', 'text', 'turnEnd']);
+
+    // behind the message: the skill pack a new process is told, then the user's words with their pictures and files
+    const PACK = '\n\n<skill_pack>\n[From the editor, not from the user: the skill pack pstack was switched on for this chat.]\n</skill_pack>';
+    const FILES = '<attached_files>\nThe user attached these files and folders to this message; read any whose contents are not included.\n@/a/b.txt\n</attached_files>';
+    const carried = on.message.content + PACK;
+    assert.deepStrictEqual(S.claudeEvents([CM('user', carried, 'c')]), [{ kind: 'note', text: LINE }]);
+    assert.deepStrictEqual(S.claudeEvents([CM('user', carried + '\nand the tests?', 'c')]), [{ kind: 'note', text: LINE }, { kind: 'user', text: 'and the tests?', queued: false }]);
+    assert.deepStrictEqual(S.claudeEvents([CM('user', [{ type: 'text', text: carried }, { type: 'image', source: {} }, { type: 'text', text: 'see\n\n' + FILES }], 'c')]),
+      [{ kind: 'note', text: LINE }, { kind: 'user', text: 'see', queued: false, images: 1, tag: 'b.txt' }]);
+    assert.deepStrictEqual(S.claudeEvents([CM('user', carried + '\n' + FILES, 'c')]), [{ kind: 'note', text: LINE }, { kind: 'user', text: '', queued: false, tag: 'b.txt' }]);
+    // typed behind by the user: theirs, and no refusal is hidden for it
+    assert.deepStrictEqual(S.claudeEvents([refused, CM('user', on.message.content + ' what does this mean?', 'c')]).map((e) => e.kind), ['text', 'user']);
+
+    // a handoff reads the same conversation: the message is nobody's words, and the stopped turn stays one
+    const H = require('../src/handoff');
+    assert.deepStrictEqual(H.turnsOf(S.claudeEvents([CM('user', 'go', 'u'), answer('half', 'a'), refused, on, answer('rest', 'b')])).map((t) => [t.user, t.items.map((i) => i.text)]), [['go', ['half', 'rest']]]);
   }
 
 process.exitCode = 0;   // it got here: the 1 set at the top is cleared

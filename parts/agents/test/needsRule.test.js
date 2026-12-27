@@ -94,10 +94,104 @@ Not for you. They go for messages from now on. Up to 1,000 characters; a comment
 {
   const SAYS = 'Your rule for Needs you changed while this tab worked.', ANA = 'Mail from Ana matters to me.';
   const KIM = 'File shares from Kim matter to me.', LUNCH = 'Lunch invites never matter to me.', ALL = 'All-hands mail is an announcement.';
-  assert.strictEqual(N.changeNote('', LUNCH), `${SAYS} New: "${LUNCH}"`);
-  assert.strictEqual(N.changeNote(LUNCH, ''), `${SAYS} Gone: "${LUNCH}"`);
-  assert.strictEqual(N.changeNote([KIM, LUNCH, ANA].join('\n'), [LUNCH, ALL, 'Lunch.'].join('\n')), `${SAYS} New: "${ALL}" "Lunch." Gone: "${KIM}" "${ANA}"`, 'not the one that stays');
-  for (const [was, now] of [['', ''], [LUNCH, LUNCH], [`${KIM}\n${LUNCH}`, `${LUNCH}\n${KIM}`]]) assert.strictEqual(N.changeNote(was, now), '', 'the same lines, in whatever order');
+  const w = (rule, off = false) => ({ rule, off });
+  assert.strictEqual(N.changeNote(w(''), w(LUNCH)), `${SAYS} New: "${LUNCH}"`);
+  assert.strictEqual(N.changeNote(w(LUNCH), w('')), `${SAYS} Gone: "${LUNCH}"`);
+  assert.strictEqual(N.changeNote(w([KIM, LUNCH, ANA].join('\n')), w([LUNCH, ALL, 'Lunch.'].join('\n'))), `${SAYS} New: "${ALL}" "Lunch." Gone: "${KIM}" "${ANA}"`, 'not the one that stays');
+  for (const [was, now] of [['', ''], [LUNCH, LUNCH], [`${KIM}\n${LUNCH}`, `${LUNCH}\n${KIM}`]]) {
+    for (const off of [false, true]) assert.strictEqual(N.changeNote(w(was, off && !!was), w(now, off && !!now)), '', 'the same lines, in whatever order');
+  }
+  // switched off or on as it worked, with the same lines or others
+  const A = 'Kim matters.', B = 'Lunch never.', HEAD = 'Your rule for Needs you ';
+  assert.deepStrictEqual([
+    N.changeNote(w(A), w(A)), N.changeNote(w(A), w(A, true)), N.changeNote(w(A, true), w(A)),
+    N.changeNote(w(A), w(A + '\n' + B)), N.changeNote(w(A, true), w(A + '\n' + B)), N.changeNote(w(A, true), w(B, true)),
+    N.changeNote(w(''), w(A, true)), N.changeNote(w(A, true), w('')), N.changeNote(w(A), w(B, true)),
+    N.changeNote(w(A + '\n' + B), w(B + '\n' + A, true)),
+  ], [
+    '', HEAD + 'was switched off while this tab worked.', HEAD + 'was switched on while this tab worked.',
+    HEAD + `changed while this tab worked. New: "${B}"`, HEAD + `changed while this tab worked. New: "${B}" It was switched on too.`,
+    HEAD + `changed while this tab worked. New: "${B}" Gone: "${A}" It is switched off.`,
+    HEAD + `changed while this tab worked. New: "${A}" It is switched off.`, HEAD + `changed while this tab worked. Gone: "${A}"`,
+    HEAD + `changed while this tab worked. New: "${B}" Gone: "${A}" It was switched off too.`,
+    HEAD + 'was switched off while this tab worked.',
+  ]);
+}
+
+// ---- the mark that switches his rule off (note 613), as files are really written
+{
+  const TEXT = 'File shares from Kim matter to me.\nLunch invites never matter to me.\n';
+  const RULE = TEXT.trim(), isOff = (t) => !!(N.readRule(t) || {}).off;
+  for (const t of ['<!-- off -->\n' + TEXT, '<!--OFF-->\n' + TEXT, '\n\n  <!--  Off --> \n' + TEXT, '\ufeff<!-- off -->\n' + TEXT,
+    ('<!-- off -->\n' + TEXT).replace(/\n/g, '\r\n'), '<!-- What matters to you.\n\nSay it here. -->\n<!-- off -->\n' + TEXT]) {
+    assert.deepStrictEqual(N.readRule(t), { rule: RULE, over: false, off: true }, JSON.stringify(t));
+    assert.deepStrictEqual(N.readRule(N.setOff(t, false)), { rule: RULE, over: false }, 'and on again');
+    assert.strictEqual(N.setOff(t, true), t, 'off already: nothing changes');
+  }
+  // no mark: on the rule's own line, after a rule, inside a longer comment, a comment that isn't closed, another
+  // comment or words on its line, or its word on a line of its own
+  for (const t of ['<!-- off --> ' + TEXT, TEXT + '<!-- off -->\n', '<!-- off for now -->\n' + TEXT, '<!-- off\n' + TEXT,
+    '<!-- why --> <!-- off -->\n' + TEXT, '<!-- off --> <!-- why -->\n' + TEXT, 'x <!-- off -->\n' + TEXT, '<!--\noff\n-->\n' + TEXT, '<!-- a\n<!-- off -->\n' + TEXT]) {
+    assert.ok(!isOff(t), JSON.stringify(t));
+    assert.strictEqual(N.setOff(t, false), t, 'on already: nothing changes: ' + JSON.stringify(t));
+  }
+  assert.strictEqual(N.setOff(TEXT, true), '<!-- off -->\n' + TEXT);
+  assert.strictEqual(N.setOff('\ufeff' + TEXT.replace(/\n/g, '\r\n'), true), '\ufeff<!-- off -->\r\n' + TEXT.replace(/\n/g, '\r\n'));
+  assert.strictEqual(N.setOff('One.\rTwo.', true), '<!-- off -->\rOne.\rTwo.', 'the line ends as the first line does');
+  assert.strictEqual(N.setOff('One.', true), '<!-- off -->\nOne.');
+  assert.strictEqual(N.setOff('<!-- off -->\rOne.\r', false), 'One.\r');
+  assert.strictEqual(N.setOff('\ufeff<!-- off -->\nOne.\n', false), '\ufeffOne.\n', 'the byte-order mark stays');
+  assert.strictEqual(N.setOff('<!-- a -->\n  <!-- OFF -->\t\n\n<!--off-->\r\nX\n\n<!-- off -->\n', false), '<!-- a -->\n\nX\n\n<!-- off -->\n', 'each mark before the rule, its line with it, and nothing else');
+  assert.strictEqual(N.setOff('<!-- off -->', false), '');
+  for (const t of [TEXT, '# Mine\n\n' + TEXT, '<!-- Why. -->\n' + TEXT]) assert.strictEqual(N.setOff(N.setOff(t, true), false), t, 'there and back');
+  // over 1,000 characters on the first line: nothing counts, and the mark is still there
+  assert.deepStrictEqual(N.readRule('<!-- off -->\n' + 'a'.repeat(1001)), { rule: '', over: true, off: true });
+  assert.strictEqual(N.readRule('<!-- off -->\n'), null, 'a mark alone is no rule');
+
+  assert.strictEqual(N.setOff('  <!-- off -->\nOne.\n', false), 'One.\n', 'the blanks before a mark on the first line go with it');
+  // a very long line in a comment above the mark: read at once, as at each turn's start and end it must be
+  {
+    const long = '<!-- ' + 'x'.repeat(200000) + ' -->\n<!-- off -->\nOne.\n', from = Date.now();
+    const read = N.readRule(long), ms = Date.now() - from;
+    assert.deepStrictEqual(read, { rule: 'One.', over: false, off: true });
+    assert.ok(ms < 1000, `read in ${ms} ms`);
+  }
+
+  // every mix of what may come before and after a rule
+  const PLAIN = ['', '<!-- a comment -->', '<!-- over\nlines -->', '<!--\noff\n-->', '<!-- off --> <!-- why -->', '<!-- why --><!-- off -->'];
+  const MARKS = ['<!-- off -->', '  <!--OFF--> ', '<!--\tOff  -->'];
+  const PIECES = [...PLAIN, ...MARKS];
+  const befores = [[], ...PIECES.map((p) => [p]), ...PIECES.flatMap((p) => PIECES.map((q) => [p, q]))];
+  for (const bom of ['', '\ufeff']) for (const eol of ['\n', '\r\n', '\r']) for (const before of befores) {
+    for (const lines of [['One.'], ['One.', 'Two.']]) for (const after of ['', '<!-- bye -->', '<!-- off -->']) {
+      const t = bom + [...before, ...lines, ...(after ? [after] : [])].map((l) => l.replace(/\n/g, eol) + eol).join('');
+      const marked = before.some((p) => MARKS.includes(p)), say = JSON.stringify(t);
+      const read = (x) => N.readRule(x), want = { rule: lines.join('\n'), over: false };
+      assert.deepStrictEqual(read(t), marked ? { ...want, off: true } : want, say);
+      const off = N.setOff(t, true), on = N.setOff(t, false);
+      assert.deepStrictEqual([read(off), read(on)], [{ ...want, off: true }, want], say);
+      assert.strictEqual(marked ? off : on, t, 'reads so already: as it is ' + say);
+      if (!marked) assert.strictEqual(N.setOff(off, false), t, 'there and back ' + say);
+    }
+  }
+
+  // what counts, on or off
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'needs-rule-off-'));
+  try {
+    const NONE = { rule: '', off: false };
+    assert.deepStrictEqual([N.linesNow(tmp2), N.ruleInUse(tmp2)], [NONE, ''], 'no file');
+    fs.mkdirSync(N.ruleFile(tmp2), { recursive: true });
+    assert.deepStrictEqual(N.linesNow(tmp2), NONE, "a file that can't be read");
+    fs.rmdirSync(N.ruleFile(tmp2));
+    for (const t of ['', '<!-- only a comment -->\n', '<!-- off -->\n', '<!-- off -->\n' + 'a'.repeat(1001)]) {
+      fs.writeFileSync(N.ruleFile(tmp2), t);
+      assert.deepStrictEqual([N.linesNow(tmp2), N.ruleInUse(tmp2)], [NONE, ''], JSON.stringify(t.slice(0, 20)));
+    }
+    fs.writeFileSync(N.ruleFile(tmp2), TEXT);
+    assert.deepStrictEqual([N.linesNow(tmp2), N.ruleInUse(tmp2)], [{ rule: RULE, off: false }, RULE]);
+    fs.writeFileSync(N.ruleFile(tmp2), '<!-- off -->\n' + TEXT);
+    assert.deepStrictEqual([N.linesNow(tmp2), N.ruleInUse(tmp2), N.ownRule(tmp2)], [{ rule: RULE, off: true }, '', { rule: RULE, over: false, off: true }]);
+  } finally { fs.rmSync(tmp2, { recursive: true, force: true }); }
 }
 
 // ---- Agentic Works' own, as its read-only document says it (the Rules tab): what the run is asked, as the code asks it,
@@ -115,18 +209,19 @@ assert.strictEqual(N.DEFAULT_RULE, 'agentic-works:/needs-you-rule.md');
   const shown = lines.filter((l) => l.startsWith('    ')).map((l) => l.slice(4)).join('\n');
   assert.strictEqual(shown, asked.split('2026-01-02 03:04').join('<when>'));
   assert.ok(text.startsWith("# Agentic Works' rule for Needs you\n\n") && text.endsWith('\n') && !text.endsWith('\n\n'));
-  for (const say of ['agents.needsYouTldr.enabled', 'agents.needsYouFilter.enabled', 'needsYou in its company file', 'Only a sure no']) assert.ok(text.includes(say), say);
+  assert.ok(text.includes('Only a sure no'));
+  assert.ok(text.endsWith("\n\nTo say what matters to you, tell any tab, or click your own line in the Rules tab of AI: Sessions. The company's rule is needsYou in its company file.\n\n"
+    + "The switches are in that tab too, those of the code's rules among them. \"A TL;DR on each row\" switches the model off (agents.needsYouTldr.enabled), "
+    + 'and "What asks nothing goes to Not for you" its verdict alone (agents.needsYouFilter.enabled). '
+    + "A rule in words that is switched off isn't there: yours with `<!-- off -->` as the first line of its file, the company's with a setting (agents.needsYouTldr.companyRule).\n"), text.slice(-800));
   // what it says isn't asked with neither rule: with that taken out, it is what such a run is asked
   const from = asked.indexOf('Go by these rules too'), to = asked.indexOf('The name and the messages'), end = asked.indexOf('\n', to);
   assert.ok(text.includes('(with neither, the lines from "Go by these rules too" up to "The name and the messages" aren\'t there, nor is that line\'s last sentence):\n\n'));
   assert.strictEqual(asked.slice(0, from) + asked.slice(to, asked.lastIndexOf('. ', end) + 1) + asked.slice(end), ask(null));
 }
 
-// ---- the switches: the two settings, each opened from the Rules tab by its target
+// ---- the two settings that switch the model off, or its verdict alone
 assert.deepStrictEqual([N.TLDR_SETTING, N.FILTER_SETTING], ['agents.needsYouTldr.enabled', 'agents.needsYouFilter.enabled']);
-assert.strictEqual(N.settingOf('setting:agents.needsYouTldr.enabled'), 'agents.needsYouTldr.enabled');
-assert.strictEqual(N.settingOf('setting:agents.needsYouFilter.enabled'), 'agents.needsYouFilter.enabled');
-for (const other of ['setting:agents.topic.enabled', 'setting:', 'agents.needsYouTldr.enabled', '/x', '', undefined]) assert.strictEqual(N.settingOf(other), '', String(other));
 
 process.exitCode = 0;
 console.log('needsRule: ok');

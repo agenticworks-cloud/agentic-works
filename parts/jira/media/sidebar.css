@@ -175,7 +175,14 @@ button.signin { margin: 8px; }
 /* Needs you: its arrow over the start of its rows, and the gap that keeps its name off the arrow (it had none until
    2026-12-25, and the arrow was on the name's first letter) */
 .section.needs-head { cursor: pointer; display: flex; gap: 6px; align-items: baseline; padding-left: 8px; }
-.section .needs-line { font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+.section.needs-head.plain { cursor: default; }   /* with nothing under it to fold */
+.section .needs-line, .section .needs-off { font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+/* a narrow side bar cuts the count's words first: "1 rule off" and the heading's name, a bare text node, stay on one
+   line */
+.section.needs-head { white-space: nowrap; }
+.section .needs-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.section .needs-line:empty { display: none; }   /* no second gap before "1 rule off" */
+.section .needs-off { flex: none; }
 .row.needs-row { align-items: flex-start; }
 .needs-row .avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
 .needs-row .avatar img { width: 100%; height: 100%; object-fit: cover; }

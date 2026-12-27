@@ -1582,6 +1582,57 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       gave way before. With a server's name of 21 characters it left one letter of the row's own in a side bar 314 px
       wide, and at 250 px it pushed the switch out of sight. The words "not connected yet" are on hover too, as the
       server's name was *(my calls)*. A connected row, or one with room for all of it, takes the room it did.
+    - *Codex's skills too, and every pack's (2026-12-26)* *(Sean, with a screenshot of the Skills tab: "why don't i see
+      skills for codex here?", "yes" to one list with each agent's icon on its rows and a group for Codex's own, then
+      "what about tstack, pstack, superpowers skills??"; built on codex-skills, merged locally into main in `ef63804f`
+      and included in 1.1.60)*: the list held only what Claude Code loads, and of its plugins only those
+      `settings.json` turns on.
+      - *Who has it:* at the end of each row, before its switch, Claude's icon, Codex's or both, as in the Sessions tab,
+        each in a column of its own; on a node, those of all its skills; on the catalog and its skills, Claude's, as
+        Codex isn't given it. The end of the row was picked from pictures of three places: names and the tree stay where
+        they were *(my call)*. With no Codex home on the computer there are no icons, and the list is Claude's alone.
+      - *One that both have is one row:* one `SKILL.md`, whatever folder or link leads to it, or the same name from the
+        same place (yours, this folder, one plugin or pack). A click opens Claude's file. On hover are both files, and
+        Codex's name for it where that is another (`superpowers:brainstorming`, of Trivialpowers); the search finds it
+        by that name too.
+      - *Two nodes of Codex's alone, last:* **Codex**, the skills built into it (with a capital, as OpenAI's plugin for
+        Claude Code is named `codex`), and **openai-plugins**, those of the ChatGPT account's plugins, which Codex keeps
+        in its cache. Which of these are on is kept with the account and in no file, so all are listed, and the node
+        says so on hover *(my calls)*.
+      - *The packs* are listed wherever they are installed, since a chat is handed its own whatever `settings.json` and
+        `config.toml` say ([note 251](251-skills.packs.md)); so are their agents, commands and MCP servers, in those
+        tabs. pstack's node is named `pstack, tstack`: tstack is pstack's skills under rules of its own. Any other
+        plugin that is off stays out *(my call)*.
+      - *Read from the files Codex reads, with no Codex started* (`src/codexSkills.js`; the rules are Codex 0.159.0's):
+        `~/.agents/skills` and `~/.codex/skills`; built in, `~/.codex/skills/.system`; for the whole computer,
+        `/etc/codex/skills`; and `.agents/skills` and `.codex/skills` in each folder from the nearest with a `.git` down
+        to this one. In each, six folders down, links followed and hidden folders not; one with no description is left
+        out. Of a plugin, its newest version in `~/.codex/plugins/cache`, in the folders its manifest names. What
+        `config.toml` turns off, one skill by its name or file, the built-in ones or all plugins, stays out. The test
+        builds a home with a skill in every kind of place and holds the list to the bundled Codex's own `skills/list`.
+      - *Claude's own rows, put right for it* (found while building, and by its review; tried against the bundled Claude
+        Code): a skill whose folder is a link is listed, such as one to the copy Codex reads, and so are those of the
+        folders above this one in its repository. With them left out, a skill that both have would have been marked as
+        Codex's alone. One `SKILL.md` that several folders lead to is one row, so with the home folder open the user's
+        own are no longer there twice. A description that starts on the line after its key is read, for agents too.
+      - *What is on is what a chat in this folder gets.* A skill turned off in Claude Code's `/skills` isn't listed (its
+        `skillOverrides`, which go by the name of the skill's folder), and a plugin turned on for this project alone is,
+        its agents, commands and MCP servers too, in those tabs. Claude Code reads both from the user's `settings.json`,
+        this folder's `.claude/settings.json` and `settings.local.json`, then the `settings.local.json` at the top of
+        the repository (for a worktree, of its main checkout); for each skill or plugin the last one to name it counts.
+      - *A plugin's skills* are read from `skills/` and from each folder its manifest names, each of them one skill or a
+        folder of skills, under the name the manifest gives the plugin; a plugin with neither may be one skill itself.
+      - *Not read.* For Codex: inline tables in `config.toml`; a project's own `config.toml`, the computer's and a
+        profile's; `project_root_markers`; plugins in the Agent Plugins format; and a skill's own word that it is for
+        another OpenAI product. For Claude: outside a repository, the skills of the folders above; those of the window's
+        other folders; in a worktree with no `.claude/skills`, its main checkout's; a marketplace's own word on where a
+        plugin's skills are; plugins synced from claude.ai or kept in a skills folder; what an administrator sets for
+        the computer; and those built into Claude Code, which are in no file. For both: front matter past a file's
+        first 8 KB.
+      - *Listed though the agent doesn't load it:* a project's skill of the same name as one of the user's, of which
+        Claude Code takes the user's; one whose name is over 64 characters, or whose front matter isn't YAML, which
+        Codex refuses; and those of the one of OpenAI's own marketplaces that Codex leaves out by how a chat is signed
+        in.
 
 - **An email step that the company's sign-ins get — Built (0.5.7)** *(Sean, 2026-11-25: the gateway's sign-in
   window asked for the address; "can we have email entry box in the walk through?", the domain prefilled, and "as a
@@ -2027,6 +2078,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     the tab's, else the company's, else 4. The model is asked for 2 to N words; an answer is still thrown away past
     N + 2 words, or past 40 characters and 10 more for each word over 4. No limit above 12 *(my call)*. The rules
     are read at each question, so a new one applies from the next message the topic is asked about.
+  - *Either switched off* (since 2026-12-26, note [613](613-needs-you.rule-switches.md)): the company's with the
+    setting `agents.topic.companyRule`, a tab's own with `off: true` in its file's front matter, beside `words:`. A rule
+    that is off isn't in the question, from the next message on, and its limit goes with it. Its text stays. Told to,
+    the tab's agent switches its own rule off or on.
   - *The Rules tab:* after Skills in the AI sidebar's explorer, one row for each rule the tab in front is asked with,
     the one that wins first: its own (*<title> (this tab)*), the company's (by its name), then Agentic Works'
     (*SAME, or a new topic of 2 to 4 words*). Hover shows the rule and its limit. A click opens the tab's file, to
@@ -2035,7 +2090,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     saved, changed or dropped (the folder is watched), and a tab closed. *(Since
     [note 612](612-needs-you.in-your-own-words.md) each row shows its rule's words too, the folder is made as Agentic
     Works starts, and the rules of Needs you's model come after the topic's. Since 2026-12-26 a
-    rule or a skill opens rendered: note [105](105-markdown.md#listed).)*
+    rule or a skill opens rendered: note [105](105-markdown.md#listed). Since the same day each rule is a line with a
+    switch, the code's rules of Needs you among them, and Agentic Works' own topic rule is the first line, "Names each
+    tab's work", not the last: note [613](613-needs-you.rule-switches.md).)*
   - *Not built:* a personal rule for every tab (CLAUDE.md already reaches a Claude tab's question), rules for
     anything but the topic (Needs you's since, note 612), and prefixed names for Agentic Works' own skills in the
     Skills list (only a plugin's skills get one; left as it is).
@@ -2293,19 +2350,22 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   - *The switch:* the setting `agents.topic.enabled`, on by default: "Name each tab's topic, the few words on its
     working line, with a small model in the background." A VS Code setting, as the part's other on and off choices
     are (`agents.ideContext`, `agents.secretCheck.enabled`): each person's, in user settings for every window, and a
-    workspace can set its own. The company file has no say.
+    workspace can set its own. The company file has no say. Since 2026-12-26 the company's rule and a tab's own can
+    each be switched off alone, with topics left on, by note [613](613-needs-you.rule-switches.md) (*Topic rules*), and
+    the first line of the Rules tab, *Names each tab's work*, is this setting's switch.
   - *Off:* no tab asks for a topic: no headless run, and no line about one in the Agents part's output channel. None
     shows, on the working line, in a turn's summary line or under the last answer, and none can be typed: Topic… isn't
     offered (its menu rows and the command palette have `config.agents.topic.enabled` in their `when`), and does
     nothing if run anyway; a topic saved from a box left open isn't kept, and the page is told the tab again. The
     company's rule and a tab's own aren't used, and the Rules tab shows one row instead, *Off: no tab names or shows
-    a topic*, which opens the setting *(my call: the row opens it)*.
+    a topic*, which opens the setting *(my call: the row opens it)*. *(Since 2026-12-26 the tab's first line is off
+    instead, and those two rules, under it, are dim: note [613](613-needs-you.rule-switches.md).)*
   - *At once:* open tabs follow the switch at once. A question out when it is switched off: its answer isn't taken,
     and on a profile without Haiku it isn't asked again of the tab's own model. Each tab keeps the topic it had, and
     shows it again when topics are switched on; the next message names one as before.
-  - *Code:* `parts/agents/src/extension.js` (`topicsOn`, and its checks in `nameTopic`, `toTab`, `setTopic`,
-    `putTopic`, `rulesNow` and `openTarget`; `topicChanged`, on the setting's change), `parts/agents/src/explorer.js`
-    (`listRules`'s `off`), `parts/agents/src/topic.js` (`SETTING`, `SETTING_TARGET`) and `parts/agents/package.json`.
+  - *Code:* `parts/agents/src/extension.js` (`topicsOn`, and its checks in `nameTopic`, `toTab`, `setTopic` and
+    `putTopic`; `topicChanged`, on the setting's change), `parts/agents/src/ruleLines.js` (its line in the Rules tab,
+    since note 613), `parts/agents/src/topic.js` (`SETTING`) and `parts/agents/package.json`.
   - *Checked:* the explorer and host tests (each new check, taken out in turn, made one fail), the part's offline
     suite and `npm run check`, and the root's tests and manifest check. Not yet seen in VS Code.
 - **A profile's own icon, and a cube for Bedrock — Built (1.1.38)** *(Sean, 2026-12-05: "for user
@@ -3643,7 +3703,9 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     (the machine's and each folder's), the Permissions tab's, and the Repos part's (a workspace's or a copy's
     switches, and Search in a repo's tab and a workspace's). Each stays where it was; only its look changed. Since
     2026-12-23 also the one under the Sessions list, which trims old transcripts (note
-    [280](280-sessions.trim-transcripts.md)).
+    [280](280-sessions.trim-transcripts.md)). Since 2026-12-26 also the Rules tab's, one a rule (note
+    [613](613-needs-you.rule-switches.md)). Since 2026-12-27 also Due date, on the accounts of a group of profiles, in
+    the footer's list and on the Connections page (note [232](232-profiles.groups.md#due-date)).
   - *The look:* a box 28 by 14 pixels with corners of 2, and a square knob of 8. Off, the knob is at the left and grey,
     the box in the theme's checkbox colours; on, the knob is at the right in the button's foreground colour, the box
     in the button colour; neither (an All row whose rows differ), a dashed box with the knob half way. It is centred on
@@ -3654,7 +3716,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     its name, and on or off (`role="switch"`, `aria-checked`); the panel's were toggle buttons (`aria-pressed`) and are
     switches now *(my call)*.
   - *One copy per page:* parts share no files, so each page keeps the switch's rules between the same two comments: the
-    Agents part's page and its Permissions tab, and the Repos part's switches. `test/switch.test.js` finds every copy
+    Agents part's page and its Permissions tab, the Repos part's switches, and the Connections page.
+    `test/switch.test.js` finds every copy
     by its first comment and checks that each is the switch Sean picked, rule for rule, with only its page's scope in
     front (the Repos part keeps its rules under `.switches`), and that nothing else in those files names the switch.
     The rules are for `button.sw[role="switch"]`, so a switch without its role isn't drawn as one; in the Agents

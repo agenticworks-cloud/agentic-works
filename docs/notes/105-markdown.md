@@ -157,9 +157,10 @@ lists opened its file in the text editor by name, which goes past the default ab
 - **By the word, VS Code's icon or Ctrl+Shift+V alike.** Agentic Works isn't told of the last two, so it reads the
   switch from the tabs: the file's other editor opens, comes to the front, and the one before closes, within a second
   (`parts/agents/src/listedMarkdown.js`). A page closed with the file's text open beside it is no switch.
-- **Agentic Works' own rules**, the topic's and Needs you's, are always rendered, and a switch of one is not kept: they
-  are read-only, and VS Code 1.148 doesn't turn the text of a document an extension writes back into its page:
-  **Preview** does nothing there. A click on the row shows the page again.
+- **Agentic Works' own rules**, the topic's, Needs you's, and the page of each rule the code goes by ([note
+  613](613-needs-you.rule-switches.md)), are always rendered, and a switch of one is not kept: they are read-only, and
+  VS Code 1.148 doesn't turn the text of a document an extension writes back into its page: **Preview** does nothing
+  there. A click on the row shows the page again.
 - **Your own rule for Needs you** ([note 612](612-needs-you.in-your-own-words.md)) opens as text while it holds no rule,
   at the line where one is written, as before; with a rule in it, rendered.
 - **A link in an agent's answer** is as it was: text, at its line.

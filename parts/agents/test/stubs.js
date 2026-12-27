@@ -67,6 +67,9 @@ const engines = [];   // every FakeEngine constructed, in order
 const knobs = { relayCost: 0.0001 };   // what the fake gateway puts on each response; null for a streamed response, which carries none
 // knobs.startsOn: what a fake Claude on default starts on, as ANTHROPIC_MODEL or the settings' model make the real one; unset, the
 // built-in default, claude-opus-resolved, which is also where setModel('') takes it, as it takes the real one
+// knobs.keepDone: a promise: the process of an agent disposed of is gone (`done`) once it settles; unset, at once
+// knobs.givesBack: how many of the messages queued behind a refused turn (refuse) can be taken back, from the first on;
+// unset, all of them
 const PRICES = { 'claude-opus-5-5': { input_cost_per_token: 5e-6, output_cost_per_token: 2.5e-5, cache_creation_input_token_cost: 6.25e-6, cache_read_input_token_cost: 5e-7 }, 'openai.gpt-6-luna': { input_cost_per_token: 1e-7, output_cost_per_token: 5e-7, cache_creation_input_token_cost: 1.25e-7, cache_read_input_token_cost: 1e-8 }, 'xai/grok-4.6': { input_cost_per_token: 2e-6, output_cost_per_token: 6e-6, cache_read_input_token_cost: 5e-7 }, 'gpt-6.1-sol': { input_cost_per_token: 2e-6, output_cost_per_token: 1e-5, cache_creation_input_token_cost: 2.5e-6, cache_read_input_token_cost: 2e-7 } };
 let storage = null;
 /** The extension's storage directory for a test run, holding a fresh price table so a gateway turn is priced without a fetch. */
@@ -82,24 +85,37 @@ let fakeQueued = 0, fakeSkill = 0;
 class FakeAgent {
   // its options as `o`, and as `opts` too, where the real agents keep them and the host reads them (the tab's launch env)
   constructor(o) { this.o = o; this.opts = o; this.emit = o.emit; this.claude = !!o.askPermission; this.lastAnswer = ''; this.sent = []; this.waitingIds = []; this.disposed = false; this.interrupted = 0; this.modes = []; this.efforts = []; this.models = []; this.running = false; this.held = null; this.waiting = []; this.now = o.model ? 'claude-' + o.model + '-resolved' : knobs.startsOn || 'claude-opus-resolved'; created.push(this);
+    this.ids = []; this.refused = []; this.done = new Promise((r) => { this.gone = r; });
     // knobs.failStart: the next agent made does not start (its program exits at once), with these words
     if (knobs.failStart) { const why = knobs.failStart; knobs.failStart = null; this.ended = true; setImmediate(() => { this.emit({ kind: 'error', text: why }); this.emit({ kind: 'busy', busy: false }); }); } }
   mcpStatus() { return Promise.resolve(knobs.mcpStatus || []); }
-  send(t, a, b) {
+  /** As Claude it takes `qid` and `unseen` and returns the message's id, as the real agent does; `ids` has them all */
+  send(t, a, b, { qid, unseen } = {}) {
     const shown = this.claude ? b : a, images = (this.claude ? a : b) || [];   // the two agents take their arguments as the real ones do
+    const id = this.claude ? require('crypto').randomUUID() : undefined; if (id) this.ids.push(id);
     this.sent.push(t); (this.images = this.images || []).push(images);
     const n = images.length ? { images: images.length } : {};
     if (shown) { this.shownAs = this.shownAs || []; this.shownAs.push(shown); t = Object.assign(new String(t), { shown }); }
-    if (this.running) { const qid = 'fq-' + (++fakeQueued); this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: true, qid }, n)); this.waiting.push(t); this.waitingIds.push(qid); return; }   // only Claude is ever sent a message mid-turn
-    this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: false }, n, t.shown && t.shown.tag ? { tag: t.shown.tag } : {}, t.shown && t.shown.files ? { files: t.shown.files } : {}));
+    if (this.running) {   // only Claude is ever sent a message mid-turn
+      if (!qid && !unseen) qid = 'fq-' + (++fakeQueued);
+      if (!unseen) this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: true, qid }, n));
+      this.waiting.push(t); this.waitingIds.push(qid); return id;
+    }
+    if (!unseen) this.emit(Object.assign({ kind: 'user', text: t.shown ? t.shown.text : String(t), queued: false }, n, t.shown && t.shown.tag ? { tag: t.shown.tag } : {}, t.shown && t.shown.files ? { files: t.shown.files } : {}));
+    this.taken(qid);
     this.begin(String(t));
+    return id;
   }
+  /** Claude Code's /clear: another conversation in the same process, whose id each turn's begin gives from then on */
+  cleared(id) { this.conversation = id; this.emit({ kind: 'session', id }); }
+  /** A turn takes a queued message up: said of its bubble, which one sent `unseen` may not have */
+  taken(qid) { if (qid) this.emit({ kind: 'dequeued', qid }); }
   begin(t) {
-    this.running = true;
+    this.running = true; this.refused = [];
     this.emit({ kind: 'busy', busy: true });
     // knobs.noSession: the turn gives no session id of its own; a test gives one when it likes, as a slow first turn would.
     // A copy (fork) of the session it resumes has an id of its own, as a new session has
-    if (!knobs.noSession) this.emit({ kind: 'session', id: (this.o.resume && !this.o.fork ? this.o.resume : 'sess-' + created.indexOf(this)) });
+    if (!knobs.noSession) this.emit({ kind: 'session', id: this.conversation || (this.o.resume && !this.o.fork ? this.o.resume : 'sess-' + created.indexOf(this)) });
     this.emit({ kind: 'status', text: 'ready · fake' });
     if (this.claude) this.emit({ kind: 'model', id: this.now });
     // through a gateway, the relay reports each response's model: a turn here is three requests, two to one model and one to another
@@ -116,10 +132,11 @@ class FakeAgent {
     this.lastAnswer = 'answer to ' + t; this.emit({ kind: 'text', text: this.lastAnswer });
     if (this.claude) { this.emit({ kind: 'responded', at: Date.now() }); this.emit({ kind: 'context', percent: 2.4, used: 20361, max: 1000000, model: this.now }); }
     if (this.claude && this.o.gateway) this.emit({ kind: 'result', ok: true, duration_ms: 1200, usage: { input: 10, cache_read: 0, output: 3 } });   // the turn's result, which carries what answered; only agents on a gateway send one here, so no other test's event sequence changes
-    // knobs.results: every turn ends with its result, as the real agents' do (ok, or knobs.results === 'fail')
-    if (knobs.results && !(this.claude && this.o.gateway)) this.emit({ kind: 'result', ok: knobs.results !== 'fail', duration_ms: 1 });
+    // knobs.results: every turn ends with its result, as the real agents' do (ok, or knobs.results === 'fail'); that of
+    // Claude's names the models that answered
+    if (knobs.results && !(this.claude && this.o.gateway)) this.emit(Object.assign({ kind: 'result', ok: knobs.results !== 'fail', duration_ms: 1 }, this.claude ? { models: [this.now] } : {}));
     this.held = null;
-    if (this.waiting.length) { this.emit({ kind: 'dequeued', qid: this.waitingIds.shift() }); this.begin(this.waiting.shift()); return; }
+    if (this.waiting.length) { this.taken(this.waitingIds.shift()); this.begin(this.waiting.shift()); return; }
     this.running = false;
     this.emit({ kind: 'busy', busy: false });
   }
@@ -131,15 +148,34 @@ class FakeAgent {
     this.held = null;
     if (this.claude && this.o.gateway) this.emit({ kind: 'result', ok: false, duration_ms: 1200 });   // only on a gateway, as in answer()
     const next = this.waiting.splice(0).map(String).join('\n\n');
-    for (const qid of this.waitingIds.splice(0)) this.emit({ kind: 'dequeued', qid });
+    for (const qid of this.waitingIds.splice(0)) this.taken(qid);
     if (next) { this.begin(next); return; }
     this.running = false; this.emit({ kind: 'busy', busy: false });
+  }
+  /**
+   * Claude: the turn is refused, and says so as the real agent does: `refusal`, its record (limitRefusal.refusalOf;
+   * null for one that has none), then `words`. Claude Code's event on the limit comes first, where it gives one: at a
+   * limit or for want of credits, and only with a process's first refusal (`event: false`: a later one). What is
+   * queued stays, for `unqueue` to ask back (knobs.givesBack). It says `busy: false` at once, also while messages
+   * still wait, which the real agent doesn't
+   */
+  refuse(refusal, words, { event = true } = {}) {
+    const { of, limit, ends, code } = refusal || {};
+    this.refused = this.waitingIds.slice(); this.held = null;
+    if (event && (of === 'limit' || code === 'credits_required')) this.emit({ kind: 'limit', status: 'rejected', limit, ends, credits: false, code });
+    if (refusal) this.emit({ kind: 'refusal', refusal, words, sub: false });
+    if (code === 'authentication_failed') this.emit({ kind: 'loginFailed', text: words });
+    this.lastAnswer = words; this.emit({ kind: 'text', text: words });
+    this.running = false;
+    this.emit({ kind: 'result', ok: false, duration_ms: 1, error: words });
+    this.emit({ kind: 'busy', busy: false });
   }
   /** Claude: take a queued message back, as Claude Code would; `knobs.unqueue` says how a Claude Code that cannot be asked answers */
   async unqueue(qid) {
     if (knobs.unqueue === 'unsupported') return { ok: false, why: 'unsupported' };
     const i = this.waitingIds.indexOf(qid); if (i < 0) return { ok: false, why: 'taken' };
-    this.waitingIds.splice(i, 1); this.waiting.splice(i, 1); return { ok: true };
+    this.waitingIds.splice(i, 1); this.waiting.splice(i, 1);
+    return this.refused.indexOf(qid) >= (knobs.givesBack === undefined ? Infinity : knobs.givesBack) ? { ok: false, why: 'taken' } : { ok: true };
   }
   /** Claude: stop one task in the background, as Claude Code would; `knobs.stopTask(id)`, when set, answers in its place */
   async stopTask(id) { (this.stops = this.stops || []).push(id); return knobs.stopTask ? knobs.stopTask(id) : { ok: true }; }
@@ -155,7 +191,7 @@ class FakeAgent {
     this.now = 'claude-' + (m || 'opus') + '-resolved';
     if (!knobs.slowModel) this.emit({ kind: 'context', percent: 2.4, used: 20361, max: 1000000, model: this.now });
   }
-  dispose() { this.disposed = true; }
+  dispose() { this.disposed = true; this.gone(knobs.keepDone); }
   setSearch(s) { (this.searches = this.searches || []).push(s || null); this.o.search = s || undefined; }
   setApiKey(k) { this.setBackend({ apiKey: k }); }
   setBackend(b) { (this.apiKeys = this.apiKeys || []).push(b.apiKey || null); (this.backends = this.backends || []).push(b); this.o.apiKey = b.apiKey || undefined; this.o.bedrock = b.bedrock || undefined; }
@@ -177,7 +213,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // the company file (src/company.js): a test's own, else none, so the developer's own company.json never reaches the tests
   process.env.AGENTIC_WORKS_COMPANY_FILE = company || '/nonexistent/perch-test/company.json';
   // the agents' own records of past sessions: what they list, and every name written to them
-  const store = Object.assign({ sessions: [], failed: [], renamed: [], deleted: [], failDelete: null, lists: [], failRename: null, transcripts: {}, loads: [], claudeUsage: {} }, past);
+  const store = Object.assign({ sessions: [], failed: [], renamed: [], deleted: [], failDelete: null, lists: [], failRename: null, transcripts: {}, loads: [], phaseLoads: [], claudeUsage: {} }, past);
   store.sessions = store.sessions.map((x) => Object.assign({}, x));   // each install has records of its own
   const fakeStore = Object.assign({}, realStore, {
     titleOf: async (kind, id) => { const x = store.sessions.find((r) => r.kind === kind && r.id === id); return x && kind === 'claude' ? { title: x.title, named: !!x.named } : null; },
@@ -185,6 +221,9 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     deleteSession: async (kind, id, o) => { if (store.failDelete) throw new Error(store.failDelete); store.deleted.push([kind, id, o]); store.sessions = store.sessions.filter((x) => !(x.kind === kind && x.id === id)); },
     listSessions: async (o) => { store.lists.push(o); if (store.holdList) await store.holdList; if (store.failList) throw new Error(store.failList); return { sessions: store.sessions.map((x) => Object.assign({}, x)), failed: store.failed.slice() }; },
     claudeKnows: async (id) => { (store.asked = store.asked || []).push(id); return !!store.knows; },
+    // store.holds: the messages the conversation's file names, whichever conversation is asked about: which one, with
+    // the ids and the options, is kept in store.holdsAsked. store.failHolds: the file can't be read, with these words
+    claudeHolds: async (id, ids, o) => { (store.holdsAsked = store.holdsAsked || []).push([id, ids, o]); if (store.failHolds) throw new Error(store.failHolds); return new Set(ids.filter((x) => (store.holds || []).includes(x))); },
     claudeSessionUsage: async (id) => { const u = store.claudeUsage[id]; if (u instanceof Error) throw u; return u ? JSON.parse(JSON.stringify(u)) : null; },
     // store.hold: a promise every read waits for, as a read from disk takes a while; the test lets them finish. A turn's
     // end (`turnEnd`, note 221) is read only when asked for (`turns`), as the real records give it
@@ -195,11 +234,18 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
       if (!(o && o.turns) && Array.isArray(r.events)) r.events = r.events.filter((e) => !e || e.kind !== 'turnEnd');
       return r;
     },
+    // a Claude session's phase: the `phase` of the same records. What it is asked with is kept in store.phaseLoads
+    claudePhase: async (id, o) => { store.phaseLoads.push([id, o]); if (store.holdPhase) await store.holdPhase; const t = store.transcripts[id]; return (t && t.phase) || null; },
     // a Codex thread's whole record, read at once (a thread handed over whole): the same records
     codexTranscript: (id, o) => { store.loads.push(['codexTranscript', id, o]); const t = store.transcripts[id]; if (t instanceof Error) throw t; return t ? JSON.parse(JSON.stringify(t.events || [])) : []; },
     renameSession: async (kind, id, title, o) => { const name = realStore.cleanTitle(title); if (!name) throw new Error('A session name cannot be empty.'); if (store.failRename) throw new Error(store.failRename); store.renamed.push([kind, id, name, o]); for (const x of store.sessions) if (x.kind === kind && x.id === id) { x.title = name; x.named = true; } return name; },
   });
   const cfgBox = Object.assign({}, config);
+  // an agents.* setting is kept, written and told by its key without `agents.`; one of the other parts, or Agentic
+  // Works' own, by its whole key (teams.needsYou.oneToOne), but agenticWorks.agents.* may be set without the first word
+  const WHOLE = /^(?:teams|email|jira|pullRequests|agenticWorks)\./;
+  const keyIn = (section, k) => (WHOLE.test(section + '.') ? `${section}.${k}` : k);
+  const settingsChanged = (keys) => ({ affectsConfiguration: (sec) => keys.some((k) => (WHOLE.test(k) ? k === sec || k.startsWith(sec + '.') : ('agents.' + k).startsWith(sec))) });
   // codebase search: whether this machine's Python can run it (usable; a promise holds the answer until it settles),
   // search by meaning installed, the installs run. The machine's search service (note 241): its starts and stops, the
   // window's file as each write gave it ([id, value], null for its removal; failScope makes a write throw), and what a
@@ -337,7 +383,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   // a message, its detail, and the buttons it offers (ui.buttons: [message, labels]); the next of ui.answers is what is picked
   const say = (list) => (msg, ...rest) => { list.push(msg); if (rest[0] && typeof rest[0] === 'object' && rest[0].detail) ui.details.push(rest[0].detail); const labels = rest.filter((x) => typeof x === 'string'); if (labels.length) ui.buttons.push([msg, labels]); const a = ui.answers.shift(); return Promise.resolve(a); };
   const vscodeStub = {
-    workspace: { registerTextDocumentContentProvider: (scheme, provider) => { ui.providers[scheme] = provider; return { dispose() {} }; }, openTextDocument: async (uri) => { if (uri === undefined) { const doc = { uri: { scheme: 'untitled', fsPath: 'Untitled-1' }, isUntitled: true, getText: () => '' }; ui.untitled.push(doc); return doc; } return { uri }; }, workspaceFolders: (workspaceFolders || [process.cwd()]).map((fsPath) => ({ uri: { fsPath } })), getConfiguration: (section, uri) => section === 'workbench.editor' ? { get: (k) => ui.editorSettings[k] } : ({ get: (k) => { const fc = uri && uri.fsPath && ui.folderConfig[uri.fsPath]; if (fc && k in fc) return fc[k]; const all = Object.assign({ 'newTabs': 'sidebar', 'claude.permissionMode': 'default', 'codex.sandboxMode': 'workspace-write', 'codex.approvalPolicy': 'never', 'ideContext': false, 'claude.gatewayEnv': '/nonexistent/perch-test/gateway-env' /* the developer's own gateway file must not reach the tests */ }, cfgBox); return k in all ? all[k] : ''; }, inspect: (k) => ({ globalValue: cfgBox[k], workspaceValue: (ui.workspaceConfig || {})[k], workspaceFolderValue: uri && uri.fsPath ? (ui.folderConfig[uri.fsPath] || {})[k] : undefined }), update: async (k, v, target) => { if (ui.failConfigUpdate) throw new Error(ui.failConfigUpdate); ui.configUpdates.push(uri && uri.fsPath ? [k, v, target, uri.fsPath] : [k, v, target]); if (target === 3 && uri && uri.fsPath) (ui.folderConfig[uri.fsPath] = ui.folderConfig[uri.fsPath] || {})[k] = v; else Object.assign(cfgBox, { [k]: v }); for (const f of ui.listeners.config) f({ affectsConfiguration: (sec) => ('agents.' + k).startsWith(sec) }); } }), onDidChangeConfiguration: (f) => { ui.listeners.config.push(f); return { dispose() {} }; }, onDidChangeWorkspaceFolders: (f) => { ui.listeners.folders.push(f); return { dispose() {} }; } },
+    workspace: { registerTextDocumentContentProvider: (scheme, provider) => { ui.providers[scheme] = provider; return { dispose() {} }; }, openTextDocument: async (uri) => { if (uri === undefined) { const doc = { uri: { scheme: 'untitled', fsPath: 'Untitled-1' }, isUntitled: true, getText: () => '' }; ui.untitled.push(doc); return doc; } return { uri }; }, workspaceFolders: (workspaceFolders || [process.cwd()]).map((fsPath) => ({ uri: { fsPath } })), getConfiguration: (section, uri) => section === 'workbench.editor' ? { get: (k) => ui.editorSettings[k] } : ({ get: (name) => { const k = keyIn(section, name), fc = uri && uri.fsPath && ui.folderConfig[uri.fsPath]; if (fc && k in fc) return fc[k]; const all = Object.assign({ 'newTabs': 'sidebar', 'claude.permissionMode': 'default', 'codex.sandboxMode': 'workspace-write', 'codex.approvalPolicy': 'never', 'ideContext': false, 'claude.gatewayEnv': '/nonexistent/perch-test/gateway-env' /* the developer's own gateway file must not reach the tests */ }, cfgBox); return k in all ? all[k] : section === 'agenticWorks' && name in all ? all[name] : ''; }, inspect: (name) => { const k = keyIn(section, name); return { globalValue: cfgBox[k], workspaceValue: (ui.workspaceConfig || {})[k], workspaceFolderValue: uri && uri.fsPath ? (ui.folderConfig[uri.fsPath] || {})[k] : undefined }; }, update: async (name, v, target) => { const k = keyIn(section, name); if (ui.failConfigUpdate) throw new Error(ui.failConfigUpdate); ui.configUpdates.push(uri && uri.fsPath ? [k, v, target, uri.fsPath] : [k, v, target]); if (target === 3 && uri && uri.fsPath) (ui.folderConfig[uri.fsPath] = ui.folderConfig[uri.fsPath] || {})[k] = v; else Object.assign(cfgBox, { [k]: v }); for (const f of ui.listeners.config) f(settingsChanged([k])); } }), onDidChangeConfiguration: (f) => { ui.listeners.config.push(f); return { dispose() {} }; }, onDidChangeWorkspaceFolders: (f) => { ui.listeners.folders.push(f); return { dispose() {} }; } },
     window: {
       createOutputChannel: (name) => ({ name, appendLine: (l) => ui.traces.push(l), dispose() {} }),
       setStatusBarMessage: (text, ms) => { ui.statusMessages.push([text, ms]); return { dispose() {} }; },
@@ -429,7 +475,9 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
     if (req === './codexMeter') return { readCodexUsage: () => { box.codexReads++; if (box.codex instanceof Error) throw box.codex; return box.codex; } };
     // the machine's Codex login: box.codexLoggedIn (true unless said otherwise); a wait for it logs in at once, or when
     // box.codexLoginHold settles, and is counted. Its sign-in ending first (o.until: its terminal closed) ends it unlogged
-    if (req === './explorer') { const give = (k) => (o) => { (box.explorerLists = box.explorerLists || []).push([k, o]); return (box[k] || []).map((x) => Object.assign({}, x)); }; return { listSkills: give('skills'), listMcp: give('mcp'), listAgents: give('agents'), listCommands: give('commands'), skillHead: () => ({}), listRules: origLoad.call(this, req, parent, isMain).listRules /* the real one: the test's home and company file */, listCompanySkills: origLoad.call(this, req, parent, isMain).listCompanySkills /* the real one too */ }; }
+    if (req === './explorer') { const give = (k) => (o) => { (box.explorerLists = box.explorerLists || []).push([k, o]); return (box[k] || []).map((x) => Object.assign({}, x)); }; return { listSkills: give('skills'), listMcp: give('mcp'), listAgents: give('agents'), listCommands: give('commands'), skillHead: () => ({}), listRules: origLoad.call(this, req, parent, isMain).listRules /* the real one: the test's home and company file */, ruleTarget: origLoad.call(this, req, parent, isMain).ruleTarget /* its lines' own */, listCompanySkills: origLoad.call(this, req, parent, isMain).listCompanySkills /* the real one too */, allSkills: origLoad.call(this, req, parent, isMain).allSkills /* and this */ }; }
+    // the skills Codex loads: box.codexSkills, or no Codex on this computer (null); an Error is thrown
+    if (req === './codexSkills') return { listCodexSkills: (o) => { (box.explorerLists = box.explorerLists || []).push(['codexSkills', o]); if (box.codexSkills instanceof Error) throw box.codexSkills; return box.codexSkills ? box.codexSkills.map((x) => Object.assign({}, x)) : null; } };
     if (req === './codexAuth') return Object.assign({}, origLoad.call(this, req, parent, isMain), { codexHome: () => box.codexHome || '/home/me/.codex', loggedIn: () => box.codexLoggedIn !== false, authStamp: () => (box.codexLoggedIn === false ? null : box.codexStamp === undefined ? 'stamp-1' : box.codexStamp), waitForLogin: async (o) => {
         box.codexWaits = (box.codexWaits || 0) + 1; box.codexWaitSince = o && o.since; box.codexWaitUntil = !!(o && o.until);
         if (box.codexLoginHold) {
@@ -477,7 +525,7 @@ function install(state, { extensions, config, catalogs, meter, globals, voice, a
   perch.spawnClaude = () => { const { EventEmitter } = require('events'); const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {}; setImmediate(() => c.emit('close', 0, null)); return c; };
   // so is a program's plugin list (note 251): nothing known, until a test of it takes this away (delete perch.readInstalled)
   perch.readInstalled = async () => null;
-  const changeConfig = (patch) => { Object.assign(cfgBox, patch); for (const f of ui.listeners.config) f({ affectsConfiguration: (sec) => Object.keys(patch).some((k) => ('agents.' + k).startsWith(sec)) }); };
+  const changeConfig = (patch) => { Object.assign(cfgBox, patch); for (const f of ui.listeners.config) f(settingsChanged(Object.keys(patch))); };
   const waitingTab = (label) => { const t = { label, input: { viewType: 'mainThreadWebview-perch.session' } }; ui.waiting.push(t); return t; };
   const restorePanel = (sid, title) => { const p = makePanel('perch.session', title || 'restored', { viewColumn: 2, preserveFocus: true }, {}); ui.serializers['perch.session'].deserializeWebviewPanel(p, sid === undefined ? undefined : { sid }); return p; };
   const changeExtensions = (patch) => { for (const [k, v] of Object.entries(patch)) { if (v) installed[k] = v; else delete installed[k]; } for (const f of ui.listeners.extensions) f(); };

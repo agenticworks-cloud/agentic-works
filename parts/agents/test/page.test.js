@@ -184,6 +184,13 @@ assert.strictEqual(q.querySelector('.unq'), null, 'one the host gave no id to ca
     assert.deepStrictEqual(notes.map((d) => [d.querySelector('.btns') ? d.querySelectorAll('.btns button').length : 0, d.querySelector('.done') ? d.querySelector('.done').textContent : '']), [[0, 'Logged in on host at 09:29: send the message again.'], [1, '']], 'only the notes of that kind'); }
   ev('a', { kind: 'note', nid: 'codexLogin', text: 'Codex is not logged in here.', done: 'Logged in on host at 09:29: send the message again.' });
   { const d = [...paneA.querySelectorAll('.status')].pop(); assert.deepStrictEqual([d.querySelector('.btns'), d.querySelector('.done').textContent], [null, 'Logged in on host at 09:29: send the message again.']); }
+  // done again: a word that is there stays the only one
+  ev('a', { kind: 'noteDone', nid: 'codexLogin', text: 'Logged in on host at 10:05: send the message again.' });
+  assert.deepStrictEqual([...paneA.querySelectorAll('.status[data-nid="codexLogin"]')].map((d) => d.querySelectorAll('.done').length), [1, 1]);
+  // done without a word: the buttons go, and nothing comes in their place (a line that a newer one replaced, note 232)
+  ev('a', { kind: 'note', nid: 'group-0a1b', text: 'Both accounts are out.', actions: [{ id: 'groupCancel', label: 'Cancel' }] });
+  ev('a', { kind: 'noteDone', nid: 'group-0a1b' });
+  { const d = [...paneA.querySelectorAll('.status')].pop(); assert.deepStrictEqual([d.querySelector('.btns'), d.querySelector('.done'), d.textContent], [null, null, 'Both accounts are out.']); }
   // a note's button may be a link: an app to connect on chatgpt.com. The host decides whether to open it
   ev('a', { kind: 'note', text: 'microsoft_sharepoint is not connected.', actions: [{ id: 'connectApp', label: 'Connect on ChatGPT', url: 'https://chatgpt.com/plugins/plugin_connector_x' }] });
   const link = [...paneA.querySelectorAll('.status .btns button')].pop();
@@ -320,8 +327,10 @@ assert.deepStrictEqual(out.pop(), { type: 'send', sid: 'a', text: 'queue me' }, 
 type('not sent by the button'); $('#send').click();
 assert.deepStrictEqual(out.pop(), { type: 'stop', sid: 'a' }, 'the button stops, whatever is typed');
 assert.strictEqual($('#input').value, 'not sent by the button', 'and keeps the draft');
-host({ type: 'tabs', tabs: [with_(A, { busy: true, queued: 2 }), B], active: 'a' });
+host({ type: 'tabs', tabs: [A, with_(B, { busy: true, queued: 2 })], active: 'b' });
 assert.strictEqual($('#send').title, 'Stop and drop 2 queued');
+host({ type: 'tabs', tabs: [with_(A, { busy: true, queued: 2 }), B], active: 'a' });
+assert.strictEqual($('#send').title, 'Stop', "a Claude tab's, in a turn shown while it waits for an account, go back in the box");
 host({ type: 'tabs', tabs: [A, with_(B, { attention: true })], active: 'a' });
 assert.deepStrictEqual([$('#send').className, /<path/.test($('#send').innerHTML)], ['', true]); assert($$('.tab')[1].classList.contains('attn'), 'attention badge on the background tab');
 type('');
@@ -2366,23 +2375,26 @@ $$('#past > *').pop().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'o
   tab('Skills'); assert.strictEqual(line(), null); host({ type: 'trim', trim: { enabled: false, days: 30, megabytes: 5 } }); assert.strictEqual(line(), null);
   tab('Sessions'); assert.deepStrictEqual(says(), ['Trim transcripts over 5 MB to 30 days', 'false']); out.length = 0;
 }
-// the explorer's other tabs: what Claude Code (and Codex, for MCP) load here. A tab shows its list across the view; the choice
-// is told to the host, which keeps it; the search searches the tab showing; a click opens the file, at its entry where known
-host({ type: 'past', tab: 'sessions', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false }], skills: [
+// the Rules tab's rows as the host makes them (src/ruleLines.js) and VS Code hands them over: `set` has the settings
+// that were made, `o` the rules in words that are others than these
+const rulesOf = (set = {}, o = {}) => JSON.parse(JSON.stringify(require('../src/ruleLines').rows({ get: (key) => set[key], tab: null,
+  own: { rule: 'File shares from Kim matter to me.\nLunch invites never do.' }, company: { name: 'Acme', topic: null, needsYou: { rule: 'All-hands mail is an announcement.' } }, ...o })));
+// every list, as the host sends them, together each time (extension.js, sendPast); `o` has a test's own
+const pastOf = (o) => ({ type: 'past', tab: 'sessions', failed: [], trim: { enabled: false, days: 7, megabytes: 20 }, sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false }], skills: [
   { name: 'example-skill', source: 'this folder', description: 'An example skill.', file: '/w/.claude/skills/example-skill/SKILL.md', files: ['SKILL.md', 'references/reference.md', 'scripts/check.py'] },
   { name: 'trivialpowers:brainstorming', source: 'trivialpowers', description: 'Before creative work.', file: '/p/skills/brainstorming/SKILL.md', files: ['SKILL.md'] }],
   mcp: [{ name: 'jira', source: 'this folder', description: '/bin/jira-mcp', file: '/w/.mcp.json', line: 8, status: 'connected' }, { name: 'docs', source: 'codex', description: 'https://docs/mcp', file: '/c/config.toml', line: 3 }],
   agents: [], commands: [{ name: '/ship', source: 'this folder', description: 'Ship it.', file: '/w/.claude/commands/ship.md' }],
-  rules: [
-    { name: 'topic', source: 'works4 (this tab)', description: "If it's a handoff note, name the session it came from, like works4. · up to 8 words", file: '/h/.config/agentic-works/topic-rules/t1.md' },
-    { name: 'topic', source: 'Acme Works', description: 'Start with the Jira key when the message has one. · up to 6 words', file: '/h/.config/agentic-works/company.json', line: 3 },
-    { name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' },
-    { name: 'needs you', source: 'yours', description: 'File shares from Kim matter to me.\nLunch invites never do.', file: '/h/.config/agentic-works/needs-you/rule.md' }] });
+  rules: rulesOf(), ...o });
+// the explorer's other tabs: what Claude Code (and Codex, for MCP) load here. A tab shows its list across the view; the
+// choice is told to the host, which keeps it; the search searches the tab showing; a click opens the file, at its entry
+// where known
+host(pastOf());
 const items = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent]);
 const etab = (name) => $$('#past .etab').find((b) => b.textContent.startsWith(name));
-assert.deepStrictEqual($$('#past .etab').map((b) => b.textContent), ['Sessions 1', 'Skills 2', 'Rules 4', 'MCP 2', 'Agents 0', 'Commands 1']);
+assert.deepStrictEqual($$('#past .etab').map((b) => b.textContent), ['Sessions 1', 'Skills 2', 'Rules 19', 'MCP 2', 'Agents 0', 'Commands 1'], 'the rules: the lines, not their headings');
 etab('Skills').click();
-assert.strictEqual($('#past .row .d'), null, 'what a skill is for: on hover alone');
+assert.deepStrictEqual($$('#past .row').map((r) => r.textContent), ['▸example-skillthis folder', 'trivialpowers:brainstormingtrivialpowers'], 'a row is its name and where it comes from, no more: what a skill is for is on hover alone');
 assert.deepStrictEqual(out.splice(0), [{ type: 'explorerTab', tab: 'skills' }], 'the choice, to keep');
 assert.deepStrictEqual([items(), $('#past input').placeholder, etab('Skills').classList.contains('on')], [[['example-skill', 'this folder'], ['trivialpowers:brainstorming', 'trivialpowers']], 'Search skills…', true], 'the skills, by name and where each comes from');
 assert.strictEqual($$('#past .row')[0].title, 'example-skill\nAn example skill.\n/w/.claude/skills/example-skill/SKILL.md');
@@ -2407,28 +2419,187 @@ etab('Agents').click(); out.length = 0;
 assert.deepStrictEqual([items(), $('#past .none').textContent], [[], 'No agents here.'], 'an empty tab says so');
 etab('Commands').click(); out.length = 0;
 assert.deepStrictEqual(items(), [['/ship', 'this folder']]);
-// the topic rules, the one that wins first: the tab in front's own, the company's, Agentic Works', then Needs you's; each
-// with the rule's words and its limit beside it, and on hover; a click opens where it is kept, the company file at its
-// entry, Agentic Works' own read-only
+// the Rules tab (note 613): a line for each rule that code puts something in Needs you by, and for each that the small
+// models go by, under headings that say which of the two decides; each with its switch
 etab('Rules').click(); out.length = 0;
-assert.deepStrictEqual([items(), $('#past input').placeholder], [[['topic', 'works4 (this tab)'], ['topic', 'Acme Works'], ['topic', 'Agentic Works'], ['needs you', 'yours']], 'Search rules…']);
-const ruleWords = () => $$('#past .row').filter(shown).map((r) => r.lastElementChild.className === 'd' && r.lastElementChild.textContent);
-assert.deepStrictEqual(ruleWords(), ["If it's a handoff note, name the session it came from, like works4. · up to 8 words",
-  'Start with the Jira key when the message has one. · up to 6 words', 'SAME, or a new topic of 2 to 4 words', 'File shares from Kim matter to me.\nLunch invites never do.']);
-$('#past input').value = 'lunch'; $('#past input').dispatchEvent(new window.Event('input'));
-assert.deepStrictEqual(items(), [['needs you', 'yours']], 'found by its words');
-$('#past input').value = ''; $('#past input').dispatchEvent(new window.Event('input'));
-assert.strictEqual($$('#past .row')[0].title, "topic · works4 (this tab)\nIf it's a handoff note, name the session it came from, like works4. · up to 8 words\n/h/.config/agentic-works/topic-rules/t1.md");
-$$('#past .row')[0].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/topic-rules/t1.md', listed: true }, 'the tab\'s own file, to edit');
-$$('#past .row')[1].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/company.json#L3', listed: true }, 'the company file, at its topic entry');
-$$('#past .row')[2].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: 'agentic-works:/topic-rule.md', listed: true }, 'Agentic Works\' own');
-$$('#past .row')[3].click(); assert.deepStrictEqual(out.pop(), { type: 'open', target: '/h/.config/agentic-works/needs-you/rule.md', listed: true });
-// told again when another tab is in front, or a rule is saved or dropped: the list, and its count, at once
-host({ type: 'rules', rules: [{ name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' }] });
-assert.deepStrictEqual([items(), etab('Rules').textContent, etab('Rules').classList.contains('on')], [[['topic', 'Agentic Works']], 'Rules 1', true]);
+{
+  const problems = [], hear = (e) => problems.push(e.message); window.addEventListener('error', hear);
+  const line = (id) => $$('#past .row.rule').find((r) => r.dataset.id === id), sw = (id) => line(id).querySelector('.sw');
+  const isOn = (r) => (r.querySelector('.sw') ? r.querySelector('.sw').getAttribute('aria-checked') : 'no switch');
+  const drawn = () => $$('#past .rows > *').filter(shown).map((r) => (r.classList.contains('rhead') ? '# ' : '') + [r.querySelector('.t').textContent, r.querySelector('.w').textContent, isOn(r)].join('|'));
+  // each line once, under its heading, with its switch: its name, whose it is, on or off
+  assert.deepStrictEqual(drawn(), [
+    '# Topic|AI|no switch', "Names each tab's work||true",
+    '# Needs you in Teams|code|no switch', 'One-to-one chats||true', '@mentions of you in group chats||true', 'Every new message in group chats||false', '@mentions of you in channels||true',
+    '# Needs you in Email|code|no switch', 'Email to you from a person||true', 'Emails like ones you picked|yours|no switch',
+    '# Needs you in Jira|code|no switch', 'Mentions of you||true', 'Tickets assigned to you||true', 'Comments on your tickets||true', 'Tickets you reported||true',
+    '# Needs you in Confluence|code|no switch', 'Mentions of you||true', 'Comments on your pages||true',
+    '# Needs you in Repos|code|no switch', 'Reviews asked of you||true', 'Your own PRs that need you||true',
+    '# Then, in Teams and Email|AI|no switch', 'A TL;DR on each row||true', 'What asks nothing goes to Not for you||true',
+    'File shares from Kim matter to me. Lunch invites never do.|yours|true', 'All-hands mail is an announcement.|Acme|true']);
+  assert.deepStrictEqual($$('#past .row').map((r) => r.textContent), rulesOf().map((r) => (r.heading ? r.heading + r.by : r.name + r.whose)), 'and no more: what a rule lets in is on hover alone');
+  assert.deepStrictEqual($$('#past .row.rule').map((r) => [r.dataset.id, r.title]), rulesOf().filter((r) => r.id).map((r) => [r.id, r.hover]), 'each by its id, and on hover all it says');
+  assert.deepStrictEqual($$('#past .rule.off').map((r) => r.dataset.id), ['teams.everyMessage'], 'dim: the one that is off');
+  assert.strictEqual($('#past input').placeholder, 'Search rules…');
+  // as it was drawn for Sean: a heading small and heavier, with room above it, that doesn't light up, as it opens
+  // nothing; a line set in under it, its name with the room there is, whose it is with 40% of the row at most, each cut
+  // at its end
+  {
+    const look = (n, ...of) => of.map((k) => window.getComputedStyle(n)[k]), CUT = ['overflow', 'textOverflow', 'whiteSpace'], cut = ['hidden', 'ellipsis', 'nowrap'];
+    const head = $('#past .rhead'), kim = line('words.own');
+    assert.deepStrictEqual([look(head, 'paddingTop', 'cursor'), look(head.querySelector('.t'), 'fontSize', 'fontWeight'), look(kim, 'paddingLeft', 'cursor')], [['9px', 'default'], ['11px', '600'], ['12px', 'pointer']]);
+    assert.ok(/#past \.row\.rhead:hover \{ background: none; \}/.test(css));
+    assert.deepStrictEqual([look(kim.querySelector('.t'), 'flexGrow', 'flexBasis', ...CUT), look(kim.querySelector('.w'), 'flexGrow', 'flexShrink', 'maxWidth', ...CUT)], [['1', '0%', ...cut], ['0', '0', '40%', ...cut]]);
+    assert.deepStrictEqual([shown(line('tldr').querySelector('.w')), shown(kim.querySelector('.w'))], [false, true], 'nobody\'s: its name has that room too');
+  }
+  // a switch says which line, and on or off, and nothing more: no setting, nor the row's own click; it shows what is in
+  // force until the host's rows say otherwise. Read out, it says its heading too, as two lines are "Mentions of you"
+  const tell = (rows) => host({ type: 'rules', rules: rows }), JIRA_OFF = { 'jira.needsYou.mentions': false };
+  assert.deepStrictEqual(['jira.mentions', 'confluence.mentions', 'words.company'].map((id) => sw(id).getAttribute('aria-label')),
+    ['Needs you in Jira: Mentions of you', 'Needs you in Confluence: Mentions of you', 'Then, in Teams and Email: All-hands mail is an announcement.']);
+  // and all its own line says on hover, that of one held by another too
+  for (const set of [{ 'agents.needsYouTldr.enabled': false }, {}]) {
+    tell(rulesOf(set)); assert.deepStrictEqual($$('#past .sw').map((b) => b.getAttribute('aria-description')), rulesOf(set).filter((r) => r.on !== undefined).map((r) => r.hover));
+  }
+  sw('jira.mentions').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleSwitch', id: 'jira.mentions', on: false }]);
+  sw('jira.mentions').querySelector('.knob').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleSwitch', id: 'jira.mentions', on: false }], 'its knob the same');
+  sw('teams.everyMessage').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleSwitch', id: 'teams.everyMessage', on: true }]);
+  assert.deepStrictEqual(['jira.mentions', 'teams.everyMessage'].map((id) => [isOn(line(id)), line(id).classList.contains('off')]), [['true', false], ['false', true]], 'as they were');
+  tell(rulesOf(JIRA_OFF));
+  assert.deepStrictEqual([$$('#past .rule.off').map((r) => r.dataset.id), isOn(line('jira.mentions')), isOn(line('confluence.mentions'))], [['teams.everyMessage', 'jira.mentions'], 'false', 'true'], 'the host\'s word: that line alone');
+  sw('jira.mentions').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleSwitch', id: 'jira.mentions', on: true }], 'and back');
+  // a click on a line's name, whose it is or beside them opens its rule, of a line with no switch too: by its id, as
+  // the host knows how each opens. A heading opens nothing
+  for (const [id, on] of [['teams.oneToOne', '.t'], ['words.company', '.w'], ['email.picked', '.t']]) { line(id).querySelector(on).click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleOpen', id }]); }
+  line('tldr').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleOpen', id: 'tldr' }]);
+  for (const h of $$('#past .rhead')) { h.click(); h.querySelector('.t').click(); h.querySelector('.w').click(); }
+  assert.deepStrictEqual([$$('#past .rhead').length, out.splice(0)], [7, []]);
+  // a line that is held, as the one it hangs on is off: dim, its switch showing its own on or off, to no click, and
+  // saying which to switch on first; the one it hangs on can be clicked
+  const TLDR_OFF = { 'agents.needsYouTldr.enabled': false }, FIRST = 'Switch on "A TL;DR on each row" first';
+  const looks = (id) => { const b = sw(id); return [line(id).classList.contains('off'), isOn(line(id)), b.classList.contains('on'), b.disabled, b.title]; };
+  tell(rulesOf({ ...TLDR_OFF, 'agents.needsYouFilter.enabled': false }));
+  assert.deepStrictEqual(['tldr', 'notForYou', 'words.own', 'words.company', 'topic'].map(looks), [[true, 'false', false, false, 'Off: click to turn on'],
+    [true, 'false', false, true, FIRST], [true, 'true', true, true, FIRST], [true, 'true', true, true, FIRST], [false, 'true', true, false, 'On: click to turn off']]);
+  for (const id of ['notForYou', 'words.own']) {
+    sw(id).click(); sw(id).querySelector('.knob').click();
+    assert.deepStrictEqual(out.splice(0), [], id + ': no click on it, or on its knob, does anything');
+    // browsers don't run what a disabled button listens to, but some take a click in it on to the row
+    const b = sw(id), deaf = b.cloneNode(true); b.replaceWith(deaf);
+    for (const n of [deaf, deaf.querySelector('.knob')]) n.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.deepStrictEqual(out.splice(0), [], id + ': nor does the row, for one that comes up to it');
+    line(id).querySelector('.t').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleOpen', id }], 'its name opens it as ever');
+  }
+  // his own while there is none, which has no switch: dim all the same
+  tell(rulesOf(TLDR_OFF, { own: null }));
+  assert.deepStrictEqual([line('words.own').classList.contains('off'), isOn(line('words.own'))], [true, 'no switch']);
+  tell(rulesOf({}, { own: null }));
+  assert.deepStrictEqual([line('words.own').classList.contains('off'), $$('#past .sw').filter((b) => b.disabled).length], [false, 0], 'nothing is held any more');
+  // the search finds a line by its name, which is the whole text of a rule in words, by what it says on hover, by its
+  // heading and by whose it is; a heading is there while a line under it is
+  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); return drawn().map((x) => x.split('|')[0]); };
+  const MORE = { tab: { id: 't1', title: 'works4', rule: { rule: 'Use the session name.', words: 0 } },
+    company: { name: 'Acme', topic: { rule: 'Name it after the ticket.', words: 8 }, needsYou: { rule: 'All-hands mail is an announcement.' } } };
+  const KIM = ['# Then, in Teams and Email', 'File shares from Kim matter to me. Lunch invites never do.'];
+  tell(rulesOf({}, MORE));
+  assert.deepStrictEqual([find('kim'), find('ME. LUNCH')], [KIM, KIM], 'by its text, over the end of a line too');
+  assert.deepStrictEqual(find('jira'), ['# Needs you in Jira', 'Mentions of you', 'Tickets assigned to you', 'Comments on your tickets', 'Tickets you reported']);
+  assert.deepStrictEqual(find('jira mentions'), ['# Needs you in Jira', 'Mentions of you'], 'by its heading and its name together: not the one under Confluence');
+  assert.deepStrictEqual(find('acme'), ['# Topic', 'Name it after the ticket. · up to 8 words', '# Then, in Teams and Email', 'All-hands mail is an announcement.']);
+  assert.deepStrictEqual([find('closed'), find('inbox')], [['# Needs you in Jira', 'Tickets you reported', '# Needs you in Repos', 'Reviews asked of you'], ['# Needs you in Email', 'Email to you from a person', 'Emails like ones you picked']], 'by what it lets in, and until when');
+  assert.deepStrictEqual([find('this tab'), find('zzz')], [['# Topic', 'Use the session name.'], []]);
+  assert.strictEqual(find('').length, 28, 'cleared: the 21 lines and the seven headings');
+  // told again while they show, alone or with every list (the view comes back, ↻, the skill catalog's list arrives),
+  // the rows alone are drawn again, and each tab's number: the list stays where it was scrolled, the search as it is,
+  // and the keyboard on the switch it was on, by its line and not its place in the list, which isn't scrolled to it
+  const list = $('#past .rows'), numbers = () => $$('#past .etab').map((b) => b.textContent), nth = (n) => ({ name: 'x' + n, source: 'yours', description: '', file: '/x' + n });
+  const OTHERS = { sessions: [], skills: [nth(1)], mcp: [nth(1)], agents: [nth(1), nth(2), nth(3)], commands: [nth(1), nth(2)] };
+  const NO_JIRA = { 'agenticWorks.jira.enabled': false };
+  // whether the list that shows is the same one after what is told, with the very rows it had
+  const keeps = (told) => { const of = $('#past .rows'), rows = [...of.children]; told(); return $('#past .rows') === of && of.children.length === rows.length && rows.every((r, i) => of.children[i] === r); };
+  for (const [send, shows] of [[tell, (rules) => ['Sessions 1', 'Skills 2', rules, 'MCP 2', 'Agents 0', 'Commands 1']],
+    [(rules) => host(pastOf({ tab: 'rules', ...OTHERS, rules })), (rules) => ['Sessions 0', 'Skills 1', rules, 'MCP 1', 'Agents 3', 'Commands 2']]]) {
+    tell(rulesOf()); find('jira');
+    const was = sw('jira.comments'), proto = window.HTMLElement.prototype, focus = proto.focus, asked = [];
+    list.scrollTop = 140; was.focus(); assert.strictEqual(d.activeElement === was, true);
+    proto.focus = function (o) { asked.push([this.getAttribute('aria-label'), !!o && o.preventScroll]); return focus.call(this, o); };
+    try {
+      for (const [rows, label] of [[rulesOf({}, { tab: MORE.tab }), 'Rules 20'], [rulesOf({ 'agenticWorks.teams.enabled': false }), 'Rules 9']]) {
+        send(rows);
+        assert.deepStrictEqual([$('#past .rows') === list, $('#past .rows').scrollTop, numbers(), $('#past input').value, drawn().length], [true, 140, shows(label), 'jira', 5]);
+        assert.deepStrictEqual([d.activeElement === sw('jira.comments'), was.isConnected, asked.splice(0)], [true, false, [['Needs you in Jira: Comments on your tickets', true]]], label);
+      }
+    } finally { proto.focus = focus; }
+    // the keyboard in the search: it stays there, with its cursor, and the search looks in the new rows
+    const box = $('#past input'); box.focus(); box.setSelectionRange(2, 3);
+    send(rulesOf({ 'jira.needsYou.comments': false }));
+    assert.deepStrictEqual([$('#past input') === box, box.value, d.activeElement === box, box.selectionStart, box.selectionEnd], [true, 'jira', true, 2, 3]);
+    assert.deepStrictEqual(drawn(), ['# Needs you in Jira|code|no switch', 'Mentions of you||true', 'Tickets assigned to you||true', 'Comments on your tickets||false', 'Tickets you reported||true']);
+    find('');
+    // the line gone (Jira is off), its switch gone (his own rule is dropped) or held: the keyboard has nothing to stay
+    // on, and no error comes of it
+    for (const [id, set, o] of [['jira.comments', NO_JIRA], ['words.own', {}, { own: null }], ['notForYou', TLDR_OFF]]) {
+      send(rulesOf()); sw(id).focus(); assert.strictEqual(d.activeElement === sw(id), true);
+      send(rulesOf(set, o)); assert.deepStrictEqual([d.activeElement === d.body, problems], [true, []], id);
+    }
+    // none, as when they couldn't be made: it says so, as the other lists do, and they are back with the next
+    for (const none of [[], undefined]) {
+      send(none); assert.deepStrictEqual([[...list.children].map((n) => [n.className, n.textContent]), etab('Rules').textContent], [[['none', 'No rules here.']], 'Rules 0']);
+      send(rulesOf()); assert.deepStrictEqual([drawn().length, $('#past .none')], [26, null]);
+    }
+    // the same ones, as they come twice and more with each click: nothing but the numbers is drawn. So a press that
+    // they come in the middle of is a click; a browser makes none of one whose switch is gone by the time it is let go
+    host(pastOf({ tab: 'rules', rules: rulesOf(JIRA_OFF) }));
+    const down = sw('jira.comments'), kept = keeps(() => send(rulesOf(JIRA_OFF))); if (sw('jira.comments') === down) down.click();
+    assert.deepStrictEqual(out.splice(0), [{ type: 'ruleSwitch', id: 'jira.comments', on: false }], 'the press posts');
+    assert.deepStrictEqual([kept, isOn(line('jira.mentions')), numbers()], [true, 'false', shows('Rules 19')], 'the very same rows');
+    // one word is as much a change as a switch is: another tab in front whose rule says the same, then its name alone,
+    // then the company's. What shows is what was told last, and a click is of the tab whose line shows
+    const tab2 = { ...MORE.tab, id: 't2' }, tab3 = { ...tab2, title: 'works5' };
+    for (const o of [MORE, { ...MORE, tab: tab2 }, { ...MORE, tab: tab3 }, { tab: tab3, company: { ...MORE.company, name: 'Acme Works' } }]) {
+      const told = rulesOf({}, o); send(told);
+      assert.deepStrictEqual($$('#past .rule').map((r) => [r.dataset.id, r.textContent, r.title]), told.filter((r) => r.id).map((r) => [r.id, r.name + r.whose, r.hover]));
+    }
+    sw('topic.tab:t2').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'ruleSwitch', id: 'topic.tab:t2', on: false }]);
+  }
+  // every list with another tab named, the one that the host has kept: that tab is gone to, and drawn whole. So is this
+  // one from another, its rules the ones it last had or not; and on a page with no list yet, told its rules before
+  const at = () => [$('#past .etab.on').textContent, $('#past input').placeholder, $('#past input').value, items().map((r) => r[0])];
+  find('work'); sw('topic').focus();
+  host(pastOf({ tab: 'skills' })); assert.deepStrictEqual([at(), numbers()], [['Skills 2', 'Search skills…', 'work', ['trivialpowers:brainstorming']], ['Sessions 1', 'Skills 2', 'Rules 19', 'MCP 2', 'Agents 0', 'Commands 1']]);
+  host(pastOf({ tab: 'rules' })); assert.deepStrictEqual(at(), ['Rules 19', 'Search rules…', 'work', ['Topic', "Names each tab's work"]]);
+  host(pastOf({ tab: 'skills' })); host(pastOf({ tab: 'rules', rules: rulesOf({}, { tab: MORE.tab }) }));
+  assert.deepStrictEqual(at(), ['Rules 20', 'Search rules…', 'work', ['Topic', "Names each tab's work", 'Use the session name.']], "the tab's own by the tab's name, works4"); find('');
+  assert.strictEqual(keeps(() => tell(rulesOf({}, { tab: MORE.tab }))), true, 'and those told next, if they are the same, aren\'t drawn');
+  {
+    const q = page(ICONS); q.w.addEventListener('error', hear); q.host({ type: 'rules', rules: rulesOf() });
+    assert.deepStrictEqual([q.$('#past').hidden, q.$('#past').children.length], [true, 0], 'no list has come: nothing yet');
+    q.host(pastOf({ tab: 'rules' }));
+    assert.deepStrictEqual([q.$('#past').hidden, q.$('#past .etab.on').textContent, q.$$('#past .etab').length, q.$$('#past .rule').length, q.$('#past input').placeholder], [false, 'Rules 19', 6, 19, 'Search rules…']);
+    q.w.close();
+  }
+  // told while another tab shows (each chat that comes in front tells them): the number alone is written. That tab's
+  // list is the one it was, where it was scrolled, and the keyboard where it was; the rules are there once their tab is
+  // picked
+  for (const name of ['Sessions', 'Skills', 'MCP', 'Agents', 'Commands']) {
+    host(pastOf()); etab(name).click();
+    const of = $('#past .rows'), on = $('#past .rename') || etab(name); of.scrollTop = 140; on.focus();
+    const kept = keeps(() => tell(rulesOf(NO_JIRA)));
+    assert.deepStrictEqual([of.children.length > 0, kept, of.scrollTop, d.activeElement === on, $('#past .etab.on').textContent.replace(/ .*/, '')], [true, true, 140, true, name], name);
+    assert.deepStrictEqual(numbers(), ['Sessions 1', 'Skills 2', 'Rules 13', 'MCP 2', 'Agents 0', 'Commands 1'], name);
+    // picked, their tab goes on from there: the same ones told aren't drawn, and those from before the change are
+    etab('Rules').click(); assert.strictEqual($$('#past .rule').length, 13, name);
+    assert.strictEqual(keeps(() => tell(rulesOf(NO_JIRA))), true, name);
+    tell(rulesOf()); assert.strictEqual($$('#past .rule').length, 19, name);
+  }
+  window.removeEventListener('error', hear); assert.deepStrictEqual(problems, [], 'no error in the page');
+}
 etab('Commands').click(); out.length = 0;
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], skills: [{ name: 'x', source: 'yours', description: '', file: '/x' }], mcp: [], agents: [], commands: [] });
+host({ type: 'past', tab: 'skills', failed: [], sessions: [], skills: [{ name: 'x', source: 'yours', description: '', file: '/x' }], mcp: [{ name: 'probe', source: 'yours', description: '/bin/probe' }], agents: [], commands: [] });
 assert.deepStrictEqual([items(), etab('Skills').classList.contains('on')], [[['x', 'yours']], true], 'the host\'s kept tab, when the list comes again');
+// on hover, a line for each thing known of it and none for what isn't: one with no description, one with no file
+assert.strictEqual($('#past .row').title, 'x\n/x');
+etab('MCP').click(); out.length = 0; assert.strictEqual($('#past .row').title, 'probe\n/bin/probe');
 // the company's copied skills: ordinary rows, each with a switch at the row's right edge; an off one dimmed;
 // core ones say so, and a note says what the home holds that the switch doesn't; no header line, no All on or All off
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
@@ -2574,10 +2745,10 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
 // under the node"): after the rest, under a node of their group's name, closed the first time, each by its own name
 {
   const send = () => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-    { name: 'anthropic-skills:docs', source: 'claude.ai', description: 'Living docs.', file: '/s/docs/SKILL.md', files: ['SKILL.md'], group: 'anthropic-skills' },
-    { name: 'anthropic-skills:pdf', source: 'claude.ai', description: 'Pages.', file: '/s/pdf/SKILL.md', files: ['SKILL.md', 'forms.md'], group: 'anthropic-skills' },
+    { name: 'anthropic-skills:docs', label: 'docs', source: 'claude.ai', description: 'Living docs.', file: '/s/docs/SKILL.md', files: ['SKILL.md'], group: 'anthropic-skills' },
+    { name: 'anthropic-skills:pdf', label: 'pdf', source: 'claude.ai', description: 'Pages.', file: '/s/pdf/SKILL.md', files: ['SKILL.md', 'forms.md'], group: 'anthropic-skills' },
     { name: 'mine', source: 'yours', description: '', file: '/m', files: ['SKILL.md'] },
-    { name: 'packs:plan', source: 'packs', description: 'Plans.', file: '/p/plan/SKILL.md', files: ['SKILL.md'], group: 'packs' }] });
+    { name: 'packs:plan', label: 'plan', source: 'packs', description: 'Plans.', file: '/p/plan/SKILL.md', files: ['SKILL.md'], group: 'packs' }] });
   const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); };
   const at = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t), tw = (t) => at(t).querySelector('.tw');
   const open = [['mine', 'yours'], ['anthropic-skills', 'claude.ai · 2'], ['docs', ''], ['pdf', ''], ['packs', '1']];
@@ -2600,12 +2771,49 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
 }
 // Agentic Works' own: under a node as those are, with no source beside their count, each by the rest of its name
 {
-  const own = (n, d) => ({ name: 'agentic-works-' + n, source: 'agentic-works', description: d, file: '/o/' + n, files: ['SKILL.md'], group: 'agentic-works' });
+  const own = (n, d) => ({ name: 'agentic-works-' + n, label: n, source: 'agentic-works', description: d, file: '/o/' + n, files: ['SKILL.md'], group: 'agentic-works' });
   host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [own('items', 'This ticket.'), { name: 'mine', source: 'yours', description: '', file: '/m', files: ['SKILL.md'] }, own('search', 'Names.'), own('topic', 'Rules.')] });
   const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, node = () => $$('#past .row').find((r) => r.dataset.node === 'agentic-works');
   assert.deepStrictEqual(items(), [['mine', 'yours'], ['agentic-works', '3']], 'closed the first time');
   node().click(); assert.deepStrictEqual(items(), [['mine', 'yours'], ['agentic-works', '3'], ['items', ''], ['search', ''], ['topic', '']]); node().click();
   find('agentic-works-topic'); assert.deepStrictEqual(items(), [['agentic-works', '3'], ['topic', '']], 'found by its whole name'); find('');
+  assert.deepStrictEqual([$$('#past .by').length, node().title], [0, ''], 'no Codex on this computer: no word of who has what');
+}
+// who has each skill, where Codex is on this computer (Sean, 2026-12-26: "why don't i see skills for codex here?"): Claude's
+// mark and Codex's at the end of every row, before its switch, each in its own place, and on a node those of all under it
+{
+  const row = (name, source, by, more = {}) => ({ name, source, description: 'About ' + name + '.', file: '/c/' + name, files: ['SKILL.md'], by, ...more }), BOTH = ['claude', 'codex'];
+  const under = (group, label, by, more = {}) => row(group + ':' + label, group, by, { group, label, ...more }), co = (name, on, by) => row(name, 'Acme', by, { company: { on, core: true, note: '' } });
+  const send = (skills) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [row('jira', 'yours')], agents: [], commands: [], skills });
+  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, at = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
+  const marks = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent, [...r.querySelectorAll('.by > span')].map((s) => (s.firstChild ? s.firstChild.className.replace('k glyph ', '') : '-')).join(' ')]);
+  send([{ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], by: ['claude'], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: [], list: { skills: [{ name: 'type-a', version: '1.2.0', group: 'who', description: '' }] } } },
+    co('acme-core', true, BOTH), co('acme-off', false, []), row('mine', 'yours', BOTH, { description: '', codex: { name: 'mine', file: '/x/mine' } }), row('only-here', 'yours', ['claude']), row('only-there', 'this computer', ['codex']),
+    under('trivialpowers', 'ask', ['claude'], { pack: 'trivialpowers' }), under('trivialpowers', 'plan', BOTH, { pack: 'trivialpowers', codex: { name: 'superpowers:plan', file: '/x/plan' } }),
+    under('pstack', 'arena', ['claude'], { pack: 'pstack, tstack' }), under('pstack', 'why', ['codex'], { pack: 'pstack, tstack' }), under('plain', 'one', ['claude']),
+    row('draw', 'Codex', ['codex'], { group: 'Codex', label: 'draw' }), row('pages:deploy', 'ChatGPT', ['codex'], { group: 'openai-plugins', label: 'deploy' })]);
+  for (const t of ["Acme's skills", 'who', 'trivialpowers', 'openai-plugins']) if (at(t).querySelector('.tw').textContent === '▸') at(t).click();
+  assert.deepStrictEqual(marks(), [
+    ["Acme's skills", 'via Acme MCP', 'claude -'], ['who', '1', 'claude -'], ['type-a', '1.2.0', 'claude -'], ['acme-core', 'core', 'claude codex'], ['acme-off', 'core', '- -'],
+    ['mine', 'yours', 'claude codex'], ['only-here', 'yours', 'claude -'], ['only-there', 'this computer', '- codex'],
+    ['trivialpowers', '2', 'claude codex'], ['ask', '', 'claude -'], ['plan', '', 'claude codex'], ['pstack, tstack', '2', 'claude codex'], ['plain', '1', 'claude -'],
+    ['Codex', '1', '- codex'], ['openai-plugins', 'ChatGPT · 1', '- codex'], ['deploy', '', '- codex']]);
+  assert.deepStrictEqual(["Acme's skills", 'who', 'type-a', 'acme-core', 'mine', 'trivialpowers', 'plan'].map((t) => [...at(t).children].map((c) => c.className.split(' ')[0]).join(' ')),
+    ['tw t w by sw', 'tw t w by', 'tw t w by', 'tw t w by sw', 'tw t w by', 'tw t w by', 'tw t w by']);
+  // said to a screen reader; the marks keep their size and place in a narrow side bar
+  assert.deepStrictEqual(['mine', 'only-here', 'only-there', 'acme-off'].map((t) => ['role', 'aria-label'].map((a) => at(t).querySelector('.by').getAttribute(a))), [['img', 'Claude and Codex'], ['img', 'Claude'], ['img', 'Codex'], [null, null]]);
+  { const by = window.getComputedStyle(at('mine').querySelector('.by')), slot = window.getComputedStyle(at('acme-off').querySelector('.by > span')); assert.deepStrictEqual([by.display, by.flexShrink, by.gap, slot.display, slot.width, slot.flexShrink], ['flex', '0', '2px', 'flex', '15px', '0']); }
+  // on hover: one both have, each's file, with Codex's name for it where that is another; one of one, its file as ever
+  assert.deepStrictEqual(['mine', 'plan', 'only-here', 'only-there', 'acme-core'].map((t) => at(t).title), ['mine\nClaude: /c/mine\nCodex: /x/mine',
+    'trivialpowers:plan\nAbout trivialpowers:plan.\nClaude: /c/trivialpowers:plan\nCodex, as superpowers:plan: /x/plan', 'only-here\nAbout only-here.\n/c/only-here', 'only-there\nAbout only-there.\n/c/only-there', 'acme-core\nAbout acme-core.\n/c/acme-core']);
+  out.length = 0; at('mine').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/c/mine', listed: true }], 'a click opens Claude\'s');
+  // a node says on hover what its name doesn't: whose a pack is, tstack with pstack, whose plugin it is; and Codex's two
+  assert.deepStrictEqual(['trivialpowers', 'pstack, tstack', 'plain', 'Codex', 'openai-plugins'].map((t) => at(t).title), ['Loaded in a chat whose skill pack is trivialpowers', 'Loaded in a chat whose skill pack is pstack or tstack', '',
+    'Built into Codex', "From the plugins of the ChatGPT account Codex last signed in with; its files don't say which of them are on"]);
+  // found by its node's words, and by Codex's name for it
+  const found = (q) => { find(q); return items().map((r) => r[0]); };
+  assert.deepStrictEqual([found('tstack'), found('superpowers:plan'), found('openai-plugins'), found('codex')], [['pstack, tstack', 'arena', 'why'], ['trivialpowers', 'plan'], ['openai-plugins', 'deploy'], ['Codex', 'draw']]); find('');
+  etab('MCP').click(); assert.strictEqual($$('#past .by').length, 0, 'the skills alone'); etab('Skills').click(); out.length = 0;
 }
 // the row right under the line hidden by the search, one further down found: the line stays
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
@@ -2741,6 +2949,384 @@ window.close();
   pi.host({ type: 'tabs', tabs: [tab({ id: 's', kind: 'claude', title: 's', icon: 'claude' })], active: 's' });
   assert.deepStrictEqual(pi.$$('.tab .k').map((k) => [k.tagName, k.getAttribute('src')]), [['IMG', ICONS.claude.image]], 'an image where there is no glyph');
   pi.w.close();
+}
+
+// ---- groups of profiles (note 232): drawn, picked and changed in the footer's list, the pill and the "+" list
+{
+  const g1 = page(ICONS); g1.out.length = 0;
+  const account = (id, name, more) => ({ id, name, vendor: 'claude', way: 'signIn', company: false, icon: 'claude', ...more });
+  const FIRST = account('a', 'first@example.com'), SECOND = account('b', 'second@example.com'), THIRD = account('c', 'third@example.com', { icon: 'cube' });
+  const LISTED = [FIRST, SECOND, ACME, CODEX_P], NONE = { text: '', tone: '' }, IN_ORDER = 'in order';
+  const GROUP = { key: 'personal', name: 'personal', due: [], ids: ['a', 'b'], resets: {}, to: 'a', rows: { a: NONE, b: NONE } }, CAN = [{ id: 'a', label: 'personal' }, { id: 'b', label: 'personal' }];
+  const on = (p, o) => tab(Object.assign({ id: 't', kind: p.vendor, title: 'One' }, onProfile(p, o)));
+  const TAB = on(FIRST, { group: { key: 'personal', alone: false, short: 'first@…', rows: { a: { text: 'in use', tone: 'green' }, b: { text: 'next', tone: '' } } } });
+  const MODELS = { a: [{ value: '', label: 'default · Opus 5.5', efforts: [], defaultEffort: '' }, { value: 'fable', label: 'Fable 5.1', efforts: ['low', 'high'], defaultEffort: 'high' }] };
+  const CODEX_TAB = on(CODEX_P, { group: null, switchTo: { kind: 'claude', byProfile: MODELS } });
+  const NOTHING = {};   // what an older host sends of them
+  const tabs = (t, { profiles = LISTED, of = { groups: [GROUP], canGroup: CAN }, newTab = MODELS } = {}) => g1.host({ type: 'tabs', tabs: [t], active: 't', profiles, newTab, ...of });
+  const groups = (more) => tabs(TAB, { of: { groups: [{ ...GROUP, ...more }], canGroup: CAN } });
+  const PILL = g1.$('#m-profile'), pill = () => PILL, plain = () => g1.$('#menu'), items = () => g1.$$('#menu > .it');
+  /** The footer's list ('profiles') or the "+" list ('new'), opened anew. */
+  const open = (which) => { if (plain()) g1.d.body.click(); (which === 'new' ? g1.$('#add') : PILL).click(); return plain(); };
+  const label = (n) => n.querySelector('.l').textContent;
+  const rows = (menu) => [...menu.querySelectorAll(':scope > .it')].map((n) => [label(n), n.querySelector('.hint').textContent, n.querySelector('.ck').textContent === '✓']);
+  /** A row by its name, of the list that is open, else of the footer's. */
+  const row = (name) => { if (!plain()) open('profiles'); const n = items().find((x) => label(x) === name); assert(n, 'row ' + name); return n; };
+  const hint = (name) => row(name).querySelector('.hint'), click = (n) => n.click(), sent = (type) => g1.out.filter((m) => m.type === type);
+  const ticked = () => rows(plain() || open('profiles')).filter((r) => r[2]).map((r) => r[0]);
+  const hover = (n) => n.dispatchEvent(new g1.w.MouseEvent('mouseenter')), press = (n, k) => n.dispatchEvent(new g1.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const under = (box) => g1.$$(box + ' .it'), focused = () => g1.d.activeElement, close = () => { g1.d.body.click(); g1.out.length = 0; };
+
+  g1.host({ type: 'meter', meter: METER, codex: METER }); tabs(TAB);
+  assert.deepStrictEqual(rows(open('profiles')), [['personal', 'in order', true], ['first@example.com', 'in use', false], ['second@example.com', 'next', false], ['Acme', 'AI gateway', false], ['codex', 'ChatGPT sign-in', false], ['＋ Add a profile…', '', false], ['＋ New group…', '', false]]);
+  assert.deepStrictEqual([row('first@example.com').classList.contains('member'), hint('first@example.com').className.includes('green'), pill().textContent], [true, true, 'personal · first@…']);
+  click(row('personal')); click(row('second@example.com')); assert.deepStrictEqual(sent('setProfile'), [{ type: 'setProfile', sid: 't', group: 'personal' }, { type: 'setProfile', sid: 't', id: 'b' }]);
+  tabs({ ...TAB, group: { ...TAB.group, alone: true } }); assert.deepStrictEqual([ticked(), pill().textContent], [['first@example.com'], 'first@example.com']);
+  // Due date (Sean, 2026-12-27): a switch on each account's row in a group, in the footer's list, beside when its week
+  // resets; on no other row, and not in the "+" list
+  { const DUE = { due: ['b'], resets: { b: 'Mon 9 PM' } }, sw = (name) => row(name).querySelector('button.sw[role="switch"]'), says = (name) => (row(name).querySelector('.due') || {}).textContent;
+    const states = () => ['first@example.com', 'second@example.com'].map((n) => [sw(n).getAttribute('aria-checked'), sw(n).classList.contains('on'), sw(n).getAttribute('aria-label'), says(n)]);
+    const OFF_ON = [['false', false, 'Due date, first@example.com', 'Due date'], ['true', true, 'Due date, second@example.com', 'resets Mon 9 PMDue date']];
+    groups(DUE); open('profiles');
+    assert.deepStrictEqual([states(), g1.$$('#menu .sw').length, hint('personal').textContent], [OFF_ON, 2, IN_ORDER]);
+    assert.strictEqual(row('personal').title, 'personal: the first account that has room. At a limit the tab goes on with the next.', 'one on alone changes nothing, so the title says nothing of it');
+    assert.deepStrictEqual([/^Off: click to turn on\. /.test(sw('first@example.com').title), /^On: click to turn off\. /.test(sw('second@example.com').title)], [true, true]);
+    // a click switches it, and picks nothing; so does one on its words; the list stays, and shows what the host kept
+    g1.out.length = 0; click(sw('first@example.com')); click(sw('second@example.com')); click(row('first@example.com').querySelector('.due .what'));
+    assert.deepStrictEqual([g1.out, states()], [[{ type: 'profileDue', id: 'a', on: true }, { type: 'profileDue', id: 'b', on: false }, { type: 'profileDue', id: 'a', on: true }], OFF_ON]);
+    // its keys: Enter and space are its own, not a pick of the row; the arrows go on through the rows
+    g1.out.length = 0; sw('first@example.com').focus(); press(focused(), 'Enter'); press(focused(), ' '); assert.deepStrictEqual([g1.out, focused() === sw('first@example.com')], [[], true]);
+    press(focused(), 'ArrowDown'); assert.strictEqual(focused(), row('second@example.com')); assert.strictEqual(sw('first@example.com').tabIndex, 0);
+    // the press of it drags nothing
+    { const n = sw('second@example.com'), at = (kind, y) => n.dispatchEvent(new g1.w.MouseEvent(kind, { bubbles: true, cancelable: true, clientX: 60, clientY: y, button: 0 }));
+      at('pointerdown', 10); at('pointermove', 90); assert.strictEqual(g1.$$('#menu .dragging').length, 0); at('pointerup', 90); }
+    // kept: the list is drawn anew, the focus on the switch still
+    sw('first@example.com').focus(); groups({ ...DUE, due: ['a', 'b'] }); g1.host({ type: 'profileDue', id: 'a', error: '' });
+    assert.deepStrictEqual([states()[0].slice(0, 2), focused() === sw('first@example.com'), row('first@example.com').querySelector('.d')], [['true', true], true, null]);
+    assert.strictEqual(row('personal').title, 'personal: the first account that has room; of neighbours with Due date on, the one whose week resets first. At a limit the tab goes on with the next.');
+    // on the picked row, which can be the switch's own colour, a line round it
+    assert.match([...g1.d.querySelectorAll('style')].map((x) => x.textContent).join('\n'), /\.it:is\(\.cur, :focus, :hover\) \.due \.box \{ outline-color: currentColor; \}/);
+    assert.strictEqual(sw('first@example.com').parentNode.className, 'box');
+    // not kept: why, in the row, which is as it was
+    const why = 'Due date could not be saved: no space left on device.'; g1.host({ type: 'profileDue', id: 'b', error: why });
+    assert.deepStrictEqual([row('second@example.com').querySelector('.d.err').textContent, states()[1].slice(0, 2)], [why, ['true', true]]);
+    press(row('second@example.com'), 'F2'); g1.host({ type: 'profileDue', id: 'b', error: why }); assert.match(g1.$('#menu .editing .d').textContent, /^Enter saves/, 'not over a name being typed'); press(g1.$('#menu .editing input'), 'Escape');
+    // in a tab of the other vendor's, also while a turn holds the rows back
+    tabs({ ...CODEX_TAB, busy: true }, { of: { groups: [{ ...GROUP, ...DUE }], canGroup: CAN } }); open('profiles'); g1.out.length = 0; click(sw('first@example.com')); assert.deepStrictEqual(g1.out, [{ type: 'profileDue', id: 'a', on: true }]);
+    { const held = row('first@example.com'), dim = (sel) => g1.w.getComputedStyle(held.querySelector(sel)).opacity; assert.deepStrictEqual([held.classList.contains('dis'), dim('.ck'), dim('.due') || '1'], [true, '0.45', '1'], 'the row is dimmed, its switch, which still works, is not'); }
+    groups(DUE); open('new'); assert.strictEqual(g1.$$('#menu .sw, #menu .due').length, 0);
+    // text, as every word of the host's
+    groups({ ...DUE, resets: { a: '<b>x</b>' } }); open('profiles'); assert.deepStrictEqual([says('first@example.com'), g1.$$('#menu .due b').length], ['resets <b>x</b>Due date', 0]); }
+  tabs(TAB); close();
+  // the "+" list: nothing ticked; the group's row opens a tab that follows it, with the model last used
+  assert.deepStrictEqual(rows(open('new')).slice(0, 3), [['personal', 'in order', false], ['first@example.com', '', false], ['second@example.com', '', false]]); click(row('personal')); assert.deepStrictEqual(sent('new').pop(), { type: 'new', kind: 'claude', group: 'personal' });
+
+  // the tooltips, and the pill's: the account's problem too
+  assert.deepStrictEqual(['personal', 'first@example.com', 'Acme'].map((n) => row(n).title), ['personal: the first account that has room. At a limit the tab goes on with the next.', 'first@example.com: this account only, also at its limit.', 'Acme']);
+  assert.deepStrictEqual([pill().title, pill().classList.contains('warn')], ['Follows personal, now on first@example.com, Claude sign-in. Click for the profiles.', false]);
+  tabs({ ...TAB, profile: { ...TAB.profile, warn: true, why: 'Signed out.' } });
+  assert.deepStrictEqual([pill().textContent, pill().title, pill().classList.contains('warn')], ['personal · first@… ⚠', 'Follows personal, now on first@example.com, Claude sign-in. Signed out. Click for the profiles.', true]);
+  tabs({ ...TAB, group: { ...TAB.group, alone: true } }); assert.strictEqual(pill().title, 'first@example.com, Claude sign-in. Click for the profiles.');
+  { const css = [...g1.d.querySelectorAll('style')].map((x) => x.textContent).join('\n');
+    assert(/#m-profile \.on \{ flex: 0 1000 auto;[^}]*text-overflow: ellipsis;[^}]*color: var\(--vscode-descriptionForeground\)/.test(css), "the account's name gives way first, in grey");
+    assert(/\.hint\.green \{ color: var\(--vscode-charts-green\)/.test(css) && /\.hint\.yellow \{ color: var\(--vscode-charts-yellow\)/.test(css)); }
+  close();
+
+  // a Claude tab outside the group: its rows say what the group's do, and nothing of it is ticked
+  tabs(on(ACME, { group: null }), { of: { groups: [{ ...GROUP, rows: { a: { text: 'out until 4:00 PM', tone: 'yellow' }, b: NONE } }], canGroup: CAN } });
+  assert.deepStrictEqual([rows(open('profiles')).slice(0, 4), hint('first@example.com').className, hint('second@example.com').className, pill().textContent],
+    [[['personal', IN_ORDER, false], ['first@example.com', 'out until 4:00 PM', false], ['second@example.com', '', false], ['Acme', 'AI gateway', true]], 'hint yellow', 'hint', 'Acme']);
+  assert.deepStrictEqual([hint('first@example.com').textContent, (open('new'), hint('first@example.com').textContent)], ['out until 4:00 PM', 'out until 4:00 PM'], 'and in the "+" list');
+  close();
+
+  // in a Codex tab the group's row opens the models of the account it would use, and every pick there is of the group
+  tabs(CODEX_TAB, { of: { groups: [{ ...GROUP, to: 'b' }], canGroup: CAN } }); open('profiles'); hover(row('personal'));
+  assert.deepStrictEqual([sent('profileModels'), under('#submenu').length], [[{ type: 'profileModels', sid: 't', id: 'b' }], 1], "b's, none here yet");
+  tabs(CODEX_TAB); open('profiles'); assert.deepStrictEqual(ticked(), ['codex']); hover(row('personal'));
+  assert.deepStrictEqual([under('#submenu').map(label), g1.$('#submenu .h').textContent, g1.$('#submenu .note').textContent.split(',')[0]], [['default · Opus 5.5', 'Fable 5.1'], 'Continue on Claude', 'Click the group for the model last used on it']);
+  const to = { type: 'switchVendor', sid: 't', kind: 'claude', profile: 'a' };
+  under('#submenu')[1].click(); assert.deepStrictEqual(sent('switchVendor').pop(), { ...to, model: 'fable', effort: '', group: 'personal' });
+  open('profiles'); hover(row('personal')); hover(under('#submenu')[1]); under('#submenu2')[1].click(); assert.deepStrictEqual(sent('switchVendor').pop(), { ...to, model: 'fable', effort: 'high', group: 'personal' });
+  click(row('personal')); assert.deepStrictEqual([sent('switchVendor').pop(), plain()], [{ ...to, model: null, effort: null, group: 'personal' }, null]);
+  // an account's own row: that account alone; a profile in no group says nothing of it
+  click(row('first@example.com')); assert.deepStrictEqual(sent('switchVendor').pop(), { ...to, model: null, effort: null, alone: true });
+  open('profiles'); hover(row('first@example.com')); under('#submenu')[1].click(); assert.deepStrictEqual(sent('switchVendor').pop(), { ...to, model: 'fable', effort: '', alone: true });
+  click(row('Acme')); assert.deepStrictEqual(sent('switchVendor').pop(), { ...to, model: null, effort: null, profile: 'company' });
+  // … none of them while a turn runs; its row keeps the focus as one begins
+  open('profiles'); row('personal').focus(); tabs({ ...CODEX_TAB, busy: true }); g1.out.length = 0;
+  assert.deepStrictEqual([row('personal').getAttribute('aria-disabled'), row('personal').querySelector('.d').textContent, focused() === row('personal')], ['true', 'Once this turn has ended.', true]);
+  hover(row('personal')); assert.strictEqual(g1.$('#submenu'), null); click(row('personal')); press(row('personal'), 'Enter'); click(row('first@example.com')); assert.deepStrictEqual(g1.out, []);
+  // in a Claude tab a turn holds back neither
+  tabs({ ...TAB, busy: true }); click(row('personal')); assert.deepStrictEqual(g1.out, [{ type: 'setProfile', sid: 't', group: 'personal' }]); close();
+
+  // what the rows say changes while a list is open: drawn again, the focus on the same row
+  const SAYS = { a: { text: 'out until 4:00 PM', tone: 'yellow' }, b: { text: 'in use', tone: 'green' } };
+  for (const name of ['personal', 'second@example.com']) {
+    tabs(TAB); open('profiles'); row(name).focus(); const was = row(name);
+    tabs({ ...TAB, title: 'Two' }); assert.strictEqual(row(name), was, 'nothing of the list changed: left as it is');
+    tabs({ ...TAB, group: { ...TAB.group, rows: SAYS } });
+    assert.deepStrictEqual([hint('first@example.com').textContent, focused() === row(name), row(name) !== was], ['out until 4:00 PM', true, true], name);
+    tabs(TAB); open('new'); row(name).focus(); const had = row(name); tabs({ ...TAB, title: 'Two' }); assert.strictEqual(row(name), had);
+    groups({ rows: SAYS });
+    assert.deepStrictEqual([hint('first@example.com').textContent, focused() === row(name)], ['out until 4:00 PM', true], name + ', in the "+" list');
+  }
+  // … in a tab outside the group too, whose rows are the group's
+  { const outside = on(ACME, { group: null }); tabs(outside); open('profiles');
+    tabs(outside, { of: { groups: [{ ...GROUP, rows: SAYS }], canGroup: CAN } }); assert.strictEqual(hint('first@example.com').textContent, 'out until 4:00 PM'); }
+  // the group's key is no profile's id, also where one has its name for an id
+  { const odd = [account('personal', 'work'), FIRST, SECOND];
+    for (const which of ['profiles', 'new']) {
+      tabs(TAB, { profiles: odd }); open(which); row('personal').focus(); tabs(TAB, { profiles: odd, of: { groups: [{ ...GROUP, due: ['a'] }], canGroup: CAN } });
+      assert.strictEqual(label(focused()), 'personal', which);
+    } }
+  // canGroup alone changes: the list is drawn from it too
+  { tabs(TAB); open('profiles'); const was = plain(); tabs(TAB, { of: { groups: [GROUP], canGroup: [...CAN, { id: 'c', label: '' }] } }); assert.notStrictEqual(plain(), was); }
+  close();
+
+  // accounts not next to each other in the list: together, where the topmost stands, whose icon the group's row has.
+  // Two groups, each its own; an id the list doesn't have is passed over
+  { const WORK = { ...GROUP, key: 'work', name: 'Work', ids: ['e', 'gone', 'd'], to: 'd', rows: { d: { text: 'refused', tone: 'yellow' } } };
+    const apart = [ACME, THIRD, account('d', 'fourth@example.com'), CODEX_P, FIRST, account('e', 'fifth@example.com')];
+    tabs(TAB, { profiles: apart, of: { groups: [WORK, { ...GROUP, ids: ['a', 'c'] }], canGroup: CAN } });
+    const names = ['Acme', 'personal', 'first@example.com', 'third@example.com', 'Work', 'fifth@example.com', 'fourth@example.com', 'codex'];
+    assert.deepStrictEqual([rows(open('profiles')).map((r) => r[0]), row('personal').querySelector('.mk .k').className], [[...names, '＋ Add a profile…', '＋ New group…'], row('third@example.com').querySelector('.mk .k').className]);
+    assert.deepStrictEqual([ticked(), row('codex').classList.contains('member'), hint('fifth@example.com').textContent, hint('fourth@example.com').textContent], [['personal'], false, '', 'refused']);
+    assert.deepStrictEqual(rows(open('new')).map((r) => r[0]), names); }
+  // one account left with a label: a plain row, with its way
+  tabs({ ...TAB, group: null }, { of: { groups: [], canGroup: CAN } });
+  assert.deepStrictEqual([rows(open('profiles'))[0], row('first@example.com').classList.contains('member'), row('first@example.com').title, pill().textContent], [['first@example.com', 'Claude sign-in', true], false, 'first@example.com', 'first@example.com']);
+  // renamed in its row, an account of a group still says there what a pick of it does
+  tabs(TAB); open('profiles'); press(row('second@example.com'), 'F2');
+  { const field = g1.$('#menu .editing input'); field.value = 'mine'; press(field, 'Enter');
+    assert.deepStrictEqual([sent('renameProfile'), row('mine').title], [[{ type: 'renameProfile', id: 'b', name: 'mine' }], 'mine: this account only, also at its limit.']);
+    g1.host({ type: 'profileRenamed', id: 'b', error: 'The name could not be saved.' }); assert.strictEqual(row('second@example.com').title, 'second@example.com: this account only, also at its limit.'); }
+
+  // a group's name, and what is said of an account, are text; a tone that is no colour of the list's is none
+  { const evil = '<b>x</b>', bad = { text: evil, tone: evil };
+    tabs({ ...TAB, group: { ...TAB.group, short: evil, rows: { a: bad, b: bad } } }, { of: { groups: [{ ...GROUP, name: evil, rows: { a: bad, b: bad } }], canGroup: CAN } });
+    assert.deepStrictEqual([rows(open('profiles'))[0][0], hint('first@example.com').textContent, hint('first@example.com').className, pill().textContent, g1.$$('#menu b, #meter b').length], [evil, evil, 'hint', evil + ' · ' + evil, 0]);
+    assert.deepStrictEqual([rows(open('new'))[0][0], g1.$$('#menu b').length], [evil, 0]); }
+
+  // an older host's tabs: as before there were any, also after one that sent them
+  tabs(on(FIRST), { of: NOTHING });
+  assert.deepStrictEqual([rows(open('profiles')), pill().textContent, pill().title], [[['first@example.com', 'Claude sign-in', true], ['second@example.com', 'Claude sign-in', false], ['Acme', 'AI gateway', false], ['codex', 'ChatGPT sign-in', false], ['＋ Add a profile…', '', false]], 'first@example.com', 'first@example.com, Claude sign-in. Click for the profiles.']);
+  assert.deepStrictEqual(rows(open('new')).map((r) => r.slice(0, 2)), [['first@example.com', 'Claude sign-in'], ['second@example.com', 'Claude sign-in'], ['Acme', 'AI gateway'], ['codex', 'ChatGPT sign-in']]);
+
+  // the "+" list: a model under the group's row, a name typed, and Enter in its box on the first row, the group's
+  tabs(TAB); close(); open('new'); const box = g1.$('#menu .newname'); assert.match(box.title, /Enter opens the tab on the first row below\.$/);
+  hover(row('personal')); assert.deepStrictEqual([sent('profileModels'), g1.$('#submenu .note').textContent.split(',')[0]], [[{ type: 'profileModels', id: 'a' }], 'Click the group for the model and effort last used on it']);
+  hover(under('#submenu')[1]); under('#submenu2')[0].click(); assert.deepStrictEqual(sent('new').pop(), { type: 'new', kind: 'claude', group: 'personal', model: 'fable', effort: 'low' });
+  open('new'); g1.$('#menu .newname').value = 'Plan'; press(g1.$('#menu .newname'), 'Enter'); assert.deepStrictEqual(sent('new').pop(), { type: 'new', kind: 'claude', group: 'personal', name: 'Plan' });
+  open('new'); click(row('second@example.com')); assert.deepStrictEqual(sent('new').pop(), { type: 'new', kind: 'claude', profile: 'b' });
+  // … the models are those of the account its first message would go to; a group made while the list is open shows in it
+  tabs(TAB, { of: { groups: [{ ...GROUP, to: 'b' }], canGroup: CAN } }); close(); open('new'); hover(row('personal')); assert.deepStrictEqual(sent('profileModels'), [{ type: 'profileModels', id: 'b' }]);
+  tabs(TAB, { of: { groups: [], canGroup: CAN } }); open('new'); assert.strictEqual(rows(plain())[0][0], 'first@example.com'); tabs(TAB); assert.strictEqual(rows(plain())[0][0], 'personal');
+  // the keyboard goes through the group's row as through any
+  open('profiles'); press(row('personal'), 'ArrowDown'); assert.strictEqual(label(focused()), 'first@example.com'); press(focused(), 'ArrowUp'); press(focused(), 'Enter');
+  assert.deepStrictEqual(sent('setProfile').pop(), { type: 'setProfile', sid: 't', group: 'personal' });
+  // a profile moved is put before a profile: the group's row is none
+  open('profiles'); row('first@example.com').focus(); g1.out.length = 0; focused().dispatchEvent(new g1.w.KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true })); assert.deepStrictEqual(sent('moveProfile'), []);
+
+  // ---- … and changed there: an account moved within its group, a group moved, renamed and made
+  const BUSY_CODEX = { ...CODEX_TAB, busy: true }, WORK_P = account('c', 'work'), CHATGPT = { ...CODEX_P, id: 'p-chatgpt' };
+  const FOUR = { profiles: [FIRST, SECOND, WORK_P, CHATGPT], of: { groups: [GROUP], canGroup: [...CAN, { id: 'c', label: '' }] } };
+  /** A key on a row of the list as the host has it, and the list closed: the next row is asked of it drawn anew. */
+  const key = (n, combo) => { const [k, alt] = combo.split('+').reverse(); n.focus(); n.dispatchEvent(new g1.w.KeyboardEvent('keydown', { key: k, altKey: alt === 'Alt', bubbles: true, cancelable: true })); g1.d.body.click(); };
+  const names = () => rows(plain()).map((r) => r[0]), four = (t = TAB, more = {}) => { close(); tabs(t, { ...FOUR, ...more }); };
+  const NEW = '＋ New group…', ADD = '＋ Add a profile…';
+  four();
+  assert.deepStrictEqual(rows(open('profiles')).pop(), ['＋ New group…', '', false]);
+  // moved: an account within its group only, the group as a whole; so too with Due date on
+  key(row('second@example.com'), 'Alt+ArrowUp'); key(row('second@example.com'), 'Alt+ArrowDown'); key(row('personal'), 'Alt+ArrowDown');
+  assert.deepStrictEqual([sent('moveProfile'), sent('moveGroup')], [[{ type: 'moveProfile', id: 'b', before: 'a' }], [{ type: 'moveGroup', key: 'personal', before: 'p-chatgpt' }]]);
+  { const keys = (name) => row(name).getAttribute('aria-keyshortcuts'), both = 'F2 Alt+ArrowUp Alt+ArrowDown';
+    open('profiles'); assert.deepStrictEqual(['personal', 'first@example.com', 'work'].map(keys), [both, both, both]);
+    four(TAB, { of: { groups: [{ ...GROUP, due: ['a', 'b'] }], canGroup: CAN } }); open('profiles');
+    assert.deepStrictEqual(['personal', 'first@example.com', 'second@example.com', 'work'].map(keys), [both, both, both, both]);
+    key(row('second@example.com'), 'Alt+ArrowUp'); key(row('work'), 'Alt+ArrowUp'); assert.deepStrictEqual(sent('moveProfile'), [{ type: 'moveProfile', id: 'b', before: 'a' }, { type: 'moveProfile', id: 'c', before: 'a' }]); }
+  // several in a row, unanswered: each goes by the rows as they stand
+  { const alt = (name, k) => row(name).dispatchEvent(new g1.w.KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true, cancelable: true }));
+    four(); open('profiles'); alt('second@example.com', 'ArrowUp');
+    assert.deepStrictEqual([names(), focused() === row('second@example.com')], [['personal', 'second@example.com', 'first@example.com', 'work', 'codex', ADD, NEW], true]);
+    alt('second@example.com', 'ArrowUp'); alt('work', 'ArrowUp'); alt('work', 'ArrowUp'); alt('personal', 'ArrowDown'); alt('personal', 'ArrowDown'); alt('second@example.com', 'ArrowDown'); alt('second@example.com', 'ArrowDown');
+    assert.deepStrictEqual([names(), g1.out], [['work', 'codex', 'personal', 'first@example.com', 'second@example.com', ADD, NEW], [
+      { type: 'moveProfile', id: 'b', before: 'a' }, { type: 'moveProfile', id: 'c', before: 'b' }, { type: 'moveGroup', key: 'personal', before: null }, { type: 'moveProfile', id: 'b', before: null }]]);
+    // the answers: the list is the host's once the last has come, and why one wasn't saved is under the row it is of
+    const why = 'The order could not be saved: no space left on device.', line = (name) => (row(name).querySelector(':scope > .d') || {}).textContent || '';
+    for (const m of [{ id: 'b', error: '' }, { id: 'c', error: '' }, { key: 'personal', error: why }]) { g1.host({ type: 'profileMoved', ...m }); assert.strictEqual(names()[0], 'work', 'not drawn back yet'); }
+    g1.host({ type: 'profileMoved', id: 'b', error: '' });
+    assert.deepStrictEqual([names(), line('personal'), row('personal').querySelector('.d').classList.contains('err'), line('second@example.com')], [['personal', 'first@example.com', 'second@example.com', 'work', 'codex', ADD, NEW], why, true, '']);
+  }
+
+  // dragged. jsdom lays nothing out: each row 24px high, from 100px down
+  const mid = (name) => { items().forEach((n, i) => { n.getBoundingClientRect = () => ({ top: 100 + 24 * i, bottom: 124 + 24 * i, height: 24, left: 0, right: 240, width: 240, x: 0, y: 100 + 24 * i }); }); return row(name).getBoundingClientRect().top + 12; };
+  const ptr = (n, kind, y) => n.dispatchEvent(new g1.w.MouseEvent(kind, { bubbles: true, cancelable: true, clientX: 60, clientY: y, button: 0 }));
+  const marks = () => items().map((n) => ['dragging', 'drop-before', 'drop-after'].filter((c) => n.classList.contains(c)).join(' '));
+  /** A row of the list as the host has it dragged to y: the rows' marks on the way, and the rows' names after it. */
+  const drag = (name, y, t = TAB, more) => {
+    four(t, more); open('profiles'); const n = row(name); ptr(n, 'pointerdown', mid(name)); ptr(n, 'pointermove', y); const on = marks(); ptr(n, 'pointerup', y); n.click();
+    assert.deepStrictEqual([!!plain(), marks().join('')], [true, ''], 'open, and no mark left'); return [on, names(), g1.out.slice()];
+  };
+  { const third = account('d', 'third@example.com'), THREE = { profiles: [ACME, FIRST, SECOND, third, WORK_P, CHATGPT], of: { groups: [{ ...GROUP, ids: ['a', 'b', 'd'] }], canGroup: CAN } }, REST = ['work', 'codex', ADD, NEW];
+    // the middle one of three: to the group's end, and its front, however far the pointer goes; its line there only
+    assert.deepStrictEqual(drag('second@example.com', 900, TAB, THREE), [['', '', '', 'dragging', 'drop-after', '', '', '', ''], ['Acme', 'personal', 'first@example.com', 'third@example.com', 'second@example.com', ...REST], [{ type: 'moveProfile', id: 'b', before: null }]]);
+    assert.deepStrictEqual(drag('second@example.com', 5, TAB, THREE), [['', '', 'drop-before', 'dragging', '', '', '', '', ''], ['Acme', 'personal', 'second@example.com', 'first@example.com', 'third@example.com', ...REST], [{ type: 'moveProfile', id: 'b', before: 'a' }]]);
+    assert.deepStrictEqual(drag('third@example.com', 900, TAB, THREE).slice(1), [['Acme', 'personal', 'first@example.com', 'second@example.com', 'third@example.com', ...REST], []], 'last already');
+  }
+  // the group: past a profile and past another group, all of it marked; last. A profile over a group, at its middle
+  { const TWO = { profiles: [FIRST, SECOND, WORK_P, account('d', 'third@example.com'), account('e', 'fifth@example.com'), CHATGPT], of: { groups: [GROUP, { ...GROUP, key: 'other', name: 'Other', ids: ['d', 'e'] }], canGroup: CAN } };
+    const P1 = ['personal', 'first@example.com', 'second@example.com'], P2 = ['Other', 'third@example.com', 'fifth@example.com'], G3 = ['dragging', 'dragging', 'dragging'], no = ['', '', ''];
+    assert.deepStrictEqual(drag('personal', 190, TAB, TWO), [[...G3, '', 'drop-before', '', '', '', '', ''], ['work', ...P1, ...P2, 'codex', ADD, NEW], [{ type: 'moveGroup', key: 'personal', before: 'd' }]]);
+    assert.deepStrictEqual(drag('personal', 240, TAB, TWO), [[...G3, '', ...no, 'drop-before', '', ''], ['work', ...P2, ...P1, 'codex', ADD, NEW], [{ type: 'moveGroup', key: 'personal', before: 'p-chatgpt' }]]);
+    assert.deepStrictEqual(drag('personal', 900, TAB, TWO), [[...G3, '', ...no, 'drop-after', '', ''], ['work', ...P2, 'codex', ...P1, ADD, NEW], [{ type: 'moveGroup', key: 'personal', before: null }]]);
+    assert.deepStrictEqual(drag('Other', 110, TAB, TWO).slice(1), [[...P2, ...P1, 'work', 'codex', ADD, NEW], [{ type: 'moveGroup', key: 'other', before: 'a' }]]);
+    assert.deepStrictEqual(drag('work', 130, TAB, TWO), [['drop-before', '', '', 'dragging', ...no, '', '', ''], ['work', ...P1, ...P2, 'codex', ADD, NEW], [{ type: 'moveProfile', id: 'c', before: 'a' }]]);
+    assert.deepStrictEqual(drag('codex', 210, TAB, TWO).slice(1), [[...P1, 'work', 'codex', ...P2, ADD, NEW], [{ type: 'moveProfile', id: 'p-chatgpt', before: 'd' }]]);
+    assert.deepStrictEqual(drag('personal', 150, TAB, TWO).slice(1), [[...P1, 'work', ...P2, 'codex', ADD, NEW], []], 'over its own accounts: where it is');
+    // the last block a group: a line under its last account
+    assert.deepStrictEqual(drag('work', 900, TAB, { ...TWO, profiles: TWO.profiles.slice(0, 5) }).slice(0, 2), [[...no, 'dragging', '', '', 'drop-after', '', ''], [...P1, ...P2, 'work', ADD, NEW]]);
+    // with Due date on too
+    const DUE = { ...TWO, of: { ...TWO.of, groups: [{ ...GROUP, due: ['a', 'b'] }] } };
+    assert.deepStrictEqual([drag('second@example.com', 5, TAB, DUE)[2], drag('personal', 900, TAB, DUE)[2].length], [[{ type: 'moveProfile', id: 'b', before: 'a' }], 1]);
+    // dragged on, the line is only where it would go now
+    four(TAB, TWO); open('profiles'); { const n = row('personal'); ptr(n, 'pointerdown', mid('personal')); ptr(n, 'pointermove', 190); ptr(n, 'pointermove', 900); assert.deepStrictEqual(marks(), [...G3, '', ...no, 'drop-after', '', '']); ptr(n, 'pointerup', 900); n.click(); }
+  }
+
+  const box2 = (f, name) => [...f.querySelectorAll('.it')].find((n) => label(n) === name), create = (f) => f.querySelector('button.create'), nameOf = (f) => f.querySelector('input'), err = (f) => f.querySelector('.err');
+  const toForm = () => { row(NEW).click(); return plain(); };
+  // renamed in its row by its ✎ or F2: as it is typed, why a name can't be used, by the labels, that of an account in no
+  // group too; Enter saves
+  const field = () => g1.$('#menu .editing input'), said = () => g1.$('#menu .editing .d').textContent, typed = (n, text) => { n.value = text; n.dispatchEvent(new g1.w.Event('input', { bubbles: true })); };
+  const LABELS = [...CAN, { id: 'c', label: 'Big  Work' }], WITH = { ...FOUR, of: { groups: [GROUP], canGroup: LABELS } };
+  for (const t of [TAB, BUSY_CODEX]) {
+    four(t, WITH); open('profiles'); assert.strictEqual(row('personal').querySelector('.ren').title, 'Rename this group (F2)');
+    click(row('personal').querySelector('.ren')); assert.deepStrictEqual([field().value, field().maxLength, said()], ['personal', 40, 'Enter saves · Escape cancels']);
+    for (const [text, why] of [['  ', 'Give the group a name.'], [' big   WORK ', 'Another group is named big WORK.'], ['Personal', 'Enter saves · Escape cancels'], ['mine', 'Enter saves · Escape cancels']]) { typed(field(), text); assert.strictEqual(said(), why, text); }
+    typed(field(), 'BIG work'); press(field(), 'Enter'); assert.deepStrictEqual([sent('renameGroup'), !!field()], [[], true], 'not sent');
+    typed(field(), ' my   own '); press(field(), 'Enter');
+    assert.deepStrictEqual([sent('renameGroup'), label(focused()), focused() === row('my own'), /^my own: /.test(row('my own').title)], [[{ type: 'renameGroup', key: 'personal', name: 'my own' }], 'my own', true, true]);
+    // refused: the name back, and why under it
+    g1.host({ type: 'groupRenamed', key: 'personal', error: 'Another group is named my own.' });
+    assert.deepStrictEqual([row('personal').querySelector('.d.err').textContent, /^personal: /.test(row('personal').title)], ['Another group is named my own.', true]);
+    // saved: the tabs come first, the group under another key; the focus stays on its row
+    press(row('personal'), 'F2'); typed(field(), 'Mine'); press(field(), 'Enter');
+    tabs(t, { ...WITH, of: { groups: [{ ...GROUP, key: 'mine', name: 'Mine' }], canGroup: LABELS } }); g1.host({ type: 'groupRenamed', key: 'personal', error: '' });
+    assert.deepStrictEqual([focused() === row('Mine'), row('Mine').dataset.group], [true, '+group:mine']);
+  }
+  // on the row picked out, whose background is a strong colour in some themes, its words are in the colour made for it:
+  // a hint, the ✎, the tick and why a name wasn't saved, which a sign tells too. In the others each has its own. jsdom
+  // looks at the focus anew only once the page changes (color)
+  { const color = (n) => { g1.d.body.toggleAttribute('data-anew'); return g1.w.getComputedStyle(n).color.toLowerCase(); }, of = (n) => ['.ck', '.hint', '.ren', '.d'].map((sel) => color(n.querySelector(sel)));
+    const GREY = 'var(--vscode-descriptionforeground)', RED = 'var(--vscode-errorforeground)';
+    four({ ...TAB, group: { ...TAB.group, rows: { a: { text: 'in use', tone: 'green' }, b: { text: 'out until 4:00 PM', tone: 'yellow' } } } }); open('profiles');
+    for (const [key, id] of [['key', 'personal'], ['id', 'a']]) g1.host({ type: key === 'key' ? 'groupRenamed' : 'profileRenamed', [key]: id, error: 'It could not be saved.' });
+    g1.d.body.focus(); row('work').focus();
+    assert.deepStrictEqual([of(row('personal')).slice(1), of(row('first@example.com')).slice(1), color(row('second@example.com').querySelector('.hint'))], [[GREY, GREY, RED], ['var(--vscode-charts-green)', GREY, RED], 'var(--vscode-charts-yellow)']);
+    for (const name of ['personal', 'first@example.com']) { row(name).focus(); assert.deepStrictEqual(of(row(name)), Array(4).fill(color(row(name))), name); }
+    row('second@example.com').focus(); assert.strictEqual(color(row('second@example.com').querySelector('.hint')), color(row('second@example.com')));
+    const rules = [...g1.d.styleSheets].flatMap((x) => [...x.cssRules]), tick = row('second@example.com').querySelector('.ck');
+    assert.ok(rules.some((r) => /\.d\.err::before$/.test(r.selectorText) && r.style.content.includes('⚠')));
+    // jsdom takes the tick's own colour for the row's: by the rule that counts
+    const by = () => { color(tick); return rules.filter((r) => r.selectorText && r.style.color && tick.matches(r.selectorText)).pop().style.color; }; assert.strictEqual(by(), 'inherit'); row('work').focus(); assert.notStrictEqual(by(), 'inherit');
+    // a tick of New group… has a box of its own colour
+    const f = toForm(); box2(f, 'work').click(); box2(f, 'work').focus(); assert.strictEqual(color(box2(f, 'work').querySelector('.ck')), 'var(--vscode-checkbox-foreground, var(--vscode-input-foreground))'); }
+  // Escape leaves the name; the same name sends nothing; in a busy Codex tab the group is moved too, but not picked
+  four(BUSY_CODEX); open('profiles'); press(row('personal'), 'F2'); typed(field(), 'x'); press(field(), 'Escape'); press(row('personal'), 'F2'); press(field(), 'Enter'); assert.deepStrictEqual(g1.out, []);
+  key(row('personal'), 'Alt+ArrowDown'); click(row('personal')); assert.deepStrictEqual(g1.out, [{ type: 'moveGroup', key: 'personal', before: 'p-chatgpt' }]);
+  assert.deepStrictEqual(drag('personal', 900, BUSY_CODEX)[2], [{ type: 'moveGroup', key: 'personal', before: null }]);
+  // in the "+" list neither
+  four(); open('new'); assert.deepStrictEqual([g1.$$('#menu .ren').length, row('personal').getAttribute('aria-keyshortcuts'), names().includes(NEW)], [0, null, false]);
+
+  // New group…: the numbers are the order of the clicks
+  const boxes = (f) => [...f.querySelectorAll('.it')].map((n) => [label(n), n.querySelector('.ck').textContent, n.querySelector('.hint').textContent]);
+  four();
+  { const click = (n) => { n.click(); return plain(); }, box = box2, name = nameOf, type = typed;
+    const form = click(row('＋ New group…')); assert.deepStrictEqual([boxes(form), create(form).disabled], [[['first@example.com', '', 'personal'], ['second@example.com', '', 'personal'], ['work', '', '']], true]);
+    assert.deepStrictEqual([focused() === name(form), name(form).value, name(form).maxLength], [true, '', 40]);
+    click(box(form, 'work')); click(box(form, 'first@example.com')); type(name(form), 'mine'); assert.deepStrictEqual([boxes(form).map((b) => b[1]), create(form).disabled], [['2', '', '1'], false]);
+    // to a screen reader each a checkbox, its place in its name
+    assert.deepStrictEqual([...form.querySelectorAll('.it')].map((n) => [n.getAttribute('role'), n.getAttribute('aria-checked'), n.getAttribute('aria-label')]), [['checkbox', 'true', 'first@example.com, 2'], ['checkbox', 'false', 'second@example.com'], ['checkbox', 'true', 'work, 1']]);
+    // … and the label it has, which it would leave, in its description
+    assert.deepStrictEqual([...form.querySelectorAll('.it')].map((n) => n.getAttribute('aria-description')), ['Label: personal', 'Label: personal', null]);
+    click(box(form, 'work')); assert.deepStrictEqual([boxes(form).map((b) => b[1]), create(form).disabled], [['1', '', ''], true]); click(box(form, 'second@example.com')); click(create(form));
+    assert.deepStrictEqual(sent('newGroup'), [{ type: 'newGroup', name: 'mine', ids: ['a', 'b'] }]);
+    // … and once only till the host has answered
+    click(create(form)); press(name(form), 'Enter'); assert.deepStrictEqual([sent('newGroup').length, create(form).disabled], [1, true]);
+    g1.host({ type: 'groupMade', error: 'Another group is named mine.' }); assert.strictEqual(form.querySelector('.err').textContent, 'Another group is named mine.');
+    assert.deepStrictEqual([plain() === form, err(form).hidden, name(form).value, boxes(form).map((b) => b[1]), create(form).disabled], [true, false, 'mine', ['1', '2', ''], false]);
+    // … gone at the next change, a tick too; and it can be sent again
+    type(name(form), 'mine too'); assert.deepStrictEqual([err(form).textContent, err(form).hidden], ['', true]);
+    press(name(form), 'Enter'); assert.strictEqual(sent('newGroup').length, 2); g1.host({ type: 'groupMade', error: 'x' }); click(box(form, 'work')); assert.strictEqual(err(form).hidden, true);
+    // made: the tabs came first; the list in its place, the focus on the group's row
+    type(name(form), ' My  Group '); click(create(form)); assert.deepStrictEqual(sent('newGroup').pop(), { type: 'newGroup', name: 'My Group', ids: ['a', 'b', 'c'] });
+    tabs({ ...TAB, group: { ...TAB.group, key: 'my group' } }, { ...FOUR, of: { groups: [{ ...GROUP, key: 'my group', name: 'My Group', ids: ['a', 'b', 'c'] }], canGroup: CAN } }); assert.strictEqual(plain(), form, 'the form till it is answered');
+    g1.host({ type: 'groupMade', error: '' }); assert.deepStrictEqual([label(focused()), focused().dataset.group, rows(plain())[0]], ['My Group', '+group:my group', ['My Group', 'in order', true]]); }
+  // Create wants a name, and spaces are none
+  { four(); const f = toForm(); box2(f, 'work').click(); box2(f, 'first@example.com').click(); assert.strictEqual(create(f).disabled, true); typed(nameOf(f), '  '); assert.strictEqual(create(f).disabled, true); press(nameOf(f), 'Enter'); assert.deepStrictEqual(sent('newGroup'), []); }
+  // the accounts go in the order they are ticked, not the list's; Enter that ends a word being composed makes nothing
+  { four(); const f = toForm(); box2(f, 'work').click(); box2(f, 'first@example.com').click(); typed(nameOf(f), 'mine');
+    nameOf(f).dispatchEvent(new g1.w.KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })); assert.deepStrictEqual(sent('newGroup'), []);
+    press(nameOf(f), 'Enter'); assert.deepStrictEqual(sent('newGroup'), [{ type: 'newGroup', name: 'mine', ids: ['c', 'a'] }]);
+    // refused with the focus on an account: it stays there
+    box2(f, 'work').focus(); g1.host({ type: 'groupMade', error: 'x' }); assert.deepStrictEqual([err(f).hidden, focused() === box2(f, 'work')], [false, true]); }
+  // made below a profile: the focus is on its row there, not on the first
+  { const ALL = FOUR.of.canGroup; four(TAB, { of: { groups: [], canGroup: ALL } }); const f = toForm(); for (const name of ['second@example.com', 'work']) box2(f, name).click(); typed(nameOf(f), 'late'); press(nameOf(f), 'Enter');
+    tabs(TAB, { ...FOUR, of: { groups: [{ ...GROUP, key: 'late', name: 'late', ids: ['b', 'c'] }], canGroup: ALL } }); g1.host({ type: 'groupMade', error: '' });
+    assert.deepStrictEqual([names().slice(0, 2), label(focused())], [['first@example.com', 'late'], 'late']); }
+  // from the keyboard: Space and Enter tick, the arrows go through the accounts
+  { four(); const f = toForm(); box2(f, 'work').focus(); press(focused(), ' '); press(focused(), 'ArrowDown'); assert.strictEqual(label(focused()), 'first@example.com'); press(focused(), 'Enter'); press(focused(), 'ArrowUp');
+    assert.deepStrictEqual([label(focused()), boxes(f).map((b) => b[1]), plain() === f], ['work', ['2', '', '1'], true]); }
+  // what the host sends as it is open leaves it, and what is typed and ticked; a submenu closing and a resize too
+  { four(); const f = toForm(); typed(nameOf(f), 'mi'); nameOf(f).setSelectionRange(1, 1); box2(f, 'second@example.com').click();
+    tabs({ ...TAB, group: { ...TAB.group, rows: SAYS } }, { ...FOUR, of: { groups: [{ ...GROUP, rows: SAYS }], canGroup: CAN } }); g1.w.dispatchEvent(new g1.w.Event('resize'));
+    g1.host({ type: 'connectionsPage', has: true }); g1.host({ type: 'connectionsPage', has: false });
+    assert.deepStrictEqual([plain() === f, nameOf(f).value, nameOf(f).selectionStart, boxes(f).map((b) => b[1])], [true, 'mi', 1, ['', '1', '']]);
+    // a click in it that is on nothing leaves it as well; one outside closes it
+    f.querySelector('.note').click(); assert.strictEqual(plain(), f); g1.d.body.click(); assert.strictEqual(plain(), null);
+    press(g1.d.body, 'Escape'); assert.strictEqual(plain(), null, 'closed, Escape brings nothing back');
+    // an answer that comes for a form closed since, or for another, does nothing
+    g1.host({ type: 'groupMade', error: 'late' }); assert.strictEqual(plain(), null); const next = toForm(); g1.host({ type: 'groupMade', error: 'late' }); assert.strictEqual(err(next).hidden, true); g1.host({ type: 'groupMade', error: '' }); assert.strictEqual(plain(), next); }
+  // Escape, from wherever the focus is in it, and ‹: back to the list, on New group…
+  for (const leave of [(f) => press(nameOf(f), 'Escape'), (f) => { box2(f, 'work').focus(); press(focused(), 'Escape'); }, (f) => f.querySelector('button[aria-label="Back"]').click()]) {
+    four(); leave(toForm()); assert.deepStrictEqual([label(focused()), names()[0], g1.out], [NEW, 'personal', []], String(leave)); }
+  // the list drawn again keeps the focus on New group…; a Codex tab has it, busy too; one account alone has none; names
+  // are text
+  tabs(TAB, { ...FOUR, of: { groups: [], canGroup: CAN } }); assert.strictEqual(label(focused()), NEW);
+  four(BUSY_CODEX); assert.strictEqual(boxes(toForm()).length, 3);
+  four(TAB, { of: { groups: [], canGroup: CAN.slice(0, 1) } }); assert.strictEqual(rows(open('profiles')).pop()[0], ADD);
+  { const evil = '<b>x</b>'; four(TAB, { profiles: [account('a', evil), SECOND], of: { groups: [], canGroup: [{ id: 'a', label: evil }, { id: 'gone', label: '' }, CAN[1]] } }); const f = toForm();
+    assert.deepStrictEqual([boxes(f).map((b) => [b[0], b[2]]), f.querySelectorAll('b').length], [[[evil, evil], ['second@example.com', 'personal']], 0]); f.querySelector('.it').click(); f.querySelectorAll('.it')[1].click(); typed(nameOf(f), 'n'); create(f).click(); g1.host({ type: 'groupMade', error: evil }); assert.deepStrictEqual([err(f).textContent, f.querySelectorAll('b').length], [evil, 0]); }
+  close();
+
+  // ---- a tab that waits: its message box, its tab's tooltip, and its row in the Sessions list; nothing spins
+  const WAITS = 'waits until 4:00 PM', waiting = (offered) => ({ ...TAB, queued: 1, waiting: { text: WAITS, offered } }), says = () => [g1.$('#input').placeholder, g1.$('#send').title];
+  tabs(waiting(false)); assert.deepStrictEqual([says(), g1.$('.tab').title, g1.$$('.tab.busy, .tab.bg').length], [['Queue another message…', 'Send'], 'One · claude · first@example.com · waits until 4:00 PM · double-click to rename', 0]);
+  tabs(waiting(true)); assert.deepStrictEqual(says(), ['Message Claude…', 'Send']);
+  for (const none of [{ waiting: null }, {}]) { tabs({ ...TAB, ...none }); assert.deepStrictEqual([says(), g1.$('.tab').title], [['Message Claude…', 'Send'], 'One · claude · first@example.com · double-click to rename']); }
+  { const host = g1.host, KEY = 'claude:s1', pastRow = (k) => g1.$$('#past .row').find((r) => r.dataset.key === k), when = (k) => pastRow(k).querySelector('.w').textContent;
+    const session = (key, open) => ({ key, kind: 'claude', title: 'chat ' + key.slice(-2), when: '5m ago', open }), past = (more) => host({ type: 'past', failed: [], sessions: [session(KEY, true), session('claude:s2', true), session('claude:s3', false)], ...more });
+    host({ type: 'tabs', tabs: [], active: null }); past(); assert.strictEqual(when(KEY), 'open · 5m ago', 'an older host');
+    host({ type: 'waits', waits: { [KEY]: 'waits until 4:00 PM' } }); assert.ok(pastRow(KEY).textContent.includes('waits until 4:00 PM'));
+    assert.deepStrictEqual([KEY, 'claude:s2', 'claude:s3'].map(when), ['open · waits until 4:00 PM', 'open · 5m ago', '5m ago']);
+    // it changes and goes, with a search typed: the search, its focus and its cursor stay
+    const find = () => g1.$('#past input'); find().focus(); typed(find(), 's1'); find().setSelectionRange(1, 1);
+    for (const [waits, is] of [[{ [KEY]: 'waits for you' }, 'open · waits for you'], [{}, 'open · 5m ago']]) {
+      host({ type: 'waits', waits }); assert.deepStrictEqual([when(KEY), focused() === find(), find().value, find().selectionStart, pastRow('claude:s2').hidden, pastRow(KEY).hidden], [is, true, 's1', 1, true, false]);
+    }
+    // nor is anything else in the list touched, for this chat or another: a copy's name being typed stays, with its
+    // focus and its cursor
+    typed(find(), ''); pastRow(KEY).querySelector('.fork').click(); const named = pastRow(KEY).querySelector('input.forkname'); typed(named, 'half a na'); named.setSelectionRange(2, 5); g1.out.length = 0;
+    for (const [waits, first, second] of [[{ 'claude:s2': 'waits for you' }, 'open · 5m ago', 'open · waits for you'], [{ [KEY]: WAITS }, 'open · ' + WAITS, 'open · 5m ago'], [{}, 'open · 5m ago', 'open · 5m ago']]) {
+      host({ type: 'waits', waits });
+      assert.deepStrictEqual([[KEY, 'claude:s2', 'claude:s3'].map(when), focused() === named, pastRow(KEY).contains(named), named.value, named.selectionStart, named.selectionEnd], [[first, second, '5m ago'], true, true, 'half a na', 2, 5]);
+    }
+    press(named, 'Enter'); assert.deepStrictEqual(g1.out, [{ type: 'forkPast', key: KEY, title: 'half a na' }]);
+    // on another tab nothing shows; back on Sessions it does
+    const etab = (name) => g1.$$('#past .etab').find((b) => b.textContent.startsWith(name)).click();
+    etab('Rules'); host({ type: 'waits', waits: { [KEY]: WAITS } }); etab('Sessions'); assert.strictEqual(when(KEY), 'open · ' + WAITS);
+    // it comes with the list as well, which says all there are
+    past({ waits: { [KEY]: WAITS } }); assert.strictEqual(when(KEY), 'open · ' + WAITS); past(); assert.strictEqual(when(KEY), 'open · 5m ago'); }
+  g1.w.close();
 }
 
 // ---- a double-click on a tab's name asks the host to rename it; it does not switch tabs or close anything

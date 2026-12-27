@@ -321,12 +321,13 @@ function settle(dest, target, claudeExists, folder) {
  * Makes the folder (mode 700) and links each entry of `claudeDir` but the own entries into it. A file or directory found
  * where a link should be goes over the entry in `claudeDir` when newer (a directory: its new children), then the link
  * comes back. Something made in the folder that `claudeDir` lacks moves there and is linked, once `claudeDir` exists.
+ * With `starts`, as a process is to start there, `projects` is made in `claudeDir`, where neither has it, and linked.
  * A link to an entry that is gone, and a link to an own entry, is removed. An entry that fails stays as it was and the
  * rest go on. Throws, changing nothing, when the folder is not inside the profiles folder or is not a profile's folder
  * there (`<id>/claude`), and when it is `claudeDir`, lies inside it or holds it, or `claudeDir`'s way passes inside it
  * (see clashes). Returns the names linked and merged, and the failures.
  */
-function prepareFolder(folder, claudeDir, home = os.homedir()) {
+function prepareFolder(folder, claudeDir, home = os.homedir(), { starts = false } = {}) {
   const asked = expandHome(folder, home);
   const source = path.resolve(expandHome(claudeDir, home));
   // One resolution by the kernel, used for the checks and for everything after them.
@@ -368,6 +369,18 @@ function prepareFolder(folder, claudeDir, home = os.homedir()) {
       if (r === 'merged') { merged.push(name); linked.push(name); } else if (r === 'linked') linked.push(name);
     } catch (e) {
       failed.push({ name, error: String(e && e.message || e) });
+    }
+  }
+  // The conversations are shared from the first start on: one kept in this folder until its next start couldn't be gone
+  // on with on another account meanwhile, nor read by the tab, which looks in `claudeDir`.
+  const [own, shared] = [folder, source].map((d) => path.join(d, 'projects'));
+  if (starts && claudeExists && !lstatOrNull(own)) {
+    try {
+      fs.mkdirSync(shared, { recursive: true, mode: 0o700 });   // no failure where another window has just made it
+      fs.symlinkSync(shared, own);
+      linked.push('projects');
+    } catch (e) {
+      failed.push({ name: 'projects', error: String(e && e.message || e) });
     }
   }
   return { linked, merged, failed };

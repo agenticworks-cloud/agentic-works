@@ -123,6 +123,7 @@ class Conversations {
    * @param o.saved             the open tabs, kept for a host that closes them (savedTabs.js); optional
    * @param o.prefs             a Memento for the emoji picker's recent emoji and skin tone (globalState); optional
    * @param o.downloadsDir, o.tempDir  where Download and Open put files; ~/Downloads and the system's temp folder
+   * @param o.sleep             for tests: the sender's waits
    */
   constructor(o) {
     Object.assign(this, o);
@@ -218,7 +219,7 @@ class Conversations {
     const key = keyOf(ref);
     const tab = { id: key, key, ref, me, panel, title, messages: [], next: null, pendingRead: false, loaded: false, poller: null,
       // the page's messages, by its id for each: those being sent or looked for now, and of those not known to have gone
-      // out, when the first try began and whether Microsoft refused every one so far
+      // out, when the first try began, what the tab held then, and whether Microsoft refused every one so far
       sending: new Set(), attempts: new Map(),
       // Delete and Undo: by message key (see locate), the queue, Undos under way, holds over stale polls, copies from
       // before chirp's deletes and changes whose outcome is unknown; and whether Teams refused a delete in this channel
@@ -588,6 +589,14 @@ class Conversations {
     if (kind === 'chat') return { kind: 'chat', chatId: id };
     return to && to.postId ? { kind: 'reply', teamId, channelId: id, postId: String(to.postId) } : { kind: 'post', teamId, channelId: id };
   }
+  /** The ids of the messages the tab holds where that is: the chat's, the channel's posts, or the post's replies. */
+  heldAt(tab, { kind, postId }) {
+    const { replies = [] } = (kind === 'reply' && tab.messages.find((x) => x.id === postId)) || {};
+    return (kind === 'reply' ? replies : tab.messages).map((x) => x.id);
+  }
+
+  /** What sends his messages, or looks for them, and deletes and restores them. */
+  senderFor(me) { return createSender({ api: this.api, g: this.g, meId: me.id, tenantId: this.tenantId(), sleep: this.sleep }); }
 
   /**
    * The message a quote names: one of the chat's, or the post a reply is under, or one of its replies. The tab's own copy;
@@ -613,7 +622,6 @@ class Conversations {
 
   async sendNow(tab, m, text) {
     const me = await this.me();
-    const sender = createSender({ api: this.api, g: this.g, meId: me.id, tenantId: this.tenantId() });
     const target = this.targetOf(tab, m.target);
     let quote;
     if (m.quoteId != null) {
@@ -624,13 +632,14 @@ class Conversations {
         return;
       }
     }
-    // a Retry carries when the first attempt began, so the sender looks for that attempt before posting again, and
-    // whether Microsoft refused every one so far
-    const tried = tab.attempts.get(m.pendingId) || null, began = Date.now();
+    // a Retry carries when the first attempt began, by Teams' own time, so the sender looks for that attempt before
+    // posting again, and whether Microsoft refused every one so far. What the tab holds as the first begins can't be that
+    // attempt, the same words or not; what it holds later can
+    const tried = tab.attempts.get(m.pendingId) || null, began = this.g.now(), held = tried ? tried.held : this.heldAt(tab, target);
     const picks = Array.isArray(m.mentions) ? m.mentions.filter((x) => x && typeof x.name === 'string' && typeof x.userId === 'string') : [];
-    const r = await sender.send(target, text, Object.assign({}, tried, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}, { images: m.images }));
+    const r = await this.senderFor(me).send(target, text, Object.assign({}, tried, { held }, picks.length ? { mentions: picks } : {}, quote ? { quote } : {}, { images: m.images }));
     if (r.ok) { this.wentOut(tab, m.pendingId, target, r.message || {}, me.id); return; }
-    tab.attempts.set(m.pendingId, { since: tried ? tried.since : began, refused: r.refused });
+    tab.attempts.set(m.pendingId, { since: tried ? tried.since : began, held, refused: r.refused });
     if (r.forbidden && tab.ref.kind === 'channel') tab.readOnly = true;
     tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: r.forbidden && tab.ref.kind === 'channel' ? 'Teams refused posting here (403).' : r.error, retryable: !(r.forbidden && tab.ref.kind === 'channel') && r.retryable, forbidden: r.forbidden });
   }
@@ -643,11 +652,11 @@ class Conversations {
    */
   async look(tab, m) {
     if (tab.sending.has(m.pendingId)) return;
-    if (!tab.attempts.has(m.pendingId)) tab.attempts.set(m.pendingId, { since: Date.now() - m.ago });
+    if (!tab.attempts.has(m.pendingId)) tab.attempts.set(m.pendingId, { since: this.g.now() - m.ago });
     tab.sending.add(m.pendingId);
     try {
-      const me = await this.me(), target = this.targetOf(tab, m.target);
-      const r = await createSender({ api: this.api, g: this.g, meId: me.id }).look(target, String(m.text), tab.attempts.get(m.pendingId).since, m.images);
+      const me = await this.me(), target = this.targetOf(tab, m.target), { since, held } = tab.attempts.get(m.pendingId);
+      const r = await this.senderFor(me).look(target, String(m.text), since, m.images, held);
       if (!this.stillOpen(tab)) return;
       if (r.ok) this.wentOut(tab, m.pendingId, target, r.message, me.id);
       else tab.panel.webview.postMessage({ type: 'failed', pendingId: m.pendingId, error: r.error, retryable: this.canSend(tab) && r.retryable });
@@ -792,7 +801,7 @@ class Conversations {
       if (tab.noDelete) this.sendNote(tab, m.id, NO_CHANNEL_DELETE);
       return;
     }
-    const r = await createSender({ api: this.api, g: this.g, meId: me.id }).softDelete(this.deleteRef(tab, at, me.id));
+    const r = await this.senderFor(me).softDelete(this.deleteRef(tab, at, me.id));
     const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
     if (!now) return;   // closed meanwhile
     if (r.ok) {
@@ -827,7 +836,7 @@ class Conversations {
       return;
     }
     const ref = this.deleteRef(tab, at, me.id);
-    const r = await createSender({ api: this.api, g: this.g, meId: me.id }).softDelete(ref, { undo: true });
+    const r = await this.senderFor(me).softDelete(ref, { undo: true });
     const now = this.stillOpen(tab) && this.locate(tab, m.id, m.replyTo);
     if (!now) return;   // closed meanwhile
     if (r.ok) {

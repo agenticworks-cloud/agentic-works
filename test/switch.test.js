@@ -17,6 +17,7 @@ const COPIES = {
   'parts/agents/media/permissionsTab.css': '',
   'parts/agents/src/webview.js': '',
   'parts/repos/media/switches.css': '.switches ',
+  'src/connectionsPage.js': '',
 };
 // the switch: a box 28 by 14 with corners of 2, its border 1, and a square knob of 8 with a gap of 2; off, the knob at
 // the left; on, at 16 (28 less the two borders, the gap and the knob) in the button colour; neither (rows that
@@ -33,7 +34,8 @@ const RULES = [
   SW + ':disabled { opacity: 0.5; cursor: default; }',
 ];
 
-// every copy there is: a part's file, outside its tests and modules, that holds the start comment
+// every copy there is: a file of a part's or of Agentic Works' own, outside the tests and modules, that holds the
+// start comment
 const files = [];
 const walk = (dir) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -43,7 +45,7 @@ const walk = (dir) => {
     else if (/\.(css|js)$/.test(e.name)) files.push(p);
   }
 };
-walk(path.join(root, 'parts'));
+for (const dir of ['parts', 'src']) walk(path.join(root, dir));
 const found = files.filter((f) => fs.readFileSync(f, 'utf8').includes(START)).map((f) => path.relative(root, f).split(path.sep).join('/')).sort();
 assert.deepStrictEqual(found, Object.keys(COPIES).sort(), 'the copies of the switch');
 

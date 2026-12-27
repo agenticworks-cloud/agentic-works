@@ -7,6 +7,7 @@ const path = require('path');
 const { renderMarkdown } = require('./markdown');
 const { RULES: SECRET_RULES, findSecrets, ignoreTest, entropy, sha256Hex } = require('./secretCheck');
 const { WAY_LABELS } = require('./profiles');
+const { LABEL_MAX, cleanLabel, labelKey } = require('./profileGroups');
 const { typed: typedTopic, TYPED } = require('./topic');
 const { FAST_COST } = require('./models');
 const { MENU, listLeft, besideRow } = require('./menuPlace');
@@ -310,11 +311,14 @@ ${glyphCss}
      beside 1000 it was a fiftieth of a pixel, enough to cut it */
   #past .row[data-cat] .t { flex-basis: auto; }
   #past .row[data-cat] .w { flex: 0 99999 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* a rule: what it is for and whose it is, each lined up from row to row, then its words, cut at the row's end */
-  #past .row.rule .tw { display: none; }
-  #past .row.rule .t { flex: none; width: 4.8em; }
-  #past .row.rule .w { width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #past .row.rule .d { flex: 1; font-size: 11px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* the rules (note 613): a heading, with who decides at its end, then a line a rule, set in under it: its name has the
+     room there is, whose it is 40% of the row at most, and each is cut at its end */
+  #past .row.rhead { padding-top: 9px; cursor: default; }
+  #past .row.rhead:hover { background: none; }
+  #past .row.rhead .t { font-size: 11px; font-weight: 600; }
+  #past .row.rule { padding-left: 12px; }
+  #past .row.rule .w { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #past .row.rule .w:empty { display: none; }
   #past .none { padding: 4px; }
   #past .settings { margin-top: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer; color: var(--vscode-descriptionForeground); }
   #past .settings:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
@@ -332,6 +336,10 @@ ${glyphCss}
   #past .row .tw:not(:empty) { cursor: pointer; }
   #past .file { padding: 2px 4px 2px 26px; border-radius: 3px; cursor: pointer; font-size: 12px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .file.in { padding-left: 38px; }
+  /* who has a skill (whose): each mark in a place of its own, so they line up down the list */
+  #past .by, #past .by > span { flex: none; display: flex; }
+  #past .by { gap: 2px; }
+  #past .by > span { width: 15px; }
   #past .file:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
   #past .etabs { flex-wrap: wrap; gap: 2px; }
   #past .etab { font-size: 11px; padding: 2px 6px; border: none; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
@@ -359,8 +367,8 @@ ${glyphCss}
   .pop.showall > :not(.allbox) { display: none; }
   .allbox { display: flex; flex-direction: column; min-height: 0; }
   .allbox .allhead { display: flex; align-items: center; flex: none; }
-  .allbox .allhead button { flex: none; width: 22px; height: 24px; margin-top: 2px; padding: 0; font: inherit; font-size: 16px; line-height: 20px; border: none; border-radius: 4px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
-  .allbox .allhead button:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
+  .allbox .allhead button, .groupform .formhead button { flex: none; width: 22px; height: 24px; margin-top: 2px; padding: 0; font: inherit; font-size: 16px; line-height: 20px; border: none; border-radius: 4px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
+  .allbox .allhead button:hover, .groupform .formhead button:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
   .allbox .allhead input.newname { flex: 1; width: auto; min-width: 0; }
   .allbox .list { overflow-y: auto; min-height: 0; max-height: 420px; }
   .pop.profiles .it .ren svg { width: 11px; height: 11px; vertical-align: -1px; }
@@ -493,11 +501,15 @@ ${glyphCss}
   .pop.profiles .it { grid-template-columns: 14px 14px minmax(0, 1fr) auto auto; }
   .pop.profiles .it .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pop.profiles .it .d { grid-column: 3 / -1; }
+  /* an account of a group, under the group's row: its mark set in, its tick under the others' */
+  .pop.profiles .it.member { grid-template-columns: 14px 28px minmax(0, 1fr) auto auto; }
+  .pop.profiles .it.member .mk { justify-content: flex-end; }
   .pop .it .mk { display: inline-flex; align-self: center; }
   .pop .it .mk .k { width: 12px; height: 12px; }
   .pop .it.dis { opacity: .45; cursor: default; pointer-events: none; }
   .pop .it .ck { color: var(--accent, currentColor); }
   .pop .it .hint { color: var(--vscode-descriptionForeground); font-size: 11px; }
+  .pop .it .hint.green { color: var(--vscode-charts-green); } .pop .it .hint.yellow { color: var(--vscode-charts-yellow); }
   .pop .it .chev { font-size: 15px; line-height: 10px; }
   /* a submenu given its width (placeSub): its lines wrap, a word too long for one breaks, and a row's grey text, a model's
      id, goes under its name, where it can't run into it */
@@ -520,10 +532,17 @@ ${glyphCss}
   .pop.profiles .it .nm input { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; margin: -2px 0; padding: 1px 4px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-focusBorder); border-radius: 2px; outline: none; }
   .pop.profiles .it .nm input[aria-invalid="true"] { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
   .pop.profiles .it .d.err { color: var(--vscode-errorForeground); }
+  /* an account's Due date, under its name in its group (note 232): when its week resets, and the switch at the row's end */
+  .pop.profiles .it .due { grid-column: 3 / -1; display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--vscode-descriptionForeground); font-size: 11px; }
+  .pop.profiles .it .due .when { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pop.profiles .it .due .what { flex: none; }
+  /* a line round the switch on the picked row, whose background can be the switch's own colour */
+  .pop.profiles .it .due .box { flex: none; display: inline-flex; border-radius: 2px; outline: 1px solid transparent; }
+  .pop.profiles .it:is(.cur, :focus, :hover) .due .box { outline-color: currentColor; }
   /* a row a turn disables is renamed all the same (it switches nothing): the pointer reaches it, for its ✎, which is not
      dimmed with the rest of it, and it doesn't light up as a row that can be picked */
   .pop.profiles .it.dis { opacity: 1; pointer-events: auto; }
-  .pop.profiles .it.dis:not(.editing) > :not(.nm):not(.err), .pop.profiles .it.dis .l { opacity: .45; }
+  .pop.profiles .it.dis:not(.editing) > :not(.nm):not(.err):not(.due), .pop.profiles .it.dis .l { opacity: .45; }
   .pop.profiles .it.dis:hover:not(:focus) { background: none; color: inherit; }
   /* a row dragged to a new place: dimmed as it goes, a line where it would land, in the colour VS Code's lists draw it;
      no text selected on the way (a name being typed is still selected in its field) */
@@ -532,10 +551,30 @@ ${glyphCss}
   .pop.profiles.reordering, .pop.profiles.reordering .it { cursor: grabbing; }
   .pop.profiles .it.drop-before { box-shadow: inset 0 2px 0 var(--vscode-list-dropBetweenBackground, var(--vscode-focusBorder)); }
   .pop.profiles .it.drop-after { box-shadow: inset 0 -2px 0 var(--vscode-list-dropBetweenBackground, var(--vscode-focusBorder)); }
+  /* New group…, in the list's place (newGroupForm): the way back, the name, and the accounts, each with a box that
+     shows its place */
+  .groupform .formhead { display: flex; align-items: center; gap: 4px; }
+  .groupform .formname { display: flex; align-items: center; gap: 8px; padding: 2px 4px 2px 8px; }
+  .groupform .formname input.newname { flex: 1; width: auto; min-width: 0; margin: 2px 0; }
+  .groupform .err { padding: 2px 8px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+  .pop.groupform .it { grid-template-columns: 16px 14px minmax(0, 1fr) auto; align-items: center; }
+  .groupform .it .ck { box-sizing: border-box; width: 16px; height: 16px; line-height: 14px; font-size: 11px; text-align: center; border-radius: 3px;
+    color: var(--vscode-checkbox-foreground, var(--vscode-input-foreground)); background: var(--vscode-checkbox-background, var(--vscode-input-background)); border: 1px solid var(--vscode-checkbox-border, var(--vscode-descriptionForeground)); }
+  .groupform .it .hint { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .groupform .formfoot { display: flex; justify-content: flex-end; padding: 6px 4px 4px; }
+  .groupform .create { font: inherit; padding: 3px 12px; border: none; border-radius: 3px; cursor: pointer; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+  .groupform .create:hover { background: var(--vscode-button-hoverBackground); }
+  .groupform .create:disabled { opacity: .5; cursor: default; }
+  .groupform button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
   /* the plug at the end of Add's row: Agentic Works' Connections page */
   .pop.profiles .it .plug { justify-self: end; align-self: center; display: inline-flex; padding: 2px; border: none; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
   .pop.profiles .it .plug svg { width: 14px; height: 14px; }
   .pop.profiles .it .plug:hover, .pop.profiles .it .plug:focus { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); outline: none; }
+  /* a row picked out has a strong background in some themes, blue in VS Code's older two, and white is only just
+     readable on it: all its words are in the colour the theme has for it, none fainter. An error under a name has a sign
+     too. New group…'s box keeps its own background, and so its own colour */
+  .pop .it:is(.cur, :focus, :hover:not(.dis)) :is(.hint, .d, .due, .ren, .plug), .pop:not(.groupform) .it:is(.cur, :focus, :hover:not(.dis)) .ck { color: inherit; }
+  .pop.profiles .it .d.err::before { content: '⚠ '; }
   .pop .filter { width: 100%; box-sizing: border-box; margin-bottom: 4px; padding: 4px 8px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); border-radius: 5px; outline: none; }
   .pop .row { display: flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 5px; cursor: pointer; }
   .pop .row:hover { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); }
@@ -547,6 +586,8 @@ ${glyphCss}
   #m-profile { display: inline-flex; align-items: baseline; gap: 3px; min-width: 0; }
   /* a name is cut at about 16 characters' width; the tooltip has it whole */
   #m-profile .n { display: inline-block; max-width: 16ch; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: bottom; }
+  /* the account a tab is on by its group, after the group's name: cut first where the two have no room */
+  #m-profile .on { flex: 0 1000 auto; min-width: 0; max-width: 18ch; margin-left: -3px; overflow: hidden; white-space: pre; text-overflow: ellipsis; color: var(--vscode-descriptionForeground); opacity: .8; }
   #meter .mb { flex: none; padding: 0 6px; font-size: 11px; border-radius: 8px; border: 1px solid var(--vscode-panel-border); background: none; color: inherit; }
   #meter .mb:hover { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
   #meter .mb[aria-pressed="true"] { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); }
@@ -669,10 +710,16 @@ ${glyphCss}
   const commands = { claude: [], codex: [] };
   let tabs = [], active = null, menu = null, menuOwner = null, menuAnchor = null, submenu = null, submenuParent = null, submenu2 = null, submenu2Parent = null;
   let profiles = [];   // every profile, as the host lists them (the footer's list, note 230): { id, name, vendor, way, company }
+  // the groups that Claude accounts with one label make (note 232), as the host sends them: { key, name, due, ids,
+  // resets, to, rows }; and the accounts that can have a label. None from an older host
+  let groups = [], canGroup = [];
   // the open list of profiles: what it was drawn from (listKey), and the submenu open in it, a profile's models: the
   // profile, the models drawn, and how to draw them again (followList); and a name being typed in one of its rows, the
   // row and how to end it (renamable), which the list is not drawn over
   let listDrawn = '', modelsShown = null, renaming = null;
+  // a group renamed there last: its key before and after, for the focus to stay on its row (followList); and New
+  // group… while it is open, with the key of the group it asked for till the host has answered (newGroupForm)
+  let regrouped = null, form = null;
   // the models the host has loaded for each profile, of either vendor, for the "+" list (note 221), and the profiles it was drawn from;
   // and what had the focus before the editor title bar's "+" opened the list at #nt-anchor (openNewTab), for Escape to give it back
   let newTab = {}, newTabDrawn = '', ntBefore = null;
@@ -829,19 +876,22 @@ ${glyphCss}
   const VNAME = { claude: 'Claude', codex: 'Codex' };
   function letter(kind) { const s = document.createElement('span'); s.className = 'k ' + kind; s.textContent = LETTER[kind] || '?'; return s; }
   // The sidebar with no tab of its own is an explorer (the host's sendPast): tabs for this folder's past sessions, both agents',
-  // and what Claude Code (and Codex, for MCP) load here: skills, MCP servers, agents, commands; and the rules the topic of the
-  // tab in front is asked with, and those Needs you's model goes by (told again as they change: 'rules'). A tab shows its
-  // list across the view; the search searches the tab showing; the choice goes to the host, which keeps it for next time.
+  // and what Claude Code (and Codex, for skills and MCP) load here: skills, MCP servers, agents, commands; and the
+  // rules that the tabs' topics and Needs you go by, each with its switch (note 613; told again as they change:
+  // 'rules'; and 'waits', which sessions' tabs wait). A tab shows its list across the view; the search searches the tab
+  // showing; the choice goes to the host, which keeps it for next time.
   const ETABS = [['sessions', 'Sessions'], ['skills', 'Skills'], ['rules', 'Rules'], ['mcp', 'MCP'], ['agents', 'Agents'], ['commands', 'Commands']];
   let pastFilter = '', etabOn = 'sessions', explorer = { sessions: [], failed: [] };
   const openNodes = new Set();   // the skills opened to show their files, by SKILL.md path
   const CATALOG = ':catalog', nodeOpen = new Set();   // the Skills list's nodes that are open: the catalog's, and each group's by its name
   const groupOpen = new Map();   // the skill catalog's groups, open or closed, by name (note 101)
   let pastShow = null;           // the lists' search, run again as a catalog group is opened or closed
+  let rulesDrawn = '';           // the rules as they were drawn last, as text: the same ones aren't drawn again
   function drawExplorer(m) {
-    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim };
+    const was = etabOn;
+    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim, waits: m.waits || {} };
     if (m.tab && ETABS.some((t) => t[0] === m.tab)) etabOn = m.tab;
-    drawPast();
+    if (was === 'rules' && etabOn === 'rules') rulesChanged(); else drawPast();
   }
   // Its search has the focus as the explorer is switched to (Sean, 2026-12-05: "for sessions and teams explorers, the search
   // entry, can we give it focus when the tab is select and switched to?"): a tab picked; the view switched to, which is VS Code
@@ -850,12 +900,14 @@ ${glyphCss}
   let pastFind = null;
   const bare = () => document.body.classList.contains('bare');
   const idle = () => !document.activeElement || document.activeElement === document.body;
+  // a tab's label: its name, and how many its list has; the headings among the rules are none
+  const etabLabel = (k) => ETABS.find((t) => t[0] === k)[1] + ' ' + (explorer[k] || []).filter((x) => !x.heading).length;
   function drawPast(focus) {
     const had = pastFind && document.activeElement === pastFind ? [pastFind.selectionStart, pastFind.selectionEnd] : null;
     const box = $('past'); box.hidden = false; box.textContent = '';
     const hd = el('div', 'hd etabs');
-    for (const [k, label] of ETABS) {
-      const b = el('button', 'etab' + (k === etabOn ? ' on' : ''), label + ' ' + (explorer[k] || []).length);
+    for (const [k] of ETABS) {
+      const b = el('button', 'etab' + (k === etabOn ? ' on' : ''), etabLabel(k));
       b.addEventListener('click', () => { if (k === etabOn) return; etabOn = k; vscode.postMessage({ type: 'explorerTab', tab: k }); drawPast(true); });
       hd.append(b);
     }
@@ -890,10 +942,16 @@ ${glyphCss}
         for (let r = s.nextElementSibling; r && !below; r = r.nextElementSibling) below = !r.hidden;
         s.hidden = !(above && below);
       }
+      // a heading among the rules: there while a line under it is
+      let head = null;
+      for (const r of rows.children) {
+        if (r.classList.contains('rhead')) { head = r; r.hidden = true; }
+        else if (head && !r.hidden) head.hidden = false;
+      }
     };
     pastShow = show;
     find.addEventListener('input', show);
-    if (etabOn === 'sessions') sessionRows(rows); else itemRows(rows, etabOn);
+    if (etabOn === 'sessions') sessionRows(rows); else if (etabOn === 'rules') ruleRows(rows); else itemRows(rows, etabOn);
     // last, whatever tab shows: Agentic Works' settings (the host runs agenticWorks.openSettings where Agentic Works is there to answer)
     const settings = el('div', 'settings', 'Settings'); settings.title = 'Open the settings of this extension';
     settings.addEventListener('click', () => vscode.postMessage({ type: 'openSettings' }));
@@ -903,11 +961,24 @@ ${glyphCss}
     else if (focus || (bare() && document.hasFocus() && idle())) find.focus();
   }
   window.addEventListener('focus', () => { if (bare() && pastFind && idle()) pastFind.focus(); });
+  /** What a session's row says at its end: open, and since when; or, where its tab waits for an account, what for. */
+  function whenOf(p) {
+    const waits = explorer.waits || {}, wait = Object.prototype.hasOwnProperty.call(waits, p.key) ? String(waits[p.key]) : '';
+    return wait ? 'open · ' + wait : (p.open ? 'open · ' : '') + (p.when || '');
+  }
+  /**
+   * That told anew ('waits', note 232), in the rows as they stand: drawn again, the list would lose a copy's name being
+   * typed (askForkName).
+   */
+  function sayWaits() {
+    const rows = new Map([...$('past').querySelectorAll('.row[data-key]')].map((r) => [r.dataset.key, r]));
+    for (const p of explorer.sessions) if (rows.has(p.key)) rows.get(p.key).querySelector('.w').textContent = whenOf(p);
+  }
   function sessionRows(rows) {
     const list = explorer.sessions, failed = explorer.failed;
     for (const p of list) {
-      const r = el('div', 'row'); r.dataset.t = String(p.title || '').toLowerCase(); r.title = [p.title, p.file, p.size].filter(Boolean).join('\\n');   // on hover, the file the transcript is in and how big it is
-      r.append(badge(p.kind), el('span', 't', p.title || '(untitled)'), el('span', 'w', (p.open ? 'open · ' : '') + (p.when || '')));
+      const r = el('div', 'row'); r.dataset.key = p.key; r.dataset.t = String(p.title || '').toLowerCase(); r.title = [p.title, p.file, p.size].filter(Boolean).join('\\n');   // on hover, the file the transcript is in and how big it is
+      r.append(badge(p.kind), el('span', 't', p.title || '(untitled)'), el('span', 'w', whenOf(p)));
       const rn = el('button', 'rename', '✎'); rn.title = 'Rename this session';
       rn.addEventListener('click', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'renamePast', key: p.key }); });
       r.append(rn);
@@ -948,9 +1019,47 @@ ${glyphCss}
     const row = trimRow(), had = was.contains(document.activeElement);
     was.replaceWith(row); if (had) row.querySelector('.sw').focus();
   }
-  // skills, rules, MCP servers, agents, commands: by name and where each comes from (an MCP server also how it is, where a
-  // running Claude tab can say; a rule its words); what it is and its file on hover; a click opens the file, at the line its
-  // entry starts on where known
+  // the rules (note 613), as src/ruleLines.js makes them: a heading, with who goes by what is under it, code or the AI,
+  // then a line a rule: its name, whose it is and its switch, where it has one; all it says on hover, and a click opens
+  // it. It is dim while it is off, or held: what it hangs on is off, and its own switch, on or off as it is, waits for
+  // that one. The host is told a line by its id, never a setting or a file
+  function ruleRows(rows) {
+    rulesDrawn = JSON.stringify(explorer.rules);
+    let heading = '';
+    for (const x of explorer.rules) {
+      if (x.heading) { const h = el('div', 'row rhead'); h.append(el('span', 't', x.heading), el('span', 'w', x.by)); rows.append(h); heading = x.heading; continue; }
+      const r = el('div', 'row item rule' + (x.on === false || x.held ? ' off' : '')); r.dataset.id = x.id; r.dataset.t = [heading, x.name, x.whose, x.hover].join(' ').toLowerCase(); r.title = x.hover;
+      r.append(el('span', 't', x.name), el('span', 'w', x.whose));
+      if (x.on !== undefined) {
+        // (read out with its heading, as two lines may have one name, and with all its line says on hover)
+        const sw = mkSwitch(x.on, heading + ': ' + x.name, (on) => { if (!x.held) vscode.postMessage({ type: 'ruleSwitch', id: x.id, on }); });
+        sw.setAttribute('aria-description', x.hover);
+        if (x.held) { sw.disabled = true; sw.title = 'Switch on "' + x.held + '" first'; }
+        r.append(sw);
+      }
+      // some browsers take a click on a disabled switch, or on its knob, on to the row
+      r.addEventListener('click', (e) => { if (!e.target.closest('.sw')) vscode.postMessage({ type: 'ruleOpen', id: x.id }); });
+      rows.append(r);
+    }
+    if (!explorer.rules.length) rows.append(el('div', 'none', 'No rules here.'));
+  }
+  // told again (a switch, a setting, a rule's file, the tab in front): each tab's number is written, and while the
+  // rules show, they alone are drawn again, unless they are the ones drawn last. So the list that shows stays where it
+  // was scrolled, the search as it is and the keyboard on its line's switch, and no press on a switch is lost to a
+  // message that changes nothing. With every list (the view comes back, ↻) that goes for the rules alone: another tab's
+  // list is drawn anew, from its top
+  function rulesChanged() {
+    const box = $('past');
+    box.querySelectorAll('.etab').forEach((b, i) => { b.textContent = etabLabel(ETABS[i][0]); });
+    if (etabOn !== 'rules' || JSON.stringify(explorer.rules) === rulesDrawn) return;
+    const list = box.querySelector('.rows'), find = (is) => [...list.children].find(is), was = find((r) => r.contains(document.activeElement));
+    list.textContent = ''; ruleRows(list); pastShow();
+    const row = was && find((r) => r.dataset.id === was.dataset.id), sw = row && row.querySelector('.sw');
+    if (sw) sw.focus({ preventScroll: true });
+  }
+  // skills, MCP servers, agents, commands: by name and where each comes from (an MCP server also how it is, where a
+  // running Claude tab can say); what it is and its file on hover; a click opens the file, at the line its entry starts
+  // on where known
   function itemRows(rows, k) {
     const list = explorer[k] || [];
     // the company's skill catalog (note 101): first, a node with one switch for the whole set; Agentic Works registers its MCP
@@ -962,10 +1071,10 @@ ${glyphCss}
       r.title = [x.name, c.note, x.description].filter(Boolean).join('\\n');
       const tw = el('span', 'tw', l ? twisty(CATALOG) : '');
       if (l) r.addEventListener('click', () => flipNode(CATALOG, tw));
-      r.append(tw, el('span', 't', x.name), el('span', 'w', [c.note, 'via ' + c.server].filter(Boolean).join(' · ')),
+      r.append(tw, el('span', 't', x.name), el('span', 'w', [c.note, 'via ' + c.server].filter(Boolean).join(' · ')), ...whose(x.by),
         mkSwitch(!!c.on, x.name, (on) => { if (on) nodeOpen.add(CATALOG); vscode.postMessage({ type: 'catalogChoice', id: c.id, on }); }));
       rows.append(r);
-      if (l) catalogRows(rows, l, c.open || []);
+      if (l) catalogRows(rows, l, c.open || [], x.by);
     }
     // a line under it, so the rows below are plainly not the catalog's (Sean, 2026-12-20: "is agentic-works-items under …'s
     // skills or not? hard to tell, can we have a horizontal devider?"); drawPast's show hides it while a side shows nothing
@@ -977,12 +1086,14 @@ ${glyphCss}
     for (const x of [...rest.filter((y) => !y.group), ...[...groups.values()].flat()]) {
       if (x.group && x.group !== last) {
         const g = last = x.group, n = el('div', 'row snode'), tw = el('span', 'tw', twisty(g)); n.dataset.node = g;
-        n.append(tw, el('span', 't', g), el('span', 'w', (x.source === g ? '' : x.source + ' · ') + groups.get(g).length));
+        n.title = x.pack ? 'Loaded in a chat whose skill pack is ' + x.pack.replace(', ', ' or ') : NODE_SAYS.get(g) || '';
+        n.append(tw, el('span', 't', x.pack || g), el('span', 'w', (x.source === g ? '' : x.source + ' · ') + groups.get(g).length),
+          ...whose(x.by && ['claude', 'codex'].filter((who) => groups.get(g).some((y) => y.by.includes(who)))));
         n.addEventListener('click', () => flipNode(g, tw));
         rows.append(n);
       }
       const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '') + (x.group ? ' in' : '')); if (x.group) r.dataset.in = x.group; r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
-      r.title = [k === 'rules' ? x.name + ' · ' + x.source : x.name, x.description, x.file ? x.file + (x.line ? ':' + x.line : '') : ''].filter(Boolean).join('\\n');
+      r.title = [x.name, x.description, x.file ? x.file + (x.line ? ':' + x.line : '') : ''].filter(Boolean).join('\\n');
       // a skill of more than its SKILL.md is a node: the twisty shows its files under it, each to open
       const more = Array.isArray(x.files) && x.files.length > 1, kids = [];
       const tw = el('span', 'tw', more ? (openNodes.has(x.file) ? '▾' : '▸') : '');
@@ -990,10 +1101,10 @@ ${glyphCss}
         // its switch: on is copied for Claude and Codex, off removed; a chat sees it from its next start
         r.append(tw, el('span', 't', x.name), el('span', 'w', [x.company.core ? 'core' : '', x.company.note].filter(Boolean).join(' · ')),
           mkSwitch(!!x.company.on, x.name, (on) => vscode.postMessage({ type: 'skillChoice', ids: [x.name], on })));
-      } else if (x.group) r.append(tw, el('span', 't', x.name.slice(x.group.length + 1)), el('span', 'w', ''));
+      } else if (x.group) r.append(tw, el('span', 't', x.label), el('span', 'w', ''));
       else r.append(tw, el('span', 't', x.name), el('span', 'w' + (x.status ? ' st-' + String(x.status).replace(/[^a-z-]/gi, '') : ''), x.source + (x.status ? ' · ' + x.status : '')));
-      if (k === 'rules') { r.classList.add('rule'); r.append(el('span', 'd', x.description || '')); }   // a rule is its words: shown, not only on hover
       if (x.file) r.addEventListener('click', () => vscode.postMessage({ type: 'open', target: x.file + (x.line ? '#L' + x.line : ''), listed: true }));
+      skillRow(r, x);
       rows.append(r);
       if (more) {
         const dir = x.file.replace(/[\\/][^\\/]*$/, '');
@@ -1012,15 +1123,34 @@ ${glyphCss}
     }
     if (!list.length) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
   }
-  // a node of the Skills list: which way its twisty points, and a click on its row
+  // a node of the Skills list: which way its twisty points, a click on its row, and what it says on hover where its name
+  // doesn't say it
   function twisty(node) { return nodeOpen.has(node) ? '▾' : '▸'; }
   function flipNode(node, tw) { if (!nodeOpen.delete(node)) nodeOpen.add(node); tw.textContent = twisty(node); if (pastShow) pastShow(); }
+  const NODE_SAYS = new Map([['Codex', 'Built into Codex'], ['openai-plugins', "From the plugins of the ChatGPT account Codex last signed in with; its files don't say which of them are on"]]);
+  // who has a skill, at the end of its row: Claude's mark, Codex's or both, each in its own place. Nothing where the row
+  // doesn't say (no Codex on this computer, or a tab other than Skills)
+  function whose(by) {
+    if (!by) return [];
+    const s = el('span', 'by');
+    for (const k of ['claude', 'codex']) { const place = el('span'); if (by.includes(k)) place.append(badge(k)); s.append(place); }
+    if (by.length) { s.setAttribute('role', 'img'); s.setAttribute('aria-label', by.map((k) => VNAME[k]).join(' and ')); }
+    return [s];
+  }
+  // what a skill's row has besides (the other tabs' rows say none of it): who has it, before its switch; its node's words, for
+  // the search; and, where both have it, each's file on hover, with Codex's name for it where that is another
+  function skillRow(r, x) {
+    r.querySelector('.w').after(...whose(x.by));
+    r.dataset.t = [r.dataset.t, x.pack || x.group, x.codex && x.codex.name].filter(Boolean).join(' ').toLowerCase();
+    if (x.codex) r.title = [x.name, x.description, 'Claude: ' + x.file, 'Codex' + (x.codex.name === x.name ? '' : ', as ' + x.codex.name) + ': ' + x.codex.file].filter(Boolean).join('\\n');
+  }
   // the catalog's skills under its node (note 101): while fetched, or why there are none, one line; else its groups, the
   // company's open ones first and the rest by name, each with its count, and under each its skills by name, with their
   // version and their description on hover. Every group is closed the first time, the company's too (Sean, 2026-12-19:
   // "show everything collapsed for the first time"). A group's row opens or closes it; a skill has nothing to open. Which
   // groups are open is kept for the window (groupOpen); the search (drawPast's show) finds skills in closed groups too.
-  function catalogRows(rows, l, open) {
+  // Who has them (by) is who has the catalog.
+  function catalogRows(rows, l, open, by) {
     const note = (text) => { const n = el('div', 'row cnote'); n.append(el('span', 'tw', ''), el('span', 't', text), el('span', 'w', '')); rows.append(n); };
     if (l.loading) return note('Loading…');
     if (!Array.isArray(l.skills)) return note("Couldn't get the list: " + (l.error || 'no answer'));
@@ -1033,13 +1163,13 @@ ${glyphCss}
       const skills = groups.get(g).slice().sort((a, b) => a.name.localeCompare(b.name));
       const r = el('div', 'row cgroup'); r.dataset.g = g;
       const tw = el('span', 'tw', groupOpen.get(g) ? '▾' : '▸');
-      r.append(tw, el('span', 't', g), el('span', 'w', String(skills.length)));
+      r.append(tw, el('span', 't', g), el('span', 'w', String(skills.length)), ...whose(by));
       r.addEventListener('click', () => { groupOpen.set(g, !groupOpen.get(g)); tw.textContent = groupOpen.get(g) ? '▾' : '▸'; if (pastShow) pastShow(); });
       rows.append(r);
       for (const s of skills) {
         const c = el('div', 'row cleaf'); c.dataset.g = g; c.dataset.t = [s.name, s.description, g].filter(Boolean).join(' ').toLowerCase();
         c.title = [s.name + (s.version ? ' ' + s.version : ''), s.description].filter(Boolean).join('\\n');
-        c.append(el('span', 'tw', ''), el('span', 't', s.name), el('span', 'w', s.version || ''));
+        c.append(el('span', 'tw', ''), el('span', 't', s.name), el('span', 'w', s.version || ''), ...whose(by));
         rows.append(c);
       }
     }
@@ -1723,7 +1853,7 @@ ${glyphCss}
       const d = el('div', 'tab' + (t.id === active ? ' active' : '') + (t.busy ? ' busy' : '') + (!t.busy && t.background && t.background.length ? ' bg' : '') + (t.attention ? ' attn' : ''));
       // a tab that has been on both vendors says so: the way it went in the tooltip, the other's colour beside its mark (note 222)
       const went = Array.isArray(t.path) && t.path.length > 1 ? t.path.map((v) => VNAME[v] || v).join(' → ') : t.kind;
-      d.title = (t.tip ? t.tip + ' · ' : '') + t.title + ' · ' + went + (t.profile ? ' · ' + t.profile.name : '') + ' · double-click to rename';
+      d.title = (t.tip ? t.tip + ' · ' : '') + t.title + ' · ' + went + (t.profile ? ' · ' + t.profile.name : '') + (t.waiting ? ' · ' + t.waiting.text : '') + ' · double-click to rename';
       const k = el('span', 'kw'); k.append(markBadge(t.icon, t.kind));
       if (went !== t.kind) { const other = t.kind === 'claude' ? 'codex' : 'claude'; const dot = el('span', 'vdot ' + other); k.append(dot); }
       const tt = el('span', 't', t.title), b = el('span', 'b'), x = el('span', 'x', '×');
@@ -1786,7 +1916,7 @@ ${glyphCss}
     const t = cur(), claude = !!t && t.kind === 'claude';
     $composer.className = (t ? t.kind : 'off');
     $input.disabled = !t; $tAdd.disabled = !t; $tModel.disabled = !t; $tMode.disabled = !t; $tMic.disabled = !t;
-    $input.placeholder = !t ? 'Open a tab with +' : t.busy ? 'Queue another message…' : claude ? 'Message Claude…' : 'Do anything';
+    $input.placeholder = !t ? 'Open a tab with +' : t.busy || (t.waiting && !t.waiting.offered) ? 'Queue another message…' : claude ? 'Message Claude…' : 'Do anything';
     $input.title = t ? 'Paste an image to attach it' : '';
     $tIde.hidden = !t; $sep.hidden = !t || claude;   // the rule before it is Codex's look
     renderChips();
@@ -1825,7 +1955,8 @@ ${glyphCss}
     $send.disabled = false;
     $send.className = t.busy ? 'stop' : '';
     $send.innerHTML = t.busy ? SVG.stop : SVG.up;
-    $send.title = t.busy ? 'Stop' + (t.queued ? ' and drop ' + t.queued + ' queued' : '') : 'Send';
+    // only Codex's queue is dropped: a waiting Claude tab's goes back in the box
+    $send.title = t.busy ? 'Stop' + (t.queued && t.kind === 'codex' ? ' and drop ' + t.queued + ' queued' : '') : 'Send';
   }
 
   // the prompt cache stays warm for a fixed time after each answer; a message sent after that re-caches the conversation
@@ -2314,7 +2445,7 @@ ${glyphCss}
     closeSubmenu();
     if (menu) menu.remove();
     if (menuAnchor) menuAnchor.setAttribute('aria-expanded', 'false');
-    menu = null; menuOwner = null; menuAnchor = null; renaming = null;   // a name being typed goes with its list, unsaved
+    menu = null; menuOwner = null; menuAnchor = null; renaming = null; form = null;   // a name being typed goes with its list, unsaved
     drag = null; moving = 0; moveFailed = null;   // and a drag in it; the host's answers to its moves come to nothing
     // the focus back to the anchor; #nt-anchor can't take it: what had it before, while that is still in the page, else
     // the message box
@@ -2509,7 +2640,7 @@ ${glyphCss}
   // opens it at the top right, the host asking (openNewTab) as for the editor tab's + (Sean, 2026-12-12)
   $add.addEventListener('click', (e) => { e.stopPropagation(); openNewTabMenu($add); });
   document.addEventListener('click', closeMenu);
-  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (submenu2) closeSubmenu2(true); else if (submenu) closeSubmenu(true); else if (allBox()) leaveAll(); else if (menu) closeMenu(true); else if (dictating() && e.target !== $input) vscode.postMessage({ type: 'voiceCancel' }); });
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (submenu2) closeSubmenu2(true); else if (submenu) closeSubmenu(true); else if (allBox()) leaveAll(); else if (form) backToList('+newgroup'); else if (menu) closeMenu(true); else if (dictating() && e.target !== $input) vscode.postMessage({ type: 'voiceCancel' }); });
   window.addEventListener('resize', () => closeSubmenu());
   // from the keyboard, Enter or Space: the list, its name box focused
   $add.addEventListener('keydown', (e) => {
@@ -2735,13 +2866,13 @@ ${glyphCss}
         settleQueued(p, m.qid, m.why === 'unsupported');
         add(p, 'status', m.why === 'unsupported' ? 'This version of Claude Code cannot take a queued message back; it will run.' : 'Not removed: its turn had already started.');
         break; }
-      // what the notes of this kind asked for is done: their buttons give way to the word; values shown (Show) are hidden,
-      // with no Hide left to press, and the host's last word about a button goes with them
+      // what the notes of this kind asked for is done: their buttons give way to the word, if there is one; values
+      // shown (Show) are hidden, with no Hide left to press, and the host's last word about a button goes with them
       case 'noteDone':
         for (const d of p.log.querySelectorAll('.status[data-nid="' + m.nid + '"]')) {
           hideValues(d); underNote(d, 'said', null);
           const b = d.querySelector('.btns'); if (b) b.remove();
-          if (!d.querySelector('.done')) d.append(el('div', 'done', m.text));
+          if (m.text && !d.querySelector('.done')) d.append(el('div', 'done', m.text));
         }
         break;
       // the secret check's Show, answered: the values under the note, for the user only (never kept: see showValues)
@@ -3124,18 +3255,73 @@ ${glyphCss}
   // with none it can run on, which (lostOf: "no profile" for none picked yet, else ⚠), and the host's words why. A tab
   // with none runs on nothing: its messages wait for one (R14, R22, R53). A name is text, cut by the pill's width
   // (Review Focus 5).
+  // On an account of a group it follows: the group's name, and the account's cut short, in grey (note 232)
   function drawPill(t) {
-    const p = t.profile, x = lostOf(t);
+    const p = t.profile, x = lostOf(t), g = p ? followedBy(t) : null;
     const warn = p ? !!p.warn : !!x && x.why !== 'none';
     $mp.textContent = '';
-    $mp.append(el('span', 'n', p ? String(p.name) : x ? lostLabel(x) : 'no profile'));
+    $mp.append(el('span', 'n', g ? String(g.name) : p ? String(p.name) : x ? lostLabel(x) : 'no profile'));
+    if (g) $mp.append(el('span', 'on', ' · ' + t.group.short));
     if (warn) $mp.append(' ⚠');
     $mp.className = 'mb' + (warn ? ' warn' : '');
-    $mp.title = p ? profileWords(p) + '.' + (p.warn && p.why ? ' ' + p.why : '') + ' Click for the profiles.'
+    $mp.title = p ? (g ? 'Follows ' + g.name + ', now on ' : '') + profileWords(p) + '.' + (p.warn && p.why ? ' ' + p.why : '') + ' Click for the profiles.'
       : x ? String(x.text || '') : 'This tab has no profile. Click to pick one.';
   }
   /** What the list is drawn from, for tab t: when a tabs message changes it, the open list is drawn again (followList). */
-  const listKey = (t) => JSON.stringify([profiles, t.id, t.kind, t.profile ? t.profile.id : null, !!(t.busy || t.attention), connectionsPage]);
+  const listKey = (t) => JSON.stringify([profiles, t.id, t.kind, t.profile ? t.profile.id : null, !!(t.busy || t.attention), connectionsPage, groups, canGroup, t.group || null]);
+  /** The group tab t follows, or null: also for one set to its account. */
+  const followedBy = (t) => (t.group && !t.group.alone && groups.find((g) => g.key === t.group.key)) || null;
+  /**
+   * The list's rows, in blocks (note 232): a profile, { p }; or a group where the topmost of its accounts stands, { g,
+   * p, members }, p that account, whose icon is the group's, and its accounts in the list's order.
+   */
+  function blocks() {
+    const out = [], drawn = new Set(), listed = profiles.filter((p) => p && (p.vendor === 'claude' || p.vendor === 'codex'));
+    for (const p of listed) {
+      const g = groups.find((x) => x.ids.includes(p.id));
+      if (!g) out.push({ p });
+      else if (!drawn.has(g.key)) { drawn.add(g.key); out.push({ g, p, members: g.ids.map((id) => listed.find((q) => q.id === id)).filter(Boolean) }); }
+    }
+    return out;
+  }
+  // what a group's row is known by, before its key: a text that is no profile's id
+  const GROUP = '+group:';
+  /** What a row of the footer's list is known by as the list is drawn again: for the focus to stay on it. */
+  const rowKey = (n) => (n ? n.dataset.id || n.dataset.group || (n.classList.contains('add') ? '+add' : n.classList.contains('newgroup') ? '+newgroup' : '') : '');
+  /** The row of the open footer's list that a message of the host's is about: a group's, by its key, or a profile's. */
+  const rowOf = (m) => (menu && menuOwner === 'profiles' && [...menu.querySelectorAll(':scope > .it')].find((n) => (typeof m.key === 'string' ? n.dataset.group === GROUP + m.key : n.dataset.id === String(m.id)))) || null;
+  const profileTitle = (id, name) => (groups.some((g) => g.ids.includes(id)) ? name + ': this account only, also at its limit.' : name);
+  const groupTitle = (g, name) => name + ': ' + 'the first account that has room' + (g.due.length > 1 ? '; of neighbours with Due date on, the one whose week resets first' : '') + '. At a limit the tab goes on with the next.';
+  /** What a group's row is drawn with (item); and the row, once made, with its key. */
+  const groupLook = (g, p) => ({ mark: markBadge(p.icon, p.vendor), hint: 'in order', title: groupTitle(g, String(g.name)) });
+  const groupRow = (g, row) => { row.classList.add('group'); row.dataset.group = GROUP + g.key; if (row.tabIndex < 0) row.tabIndex = 0; return row; };
+  /** An account's row in its group: rows, by id, says what of it. */
+  function memberRow(row, id, rows) {
+    const { text, tone } = (rows && Object.prototype.hasOwnProperty.call(rows, id) && rows[id]) || { text: '', tone: '' }, hint = row.querySelector('.hint');
+    hint.textContent = text; if (tone === 'green' || tone === 'yellow') hint.classList.add(tone);
+    row.classList.add('member');
+    return row;
+  }
+  /**
+   * Under an account's name in its group (Sean, 2026-12-27: "can we have a toggle switch per profile line, due date"):
+   * when its week resets, as the host last read it, and Due date's switch. Of neighbours that have it on, the one
+   * whose week resets first is used first. It picks nothing, so it is there whatever holds the row back.
+   */
+  function dueLine(row, p, g) {
+    const id = String(p.id), on = g.due.includes(id), when = Object.prototype.hasOwnProperty.call(g.resets, id) ? 'resets ' + g.resets[id] : '';
+    const n = el('span', 'due'), what = el('span', 'what', 'Due date'), box = el('span', 'box'), sw = mkSwitch(on, 'Due date, ' + p.name, (to) => vscode.postMessage({ type: 'profileDue', id, on: to }));
+    sw.title += '. Neighbours in the group with Due date on: the one whose week resets first is used first.';
+    what.addEventListener('click', (e) => { e.stopPropagation(); sw.click(); });
+    // its press drags no row, and its own keys pick none
+    n.addEventListener('pointerdown', (e) => e.stopPropagation());
+    sw.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); });
+    box.append(sw); n.append(el('span', 'when', when), what, box); row.append(n);
+  }
+  /** One the host could not keep: why, in its row, which still shows it as it was. */
+  function dueFailed(m) {
+    const row = rowOf(m);
+    if (row && !row.classList.contains('editing')) rowLine(row, String(m.error), true);
+  }
   /** The models profile id would run, as the host has them for tab t (switchTo.byProfile); none yet, "default" alone (R45). */
   function modelsOf(t, id) {
     const by = t && t.switchTo && t.switchTo.byProfile && typeof t.switchTo.byProfile === 'object' ? t.switchTo.byProfile : {};
@@ -3150,6 +3336,17 @@ ${glyphCss}
     if (profiles.some((q) => q && q.id !== id && String(q.name).trim().toLowerCase() === k)) return '"' + n + '" is taken.';
     return null;
   }
+  // a group's label as the host keeps it, and what two are compared by (profileGroups.js)
+  const LABEL_MAX = ${LABEL_MAX}, cleanLabel = ${cleanLabel.toString()}, labelKey = ${labelKey.toString()};
+  /**
+   * Why group g can't be named so, or null, as the host says it (groupHost.js, nameError): by the labels, so that of an
+   * account in no group counts too.
+   */
+  function groupProblem(name, g) {
+    const key = labelKey(name);
+    if (!key) return 'Give the group a name.';
+    return canGroup.some((a) => !g.ids.includes(a.id) && labelKey(a.label) === key) ? 'Another group is named ' + cleanLabel(name) + '.' : null;
+  }
   /** A row's line under its name: text, red for an error (err); none for ''. */
   function rowLine(row, text, err) {
     let d = row.querySelector(':scope > .d');
@@ -3158,19 +3355,20 @@ ${glyphCss}
     d.textContent = text; d.classList.toggle('err', !!err);
   }
   /**
-   * Profile p renamed in its row of the list (Sean, 2026-12-05: "isn't it better to have the edit button after the names?
-   * and will it show the editor in place?"): its ✎, right after the name, or F2 on the row, makes the name a field there,
-   * all of it selected, the list open; one row at a time. As it is typed, the line under it says why a name can't be used
-   * (nameProblem), else how to save. Enter saves once it can: the name to the host (renameProfile), and in the row at
-   * once; the host's tabs bring it everywhere, and a name it could not save comes back, why in the row (renameFailed).
-   * Its own name again: nothing to save. Escape puts the name back; a click outside closes the list and keeps it. Either
-   * way the focus goes back to the row, the line under it is its own again (desc), and the list catches up with what came
-   * meanwhile (followList). A row a turn disables is renamed all the same, as a rename switches nothing: it takes the
-   * focus, though it is still not picked.
+   * A profile, or a group, renamed in its row of the list (Sean, 2026-12-05: "isn't it better to have the edit button
+   * after the names? and will it show the editor in place?"): its ✎, right after the name, or F2 on the row, makes the
+   * name a field there, all of it selected, the list open; one row at a time. As it is typed, the line under it says
+   * why a name can't be used (problem), else how to save. Enter saves once it can: the name, as it is kept (clean), to
+   * the host (save), and in the row at once; the host's tabs bring it everywhere, and a name it could not save comes
+   * back, why in the row (renameFailed). Its own name again: nothing to save. Escape puts the name back; a click
+   * outside closes the list and keeps it. Either way the focus goes back to the row, the line under it is its own again
+   * (desc), and the list catches up with what came meanwhile (followList). A row a turn disables is renamed all the
+   * same, as a rename switches nothing: it takes the focus, though it is still not picked. what: which of the two it
+   * is; max: the characters the field takes, if it has an end.
    */
-  function renamable(row, p, desc) {
-    const id = String(p.id), l = row.querySelector('.l'), nm = el('span', 'nm'), pen = el('button', 'ren', '✎');
-    pen.type = 'button'; pen.tabIndex = -1; pen.title = 'Rename this profile (F2)'; pen.setAttribute('aria-hidden', 'true');
+  function renamable(row, desc, { what, max, clean, problem, save }) {
+    const l = row.querySelector('.l'), nm = el('span', 'nm'), pen = el('button', 'ren', '✎');
+    pen.type = 'button'; pen.tabIndex = -1; pen.title = 'Rename this ' + what + ' (F2)'; pen.setAttribute('aria-hidden', 'true');
     l.replaceWith(nm); nm.append(l, pen);
     row.setAttribute('aria-keyshortcuts', 'F2');
     if (row.tabIndex < 0) row.tabIndex = 0;
@@ -3180,9 +3378,10 @@ ${glyphCss}
       closeSubmenu();
       const was = l.textContent, f = el('input');
       f.type = 'text'; f.value = was; f.spellcheck = false; f.setAttribute('aria-label', 'New name for ' + was);
+      if (max) f.maxLength = max;
       if (menu) { const w = menu.getBoundingClientRect().width; if (w > 0) menu.style.width = w + 'px'; }   // the list keeps its width as the field comes and goes
       row.classList.add('editing'); nm.append(f);
-      const check = () => { const why = nameProblem(f.value, id); f.setAttribute('aria-invalid', String(!!why)); rowLine(row, why || 'Enter saves · Escape cancels', !!why); return why; };
+      const check = () => { const why = problem(f.value); f.setAttribute('aria-invalid', String(!!why)); rowLine(row, why || 'Enter saves · Escape cancels', !!why); return why; };
       const end = (focus, follow) => {
         if (!renaming || renaming.row !== row) return;
         renaming = null; f.remove(); row.classList.remove('editing'); rowLine(row, desc, false);
@@ -3200,8 +3399,8 @@ ${glyphCss}
         if (e.key !== 'Enter') return;
         e.preventDefault();
         if (check()) return;
-        const name = f.value.trim();
-        if (name !== was) { l.textContent = name; row.title = name; vscode.postMessage({ type: 'renameProfile', id, name }); }
+        const name = clean(f.value);
+        if (name !== was) { l.textContent = name; save(name); }
         end(true, true);
       });
       check(); f.focus(); f.select();
@@ -3209,22 +3408,41 @@ ${glyphCss}
     pen.addEventListener('click', (e) => { e.stopPropagation(); start(); });
     row.addEventListener('keydown', (e) => { if (e.key === 'F2') { e.preventDefault(); e.stopPropagation(); start(); } });
   }
+  const profileRenamable = (row, p, desc) => {
+    const id = String(p.id);
+    renamable(row, desc, { what: 'profile', clean: (n) => n.trim(), problem: (n) => nameProblem(n, id), save: (name) => { row.title = profileTitle(id, name); vscode.postMessage({ type: 'renameProfile', id, name }); } });
+  };
+  const groupRenamable = (row, g, desc) => renamable(row, desc, {
+    what: 'group', max: LABEL_MAX, clean: cleanLabel, problem: (n) => groupProblem(n, g),
+    save: (name) => { row.title = groupTitle(g, name); regrouped = { from: GROUP + g.key, to: GROUP + labelKey(name) }; vscode.postMessage({ type: 'renameGroup', key: g.key, name }); },
+  });
+  /**
+   * What row moves among, itself one of them, in the list's order: { rows, before }, the rows that go together, and the
+   * profile that stands first in them, which another is put before. For an account of a group they are that group's
+   * accounts, else every profile in no group, and every group whole.
+   */
+  function places(row) {
+    const all = menu ? [...menu.querySelectorAll(':scope > .it[data-id], :scope > .it[data-group]')] : [], of = row.dataset.of;
+    return all.filter((n) => n.dataset.of === of).map((n) => (n.dataset.group
+      ? { rows: [n, ...all.filter((x) => x.dataset.of === n.dataset.group)], before: n.dataset.first } : { rows: [n], before: n.dataset.id }));
+  }
+  const placeOf = (all, row) => all.findIndex((x) => x.rows[0] === row);
   /**
    * The list's order is the user's (Sean, 2026-12-05: "how can we change orders of the profile from the composer",
    * "company profile movable too"): a profile's row, the company's too, dragged up or down lands where a line shows it
-   * will, the list open; Alt+↑/↓ move the focused row one place, as a line moves in the editor. Add stays last. A row a
-   * turn disables moves all the same, as a move switches nothing: it takes the focus, though it is still not picked.
+   * will, the list open; Alt+↑/↓ move the focused row one place, as a line moves in the editor. Add stays below them. A
+   * row a turn disables moves all the same, as a move switches nothing: it takes the focus, though it is still not
+   * picked. An account of a group moves among that group's, and a group's row takes its accounts' along (note 232).
    */
-  const profileRows = () => (menu ? [...menu.querySelectorAll(':scope > .it[data-id]')] : []);
   function movable(row) {
     if (row.tabIndex < 0) row.tabIndex = 0;
     row.setAttribute('aria-keyshortcuts', [row.getAttribute('aria-keyshortcuts'), 'Alt+ArrowUp Alt+ArrowDown'].filter(Boolean).join(' '));
     row.addEventListener('keydown', (e) => {
       if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || row.classList.contains('editing')) return;
       e.preventDefault(); e.stopPropagation();
-      const rows = profileRows(), at = rows.indexOf(row);
-      if (at < 0 || (e.key === 'ArrowUp' ? at === 0 : at === rows.length - 1)) return;   // first or last already: Add stays last
-      moveRow(row, e.key === 'ArrowUp' ? rows[at - 1] : rows[at + 2] || null);
+      const all = places(row), at = placeOf(all, row);
+      if (at < 0 || (e.key === 'ArrowUp' ? at === 0 : at === all.length - 1)) return;   // first or last of them already
+      moveRow(row, e.key === 'ArrowUp' ? all[at - 1] : all[at + 2] || null);
     });
     row.addEventListener('pointerdown', (e) => {
       // the main button pressed on the row, but in a name being typed: a click, until the pointer moves (pointermove)
@@ -3232,30 +3450,39 @@ ${glyphCss}
       drag = { row, x: e.clientX, y: e.clientY, pointer: e.pointerId, on: false, stopped: false };
     });
   }
-  /** Row moved before row next (null: last, Add still after it): there at once, the focus on it, and the move to the host. */
+  /**
+   * Row, and those that go with it, moved before next, one of its places (null: after the last of them): there at once,
+   * the focus on it, and the move to the host.
+   */
   function moveRow(row, next) {
-    menu.insertBefore(row, next || menu.querySelector(':scope > .it.add'));
+    const all = places(row), end = all[all.length - 1].rows, to = next ? next.rows[0] : end[end.length - 1].nextElementSibling;
+    for (const n of all[placeOf(all, row)].rows) menu.insertBefore(n, to);
+    // the group now begins with the account that is first in it: what goes before the group goes before that one
+    const group = row.dataset.of && [...menu.querySelectorAll(':scope > .it.group')].find((n) => n.dataset.group === row.dataset.of);
+    if (group) group.dataset.first = places(row)[0].before;
     row.focus();
     moving++;
-    vscode.postMessage({ type: 'moveProfile', id: row.dataset.id, before: next ? next.dataset.id : null });
+    const before = next ? next.before : null;
+    vscode.postMessage(row.dataset.group ? { type: 'moveGroup', key: row.dataset.group.slice(GROUP.length), before } : { type: 'moveProfile', id: row.dataset.id, before });
   }
-  /** Where a row dragged to y would go: before a row, null for last, undefined for where it is. */
+  /** Where a row dragged to y would go: before one of its places, null for last, undefined for where it is. */
   function dropAt(row, y) {
-    const rows = profileRows(), at = rows.indexOf(row);
-    const gap = rows.filter((n) => { const r = n.getBoundingClientRect(); return r.top + r.height / 2 < y; }).length;
-    return gap === at || gap === at + 1 ? undefined : rows[gap] || null;
+    const all = places(row), at = placeOf(all, row);
+    const middle = ({ rows }) => (rows[0].getBoundingClientRect().top + rows[rows.length - 1].getBoundingClientRect().bottom) / 2;
+    const gap = all.filter((x) => middle(x) < y).length;
+    return gap === at || gap === at + 1 ? undefined : all[gap] || null;
   }
-  /** The line where the row dragged would go: above the row it goes before, or under the last for last; none where it is. */
-  function dropLine(next) {
-    const rows = profileRows();
-    for (const n of rows) n.classList.remove('drop-before', 'drop-after');
-    if (next) next.classList.add('drop-before');
-    else if (next === null && rows.length) rows[rows.length - 1].classList.add('drop-after');
+  /** The line where the row dragged would go: above what it goes before, or under the last; none where it is. */
+  function dropLine(row, next) {
+    unmark('drop-before', 'drop-after');
+    const all = next === null ? places(row) : [], end = all.length ? all[all.length - 1].rows : [];
+    if (next) next.rows[0].classList.add('drop-before');
+    else if (end.length) end[end.length - 1].classList.add('drop-after');
   }
-  function endDrag(g) {
-    g.row.classList.remove('dragging');
+  const unmark = (...marks) => { if (menu) for (const n of menu.querySelectorAll(':scope > .it')) n.classList.remove(...marks); };
+  function endDrag() {
+    unmark('dragging', 'drop-before', 'drop-after');
     if (menu) menu.classList.remove('reordering');
-    dropLine(undefined);
   }
   // the pointer, once pressed on a row: past 4px it drags the row (focused by the press, as a row is), a name being typed
   // put back, its models closed and none opened meanwhile, the line showing where it would go; let go, the row goes
@@ -3270,18 +3497,20 @@ ${glyphCss}
       drag.on = true;
       if (renaming) renaming.end(false, false);
       closeSubmenu();
-      drag.row.classList.add('dragging'); menu.classList.add('reordering');
+      const all = places(drag.row), mine = all[placeOf(all, drag.row)];
+      for (const n of mine ? mine.rows : []) n.classList.add('dragging');
+      menu.classList.add('reordering');
       try { if (drag.pointer !== undefined && drag.row.setPointerCapture) drag.row.setPointerCapture(drag.pointer); } catch (_) { /* a pointer gone already */ }
     }
     e.preventDefault();
-    dropLine(dropAt(drag.row, e.clientY));
+    dropLine(drag.row, dropAt(drag.row, e.clientY));
   });
   document.addEventListener('pointerup', (e) => {
     const g = drag; if (!g || e.pointerId !== g.pointer) return;
     drag = null;
     if (!g.on) return;   // a click: the row's own
     swallowClick = true; setTimeout(() => { swallowClick = false; }, 0);
-    endDrag(g);
+    endDrag();
     const next = g.stopped ? undefined : dropAt(g.row, e.clientY);
     if (next === undefined) { followList(); return; }   // where it was: what came meanwhile, drawn
     moveRow(g.row, next);
@@ -3289,12 +3518,12 @@ ${glyphCss}
   document.addEventListener('pointercancel', (e) => {
     const g = drag; if (!g || e.pointerId !== g.pointer) return;
     drag = null;
-    if (g.on) { endDrag(g); followList(); }
+    if (g.on) { endDrag(); followList(); }
   });
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !drag || !drag.on || drag.stopped) return;
     e.preventDefault(); e.stopPropagation();
-    drag.stopped = true; endDrag(drag);
+    drag.stopped = true; endDrag();
   }, true);
   window.addEventListener('click', (e) => { if (!swallowClick) return; swallowClick = false; e.preventDefault(); e.stopPropagation(); }, true);
   /**
@@ -3308,15 +3537,16 @@ ${glyphCss}
     const failed = moveFailed; moveFailed = null;
     if (!menu || menuOwner !== 'profiles') return;
     listDrawn = ''; followList();
-    const row = failed && !renaming ? profileRows().find((n) => n.dataset.id === String(failed.id)) : null;
+    const row = failed && !renaming ? rowOf(failed) : null;
     if (row) rowLine(row, String(failed.error), true);
   }
-  /** A rename the host could not save: the row's name as the list has it, and why under it. */
+  /** A rename the host could not save, a profile's or a group's: the name as the list has it, and why under it. */
   function renameFailed(m) {
-    const row = menu && menuOwner === 'profiles' ? [...menu.querySelectorAll(':scope > .it')].find((n) => n.dataset.id === String(m.id)) : null;
+    const row = rowOf(m);
     if (!row || row.classList.contains('editing')) return;
-    const p = profiles.find((q) => q && q.id === m.id), l = row.querySelector('.l');
-    if (p && l) { l.textContent = String(p.name); row.title = String(p.name); }
+    const g = groups.find((x) => x.key === m.key), p = profiles.find((q) => q && q.id === m.id), l = row.querySelector('.l');
+    if (g) { l.textContent = String(g.name); row.title = groupTitle(g, String(g.name)); }
+    else if (p && l) { l.textContent = String(p.name); row.title = profileTitle(p.id, String(p.name)); }
     rowLine(row, String(m.error), true);
   }
   /** A profile's models in its submenu, each with › to its efforts when it has any (effortList); go(model, effort) puts a tab on one. */
@@ -3324,10 +3554,11 @@ ${glyphCss}
     for (const o of models) sm.append(item(o.label, { hint: o.value, submenu: effortList(o, (effort) => go(o.value, effort)), pick: () => go(o.value, '') }));
   }
   // The list of profiles (note 230), from the pill: every profile, the tab's ticked, each with its mark and
-  // its way in grey; Add a profile… last. A profile of the tab's vendor puts the tab on it (setProfile), from the next
-  // message, after a turn that runs. The other vendor's opens the models that profile would run (R41): the profile
-  // itself goes on there with the model last used on it (model null, R37), a model with its default effort, › a model's
-  // efforts; none while a turn runs.
+  // its way in grey; Add a profile… and New group… last. A profile of the tab's vendor puts the tab on it (setProfile),
+  // from the next message, after a turn that runs. The other vendor's opens the models that profile would run (R41):
+  // the profile itself goes on there with the model last used on it (model null, R37), a model with its default effort,
+  // › a model's efforts; none while a turn runs. A group (note 232): its row, which makes the tab follow it, and its
+  // accounts' under it, each of which sets the tab to that account; the one the tab is set to is ticked.
   function profileMenu(anchor) {
     const t = cur(); if (!t) return null;
     return openMenu('profiles', anchor, (m) => {
@@ -3336,26 +3567,38 @@ ${glyphCss}
       const busy = !!(t.busy || t.attention), mine = t.profile ? t.profile.id : null, wait = busy ? 'Once this turn has ended.' : '';
       // a profile's row: its id, for the focus to stay on it as the list is drawn again (followList), and renamed in it, but
       // the company's, which the company file names; moved in it, the company's too (movable)
-      const own = (row, p, desc) => { row.dataset.id = String(p.id); if (!p.company) renamable(row, p, desc); movable(row); m.append(row); };
-      for (const p of profiles) {
-        if (!p || (p.vendor !== 'claude' && p.vendor !== 'codex')) continue;
-        const mark = markBadge(p.icon, p.vendor), hint = wayLabel(p.way), title = String(p.name);
-        if (p.vendor === t.kind) {
-          own(item(String(p.name), { radio: true, checked: p.id === mine, mark, hint, title, pick: () => vscode.postMessage({ type: 'setProfile', sid: t.id, id: p.id }) }), p, '');
-          continue;
-        }
-        const go = (model, effort) => vscode.postMessage({ type: 'switchVendor', sid: t.id, kind: p.vendor, model, effort, profile: p.id });
-        // its models, as the host has them, asked for each time it opens (R45): until they come, "default" alone; drawn
-        // again as they do (followList), with no second ask
+      const own = (row, p, desc) => { row.dataset.id = String(p.id); if (!p.company) profileRenamable(row, p, desc); movable(row); m.append(row); };
+      // a row of the other vendor's, look its words and its mark: under it the models of profile id, as the host has
+      // them, asked for each time it opens (R45): until they come, "default" alone; drawn again as they do
+      // (followList), with no second ask. more: what the switch says beside the profile
+      const across = (name, look, vendor, id, more) => {
+        const go = (model, effort) => vscode.postMessage(Object.assign({ type: 'switchVendor', sid: t.id, kind: vendor, model, effort, profile: id }, more));
         const sub = (sm, again) => {
-          const models = modelsOf(cur(), p.id);
-          modelsShown = { id: p.id, list: JSON.stringify(models), fill: sub };
-          if (!again) vscode.postMessage({ type: 'profileModels', sid: t.id, id: p.id });
-          sm.append(el('div', 'h', 'Continue on ' + VNAME[p.vendor]));
-          sm.append(el('div', 'note', 'Click the profile for the model last used on it, a model for its default effort, or › for a specific effort. ' + VNAME[p.vendor] + ' reads the conversation so far with your next message.'));
+          const models = modelsOf(cur(), id);
+          modelsShown = { id, list: JSON.stringify(models), fill: sub };
+          if (!again) vscode.postMessage({ type: 'profileModels', sid: t.id, id });
+          sm.append(el('div', 'h', 'Continue on ' + VNAME[vendor]));
+          sm.append(el('div', 'note', 'Click the ' + (more && more.group !== undefined ? 'group' : 'profile') + ' for the model last used on it, a model for its default effort, or › for a specific effort. ' + VNAME[vendor] + ' reads the conversation so far with your next message.'));
           modelRows(sm, models, go);
         };
-        own(item(String(p.name), { mark, hint, title, disabled: busy, desc: wait, submenu: sub, pick: () => go(null, null) }), p, wait);
+        return item(name, Object.assign(look, { disabled: busy, desc: wait, submenu: sub, pick: () => go(null, null) }));
+      };
+      const follows = followedBy(t);
+      // g: the group profile p is in, if any
+      const profileRow = (p, g) => {
+        const name = String(p.name), look = { mark: markBadge(p.icon, p.vendor), hint: g ? '' : wayLabel(p.way), title: profileTitle(p.id, name) }, here = p.vendor === t.kind;
+        const row = here ? item(name, Object.assign(look, { radio: true, checked: p.id === mine && !follows, pick: () => vscode.postMessage({ type: 'setProfile', sid: t.id, id: p.id }) }))
+          : across(name, look, p.vendor, p.id, g ? { alone: true } : null);
+        if (g) { memberRow(row, p.id, t.group && t.group.key === g.key ? t.group.rows : g.rows); row.dataset.of = GROUP + g.key; dueLine(row, p, g); }
+        own(row, p, here ? '' : wait);
+      };
+      for (const { p, g, members } of blocks()) {
+        if (!g) { profileRow(p); continue; }
+        const claude = t.kind === 'claude', row = groupRow(g, claude
+          ? item(String(g.name), Object.assign(groupLook(g, p), { radio: true, checked: follows === g, pick: () => vscode.postMessage({ type: 'setProfile', sid: t.id, group: g.key }) }))
+          : across(String(g.name), groupLook(g, p), 'claude', g.to, { group: g.key }));
+        row.dataset.first = String(p.id); groupRenamable(row, g, claude ? '' : wait); movable(row); m.append(row);
+        for (const q of members) profileRow(q, g);
       }
       const add = item('＋ Add a profile…', { mark: null, pick: () => vscode.postMessage({ type: 'addProfile', sid: t.id }) });
       add.classList.add('add'); m.append(add);
@@ -3373,7 +3616,71 @@ ${glyphCss}
         add.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' && e.target === add) { e.preventDefault(); e.stopPropagation(); plug.focus(); } });
         add.append(plug);
       }
+      if (canGroup.length < 2) return;
+      const make = item('＋ New group…', { mark: null, pick: newGroupForm });
+      make.classList.add('newgroup'); m.append(make);
     });
+  }
+  /** The footer's list in New group…'s place, the focus on the row known by key (rowKey), else the first to pick. */
+  function backToList(key) {
+    const m = profileMenu($mp), rows = m ? [...m.querySelectorAll(':scope > .it')] : [];
+    const row = rows.find((n) => rowKey(n) === key) || rows.find((n) => !n.classList.contains('dis'));
+    if (row) row.focus();
+  }
+  /**
+   * New group… (note 232), a menu of its own in the list's place, so that nothing the host sends draws over what is
+   * typed and ticked: a name, and the accounts that can have a label, ticked in the order to use them, each box its
+   * account's place. Create sends them (newGroup) and waits for the answer (groupMade). ‹ and Escape go back to the
+   * list.
+   */
+  function newGroupForm() {
+    const ticked = [], rows = new Map(), box = el('input', 'newname'), err = el('div', 'err'), create = el('button', 'create', 'Create');
+    const sync = () => {
+      for (const [id, { row, name }] of rows) {
+        const place = ticked.indexOf(id) + 1;
+        row.querySelector('.ck').textContent = place ? String(place) : '';
+        row.setAttribute('aria-checked', String(place > 0)); row.setAttribute('aria-label', name + (place ? ', ' + place : ''));
+      }
+      create.disabled = !!form.making || !cleanLabel(box.value) || ticked.length < 2;
+    };
+    const say = (text) => { err.textContent = text; err.hidden = !text; };
+    const changed = () => { say(''); sync(); };
+    const tick = (id) => { const at = ticked.indexOf(id); if (at < 0) ticked.push(id); else ticked.splice(at, 1); changed(); };
+    const m = openMenu('newgroup', $mp, (m) => {
+      m.classList.add('profiles', 'vendor', 'groupform'); m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'New group');
+      m.addEventListener('click', (e) => e.stopPropagation());   // none in it closes it
+      const head = el('div', 'formhead'), back = el('button', '', '‹'), line = el('label', 'formname', 'Name'), foot = el('div', 'formfoot');
+      back.type = 'button'; back.title = 'Back'; back.setAttribute('aria-label', 'Back');
+      back.addEventListener('click', () => backToList('+newgroup'));
+      box.type = 'text'; box.maxLength = LABEL_MAX; box.spellcheck = false; box.addEventListener('input', changed);
+      box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); create.click(); } });
+      err.setAttribute('role', 'alert');
+      create.type = 'button';
+      create.addEventListener('click', () => {
+        form.making = GROUP + labelKey(box.value); sync();
+        vscode.postMessage({ type: 'newGroup', name: cleanLabel(box.value), ids: ticked.slice() });
+      });
+      head.append(back, el('span', '', 'New group')); line.append(box); foot.append(create);
+      m.append(head, line, err, el('div', 'note', 'Accounts: tick them in the order to use them'));
+      for (const { id, label } of canGroup) {
+        const p = profiles.find((q) => q && q.id === id); if (!p) continue;
+        const name = String(p.name), row = item(name, { mark: markBadge(p.icon, p.vendor), hint: String(label), title: name, stay: true, pick: () => tick(id) });
+        // the label it has now, which it would leave: the row's own name (sync) is all that is spoken else
+        if (label) row.setAttribute('aria-description', 'Label: ' + label);
+        row.setAttribute('role', 'checkbox'); rows.set(id, { row, name }); m.append(row);
+      }
+      m.append(foot);
+    });
+    form = { making: '', failed: (text) => { form.making = ''; changed(); say(text); if (!m.contains(document.activeElement)) box.focus(); } };
+    say(''); sync(); keepWidth();
+    // no higher than the window at any time: on a tablet the keyboard that comes up for the name makes it lower
+    if (m.style.bottom) m.style.maxHeight = 'calc(100vh - ' + (parseFloat(m.style.bottom) + 8) + 'px)';
+    box.focus();
+  }
+  /** How it went. Made: the tabs came first, so the list, in the form's place, has the group. Else why, in the form. */
+  function groupMade(m) {
+    if (!form || !form.making) return;   // closed since
+    if (m.error) form.failed(String(m.error)); else backToList(form.making);
   }
   /** The models loaded for profile id for the "+" list (the host's newTab); none yet, "default" alone. */
   function newTabModels(id) {
@@ -3384,14 +3691,15 @@ ${glyphCss}
   // 2026-12-23: "it's confusing to understand what it does"), but from the list below the message box, or on the
   // Connections page. Above them a box for the tab's name (Sean, 2026-12-22: "can we allow editing the tab name?"),
   // which every pick takes with it; Enter in it picks the first row. Left empty, the tab is named from its first
-  // message. typed: what a list drawn again had in it.
+  // message. A group is there as in the footer's list: its row opens a tab that follows it (note 232). typed: what a
+  // list drawn again had in it.
   function newTabMenu(anchor, typed) {
     return openMenu('newtab', anchor, (m) => {
       m.classList.add('profiles', 'vendor');
-      newTabDrawn = JSON.stringify(profiles);
+      newTabDrawn = JSON.stringify([profiles, groups]);
       const box = el('input', 'newname');
       box.type = 'text'; box.value = typed || ''; box.maxLength = TYPED; box.spellcheck = false; box.placeholder = 'Name (optional)';
-      box.setAttribute('aria-label', 'Name of the new tab'); box.title = 'The new tab\\'s name. Left empty, it is named from its first message. Enter opens the tab on the first profile.';
+      box.setAttribute('aria-label', 'Name of the new tab'); box.title = 'The new tab\\'s name. Left empty, it is named from its first message. Enter opens the tab on the first row below.';
       const open = (msg) => { const name = box.value.trim(); vscode.postMessage(name ? Object.assign(msg, { name }) : msg); };
       box.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') return;   // the page's: it closes the list
@@ -3403,22 +3711,30 @@ ${glyphCss}
       box.addEventListener('mouseenter', () => closeSubmenu());
       m.append(box, el('div', 'h', 'New tab on'));
       const has = { claude: false, codex: false };
-      for (const p of profiles) {
-        if (!p || (p.vendor !== 'claude' && p.vendor !== 'codex')) continue;
-        has[p.vendor] = true;
-        const go = (model, effort) => open({ type: 'new', kind: p.vendor, profile: p.id, ...(model === undefined ? {} : { model, effort }) });
-        // its models, asked for each time it opens, drawn again as they come (followNewTab), with no second ask
+      // a row that opens a tab on, { profile } or { group }; under it the models of profile id, asked for each time it
+      // opens, drawn again as they come (followNewTab), with no second ask
+      const opens = (name, look, vendor, id, on) => {
+        has[vendor] = true;
+        const go = (model, effort) => open({ type: 'new', kind: vendor, ...on, ...(model === undefined ? {} : { model, effort }) });
         const sub = (sm, again) => {
-          const models = newTabModels(p.id);
-          modelsShown = { id: p.id, list: JSON.stringify(models), fill: sub };
-          if (!again) vscode.postMessage({ type: 'profileModels', id: p.id });
-          sm.append(el('div', 'note', p.vendor === 'claude'
-            ? 'Click the profile for the model and effort last used on it, a model for its default effort, or › for a specific effort.'
+          const models = newTabModels(id);
+          modelsShown = { id, list: JSON.stringify(models), fill: sub };
+          if (!again) vscode.postMessage({ type: 'profileModels', id });
+          sm.append(el('div', 'note', vendor === 'claude'
+            ? 'Click the ' + (on.group !== undefined ? 'group' : 'profile') + ' for the model and effort last used on it, a model for its default effort, or › for a specific effort.'
             : 'Click the profile for the default model, a model for its default effort, or › for a specific effort.'));
           modelRows(sm, models, go);
         };
-        const row = item(String(p.name), { mark: markBadge(p.icon, p.vendor), hint: wayLabel(p.way), title: String(p.name), submenu: sub, pick: () => go() });
-        row.dataset.id = String(p.id); m.append(row);
+        return item(name, Object.assign(look, { submenu: sub, pick: () => go() }));
+      };
+      const profileRow = (p, g) => {
+        const name = String(p.name), row = opens(name, { mark: markBadge(p.icon, p.vendor), hint: g ? '' : wayLabel(p.way), title: profileTitle(p.id, name) }, p.vendor, p.id, { profile: p.id });
+        row.dataset.id = String(p.id); m.append(g ? memberRow(row, p.id, g.rows) : row);
+      };
+      for (const { p, g, members } of blocks()) {
+        if (!g) { profileRow(p); continue; }
+        m.append(groupRow(g, opens(String(g.name), groupLook(g, p), 'claude', g.to, { group: g.key })));
+        for (const q of members) profileRow(q, g);
       }
       for (const kind of ['claude', 'codex']) if (!has[kind]) m.append(item(VNAME[kind] + ' tab', { mark: badge(kind), hint: 'no profile', pick: () => open({ type: 'new', kind }) }));
       if (!recent) return;
@@ -3592,16 +3908,16 @@ ${glyphCss}
   /** The "+" list, opened by the user: its name box has the focus. back: with the sessions to go back to. */
   function openNewTabMenu(anchor, back) { recent = back ? { rows: null, failed: [] } : null; const m = newTabMenu(anchor); if (m) m.querySelector('.newname').focus(); return m; }
   /**
-   * An open "+" list follows the host's tabs message: drawn again when the profiles changed (one removed in another window
-   * is no longer there to pick), the name typed kept, and the focus on the same row or in the name's box; else its open submenu, when the host has sent that
-   * profile's models.
+   * An open "+" list follows the host's tabs message: drawn again when the profiles or their groups changed
+   * (one removed in another window is no longer there to pick), the name typed kept, and the focus on the same row or
+   * in the name's box; else its open submenu, when the host has sent that profile's models.
    */
   function followNewTab() {
     if (!menu || menuOwner !== 'newtab' || allBox()) return;   // with every session in its place, once back (leaveAll)
     const focused = (sel) => !!(document.activeElement && document.activeElement.closest(sel));
-    if (JSON.stringify(profiles) !== newTabDrawn) {
+    if (JSON.stringify([profiles, groups]) !== newTabDrawn) {
       const anchor = menuAnchor, inside = focused('#menu, #submenu, #submenu2');
-      const rowKey = (n) => (n ? n.dataset.id || (n.classList.contains('add') ? '+add' : n.querySelector('.l').textContent) : '');
+      const rowKey = (n) => (n ? n.dataset.id || n.dataset.group || (n.classList.contains('add') ? '+add' : n.querySelector('.l').textContent) : '');
       const was = rowKey(document.activeElement && document.activeElement.closest('#menu > .it') || (focused('#submenu, #submenu2') ? submenuParent : null));
       const box = menu.querySelector('.newname'), typing = document.activeElement === box, caret = [box.selectionStart, box.selectionEnd];
       closeMenu();
@@ -3620,7 +3936,8 @@ ${glyphCss}
     const m = profileMenu($mp), first = m && m.querySelector('.it:not(.dis)'); if (first) first.focus();
   });
   /**
-   * An open list follows the host's tabs message: drawn again when the profiles, the tab's own or its turn have changed
+   * An open list follows the host's tabs message: drawn again when the profiles, their groups and what those rows say,
+   * the tab's own or its turn have changed
    * (one removed in another window is no longer there to pick), the focus kept in it; else its open submenu, when the
    * host has sent more of that profile's models (R45).
    */
@@ -3631,14 +3948,15 @@ ${glyphCss}
     if (!t || !menu || menuOwner !== 'profiles' || renaming || (drag && drag.on) || moving) return;
     const focused = (sel) => !!(document.activeElement && document.activeElement.closest(sel));
     if (listKey(t) !== listDrawn) {
-      // the focus stays where it was: on the same profile's row (the one renamed, say), or Add; else the first to pick
+      // the focus stays where it was: on the same profile's row (the one renamed, say) or its switch, a group's, also under the key a
+      // rename gave it, Add or New group…; else the first to pick
       const anchor = menuAnchor, inside = focused('#menu, #submenu, #submenu2');
-      const rowKey = (n) => (n ? n.dataset.id || (n.classList.contains('add') ? '+add' : '') : '');
-      const was = rowKey(document.activeElement && document.activeElement.closest('#menu > .it') || (focused('#submenu, #submenu2') ? submenuParent : null));
+      const was = rowKey(document.activeElement && document.activeElement.closest('#menu > .it') || (focused('#submenu, #submenu2') ? submenuParent : null)), switching = focused('#menu .due');
       closeMenu();
       const m = profileMenu(anchor), rows = m ? [...m.querySelectorAll(':scope > .it')] : [];
-      const back = (was && rows.find((n) => rowKey(n) === was && n.tabIndex >= 0)) || (m && m.querySelector('.it:not(.dis)'));
-      if (inside && back) back.focus();
+      const on = (key) => rows.find((n) => rowKey(n) === key && n.tabIndex >= 0);
+      const back = (was && (on(was) || (regrouped && regrouped.from === was && on(regrouped.to)))) || (m && m.querySelector('.it:not(.dis)'));
+      if (inside && back) ((switching && back.querySelector('.due button')) || back).focus();
       return;
     }
     if (modelsShown && submenuParent && JSON.stringify(modelsOf(t, modelsShown.id)) !== modelsShown.list) openSubmenu(submenuParent, modelsShown.fill, focused('#submenu, #submenu2'), true);
@@ -3657,7 +3975,7 @@ ${glyphCss}
 
   window.addEventListener('message', (e) => {
     const m = e.data; if (!m) return;
-    if (m.type === 'tabs') { if (Array.isArray(m.profiles)) profiles = m.profiles; if (m.newTab && typeof m.newTab === 'object' && !Array.isArray(m.newTab)) newTab = m.newTab; applyTabs(m.tabs, m.active, m.single); forgetClosed(); followList(); followNewTab(); }
+    if (m.type === 'tabs') { if (Array.isArray(m.profiles)) profiles = m.profiles; groups = Array.isArray(m.groups) ? m.groups : []; canGroup = Array.isArray(m.canGroup) ? m.canGroup : []; if (m.newTab && typeof m.newTab === 'object' && !Array.isArray(m.newTab)) newTab = m.newTab; applyTabs(m.tabs, m.active, m.single); forgetClosed(); followList(); followNewTab(); }
     // the editor title bar's "+": the page has no tab strip; all: Agents: Sessions…, every session in the list at once
     if (m.type === 'openNewTab') { const was = document.activeElement; if (m.all) closeMenu(); if (openNewTabMenu($('nt-anchor'), m.recent === true)) { ntBefore = was; if (m.all) showAll(); } }
     if (m.type === 'recent') gotRecent(m);
@@ -3665,12 +3983,15 @@ ${glyphCss}
     if (m.type === 'listed') gotListed(m);
     if (m.type === 'forkDone') { const p = panes.get(m.sid); if (p) for (const b of p.log.querySelectorAll('.acts .fork')) if (b.forkAt === m.at) b.disabled = false; }
     if (m.type === 'past') drawExplorer(m);
-    else if (m.type === 'rules') { explorer.rules = m.rules || []; if (!$('past').hidden) drawPast(); }
+    else if (m.type === 'rules') { explorer.rules = m.rules || []; rulesChanged(); }
+    else if (m.type === 'waits') { explorer.waits = m.waits || {}; sayWaits(); }
     else if (m.type === 'trim') trimChanged(m.trim);
     else if (m.type === 'event') onEvent(m.sid, m.ev);
     else if (m.type === 'sent') taken(m.sid);
-    else if (m.type === 'profileRenamed') { if (m.error) renameFailed(m); }   // how a rename in the list went (renamable); saved, its tabs message has the name
+    else if (m.type === 'profileRenamed' || m.type === 'groupRenamed') { if (m.error) renameFailed(m); }   // how a rename in the list went (renamable); saved, its tabs message has the name
+    else if (m.type === 'groupMade') groupMade(m);
     else if (m.type === 'profileMoved') profileMoved(m);   // how a move in the list went (moveRow); saved, its tabs message has the order
+    else if (m.type === 'profileDue') { if (m.error) dueFailed(m); }   // how a Due date switched in the list went (dueLine); kept, its tabs message has it
     else if (m.type === 'connectionsPage') { connectionsPage = m.has === true; followList(); }   // the plug on Add's row, drawn or not
     else if (m.type === 'budget') { budget = m.budget || null; applyMeter(); }
     else if (m.type === 'meter') {

@@ -80,14 +80,26 @@ test("the chat tabs' icons are the Activity Bar's two people, in a light and a d
 
 test('the switch: a user setting, two commands, and the … menu item that names the other choice', () => {
   const p = pkg.contributes.configuration.properties['teams.needsYou.mentionsOnly'];
-  assert.deepStrictEqual([p.type, p.default, p.scope, p.description], ['boolean', true, 'application', 'In group chats, only messages that @mention you need you. Off: every new message does.']);
+  assert.deepStrictEqual([p.type, p.default, p.scope, p.description], ['boolean', true, 'application', "In group chats, a message that doesn't @mention you doesn't need you. Off: every new message does."]);
+  assert.strictEqual(pkg.contributes.configuration.properties['teams.needsYou.oneToOne'].description,
+    'A one-to-one chat the other person wrote last in needs you. Off: none does; unread ones stay bold in Chats.');
   const cmd = (id) => pkg.contributes.commands.find((c) => c.command === id);
   assert.deepStrictEqual([cmd('chirp.countEveryMessage').title, cmd('chirp.countEveryMessage').category], ['Count Every New Message', 'Teams']);
   assert.deepStrictEqual([cmd('chirp.countMentionsOnly').title, cmd('chirp.countMentionsOnly').category], ['Count Mentions Only', 'Teams']);
   const menu = (where, id) => pkg.contributes.menus[where].find((e) => e.command === id);
   assert.deepStrictEqual(menu('view/title', 'chirp.countEveryMessage'), { command: 'chirp.countEveryMessage', when: 'view == chirp.sidebar && config.teams.needsYou.mentionsOnly', group: '1_needs@1' });
-  assert.deepStrictEqual(menu('view/title', 'chirp.countMentionsOnly'), { command: 'chirp.countMentionsOnly', when: 'view == chirp.sidebar && !config.teams.needsYou.mentionsOnly', group: '1_needs@1' });
+  // Count Mentions Only is also offered while the @mentions are off: it switches them on
+  const offered = '!config.teams.needsYou.mentionsOnly || !config.teams.needsYou.groupMentions';
+  assert.deepStrictEqual(menu('view/title', 'chirp.countMentionsOnly'), { command: 'chirp.countMentionsOnly', when: `view == chirp.sidebar && (${offered})`, group: '1_needs@1' });
   assert.strictEqual(menu('commandPalette', 'chirp.countEveryMessage').when, 'config.teams.needsYou.mentionsOnly');
-  assert.strictEqual(menu('commandPalette', 'chirp.countMentionsOnly').when, '!config.teams.needsYou.mentionsOnly');
+  assert.strictEqual(menu('commandPalette', 'chirp.countMentionsOnly').when, offered);
   assert.deepStrictEqual(pkg.contributes.views.chirp[1], { id: 'chirp.badge', name: 'Badge', when: 'false' });
+});
+
+test('a switch for each rule of Needs you: a user setting, on by default, with words of its own', () => {
+  for (const s of require('../src/switches').SWITCHES) {
+    const p = pkg.contributes.configuration.properties['teams.' + s.setting];
+    assert.deepStrictEqual([p && p.type, p && p.default, p && p.scope], ['boolean', true, 'application'], s.setting);
+    assert.ok(p.description.length > 20, s.setting);
+  }
 });

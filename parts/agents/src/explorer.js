@@ -1,35 +1,37 @@
 'use strict';
 // What the Perch view's explorer lists, read from the files, with no agent started: the skills, MCP servers, agents and
-// commands Claude Code loads for a folder (the folder's own, the user's, claude.ai's synced skills, each enabled plugin's),
-// and Codex's MCP servers. Each entry: name, source (where it comes from), description, file (and the line its entry starts
+// commands Claude Code loads for a folder (the folder's own, the user's, claude.ai's synced skills, each enabled plugin's
+// and each installed skill pack's), and Codex's MCP servers. Codex's skills are read by codexSkills.js; allSkills makes one
+// list of both agents'. Each entry: name, source (where it comes from), description, file (and the line its entry starts
 // on, where the file can say). Secrets are never carried: an MCP server's env and headers are left out.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isFilterEntry, unwrapEntry } = require('./mcpFiltered');
-const { OWN_SKILL_IDS } = require('./company');
+const { OWN_SKILL_IDS, readCompany } = require('./company');
+const { packOfPlugin, samePlugin } = require('./skillPacks');
 const { readSettings } = require('./terminalClaude');
+const Topic = require('./topic');
+const NeedsRule = require('./needsRule');
+const RuleLines = require('./ruleLines');
 
 const HEAD_BYTES = 8192;
 const OWN = 'agentic-works';   // the group of Agentic Works' own skills, whose names begin with it
+const CODEX_OWN = 'Codex', CODEX_ACCOUNT = 'openai-plugins';   // of those built into Codex, and of its ChatGPT account's plugins
 
-/** The name and description a SKILL.md gives in its front matter: plain, quoted, or a folded or literal block. */
+/** The name and description a SKILL.md gives in its front matter: plain or quoted, over several lines too, or a block. */
 function skillHead(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ''));
+  const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ''));
   const out = { name: '', description: '' };
   if (!m) return out;
   const lines = m[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const kv = /^(name|description):\s*(.*)$/.exec(lines[i]);
     if (!kv) continue;
-    let v = kv[2].trim();
-    if (/^[|>][+-]?$/.test(v)) {   // a block: the indented lines after it
-      const block = [];
-      while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || lines[i + 1].trim() === '')) block.push(lines[++i].trim());
-      v = block.filter(Boolean).join(' ');
-    }
-    out[kv[1]] = v.replace(/^(['"])(.*)\1$/, '$2').replace(/\s+/g, ' ').trim();
+    const said = [kv[2].trim().replace(/^[|>][+-]?$/, '')];   // a block's mark is no word of it
+    while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || lines[i + 1].trim() === '')) said.push(lines[++i].trim());   // the indented lines after it are its own
+    out[kv[1]] = said.filter(Boolean).join(' ').replace(/^(['"])(.*)\1$/, '$2').replace(/\s+/g, ' ').trim();
   }
   return out;
 }
@@ -37,6 +39,7 @@ function skillHead(text) {
 function read(file) { try { const fd = fs.openSync(file, 'r'); try { const b = Buffer.alloc(HEAD_BYTES); const n = fs.readSync(fd, b, 0, HEAD_BYTES, 0); return b.slice(0, n).toString('utf8'); } finally { fs.closeSync(fd); } } catch (_) { return ''; } }
 function dirs(p) { try { return fs.readdirSync(p, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch (_) { return []; } }
 function json(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch (_) { return null; } }
+function real(p) { try { return fs.realpathSync(p); } catch (_) { return p; } }
 
 const MAX_FILES = 200;
 /** The files of a skill's folder, relative to it, SKILL.md first, then by path; at most MAX_FILES. */
@@ -54,16 +57,48 @@ function filesOf(root) {
   return out.sort((a, b) => (a === 'SKILL.md' ? -1 : b === 'SKILL.md' ? 1 : a.localeCompare(b)));
 }
 
-/** The skills in one skills/ folder: each subfolder with a SKILL.md, named `group`:name where they have a group. */
-function inFolder(root, source, group = '') {
-  const out = [];
-  for (const d of dirs(root)) {
-    const file = path.join(root, d, 'SKILL.md');
-    if (!fs.existsSync(file)) continue;
-    const h = skillHead(read(file));
-    out.push({ name: (group && group + ':') + (h.name || d), source, description: h.description, file, files: filesOf(path.join(root, d)), ...(group && { group }) });
+/**
+ * The entry of the skill in `folder`: its name, after its plugin's (`ns`) where it is one's. `node`, where the Skills list
+ * shows it under a node: that node's `group`, and the skill pack or packs it is (`pack`); the skill's own row then says its
+ * name alone (`label`). `called`: its name where its SKILL.md gives none.
+ */
+function skillAt(folder, source, ns, node, called = path.basename(folder)) {
+  const file = path.join(folder, 'SKILL.md'), h = skillHead(read(file)), n = h.name || called;
+  return { name: ns ? ns + ':' + n : n, ...(node && { ...node, label: n }), source, description: h.description, file, files: filesOf(folder) };
+}
+/** The skills in one skills/ folder: each subfolder, or link to one, with a SKILL.md. */
+function inFolder(root, source, ns, node) {
+  let names; try { names = fs.readdirSync(root).sort(); } catch (_) { return []; }
+  return names.map((d) => path.join(root, d)).filter((d) => fs.existsSync(path.join(d, 'SKILL.md'))).map((d) => skillAt(d, source, ns, node));
+}
+/** The folders of a project down to `dir`, from its repository's root, the nearest with a .git; `dir` alone outside one. */
+function projectFolders(dir) {
+  const up = [dir]; while (path.dirname(up[0]) !== up[0]) up.unshift(path.dirname(up[0]));
+  return up.slice(up.findLastIndex((d) => fs.existsSync(path.join(d, '.git'))));   // -1, no .git: the last, `dir`
+}
+/** Where a project's skill is from, as its row says it: this folder, or one above it in the repository. */
+const placeIn = (d, dir) => (d === dir ? 'this folder' : 'this repository');
+/** The name of a skill's own folder: what Claude Code's settings call it by, and the id of a company's. */
+const folderOf = (x) => path.basename(path.dirname(x.file));
+/**
+ * What Claude Code's settings say under one key of theirs for a chat in `dir`, word by word: of the user's, the folder's, the
+ * folder's settings.local.json and the one at its repository's top (a worktree's: the main checkout's), the last to have a
+ * word counts.
+ */
+function settingsSay(key, { dir, home }) {
+  const files = [path.join(home, 'settings.json')];
+  if (dir) {
+    const top = projectFolders(dir)[0], tree = /^gitdir: (.+)\/\.git\/worktrees\/[^/]+$/.exec(read(path.join(top, '.git')));
+    files.push(path.join(dir, '.claude', 'settings.json'), ...[dir, tree ? path.resolve(top, tree[1]) : top].map((d) => path.join(d, '.claude', 'settings.local.json')));
   }
-  return out;
+  return Object.assign({}, ...files.map((f) => (readSettings(f).json || {})[key]));
+}
+/** One of Agentic Works' own, copied among the user's: under a node of its own, by the rest of its name. */
+function ownNode(x) { return OWN_SKILL_IDS.includes(x.name) ? { ...x, source: OWN, group: OWN, label: x.name.slice(OWN.length + 1) } : x; }
+/** The node a plugin's skills are under: the skill pack it is (note 251), with those that share it, else its own name. `id`: name@marketplace, of the agent `kind`, where it is installed as a plugin. */
+function pluginNode(name, id = name, kind = 'claude') {
+  const pack = packOfPlugin(id, kind);
+  return pack ? { group: pack, pack: samePlugin(pack).sort().join(', ') } : { group: name };
 }
 
 /**
@@ -74,24 +109,27 @@ function syncedSkills(root) {
   const at = (id) => { for (const p of [path.join(root, id, '.last-complete-round'), path.join(root, id)]) { try { return fs.statSync(p).mtimeMs; } catch (_) { /* the folder's own time */ } } return 0; };
   const byName = new Map();
   for (const { id } of dirs(root).map((id) => ({ id, at: at(id) })).sort((a, b) => b.at - a.at)) {
-    for (const x of inFolder(path.join(root, id), 'claude.ai', 'anthropic-skills')) if (!byName.has(x.name)) byName.set(x.name, x);
+    for (const x of inFolder(path.join(root, id), 'claude.ai', 'anthropic-skills', { group: 'anthropic-skills' })) if (!byName.has(x.name)) byName.set(x.name, x);
   }
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
- * Every skill Claude Code loads for a folder, grouped by where it comes from: the folder's, the user's, claude.ai's, then
- * each enabled plugin's, each group by name. `group`: the name before the colon, of claude.ai's and the plugins', and
- * agentic-works for its own, copied among the user's (the Skills list shows them under a node of that name).
- * @returns {{ name: string, source: string, description: string, file: string, group?: string }[]}
+ * Every skill Claude Code loads for a folder, grouped by where it comes from: the project's, the user's, claude.ai's, then
+ * each plugin's (`plugins`), each group by name. A project's of the same name as one of the user's is listed too, though
+ * Claude Code then loads the user's; outside a repository it also loads those of the folders above, which aren't read here.
+ * `group`: the name before the colon, of claude.ai's and the plugins', and agentic-works for its own, copied among the
+ * user's (the Skills list shows them under a node of that name).
+ * @returns {{ name: string, source: string, description: string, file: string, files: string[], group?: string, label?: string, pack?: string }[]}
  */
 function listSkills({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
-  const out = [];
-  if (dir) out.push(...inFolder(path.join(dir, '.claude', 'skills'), 'this folder'));
-  out.push(...inFolder(path.join(home, 'skills'), 'yours').map((x) => (OWN_SKILL_IDS.includes(x.name) ? { ...x, source: OWN, group: OWN } : x)));
-  out.push(...syncedSkills(path.join(home, 'skills', 'synced')));
-  for (const p of plugins(home)) out.push(...inFolder(path.join(p.root, 'skills'), p.name, p.name));
-  return out;
+  const said = settingsSay('skillOverrides', { dir, home }), files = new Set(), first = (set, k) => !set.has(k) && !!set.add(k);
+  // each SKILL.md once, so the user's come before the project's, and then none of those that are off
+  const loaded = (l) => l.filter((x) => first(files, real(x.file)) && said[folderOf(x)] !== 'off');
+  const yours = loaded(inFolder(path.join(home, 'skills'), 'yours')).map(ownNode);
+  const project = loaded((dir ? projectFolders(dir) : []).flatMap((d) => inFolder(path.join(d, '.claude', 'skills'), placeIn(d, dir))));
+  const names = new Set(), plugged = plugins({ dir, home }).flatMap(pluginSkills).filter((x) => first(names, x.name));   // a plugin of two marketplaces is one
+  return [...project, ...yours, ...syncedSkills(path.join(home, 'skills', 'synced')), ...plugged];
 }
 
 /**
@@ -135,17 +173,61 @@ function listCompanySkills({ company, home = os.homedir() } = {}) {
   }));
 }
 
-/** The plugins settings.json turns on, each with its name and install path. */
-function plugins(home) {
-  const enabled = (readSettings(path.join(home, 'settings.json')).json || {}).enabledPlugins || {};
+// where the Skills list has a row: those in no group by where they are from, then the groups, a plugin's in between by name
+const PLACES = ['this folder', 'this repository', 'yours', 'this computer'], FIRST = [OWN, 'anthropic-skills'], LAST = [CODEX_OWN, CODEX_ACCOUNT];
+const placeOf = (x) => { const f = FIRST.indexOf(x.group), l = LAST.indexOf(x.group); return !x.group ? PLACES.indexOf(x.source) : f >= 0 ? 10 + f : l >= 0 ? 30 + l : 20; };
+
+/**
+ * The Skills list (note 101): the company's rows first (listCompanySkills), then every skill Claude Code loads (listSkills)
+ * or Codex does (codexSkills.js), one of both once, as Claude has it: one SKILL.md, whatever leads to it, else, of those
+ * left, one place and name. Each row says who has it (`by`), and one of both what Codex calls it and where Codex's is
+ * (`codex`). A company's row is whose copy of it is among the user's, and those copies are not listed again. With no Codex on
+ * this computer (`codex` null) no row says who has it: Claude does.
+ */
+function allSkills({ company, claude, codex }) {
+  const copies = (l, x) => l.some((y) => y.source === 'yours' && folderOf(y) === x.name), rest = (l) => l.filter((x) => !(x.source === 'yours' && company.some((y) => y.name === folderOf(x))));
+  if (!codex) return [...company, ...rest(claude)];
+  const rows = rest(claude).map((x) => ({ ...x, by: ['claude'] }));
+  let left = rest(codex);
+  for (const key of [(x) => real(x.file), (x) => x.source + '\n' + (x.label || x.name)]) {
+    const keys = new Map(rows.map((y) => [y, key(y)]));
+    left = left.filter((x) => {
+      const k = key(x), both = rows.find((y) => !y.codex && keys.get(y) === k);
+      if (both) Object.assign(both, { by: ['claude', 'codex'], codex: { name: x.name, file: x.file } });
+      return !both;
+    });
+  }
+  rows.push(...left.map((x) => ({ ...x, by: ['codex'] })));
+  rows.sort((a, b) => placeOf(a) - placeOf(b) || (a.group || '').localeCompare(b.group || '') || (a.label || a.name).localeCompare(b.label || b.name));
+  return [...company.map((x) => ({ ...x, by: x.catalog ? (x.catalog.on ? ['claude'] : []) : [...(copies(claude, x) ? ['claude'] : []), ...(copies(codex, x) ? ['codex'] : [])] })), ...rows];
+}
+
+/**
+ * The plugins a chat here may have, each with its name, its node in the Skills list, its install path and what its manifest
+ * says of where its skills are: those the settings turn on, and the installed skill packs though they turn them off, since
+ * a chat is handed its own pack whatever they say (note 251). The name is the manifest's, as Claude Code calls what is in it.
+ */
+function plugins({ dir, home }) {
+  const enabled = settingsSay('enabledPlugins', { dir, home });
   const installed = ((json(path.join(home, 'plugins', 'installed_plugins.json')) || {}).plugins) || {};
   const out = [];
-  for (const key of Object.keys(installed).sort()) {
-    if (enabled[key] !== true) continue;
-    const entry = [].concat(installed[key]).find((e) => e && e.installPath);
-    if (entry) out.push({ name: key.split('@')[0], root: entry.installPath });
+  for (const id of Object.keys(installed).sort()) {
+    const entry = [].concat(installed[id]).find((e) => e && typeof e.installPath === 'string');
+    if (!entry || (enabled[id] !== true && !packOfPlugin(id, 'claude'))) continue;
+    const root = entry.installPath, m = json(path.join(root, '.claude-plugin', 'plugin.json')) || {}, name = typeof m.name === 'string' ? m.name : id.split('@')[0];
+    out.push({ name, node: pluginNode(name, id), root, skills: m.skills });
   }
   return out;
+}
+/**
+ * A plugin's skills (`plugins`): in skills/ and in each place its manifest names, each of them one skill or a folder of them;
+ * with neither, the plugin may be one skill itself, called by the plugin's name where it gives itself none.
+ */
+function pluginSkills({ name, node, root, skills }) {
+  const has = (d) => fs.existsSync(path.join(d, 'SKILL.md')), one = (d) => skillAt(d, name, name, node, d === root ? name : undefined);
+  const base = path.join(root, 'skills'), named = [].concat(skills).filter((s) => typeof s === 'string').map((s) => path.resolve(root, s));
+  if (skills === undefined && !fs.existsSync(base)) return has(root) ? [one(root)] : [];
+  return [base, ...named].flatMap((d) => (has(d) ? [one(d)] : inFolder(d, name, name, node)));
 }
 
 /**
@@ -197,7 +279,7 @@ function listMcp({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.hom
   const local = (dir && user.projects && user.projects[dir] && user.projects[dir].mcpServers) || {};
   for (const name of Object.keys(local)) out.push({ name, source: 'this folder (yours)', description: mcpWhat(local[name]), file: userFile, line: 0 });
   for (const name of Object.keys(user.mcpServers || {})) out.push({ name, source: 'yours', description: mcpWhat(user.mcpServers[name]), file: userFile, line: 0 });
-  for (const p of plugins(home)) {
+  for (const p of plugins({ dir, home })) {
     const own = path.join(p.root, '.mcp.json');
     if (fs.existsSync(own)) { out.push(...fromMcpJson(own, p.name, { lines: false })); continue; }
     const pj = path.join(p.root, '.claude-plugin', 'plugin.json'), conf = (json(pj) || {}).mcpServers;
@@ -232,7 +314,7 @@ function listAgents({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.
   const out = [];
   if (dir) out.push(...from(path.join(dir, '.claude', 'agents'), 'this folder', ''));
   out.push(...from(path.join(home, 'agents'), 'yours', ''));
-  for (const p of plugins(home)) out.push(...from(path.join(p.root, 'agents'), p.name, p.name + ':'));
+  for (const p of plugins({ dir, home })) out.push(...from(path.join(p.root, 'agents'), p.name, p.name + ':'));
   return out;
 }
 
@@ -244,64 +326,42 @@ function listCommands({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(o
   const out = [];
   if (dir) out.push(...from(path.join(dir, '.claude', 'commands'), 'this folder', ''));
   out.push(...from(path.join(home, 'commands'), 'yours', ''));
-  for (const p of plugins(home)) out.push(...from(path.join(p.root, 'commands'), p.name, p.name + ':'));
+  for (const p of plugins({ dir, home })) out.push(...from(path.join(p.root, 'commands'), p.name, p.name + ':'));
   return out;
 }
 
-const YOUR_SETTINGS = 'your settings';   // the source of a row that says rules are switched off, and opens the setting
+/** What the company file says (company.js); undefined with none, or one that can't be read. */
+function companyIn(companyFile, home) { return readCompany(companyFile, { home }).company; }
+/** A tab's own topic rule, as its file has it now; null with none, or one that can't be read. */
+function tabRule(id, home) { try { return Topic.readRule(fs.readFileSync(Topic.ruleFile(id, home), 'utf8')); } catch (_) { return null; } }
 
 /**
- * The Rules tab's list: what a tab's topic is asked with (topicRules), then what Needs you's small model goes by
- * (needsYouRules, note 612). `off`: topics are switched off (Topic.SETTING false). `tldr` and `filter`: the model runs at
- * all, and its verdict moves rows (needsRule.js, its two settings).
- * @param {{ off?: boolean, tab?: { id: string, title: string }, companyFile?: string, home?: string, tldr?: boolean, filter?: boolean }} o
+ * The Rules tab's rows (ruleLines.js), with the rules in words as their files have them now: the topic rule of `tab`,
+ * the one in front, the user's own for Needs you, and the company's two. One that can't be read costs its own line at
+ * most. `get` gives a setting's value by its whole key.
+ * @param {{ get: (key: string) => any, tab: { id: string, title: string } | null, companyFile?: string,
+ *   home?: string }} o
  */
-function listRules({ off, tab, companyFile, home = os.homedir(), tldr = true, filter = true } = {}) {
-  let text = ''; try { text = companyFile ? fs.readFileSync(companyFile, 'utf8') : ''; } catch (_) { /* none to read */ }
-  const c = companyFile ? require('./company').readCompany(companyFile, { home }) : null;
-  const company = c && c.ok ? c.company : null;
-  const its = (name, key, description) => ({ name, source: company.name, description, file: companyFile, line: keyLine(text, key) });
-  return [...topicRules({ off, tab, company, its, home }), ...needsYouRules({ tldr, filter, company, its, home })];
+function listRules({ get, tab, companyFile, home = os.homedir() }) {
+  return RuleLines.rows({ get, own: NeedsRule.ownRule(home), tab: tab && { ...tab, rule: tabRule(tab.id, home) }, company: companyIn(companyFile, home) });
 }
 
 /**
- * The rules a tab's topic is asked with (src/topic.js), the one that wins first: the tab in front's own (the file its agent
- * writes), the company's (topic in the company file, at its entry), then Agentic Works' own, shown read-only. Each says its
- * rule and the most words it lets a topic have. With topics switched off, one row says so instead, and opens the setting:
- * no rule is used.
+ * What a click on a line's name opens, as openTarget takes it: the page of a rule of the code's, the document of what a
+ * small model is asked, or the file that a rule in words is in, the company's at its entry. '' for a line whose click
+ * opens nothing, and for an id that is no line's.
  */
-function topicRules({ off, tab, company, its, home }) {
-  const Topic = require('./topic'), name = 'topic';
-  if (off) return [{ name, source: YOUR_SETTINGS, description: `Off: no tab names or shows a topic (${Topic.SETTING})`, file: Topic.SETTING_TARGET }];
-  const say = (r) => (r.rule ? r.rule + (r.words ? ` · up to ${r.words} words` : '') : `Topics of up to ${r.words} words`);
-  const out = [], file = tab ? Topic.ruleFile(tab.id, home) : '';
-  let own = null; try { own = file ? Topic.readRule(fs.readFileSync(file, 'utf8')) : null; } catch (_) { /* it has none */ }
-  if (own) out.push({ name, source: `${tab.title} (this tab)`, description: say(own), file });
-  if (company && company.topic) out.push(its(name, 'topic', say(company.topic)));
-  out.push({ name, source: 'Agentic Works', description: `SAME, or a new topic of 2 to ${Topic.limit()} words`, file: Topic.DEFAULT_RULE });
-  return out;
+function ruleTarget(id, { companyFile, home = os.homedir() }) {
+  if (id === 'topic') return Topic.DEFAULT_RULE;
+  if (id === 'tldr' || id === 'notForYou') return NeedsRule.DEFAULT_RULE;
+  const { file, tab } = RuleLines.writeFor(id, true) || {};
+  if (file) return file === 'own' ? NeedsRule.ruleFile(home) : Topic.ruleFile(tab, home);
+  const key = id === 'topic.company' ? 'topic' : id === 'words.company' ? 'needsYou' : '';
+  if (!key) return RuleLines.codeRuleDoc(id);
+  const company = companyIn(companyFile, home);
+  if (!company || !company[key]) return '';
+  const line = keyLine(fs.readFileSync(companyFile, 'utf8'), key);
+  return companyFile + (line ? `#L${line}` : '');
 }
 
-/**
- * What Needs you's small model goes by (src/needsRule.js), the one that wins first: the user's own rule, there with none
- * too, so that it can be found (a click makes its file); the company's (needsYou in the company file, at its entry); then
- * Agentic Works' own, shown read-only. A rule not used whole, or that can't be read, says so before its text. With no
- * TL;DRs one row says so instead, as no rule is used; with Not for you alone off, a row before them says what they still do.
- */
-function needsYouRules({ tldr, filter, company, its, home }) {
-  const NeedsRule = require('./needsRule'), name = 'needs you';
-  const off = (setting, description) => ({ name, source: YOUR_SETTINGS, description: `Off: ${description} (${setting})`, file: NeedsRule.targetOf(setting) });
-  if (!tldr) return [off(NeedsRule.TLDR_SETTING, 'no TL;DRs, and nothing goes to Not for you')];
-  const own = NeedsRule.ownRule(home), max = `${NeedsRule.MAX_RULE.toLocaleString('en-US')} characters`;
-  const say = !own ? 'None yet. Tell any tab what matters to you, or click to write it.'
-    : own.error ? `It can't be read, so it isn't used: ${own.error}`
-      : !own.rule ? `Its first line has more than ${max}, so none of it is used.`
-        : (own.over ? `Only what fits in ${max} is used: ` : '') + own.rule;
-  const out = filter ? [] : [off(NeedsRule.FILTER_SETTING, 'nothing goes to Not for you, and the rules only shape the TL;DR')];
-  out.push({ name, source: 'yours', description: say, file: NeedsRule.ruleFile(home) });
-  if (company && company.needsYou) out.push(its(name, 'needsYou', company.needsYou.rule));
-  out.push({ name, source: 'Agentic Works', description: 'Only a sure "nothing asked of you" goes to Not for you', file: NeedsRule.DEFAULT_RULE });
-  return out;
-}
-
-module.exports = { listSkills, skillHead, listMcp, listAgents, listCommands, listRules, listCompanySkills };
+module.exports = { listSkills, allSkills, skillHead, listMcp, listAgents, listCommands, listRules, ruleTarget, listCompanySkills, skillAt, ownNode, pluginNode, projectFolders, placeIn, json, real, dirs, CODEX_OWN, CODEX_ACCOUNT };

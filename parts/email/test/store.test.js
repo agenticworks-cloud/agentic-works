@@ -416,6 +416,45 @@ test('a settled reply reads as gone after its 10 minutes and is left in place; p
   assert.deepStrictEqual(pendingFiles(dir), [sha1('conv-b') + '.json', sha1('conv-c') + '.json'].sort());
 });
 
+test("a settled reply's 10 minutes go by the time at Microsoft; when an email's record changed, by this computer's", () => {
+  const HOUR = 3600 * 1000, dir = tmp(), c = clock(), site = clock();
+  const s = createStore({ dir, now: c.now, siteNow: site.now, watch: fakeWatch().watch });
+  s.update('conv-a', () => ({ conversationId: 'conv-a', settled: 'sent', settledAt: site.t }));
+  for (const off of [3 * HOUR, -3 * HOUR]) {
+    c.t = site.t + off;
+    assert.strictEqual(s.pending('conv-a').settled, 'sent', "this computer's clock set " + off);
+  }
+  site.t += 10 * 60000 + 1;
+  assert.strictEqual(s.pending('conv-a'), null);
+  s.prune();
+  assert.deepStrictEqual(pendingFiles(dir), []);
+  s.put(rec('a'));
+  assert.strictEqual(byId(s).a.changedAt, c.t);
+  s.dispose();
+});
+
+test("a lock's age goes by this computer's clock, as the disk dates it: with the time at Microsoft an hour later, a new one is left alone", () => {
+  const dir = tmp(), c = clock(), rename = fs.renameSync;
+  const s = createStore({ dir, now: c.now, siteNow: () => c.t + 3600 * 1000 });
+  s.update('conv-a', () => ({ conversationId: 'conv-a' }));
+  const lock = lockOf(dir, 'conv-a');
+  const madeAt = (ms) => { const t = new Date(ms); fs.utimesSync(lock, t, t); };
+  /** An update, and which files it moved; `asItGoes`: what another window does just before each move. */
+  const update = (asItGoes = () => {}) => {
+    const moved = [];
+    fs.renameSync = (from, to) => { moved.push(from); asItGoes(); return rename(from, to); };
+    try { return { ...s.update('conv-a', () => null), moved }; } finally { fs.renameSync = rename; }
+  };
+  fs.writeFileSync(lock, '');                     // another window's, made just now
+  madeAt(c.t);
+  assert.deepStrictEqual(update(), { ok: false, moved: [] });
+  madeAt(c.t - 60000);                            // an old one, which another window replaces by its own as this one takes it
+  assert.deepStrictEqual(update(() => madeAt(c.t)), { ok: false, moved: [lock] });
+  assert.ok(fs.existsSync(lock), 'put back');
+  assert.ok(s.pending('conv-a'), 'and the record is as it was');
+  s.dispose();
+});
+
 test('clear with a time clears only the emails received before it', () => {
   const s = createStore({ dir: tmp(), now: () => 1000, watch: () => ({ close() {}, on() {} }) });
   const rec = (id, at) => ({ id, conversationId: 'conv-a', receivedDateTime: at, from: { name: 'A', address: 'a@example.com' }, subject: 's', preview: 'p', webLink: 'https://example.com/' + id, state: 'counting' });

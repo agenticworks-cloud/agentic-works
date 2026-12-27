@@ -227,7 +227,7 @@ function fakeVscode(opts = {}) {
       showOpenDialog: async (o) => { rec.openDialog = o; return opts.openDialog ? opts.openDialog.map((p) => Uri.file(p)) : undefined; },
       withProgress: async (o, task) => { rec.progress.push(o); const cancel = new EventEmitter(); const token = { isCancellationRequested: false, onCancellationRequested: cancel.event }; vs._cancel = () => { token.isCancellationRequested = true; cancel.fire(); }; return task({ report: () => {} }, token); },
       registerTreeDataProvider: (id, provider) => { rec.trees.push({ id, provider }); return { dispose() {} }; },
-      createTreeView: (id, o) => { rec.trees.push({ id, provider: o.treeDataProvider }); return { dispose() {} }; },
+      createTreeView: (id, o) => { const view = { badge: undefined, dispose() {} }; rec.trees.push({ id, provider: o.treeDataProvider, view }); return view; },
       registerWebviewViewProvider: (id, provider) => { rec.webviews.push({ id, provider }); return { dispose() {} }; },
       // editor tabs with a page (a repo's tab): made ones are recorded; a test puts the open groups in tabGroups.all
       createWebviewPanel: (viewType, title, showOptions, o) => { const p = makePanel(viewType, title, showOptions, o); rec.panels.push(p); return p; },

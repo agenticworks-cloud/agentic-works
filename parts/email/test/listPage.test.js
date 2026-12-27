@@ -76,6 +76,35 @@ test('Needs you folds by a click on its line, or Enter or Space, open at first, 
   assert.strictEqual(rowsShown(), 0, 'Space folds it');
 });
 
+// Sean, 2026-12-27: "need you folders on sidebars, they currently are still clickable when empty. can we make it not
+// clickable when empty?"
+test('Needs you with none is a plain line: no click, key or arrow, its words under it also after he had folded it', () => {
+  const p = page({ css: true }), css = (e, prop) => p.w.getComputedStyle(e)[prop];
+  const NONE = { count: 0, line: 'Last checked 05:40', rows: [], note: { text: 'Nothing needs you.', retry: false } };
+  const head = p.d.querySelector('.needs-head'), note = p.d.querySelector('.needs-note'), key = (k) => head.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+  const is = () => [head.getAttribute('role'), head.tabIndex, head.getAttribute('aria-expanded'), head.querySelector('.tw').textContent, css(head, 'cursor'), shown(p, note)];
+  const PLAIN = [null, -1, null, '', 'default', true];
+  assert.deepStrictEqual(is(), [...PLAIN.slice(0, 5), false], 'as the page loads too, with nothing told it and no words yet');
+  p.send(state({ needs: NONE }));
+  assert.deepStrictEqual(is(), PLAIN);
+  click(p.w, head); key('Enter'); key(' '); click(p.w, head);
+  assert.deepStrictEqual(is(), PLAIN, 'a click or a key does nothing');
+  key('Enter');   // an odd number of them, so that none folded what comes next
+  assert.ok(/\.needs-head\.plain:hover \{ background: none; \}/.test(CSS), 'nor does the pointer light it up');
+  // an email comes: it folds again, and is open, as the clicks before folded nothing
+  p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
+  assert.deepStrictEqual(is(), ['button', 0, 'true', '▾', 'pointer', false]);
+  // folded, then empty, then not: his fold is kept
+  click(p.w, head); p.send(state({ needs: NONE }));
+  assert.deepStrictEqual(is(), PLAIN, 'folded by him: its words show all the same');
+  p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
+  assert.deepStrictEqual([is().slice(0, 5), shown(p, p.d.querySelector('.needs .row'))], [['button', 0, 'false', '▸', 'pointer'], false]);
+  // with Not for you's rows alone there is something to fold
+  p.send(state({ needs: { ...NONE, folded: [row({ id: 'f1' })] } }));
+  assert.deepStrictEqual(is(), ['button', 0, 'false', '▸', 'pointer', false]);
+  assert.deepStrictEqual(p.errors, []);
+});
+
 test("Needs you with none: one line in its rows' place, Checking… pulsing till the first check, then Nothing needs you.", () => {
   const p = page({ css: true });
   p.send(state({ needs: { count: 0, line: 'Checking…', rows: [], note: { text: 'Checking…', retry: false, loading: true } } }));
@@ -86,6 +115,98 @@ test("Needs you with none: one line in its rows' place, Checking… pulsing till
   assert.deepStrictEqual([note.textContent, note.classList.contains('loading'), p.d.querySelectorAll('.needs .row').length], ['Nothing needs you.', false, 0]);
   p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
   assert.deepStrictEqual([note.hidden, p.d.querySelectorAll('.needs .row').length], [true, 1]);
+});
+
+// ---- the switch of its rule (note 613)
+const OFF = { line: '1 rule off', hover: 'Switched off: email to you from a person.\nIts switch is …', empty: 'Nothing needs you. Switched off: email to you from a person.' };
+const needs = (o) => ({ count: 1, line: '1 · Last checked 05:40', rows: [needsRows[0]], note: null, ...o });
+
+test('✓ posts the email its row shows, as well as the thread', () => {
+  const p = page(); p.send(state({ needs: needs({ rows: [row({ id: 'n1', clearable: true, emailId: 'e1' })] }) }));
+  click(p.w, p.d.querySelector('.needs .clear'));
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'clear', id: 'n1', emailId: 'e1' });
+  assert.deepStrictEqual(p.errors, []);
+});
+
+test('the heading says how many rules are off after its own words, folded too, with its hover', () => {
+  const p = page();
+  const off = () => { const e = p.d.querySelector('.needs-head .needs-off'); return [e.hidden, e.textContent, e.title]; };
+  p.send(state({ needs: needs({}) }));
+  assert.deepStrictEqual(off(), [true, '', '']);
+  p.send(state({ needs: needs({ off: OFF }) }));
+  assert.deepStrictEqual(off(), [false, '1 rule off', OFF.hover]);
+  const head = p.d.querySelector('.needs-head');
+  assert.strictEqual(head.querySelector('.needs-off').previousElementSibling, head.querySelector('.ql-line'));
+  assert.strictEqual(head.querySelector('.ql-line').textContent, '1 · Last checked 05:40');
+  click(p.w, head);   // folded, it still says so
+  p.send(state({ needs: needs({ off: OFF }) }));
+  assert.deepStrictEqual(off(), [false, '1 rule off', OFF.hover]);
+  p.send(state({ needs: needs({ off: null }) }));   // on again
+  assert.deepStrictEqual(off(), [true, '', '']);
+});
+
+test("the empty line has the hover of what is off while it says it; \"Checking…\" and the plain line have none", () => {
+  const p = page();
+  const note = (n) => { p.send(state({ needs: needs({ count: 0, rows: [], off: OFF, note: n }) })); const e = p.d.querySelector('.needs-note'); return [e.textContent, e.title]; };
+  assert.deepStrictEqual(note({ text: OFF.empty, title: OFF.hover, retry: false }), [OFF.empty, OFF.hover]);
+  assert.deepStrictEqual(note({ text: 'Checking…', retry: false, loading: true }), ['Checking…', '']);
+  assert.deepStrictEqual(note({ text: OFF.empty, title: OFF.hover, retry: false }), [OFF.empty, OFF.hover]);
+  assert.deepStrictEqual(note({ text: 'Nothing needs you.', retry: false }), ['Nothing needs you.', '']);
+  note({ text: OFF.empty, title: OFF.hover, retry: false });
+  p.send(state({ needs: needs({ note: null }) }));
+  assert.strictEqual(p.d.querySelector('.needs-note').title, '');
+});
+
+/** The heading of a page with its sheet in: how it is laid out, and what its words' hover says. */
+function heading(p) {
+  const css = (e, prop) => p.w.getComputedStyle(e)[prop];
+  const head = p.d.querySelector('.needs-head');
+  const [line, off, name, tw] = ['.ql-line', '.needs-off', '.ql-name', '.tw'].map((s) => head.querySelector(s));
+  return { css, head, line, off, name, tw };
+}
+/** As with no switch: no `short`, no hover on the words, which may wrap and aren't cut. */
+function asWithNoneOff(p, why) {
+  const { css, head, line, name } = heading(p);
+  assert.deepStrictEqual([head.classList.contains('short'), line.title], [false, ''], why);
+  assert.notStrictEqual(css(head, 'whiteSpace'), 'nowrap', why);
+  assert.notStrictEqual(css(line, 'textOverflow'), 'ellipsis', why);
+  assert.notStrictEqual(css(line, 'overflow'), 'hidden', why);
+  assert.notStrictEqual(css(name, 'flexShrink'), '0', why);
+}
+
+test('css: with no rule off the heading is as it was: its words wrap, and have no hover', () => {
+  const p = page({ css: true });
+  p.send(state({ needs: needs({ unreadable: 0 }) }));
+  asWithNoneOff(p, 'never one off');
+  p.send(state({ needs: needs({ off: OFF, unreadable: 0 }) }));
+  p.send(state({ needs: needs({ off: null, unreadable: 0 }) }));
+  asWithNoneOff(p, 'on again');
+});
+
+test('css: "1 rule off" is dim as the words before it; a narrow side bar cuts those first, whole on hover', () => {
+  const p = page({ css: true }); p.send(state({ needs: needs({ off: OFF, unreadable: 0 }) }));
+  const { css, head, line, off, name, tw } = heading(p);
+  const dim = (e) => ['fontWeight', 'fontSize', 'color'].map((x) => css(e, x));
+  assert.deepStrictEqual(dim(off), dim(line));
+  assert.deepStrictEqual(dim(off).slice(0, 2), ['normal', '11px']);
+  assert.deepStrictEqual([head.classList.contains('short'), line.title], [true, '1 · Last checked 05:40']);
+  assert.deepStrictEqual(['minWidth', 'overflow', 'textOverflow'].map((x) => css(line, x)), ['0px', 'hidden', 'ellipsis']);
+  // the arrow and the name don't shrink, the words give way long before "1 rule off", and the heading doesn't wrap
+  assert.deepStrictEqual([tw, name, line].map((e) => css(e, 'flexShrink')), ['0', '0', '1000']);
+  assert.notStrictEqual(css(off, 'flexShrink'), '0');
+  const laid = [css(head, 'whiteSpace'), css(head, 'display'), css(name, 'flexGrow')];
+  assert.deepStrictEqual(laid, ['nowrap', 'flex', '1']);
+});
+
+test("css: words that say a rule can't be read are never cut: they wrap, \"1 rule off\" after them", () => {
+  const p = page({ css: true });
+  const words = "1 · Last checked 05:40; a rule can't be read";
+  p.send(state({ needs: needs({ off: OFF, line: words, unreadable: 1 }) }));
+  asWithNoneOff(p, "a rule can't be read");
+  const { css, line, off } = heading(p);
+  const shown = [line.textContent, off.hidden, off.textContent, off.title];
+  assert.deepStrictEqual(shown, [words, false, '1 rule off', OFF.hover]);
+  assert.strictEqual(css(line, 'flexShrink'), '1000', 'they give way first all the same');
 });
 
 test('All folders control renders folders and picking posts show', () => {
@@ -129,7 +250,8 @@ test('rows: four parts, avatar, open, clear only when clearable', () => {
 });
 
 test('no unread styling', () => {
-  assert.ok(!/unread/.test(CSS) && !/unread/.test(SCRIPT));
+  // an unread email is meant: the page's `needs.unreadable`, a rule's file that can't be read, is not one
+  assert.ok(!/unread(?!able)/.test(CSS) && !/unread(?!able)/.test(SCRIPT));
   assert.ok(!/font-weight:\s*(bold|[6-9]00)/.test(/\.row[^{]*\{[^}]*\}/.exec(CSS) ? CSS.match(/\.row[^{]*\{[^}]*\}/g).join('') : ''));
 });
 
@@ -327,7 +449,7 @@ test('Not for you: Needs me posts the thread and the email its row was shown for
   const n = p.posted.length;
   click(p.w, r.querySelector('button.needs-me'));
   click(p.w, r.querySelector('button.clear'));
-  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'needsMe', id: 'f2', emailId: 'e2' }, { type: 'clear', id: 'f2' }]);
+  assert.deepStrictEqual(p.posted.slice(n), [{ type: 'needsMe', id: 'f2', emailId: 'e2' }, { type: 'clear', id: 'f2', emailId: 'e2' }]);
   click(p.w, r);
   assert.deepStrictEqual(p.posted.at(-1), { type: 'open', id: 'f2' });
 });

@@ -333,6 +333,76 @@ assert.deepStrictEqual([$('title').textContent, ways().length, shown($('addName'
 field('addName', 'Fresh'); $('addCodexBedrockBtn').click();
 assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Fresh', vendor: 'codex', way: 'bedrock', force: false });
 
+// ---- the Label box (note 232): a Claude sign-in's, which the host says by sending `label`, the one the profile has
+const LABEL_ABOUT = 'Accounts with the same label make a group. Leave it empty for none.';
+const labelBox = () => [shown($('addLabelBox')), $('addLabel').value];
+// Add a Profile: in the Claude sign-in's section, under Account email, above its buttons
+host({ type: 'state', state: ADD({ label: '' }) });
+assert.deepStrictEqual([labelBox(), d.querySelector('label[for="addLabel"]').textContent, $('addLabelBox').querySelector('p').textContent, $('addLabel').maxLength], [[true, ''], 'Label', LABEL_ABOUT, 40]);
+assert.deepStrictEqual([$('addLabelBox').closest('.way').dataset.way, $('addLabelBox').previousElementSibling.id, $('addLabelBox').nextElementSibling.contains($('addSignIn'))], ['signIn', 'addAccountBox', true]);
+field('addName', 'Third'); field('addAccount', 'third@example.com'); field('addLabel', ' personal ');
+$('addSignIn').click();
+assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Third', vendor: 'claude', way: 'signIn', account: 'third@example.com', label: 'personal' });
+// no other way has one
+$('addApiKeyBtn').click(); assert.strictEqual('label' in out.pop(), false);
+$('addChatgptBtn').click(); assert.strictEqual('label' in out.pop(), false);
+host({ type: 'added', way: 'signIn', text: 'Added Third.' });
+assert.deepStrictEqual(labelBox(), [true, ''], 'emptied with the form');
+// what the host sends meanwhile leaves the focus in it
+$('addLabel').focus(); host({ type: 'state', state: ADD({ label: '' }) });
+assert.strictEqual(d.activeElement, $('addLabel'));
+host({ type: 'state', state: ADD({ label: '', claudeDirFree: true, claudeLogin: 'first@example.com' }) });
+field('addName', 'Mine'); field('addLabel', 'personal'); $('addUseLogin').click();
+assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Mine', vendor: 'claude', way: 'signIn', useLogin: true, label: 'personal' });
+// with no sign-in to be had here, no box for one
+host({ type: 'state', state: ADD({ label: '', ownFolders: false }) });
+assert.strictEqual(shown($('addLabelBox')), false);
+host({ type: 'state', state: ADD({ label: '', ownFolders: false, claudeDirFree: true, claudeLogin: 'first@example.com' }) });
+assert.strictEqual(shown($('addLabelBox')), true, 'Use This Login alone takes it');
+// Change a Profile: under the name and icon, filled with the profile's; the box it was added with is emptied
+const SIGN_IN_EDIT = (more) => ADD({ edit: Object.assign({ id: 'p-1', name: 'Work', vendor: 'claude', way: 'signIn', section: 'line', line: LINE }, more), icons: TILES, icon: 'claude' });
+field('addLabel', 'typed in Add');
+host({ type: 'state', state: SIGN_IN_EDIT({ label: 'personal' }) });
+assert.deepStrictEqual([labelBox(), $('addLabelBox').closest('.way'), $('addLabelBox').previousElementSibling.id], [[true, 'personal'], null, 'addIconBox']);
+assert($('addLabelBox').compareDocumentPosition(d.querySelector('#add section.way')) & AFTER, 'above the way\'s form');
+field('addLabel', ' Work '); $('addLineBtn').click();
+assert.deepStrictEqual(out.pop(), { type: 'addProfile', name: 'Work', vendor: 'claude', way: 'signIn', label: 'Work', edit: 'p-1' });
+host({ type: 'state', state: SIGN_IN_EDIT({ label: 'Work' }) });
+host({ type: 'added', way: 'line', text: 'Saved Work.' });
+assert.deepStrictEqual(labelBox(), [true, 'Work'], 'as it was kept');
+field('addLabel', ''); $('addLineBtn').click();
+assert.strictEqual(out.pop().label, '', 'emptied: sent, to take the label off');
+// a box the user left as it was filled sends none: the label may have been changed elsewhere since
+host({ type: 'state', state: SIGN_IN_EDIT({ label: 'personal' }) });
+field('addName', 'Work 3'); $('addLineBtn').click();
+assert.strictEqual('label' in out.pop(), false, 'untouched');
+field('addLabel', 'other'); field('addLabel', ' personal '); $('addLineBtn').click();
+assert.strictEqual('label' in out.pop(), false, 'typed back to what it was');
+field('addLabel', 'other'); $('addLineBtn').click();
+assert.strictEqual(out.pop().label, 'other', 'typed over');
+// a profile with a box is said to have one, and the box says what its words are about
+assert.deepStrictEqual([$('addAbout').textContent, $('addLabel').getAttribute('aria-describedby'), $('addLabelAbout').textContent], ['Change its name, its icon or its label.', 'addLabelAbout', LABEL_ABOUT]);
+host({ type: 'state', state: SIGN_IN_EDIT({}) });
+assert.strictEqual($('addAbout').textContent, 'Change its name, or its icon.');
+// one that can't have a label (a gateway, ChatGPT, the company's), and one gone: no box, and none sent
+host({ type: 'state', state: ADD({ edit: GW_EDIT }) });
+assert.deepStrictEqual(labelBox(), [false, '']);
+$('addGatewayBtn').click(); assert.strictEqual('label' in out.pop(), false);
+host({ type: 'state', state: SIGN_IN_EDIT({}) });
+$('addLineBtn').click(); assert.deepStrictEqual([shown($('addLabelBox')), 'label' in out.pop()], [false, false]);
+host({ type: 'state', state: SIGN_IN_EDIT({ label: 'personal' }) });
+host({ type: 'state', state: ADD({ edit: { id: 'p-1', gone: true } }) });
+assert.strictEqual(shown($('addLabelBox')), false);
+// and back to Add: in the sign-in's section again, empty
+host({ type: 'state', state: ADD({ label: '' }) });
+assert.deepStrictEqual([labelBox(), $('addLabelBox').closest('.way').dataset.way], [[true, ''], 'signIn']);
+// what Change… was filled with is nothing to Add: the same label typed there is sent
+field('addName', 'Again'); field('addLabel', 'personal'); $('addSignIn').click();
+assert.strictEqual(out.pop().label, 'personal');
+// an Add told of no label shows none
+host({ type: 'state', state: ADD() });
+assert.strictEqual(shown($('addLabelBox')), false);
+
 // back in Connect Claude's own mode: its four ways and its title
 host({ type: 'state', state: state() });
 assert.deepStrictEqual([$('title').textContent, ways()], ['Connect Claude', ['gateway', 'subscription', 'apiKey', 'bedrock']]);

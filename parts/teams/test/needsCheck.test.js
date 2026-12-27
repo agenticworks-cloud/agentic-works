@@ -39,6 +39,15 @@ test('show writes nothing, and shows the folder only when it names that account'
   assert.deepStrictEqual([t.view().count, t.store.accountId()], [0, 'me']);
 });
 
+test("a channel's row has the name the teams list gives it now, though its record keeps an older one", () => {
+  const t = setup({ channelName: () => 'Acme › Ops' });
+  t.n.signedIn('me');
+  t.other.put({ key: 'channel:T/C', kind: 'channel', id: 'C', teamId: 'T', name: 'Acme › General', hidden: false,
+    mention: { id: 'p1', postId: 'p1', time: '2026-11-17T11:00:00Z', from: 'Ben Doe', text: 'x', tip: 'x' } });
+  t.n.render();
+  assert.deepStrictEqual(t.view().rows.map((r) => r.name), ['Acme › Ops']);
+});
+
 test('hide keeps the records; signedOut empties the folder', () => {
   const t = setup();
   t.n.signedIn('me'); t.other.put(REC); t.n.render();
@@ -819,4 +828,175 @@ test('missed: an @mention that his own rule had let go was known, so a Clear ove
   assert.deepStrictEqual([missed(over()), missed(over({ verdict: null }))], [false, true]);
   const t = over();
   assert.deepStrictEqual([missed(t, [say('late', '11:10')]), upAt(t)], [true, [hm('11:10')]], 'one after it');
+});
+
+// ---- the switches of its rules (note 613)
+/** A check with the rules in `off` off, which a test changes; its account signed in, and a counts folder. */
+function switched(o = {}) {
+  const off = new Set(), counts = mkCounts();
+  const t = setup(Object.assign({ off: () => off, counts }, o));
+  t.n.signedIn('me');
+  return Object.assign(t, { off, counts });
+}
+const recordFiles = (t) => fs.readdirSync(t.dir, { recursive: true }).map((f) => path.join(t.dir, f)).filter((f) => fs.statSync(f).isFile())
+  .map((f) => `${f}\n${fs.readFileSync(f, 'utf8')}`).join('\n');
+const OPS = { key: 'chat:g', kind: 'group', id: 'g', name: 'Ops', hidden: false,
+  mention: fact('g1', '2026-11-17T09:00:00Z'), theirs: fact('g2', '2026-11-17T10:00:00Z') };
+const NINE = OPS.mention.time, TEN = OPS.theirs.time;
+
+test('a rule off takes its row, the count, the badge and its run, and leaves the record as it was; on again, the row is back', () => {
+  const t = switched();
+  t.other.put(REC); t.n.render();
+  const before = recordFiles(t);
+  assert.strictEqual(t.n.tldrWanted().length, 1);
+  t.off.add('oneOnOne'); t.n.render();
+  assert.deepStrictEqual([t.view().rows, t.view().count, t.view().badge, t.n.tldrWanted()], [[], 0, { value: 0, tooltip: '' }, []]);
+  assert.strictEqual(recordFiles(t), before);
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual([t.view().rows.map((r) => r.key), t.view().count], [['chat:d'], 1]);
+  assert.strictEqual(recordFiles(t), before);
+});
+
+test('what a switch hides counts as neither cleared nor answered', () => {
+  const t = switched();
+  t.other.put(REC); t.n.render();
+  t.off.add('oneOnOne'); t.n.render();
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual(Object.keys(Object.assign({}, ...Object.values(t.counts.read()))), ['teams.oneOnOne.in']);
+});
+
+test('Clear on a row whose rule has just gone off', () => {
+  const t = switched();
+  t.other.put(REC); t.n.render();
+  t.off.add('oneOnOne');   // the row is drawn, and its switch goes before the click
+  t.n.clear('chat:d', REC.theirs.time);
+  assert.strictEqual(t.store.get('chat:d').cleared, REC.theirs.time);
+  t.other.put({ key: 'chat:d', theirs: fact('m2', '2026-11-17T11:30:00Z') });
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual(t.view().rows.map((r) => r.at), ['2026-11-17T11:30:00Z']);
+});
+
+test("Clear on a row whose rule has just gone off takes what a moment before it would have: the plain messages the chat's line showed", () => {
+  for (const mentionsOnly of [true, false]) {
+    const t = switched({ lineShown: () => TEN, mentionsOnly: () => mentionsOnly });
+    t.other.put(OPS); t.n.render();
+    t.off.add('groupMention');
+    t.n.clear('chat:g', NINE);
+    assert.strictEqual(t.store.get('chat:g').cleared, TEN, `mentions only: ${mentionsOnly}`);
+    t.off.clear(); t.n.render();
+    assert.deepStrictEqual(t.view().rows, []);
+  }
+});
+
+test('Clear on a row whose rule has just gone off takes a mention found under an earlier Clear', () => {
+  const t = switched();
+  t.other.put(Object.assign({}, OPS, { theirs: OPS.mention, cleared: TEN, missed: { id: 'g1', cleared: TEN } })); t.n.render();
+  assert.deepStrictEqual(t.view().rows.map((r) => r.at), [NINE]);
+  t.off.add('groupMention');
+  t.n.clear('chat:g', NINE);
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual([t.view().rows, t.store.get('chat:g').missed], [[], null]);
+});
+
+test('Clear on a visible row takes what a switch hides before it, and leaves what came after, which is the row once its rule is on again', () => {
+  const t = switched({ mentionsOnly: () => false });
+  t.off.add('groupMention');
+  t.other.put(OPS); t.n.render();
+  assert.deepStrictEqual(t.view().rows.map((r) => [r.mention, r.at]), [[false, TEN]]);
+  t.n.clear('chat:g', TEN);
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual(t.view().rows, [], 'the mention came before it');
+  const later = '2026-11-17T11:00:00Z';
+  t.off.add('groupMention');
+  t.other.put({ key: 'chat:g', mention: fact('g3', later), theirs: fact('g3', later), read: later }); t.n.render();
+  assert.deepStrictEqual(t.view().rows, []);
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual(t.view().rows.map((r) => [r.mention, r.at]), [[true, later]]);
+});
+
+test('Clear on the row of a later message takes a mention found under an earlier Clear, which its switch hides', () => {
+  const t = switched({ mentionsOnly: () => false });
+  t.off.add('groupMention');
+  t.other.put(Object.assign({}, OPS, { cleared: '2026-11-17T11:00:00Z', missed: { id: 'g1', cleared: '2026-11-17T11:00:00Z' } })); t.n.render();
+  assert.deepStrictEqual(t.view().rows.map((r) => [r.mention, r.at]), [[false, TEN]]);
+  t.n.clear('chat:g', TEN);
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual(t.view().rows, []);
+});
+
+test('tldrWanted with the @mentions off and every new message on: a run is the one there would be with them on', () => {
+  const t = switched({ mentionsOnly: () => false });
+  t.off.add('groupMention');
+  t.other.put(OPS);   // a plain message after the mention, which still waits
+  t.other.put(Object.assign({}, OPS, { key: 'chat:h', id: 'h', theirs: OPS.mention }));
+  t.other.put({ key: 'chat:n', kind: 'group', id: 'n', name: 'Plans', hidden: false, theirs: fact('n1', TEN) });   // no mention
+  assert.deepStrictEqual(t.n.tldrWanted().map((i) => [i.key, i.reasonId, i.at, i.rule]).sort(),
+    [['chat:g', 'g1', NINE, 'groupMention'], ['chat:h', 'g1', NINE, 'groupMention'], ['chat:n', 'n1', TEN, 'groupNew']]);
+});
+
+test('tldrWanted: a conversation with no row by the switches is wanted for nothing', () => {
+  let every = false;
+  const t = switched({ mentionsOnly: () => !every });
+  t.other.put(OPS); t.other.put(REC);
+  t.other.put({ key: 'channel:T/C', kind: 'channel', id: 'C', teamId: 'T', mention: fact('c1', NINE, { postId: 'p0' }) });
+  const wanted = (...rules) => { t.off.clear(); for (const r of rules) t.off.add(r); return t.n.tldrWanted().map((i) => i.key).sort(); };
+  const all = ['channel:T/C', 'chat:d', 'chat:g'];
+  assert.deepStrictEqual(wanted(), all);
+  assert.deepStrictEqual(wanted('groupMention'), ['channel:T/C', 'chat:d'], 'mentions only: no group row');
+  assert.deepStrictEqual(wanted('oneOnOne'), ['channel:T/C', 'chat:g']);
+  assert.deepStrictEqual(wanted('channelMention'), ['chat:d', 'chat:g']);
+  every = true;
+  assert.deepStrictEqual(wanted('groupMention'), all, 'the chat has a row for its new message');
+});
+
+test('what he reads in a group chat while its @mentions are off is written as done, as with them on', () => {
+  const t = switched({ foldOn: () => true });
+  t.off.add('groupMention');
+  t.other.put(Object.assign({}, OPS, { theirs: OPS.mention, read: NINE, verdict: NO(NINE) })); t.n.render();
+  assert.strictEqual(t.store.get('chat:g').done, NINE);
+});
+
+test('with the @mentions off and every new message on, Clear, Needs me and Clear all go by the row that shows', () => {
+  const show = () => {
+    const t = switched({ mentionsOnly: () => false, foldOn: () => true, lineShown: () => '2026-11-17T10:30:00Z' });
+    t.off.add('groupMention');
+    t.other.put(Object.assign({}, OPS, { verdict: NO(TEN) })); t.n.render();
+    assert.deepStrictEqual(t.view().folded.map((r) => [r.key, r.at]), [['chat:g', TEN]]);
+    return t;
+  };
+  const a = show(); a.n.clear('chat:g', TEN);
+  assert.strictEqual(a.store.get('chat:g').cleared, TEN);
+  const b = show(); b.n.needsMe('chat:g', TEN);
+  assert.strictEqual(b.store.get('chat:g').held, TEN);
+  const c = show();
+  assert.deepStrictEqual(c.n.clearAll([{ key: 'chat:g', at: TEN }]), ['chat:g']);
+});
+
+test("Needs me and Clear all don't act on a row whose rule has just gone off", () => {
+  const t = switched({ foldOn: () => true });
+  t.other.put(Object.assign({}, OPS, { theirs: OPS.mention, verdict: NO(NINE) })); t.n.render();
+  assert.strictEqual(t.view().folded.length, 1);
+  t.off.add('groupMention');
+  t.n.needsMe('chat:g', NINE);
+  assert.deepStrictEqual(t.n.clearAll([{ key: 'chat:g', at: NINE }]), []);
+  const r = t.store.get('chat:g');
+  assert.deepStrictEqual([!!r.held, !!r.cleared], [false, false]);
+});
+
+test('what he reads while the rule is off is written as done, as with it on', () => {
+  const t = switched({ foldOn: () => true });
+  t.off.add('oneOnOne');
+  t.other.put(Object.assign({}, KIM, { read: KIM.theirs.time, verdict: NO(KIM.theirs.time) })); t.n.render();
+  assert.strictEqual(t.store.get('chat:k').done, KIM.theirs.time);
+  t.off.clear(); t.n.render();
+  assert.deepStrictEqual([t.view().rows, t.view().folded], [[], []]);
+});
+
+test('the checks go on: a channel whose mentions are off is checked as with them on', () => {
+  const t = switched();
+  t.other.put({ key: 'channel:T/C', kind: 'channel', id: 'C', teamId: 'T', mention: fact('c1', NINE, { postId: 'p0' }) });
+  const on = t.n.channelsToCheck();
+  assert.strictEqual(on.length, 1);
+  t.off.add('channelMention'); t.n.render();
+  assert.deepStrictEqual([t.view().rows, t.n.channelsToCheck()], [[], on]);
 });

@@ -27,7 +27,15 @@ chirp is not made by or affiliated with Microsoft.
   Chats or in Teams and Channels. The
   switch is in the Teams view's `…` menu: **Count Every New Message** and
   **Count Mentions Only** (the setting `teams.needsYou.mentionsOnly`, on
-  by default). The design: [note 620](../../docs/notes/620-needs-you.teams.md).
+  by default). Each of the other rules has a setting too, on by default:
+  `teams.needsYou.oneToOne`, `.groupMentions` and `.channelMentions`. One
+  that is off takes its rows out of Needs you, and nothing is marked read
+  or cleared; the heading says how many are off. With the @mentions off,
+  a mention counts as any new message does where every new message
+  counts, and **Count Mentions Only** switches them on again. All four
+  are switches in the Rules tab of AI: Sessions as well.
+  The design: [note 620](../../docs/notes/620-needs-you.teams.md) and
+  [note 613](../../docs/notes/613-needs-you.rule-switches.md).
 - **Chat tabs:** messages as in Teams, with a message box. Enter sends,
   Shift+Enter adds a new line, and typing `@` offers the chat's members.
   Opening a chat marks it read in Teams, and so do new messages in the

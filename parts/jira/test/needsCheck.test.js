@@ -78,9 +78,12 @@ function setup(o = {}) {
   const views = []; const logs = [];
   let confOn = o.confOn !== undefined ? o.confOn : true;
   const onView = (v) => { views.push(v); if (o.onView) o.onView(v); };
-  const check = createNeedsCheck({ store, now: () => NOW, log: (e) => logs.push(e), onView, confluenceOn: () => confOn, counts: o.counts || null });
+  let offNow = new Set(o.off);
+  const check = createNeedsCheck({ store, now: () => NOW, log: (e) => logs.push(e), onView, confluenceOn: () => confOn, off: () => offNow,
+    counts: o.counts || null });
   check.show(ME);
-  const s = { dir, store, check, views, logs, last: () => views[views.length - 1], setConf: (v) => { confOn = v; } };
+  const s = { dir, store, check, views, logs, last: () => views[views.length - 1], setConf: (v) => { confOn = v; },
+    switchOff: (...rules) => { offNow = new Set(rules); check.render(); } };
   made.push(s);
   return s;
 }
@@ -223,7 +226,7 @@ test('the description search refused with 400 is skipped and the rest still run'
   s.logsExpected = true;
 });
 
-test('a 429 stops the poll, leaves polled.json and records as they were, and rethrows', async () => {
+test('a 429 stops the poll, leaves read.json and records as they were, and rethrows', async () => {
   const s = setup();
   const tickets = { 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) };
   await s.check.poll({ api: jira(tickets), conf: confluence(), meId: ME, alive });
@@ -1532,6 +1535,65 @@ test('each span is at most 7 days back; the comments search reads newest first, 
   assert.deepStrictEqual(s.store.polled(), { at: tenDays + 2 * MIN, confAt: tenDays });
 });
 
+const reach = (q) => Number(/"-(-?\d+)m"/.exec(q)[1]);   // how many minutes back a search reads
+test("a poll doesn't go on from a since later than now, which a clock that was ahead left, but from the look-back's start", async () => {
+  const s = setup();
+  const tickets = {};
+  const read = async (conf = confluence()) => {
+    const api = jira(tickets);
+    await s.check.poll({ api, conf, meId: ME, alive });
+    return [api.jql[0], conf.cql.find((q) => q.startsWith('mention'))].map(reach);
+  };
+  const week = Math.ceil(LOOK_BACK_MS / MIN) + 1;
+  assert.deepStrictEqual(await read(), [week, week], 'the first');
+  assert.deepStrictEqual(await read(), [2, 2]);
+  s.store.setPolled({ at: T0 + 480 * MIN, confAt: T0 + 480 * MIN });
+  tickets['ACME-1'] = ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] });
+  assert.deepStrictEqual(await read(), [week, week]);
+  assert.deepStrictEqual([s.last().count, s.store.polled()], [1, { at: T0, confAt: T0 }], 'put right');
+  // two windows' clocks can be up to a minute apart: that is no such since
+  s.store.setPolled({ at: T0 + MIN, confAt: T0 + MIN });
+  assert.deepStrictEqual(await read(), [1, 1]);
+  s.store.setPolled({ at: T0 + MIN + 1, confAt: T0 + MIN + 1 });
+  assert.deepStrictEqual(await read(), [week, week]);
+});
+
+test("nor from a look-back's start that a clock that was ahead left: what others wrote before then is a row, on a ticket and on a page", async () => {
+  const s = setup();
+  s.store.account(ME);
+  s.store.start(T0 + 2 * 24 * 60 * MIN);   // 7 days before a clock 9 days ahead
+  const tickets = { 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) };
+  const conf = confluence({ search: (q) => (q.startsWith('mention') ? [mentionHit('k1')] : []), pages: { p1: [onPage('k1', ben, -20, asksHim)] } });
+  await s.check.poll({ api: jira(tickets), conf, meId: ME, alive });
+  assert.deepStrictEqual(s.last().rows.map((r) => [r.key, r.time]), [['jira:ACME-1', at(-10)], ['conf:p1', at(-20)]]);
+  assert.strictEqual(s.store.since(), T0 - LOOK_BACK_MS, 'put right');
+});
+
+test("a clock set forward just before a poll began, as its first answer tells: the next one goes on from that answer, however long the rest took", async () => {
+  const s = setup();
+  await s.check.poll({ api: jira({}), conf: confluence(), meId: ME, alive });
+  // two minutes later, by a clock another two ahead; then five minutes for one ticket's comments
+  NOW = T0 + 4 * MIN;
+  let told = false;
+  const hits = (q) => { if (!told) { told = true; NOW = T0 + 2 * MIN; } return q.startsWith('comment ~') ? ['ACME-1'] : []; };
+  const api = jira({ 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, 1)] }) }, { hits, onComments: () => { NOW += 5 * MIN; } });
+  await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(s.store.polled(), { at: T0 + 2 * MIN, confAt: T0 + 2 * MIN });
+});
+
+test('every search of a poll reaches back to the same moment, however long the reads between them take', async () => {
+  const { dir, store, check } = setup();
+  await check.poll({ api: jira({}), conf: confluence(), meId: ME, alive });
+  // another window's, which has his pages to look up first
+  const s = setup({ dir, now: T0 + 2 * MIN });
+  const slow = ticket('ACME-1', { comments: [mentioning('c1', ben, 1)] });
+  const api = jira({ 'ACME-1': slow }, { onComments: () => { NOW += 5 * MIN; } }), conf = confluence({ search: () => { NOW += 3 * MIN; } });
+  await s.check.poll({ api, conf, meId: ME, alive });
+  assert.deepStrictEqual(api.jql.map(reach), [4, 9, 9, 9, 9, 9]);
+  assert.deepStrictEqual([conf.cql.length, ...conf.cql.slice(-2).map(reach)], [3, 12, 15]);
+  assert.deepStrictEqual(store.polled(), { at: T0 + 2 * MIN, confAt: T0 + 2 * MIN }, 'and the next goes on from its start');
+});
+
 test('an assignment row leaves when someone else assigns the ticket away, at the sweep', async () => {
   const s = setup();
   const carl = person('acc-carl', 'Carl Doe');
@@ -1672,4 +1734,112 @@ test('watched does nothing once alive() is false or the folder is another accoun
   await s.check.watched({ api, meId: ME, alive });
   assert.strictEqual(s.logs.length, 1);
   assert.deepStrictEqual(counts.list, []);
+});
+
+// ---- the switches (note 613): a rule off takes its rows out of the view, and nothing else
+/** A ticket whose mention of him his status change came after, with no comment: a row, though he has moved since. */
+const movedAfter = () => ticket('ACME-1', { comments: [mentioning('c1', ben, -10)],
+  changelog: [{ id: 'h1', author: me, created: at(-5), items: [{ field: 'status', from: '1', to: '3' }] }] });
+const drawnAs = (s) => s.last().rows.map((r) => [r.why, r.time]);
+
+test('a rule off takes its rows and leaves the records', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts });
+  await s.check.poll({ api: jira({ 'ACME-1': movedAfter() }), conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(drawnAs(s), [['mention', at(-10)]]);
+  const kept = files(s.dir);
+  counts.list.length = 0;
+  s.switchOff('mentions');
+  assert.deepStrictEqual([s.last().count, s.last().badge.value], [0, 0]);
+  s.check.render();
+  assert.deepStrictEqual(counts.list, [], 'neither cleared nor answered, at that render or the next');
+  s.switchOff();
+  assert.deepStrictEqual(drawnAs(s), [['mention', at(-10)]]);
+  assert.deepStrictEqual(counts.list, [['jira.mention.in', `jira:ACME-1|${at(-10)}`]]);
+  assert.deepStrictEqual(files(s.dir), kept, 'the same bytes');
+});
+
+test('a rule on again that puts a newer reason in front counts the row it replaces as neither', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts, off: ['assigned'] });
+  const t = movedAfter();
+  t.issue = Object.assign({}, t.issue, { assignee: me });
+  t.changelog.push({ id: 'h2', author: ana, created: at(-3), items: [{ field: 'assignee', from: null, to: ME }] });
+  await s.check.poll({ api: jira({ 'ACME-1': t }), conf: confluence(), meId: ME, alive });
+  assert.deepStrictEqual(drawnAs(s), [['mention', at(-10)]]);
+  counts.list.length = 0;
+  s.switchOff();
+  assert.deepStrictEqual(drawnAs(s), [['assigned', at(-3)]]);
+  assert.deepStrictEqual(counts.list, [['jira.assigned.in', `jira:ACME-1|${at(-3)}`]]);
+});
+
+test('one rule off for another, as many off as before, counts the row that left as neither', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts, off: ['reported', 'assigned'] });
+  const t = movedAfter();
+  t.issue = Object.assign({}, t.issue, { assignee: me });
+  t.changelog.push({ id: 'h2', author: ana, created: at(-3), items: [{ field: 'assignee', from: null, to: ME }] });
+  await s.check.poll({ api: jira({ 'ACME-1': t }), conf: confluence(), meId: ME, alive });
+  counts.list.length = 0;
+  s.switchOff('reported', 'mentions');
+  assert.deepStrictEqual(counts.list, [['jira.assigned.in', `jira:ACME-1|${at(-3)}`]]);
+});
+
+test('the render after a switch counts as before: a row answered then is counted', async () => {
+  const counts = fakeCounts();
+  const s = setup({ counts });
+  await s.check.poll({ api: jira({ 'ACME-1': movedAfter() }), conf: confluence(), meId: ME, alive });
+  s.switchOff('assigned');
+  counts.list.length = 0;
+  s.check.answered('jira', 'ACME-1', { comment: true });
+  assert.deepStrictEqual(counts.list, [['jira.mention.answered', `jira:ACME-1|${at(-10)}`]]);
+});
+
+test('the sweep still reads a ticket whose row is hidden', async () => {
+  const reads = [];
+  for (const off of [[], ['mentions']]) {
+    const s = setup();
+    const tickets = { 'ACME-1': movedAfter() };
+    await s.check.poll({ api: jira(tickets), conf: confluence(), meId: ME, alive });
+    s.switchOff(...off);
+    NOW = T0 + 15 * MIN;
+    const api = jira(tickets);
+    await s.check.sweep({ api, conf: confluence(), meId: ME, alive });
+    reads.push([api.reads, api.sinces]);
+  }
+  assert.deepStrictEqual(reads[0][0], ['ACME-1']);
+  assert.deepStrictEqual(reads[1], reads[0]);
+});
+
+test('Clear on a row whose rule has just gone off', async () => {
+  const s = setup();
+  const tickets = { 'ACME-1': ticket('ACME-1', { comments: [mentioning('c1', ben, -10)] }) };
+  await s.check.poll({ api: jira(tickets), conf: confluence(), meId: ME, alive });
+  s.switchOff('mentions');
+  s.check.clear('jira:ACME-1', at(-10));
+  assert.strictEqual(s.store.get('jira:ACME-1').clearedAt, at(-10));
+  tickets['ACME-1'].comments.push(mentioning('c2', ana, 1));
+  NOW = T0 + 2 * MIN;
+  await s.check.poll({ api: jira(tickets), conf: confluence(), meId: ME, alive });
+  assert.strictEqual(s.last().count, 0);
+  s.switchOff();
+  assert.deepStrictEqual(drawnAs(s), [['mention', at(1)]]);
+});
+
+test('Clear on a row goes as far as the row: what a switch hides before it goes too, and what came after it stays', async () => {
+  for (const [describedAt, back] of [[-20, []], [-5, [['mention', at(-5)]]]]) {
+    const s = setup({ off: ['mentions'] });
+    // his ticket, with Ben's comment, and a mention of him in the description, which is off
+    const t = ticket('ACME-1', { comments: [comment('c1', ben, -10)],
+      changelog: [{ id: 'h1', author: ana, created: at(describedAt), items: [{ field: 'description', from: null, to: null }] }] });
+    t.issue = Object.assign({}, t.issue, { assignee: me, description: doc(para(mention(ME))) });
+    const api = jira({ 'ACME-1': t }, { hits: (q) => (q.startsWith('assignee =') ? ['ACME-1'] : []) });
+    await s.check.poll({ api, conf: confluence(), meId: ME, alive });
+    assert.deepStrictEqual(drawnAs(s), [['comment', at(-10)]]);
+    const [row] = s.last().rows;
+    s.check.clear(row.key, row.upTo || row.time);   // what the page sends
+    assert.deepStrictEqual(drawnAs(s), []);
+    s.switchOff();
+    assert.deepStrictEqual(drawnAs(s), back, `described at ${describedAt}`);
+  }
 });

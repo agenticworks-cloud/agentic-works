@@ -614,8 +614,11 @@ console.log('PAGE OK');
   // the page itself, run as in its webview, with a document that keeps what is drawn as text
   {
     const fs = require('fs'), path = require('path'), vm = require('vm');
-    const posted = [], timers = new Map(), els = new Map(), winOn = {};
+    const posted = [], timers = new Map(), els = new Map(), winOn = {}, states = [];
     let n = 0;
+    // the folders on top (waiting.js), as they are but for the minute's tick, which would keep this test running
+    const W = require('../media/waiting.js');
+    const GannetWaiting = { attach: (o) => W.attach({ ...o, now: () => Date.parse('2026-03-03T00:00:00Z'), active: () => null, every: () => {} }) };
     const on = (heard) => (type, fn) => { (heard[type] = heard[type] || []).push(fn); };
     const el = (id) => {
       if (!els.has(id)) {
@@ -626,10 +629,10 @@ console.log('PAGE OK');
       return els.get(id);
     };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'page.js'), 'utf8'), {
-      window: { innerWidth: 300, addEventListener: on(winOn), GannetSelect: require('../media/select.js'), GannetDeleteBox: require('../media/deletebox.js') },
+      window: { innerWidth: 300, addEventListener: on(winOn), GannetSelect: require('../media/select.js'), GannetDeleteBox: require('../media/deletebox.js'), GannetWaiting },
       document: { getElementById: el, addEventListener() {}, activeElement: null }, CSS: { escape: (x) => x },
       setTimeout: (fn) => { timers.set(++n, fn); return n; }, clearTimeout: (id) => { timers.delete(id); },
-      acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), setState() {}, getState: () => undefined }),
+      acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), setState(s) { states.push(JSON.parse(JSON.stringify(s))); }, getState: () => ({ folds: { teams: true } }) }),
     });
     const tree = el('tree');
     const send = (m) => { for (const fn of winOn.message) fn({ data: m }); };
@@ -646,9 +649,34 @@ console.log('PAGE OK');
     const OWNER = { id: 'o:acme:acme', label: 'acme', hasChildren: true, expanded: true, contextValue: 'owner' };
     const list = () => { send({ type: 'rows', parent: null, rows: [OWNER] }); send({ type: 'rows', parent: OWNER.id, rows: [repo({ expanded: true }), { ...repo(), id: ID + '-ui', label: 'ui', git: { root: '/git/ui', rel: '' } }] });
       send({ type: 'rows', parent: ID, rows: [1, 2, 3].map((i) => ({ id: `${ID}/d:${i}`, label: 'f' + i, contextValue: 'disk-file' })) }); };
+    // Needs you and Review requests (note 512): drawn as the host says, a fold saved with the rest of the page's state
+    {
+      const w = el('waiting');
+      w.contains = () => false;
+      const pr = (number, more = {}) => ({ url: `https://github.com/acme/widgets/pull/${number}`, repo: 'acme/widgets', number, title: `Change ${number}`, author: 'Ben Doe', account: 'octo-dev', isDraft: false, at: '2026-03-01T00:00:00Z', ...more });
+      send({ type: 'waiting', view: { checked: true, needsYou: [pr(1, { why: 'asks your review', dot: 'ask', mark: 'm1' })], requests: { you: [pr(1)], teams: [pr(2)], bots: [], more: 0 }, notes: [] } });
+      assert.ok(w.hidden === false && w.innerHTML.includes('Change 1') && !w.innerHTML.includes('Change 2'), 'Review requests is folded at first');
+      w.heard.click[0]({ target: { closest: (q) => (q === '[data-fold]' ? { dataset: { fold: 'requests' } } : null) } });
+      assert.ok(w.innerHTML.includes('Change 2'), 'unfolded, with Your teams as the state had it');
+      assert.deepStrictEqual(states.at(-1).folds, { teams: true, requests: true });
+      posted.length = 0;
+      w.heard.click[0]({ target: { closest: (q) => (q === '.wrow' ? { dataset: { url: 'u1' } } : null) } });
+      assert.deepStrictEqual(posted, [{ type: 'waitingOpen', url: 'u1' }]);
+      send({ type: 'waiting', view: null });
+      assert.ok(w.hidden === true && w.innerHTML === '');
+    }
     const arrows = (html) => (html.match(/class="behind"/g) || []).length;
     list();
     assert.strictEqual(arrows(tree.innerHTML), 0);
+    // the folders on top drawn again move the tree under them, so what is pinned over it is looked at again
+    {
+      const rect = tree.getBoundingClientRect;
+      let looked = 0;
+      tree.getBoundingClientRect = () => { looked++; return rect(); };
+      send({ type: 'waiting', view: null });
+      tree.getBoundingClientRect = rect;
+      assert.strictEqual(looked, 1);
+    }
     // told of a copy, its row has it at the next frame, and no other; it is kept while the tree is listed again; a null
     // takes it away
     send({ type: 'behind', root: '/git/widgets', behind: behind() });
@@ -979,7 +1007,7 @@ console.log('SELECTED ROWS PAGE OK');
   const hides = does.filter((r) => decls(r.body).visibility === 'hidden'), shows = does.filter((r) => !hides.includes(r));
   assert.deepStrictEqual(hides.map((r) => r.sels), [['.row:hover .branch ~ .gbadge']], 'what a hover hides');
   assert.deepStrictEqual(shows.flatMap((r) => r.sels.filter((s) => s.includes(':hover'))).sort(),
-    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.row:hover .branch ~ .acts', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
+    ['.row:hover .acts', '.row:hover .acts ~ .gbadge', '.row:hover .branch ~ .acts', '.wrow:hover .wclear', '.ws:hover .acts', '.ws:hover .lead .act'], 'what a hover shows');
   for (const r of shows) {
     assert.ok(all.indexOf(r) < touch, 'after what it overrides');
     for (const s of r.sels.filter((x) => x.includes(':hover'))) {
@@ -991,6 +1019,9 @@ console.log('SELECTED ROWS PAGE OK');
   const on = (sel) => top.filter((r) => r.sels.includes(sel)).map((r) => decls(r.body));
   assert.ok(on('.row.selected .acts').some((d) => d.display === 'inline-flex'), 'the selected row shows its buttons');
   assert.ok(on('.row.selected .acts ~ .gbadge').some((d) => d['margin-left'] === '0'), 'its letter after them');
+  // the ✓ of a row of Needs you (note 512): only where the row is pointed at or has the focus
+  assert.ok(on('.act.wclear').some((d) => d.display === 'none'));
+  for (const sel of ['.wrow:hover .wclear', '.wrow:focus-within .wclear']) assert.ok(on(sel).some((d) => d.display === 'inline-flex'), sel);
   // a pinned parent (sticky scroll) still shows none, and so its letter or dot stays at the row's end, selected, hovered
   // or touched: its rule outweighs the ones that make room for the buttons
   assert.ok(on('#sticky .acts').some((d) => d.display === 'none !important'));

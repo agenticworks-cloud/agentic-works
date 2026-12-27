@@ -79,6 +79,11 @@ test('network failure is Offline', async () => {
   await assert.rejects(createGraph({ tokens: tokens(), fetch }).get('/me'), Offline);
 });
 
+test('an answer cut off while it is read is Offline too, whatever it began to say', async () => {
+  const cut = (status) => new Response(new ReadableStream({ start: (c) => c.error(new TypeError('terminated')) }), { status });
+  for (const status of [200, 201, 503]) await assert.rejects(createGraph({ tokens: tokens(), fetch: fakeFetch([cut(status)]) }).post('/x', {}), Offline, String(status));
+});
+
 test('getAll follows nextLink up to max', async () => {
   const fetch = fakeFetch([json(200, { value: [1, 2], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/next?p=2' }), json(200, { value: [3, 4], '@odata.nextLink': 'https://graph.microsoft.com/v1.0/next?p=3' }), json(200, { value: [5] })]);
   assert.deepStrictEqual(await createGraph({ tokens: tokens(), fetch }).getAll('/list', 3), [1, 2, 3]);
@@ -86,8 +91,38 @@ test('getAll follows nextLink up to max', async () => {
   assert.strictEqual(fetch.calls.length, 2);
 });
 
-// ---- bytes: an image or a file's content (design 310, "Images and files")
+// ---- the time it is at Graph (serverClock.js), which its messages' times are compared with
 const blob = (status, buf, headers) => new Response(buf, { status, headers });
+
+test("now is Graph's own time on a computer whose clock is off, from the Date of any answer; a download says nothing of it", async () => {
+  const AT = Date.parse('2026-11-18T16:00:00Z'), here = AT + 10 * 60000, date = new Date(AT).toUTCString();
+  const graph = (...answers) => createGraph({ tokens: tokens(), fetch: fakeFetch(answers), now: () => here });
+  assert.strictEqual(graph(json(200, {})).now(), here, "before its first answer, this computer's");
+  for (const status of [200, 201, 204, 400, 401, 403, 429, 503]) {
+    const g = graph(json(status, status === 204 ? null : {}, { date }));
+    await g.get('/me').catch(() => {});
+    assert.strictEqual(g.now(), AT, String(status));
+  }
+  const renewed = graph(json(401, {}), json(200, {}, { date }));
+  await renewed.get('/me');
+  assert.strictEqual(renewed.now(), AT, 'asked again with a new token');
+  // one that is right, however long an answer dated at its start takes
+  let clock = AT;
+  const slow = createGraph({ tokens: tokens(), fetch: async () => { clock += 20000; return json(200, {}, { date }); }, now: () => clock });
+  await slow.get('/me');
+  assert.strictEqual(slow.now(), clock, 'a slow answer');
+  // a file or an image can come from another host, dated as its copy there was made
+  for (const read of ['bytes', 'stream']) {
+    const file = () => blob(200, Buffer.from('x'), { date }), elsewhere = json(302, null, { location: 'https://files.example.com/x' });
+    for (const [from, ...answers] of [['Graph', file()], ['another host', elsewhere, file()]]) {
+      const g = graph(...answers);
+      await g[read]('/shares/u!x/driveItem/content');
+      assert.strictEqual(g.now(), here, `${read}, from ${from}`);
+    }
+  }
+});
+
+// ---- bytes: an image or a file's content (design 310, "Images and files")
 
 test('bytes: the body and its type, with the token', async () => {
   const fetch = fakeFetch([blob(200, Buffer.from('PNG!'), { 'content-type': 'image/png; charset=binary' })]);

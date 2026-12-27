@@ -553,6 +553,7 @@
   const S = window.GannetSelect;
   const saved = vscode.getState() || {};
   const openState = saved.open || {};          // id -> true/false, set by the user; else the row's own default
+  const folds = saved.folds || {};             // Needs you's and Review requests' folders, key -> whether open (waiting.js)
   let roots = [], kids = new Map(), byId = new Map(), asked = new Set(), loading = new Set(), wsItems = [], naming = null, rootsIn = false, wsIn = false, focus = saved.focus || null;
   // the Delete… box open: the host's box, the name typed, the lists opened in full; `fresh`: just opened, so it takes
   // the focus. `cancelled`: the box closed here, whose late news from the host is not drawn again
@@ -690,7 +691,7 @@
     for (const id of [...sel.ids, ...(sel.anchor != null ? [sel.anchor] : [])]) {
       for (let c = id; parents.has(c) && !chain.has(c); c = parents.get(c)) { chain.set(c, parents.get(c)); }
     }
-    vscode.setState({ open: openState, focus, sel, parents: [...chain] });
+    vscode.setState({ open: openState, focus, sel, parents: [...chain], folds });
   };
   const place = (id) => S.placeOfRow(id, byId, parents);
   // the rows of the GitHub tree as shown, and of each workspace's, in order
@@ -911,6 +912,7 @@
       if (changed && $query.value) queueFileSearch();
     }
     else if (m.type === 'fileSearchResults') drawSearchResults(m);
+    else if (m.type === 'waiting') waiting.show(m.view);
     else if (m.type === 'features') { features = { prs: m.prs !== false, agents: m.agents === true, connections: m.connections === true,
       git: m.git && typeof m.git === 'object' ? { colors: m.git.colors !== false, badges: m.git.badges !== false } : null }; render(); }
     else if (m.type === 'git') { if (m.map) gitMaps.set(m.root, m.map); else gitMaps.delete(m.root); gitDraw.ask(); }
@@ -1307,6 +1309,7 @@
     setTimeout(() => { if (naming && !$ws.contains(document.activeElement)) endNaming(); }, 0);
   });
 
+  const waiting = window.GannetWaiting.attach({ root: document.getElementById('waiting'), folds, save, post: (m) => vscode.postMessage(m), drawn: () => drawSticky() });
   render();   // Loading… at once
   vscode.postMessage({ type: 'ready' });
   vscode.postMessage({ type: 'selection', ids: sel.ids });   // what the saved state holds, once

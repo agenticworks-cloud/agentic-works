@@ -51,9 +51,10 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
  * @param o.mentionOver(hit, found)   whether a mention is over in Needs you, so that Mentions leaves it out (mentions.js)
  * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   where the open page tabs are kept (savedTabs.js), and its waits
  * @param o.signedOut()      whether he signed out, in any window
+ * @param o.now, o.clock     this computer's clock, and the site's (serverClock.js), which Confluence's answers tell too
  */
 function createConfluenceSide(o) {
-  const { vscode, s, me, store, cfg, sidebar, now, log } = o;
+  const { vscode, s, me, store, cfg, sidebar, now, clock, log } = o;
   const enabled = () => cfg('confluence.enabled', true) !== false;
   const siteUrl = () => { try { return s.auth ? s.auth.siteUrl() : ''; } catch (_) { return ''; } };
   const ready = () => !!(s.conf && s.conf.api && s.conf.available === true);
@@ -81,7 +82,7 @@ function createConfluenceSide(o) {
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     noConfluence: () => (s.running && s.conf ? s.conf.note : null), signedOut: o.signedOut, canRead: () => s.running && ready(),
     onShown: (pageId) => { if (s.conf && s.events) { s.conf.mentions.seenPage(pageId); saveEvents(); o.render(); } } });
-  const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now }, meId: () => me.accountId, over: o.mentionOver });
+  const newMentions = () => createMentions({ events: { conf: () => s.events.conf(), now: clock.now }, meId: () => me.accountId, over: o.mentionOver });
 
   // ---- stored choices
   const side = () => (enabled() && store.get('jay.side') === 'confluence' ? 'confluence' : 'jira');
@@ -182,7 +183,7 @@ function createConfluenceSide(o) {
       loading: { spaces: false, tree: false, mine: false }, treeSeq: 0, busy: new Set() };
     s.conf = c;
     if (access === 'none') { c.available = false; c.note = NOT_YET; return; }
-    c.api = createConfluence(createHttp({ auth, fetch: o.fetch, base: () => auth.wikiBaseUrl(), product: 'Confluence', unavailableOn401: true, replaced: o.replaced(auth) }), auth);
+    c.api = createConfluence(createHttp({ auth, fetch: o.fetch, base: () => auth.wikiBaseUrl(), product: 'Confluence', unavailableOn401: true, replaced: o.replaced(auth), now, clock }), auth);
   }
   /** Starts the probe; the other pollers start once it says Confluence is there. */
   function start() { if (s.conf && s.conf.api && s.conf.available === null) probePoller.start(); }
@@ -394,7 +395,7 @@ function createConfluenceSide(o) {
   function onSession(who) {
     const c = s.conf;
     if (!c || !c.api) return;
-    c.writer = createPageWriter({ confluence: c.api, meId: who.accountId, now });
+    c.writer = createPageWriter({ confluence: c.api, meId: who.accountId, now: clock.now });
     if (c.available === true) pages.resumeWaiting();
   }
 

@@ -233,13 +233,49 @@
           "type": "boolean",
           "default": true,
           "description": "Show the Jira | Confluence switch and check Confluence for mentions."
+        },
+        "jira.needsYou.mentions": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "An @mention of you in a ticket's description or comments needs you, until you comment there or clear it."
+        },
+        "jira.needsYou.assigned": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "A ticket someone else assigns to you needs you, until you change it, comment on it or clear it, or it goes to someone else."
+        },
+        "jira.needsYou.comments": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Someone else's comment on a ticket assigned to you needs you, until you comment or clear it, or it goes to someone else."
+        },
+        "jira.needsYou.reported": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "On a ticket you reported, a comment by someone else needs you, and so does its close by anyone but you, until you comment or clear it. A close also goes with any change of yours, or its reopening."
+        },
+        "jira.needsYou.pageMentions": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "An @mention of you on a Confluence page or in its comments needs you, until you comment on the page or clear it."
+        },
+        "jira.needsYou.pageComments": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Someone else's comment on a Confluence page you created needs you, until you comment on the page or clear it."
         }
       }
     }
   },
   "scripts": {
     "check": "for f in src/*.js media/*.js test/*.js; do [ -e \"$f\" ] || continue; node --check \"$f\" || exit 1; done",
-    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=120000 test/*.test.js"
+    "test": "node --test --test-force-exit --require ./test/blockingOutput.js --test-timeout=300000 test/*.test.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

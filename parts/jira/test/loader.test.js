@@ -398,6 +398,24 @@ test('member refresh with nothing changed asks only the updated-since search; af
   assert.strictEqual(full.fullAt, now());
 });
 
+test('a view loaded or refreshed later than now, once the clock was put back, is loaded in full: no search reads minus minutes', async () => {
+  for (const [table, period] of [[basicTable(), Q], [memberTable(), SPRINT]]) {
+    const now = clock(); const api = fakeApi(table);
+    const loader = createLoader({ api, cacheDir: tmp(), now });
+    let view = await loader.load({ project: 'DEMO', period, patterns: PATTERNS });
+    const all = api.calls.slice();
+    const refreshed = async () => { const n = api.calls.length; ({ view } = await loader.refresh(view, { patterns: PATTERNS })); return api.calls.slice(n); };
+    now.t -= 8 * 3600000;
+    assert.deepStrictEqual([await refreshed(), view.loadedAt, view.fullAt], [all, now(), now()]);
+    // back to between its last load in full and its last refresh
+    const changes = 'project = "DEMO" AND updated >= "-12m"'; table[changes] = [];
+    now.t += 10 * 60000;
+    assert.deepStrictEqual(await refreshed(), [changes]);
+    now.t -= 5 * 60000;
+    assert.deepStrictEqual([await refreshed(), view.loadedAt, view.fullAt], [all, now(), now()]);
+  }
+});
+
 test('member views keep no descriptions in the cache', async () => {
   const d = { type: 'doc', version: 1, content: [] };
   const table = memberTable();

@@ -11,6 +11,11 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   from a `noreply` address, through a list, marked as sent automatically, or a meeting invite), and you haven't
   replied or forwarded on its thread since it came, or cleared it. The first start looks back 7 days. Two emails on
   one thread count once.
+- **That rule has a switch,** in the Rules tab of AI: Sessions and as the setting `email.needsYou.toYou`, on by default.
+  Off, an email is in Needs you only when a rule you made with **Needs me** lets it in: a thread's row is its newest
+  such email, and Needs you's line says "1 rule off". The other rows leave, out of the badge and Not for you too, and no
+  TL;DR is made for them. Nothing is marked read or cleared, the checks go on, and on again, what still waits is back at
+  once ([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
 - **Needs me** shows when you hover a row in the Inbox, or a search's result that is in the Inbox, whose thread isn't
   in Needs you or Not for you, unless the email is yours, a draft or a meeting message. A click says what a rule would
   match, the sender's address and the subject, with **Add rule** and **Cancel**. **Add rule** puts the email in Needs
@@ -23,12 +28,15 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   can't be read") ([note 611](../../docs/notes/611-needs-you.your-own-rule.md)).
 - **The view** starts with **Needs you**, a section with its emails right under its line, as in Teams: each thread's
   sender, subject and first words, newest first, whatever folder the list below shows. Its line shows the count and
-  when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first.
-  With none, one line says "Checking…" before the first check, then "Nothing needs you." Below it, the quick links
-  Inbox and Sent Items and **All folders** pick what the list shows, the Inbox at first. Until a place's first emails
-  come back, the list says so: "Loading emails…", or "Searching…" for a search. Click a row to open its thread;
-  **Clear** (the ✓ when you hover a Needs you row, as in Teams and Jira; always there on a touch screen) is for done,
-  or not for you, and the row goes in every window.
+  when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first
+  and only while it has an email.
+  With none, one line says "Checking…" before the first check, then "Nothing needs you.", followed by what is switched
+  off, if anything. Below it, the quick links Inbox and Sent Items and **All folders** pick what the list shows, the
+  Inbox at first. Until a place's first emails come back, the list says so: "Loading emails…", or "Searching…" for a
+  search. Click a row to open its thread; **Clear** (the ✓ when you hover a Needs you row, as in Teams and Jira;
+  always there on a touch screen) is for done, or not for you, and the row goes in every window. It clears the
+  thread's emails up to the one the row shows, so one that came since stays; a thread's tab offers it only while the
+  thread has a row.
 - **The folders** are below it: Inbox, Sent Items, Drafts, Archive, Deleted Items and Junk Email, then your own, with
   the folders inside them. A folder starts closed. Opened, it shows its newest 25 threads, one row each, and
   **More…** adds 25 more. The Inbox shows its Focused emails, as Outlook does, with **Other** first inside it. A row
@@ -57,7 +65,8 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   are marked "Deleted", and those in Junk Email "Junk"; the reply box never answers a deleted one. **Ask**, in the
   footer and on each message, opens the thread's Claude chat. The reply box answers the newest email
   from a person, Reply all or Reply: Ctrl+Enter (Cmd+Enter on a Mac) sends, and Enter is a new line. A send whose
-  outcome is unknown is looked for on the thread before **Retry** sends it again.
+  outcome is unknown is looked for on the thread, for up to 2 minutes, before it is sent again: by itself, once, when
+  Microsoft was busy (a 503), and else by **Retry**.
 - **Email never changes your mailbox**, but by sending a reply: it marks nothing read, and moves or deletes nothing.
 - **In place of the list**, when it can't check, a line says why, with a button: **Sign in to Microsoft**, **Allow
   mail**, **Switch Teams on** or **Try again**; no folders show then.
@@ -84,10 +93,11 @@ after claiming the thread in `~/.config/agentic-works/email/claims/`, which Sign
 Agents part makes at most 100 runs a day, Email's and Teams' together
 ([note 610](../../docs/notes/610-needs-you.rules.md)). `~/.cache/agentic-works/needs-you.email` lists the threads in
 Needs you now, each with its TL;DR, for an agent asked "what needs me?"; it goes with the copies, and when that setting
-is turned off ([note 630](../../docs/notes/630-needs-you.ready-ahead.md)).
+is turned off ([note 630](../../docs/notes/630-needs-you.ready-ahead.md)). While the rule is switched off, the list
+has a line "# Switched off: email to you from a person".
 
 With the Agents part's `agents.needsYouFilter.enabled` on too (on by default), the run that makes a thread's TL;DR
-also says whether its newest email that counts asks something of you; it is told your name beside your address, and
+also says whether the email its row is for asks something of you; it is told your name beside your address, and
 whom each email went to ("to you alone", "to you and 12 others", "you on CC"). A thread it is sure asks nothing goes
 to **Not for you** (its line reads "Not for you — model's guess"): a line at the foot of Needs you with its own
 count, closed at first, and open or closed as you
@@ -99,7 +109,7 @@ rule", unless another email of its thread waits for you
 every window, until a newer email of it counts, which is judged afresh. Needs me and Clear all act only on a thread
 whose row is still the email shown, and Clear all clears it only up to that email, so one that came since stays.
 `needs-you.email` then ends with a *Not for you* part: each thread's subject, conversation id and kind. With this
-setting, the TL;DR's or the Agents part off, nothing is judged and every thread is in Needs you; the verdicts kept fold
+setting, the TL;DR's or the Agents part off, nothing is judged and no thread is in Not for you; the verdicts kept fold
 their threads again when it is back on
 ([note 610](../../docs/notes/610-needs-you.rules.md)). Where the Agents part ran the TL;DR on Codex, because the
 machine has no Claude, those counts carry `.codex`: `email.toYou.codex.down.<kind>`, `email.toYou.codex.up`,
@@ -123,6 +133,7 @@ them keeps where that read began. Nothing shows the counts: they are read by han
 | Setting | Default | What it does |
 |---|---|---|
 | `email.agentFiles` | on | Writes copies of the email threads you open, for agents to read; off deletes them. |
+| `email.needsYou.toYou` | on | An email a person sent with you in To needs you. Off: only one that a rule you made with Needs me lets in does. |
 
 Needs you's TL;DRs and Not for you follow the Agents part's `agents.needsYouTldr.enabled` and
 `agents.needsYouFilter.enabled`, both on by default (above).

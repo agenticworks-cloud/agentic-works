@@ -8,7 +8,7 @@ const faces = { uriFor: (key, name) => `/photos/${key}.png` };
 function make(extra = {}) {
   const calls = [];
   const handlers = {};
-  for (const n of ['pick', 'tab', 'open', 'clear', 'more', 'closeSearch', 'cmd']) handlers[n] = (...a) => calls.push([n, ...a]);
+  for (const n of ['pick', 'tab', 'open', 'clear', 'needsMe', 'more', 'closeSearch', 'cmd']) handlers[n] = (...a) => calls.push([n, ...a]);
   const sb = new EmailSidebar(vscode.Uri.file('/ext'), Object.assign({ faces, photosDir: '/photos', faceRepaintMs: 5, handlers }, extra));
   ui.providers['pigeon.list'] = sb;
   return { sb, calls };
@@ -57,9 +57,10 @@ test("Needs you's rows, above the quick links, get their faces too", async () =>
 test('routes page messages', () => {
   const { calls } = make(); const v = ui.resolveSidebar();
   const r = (m) => v.webview._receive(m);
-  r({ type: 'show', key: 'inbox' }); r({ type: 'tab', tab: 'other' }); r({ type: 'open', id: 'a' }); r({ type: 'clear', id: 'b' });
+  r({ type: 'show', key: 'inbox' }); r({ type: 'tab', tab: 'other' }); r({ type: 'open', id: 'a' }); r({ type: 'clear', id: 'b', emailId: 'e1' });
+  r({ type: 'clear', id: 'c' }); r({ type: 'clear', id: 'd', emailId: 7 });
   r({ type: 'more' }); r({ type: 'closeSearch' }); r({ type: 'cmd', id: 'pigeon.signIn' });
-  assert.deepStrictEqual(calls, [['pick', 'inbox'], ['tab', 'other'], ['open', 'a'], ['clear', 'b'], ['more'], ['closeSearch'], ['cmd', 'pigeon.signIn']]);
+  assert.deepStrictEqual(calls, [['pick', 'inbox'], ['tab', 'other'], ['open', 'a'], ['clear', 'b', 'e1'], ['clear', 'c', undefined], ['clear', 'd', undefined], ['more'], ['closeSearch'], ['cmd', 'pigeon.signIn']]);
 });
 
 test('ready re-posts state', () => {

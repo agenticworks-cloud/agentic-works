@@ -134,6 +134,9 @@ opening Outlook to make sure.
 *A rule he makes from an email also lets the ones like it in, skipping 2 and 3:
 [note 611](611-needs-you.your-own-rule.md).*
 
+*The rule below can be switched off in the Rules tab, and then only the emails that his own rules let in count:
+[note 613](613-needs-you.rule-switches.md).*
+
 An email counts when all five hold *(Sean)*:
 
 1. **It's in the Inbox.** Mail his rules file into folders doesn't count, and nor does mail he archives, moves or
@@ -166,7 +169,8 @@ An email counts when all five hold *(Sean)*:
 
 - **His address** is the signed-in account's address and its other addresses, where Microsoft Graph gives them.
 - **One row per thread.** Two emails on one thread that both count make one row and count once, since one reply
-  answers both. The row shows the newer one.
+  answers both. The row shows the newer one. (Since 2026-12-26, the newest one that a rule that is on lets in:
+  [note 613](613-needs-you.rule-switches.md).)
 - **After the first start, each check carries on from the last**, however long VS Code was closed, so an email that
   came while it was closed still counts.
 - **An email that stops counting never counts again**, with one exception: an email moved back into the Inbox is new
@@ -521,7 +525,8 @@ locally into main in `3716f68b` and included in 1.1.57. The tabs of Teams, Jira 
   message's body such as a logo, are not listed *(my call, in the build)*; since 2026-12-14 they show in the body
   itself (*As it's written*).
 - **At the top** *(Sean)*: **Open in Outlook**, which opens the newest message in Outlook on the web, and **Clear**,
-  while the thread counts.
+  while the thread counts. (Since 2026-12-26, while the thread has a row in Needs you:
+  [note 613](613-needs-you.rule-switches.md).)
 - **The reply box** under the messages (below).
 - **The footer**, pinned at the bottom with **Ask**, and a message's own **Ask** (*Asking Claude*) *(Sean)*.
 - **New messages on the thread** show at the next check while the tab is open *(my call)*: each check that works
@@ -578,12 +583,13 @@ Outlook** *(my call)*.
   and says "Not sent: that email is no longer in this thread.", with the text kept; the box then answers what the
   thread holds now *(my call, in the build)*. One deleted since (in Deleted Items, as the last read says) says "Not
   sent: that email was deleted." instead; the box never answers a deleted email *(my call, in the second version)*.
-- **When the outcome is unknown** (a timeout, the network, a server error other than 503, or a 503 again), it works
+- **When the outcome is unknown** (a timeout, the network, or a server error, since 2026-12-27 a 503 too), it works
   as the Teams box does (`parts/teams/src/sender.js`). Before Retry is offered, it looks for this reply on the
-  thread: a message from him, sent since the reply began (less 5 seconds, for the clocks), whose text is the
-  reply's, or begins with it, since Outlook or a rule may add a signature after it. The two are compared without
-  their links' addresses (the `<url>` of Graph's text form), and with their spaces and line endings made one *(my
-  call, in the build)*.
+  thread: a message from him, sent since the reply began (by the time at Microsoft, *Whose time it is*, less 5
+  seconds), whose text is the reply's, or begins with it, since Outlook or a rule may add a signature after it. The
+  two are compared without their links' addresses (the `<url>` of Graph's text form), and with their spaces and line
+  endings made one *(my call, in the build)*. A reply that is nothing but addresses he typed in `<>` is compared with
+  them in *(2026-12-27)*: it was never found.
   - Microsoft takes a reply before it is in Sent Items, so the look tries every 15 seconds until 2 minutes after the
     outcome turned unknown, its last try at the end of them, with "Checking whether it went…" under the box.
   - Found: it went. The box empties and the thread stops counting, as for any reply sent.
@@ -592,8 +598,23 @@ Outlook** *(my call)*.
     went out)", with **Retry**. It posts only when that look, begun 2 minutes or more after the attempt's POST left,
     found nothing (*Replying*). So a Retry doesn't double a reply that is on the thread. One that Microsoft shows
     only more than 2 minutes after its POST left could still go twice (*Known limits*).
-  - A 429 or a 503 is tried once more after its Retry-After, as in Teams, when that is a minute or less. A longer
-    one says "Not sent: Microsoft is busy. Try again in a minute.", with the text kept *(my call, in the build)*.
+  - **A 429 is tried once more after its Retry-After**, as in Teams, when that is a minute or less: Microsoft did
+    nothing with the reply. A longer one says "Not sent: Microsoft is busy. Try again in a minute.", with the text
+    kept *(my call, in the build)*.
+  - **After a 503 it looks first** *(2026-12-27; Sean agreed to the wait, the rest is my call)*. A 503 can come from a
+    server in front of the mailbox that never heard how the reply ended, with the reply on its way by then. It was
+    posted again after its Retry-After all the same, so a reply could go twice. Now it is looked for as above.
+    - Found: it went, and nothing more is posted.
+    - Not there at the end of the 2 minutes: it is posted once more by itself, as the next attempt. When that one's
+      outcome is unknown too, it is looked for again, and then Retry is offered.
+    - The last look couldn't read the thread, or Microsoft asked for more than the 2 minutes: nothing more is posted
+      by itself, and Retry is offered.
+
+    So a reply that met a 503 and didn't go is sent 2 minutes later; before, it took its Retry-After, or 5 seconds.
+  - **It goes on though its tab closes** *(2026-12-27, my call)*. Opening another email closes this one's tab, and the
+    look ended with it: after a 503 the reply would have stayed unsent, with nobody told. Now the window goes on to
+    the end, the second post too. One that Microsoft refuses after its tab closed isn't marked refused, as nobody
+    would hear why: it stays out, and its thread, opened again, offers Retry with its words at once.
 - **A Send of other words while a reply on the thread is still out** (another window's, say) looks for that reply
   first: found, it went, and these are sent; not found within its 2 minutes, "Not sent: an earlier reply on this
   thread is still unclear.", with his text kept; not found after them, that reply counts as not sent, and these go
@@ -731,9 +752,9 @@ As built, file by file (the part's own page is [parts/email/README.md](../../par
   `parts/email/test`. Since then: `sidebar.js`, with its page in `media/list.js` and `media/list.css` (the view, *A flat
   list under a folder picker*); `htmlTree.js` and `htmlTreeWorker.js` (an email's HTML, *As it's written*); `addRule.js`
   ([note 611](611-needs-you.your-own-rule.md)); and, the same file in each part that has it, `savedTabs.js`,
-  `itemTabs.js` and `media/keptPage.js` (the open tabs, *The thread tab*: *After the extensions restart*), `faces.js`
-  ([note 330](330-people.photos.md)), `jiraLinks.js`
-  ([note 411](411-jira.links.md)), `ahead.js` ([note 630](630-needs-you.ready-ahead.md)), `counts.js`
+  `itemTabs.js` and `media/keptPage.js` (the open tabs, *The thread tab*: *After the extensions restart*),
+  `serverClock.js` (the time at Microsoft, *Whose time it is*), `faces.js` ([note 330](330-people.photos.md)),
+  `jiraLinks.js` ([note 411](411-jira.links.md)), `ahead.js` ([note 630](630-needs-you.ready-ahead.md)), `counts.js`
   ([note 610](610-needs-you.rules.md)), `secretCheck.js`, `secretHide.js` and `copiesOpen.js`
   ([note 721](721-secrets.copies.md)), and `sideBarTell.js` ([note 101](101-agentic-works.md)).
 - **The Agents part:** the thread tab in `WEBVIEW_FILES` (`src/extension.js`), and the copies read without asking
@@ -770,6 +791,7 @@ As built, file by file (the part's own page is [parts/email/README.md](../../par
 
   A check with little new reads a few dozen messages at most.
 - **The first start** asks the delta query for the last 7 days.
+- **From when on it reads** goes by the time at Microsoft (*Whose time it is*).
 
 ### Replying
 
@@ -804,6 +826,10 @@ window's tab on the thread shows it, so the windows agree on it through the shar
   follows the record: a POST whose attempt was settled or moved on, or whose step under the lock wasn't taken, never
   leaves, and its tab answers from the record with no error of its own *(my call, in the build)*. Any window that
   finds the reply on the thread marks it sent; only the window that posted it marks a refusal.
+- **The second post after a 503 keeps to the same rule** *(2026-12-27)*: the window that posted takes the next attempt
+  only while the attempt is still its own, and only once a look begun at the end of the attempt's 2 minutes found
+  nothing. A look cut off before then (the record moved on, the sign-in changed) says nothing of whether the reply
+  went, so nothing is posted after it.
 - **A tab never guesses** *(my call, in the build)*. After every look, and at every change in the folder, it answers
   from the record. Without a sign-in it never says "Not sent" for an unclear reply: it keeps what it shows, and looks
   once signed in again. A Retry whose record is gone, or is another reply's, looks for its text on the thread since
@@ -815,10 +841,42 @@ window's tab on the thread shows it, so the windows agree on it through the shar
   double press, a page reloaded as it sent) follows the record. One in the same words as a reply still out follows
   that reply. One in the same words as a reply that went in the last 10 minutes is answered as sent, and nothing is
   posted, unless it answers a message from someone else (none of his addresses) received after that reply began:
-  then it is posted. The message that reply answered never counts so, though Microsoft's time for it reads later
-  while this machine's clock is behind *(my call, in the build)*. One in other words while a reply is out looks for
-  it once, as *The reply box* says; if the record has moved on meanwhile, it is "Not sent: an earlier reply on this
-  thread is still unclear.", and nothing is posted.
+  then it is posted. The message that reply answered never counts so *(my call, in the build)*, though the record can
+  say the reply began before it: this computer's clock was set back just before the Send (*Whose time it is*). One in
+  other words while a reply is out looks for it once, as *The reply box* says; if the record has moved on meanwhile, it
+  is "Not sent: an earlier reply on this thread is still unclear.", and nothing is posted.
+
+### Whose time it is
+
+*(2026-12-27, my calls)*
+
+A computer's clock can be minutes off, and an email carries Microsoft's time. So **what is set against an email's time,
+or says from when on to read, goes by the time at Microsoft**. It is read from the `Date` of each of its answers
+(`src/serverClock.js`, the same file as in the Teams part, [note 310](310-teams.design.md#sending), and the Jira part,
+[note 621](621-needs-you.jira.md#checking-my-calls)). A clock that is right is left as it is. For one that isn't, or is
+changed, the time is right from the next answer on: never late, and early by a second or so.
+
+- **By the time at Microsoft:**
+  - a reply's record, and so the look for the reply, its 2 minutes and the 10 minutes its outcome stays (*Replying*);
+  - which emails a reply he sent clears, and whether an email came after that reply began;
+  - from when on a check reads: the first start's 7 days, the read after a delta link has expired, and Sent Items;
+  - the day's CC count ([note 610](610-needs-you.rules.md)), and a rule's start
+    ([note 611](611-needs-you.your-own-rule.md#at-a-check));
+  - when he pressed the Send that a page keeps. The page can be on another computer, such as a tablet, so each post of
+    its thread tells it the time at Microsoft.
+- **By this computer's:**
+  - when the last check was made, for the line he reads and the minute's skip;
+  - the days and times he reads, the counts' days, and the times in the copies;
+  - what is set against a file's own time, as the disk dates it: a lock, a claim, a photo kept.
+- **`check.json` has one of each:** `lastChecked`, by this computer's clock, and `sentUntil`, by the time at Microsoft,
+  taken once the Inbox is read and before Sent Items is. The two were one time until now. The file has no new field, so
+  a window still on an older version reads it as before.
+- **A look began no later than its answer came.** A clock set forward since Microsoft's last answer is found out only by
+  the next one, which can be the look's own. Else the 2 minutes could seem over too soon, and a Retry, or other words,
+  would go while the reply was still on its way.
+- **A check's time that is still to come says nothing:** a clock that was ahead wrote it. Sent Items is then read from
+  the arrival of each email that counts, an expired delta link's read goes 7 days back, and no check is skipped for one
+  made more than a minute later than now.
 
 ## Flows
 
@@ -903,18 +961,20 @@ HTML is read too, after their text: *As it's written*):
    |                     |                               | [accepted]                        |
    |                     |<-- sent: box emptied ---------|-- marked sent; the thread stops   |
    |                     |                               |   counting                        |
-   |                     |                               | [429, 503: once more after its    |
+   |                     |                               | [429: once more after its         |
    |                     |                               |  Retry-After, if a minute or      |
    |                     |                               |  less, as attempt 2]              |
    |                     |                               | [400, 403, no token: refused]     |
    |                     |<-- why; the text kept --------|                                   |
-   |                     |                               | [timeout, offline, other 5xx]     |
+   |                     |                               | [timeout, offline, 5xx]           |
    |                     |<-- "Checking whether ---------|-- on the thread: from him, since  |
    |                     |    it went…"                  |   the reply began, the same text? |
    |                     |                               |   (every 15 s, for 2 min) ------->|
    |                     |                               | [found]                           |
    |                     |<-- sent: box emptied ---------|-- marked sent; the thread stops   |
    |                     |                               |   counting                        |
+   |                     |                               | [not found, after a 503: posted   |
+   |                     |                               |  once more, as the next attempt]  |
    |                     |                               | [not found]                       |
    |                     |<-- "Not sent", Retry ---------|                                   |
    |-- Retry ----------->|-- retry {its id, attempt} --->|-- looks again first; posts only   |
@@ -1028,7 +1088,8 @@ Made in the build, where they change what he sees *(my calls, in the build)*:
 18. **A thread that can't be read** says so in its tab, and is read again after the next check (*The thread tab*).
 19. **His own email in the reply's line** is "your email", and is never called newer (*The reply box*).
 20. **A reply clears what came before it**; an email that came after it counts on its own.
-21. **Microsoft busy for over a minute** is "Not sent", for him to send again (*The reply box*).
+21. **Microsoft busy for over a minute** (a 429) is "Not sent", for him to send again (*The reply box*). After a 503
+    the reply is looked for, for 2 minutes, and then sent once more by itself *(2026-12-27)*.
 22. **A Send of other words while a reply is out** waits out that reply's 2 minutes; **the same words** within 10
     minutes of a reply that went are taken for it, and nothing is sent, unless they answer a newer message from
     someone else (*The reply box*).
@@ -1164,7 +1225,8 @@ Expected from the design:
 - An email's own formatting shows only in Outlook. *(Since 2026-12-14, in the tab too, but for an email in Junk, one
   over a megabyte, or one past a thread's newest 100: [As it's written](#as-its-written-2026-12-14).)*
 - A reply that Microsoft shows on the thread more than 2 minutes after its POST left, or after its outcome turned
-  unknown, can go twice: a Retry, or a Send of other words, posts once a look after those 2 minutes found nothing.
+  unknown, can go twice: a Retry, or a Send of other words, posts once a look after those 2 minutes found nothing, and
+  so does the second post after a 503.
 - Extensions share one process. Keeping the tokens off commands and off Agentic Works' exports shuts the easy ways
   to them, not an extension that goes looking.
 
@@ -1176,8 +1238,8 @@ Found in the build:
   from elsewhere; its box empties as if it went.
 - **The look is not yet checked against Microsoft.** It compares the text form of his message's own part
   (`uniqueBody`) with what he wrote, links and line endings evened out. If Microsoft's text differs more than that,
-  a reply that went reads as not found, and a Retry sends it again. It is among the live checks (*Checked against his
-  Inbox*).
+  a reply that went reads as not found, and a Retry, or the second post after a 503, sends it again. It is among the
+  live checks (*Checked against his Inbox*).
 - **A link whose text has several words** shows only its last word as the link, the words before it as text: Graph's
   text form writes `text<url>`, with no mark where the text begins. Whether Graph writes links so is among the live
   checks too. *(Since 2026-12-14, only in an email shown as text: [As it's written](#as-its-written-2026-12-14).)*
@@ -1195,6 +1257,41 @@ Found in the build:
   with Email off, channels are asked for alone again. This is near the anti-goal of breaking Teams' sign-in. With
   the editor's sign-in, its quiet requests for the token carry mail too while Email is on: a grant taken back then
   signs Teams out once, and its next sign-in asks for mail as a step, which fails, and stays signed in without it.
+
+Found on 2026-12-26, as Teams' own were fixed on the branch `sent-once`
+([note 310](310-teams.design.md#sending)):
+
+- **A reply that Microsoft took with a 503 goes twice.** A 503 can come from a server that never heard how it ended,
+  and the second POST follows it with no look on the thread. **Fixed on 2026-12-27**: it is looked for first, for the
+  2 minutes a look here has to last (*The reply box*). What that leaves:
+  - A reply that met a 503 and didn't go is sent 2 minutes later than it was before.
+  - Those 2 minutes are the window's: closed or reloaded meanwhile, it sends nothing more by itself. The record keeps
+    the reply, so its thread, opened again, looks for it and then offers Retry.
+  - One that fails after its tab closed says so only in its thread, opened again: nothing else tells him.
+  - Another window's tab on the thread can say "Not sent", with Retry, for a moment at the end of the 2 minutes, just
+    before the second post. A Retry pressed then posts nothing twice: only one of the two can take the next attempt.
+- **A computer clock that is off is taken for Microsoft's.** More than 5 seconds ahead, the look for an unclear reply
+  doesn't find one that went, and a Retry sends it again. More than 5 minutes ahead, an email he answered elsewhere
+  can stay in Needs you, as the check that would have read the answer looks for later ones. Put right after it ran
+  hours ahead, it stops the checks until it has caught up; Check Now still makes one. **Fixed on 2026-12-27**: what is
+  set against an email's time goes by the time at Microsoft (*Whose time it is*). What that leaves:
+  - What a clock that was off wrote before this version, or writes in a window still on an older one, is taken as it
+    stands. An email he answered in the minutes around that version's last check can stay until he clears it. A reply
+    sent by that version can be looked for longer than its 2 minutes, or taken for the same words longer than its 10.
+  - A window still on an older version reads this one's records by its computer's clock. With that clock minutes ahead,
+    it takes a reply's 2 minutes, or its 10, for over too soon: it can offer Retry at once, or send the same words
+    again. Reloaded, it goes by the time at Microsoft too.
+  - A clock changed between Microsoft's last answer and a Send is found out only by the Send's own answer, or by the
+    look after it: the reply's record began by the wrong time. When the reply's outcome is unknown too, and the clock
+    was set forward, the look misses the reply: the second post after a 503, or a Retry, sends it again, and after no
+    answer at all the look goes on for as long as the clock was set forward by. When it was set back, the look can take
+    an older reply with the same words for this one, and after no answer at all its 2 minutes are over at once: a quick
+    Retry can then send it again.
+  - The date of any answer counts, so that of a proxy on the way, whose own clock is off, does too, until Microsoft's
+    next answer.
+
+Both were fixed on the branch `email-once`, from local main at `dd392312`, merged locally into main in `0b016c7e` and
+included in 1.1.60.
 
 ## How it was checked
 
@@ -2032,7 +2129,8 @@ a read that fails (offline, 429, 5xx, a 404 on the folder)
 `closeSearch`, and `open` and `clear` with the thread's `id`. The extension answers with its whole state, More…'s rows
 and all, and the page draws it again. The line takes the rows' place when a place's first read fails; a More… that fails
 shows its line above them, a later read that fails keeps them and says nothing, and a folder found gone has no
-**Retry**. Since 2026-12-15 a search's words are in its box, not in the picker.)*
+**Retry**. Since 2026-12-15 a search's words are in its box, not in the picker. Since 2026-12-26 a row's `clear` also
+has the `emailId` its row showed, and goes as far as that email: [note 613](613-needs-you.rule-switches.md).)*
 
 ### My calls, for Sean to check
 
@@ -2183,7 +2281,9 @@ EMAIL                                                        🔍 ⟳
   the three-line rows and with **Clear**, whatever the list below shows. A row opens its thread, as before.
 - **It folds; open at first** *(Sean: "make it foldable, but, by default expanded")*. A click on its line, or Enter or
   Space, folds or opens it. Folded, it stays so while the page lives, as the list's pick does; a reload opens it
-  again *(my call, as Teams' does in a window)*. Its line keeps the count and "Last checked" either way.
+  again *(my call, as Teams' does in a window)*. Its line keeps the count and "Last checked" either way. Since
+  2026-12-27 it folds only while it holds an email, Not for you's too: empty, its line is plain, with no arrow
+  *(Sean; [note 620](620-needs-you.teams.md#what-it-looks-like))*.
 - **The quick links are the Inbox and Sent Items**, and the list starts on the Inbox, Focused *(my call)*. All folders
   never listed Needs you.
 - **With none, one muted line under its line**: "Checking…", pulsing, until a check has worked, then "Nothing needs

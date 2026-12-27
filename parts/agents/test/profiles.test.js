@@ -116,6 +116,24 @@ assert.deepStrictEqual(P.cleanList('garbage'), P.emptyList());
   assert.strictEqual(P.walkthroughOf(marked).id, 'p-2', 'two marked: the first in the order');
 }
 
+// ---- several profiles moved together, in the order given (note 232, "New group…")
+{
+  let m = P.emptyList();
+  for (const id of ['a', 'b', 'c', 'd']) ({ list: m } = P.addProfile(m, { name: id, vendor: 'claude', way: 'signIn' }, { id }));
+  const ids = (x) => P.ordered(x).map((p) => p.id);
+  const before = JSON.stringify(m);
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['d', 'b'], 'a')), ['d', 'b', 'a', 'c']);
+  assert.strictEqual(JSON.stringify(m), before, 'the argument is not changed');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['a', 'c'], null)), ['b', 'd', 'a', 'c'], 'none to go before: last');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['d', 'nope', 'b'], 'a')), ['d', 'b', 'a', 'c'], 'one not listed is passed over');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['d', 'b'], 'b')), ['a', 'd', 'b', 'c'], 'before one of them: where the topmost stands');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['d', 'b'], 'd')), ['a', 'd', 'b', 'c'], 'whichever of them is named');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['b', 'a'], 'a')), ['b', 'a', 'c', 'd'], 'at the top');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['c', 'c'], 'a')), ['c', 'a', 'b', 'd'], 'named twice: there once');
+  assert.deepStrictEqual(ids(P.moveProfiles(m, ['nope'], null)), ids(m));
+  assert.throws(() => P.moveProfiles(m, ['a'], 'nope'), /No such profile\./);
+}
+
 // ---- a user profile named like the company gets a number
 {
   let m = P.emptyList();

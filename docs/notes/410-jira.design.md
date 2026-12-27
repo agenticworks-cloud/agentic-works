@@ -1255,7 +1255,8 @@ are unchanged; they no longer add to it.
 
 "Seen" is kept by jay as the time Sean last looked at each ticket,
 because Jira has no read state. It is stored in `~/.local/share/agentic-works/jira/seen.json`
-*(builder's call)*.
+*(builder's call)*. Since 2026-12-26 it is the time at Jira, whatever
+this computer's clock says ("Polling", below).
 
 A ticket counts as seen when its tab:
 
@@ -1518,6 +1519,23 @@ Intervals *(builder's call)*:
 Changing the project, period or Mine/All loads that view from the
 cache, then refreshes it in full.
 
+**What is set against Jira's times goes by the time at Jira**
+(2026-12-26, my call), as its answers tell it (`src/serverClock.js`):
+Needs you ([note 621](621-needs-you.jira.md#checking-my-calls)), "seen",
+Mentions, the search for Sean's tickets, and whether a comment whose
+answer was lost is there. What only counts time between two moments here
+stays on this computer's clock: when the tree was last loaded, how old
+its lists are, the counts, and the time lines in the agent's files. Set
+that clock back, and such a moment is later than now. The tree and Sean's
+tickets then asked for what had changed in the last minus so many
+minutes, until the clock had caught up. Now a tree loaded later than now
+is loaded in full. The search for Sean's tickets counts its minutes
+before its own answer tells the time; when that shows that the clock was
+changed, the next one goes back to the same moment again. The list of
+sprints and versions (15 minutes) and the copy of a ticket open in
+Atlassian's view (30 seconds) are still not read again until the clock
+has caught up.
+
 ## Settings
 
 They were `jay.*` until 2026-11-23 ([note 101](101-agentic-works.md),
@@ -1676,7 +1694,8 @@ me), `atlassian.js` (the Atlassian extension's view), `savedTabs.js` and
 `frontTime.js` (the ticket in front, and since when), `openChat.js`
 ([224](224-tab.open-chat.md)), `jiraLinks.js`
 ([411](411-jira.links.md)), `needsYou.js`, `needsCheck.js` and
-`needsStore.js` ([621](621-needs-you.jira.md)), `counts.js`
+`needsStore.js` ([621](621-needs-you.jira.md)), `serverClock.js` (the
+time at Jira: "Polling", above), `counts.js`
 ([610](610-needs-you.rules.md)), `secretCheck.js`, `secretHide.js` and
 `copiesOpen.js` ([721](721-secrets.copies.md)), `settingsCarryOver.js`
 and `sideBarTell.js` ([101](101-agentic-works.md)), and Confluence's
@@ -1708,7 +1727,8 @@ Made while writing the plan:
   2026-12-23).
 - **Incremental refresh:** `updated >= "-<minutes since last + 2>m"`
   in the project. A full reload runs every 15 minutes to catch
-  deletions and moves.
+  deletions and moves, and (since 2026-12-26) once this computer's clock
+  was put back to before the last one.
 - **Comments** are fetched only for tickets whose `updated` moved.
 - **Token-file refresh:**
   - jay refreshes 240 seconds before expiry, under the 300 a typical
@@ -1721,7 +1741,8 @@ Made while writing the plan:
   - the command is killed after 60 seconds.
 - **A timed-out new comment** counts as saved if a comment by Sean,
   created within 5 minutes and with the same body (under `sameAdf`),
-  is found.
+  is found. Since 2026-12-26 those are 5 minutes at Jira: by a clock
+  further off than that, the comment was there and wasn't found.
 - **A description mention** is an event only when the description goes
   from not mentioning Sean to mentioning him.
 - **The baseline:** a ticket's first observation is its "seen" time,

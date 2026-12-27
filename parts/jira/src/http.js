@@ -1,6 +1,7 @@
 'use strict';
 // HTTP to Jira: auth header, one retry for reads on 401, never any retry for writes, typed errors.
 const { SignInNeeded } = require('./auth');
+const { createServerClock } = require('./serverClock');
 
 class JiraError extends Error {
   constructor(status, messages = [], retryAfterMs = null, product = 'Jira') {
@@ -42,8 +43,11 @@ function retryAfter(res) {
  * @param o.replaced () → whether another sign-in has taken this one's place. What this one is refused from then on is Replaced:
  *                   a SignInNeeded would sign him out of the new one (design 410, "Polling"). So is whatever else a read
  *                   fails with; a change tells how it ended, since it may have been saved
+ * @param o.now    this computer's clock
+ * @param o.clock  the site's (serverClock.js), told the time by each answer's date
  */
-function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(), product = 'Jira', unavailableOn401 = false, replaced = () => false }) {
+function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(), product = 'Jira', unavailableOn401 = false, replaced = () => false,
+  now = Date.now, clock = createServerClock({ now }) }) {
   async function once(method, path, query, body) {
     const headers = { Authorization: await auth.header(), Accept: 'application/json' };
     const init = { method, headers };
@@ -51,7 +55,8 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
     const ctl = new AbortController(); init.signal = ctl.signal;
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      const res = await fetch(base() + path + queryString(query), init);
+      const askedAt = now(), res = await fetch(base() + path + queryString(query), init);
+      clock.heard(res.headers.get('date'), askedAt);
       const text = await res.text();
       return { res, text };
     } catch (e) {

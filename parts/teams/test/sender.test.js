@@ -77,6 +77,10 @@ test('asked to wait for more than a minute, a message that may have gone out say
   assert.deepStrictEqual(await send({ since: NOW - 61000 }, slow(429, long)), maybe);
   const refused = { ...maybe, error: 'Not sent: Microsoft is busy. Try again in 5 minutes.', refused: 429 };
   assert.deepStrictEqual(await send({ since: NOW - 61000, refused: 429 }, slow(429, long)), refused, 'one that was refused each time');
+  // nor is it looked for before then: Microsoft asked for no request until it
+  const waits = fakeApi({ send: async () => { throw slow(503, long); } });
+  await sender(waits).send(CHAT, 'hi');
+  assert.deepStrictEqual(waits.calls.map((c) => c[0]), ['sendChatMessage']);
 });
 
 test('403 is forbidden', async () => {
@@ -114,10 +118,96 @@ test('an old identical message does not count', async () => {
   assert.strictEqual((await sender(someoneElse).send(CHAT, 'x')).ok, false);
 });
 
+test("one that Teams dates a moment before the send is his all the same: its servers' clocks aren't quite alike", async () => {
+  const went = own('went', NOW - 2000, 'hi'), unheard = async () => { throw new GraphTimeout(); };
+  const s = sender(fakeApi({ send: unheard, list: async () => ({ messages: [went] }) })), found = { ok: true, message: went };
+  assert.deepStrictEqual([await s.send(CHAT, 'hi'), await s.send(CHAT, 'hi', { since: NOW }), await s.look(CHAT, 'hi', NOW)], [found, found, found]);
+});
+
 test('a 500 is an unknown outcome: checked before Retry', async () => {
   const api = fakeApi({ send: async () => { throw new GraphError(500, 'x', 'oops', null); }, list: async () => ({ messages: [own('f', NOW, 'x')] }) });
   assert.strictEqual((await sender(api).send(CHAT, 'x')).ok, true);
   assert.strictEqual(api.calls.filter((c) => c[0] === 'sendChatMessage').length, 1);
+});
+
+// ---- a 503: Teams may have taken the message all the same, and whoever answered couldn't say (note 310, "Sending")
+/** What a send came to, against a Teams whose posts and looks answer what these say, in order; the last one again and again. */
+async function against({ posts, looks }, opts, text = 'hi') {
+  const next = (list) => async () => { const a = list.length > 1 ? list.shift() : list[0]; if (a instanceof Error) throw a; return a; };
+  const slept = [], api = fakeApi({ send: next([...posts]), list: next(looks.map((x) => (x instanceof Error ? x : { messages: x }))) });
+  const r = await sender(api, slept).send(CHAT, text, opts);
+  return { r, slept, did: api.calls.map((c) => (c[0] === 'chatMessages' ? 'look' : 'post')) };
+}
+const busy = (ms, status = 503) => new GraphError(status, 'x', 'Service unavailable', ms), WENT = own('went', NOW + 300, 'hi'), NEW = { id: 'new' };
+
+test("a message Teams took with a 503 isn't posted again: it is looked for once the wait is over", async () => {
+  assert.deepStrictEqual(await against({ posts: [busy(7000)], looks: [[WENT]] }), { r: { ok: true, message: WENT }, slept: [7000], did: ['post', 'look'] });
+});
+
+test('one that is not there after a 503 is posted once more', async () => {
+  const other = own('typed before it', NOW - 60000, 'hi');
+  assert.deepStrictEqual(await against({ posts: [busy(7000), NEW], looks: [[other]] }), { r: { ok: true, message: NEW }, slept: [7000], did: ['post', 'look', 'post'] });
+});
+
+const FAILED = { ok: false, retryable: true, forbidden: false }, IN_A_MINUTE = 'Microsoft is busy. Try again in a minute.';
+test("after a 503, when Teams can't be asked whether it went, nothing is posted again, and it says so", async () => {
+  const blind = { ...FAILED, error: 'Not sent (could not check whether the first try went out)' };
+  for (const e of [new Offline(), new GraphTimeout(), new GraphError(500, 'x', 'oops', null)]) {
+    assert.deepStrictEqual(await against({ posts: [busy(7000), NEW], looks: [e] }), { r: blind, slept: [7000], did: ['post', 'look'] }, e.message);
+  }
+  // the look waits as any read does, and then no more
+  const maybe = (when) => ({ ...FAILED, error: `May not have gone out: Microsoft is busy. Try again in ${when}.` });
+  assert.deepStrictEqual(await against({ posts: [busy(7000), NEW], looks: [busy(9000)] }), { r: maybe('a minute'), slept: [7000, 9000], did: ['post', 'look', 'look'] });
+  assert.deepStrictEqual(await against({ posts: [busy(7000), NEW], looks: [busy(180000, 429)] }), { r: maybe('3 minutes'), slept: [7000], did: ['post', 'look'] });
+});
+
+test('the second post may have gone out with its 503 too: looked for before it says that it may not have', async () => {
+  assert.deepStrictEqual(await against({ posts: [busy(7000)], looks: [[], [WENT]] }), { r: { ok: true, message: WENT }, slept: [7000, 5000], did: ['post', 'look', 'post', 'look'] });
+  const maybe = { ...FAILED, error: `May not have gone out: ${IN_A_MINUTE}` };
+  assert.deepStrictEqual(await against({ posts: [busy(7000)], looks: [[]] }), { r: maybe, slept: [7000, 5000], did: ['post', 'look', 'post', 'look'] });
+  assert.deepStrictEqual(await against({ posts: [busy(7000), busy(9000, 429)], looks: [[]] }), { r: maybe, slept: [7000], did: ['post', 'look', 'post'] }, 'a 429 took nothing');
+  assert.deepStrictEqual(await against({ posts: [busy(7000, 429), busy(9000)], looks: [[WENT]] }), { r: { ok: true, message: WENT }, slept: [7000, 5000], did: ['post', 'post', 'look'] });
+  assert.deepStrictEqual(await against({ posts: [busy(7000, 429)], looks: [[]] }), { r: { ...FAILED, error: `Not sent: ${IN_A_MINUTE}`, refused: 429 }, slept: [7000], did: ['post', 'post'] });
+});
+
+test('a message has 5 s at least to show before it is looked for, whatever a 503 asks; a 429 is waited out as it asks', async () => {
+  const slept = async (...posts) => (await against({ posts: [...posts, NEW], looks: [[]] })).slept;
+  assert.deepStrictEqual([await slept(busy(null)), await slept(busy(0)), await slept(busy(1000)), await slept(busy(60000))], [[5000], [5000], [5000], [60000]]);
+  assert.deepStrictEqual([await slept(busy(0, 429)), await slept(busy(1000, 429))], [[0], [1000]]);
+});
+
+// He can press Retry as soon as he is told that it failed, and that looks at once: so he is told once it has had its 5 s
+test('one that may have gone out has its 5 s whatever its answer was, before it is looked for and before he can press Retry', async () => {
+  const gone = [new GraphTimeout(), new Offline(), new GraphError(500, 'x', 'oops', null), new GraphError(504, 'x', 'oops', null)];
+  for (const e of gone) {
+    assert.deepStrictEqual(await against({ posts: [e], looks: [[WENT]] }), { r: { ok: true, message: WENT }, slept: [5000], did: ['post', 'look'] }, e.message);
+    const no = { ...FAILED, error: 'Not sent (no answer from Teams)' };
+    assert.deepStrictEqual(await against({ posts: [e], looks: [[]] }), { r: no, slept: [5000], did: ['post', 'look'] }, e.message);
+    // the second of two, and a Retry's own
+    assert.deepStrictEqual(await against({ posts: [busy(7000, 429), e], looks: [[]] }), { r: no, slept: [7000, 5000], did: ['post', 'post', 'look'] }, e.message);
+    assert.deepStrictEqual(await against({ posts: [e], looks: [[]] }, { since: NOW - 61000 }), { r: no, slept: [5000], did: ['look', 'post', 'look'] }, e.message);
+  }
+  // asked for no request for longer than he is kept waiting: not looked for, and he can still press Retry at once
+  const long = { ...FAILED, error: 'May not have gone out: Microsoft is busy. Try again in 5 minutes.' };
+  assert.deepStrictEqual(await against({ posts: [busy(290000)], looks: [[WENT]] }), { r: long, slept: [5000], did: ['post'] });
+  assert.deepStrictEqual(await against({ posts: [busy(7000), busy(290000)], looks: [[]] }), { r: long, slept: [7000, 5000], did: ['post', 'look', 'post'] });
+  // refused, it didn't go: he is told at once
+  assert.deepStrictEqual((await against({ posts: [new GraphError(403, 'Forbidden', 'no', null)], looks: [[]] })).slept, []);
+});
+
+test("the same words that the tab had as he sent these aren't them", async () => {
+  const twin = own('twin', NOW - 2000, 'hi'), held = ['another', 'twin'];
+  assert.deepStrictEqual(await against({ posts: [busy(7000), NEW], looks: [[twin]] }, { held }), { r: { ok: true, message: NEW }, slept: [7000], did: ['post', 'look', 'post'] });
+  assert.deepStrictEqual((await against({ posts: [busy(7000), NEW], looks: [[WENT, twin]] }, { held })).r.message, WENT);
+  // nor for his Retry, nor a page that comes back
+  assert.deepStrictEqual(await against({ posts: [NEW], looks: [[twin]] }, { since: NOW, held }), { r: { ok: true, message: NEW }, slept: [], did: ['look', 'post'] });
+  const look = async (...there) => (await sender(fakeApi({ list: async () => ({ messages: there }) })).look(CHAT, 'hi', NOW, [], held)).ok;
+  assert.deepStrictEqual([await look(twin), await look(WENT, twin)], [false, true]);
+});
+
+test("a Retry's 503: what is looked for is any try of it, from the first one on", async () => {
+  const first = own('the first try, shown late', NOW - 60000, 'hi');
+  assert.deepStrictEqual(await against({ posts: [busy(7000), NEW], looks: [[], [first]] }, { since: NOW - 61000 }), { r: { ok: true, message: first }, slept: [7000], did: ['look', 'post', 'look'] });
 });
 
 // ---- a manual Retry (final review): look for the earlier attempt first
@@ -153,7 +243,7 @@ test('a result says when Microsoft refused every try so far: nothing went out', 
     assert.strictEqual(await refused({ since: NOW - 61000, refused: 429 }, g(status)), status, 'a Retry, refused as the first try was');
     assert.strictEqual(await refused({ since: NOW - 61000 }, g(status)), undefined, 'the first try may have gone out');
   }
-  // each of these may have gone out; the last is an answer cut off while it was read
+  // each of these may have gone out: the last too, an error of no kind known here
   for (const tries of [[g(500)], [g(503)], [g(503), g(429)], [g(429), g(500)], [new GraphTimeout()], [new Offline()], [new TypeError('terminated')]]) {
     const names = tries.map((e) => e.status || e.name).join(', then ');
     assert.strictEqual(await refused({}, ...tries), undefined, names);
@@ -182,7 +272,7 @@ test('after a timeout, a look for the message that is asked to wait waits too, a
   const api = fakeApi({ send: async () => { throw new GraphTimeout(); },
     list: async () => { if (n++ === 0) throw new GraphError(429, 'x', 'slow', 20000); return { messages: [own('went', NOW + 1000, 'hi')] }; } });
   const r = await sender(api, slept).send(CHAT, 'hi');
-  assert.deepStrictEqual([r.ok, r.ok && r.message.id, slept], [true, 'went', [20000]]);
+  assert.deepStrictEqual([r.ok, r.ok && r.message.id, slept], [true, 'went', [5000, 20000]]);
 });
 
 test('a retry that finds nothing posts', async () => {
@@ -216,6 +306,15 @@ test("a look that finds none says Not sent, one that couldn't be made says that:
     assert.deepStrictEqual(await sender(api).look(CHAT, 'hi', NOW - 60000), { ok: false, error, retryable: true, forbidden: false });
     assert.deepStrictEqual(api.calls.map((c) => c[0]), ['chatMessages'], error);
   }
+  const twice = fakeApi({ list: fails(busy(9000)) });   // it waits as any read does, and then no more
+  assert.deepStrictEqual(await sender(twice).look(CHAT, 'hi', NOW - 60000), { ...FAILED, error: `May not have gone out: ${IN_A_MINUTE}` });
+  assert.strictEqual(twice.calls.length, 2);
+});
+
+test('a look for one he sent just now waits until it has had its 5 s to show; one from before that is looked for at once', async () => {
+  const waited = async (ago) => { const slept = []; await sender(fakeApi({}), slept).look(CHAT, 'hi', NOW - ago); return slept; };
+  assert.deepStrictEqual([await waited(0), await waited(1000), await waited(4999), await waited(5000), await waited(HOUR)], [[5000], [4000], [1], [], []]);
+  assert.deepStrictEqual(await waited(-HOUR), [5000], 'sent later than now, by a clock put back since: no longer than that');
 });
 
 test('mentions are sent with a chat message', async () => {

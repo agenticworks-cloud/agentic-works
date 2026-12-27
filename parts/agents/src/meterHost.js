@@ -62,10 +62,16 @@ function signInEnv(claudeDir) {
 }
 /** A reading as the file shares it, taken into a window's own (the window's, or a folder's): what it shows and waits by. */
 function adopt(r, s) {
-  if (s.limits) { r.limits = s.limits; r.fetchedAt = s.fetchedAt || null; }
+  if (s.limits) {
+    const fetchedAt = s.fetchedAt || null;
+    // the file has the last ask's time: one later than the reading is of an ask since, under way or failed
+    if (s.askedAt && s.askedAt <= fetchedAt) r.askedAt = s.askedAt; else if (r.fetchedAt !== fetchedAt) r.askedAt = null;
+    r.limits = s.limits; r.fetchedAt = fetchedAt;
+  }
   if ('error' in s) r.error = s.error || null;
   r.backoffUntil = s.backoffUntil || 0; r.backoffMs = s.backoffMs || 0;
-  if (s.answeredAt && !r.polledAt) r.polledAt = s.answeredAt;   // a window that has not asked itself: when another did
+  // each answer's time once: this window's own is by its own clock (askShared), and the file read again leaves it so
+  if (s.answeredAt && s.answeredAt !== r.answeredAt) { r.answeredAt = s.answeredAt; r.polledAt = s.answeredAt; }
 }
 
 class MeterHost {
@@ -79,9 +85,13 @@ class MeterHost {
     this.trace = trace || (() => {});
     this.meter = createMeter();
     this.limits = null;
-    this.fetchedAt = null;
+    this.fetchedAt = null;             // when the reading came in, and when it was asked for (null: not known)
+    this.askedAt = null;
     this.now = now || Date.now;
-    this.polledAt = null;              // when the last poll that asked (the usage endpoint, or the transcripts) ended, good or bad; null before any
+    // when the last poll that asked (the usage endpoint, by any window, or the transcripts) ended, good or bad; null
+    // before any. And the last answer taken in from the file every window shares, by the time it has there (adopt)
+    this.polledAt = null;
+    this.answeredAt = null;
     this.cost = null;
     this.error = null;
     this.mode = 'subscription';
@@ -152,7 +162,7 @@ class MeterHost {
     const put = (s) => { try { Share.write(file, Object.assign(s, { folder: folderKey(folder) })); } catch (_) { /* not writable: this window's alone */ } };
     put(Object.assign(Share.read(file), { askedAt: now }));
     const asking = r.asking = r.meter.fetchUsage().then((answer) => {
-      const s = Share.answered(held.unshared ? this.sharedOf(r) : Share.read(file), answer || { limits: null, error: 'bad-response' }, Date.now());
+      const s = Share.answered(held.unshared ? Object.assign(this.sharedOf(r), { askedAt: now }) : Share.read(file), answer || { limits: null, error: 'bad-response' }, Date.now());
       put(s); adopt(r, s);
       r.polledAt = this.now();
     }, () => { /* left as it was */ }).finally(() => { held.release(); if (r.asking === asking) r.asking = null; });
@@ -197,11 +207,12 @@ class MeterHost {
   /**
    * A sign-in's reading, for the folder its process is given (none: ~/.claude): ~/.claude's is the window's own, unless
    * the window counts cost, which asks no usage; a folder's is its own (none until it is first asked).
-   * @returns {{ limits: object[]|null, error: string|null, fetchedAt: number|null, polledAt: number|null, retryAt: number|null }}
+   * @returns {{ limits: object[]|null, error: string|null, fetchedAt: number|null, askedAt: number|null,
+   *   polledAt: number|null, retryAt: number|null }}
    */
   usageOf(folder) {
     const r = this.ownReading(folder) ? this.readings.get(folder) || {} : this;
-    return { limits: r.limits || null, error: r.error || null, fetchedAt: r.fetchedAt || null, polledAt: r.polledAt || null, retryAt: r.backoffUntil || null };
+    return { limits: r.limits || null, error: r.error || null, fetchedAt: r.fetchedAt || null, askedAt: r.askedAt || null, polledAt: r.polledAt || null, retryAt: r.backoffUntil || null };
   }
   /** A sign-in's reading (usageOf) as the footer draws it: its subscription's limits, or why there are none. */
   usageState(folder) {
@@ -213,7 +224,7 @@ class MeterHost {
   /** A folder's reading, as the file every window shares has it when first wanted; its meter reads that folder's login (~/.claude's: the window's meter). */
   readingOf(folder) {
     let r = this.readings.get(folder);
-    if (!r) { this.readings.set(folder, r = { meter: folderKey(folder) ? createMeter({ claudeDir: folder }) : this.meter, limits: null, error: null, fetchedAt: null, polledAt: null, backoffUntil: 0, backoffMs: 0, asking: null }); adopt(r, Share.read(this.shareFile(folder))); }
+    if (!r) { this.readings.set(folder, r = { meter: folderKey(folder) ? createMeter({ claudeDir: folder }) : this.meter, limits: null, error: null, fetchedAt: null, askedAt: null, polledAt: null, answeredAt: null, backoffUntil: 0, backoffMs: 0, asking: null }); adopt(r, Share.read(this.shareFile(folder))); }
     return r;
   }
   /**

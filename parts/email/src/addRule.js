@@ -2,12 +2,14 @@
 // Add rule (note 611, "Adding one"): the email read from Microsoft by its id, judged, then the rule written and, when
 // nothing keeps the email out, its record, as a check would have. Every read comes before any write.
 const { ruleSubject, fromOutside, senderConfirmed, fromHim, isEvent } = require('./rules');
-const { recordOf, SENT_OVERLAP_MS, LOOK_BACK_MS } = require('./checker');
+const { recordOf, checkedUntil, SENT_OVERLAP_MS, LOOK_BACK_MS } = require('./checker');
 
 const iso = (ms) => new Date(ms).toISOString();
 const time = (s) => Date.parse(s);
 
 /**
+ * @param o.now()    the time at Microsoft (serverClock.js), which emails' times are compared with: asked once the email is
+ *                   read, whose answer tells it
  * @param o.alive()  whether the sign-in of the click is still the current one: asked after each read and just before
  *                   the writes
  * @returns { outcome, key }: 'in', or why the email stays out ('left' | 'before' | 'answered' | 'cleared'), each with
@@ -24,8 +26,8 @@ async function addRule({ mail, store, emailId, inboxId, mine, hide = (t) => t, n
   const address = m.from && m.from.emailAddress && m.from.emailAddress.address;
   if (!address || m.isDraft || isEvent(m) || fromHim(m, mine)) return done('cannot');
 
-  const check = store.check();
-  const start = iso(((check && check.lastChecked) || now()) - SENT_OVERLAP_MS);
+  const check = store.check(), until = checkedUntil(check, now);
+  const start = iso((until != null ? until : now()) - SENT_OVERLAP_MS);
   const since = (check && check.since) || iso(now() - LOOK_BACK_MS);
   /** 'cleared' or 'answered', as its stored record says now; else null. */
   const settled = () => {

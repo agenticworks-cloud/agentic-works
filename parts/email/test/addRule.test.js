@@ -111,6 +111,27 @@ test("the rule's start is the last check's start less 5 minutes, or now's with n
   assert.strictEqual(checked.rules()[0].start, iso(T0 - 13 * MIN));
 });
 
+test("the rule's start and the start point go by the time at Microsoft, which the read of the email tells", async () => {
+  const added = async ({ since = iso(T0 - 7 * DAY), lastChecked, sentUntil, received = T0 - HOUR }) => {
+    const w = setup();
+    let heard = false;
+    w.mail.email = msg({ receivedDateTime: iso(received) });
+    w.mail.hooks.message = async () => { heard = true; };
+    if (lastChecked) w.store.setCheck({ since, deltaLink: 'd', lastChecked, sentUntil });
+    const { outcome } = await w.add({ now: () => (heard ? T0 : T0 + 3 * HOUR) });
+    return [outcome, w.rules()[0].start];
+  };
+  // the last check's, though this computer's clock was 3 hours off as it was made
+  for (const off of [3 * HOUR, -3 * HOUR]) {
+    assert.deepStrictEqual(await added({ lastChecked: T0 - 8 * MIN + off, sentUntil: T0 - 8 * MIN }), ['in', iso(T0 - 13 * MIN)]);
+  }
+  // now's, when the last check has no time, or one still to come, or there was none
+  for (const last of [{ lastChecked: T0 + 3 * HOUR }, { lastChecked: T0 + 3 * HOUR, sentUntil: T0 + 3 * HOUR }, {}]) {
+    assert.deepStrictEqual(await added(last), ['in', iso(T0 - 5 * MIN)]);
+  }
+  assert.deepStrictEqual(await added({ received: T0 - 7 * DAY + MIN }), ['in', iso(T0 - 5 * MIN)], '7 days back from the time there');
+});
+
 test('the rule is made, the email kept out: it has left the Inbox', async () => {
   const { mail, add, records, rules } = setup();
   mail.email = msg({ parentFolderId: 'archive-id' });

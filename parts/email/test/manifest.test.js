@@ -18,6 +18,12 @@ test('the part contributes the pigeon container, its webview and three palette c
   assert.deepStrictEqual([setting.type, setting.default, setting.description],
     ['boolean', true, 'Write copies of the email threads you open, for agents to read.']);
 
+  // the switch of Needs you's rule (note 613)
+  const toYou = c.configuration.properties['email.needsYou.toYou'];
+  assert.deepStrictEqual([toYou.type, toYou.default, toYou.scope, toYou.description], ['boolean', true, 'application',
+    'An email a person sent with you in To needs you. Off: only one that a rule you made with Needs me lets in does.']);
+  for (const s of require('../src/switches').SWITCHES) assert.ok(c.configuration.properties['email.' + s.setting], s.setting);
+
   assert.strictEqual(c.viewsWelcome, undefined, 'the states are the page\'s now');
 
   // only Check Now shows in the palette, and Search and the rules while the checks run

@@ -30,11 +30,12 @@ function judged(text) {
 function play(kind, { windows = 1 } = {}) {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'teams-ruled-')), 'needs'), store = createNeedsStore({ dir });
   let clock = Date.parse(at('08:00')), shown = null, claim = null, runs = 0, read = null, cleared = '';
-  const messages = [], logged = [], lagging = new Set(), seen = new Set(), ran = new Set();
+  const messages = [], logged = [], lagging = new Set(), seen = new Set(), ran = new Set(), off = new Set();
+  let every = false;   // every new message in a group chat counts
   const channel = kind === 'channel', key = channel ? 'channel:T/C' : 'chat:c', alive = () => true;
   const all = Array.from({ length: windows }, (_, i) => {
     const w = { found: new Set(), view: null };
-    w.n = createNeedsCheck({ store: i ? createNeedsStore({ dir }) : store, now: () => clock, mentionsOnly: () => true, channelsOn: () => true, channelName: () => null,
+    w.n = createNeedsCheck({ store: i ? createNeedsStore({ dir }) : store, now: () => clock, mentionsOnly: () => !every, off: () => off, channelsOn: () => true, channelName: () => null,
       onView: (v) => { w.view = v; }, log: (e) => logged.push(e), foldOn: () => true, tldrOn: () => true, lineShown: () => (channel ? null : shown) });
     w.n.signedIn('me');
     return w;
@@ -52,6 +53,9 @@ function play(kind, { windows = 1 } = {}) {
   const t = {
     key, store, n, logged, model: judged,
     says(from, hm, text, o) { add(from, hm, text, o); return t; },
+    /** These rules are off from now, and every other one on. */
+    switches(...rules) { off.clear(); for (const rule of rules) off.add(rule); for (const w of all) w.n.render(); return t; },
+    everyNew() { every = true; for (const w of all) w.n.render(); return t; },
     /** He writes in Teams itself. */
     answers(hm, o) { add('me', hm, 'done', o); return t; },
     /** He writes from the part's own box: a chat's message, a reply in a thread, or a new post. */
@@ -877,4 +881,86 @@ test('random histories: with invites his rule lets go, the row is up for what it
       invites = invites.filter((x) => late.includes(x.id));
     }
   }
+});
+
+// ---- the switches of its rules (note 613): the @mentions of a group chat off, every new message on
+const SIGN = 'Can you sign this off?', TODAY = 'lunch today', GREEN = 'all green, right?';
+/** The same conversation twice, every new message on: in `t` the @mentions are off, in `u` they never are. */
+const twice = () => ['groupMention', null].map((rule) => play('group').everyNew().switches(...(rule ? [rule] : [])));
+
+test("the @mentions off: the row is the newest message, not the one from before what his rule let go; on again, the ask's", () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle();
+  assert.deepStrictEqual([t.now, u.now], [FOLDED, up('group', 'a', SIGN)]);
+  assert.deepStrictEqual(t.switches().settle().now, u.now);
+  assert.deepStrictEqual(t.logged, []);
+});
+
+test('the @mentions off: an ask under an invite that came in the same poll is kept, for when they are on again', () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.says('a', '09:00', SIGN).says('b', '10:00', TODAY).poll().settle();
+  assert.deepStrictEqual([t.now, u.now], [FOLDED, up('group', 'a', SIGN)]);
+  assert.deepStrictEqual(t.switches().settle().now, u.now);
+});
+
+test("the @mentions off: a mention's question keeps it up once they are on again, though the model is sure it asks nothing", () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.says('a', '09:00', GREEN).poll().settle();
+  const its = up('group', 'a', GREEN);
+  assert.deepStrictEqual([t.now, u.now, t.switches().settle().now], [its, its, its]);
+});
+
+test('the @mentions off: no run is wanted that would not be with them on', () => {
+  const t = play('group').everyNew().says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle();
+  assert.deepStrictEqual(t.switches('groupMention').n.tldrWanted(), []);
+});
+
+test('the @mentions off: the ask under an invite his rule has let go gets its run as with them on', () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.says('a', '09:00', SIGN).poll().says('b', '10:00', TODAY).poll().run();
+  const wanted = (x) => x.n.tldrWanted().map((i) => [i.reasonId, i.at, i.rule, i.through]);
+  assert.deepStrictEqual(wanted(u), [['a09:00', at('09:00'), 'groupMention', 'a09:00 b10:00']]);
+  assert.deepStrictEqual(wanted(t), wanted(u));
+});
+
+test('the @mentions off: a mention judged and read then, and a plain message after it, are done with when they are on again', () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.says('a', '09:00', 'The build is green').poll().settle().says('b', '09:30', 'hello', { mention: false }).poll().settle().reads('10:00').settle();
+  assert.strictEqual(u.now, null);
+  assert.strictEqual(t.switches().settle().now, null);
+});
+
+test('the @mentions off: an ask keeps its own verdict, and waits, under an invite and a plain message of one poll', () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).says('d', '10:05', 'hello', { mention: false }).poll().settle();
+  const { now } = u;
+  assert.deepStrictEqual(t.switches().settle().now, now);
+});
+
+test('the @mentions off: Clear all finds the row of what his rule let go in Not for you', () => {
+  const t = play('group').everyNew().says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle().switches('groupMention');
+  assert.deepStrictEqual(t.now, FOLDED);
+  assert.deepStrictEqual(t.clearsAll().now, null);
+  assert.deepStrictEqual(t.switches().settle().now, null);
+});
+
+test("Clear on the ask's row, its rule switched off just before the click: the ask is cleared, and the invite after it with it", () => {
+  const [t, u] = twice();
+  for (const x of [t, u]) x.switches().says('a', '09:00', SIGN).poll().run().says('b', '10:00', TODAY).poll().settle();
+  assert.deepStrictEqual(t.now, up('group', 'a', SIGN));
+  const { at: its } = t.row();
+  t.switches('groupMention').n.clear(t.key, its);
+  u.clears();
+  assert.deepStrictEqual([t.switches().settle().now, u.settle().now], [u.now, u.now]);
+  assert.notDeepStrictEqual(t.now, up('group', 'a', SIGN));
+});
+
+test('the @mentions off, read: a mention no run could judge is not done with for the invite let go after it', () => {
+  const [t, u] = twice();
+  // judged with the mentions on: the invite, then the one before it, which goes to the fold; hello still waits
+  for (const x of [t, u]) x.switches().says('a', '09:00', 'hello').poll().says('d', '09:30', 'The build is green').poll().says('b', '10:00', TODAY).poll().run().settle([]).run();
+  t.switches('groupMention');
+  for (const x of [t, u]) x.reads('10:30');
+  assert.deepStrictEqual(u.now, up('group', 'a', 'hello'), 'it waits to be judged');
+  assert.deepStrictEqual(t.switches().now, u.now);
 });

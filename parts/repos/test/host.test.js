@@ -48,10 +48,38 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
 
     // registered: the view, the read-only provider, every command the manifest lists
     assert.ok(rec.webviews.some((w) => w.id === 'gannet.main'), 'one webview view');
-    assert.strictEqual(rec.trees.length, 0, 'no tree views');
+    assert.deepStrictEqual(rec.trees.map((t) => t.id), ['gannet.badge'], "the only tree is the hidden one with the cat's count");
+    assert.deepStrictEqual(rec.trees[0].provider.getChildren(), []);
+    assert.deepStrictEqual(manifest.contributes.views.gannet.find((v) => v.id === 'gannet.badge'), { id: 'gannet.badge', name: 'Badge', when: 'false' });
     const prov = rec.providers.find((p) => p.scheme === 'gannet');
     assert.ok(prov && prov.opts.isReadonly === true);
     for (const c of manifest.contributes.commands) assert.ok(rec.commands.has(c.command), 'registered ' + c.command);
+    // Needs you (note 512): asked at the start, and again when the PRs part says so, when its switch moves, and at Refresh
+    {
+      const badge = () => rec.trees[0].view.badge;
+      const ready = (n) => ({ signedIn: true, checked: true, notes: [], needsYou: Array.from({ length: n }, (_, i) => ({ url: `u${i}`, repo: 'acme/widgets', number: i, title: 't' })), requests: { you: [], teams: [], bots: [], more: 0 } });
+      const settled = () => new Promise((r) => setImmediate(r));
+      assert.ok(rec.executed.some((e) => e.id === 'kestrel.waiting'), 'asked at the start: the PRs part may be there already');
+      assert.strictEqual(badge(), undefined);
+      let n = 2, refreshed = 0;
+      rec.commands.set('kestrel.waiting', () => ready(n));
+      rec.commands.set('kestrel.refresh', () => { refreshed++; });
+      await vscode.commands.executeCommand('gannet.waitingChanged');
+      assert.strictEqual(badge().value, 2);
+      const view = vscode._resolveView('gannet.main');
+      await view._send({ type: 'ready' });
+      assert.strictEqual(view._posted.find((m) => m.type === 'waiting').view.needsYou.length, 2, 'the page is told');
+      await vscode.workspace.getConfiguration('agenticWorks').update('pullRequests.enabled', false); await settled();
+      assert.strictEqual(badge(), undefined, 'switched off');
+      await vscode.commands.executeCommand('gannet.refresh');
+      assert.strictEqual(refreshed, 0);
+      n = 3;
+      await vscode.workspace.getConfiguration('agenticWorks').update('pullRequests.enabled', true); await settled();
+      assert.strictEqual(badge().value, 3);
+      await vscode.commands.executeCommand('gannet.refresh');
+      assert.strictEqual(refreshed, 1);
+      rec.commands.delete('kestrel.waiting'); rec.commands.delete('kestrel.refresh');
+    }
     // the repo's tab: its command, for the other parts and not the palette, and its serializer; a tab VS Code brings
     // back starts the part
     assert.ok(rec.commands.has('gannet.openRepoPanel'), 'registered gannet.openRepoPanel');
@@ -1166,8 +1194,8 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const svg = fs.readFileSync(path.join(__dirname, '..', bar.icon), 'utf8');
       assert.ok(svg.includes(require('../media/page.js').ICONS['github-alt'].match(/d="([^"]+)"/)[1]), bar.icon);
     }
-    // 0.4.0: one webview view; right-click menus on its rows; title buttons on it
-    assert.deepStrictEqual(manifest.contributes.views.gannet, [{ type: 'webview', id: 'gannet.main', name: '' }]);
+    // 0.4.0: one webview view, and the hidden one with the cat's count; right-click menus on its rows; title buttons on it
+    assert.deepStrictEqual(manifest.contributes.views.gannet, [{ type: 'webview', id: 'gannet.main', name: '' }, { id: 'gannet.badge', name: 'Badge', when: 'false' }]);
     assert.ok(!('view/item/context' in manifest.contributes.menus));
     assert.ok(manifest.contributes.menus['webview/context'].length > 0);
     // on a row, or (2026-12-13) a workspace's line: its Remove from List

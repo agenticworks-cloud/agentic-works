@@ -55,6 +55,33 @@ const CSS = `
     letter-spacing: 0.04em; color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground));
     background: var(--vscode-sideBarSectionHeader-background, transparent); }
   #ws + .sec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
+  /* Needs you and Review requests (note 512), above Workspaces: their heads fold, their rows are two lines */
+  #waiting:not([hidden]) + .sec, .wempty + .wsec, .wrow + .wsec, .wnote + .wsec, .wsec + .wsec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
+  .wsec, .wfold { display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 8px; }
+  .wsec { padding-left: 0; }
+  .wsec.plain { cursor: default; }
+  .wfold { height: 22px; line-height: 22px; }
+  .wname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .wfold .wname { margin-left: 4px; }
+  /* "1 rule off" (note 613): plain in a heading of capitals, and never cut, as the name is in a narrow side bar */
+  .woff { flex: none; margin-left: 6px; font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
+  .wcount { margin-left: auto; padding-left: 6px; flex: none; font-weight: 400; color: var(--vscode-descriptionForeground); }
+  .wrow { padding-top: 3px; padding-bottom: 3px; padding-right: 8px; cursor: pointer; line-height: 18px; }
+  .wrow:hover, .wfold:hover, .wmore:hover { background: var(--vscode-list-hoverBackground); }
+  .wline { display: flex; align-items: center; height: 18px; }
+  .wtitle, .wsub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wtitle { flex: 1 1 auto; min-width: 0; }
+  .wsub { font-size: 0.92em; color: var(--vscode-descriptionForeground); }
+  .wwhy.ask { color: var(--vscode-textLink-foreground); }
+  .wwhy.red { color: var(--vscode-errorForeground); }
+  .wwhy.green { color: var(--vscode-charts-green); }
+  .act.wclear { flex: none; display: none; margin-left: 4px; padding: 0 4px; font: inherit; line-height: 18px; }
+  .wrow:hover .wclear, .wrow:focus-within .wclear { display: inline-flex; }
+  .wempty { padding: 2px 8px 2px 0; line-height: 18px; color: var(--vscode-descriptionForeground); }   /* it wraps when it names the rules switched off */
+  .wnote, .wmore { padding-right: 8px; line-height: 22px; color: var(--vscode-descriptionForeground); }
+  .wnote { padding-left: 20px; line-height: 1.4; padding-bottom: 4px; overflow-wrap: anywhere; user-select: text; color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); }
+  .wmore { padding-left: 32px; cursor: pointer; color: var(--vscode-textLink-foreground); }
+  #waiting [data-key]:focus-visible, .wclear:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
   .ws.missing .lic { opacity: 0.6; }
   .ws, .row { display: flex; align-items: center; height: 22px; line-height: 22px; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 4px; }
   .ws { padding-left: 4px; }   /* as a top-level GitHub row: Remove under its arrow, the folder under its icon */
@@ -134,6 +161,7 @@ const CSS = `
     .row .branch ~ .acts { visibility: visible; }
     .row .branch ~ .acts ~ .gbadge { margin-left: 0; visibility: visible; }
     .ws .lead .act { visibility: visible; }
+    .wrow .wclear { display: inline-flex; }
   }
   input.name::placeholder { color: var(--vscode-input-placeholderForeground); }
   .hint { margin: 0 4px 2px 38px; padding: 2px 6px; font-size: 0.92em; line-height: 1.4; white-space: normal; border: 1px solid; }
@@ -195,8 +223,8 @@ const CSS = `
 `;
 
 /** The page: `boxUri` and `boxCssUri` are the Delete… box's drawing and look (media/deletebox.js and .css), which a
- *  workspace's tab shares. */
-function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, nonce }) {
+ *  workspace's tab shares; `waitingUri` is Needs you's and Review requests' (media/waiting.js). */
+function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, waitingUri, nonce }) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${cspSource} data:;">
@@ -222,8 +250,8 @@ function pageHtml({ cspSource, scriptUri, selectUri, boxUri, boxCssUri, nonce })
   </div>
 </div>
 <div id="file-search-results" role="region" aria-label="File search results" hidden><div id="file-search-status" role="status"></div><div id="file-search-files"></div></div>
-<div id="browser"><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" aria-multiselectable="true" tabindex="0"></div></div>
-<script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${boxUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
+<div id="browser"><div id="waiting" hidden></div><div class="sec">Workspaces</div><div id="ws"></div><div class="sec">GitHub</div><div id="conn"></div><div id="sticky" aria-hidden="true"></div><div id="tree" role="tree" aria-multiselectable="true" tabindex="0"></div></div>
+<script nonce="${nonce}" src="${selectUri}"></script><script nonce="${nonce}" src="${boxUri}"></script><script nonce="${nonce}" src="${waitingUri}"></script><script nonce="${nonce}" src="${scriptUri}"></script></body></html>`;
 }
 
 module.exports = { pageHtml };

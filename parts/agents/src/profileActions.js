@@ -1,8 +1,8 @@
 'use strict';
-// The actions of a profile's row on Agentic Works' Connections page (note 230): perch.profileAction, and its Rename and
-// Remove; Rename's renameTo is the footer list's rename too, and moveTo the footer list's moves. PerchView keeps the
-// entry points (profileAction, and removingFolder, which a tab's send asks); each function here is given the window's
-// PerchView (`view`).
+// The actions of a profile's row and of a group's box on Agentic Works' Connections page (notes 230, 232):
+// perch.profileAction, and its Rename and Remove, and perch.groupAction. Rename's renameTo is the footer list's rename
+// too, and moveTo the footer list's moves. PerchView keeps the entry points (profileAction, groupAction, and
+// removingFolder, which a tab's send asks); each function here is given the window's PerchView (`view`).
 
 const vscode = require('vscode');
 const P = require('./profiles');
@@ -14,6 +14,7 @@ const { folderFor, removablePath, folderKind, unsettledEntries, sayNames, prepar
 
 const LOGOUT_MS = 15000;   // Remove waits this long at most for a folder's sign-out (`claude auth logout`), then goes on
 const ROW_ACTIONS = ['signIn', 'deviceCode', 'change', 'rename', 'remove', 'add'];   // what a profile's row asks of perch.profileAction
+const GROUP_ACTIONS = ['rename', 'remove', 'due'];   // what a group's box asks of perch.groupAction (note 232)
 
 /**
  * What a profile made for itself, where Agentic Works makes it (note 230), which Remove deletes: a sign-in's folder,
@@ -96,6 +97,46 @@ async function profileAction(view, o) {
     if (action === 'deviceCode' && chatgpt) { view.codexSignIn({ device: true }); return; }
     view.trace(`profiles: ${p.id} (${P.WAY_LABELS[p.way] || p.way}) has no ${action === 'signIn' ? 'Sign In' : 'Device Code'}; nothing done`);
   } catch (e) { view.trace(`profiles: ${action} on ${id}: ${(e && e.message) || e}`); }
+}
+
+/**
+ * What a group's box on the Connections page asks (perch.groupAction, note 232) of group `group`, its key: `rename`,
+ * which asks for the new name; `remove`, which asks nothing; `due`, the Due date of its account `id`, `on` or not, and
+ * without either nothing. An action there is not does nothing, which the output says. Resolves once it is over; never
+ * rejects. `name`: the one the page drew, for what is said of a group that isn't found; never to find it.
+ * @param {{ action: string, group?: string, name?: string, id?: string, on?: boolean }} o
+ */
+async function groupAction(view, o) {
+  const action = o && typeof o.action === 'string' ? o.action : '', key = o && typeof o.group === 'string' ? o.group : '';
+  try {
+    if (!GROUP_ACTIONS.includes(action)) { view.trace(`profile groups: ${JSON.stringify(action)} is no action of a group's box`); return; }
+    if (action === 'due' && (typeof o.id !== 'string' || typeof o.on !== 'boolean')) return;
+    const groups = view.profileGroups, group = groups.named(key);
+    const called = group ? group.name : (typeof o.name === 'string' && o.name) || key;
+    const what = action === 'due' ? `Due date in ${called}` : called;
+    const failed = (reason) => vscode.window.showErrorMessage(`Perch: ${what} could not be ${{ rename: 'renamed', remove: 'removed', due: 'saved' }[action]}: ${reason}.`);
+    // not found: gone, unless the groups can't be told at all
+    const gone = () => {
+      const unread = groups.unread();
+      if (unread) failed(unread.reason);
+      else vscode.window.showWarningMessage(`Perch: ${called} is no longer a group.`);
+    };
+    if (!group) { gone(); return; }
+    if (action === 'due' && !group.ids.includes(o.id)) { vscode.window.showWarningMessage(`Perch: that account is no longer in ${called}.`); return; }
+    let kept;
+    if (action === 'rename') {
+      const name = await vscode.window.showInputBox({
+        title: `Rename ${group.name}`, value: group.name, prompt: 'Its new name, the label of all its accounts. The tabs that follow it go on doing so.',
+        validateInput: (v) => groups.renameError(key, v),
+      });
+      if (name === undefined || view.closing) return;   // closed
+      kept = groups.rename(key, name);
+    } else kept = action === 'remove' ? groups.remove(key) : groups.due(o.id, o.on);
+    if (!kept) return;
+    if (kept.kind === 'gone') gone();
+    else if (kept.kind === 'name') vscode.window.showWarningMessage(`Perch: ${called} keeps its name. ${kept.reason}`);
+    else failed(kept.reason);
+  } catch (e) { view.trace(`profile groups: ${action} on ${key}: ${(e && e.message) || e}`); }
 }
 
 /**
@@ -232,6 +273,8 @@ async function removeAsked(view, p) {
   try { removeAccount(view.accountsFile(), q.id); } catch (e) { view.trace(`profiles: ${q.id}: its account entry could not be deleted: ${why(e)}`); }
   try { PI.removeIcon(view.iconsFile(), q.id); } catch (e) { view.trace(`profiles: ${q.id}: its icon entry could not be deleted: ${why(e)}`); }
   view.readIconPicks();
+  const labelled = view.profileGroups.forget(q.id);
+  if (labelled) view.trace(`profiles: ${q.id}: its label could not be deleted: ${labelled.reason}`);
   const folderSaid = !own.folder ? '' : kind === 'own' ? `, its folder ${done.signedOut ? 'signed out and ' : ''}deleted` : `, the ${kind === 'link' ? 'link' : 'entry'} at its folder's place deleted, nothing signed out`;
   view.trace(`profiles: ${q.id} removed${folderSaid}${own.files.length ? ', its own file deleted' : ''}`);
 }
@@ -276,4 +319,4 @@ async function signOutFolder(view, p) {
   return false;
 }
 
-module.exports = { LOGOUT_MS, ROW_ACTIONS, madeBy, whatGoes, removeDetail, keptTail, profileAction, renameFromRow, renameTo, moveTo, removeFromRow, removingFolder, removeAsked, endProfileRuns, signOutFolder };
+module.exports = { LOGOUT_MS, ROW_ACTIONS, madeBy, whatGoes, removeDetail, keptTail, profileAction, groupAction, renameFromRow, renameTo, moveTo, removeFromRow, removingFolder, removeAsked, endProfileRuns, signOutFolder };

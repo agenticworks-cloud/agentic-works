@@ -272,6 +272,17 @@ in another lit in Mentions.
 The first start looks back 7 days. Confluence rows follow
 `jira.confluence.enabled`.
 
+Each kind of row can be switched off, in the Rules tab of AI: Sessions
+or in Settings (search for `needsYou`): mentions of you, tickets
+assigned to you, comments on your tickets, tickets you reported, and on
+the Confluence side mentions of you and comments on your pages. A switch
+only filters what Needs you shows. The checks and the records go on, so
+what still waits is back at once when it is on again, and the tickets'
+and pages' own lines stay as they are. A row that another rule lets in
+too stays. While a rule is off, the heading says "1 rule off", or how
+many, with their names on hover, and the empty line names them
+([note 613](../../docs/notes/613-needs-you.rule-switches.md)).
+
 The Activity Bar badge counts these rows, from the window's start, and
 its tooltip names the newest three. A Needs you poll runs every 2
 minutes, and every 15 minutes a sweep re-reads each row's ticket or
@@ -286,7 +297,8 @@ Needs you's counts are in `~/.config/agentic-works/jira/counts/`, by
 day, for 90 days. They hold no text, name or address, as each count is
 a file named by a hash, so Sign Out leaves them. Each row drawn counts
 as `<rule>.in`, then `<rule>.cleared` or `<rule>.answered` if it leaves
-that way, once a day for its fact, across windows. The rules are
+that way, once a day for its fact, across windows. A row a switch takes
+out counts as neither. The rules are
 `jira.mention`, `jira.assigned`, `jira.comment` and `jira.closed`, and
 `confluence.mentionComment`, `confluence.mentionPage` and
 `confluence.comment`. After a sweep, at most once each 15 minutes
@@ -394,6 +406,12 @@ the copies, the cache, the current files and `seen.json`, and empties Needs you'
 | `jira.ticketView` | `jay` | What a click opens: `jay`, jay's own tab, or `atlassian`, the Atlassian extension's issue page (jay's tab if it isn't installed or fails) |
 | `jira.agentFiles` | `true` | Write each open ticket to `~/.cache/agentic-works/copies/jira` for an agent |
 | `jira.confluence.enabled` | `true` | Show the Jira \| Confluence switch and poll Confluence mentions |
+| `jira.needsYou.mentions` | `true` | Needs you: an @mention of you in a ticket |
+| `jira.needsYou.assigned` | `true` | Needs you: a ticket assigned to you |
+| `jira.needsYou.comments` | `true` | Needs you: a comment on a ticket assigned to you |
+| `jira.needsYou.reported` | `true` | Needs you: a comment on, or the close of, a ticket you reported |
+| `jira.needsYou.pageMentions` | `true` | Needs you: an @mention of you in Confluence |
+| `jira.needsYou.pageComments` | `true` | Needs you: a comment on a page you created |
 
 `jira.site`, `jira.signIn.tokenFile` and `jira.signIn.refreshCommand` are read only from your user settings (or the remote's settings in a remote window); a workspace's `.vscode/settings.json` can't change them.
 

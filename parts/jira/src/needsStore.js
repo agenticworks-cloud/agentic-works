@@ -1,8 +1,9 @@
 'use strict';
 // The folder every window's Jira part shares for "Needs you": one JSON file per record (named by the sha1 of its key),
-// plus account.json, start.json and polled.json (when the last whole reads of Jira and of Confluence began). Every write goes to a temp file in the same folder and is renamed over the target,
-// so a reader sees the old file or the new one, never half of one. A put merges into what is stored just before it
-// writes, so a window with an older view can't undo what another has written.
+// plus account.json, start.json and read.json (when the last whole reads of Jira and of Confluence began, by their clock;
+// an older version keeps its own in polled.json, by this computer's). Every write goes to a temp file in the same folder
+// and is renamed over the target, so a reader sees the old file or the new one, never half of one. A put merges into what
+// is stored just before it writes, so a window with an older view can't undo what another has written.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -45,7 +46,7 @@ function createNeedsStore({ dir, watch = fs.watch }) {
   const recordFile = (key) => path.join(dir, sha1(key) + '.json');
   const accountFile = path.join(dir, 'account.json');
   const startFile = path.join(dir, 'start.json');
-  const polledFile = path.join(dir, 'polled.json');
+  const polledFile = path.join(dir, 'read.json');
 
   function listed() {
     try { return fs.readdirSync(dir); } catch (e) { return []; }
@@ -116,27 +117,29 @@ function createNeedsStore({ dir, watch = fs.watch }) {
     return s && typeof s.since === 'number' ? s.since : null;
   }
 
-  /** Written only when missing, so every window counts from the same moment. */
+  /** Written when missing, so every window counts from the same moment; and over one later than `sinceMs`. As time only goes
+   *  on, a clock that was ahead wrote that one, and what others wrote before it would never be judged. */
   function start(sinceMs) {
     const stored = since();
-    if (stored !== null) return stored;
+    if (stored !== null && stored <= sinceMs) return stored;
     writeJson(startFile, { since: sinceMs });
     return sinceMs;
   }
 
   /**
    * When the last whole Needs you reads began (ms), each side its own: `at` Jira's, `confAt` Confluence's; null when
-   * unknown. Every window reads them so one poll serves them all.
+   * unknown, or later than `latest`, when no read can have begun yet: a clock that was ahead wrote it, and to go on from
+   * there would find nothing until then. Every window reads them so one poll serves them all.
    */
-  function polled() {
+  function polled(latest = Infinity) {
     const p = readJson(polledFile);
-    const num = (v) => (typeof v === 'number' ? v : null);
+    const num = (v) => (typeof v === 'number' && v <= latest ? v : null);
     return { at: num(p && p.at), confAt: num(p && p.confAt) };
   }
 
-  /** Each field is written only when newer than the stored one, so a slower window can't move it back. */
-  function setPolled({ at, confAt } = {}) {
-    const stored = polled();
+  /** Each field is written only when newer than the stored one (as polled() has it), so a slower window can't move it back. */
+  function setPolled({ at, confAt } = {}, latest) {
+    const stored = polled(latest);
     const ahead = (v, s) => (typeof v === 'number' && (s === null || v > s) ? v : s);
     const next = { at: ahead(at, stored.at), confAt: ahead(confAt, stored.confAt) };
     if (next.at !== stored.at || next.confAt !== stored.confAt) writeJson(polledFile, next);

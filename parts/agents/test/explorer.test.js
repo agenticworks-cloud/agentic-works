@@ -5,7 +5,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { listSkills, skillHead, listMcp, listAgents, listCommands, listRules, listCompanySkills } = require('../src/explorer.js');
+const { listSkills, allSkills, skillHead, listMcp, listAgents, listCommands, listRules, ruleTarget, listCompanySkills } = require('../src/explorer.js');
 const { OWN_SKILL_IDS } = require('../src/company');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-skills-'));
@@ -16,6 +16,10 @@ try {
   // what a SKILL.md says of itself: its name and description, a folded or literal block too
   assert.deepStrictEqual(skillHead('---\nname: example-skill\ndescription: |\n  Implements ACLs.\n  Use this skill when:\n    (1) adding\nversion: 2\n---\nbody'), { name: 'example-skill', description: 'Implements ACLs. Use this skill when: (1) adding' });
   assert.deepStrictEqual(skillHead('---\nname: "quoted"\ndescription: >\n  One\n  line.\n---\n'), { name: 'quoted', description: 'One line.' });
+  assert.deepStrictEqual(skillHead('---\ndescription: >-\n  One.\n\n  After an empty line.\nname: |+\n  kept\n---\n'), { name: 'kept', description: 'One. After an empty line.' });
+  assert.deepStrictEqual(skillHead('---\ndescription:\n  Starts below\n  its key.\nname: \'over\n  two\'\nversion: 2\n---\n'), { name: 'over two', description: 'Starts below its key.' }, 'and words that start on the next line, or go on there');
+  assert.deepStrictEqual(skillHead('---\nname: n\ndescription:\n  "Quoted there."\n---\n'), { name: 'n', description: 'Quoted there.' });
+  assert.deepStrictEqual(skillHead('--- \t\nname: n\ndescription: d\n--- \nbody'), { name: 'n', description: 'd' }, 'spaces after either mark');
   assert.deepStrictEqual(skillHead('# no front matter'), { name: '', description: '' });
 
   const dir = path.join(tmp, 'work'), home = path.join(tmp, 'claude');
@@ -28,21 +32,42 @@ try {
   const install = path.join(home, 'plugins', 'cache', 'dev', 'trivialpowers', '7.0.0');
   const plug = write(path.join(install, 'skills', 'brainstorming', 'SKILL.md'), md('brainstorming', 'Before creative work.'));
   write(path.join(home, 'plugins', 'cache', 'dev', 'off', '1.0', 'skills', 'hidden', 'SKILL.md'), md('hidden', 'From a plugin that is not enabled.'));
+  const lint = write(path.join(home, 'plugins', 'cache', 'dev', 'tools', '2.1', 'skills', 'lint', 'SKILL.md'), md('lint', 'Tidies code.'));
   write(path.join(home, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: {
     'trivialpowers@dev': [{ scope: 'user', installPath: install, version: '7.0.0' }],
+    'tools@dev': [{ scope: 'user', installPath: path.join(home, 'plugins', 'cache', 'dev', 'tools', '2.1'), version: '2.1' }],
     'off@dev': [{ scope: 'user', installPath: path.join(home, 'plugins', 'cache', 'dev', 'off', '1.0'), version: '1.0' }] } }));
-  write(path.join(home, 'settings.json'), JSON.stringify({ enabledPlugins: { 'trivialpowers@dev': true, 'off@dev': false } }));
+  write(path.join(home, 'settings.json'), JSON.stringify({ enabledPlugins: { 'trivialpowers@dev': true, 'tools@dev': true, 'off@dev': false } }));
 
   assert.deepStrictEqual(listSkills({ dir, home }), [
     { name: 'example-skill', source: 'this folder', description: 'An example skill.', file: proj, files: ['SKILL.md', 'references/reference.md', 'scripts/check.py'] },
     { name: 'notes', source: 'yours', description: 'My notes.', file: mine, files: ['SKILL.md'] },
-    { name: 'anthropic-skills:pptx', source: 'claude.ai', description: 'Slides.', file: synced, files: ['SKILL.md'], group: 'anthropic-skills' },
-    { name: 'trivialpowers:brainstorming', source: 'trivialpowers', description: 'Before creative work.', file: plug, files: ['SKILL.md'], group: 'trivialpowers' },
+    { name: 'anthropic-skills:pptx', label: 'pptx', source: 'claude.ai', description: 'Slides.', file: synced, files: ['SKILL.md'], group: 'anthropic-skills' },
+    { name: 'tools:lint', label: 'lint', source: 'tools', description: 'Tidies code.', file: lint, files: ['SKILL.md'], group: 'tools' },
+    { name: 'trivialpowers:brainstorming', label: 'brainstorming', source: 'trivialpowers', description: 'Before creative work.', file: plug, files: ['SKILL.md'], group: 'trivialpowers', pack: 'trivialpowers' },
   ], 'this folder\'s, then yours, each with the files of its folder, SKILL.md first, then claude.ai\'s, then each enabled plugin\'s; a folder with no SKILL.md, and a plugin turned off, left out');
   // which plugins are on, from a settings file as Claude Code reads it: with a byte-order mark too, and none from a broken one
   {
-    const settings = path.join(home, 'settings.json'), was = fs.readFileSync(settings, 'utf8'), plugged = (text) => { write(settings, text); return listSkills({ dir, home }).filter((x) => x.source === 'trivialpowers').length; };
+    const settings = path.join(home, 'settings.json'), was = fs.readFileSync(settings, 'utf8'), plugged = (text) => { write(settings, text); return listSkills({ dir, home }).filter((x) => x.source === 'tools').length; };
     try { assert.deepStrictEqual([was, '\uFEFF' + was, was.slice(0, -2), 'null'].map(plugged), [1, 1, 0, 0]); } finally { write(settings, was); }
+  }
+  // the skill packs, whatever settings.json says of them: a chat is handed the pack picked for it (note 251), so a pack
+  // turned off there is still one a chat may have (Sean, 2026-12-26: "what about tstack, pstack, superpowers skills??").
+  // Their agents, commands and MCP servers too. pstack's node is tstack's as well, which has no plugin of its own
+  {
+    const h4 = path.join(tmp, 'packs'), ids = ['other@dev', 'pstack@open-pstack', 'superpowers@claude-plugins-official', 'trivialpowers@trivialpowers-dev'], root = (id) => path.join(h4, 'plugins', id);
+    for (const id of ids) {
+      write(path.join(root(id), 'skills', 'plan', 'SKILL.md'), md('plan', 'Plans.')); write(path.join(root(id), 'agents', 'helper.md'), md('helper', 'Helps.'));
+      write(path.join(root(id), 'commands', 'go.md'), 'Go.'); write(path.join(root(id), '.mcp.json'), JSON.stringify({ mcpServers: { [id.split('@')[0] + '-mcp']: { command: 'x' } } }));
+    }
+    write(path.join(h4, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: Object.fromEntries(ids.map((id) => [id, [{ scope: 'user', installPath: root(id) }]])) }));
+    const packs = [['pstack:plan', 'plan', 'pstack', 'pstack', 'pstack, tstack'], ['superpowers:plan', 'plan', 'superpowers', 'superpowers', 'superpowers'], ['trivialpowers:plan', 'plan', 'trivialpowers', 'trivialpowers', 'trivialpowers']], other = ['other:plan', 'plan', 'other', 'other', undefined];
+    for (const [settings, want] of [[Object.fromEntries(ids.map((id) => [id, false])), packs], [{}, packs], [Object.fromEntries(ids.map((id) => [id, true])), [other, ...packs]]]) {
+      write(path.join(h4, 'settings.json'), JSON.stringify({ enabledPlugins: settings }));
+      const names = want.map((x) => x[2]), of = (l) => l.map((x) => x.name);
+      assert.deepStrictEqual(listSkills({ home: h4 }).map((x) => [x.name, x.label, x.source, x.group, x.pack]), want, JSON.stringify(settings));
+      assert.deepStrictEqual([of(listAgents({ home: h4 })), of(listCommands({ home: h4 })), of(listMcp({ home: h4, userFile: path.join(h4, 'none'), codexHome: h4 }))], [names.map((n) => n + ':helper'), names.map((n) => '/' + n + ':go'), names.map((n) => n + '-mcp')]);
+    }
   }
   // claude.ai's, synced for each account signed in here: a name once, from the folder synced last (its mark, else its own
   // time), whatever the folders' order; a skill only an older one has is listed too, and all of them by name
@@ -62,11 +87,124 @@ try {
     const h3 = path.join(tmp, 'own'), d3 = path.join(tmp, 'own-work'), put = (root, name) => write(path.join(root, 'skills', name, 'SKILL.md'), md(name, 'About ' + name + '.'));
     for (const n of [...OWN_SKILL_IDS, 'agentic-works-mine', 'zebra']) put(h3, n);
     put(path.join(d3, '.claude'), 'agentic-works-items');
-    assert.deepStrictEqual(listSkills({ dir: d3, home: h3 }).map((x) => [x.name, x.source, x.group]), [
-      ['agentic-works-items', 'this folder', undefined], ['agentic-works-items', 'agentic-works', 'agentic-works'], ['agentic-works-mine', 'yours', undefined],
-      ['agentic-works-needs-you', 'agentic-works', 'agentic-works'], ['agentic-works-search', 'agentic-works', 'agentic-works'],
-      ['agentic-works-topic', 'agentic-works', 'agentic-works'], ['zebra', 'yours', undefined]]);
+    assert.deepStrictEqual(listSkills({ dir: d3, home: h3 }).map((x) => [x.name, x.source, x.group, x.label]), [
+      ['agentic-works-items', 'this folder', undefined, undefined], ['agentic-works-items', 'agentic-works', 'agentic-works', 'items'], ['agentic-works-mine', 'yours', undefined, undefined],
+      ['agentic-works-needs-you', 'agentic-works', 'agentic-works', 'needs-you'], ['agentic-works-search', 'agentic-works', 'agentic-works', 'search'],
+      ['agentic-works-topic', 'agentic-works', 'agentic-works', 'topic'], ['zebra', 'yours', undefined, undefined]]);
     const it = listSkills({ home: h3 })[0]; assert.deepStrictEqual([it.description, it.file, it.files], ['About agentic-works-items.', path.join(h3, 'skills', 'agentic-works-items', 'SKILL.md'), ['SKILL.md']]);
+  }
+  // as the bundled Claude Code does: a skill's folder may be a link, such as to a copy that Codex reads too, and in a
+  // repository each folder's from its top down to this one are loaded, none above it or further down. With the home
+  // folder open, or a repository in it, the user's own are not the project's as well
+  {
+    const h5 = path.join(tmp, 'home'), own = path.join(h5, '.claude'), work = path.join(h5, 'work'), repo = path.join(work, 'repo'), sub = path.join(repo, 'sub'), tree = path.join(work, 'tree');
+    const put = (root, name) => write(path.join(root, 'skills', name, 'SKILL.md'), '---\ndescription: With no name but its folder\'s.\n---\n'), link = (to, at) => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.symlinkSync(to, at); };
+    const mine = [['kept', 'yours'], ['shared', 'yours']], names = (d) => listSkills({ dir: d, home: own }).map((x) => [x.name, x.source]);
+    put(path.join(h5, '.agents'), 'shared'); link(path.join('..', '..', '.agents', 'skills', 'shared'), path.join(own, 'skills', 'shared')); put(own, 'kept');
+    link(path.join(h5, 'gone'), path.join(own, 'skills', 'broken')); link(write(path.join(h5, 'words.md'), 'x'), path.join(own, 'skills', 'a-file'));
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true }); write(path.join(tree, '.git'), 'gitdir: /nowhere\n');
+    for (const [d, name] of [[work, 'above'], [repo, 'top'], [sub, 'middle'], [path.join(sub, 'in'), 'low'], [path.join(sub, 'in', 'below'), 'below'], [tree, 'tree-top'], [path.join(tree, 'in'), 'tree-low']]) put(path.join(d, '.claude'), name);
+    assert.deepStrictEqual(names(path.join(sub, 'in')), [['top', 'this repository'], ['middle', 'this repository'], ['low', 'this folder'], ...mine]);
+    assert.deepStrictEqual(names(repo), [['top', 'this folder'], ...mine]);
+    assert.deepStrictEqual(names(path.join(tree, 'in')), [['tree-top', 'this repository'], ['tree-low', 'this folder'], ...mine], 'a worktree, whose .git is a file');
+    assert.deepStrictEqual(names(h5), mine); fs.mkdirSync(path.join(h5, '.git')); assert.deepStrictEqual(names(work), [['above', 'this folder'], ...mine]);
+    assert.deepStrictEqual(names(repo), [['top', 'this folder'], ...mine], 'of a repository inside another, its own');
+    const it = listSkills({ home: own }).find((x) => x.name === 'shared'); assert.deepStrictEqual([it.file, it.files], [path.join(own, 'skills', 'shared', 'SKILL.md'), ['SKILL.md']]);
+  }
+  // what Claude Code's settings say for a chat in a folder, as the bundled one goes by them: skills turned off in /skills,
+  // and plugins on, or off, for one project alone. Word by word, the last of four files that has one counts: the user's, this
+  // folder's, this folder's local one, then the local one at the repository's top. The top's shared one is its own chats' alone
+  {
+    const h6 = path.join(tmp, 'set'), own = path.join(h6, '.claude'), repo = path.join(h6, 'repo'), sub = path.join(repo, 'sub'), put = (root, name, as = name) => write(path.join(root, 'skills', name, 'SKILL.md'), md(as, 'x'));
+    const files = { user: path.join(own, 'settings.json'), here: path.join(sub, '.claude', 'settings.json'), local: path.join(sub, '.claude', 'settings.local.json'), topLocal: path.join(repo, '.claude', 'settings.local.json'), top: path.join(repo, '.claude', 'settings.json') };
+    const cases = [   // who says what of one, then the word that counts in `sub`, and in `repo`
+      [{}], [{ user: 'off' }, 'off', 'off'], [{ user: 'on' }, 'on', 'on'], [{ user: 'off', here: 'on' }, 'on', 'off'], [{ user: 'on', here: 'off' }, 'off', 'on'], [{ here: 'on', local: 'off' }, 'off'], [{ here: 'off', local: 'on' }, 'on'],
+      [{ local: 'on', topLocal: 'off' }, 'off', 'off'], [{ local: 'off', topLocal: 'on' }, 'on', 'on'], [{ top: 'off' }, undefined, 'off'], [{ top: 'on' }, undefined, 'on'], [{ top: 'on', topLocal: 'off' }, 'off', 'off']].map((c, i) => [String.fromCharCode(97 + i), ...c]);
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    for (const [n] of cases) { const at = path.join(h6, 'cache', n); put(own, n); put(at, 'one'); write(path.join(at, 'agents', 'helper.md'), 'Helps.'); write(path.join(at, 'commands', 'go.md'), 'Go.'); write(path.join(at, '.mcp.json'), JSON.stringify({ mcpServers: { [n + '-mcp']: { command: 'x' } } })); }
+    write(path.join(own, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: Object.fromEntries(cases.map(([n]) => [n + '@m', [{ scope: 'project', projectPath: repo, installPath: path.join(h6, 'cache', n) }]])) }));
+    for (const [who, file] of Object.entries(files)) {
+      const words = cases.filter((c) => c[1][who]).map((c) => [c[0], c[1][who]]);
+      write(file, JSON.stringify({ skillOverrides: Object.fromEntries(words), enabledPlugins: Object.fromEntries(words.map(([n, w]) => [n + '@m', w === 'on'])) }));
+    }
+    for (const [dir, k] of [[sub, 2], [repo, 3], [undefined, null]]) {
+      const word = (c) => (k ? c[k] : c[1].user), on = cases.filter((c) => word(c) === 'on').map((c) => c[0]), names = (l) => l.map((x) => x.name);
+      assert.deepStrictEqual(names(listSkills({ dir, home: own })), [...cases.filter((c) => word(c) !== 'off').map((c) => c[0]), ...on.map((n) => n + ':one')], String(dir));
+      assert.deepStrictEqual([names(listAgents({ dir, home: own })), names(listCommands({ dir, home: own })), names(listMcp({ dir, home: own, userFile: path.join(h6, 'none'), codexHome: h6 }))], [on.map((n) => n + ':helper'), on.map((n) => '/' + n + ':go'), on.map((n) => n + '-mcp')]);
+    }
+    // in a worktree, the local ones at the top are the main checkout's, wherever the worktree is, and its own at its top are
+    // for its chats there alone; a repository inside another, as a submodule is, a worktree's too, has its own
+    const other = path.join(h6, 'elsewhere', 'tree'), near = path.join(repo, 'near'), subs = [repo, near].map((d) => path.join(d, 'module'));
+    for (const [d, to] of [[other, path.join(repo, '.git', 'worktrees', 'tree')], [near, '../.git/worktrees/near'], [subs[0], '../.git/modules/module'], [subs[1], '../../.git/worktrees/near/modules/module']]) {
+      write(path.join(d, '.git'), 'gitdir: ' + to + '\n'); write(path.join(d, '.claude', 'settings.local.json'), JSON.stringify({ skillOverrides: { c: 'off' } }));
+    }
+    const off = (d) => ['a', 'b', 'c', 'h', 'l'].filter((n) => !listSkills({ dir: d, home: own }).some((x) => x.name === n)).join(' ');
+    assert.deepStrictEqual([repo, other, path.join(other, 'in'), near, ...subs].map(off), ['b h l', 'b c h l', 'b h l', 'b c h l', 'b c', 'b c']);
+    // by its folder's name and not the one it gives itself, the project's as well as the user's, and `off` alone: one Claude
+    // sees by its name only, or only the user calls, is still there. A plugin's skill of the name isn't meant
+    for (const [n, as] of [['folder', 'says'], ['said', 'own-name'], ['by-name'], ['by-user']]) put(own, n, as);
+    put(path.join(repo, '.claude'), 'theirs'); put(path.join(repo, '.claude'), 'theirs-off'); write(path.join(own, 'skills', 'synced', 'a_1', 'pdf', 'SKILL.md'), md('pdf', 'x'));
+    write(files.user, JSON.stringify({ skillOverrides: { folder: 'off', 'own-name': 'off', 'by-name': 'name-only', 'by-user': 'user-invocable-only', 'theirs-off': 'off', one: 'off', 'c:one': 'off' }, enabledPlugins: { 'c@m': true } }));
+    for (const f of ['here', 'local', 'topLocal', 'top']) fs.rmSync(files[f]);
+    assert.deepStrictEqual(listSkills({ dir: repo, home: own }).map((x) => x.name).filter((n) => n.length > 1), ['theirs', 'by-name', 'by-user', 'own-name', 'anthropic-skills:pdf', 'c:one']);
+  }
+  // one SKILL.md is one skill, whatever leads to it: the user's before the project's, and none where that one is turned off
+  {
+    const h7 = path.join(tmp, 'links'), own = path.join(h7, '.claude'), repo = path.join(h7, 'repo'), sub = path.join(repo, 'sub'), link = (to, d, name) => { fs.mkdirSync(path.join(d, 'skills'), { recursive: true }); fs.symlinkSync(path.join(h7, 'away', to), path.join(d, 'skills', name)); };
+    for (const n of ['kept', 'shared']) write(path.join(h7, 'away', n, 'SKILL.md'), md(n, 'x'));
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+    link('kept', own, 'one'); link('kept', own, 'two'); link('kept', path.join(repo, '.claude'), 'three'); link('kept', path.join(sub, '.claude'), 'four'); link('shared', path.join(repo, '.claude'), 'five'); link('shared', path.join(sub, '.claude'), 'six');
+    const said = () => listSkills({ dir: sub, home: own }).map((x) => [x.name, x.source, path.basename(path.dirname(x.file))]);
+    assert.deepStrictEqual(said(), [['shared', 'this repository', 'five'], ['kept', 'yours', 'one']]);
+    write(path.join(own, 'settings.json'), JSON.stringify({ skillOverrides: { one: 'off' } })); assert.deepStrictEqual(said(), [['shared', 'this repository', 'five']]);
+  }
+  // where a plugin's skills are, as the bundled Claude Code reads them: skills/, and each place its manifest names, which is
+  // one skill or a folder of them; with neither, the plugin may be one skill itself. Under the manifest's name, which may not
+  // be the one it was installed by; a name once, whatever marketplaces it is from. What is no text in these files is passed over
+  {
+    const h8 = path.join(tmp, 'places'), ids = [], want = [];
+    const plugin = (id, manifest, files, names) => {
+      const root = path.join(h8, 'cache', id, '1.0.0'); ids.push(id); want.push(...names);
+      if (manifest) write(path.join(root, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: id.split('@')[0], ...manifest }));
+      for (const [d, name] of Object.entries(files)) write(path.join(root, d, 'SKILL.md'), name ? md(name, 'of ' + id) : '---\ndescription: No name.\n---\n');
+      return root;
+    };
+    plugin('apart@m', { skills: './more' }, { 'skills/one': 'one', 'more/two': 'two', 'left/three': 'three' }, ['apart:one', 'apart:two']);
+    plugin('each@m', { skills: ['./list', './solo', './gone', './skills/', './skills/def'] }, { 'skills/def': 'def', 'list/a': 'a', 'list/b': 'b', solo: '', 'solo/inner': 'inner' }, ['each:def', 'each:a', 'each:b', 'each:solo']);
+    plugin('fork@m', { name: 'superpowers' }, { 'skills/plan': 'plan' }, ['superpowers:plan']);   // of a pack's name, and no pack: it isn't installed as one
+    plugin('in-skills@m', { skills: './more' }, { skills: 'whole', 'skills/part': 'part', 'more/two': 'two' }, ['in-skills:whole', 'in-skills:two']);
+    plugin('its-one@m', {}, { '.': 'root', 'left/three': 'three' }, ['its-one:root']); plugin('its-own@m', {}, { '.': '' }, ['its-own:its-own']);
+    plugin('nameless@m', { skills: './' }, { '.': '', inner: 'inner' }, ['nameless:nameless']); plugin('no-manifest@m', null, { 'skills/n': 'n' }, ['no-manifest:n']);
+    const odd = plugin('odd@m', { name: 2026, skills: [['./more'], 5, null, './more'] }, { 'skills/o': 'o', 'more/p': 'p' }, ['odd:o', 'odd:p']);
+    write(path.join(plugin('renamed@m', { name: 'its-name' }, { 'skills/r': '' }, ['its-name:r']), 'agents', 'helper.md'), 'Helps.');
+    plugin('spread@m', { skills: './' }, { 'one-down': 'one-down', 'one-down/two': 'two' }, ['spread:one-down']);
+    plugin('twice@a', {}, { 'skills/same': 'same' }, ['twice:same']); plugin('twice@b', {}, { 'skills/same': 'same', 'skills/b': 'b' }, ['twice:b']);
+    // no skill: a SKILL.md at the top of one that has a skills folder, or says where its skills are; one in any other folder
+    plugin('with-both@m', {}, { '.': 'root', 'skills/one': 'one' }, ['with-both:one']); plugin('with-none@m', { skills: [] }, { '.': 'root' }, []); plugin('without@m', {}, { 'left/three': 'three' }, []);
+    const plugins = Object.fromEntries(ids.map((id) => [id, [{ scope: 'user', installPath: path.join(h8, 'cache', id, '1.0.0') }]]));
+    write(path.join(h8, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { ...plugins, 'odd@m': [null, { installPath: 5 }, { installPath: odd }], 'pathless@m': [{ installPath: 5 }], 'gone@m': null } }));
+    write(path.join(h8, 'settings.json'), JSON.stringify({ skillOverrides: 5, enabledPlugins: Object.fromEntries([...ids, 'pathless@m', 'gone@m'].map((id) => [id, true])) }));
+    const all = listSkills({ home: h8 });
+    assert.deepStrictEqual(all.map((x) => x.name), want); assert.deepStrictEqual(all.find((x) => x.name === 'twice:same').description, 'of twice@a');
+    for (const x of all) assert.deepStrictEqual([x.source, x.group, x.source + ':' + x.label, x.pack], [x.name.split(':')[0], x.source, x.name, undefined]);
+    assert.deepStrictEqual(listAgents({ home: h8 }).map((x) => x.name), ['its-name:helper']);
+  }
+  // both agents' in one list: one of both is known by its SKILL.md first, then by its place and name. A copy linked for
+  // Claude Code isn't taken for an older one of the name; in a repository that is a plugin itself, Codex calls a skill by the
+  // plugin's name and Claude Code doesn't; a project's link to one of the user's is the user's
+  {
+    const h9 = path.join(tmp, 'both'), own = path.join(h9, '.claude'), mine = path.join(h9, '.agents', 'skills'), cx = path.join(h9, '.codex'), repo = path.join(h9, 'repo'), at = (...p) => path.join(...p, 'SKILL.md');
+    const link = (to, p) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.symlinkSync(to, p); };
+    for (const [d, n] of [[path.join(mine, 'shared'), 'shared'], [path.join(cx, 'skills', 'shared'), 'shared'], [path.join(own, 'skills', 'mine'), 'mine'], [path.join(repo, '.claude', 'skills', 'ship'), 'ship'], [path.join(own, 'skills', 'copied'), 'copied'], [path.join(mine, 'copied'), 'copied']]) write(at(d), md(n, 'x'));
+    link(path.join(mine, 'shared'), path.join(own, 'skills', 'shared')); link(path.join(own, 'skills', 'mine'), path.join(repo, '.agents', 'skills', 'mine')); link(path.join(repo, '.claude', 'skills', 'ship'), path.join(repo, '.agents', 'skills', 'ship'));
+    fs.mkdirSync(path.join(repo, '.git')); write(path.join(repo, '.claude-plugin', 'plugin.json'), '{"name":"acme"}');
+    const all = allSkills({ company: [], claude: listSkills({ dir: repo, home: own }), codex: require('../src/codexSkills').listCodexSkills({ dir: repo, home: h9, codexHome: cx, system: path.join(h9, 'etc') }) });
+    assert.deepStrictEqual(all.map((x) => [x.name, x.source, x.by.join('+'), path.relative(h9, x.file), ...(x.codex ? [x.codex.name, path.relative(h9, x.codex.file)] : [])]), [
+      ['ship', 'this folder', 'claude+codex', 'repo/.claude/skills/ship/SKILL.md', 'acme:ship', 'repo/.agents/skills/ship/SKILL.md'],
+      ['copied', 'yours', 'claude+codex', '.claude/skills/copied/SKILL.md', 'copied', '.agents/skills/copied/SKILL.md'],
+      ['mine', 'yours', 'claude+codex', '.claude/skills/mine/SKILL.md', 'mine', 'repo/.agents/skills/mine/SKILL.md'],
+      ['shared', 'yours', 'claude+codex', '.claude/skills/shared/SKILL.md', 'shared', '.agents/skills/shared/SKILL.md'],
+      ['shared', 'yours', 'codex', '.codex/skills/shared/SKILL.md']]);
   }
   assert.deepStrictEqual(listSkills({ dir: path.join(tmp, 'nowhere'), home: path.join(tmp, 'no-home') }), [], 'nothing there: none, and no error');
 
@@ -106,62 +244,72 @@ try {
   assert.deepStrictEqual(listCommands({ dir, home }).map((x) => [x.name, x.source, x.description]), [['/git:sync', 'this folder', 'Sync with origin.'], ['/ship', 'this folder', 'Ship it.'], ['/trivialpowers:plan', 'trivialpowers', 'Plan.']], 'a folder under commands/ is a namespace; with no description, the first line');
   assert.strictEqual(listCommands({ dir, home })[1].file, cmd);
 
-  // ---- topic rules (src/topic.js), the one that wins first: the tab in front's own, the company's, then Agentic Works';
-  // each opens where it is kept, the company's at its entry, Agentic Works' read-only
+  // ---- the Rules tab's lines (src/ruleLines.js), made from the files: the topic rule of the tab in front, the user's
+  // own rule for Needs you, and the company's two
   const ruleHome = path.join(tmp, 'home'), rules = path.join(ruleHome, '.config', 'agentic-works', 'topic-rules');
   const tabRule = write(path.join(rules, 'tab-a.md'), "---\nwords: 8\n---\nIf it's a handoff note, name the session it came from, like works4.\n");
-  const companyFile = write(path.join(tmp, 'company', 'company.json'), '{\n  "name": "Acme Works",\n  "topic": {\n    "rule": "Start with the Jira key when the message has one.",\n    "words": 6\n  }\n}\n');
-  const AW = { name: 'topic', source: 'Agentic Works', description: 'SAME, or a new topic of 2 to 4 words', file: 'agentic-works:/topic-rule.md' };
-  // and after them what Needs you's small model goes by (src/needsRule.js, note 612): the user's own, there with no rule
-  // too, so that it can be found; the company's; Agentic Works'
+  const companyFile = write(path.join(tmp, 'company', 'company.json'), '{\n  "name": "Acme Works",\n  "topic": {\n    "rule": "Start with the Jira key when the message has one.",\n    "words": 6\n  },\n  "needsYou": { "rule": "All-hands mail is an announcement." }\n}\n');
   const myRule = path.join(ruleHome, '.config', 'agentic-works', 'needs-you', 'rule.md');
-  const NONE = { name: 'needs you', source: 'yours', description: 'None yet. Tell any tab what matters to you, or click to write it.', file: myRule };
-  const SURE = { name: 'needs you', source: 'Agentic Works', description: 'Only a sure "nothing asked of you" goes to Not for you', file: 'agentic-works:/needs-you-rule.md' };
-  assert.deepStrictEqual(listRules({ tab: { id: 'tab-a', title: 'works4' }, companyFile, home: ruleHome }), [
-    { name: 'topic', source: 'works4 (this tab)', description: "If it's a handoff note, name the session it came from, like works4. · up to 8 words", file: tabRule },
-    { name: 'topic', source: 'Acme Works', description: 'Start with the Jira key when the message has one. · up to 6 words', file: companyFile, line: 3 },
-    AW, NONE, SURE,
-  ]);
-  // a rule alone, a limit alone
+  const tab = { id: 'tab-a', title: 'works4' };
+  const list = (o, set = {}) => listRules({ get: (key) => set[key], tab: null, home: ruleHome, ...o });
+  // the lines that are the files', and the rest, which are the table's own (ruleLines.test.js)
+  const ofFile = (r) => /^(topic\.tab:|topic\.company$|words\.)/.test(r.id);
+  const inWords = (o, set) => list(o, set).filter(ofFile).map((r) => [r.id, r.name, r.whose, r.on]);
+  const rest = (o) => list(o).filter((r) => !ofFile(r));
+  const TICKET = ['topic.company', 'Start with the Jira key when the message has one. · up to 6 words', 'Acme Works', true];
+  const HANDOFF = ['topic.tab:tab-a', "If it's a handoff note, name the session it came from, like works4. · up to 8 words", 'this tab', true];
+  const NONE = ['words.own', 'None yet. Tell any tab what matters to you, or click to write it.', 'yours', undefined];
+  const MAIL = ['words.company', 'All-hands mail is an announcement.', 'Acme Works', true];
+  assert.deepStrictEqual(inWords({ tab, companyFile }), [HANDOFF, TICKET, NONE, MAIL]);
+  assert.match(list({ tab }).find((r) => r.id === 'topic.tab:tab-a').hover, /\nThis tab: works4\n/);
+  // the settings are asked for by their whole key: the company's two rules off
+  assert.deepStrictEqual(inWords({ tab, companyFile }, { 'agents.topic.companyRule': false, 'agents.needsYouTldr.companyRule': false }).map((r) => r[3]), [true, false, undefined, false]);
+  // a rule alone, a limit alone, and one switched off
   write(path.join(rules, 'tab-b.md'), 'Name the topic after the ticket.');
   write(path.join(rules, 'tab-c.md'), '---\nwords: 12\n---\n');
-  assert.deepStrictEqual(listRules({ tab: { id: 'tab-b', title: 'B' }, home: ruleHome })[0].description, 'Name the topic after the ticket.');
-  assert.deepStrictEqual(listRules({ tab: { id: 'tab-c', title: 'C' }, home: ruleHome })[0].description, 'Topics of up to 12 words');
-  // a tab with no rule of its own, a company with none or no file to read: Agentic Works' alone
-  const plain = write(path.join(tmp, 'company', 'plain.json'), '{ "name": "Acme Works" }');
-  for (const o of [{ tab: { id: 'tab-z', title: 'Z' } }, { companyFile: plain }, { companyFile: path.join(tmp, 'nowhere.json') }, { companyFile: write(path.join(tmp, 'company', 'bad.json'), '{') }, {}])
-    assert.deepStrictEqual(listRules(Object.assign({ home: ruleHome }, o)), [AW, NONE, SURE], JSON.stringify(o));
-  // topics switched off (agents.topic.enabled false): one row says so, whatever rules there are, and opens the setting
-  assert.deepStrictEqual(listRules({ off: true, tab: { id: 'tab-a', title: 'works4' }, companyFile, home: ruleHome }), [
-    { name: 'topic', source: 'your settings', description: 'Off: no tab names or shows a topic (agents.topic.enabled)', file: 'setting:agents.topic.enabled' },
-    NONE, SURE,
-  ]);
-  // Needs you's, each with its rule: the user's as the file has it now, without its comments; the company's, at its entry
-  const needs = (o) => listRules(Object.assign({ home: ruleHome }, o)).filter((x) => x.name === 'needs you');
-  const acme = write(path.join(tmp, 'company', 'needs.json'), '{\n  "name": "Acme Works",\n  "topic": { "words": 6 },\n  "needsYou": { "rule": "All-hands mail is an announcement." }\n}\n');
-  const ACME = { name: 'needs you', source: 'Acme Works', description: 'All-hands mail is an announcement.', file: acme, line: 4 };
-  assert.deepStrictEqual(needs({ companyFile: acme }), [NONE, ACME, SURE], "the company's, the user having none");
+  write(path.join(rules, 'tab-d.md'), '---\noff: true\n---\nName the topic after the ticket.');
+  assert.deepStrictEqual(['tab-b', 'tab-c', 'tab-d'].map((id) => inWords({ tab: { id, title: 'B' } })[0].slice(1)), [
+    ['Name the topic after the ticket.', 'this tab', true], ['Topics of up to 12 words', 'this tab', true], ['Name the topic after the ticket.', 'this tab', false]]);
+  // no such rule, or one that can't be read, costs its own line and no other: a tab with none, one whose file is a
+  // folder, an id that names no file; a company with neither rule, its file broken, a folder, or not there
+  fs.mkdirSync(path.join(rules, 'tab-f.md'));
+  const plain = write(path.join(tmp, 'company', 'plain.json'), '{ "name": "Acme Works" }'), bad = write(path.join(tmp, 'company', 'bad.json'), '{');
+  const NO_COMPANY = [plain, bad, path.join(tmp, 'company'), path.join(tmp, 'nowhere.json'), '', undefined];
+  const REST = rest({}); assert.strictEqual(REST.length, 24, 'seven headings and seventeen lines');
+  for (const id of ['tab-z', 'tab-f', '../topic-rules/tab-a', 'a b', '', undefined, 3]) {
+    const o = { tab: { id, title: 'Z' }, companyFile };
+    assert.deepStrictEqual([inWords(o), rest(o)], [[TICKET, NONE, MAIL], REST], String(id));
+  }
+  for (const file of NO_COMPANY) assert.deepStrictEqual([inWords({ tab, companyFile: file }), rest({ tab, companyFile: file })], [[HANDOFF, NONE], REST], String(file));
+  // the user's, as its file has it now, without its comments; with nothing else in it, there is none
+  const yours = () => inWords({ companyFile })[1].slice(1);
   write(myRule, '<!-- how to write one -->\nFile shares from Kim matter to me.\nLunch invites never do.\n');
-  const MINE = Object.assign({}, NONE, { description: 'File shares from Kim matter to me.\nLunch invites never do.' });
-  assert.deepStrictEqual(needs({ companyFile: acme }), [MINE, ACME, SURE]);
-  assert.deepStrictEqual(needs({ off: true }), [MINE, SURE], "the user's, the company having none; topics being off changes nothing here");
-  // a rule that isn't used whole, or at all, says so first, since a row cuts the end of its text
-  const long = 'File shares from Kim matter to me, whatever they are about. '.repeat(10).trim();
-  write(myRule, long + '\n' + long + '\nLunch invites never do.\n');
-  assert.deepStrictEqual(needs(), [Object.assign({}, NONE, { description: 'Only what fits in 1,000 characters is used: ' + long }), SURE]);
-  write(myRule, (long + ' ').repeat(2) + '\nLunch invites never do.\n');
-  assert.deepStrictEqual(needs(), [Object.assign({}, NONE, { description: 'Its first line has more than 1,000 characters, so none of it is used.' }), SURE]);
+  assert.deepStrictEqual(yours(), ['File shares from Kim matter to me. Lunch invites never do.', 'yours', true]);
+  write(myRule, '<!-- how to write one -->\n<!-- off -->\nLunch invites never do.\n');
+  assert.deepStrictEqual(yours(), ['Lunch invites never do.', 'yours', false]);
+  write(myRule, '<!-- how to write one -->\n<!-- off -->\n');
+  assert.deepStrictEqual(yours(), NONE.slice(1));
   fs.rmSync(myRule); fs.mkdirSync(myRule);   // unreadable whoever runs this: a file's mode of 000 wouldn't stop root
-  const cant = needs(); assert.strictEqual(cant.length, 2);
-  assert.match(cant[0].description, /^It can't be read, so it isn't used: EISDIR/); assert.strictEqual(cant[0].file, myRule);
-  fs.rmdirSync(myRule); write(myRule, 'Lunch invites never matter to me.');
-  // switched off: with no TL;DRs no rule is used, and one row says so; with Not for you alone off, a row before the rules
-  const OFF = { name: 'needs you', source: 'your settings', description: 'Off: no TL;DRs, and nothing goes to Not for you (agents.needsYouTldr.enabled)', file: 'setting:agents.needsYouTldr.enabled' };
-  const UP = { name: 'needs you', source: 'your settings', description: 'Off: nothing goes to Not for you, and the rules only shape the TL;DR (agents.needsYouFilter.enabled)', file: 'setting:agents.needsYouFilter.enabled' };
-  const LUNCH = Object.assign({}, NONE, { description: 'Lunch invites never matter to me.' });
-  for (const filter of [true, false]) assert.deepStrictEqual(needs({ tldr: false, filter, companyFile: acme }), [OFF], 'no TL;DRs, the filter ' + filter);
-  assert.deepStrictEqual(needs({ filter: false, companyFile: acme }), [UP, LUNCH, ACME, SURE]);
-  assert.deepStrictEqual(listRules({ tldr: false, home: ruleHome }), [AW, OFF], "the topic's row is as it was");
+  assert.match(yours()[0], /^It can't be read, so it isn't used: EISDIR/);
+  assert.deepStrictEqual([yours().slice(1), inWords({ tab, companyFile }).length, rest({ tab, companyFile })], [['yours', undefined], 4, REST]);
+  fs.rmdirSync(myRule);
+
+  // ---- what a click on a line opens: a page of its own for each of the code's, the documents of Agentic Works' own
+  // two rules, and for a rule in words the file it is in, the company's at its entry. Nothing for the emails picked,
+  // whose click lists them, nor for an id that is no line's
+  const opens = (id, o) => ruleTarget(id, { companyFile, home: ruleHome, ...o });
+  const lines = list({ tab, companyFile }).filter((r) => r.id).map((r) => r.id), code = lines.filter((id) => /^(teams|email\.toYou|jira|confluence|repos)/.test(id));
+  assert.strictEqual(code.length, 13);
+  assert.deepStrictEqual(Object.fromEntries(lines.map((id) => [id, opens(id)])), {
+    ...Object.fromEntries(code.map((id) => [id, `agentic-works:/needs-you-code/${id}.md`])),
+    topic: 'agentic-works:/topic-rule.md', tldr: 'agentic-works:/needs-you-rule.md', notForYou: 'agentic-works:/needs-you-rule.md',
+    'topic.tab:tab-a': tabRule, 'topic.company': companyFile + '#L3', 'words.own': myRule, 'words.company': companyFile + '#L7', 'email.picked': '',
+  });
+  for (const file of NO_COMPANY) assert.deepStrictEqual([opens('topic.company', { companyFile: file }), opens('words.company', { companyFile: file })], ['', ''], String(file));
+  const needs = write(path.join(tmp, 'company', 'needs.json'), '{ "name": "Acme Works",\n  "needsYou"\n: { "rule": "All-hands mail is an announcement." } }');
+  assert.deepStrictEqual([opens('topic.company', { companyFile: needs }), opens('words.company', { companyFile: needs })], ['', needs], 'an entry its line is not found of: the file');
+  for (const id of [undefined, null, '', 3, {}, ['topic'], 'teams', 'topic.tab', 'topic.tab:', 'topic.tab:../topic-rules/tab-a', 'words', 'constructor', 'agents.topic.enabled',
+    'setting:agents.topic.enabled', 'agentic-works:/topic-rule.md', 'agentic-works:/needs-you-code/teams.oneToOne.md', myRule, companyFile]) assert.strictEqual(opens(id), '', JSON.stringify(id));
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 
 // the company's skills (its company file's skills, and the user's choices, src/skillChoices.js): one row each, from its
@@ -206,6 +354,47 @@ try {
   assert.strictEqual(listCompanySkills({ company: { ...withCatalog, skills: company.skills }, home })[0].name, "Acme's skills", 'first, before the skills');
   const listed = { ...withCatalog, mcpServers: [{ ...server, skillList: { url: 'https://mcp.example.com/skills/list', open: ['platform'] } }] };
   assert.deepStrictEqual(listCompanySkills({ company: listed, home }), [catalogRow(false, '', { listable: true, open: ['platform'] })]);
+}
+
+// the Skills list: the company's rows, then what Claude Code loads and what Codex loads, each skill once, with who has it
+// (Sean, 2026-12-26: "why don't i see skills for codex here?")
+{
+  const row = (who, name, source, more = {}) => ({ name, source, description: who + "'s " + name, file: `/${who}/${source}/${name}/SKILL.md`, files: ['SKILL.md'], ...more });
+  const under = (who, group, label, more = {}) => row(who, group + ':' + label, group, { group, label, ...more });
+  const said = (l) => l.map((x) => [x.group || x.source, x.label || x.name, x.by.join('+'), ...(x.codex ? [x.codex.name, x.codex.file] : [])]);
+  const co = (id, on) => ({ name: id, source: 'Acme', description: '', file: '', files: [], company: { on, core: true, note: '' } }), catalog = (on) => ({ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on } });
+  const claude = [row('claude', 'zoo', 'this folder'), row('claude', 'both-here', 'this folder'), row('claude', 'notes', 'yours'), row('claude', 'claudes', 'yours'), row('claude', 'co-both', 'yours'), row('claude', 'co-claude', 'yours'), row('claude', 'co-both', 'this folder'), row('claude', 'co-off', 'this folder'),
+    under('claude', 'agentic-works', 'items'), under('claude', 'anthropic-skills', 'pptx'), under('claude', 'zed', 'z'), under('claude', 'trivialpowers', 'plan', { pack: 'trivialpowers' }), under('claude', 'trivialpowers', 'ask', { pack: 'trivialpowers' })];
+  const codex = [row('codex', 'notes', 'yours'), row('codex', 'notes', 'yours', { file: '/codex/second/SKILL.md' }), row('codex', 'codexs', 'yours'), row('codex', 'codexs', 'yours', { file: '/codex/third/SKILL.md' }), row('codex', 'co-both', 'yours'), row('codex', 'co-codex', 'yours'), under('codex', 'Codex', 'imagegen'), row('codex', 'everyone', 'this computer'),
+    under('codex', 'agentic-works', 'items'), under('codex', 'agentic-works', 'extra'), ...['zip', 'plan'].map((s) => row('codex', 'superpowers:' + s, 'trivialpowers', { group: 'trivialpowers', label: s, pack: 'trivialpowers' })), row('codex', 'pages:deploy', 'ChatGPT', { group: 'openai-plugins', label: 'deploy' }), under('codex', 'acme', 'one'),
+    row('codex', 'zoo', 'this repository'), row('codex', 'claudes', 'this folder'), row('codex', 'both-here', 'this folder')];
+  const company = [catalog(true), co('co-both', true), co('co-claude', true), co('co-codex', true), co('co-off', false)];
+  const all = allSkills({ company, claude, codex });
+  assert.deepStrictEqual(said(all), [
+    ['Acme', "Acme's skills", 'claude'], ['Acme', 'co-both', 'claude+codex'], ['Acme', 'co-claude', 'claude'], ['Acme', 'co-codex', 'codex'], ['Acme', 'co-off', ''],
+    ['this folder', 'both-here', 'claude+codex', 'both-here', '/codex/this folder/both-here/SKILL.md'], ['this folder', 'claudes', 'codex'], ['this folder', 'co-both', 'claude'], ['this folder', 'co-off', 'claude'], ['this folder', 'zoo', 'claude'],
+    ['this repository', 'zoo', 'codex'],
+    ['yours', 'claudes', 'claude'], ['yours', 'codexs', 'codex'], ['yours', 'codexs', 'codex'], ['yours', 'notes', 'claude+codex', 'notes', '/codex/yours/notes/SKILL.md'], ['yours', 'notes', 'codex'],
+    ['this computer', 'everyone', 'codex'],
+    ['agentic-works', 'extra', 'codex'], ['agentic-works', 'items', 'claude+codex', 'agentic-works:items', '/codex/agentic-works/agentic-works:items/SKILL.md'],
+    ['anthropic-skills', 'pptx', 'claude'],
+    ['acme', 'one', 'codex'], ['trivialpowers', 'ask', 'claude'], ['trivialpowers', 'plan', 'claude+codex', 'superpowers:plan', '/codex/trivialpowers/superpowers:plan/SKILL.md'], ['trivialpowers', 'zip', 'codex'], ['zed', 'z', 'claude'],
+    ['Codex', 'imagegen', 'codex'], ['openai-plugins', 'deploy', 'codex'],
+  ], 'the company\'s with their switches, whose copies are in neither list again; then by where each is from and by name; the nodes: Agentic Works\' own, claude.ai\'s, the plugins\' by name, then what comes with Codex and with its account');
+  // the rest of a row as its list gives it: Claude's where both have it, else Codex's
+  const of = (name) => all.filter((x) => x.name === name);
+  assert.deepStrictEqual([of('notes'), of('codexs')], [[{ ...claude[2], by: ['claude', 'codex'], codex: { name: 'notes', file: codex[0].file } }, { ...codex[1], by: ['codex'] }], codex.slice(2, 4).map((x) => ({ ...x, by: ['codex'] }))]);
+  assert.deepStrictEqual(all[1], { ...company[1], by: ['claude', 'codex'] });
+  // a copy of the company's is known by its folder, which is the skill's id, whatever name its SKILL.md gives it; one of the
+  // user's own that calls itself by the id is no copy
+  const copy = (who) => row(who, 'Told Otherwise', 'yours', { file: `/${who}/yours/co-id/SKILL.md` }), mine = (who) => row(who, 'co-id', 'yours', { file: `/${who}/yours/mine/SKILL.md` });
+  assert.deepStrictEqual(said(allSkills({ company: [co('co-id', true)], claude: [copy('claude')], codex: [copy('codex')] })), [['Acme', 'co-id', 'claude+codex']]);
+  assert.deepStrictEqual(said(allSkills({ company: [co('co-id', true)], claude: [mine('claude')], codex: [] })), [['Acme', 'co-id', ''], ['yours', 'co-id', 'claude']]);
+  assert.deepStrictEqual(allSkills({ company: [co('co-id', true)], claude: [copy('claude'), mine('claude')], codex: null }), [co('co-id', true), mine('claude')]);
+  assert.deepStrictEqual(said(allSkills({ company: [catalog(false)], claude: [], codex: [] })), [['Acme', "Acme's skills", '']], 'the catalog turned off: nobody\'s');
+  // no Codex on this computer: as before it, with no word of who has what
+  assert.deepStrictEqual(allSkills({ company, claude, codex: null }), [...company, ...claude.filter((x) => !(x.source === 'yours' && x.name.startsWith('co-')))]);
+  assert.deepStrictEqual(allSkills({ company: [], claude, codex: null }), claude);
 }
 
 console.log('EXPLORER OK');

@@ -12,9 +12,11 @@ const os = require('os');
 const path = require('path');
 const { newestRollouts } = require('./codexMeter');
 const { fallbackNote } = require('./models');
-const { phaseFromEvents } = require('./phase');
+const { phaseState, phaseOf, planOfArgs } = require('./phase');
+const { readEnd, piecesOf, traceAt } = require('./claudeEnd');
 const { splitAttached, filesTag } = require('./chips');
 const { splitAhead, labelOf } = require('./itemLines');
+const { carriedOn } = require('./groupWords');
 const { readSession, keptBySession, removeKept, copyKept, leadTrimmed } = require('./trimTranscripts');
 
 const MAX_TITLE = 80;
@@ -253,58 +255,144 @@ function splitIde(raw) {
 }
 
 /**
- * The words of Claude Code's notices in a past session, by their record's uuid: a response its model's safeguards refused,
- * retried on another model. The Agent SDK's reader gives a notice as its place in the conversation only, so they are read
- * from the session's own file, `<id>.jsonl` in one of Claude Code's projects. Empty when there are none, or no file.
- * A long session's file runs to tens of megabytes: it is read without blocking, and only the lines that name a notice
- * are made text and parsed.
+ * The words of Claude Code's notices among a session's records, by their record's uuid: a response its model's safeguards
+ * refused, retried on another model. The Agent SDK's reader gives a notice as its place in the conversation only.
  */
-async function claudeNotices(id, { claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
-  const out = new Map(), root = path.join(claudeDir, 'projects');
-  if (!/^[A-Za-z0-9_-]+$/.test(String(id || ''))) return out;   // a session's id names a file: nothing else does
-  let projects; try { projects = await fs.promises.readdir(root); } catch (_) { return out; }
-  const mark = Buffer.from('"model_refusal_fallback"');           // as a value; in text it would be escaped
-  for (const p of projects) {
-    let buf; try { buf = await fs.promises.readFile(path.join(root, p, id + '.jsonl')); } catch (_) { continue; }
-    for (let at = buf.indexOf(mark); at >= 0;) {
-      const nl = buf.indexOf(10, at), end = nl < 0 ? buf.length : nl;
-      let o; try { o = JSON.parse(buf.toString('utf8', buf.lastIndexOf(10, at) + 1, end)); } catch (_) { o = null; }
-      if (o && o.type === 'system' && o.subtype === 'model_refusal_fallback' && typeof o.uuid === 'string') out.set(o.uuid, fallbackNote({ content: o.content, from: o.originalModel, to: o.fallbackModel, scope: o.scope }));
-      at = buf.indexOf(mark, end);
-    }
-    break;
-  }
+function noticesOf(records) {
+  const out = new Map();
+  for (const o of records) if (o && o.type === 'system' && o.subtype === 'model_refusal_fallback' && typeof o.uuid === 'string') out.set(o.uuid, fallbackNote({ content: o.content, from: o.originalModel, to: o.fallbackModel, scope: o.scope }));
   return out;
 }
-
 /**
- * The workflow phase of a past Claude session (src/phase.js), from the session's own file: the Agent SDK's reader returns
- * only what follows the last compaction (`compact_boundary`), and the skill that set the phase is often before it. Only the
- * lines that can name a workflow skill are parsed: a Skill call, its result, a slash command; a sub-agent's records
- * (`isSidechain`) are not the main conversation's; and a line naming an SDD ledger, for Build's task count.
- * Undefined when there is no file, null when it has no workflow skill.
+ * The same from the session's own file, `<id>.jsonl` in one of Claude Code's projects. Empty when there are none, or no file.
+ * It is read without blocking, and only the lines that name a notice are made text and parsed.
  */
-async function claudePhase(id, { dir, claudeDir = claudeConfigDir() } = {}) {
-  if (!/^[A-Za-z0-9_-]+$/.test(String(id || ''))) return undefined;   // a session's id names a file: nothing else does
-  const file = claudeFiles(claudeDir)(id, dir);
-  let buf; try { buf = file ? await fs.promises.readFile(file) : null; } catch (_) { buf = null; }
-  if (!buf) return undefined;
+async function claudeNotices(id, { claudeDir = claudeConfigDir() } = {}) {
+  const file = SESSION_ID.test(String(id || '')) ? claudeFiles(claudeDir)(id) : '', records = [];
+  try { if (file) for await (const { buf } of piecesOf(file)) for (const l of linesNaming(buf, ['"model_refusal_fallback"'])) records.push(l.record); } catch (_) { /* what was read, then */ }   // as a value; in text it would be escaped
+  return noticesOf(records);
+}
+
+// a session's id names a file: nothing else does
+const SESSION_ID = /^[A-Za-z0-9_-]+$/;
+/** The lines of `buf` that hold one of `marks`, in order, each parsed, with where it starts. One that can't be is left out. */
+function linesNaming(buf, marks) {
   const lines = new Map();   // where each line to parse starts -> where it ends
-  const take = (text) => {
+  for (const text of marks) {
     const mark = Buffer.from(text);
     for (let at = buf.indexOf(mark); at >= 0;) {
       const nl = buf.indexOf(10, at), end = nl < 0 ? buf.length : nl;
       lines.set(buf.lastIndexOf(10, at) + 1, end);
       at = buf.indexOf(mark, end);
     }
+  }
+  const out = [];
+  for (const [start, end] of [...lines].sort((a, b) => a[0] - b[0])) { try { out.push({ start, record: JSON.parse(buf.toString('utf8', start, end)) }); } catch (_) { /* no record */ } }
+  return out;
+}
+
+// what a line that can say the phase holds: a Skill call (as a value; in text it would be escaped), a slash command, and an
+// SDD ledger a tool call names, for Build's task count
+const PHASE_MARKS = ['"Skill"', '<command-name>', '.superpowers/sdd/'];
+const CALL_WAITS = 4 * 1024 * 1024;   // a Skill call this near the end of what was read may have its result still to come
+const blocksIn = (o) => (o.message && Array.isArray(o.message.content) ? o.message.content.filter(Boolean) : []);
+/**
+ * The workflow phase of a past Claude session (src/phase.js), from the session's own file: the Agent SDK's reader returns
+ * only what follows the last compaction (`compact_boundary`), and the skill that set the phase is often before it. Only the
+ * lines that can name a workflow skill are parsed: a Skill call, its result, a slash command; a sub-agent's records
+ * (`isSidechain`) are not the main conversation's; and a line naming an SDD ledger, for Build's task count.
+ * Undefined when there is no file, null when it has no workflow skill.
+ *
+ * The file can be hundreds of megabytes. `kept` ({ get(id), set(id, value) }) keeps what was found, and how far the file
+ * was read for it: the next time only what was added since is read (note 281). One session is read at a time.
+ */
+function claudePhase(id, { dir, claudeDir = claudeConfigDir(), kept } = {}) {
+  const read = async () => {
+    const file = SESSION_ID.test(String(id || '')) ? claudeFiles(claudeDir)(id, dir) : '';
+    if (!file) return undefined;
+    let was = kept && kept.get(id);
+    if (!was || !(was.at > 0) || was.trace !== await traceAt(file, was.at)) was = null;   // none, or another file by now: trimmed, say
+    const records = [], waiting = new Map();   // the Skill calls with no result yet: id -> where in the file
+    const own = (l) => l.record && !l.record.isSidechain && (l.record.type === 'user' || l.record.type === 'assistant');
+    let at = was ? was.at : 0;
+    for await (const { buf, at: from } of piecesOf(file, at)) {
+      for (const { record, start } of linesNaming(buf, PHASE_MARKS).filter(own)) if (record.type === 'assistant') for (const b of blocksIn(record)) if (b.type === 'tool_use' && b.name === 'Skill' && typeof b.id === 'string') waiting.set(b.id, from + start);
+      // then the results of those calls, by their call's id
+      for (const { record } of linesNaming(buf, [...PHASE_MARKS, ...[...waiting.keys()].map((x) => JSON.stringify(x))]).filter(own)) {
+        records.push(record);
+        if (record.type === 'user') for (const b of blocksIn(record)) if (b.type === 'tool_result') waiting.delete(b.tool_use_id);
+      }
+      at = from + buf.length;
+    }
+    const state = phaseState(claudeEvents(records), was);
+    if (kept) {
+      // the next reading begins at a call whose result wasn't there yet, if one is: read twice, the lines after it say the same
+      const next = Math.min(at, ...[...waiting.values()].filter((x) => x >= at - CALL_WAITS)), { found } = state, plan = found && planOfArgs(found.args);
+      if (!was || next !== was.at) kept.set(id, { at: next, trace: await traceAt(file, next), found: found && Object.assign({ phase: found.phase, skill: found.skill }, plan ? { args: plan } : {}), ledgers: state.ledgers });   // of what the skill was given, the plan's name alone
+    }
+    return phaseOf(state);
   };
-  const records = () => [...lines].sort((a, b) => a[0] - b[0]).map(([s, e]) => { try { return JSON.parse(buf.toString('utf8', s, e)); } catch (_) { return null; } })
-    .filter((o) => o && !o.isSidechain && (o.type === 'user' || o.type === 'assistant'));
-  take('"Skill"'); take('<command-name>');   // as a value; in text it would be escaped
-  take('.superpowers/sdd/');   // a tool call naming an SDD ledger: Build's task count (phaseFromEvents)
-  // then the results of the main conversation's Skill calls, by their call's id
-  for (const o of records()) for (const b of (o.type === 'assistant' && o.message && Array.isArray(o.message.content) ? o.message.content : [])) if (b && b.type === 'tool_use' && b.name === 'Skill' && typeof b.id === 'string') take(JSON.stringify(b.id));
-  return phaseFromEvents(claudeEvents(records()));
+  const phase = phaseReads.then(read).catch(() => undefined);
+  phaseReads = phase;
+  return phase;
+}
+let phaseReads = Promise.resolve();
+
+/**
+ * Which of `ids`, the messages a tab sent (as `agent.send` gave them), the conversation's file names as taken up: a
+ * message's own record, one it was taken up with, or one taken up between two steps of a turn. The queue's own records
+ * prove nothing. Only the lines that hold one of the ids are parsed. Empty when there is no file; one that can't be read
+ * rejects, for the caller to say so and decide, as "none" would send every message again.
+ * @returns {Promise<Set<string>>}
+ */
+async function claudeHolds(id, ids, { dir, claudeDir = claudeConfigDir() } = {}) {
+  const held = new Set(), wanted = new Set((ids || []).filter((x) => typeof x === 'string'));
+  if (!wanted.size || !/^[A-Za-z0-9_-]+$/.test(String(id || ''))) return held;
+  const file = claudeFiles(claudeDir)(id, dir);
+  if (!file) return held;
+  let buf; try { buf = await fs.promises.readFile(file); } catch (e) { if (e.code === 'ENOENT') return held; throw e; }
+  const lines = new Map();   // where each line to parse starts -> where it ends
+  for (const x of wanted) {
+    const mark = Buffer.from(JSON.stringify(x));
+    for (let at = buf.indexOf(mark); at >= 0;) {
+      const nl = buf.indexOf(10, at), end = nl < 0 ? buf.length : nl;
+      lines.set(buf.lastIndexOf(10, at) + 1, end);
+      at = buf.indexOf(mark, end);
+    }
+  }
+  for (const [s, e] of lines) {
+    let o; try { o = JSON.parse(buf.toString('utf8', s, e)); } catch (_) { continue; }
+    if (!o) continue;
+    const named = o.type === 'user' ? [o.uuid].concat(o.mergedSendUuids || []) : o.type === 'attachment' && o.attachment ? [o.attachment.source_uuid] : [];
+    for (const x of named) if (wanted.has(x)) held.add(x);
+  }
+  return held;
+}
+
+// a message's content as blocks, and what the user wrote of its text
+const blocksOf = (m) => { const c = m.message.content; return typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : []; };
+const saidIn = (blocks) => blocks.filter((b) => b && b.type === 'text').map((b) => claudeSaid(b.text)).filter(Boolean).join('\n');
+
+/**
+ * What a usage limit's stop left in a conversation that was carried on (note 232). `left`: Claude Code's own words
+ * ('<synthetic>') since the last real answer, when the message that carries on comes after them. `within`: what stands
+ * from the first of those to that message, where no turn ends: the stopped turn and its going on are one.
+ */
+function stoppedSpans(messages) {
+  const left = new Set(), within = new Set();
+  let own = [], since = [];   // Claude Code's words since the last real answer, and everything from the first of them
+  for (const m of messages || []) {
+    if (!m || m.parent_tool_use_id || !m.message) continue;
+    if (m.type === 'assistant') {
+      if (m.message.model !== '<synthetic>') { own = []; since = []; continue; }
+      own.push(m);
+    } else if (m.type === 'user' && own.length && carriedOn(saidIn(blocksOf(m)))) {
+      for (const x of own) left.add(x);
+      for (const x of since) within.add(x);
+    }
+    if (own.length) since.push(m);
+  }
+  return { left, within };
 }
 
 /**
@@ -314,27 +402,39 @@ async function claudePhase(id, { dir, claudeDir = claudeConfigDir() } = {}) {
  * @param {{turns?: boolean}} [opts]  `turns`: end each turn with `{kind: 'turnEnd', at, session}` (note 221), before the next
  *   prompt and at the end, when the turn has any event. `at` is the uuid of the last message of the main conversation before
  *   it, and `session` its session: where a fork of the answer is cut. A record that starts mid-turn ends that turn too.
+ *
+ *   The message that carries a stopped conversation on (note 232) is a note, followed by what was taken up with it as the
+ *   user's; the refusal before it is left out, and the turn goes on.
  */
 function claudeEvents(messages, notes, { turns = false } = {}) {
   const out = [];
   let last = null, from = 0;                            // the last message of the main conversation; where the turn's events begin
   const endTurn = () => { if (turns && out.length > from) out.push(Object.assign({ kind: 'turnEnd' }, last && last.uuid ? { at: last.uuid } : {}, last && last.session_id ? { session: last.session_id } : {})); from = out.length; };
+  const { left, within } = stoppedSpans(messages);
+  let goingOn = false;   // the message that carries on has no answer yet: the queued ones behind it are in its turn
   for (const m of messages || []) {
     if (m && m.type === 'system') { const text = !m.parent_tool_use_id && notes && m.uuid ? notes.get(m.uuid) : ''; if (text) out.push({ kind: 'note', level: 'warn', text }); continue; }
-    if (!m || m.parent_tool_use_id || !m.message) continue;                    // a sub-agent's own exchange is not part of this one
-    const c = m.message.content;
-    const blocks = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : [];
+    // passed over: a sub-agent's own exchange, and what a stop left that was carried on after (stoppedSpans)
+    if (!m || m.parent_tool_use_id || !m.message || left.has(m)) continue;
+    const blocks = blocksOf(m);
     if (m.type === 'user') {
-      const raw = blocks.filter((b) => b && b.type === 'text').map((b) => claudeSaid(b.text)).filter(Boolean).join('\n'), images = blocks.filter(isImage).length;
+      let raw = saidIn(blocks);
+      const images = blocks.filter(isImage).length, went = carriedOn(raw);
+      if (went) {
+        goingOn = true;
+        out.push({ kind: 'note', text: went.line });
+        raw = went.rest.replace(/^<skill_pack>[\s\S]*?<\/skill_pack>/, '').trim();   // told to the new process with this message
+      }
       const { text: sent, tag } = splitIde(raw);
       const ahead = splitAhead(sent);   // the TL;DR block sent ahead of his words (note 630): drawn as it was live
       const said = ahead ? [ahead.before, ahead.after].map((x) => x.trim()).filter(Boolean).join('\n\n') : sent;
-      if (said || images || tag) { endTurn(); if (ahead) out.push({ kind: 'tldr', lines: ahead.tldr.lines, label: labelOf(ahead.tldr) }); out.push(Object.assign({ kind: 'user', text: said, queued: false }, images ? { images } : {}, tag ? { tag } : {})); }   // tag: a message of files alone
+      if (said || images || tag) { if (!goingOn && !within.has(m)) endTurn(); if (ahead) out.push({ kind: 'tldr', lines: ahead.tldr.lines, label: labelOf(ahead.tldr) }); out.push(Object.assign({ kind: 'user', text: said, queued: false }, images ? { images } : {}, tag ? { tag } : {})); }   // tag: a message of files alone
       for (const b of blocks) if (b && b.type === 'tool_result') {
         const text = Array.isArray(b.content) ? b.content.map((x) => (x && x.text) || '').join('\n') : String(b.content || '');
         out.push(Object.assign({ kind: 'tool_result', id: b.tool_use_id, isError: !!b.is_error }, cut(text, MAX_RESULT)));
       }
     } else if (m.type === 'assistant') {
+      goingOn = false;
       const texts = [];
       for (const b of blocks) {
         if (!b) continue;
@@ -734,25 +834,26 @@ function codexTranscript(id, { home = path.join(os.homedir(), '.codex'), strict 
 
 /**
  * What was said in a past session, newest `limit` entries of it.
- * @returns {Promise<{ events: object[], earlier: number, phase: {phase: string, skill: string}|null }>}  `earlier` counts the
- *   entries before those returned; `phase` is the workflow phase of the whole record (src/phase.js, claudePhase), Claude only
+ * @returns {Promise<{ events: object[], earlier: number }>}  `earlier` counts the entries before those returned
  */
 async function loadTranscript(kind, id, { dir, home = path.join(os.homedir(), '.codex'), claudeDir, sdk, limit = MAX_PAST, turns = false } = {}) {
   let events = [];
-  if (!id) return { events, earlier: 0, phase: null };
+  if (!id) return { events, earlier: 0 };
   if (kind === 'claude') {
     const api = sdk || await claudeSdk();
-    const messages = await api.getSessionMessages(id, Object.assign(await claudeWhere(api, id, dir), { includeSystemMessages: true }));
-    // a notice comes back as its place in the conversation, without its words: those are read from the session's own file
-    const notes = (messages || []).some((m) => m && m.type === 'system') ? await claudeNotices(id, claudeDir ? { claudeDir } : undefined) : null;
-    events = claudeEvents(messages, notes, { turns });
+    // from the end of the session's file (note 281); else the SDK reads the file itself, all of it
+    const file = SESSION_ID.test(String(id)) ? claudeFiles(claudeDir)(id, dir) : '';
+    let end = null; try { end = file ? await readEnd(api, id, file) : null; } catch (_) { /* the SDK says what is wrong */ }
+    if (end && end.messages.length) events = claudeEvents(end.messages, noticesOf(end.records), { turns });
+    else {
+      const messages = await api.getSessionMessages(id, Object.assign(await claudeWhere(api, id, dir), { includeSystemMessages: true }));
+      // a notice comes back as its place in the conversation, without its words: those are read from the session's own file
+      const notes = (messages || []).some((m) => m && m.type === 'system') ? await claudeNotices(id, claudeDir ? { claudeDir } : undefined) : null;
+      events = claudeEvents(messages, notes, { turns });
+    }
   }
   else if (kind === 'codex') events = codexTranscript(id, { home, turns });
-  // the phase of the whole record, compactions and all, from the session's own file; else from what the SDK returned,
-  // before the cut: the skill may be long before what is shown
-  let phase = null;
-  if (kind === 'claude') { phase = await claudePhase(id, { dir, claudeDir }); if (phase === undefined) phase = phaseFromEvents(events); }
-  return Object.assign(lastEntries(events, limit), { phase });
+  return lastEntries(events, limit);
 }
 
 /**
@@ -929,4 +1030,4 @@ async function deleteSession(kind, id, { dir, sdk, codex, run, claudeDir = claud
 /** A session's title in its agent's record. Codex gives a session no title of its own, so only Claude's is looked up. */
 async function titleOf(kind, id, o) { return kind === 'claude' ? titleOfClaude(id, o) : null; }
 
-module.exports = { claudeProjectsDir, claudeProjectDir, claudeFiles, claudeKnows, forkSession, codeModeCommands, codeModeResults, collabEvent, codexQuestions, agentName, codexRollout, codexTranscript, UsageTally, rolloutUsage, subagentEnds, addSubagentUsage, sessionUsage, claudeSessionUsage, claudeThreadUsage, deleteSession, titleOf, titleOfClaude, splitIde, listSessions, renameSession, loadTranscript, lastEntries, claudeEvents, claudeNotices, claudePhase, codexEvents, listClaude, listCodex, renameCodex, codexNames, parseRolloutHead, cleanTitle, ago, MAX_TITLE };
+module.exports = { claudeProjectsDir, claudeProjectDir, claudeFiles, claudeKnows, claudeHolds, forkSession, codeModeCommands, codeModeResults, collabEvent, codexQuestions, agentName, codexRollout, codexTranscript, UsageTally, rolloutUsage, subagentEnds, addSubagentUsage, sessionUsage, claudeSessionUsage, claudeThreadUsage, deleteSession, titleOf, titleOfClaude, splitIde, listSessions, renameSession, loadTranscript, lastEntries, claudeEvents, claudeNotices, claudePhase, codexEvents, listClaude, listCodex, renameCodex, codexNames, parseRolloutHead, cleanTitle, ago, MAX_TITLE };

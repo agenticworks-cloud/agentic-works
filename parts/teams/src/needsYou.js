@@ -348,9 +348,11 @@ function recordBefore(r) {
   return rows.find(isUp) || rows[0] || null;
 }
 /** The record its row goes by, with the filter on: where his own rule let go of the message that puts it there, that of
- *  before (recordBefore), when it is up, or once he is done with that message. Else, and with none, the record itself. */
-function rowRecord(r) {
-  const was = recordBefore(r);
+ *  before (recordBefore), when it is up, or once he is done with that message. Else, and with none, the record itself.
+ *  A group chat's is itself too while its @mentions are off (`off`, as reasonOf's): its row is then its newest message
+ *  and no mention, so there is no older one to go back to. */
+function rowRecord(r, off = new Set()) {
+  const was = r.kind === 'group' && off.has('groupMention') ? null : recordBefore(r);
   return was && (isUp(was) || !itsReason(r)) ? was : r;
 }
 /** A record as it is for a row of the message at `at`, which may be of one from before a message his own rule let go. */
@@ -409,14 +411,16 @@ function missedUnder(messages, meId, at, cleared) {
 const overTo = (r) => later(later(answeredTo(r), clearedTo(r)), doneTo(r));
 const isOver = (r) => !after(r[slotOf(r)], overTo(r));
 
-/** Why a record is a row: { reason, message }, or null when it is not: nothing after what is over (overTo). */
-function reasonOf(r, { mentionsOnly, channelsOn }) {
+/** Why a record is a row: { reason, message }, or null when it is not: nothing after what is over (overTo), or its rule
+ *  is in `off` (ruleOf's names), switched off (note 613). */
+function reasonOf(r, { mentionsOnly, channelsOn, off = new Set() }) {
   if (r.hidden) return null;
   const since = overTo(r);
-  if (r.kind === 'channel') return channelsOn && after(r.mention, since) ? { reason: 'mention', message: r.mention } : null;
-  if (r.kind === 'oneOnOne') return after(r.theirs, since) ? { reason: 'spokeLast', message: r.theirs } : null;
-  // a group: a mention stays until answered or cleared, whichever way the switch is set; reading doesn't take it out
-  if (after(r.mention, since)) return { reason: 'mention', message: r.mention };
+  if (r.kind === 'channel') return channelsOn && !off.has('channelMention') && after(r.mention, since) ? { reason: 'mention', message: r.mention } : null;
+  if (r.kind === 'oneOnOne') return !off.has('oneOnOne') && after(r.theirs, since) ? { reason: 'spokeLast', message: r.theirs } : null;
+  // a group: a mention stays until answered or cleared, whichever way the every-message switch is set; reading doesn't
+  // take it out. With the @mentions off, it counts only as any new message does
+  if (!off.has('groupMention') && after(r.mention, since)) return { reason: 'mention', message: r.mention };
   if (!mentionsOnly && after(r.theirs, later(since, r.read))) return { reason: 'new', message: r.theirs };
   return null;
 }
@@ -520,10 +524,10 @@ function rowPlace(rule, o) {
  * The rows, newest message first. With `fold`, a row that its verdict puts in the fold (rowPlace) is `fold: true`, with
  * the verdict's `kind`; its TL;DR is the one that reaches the message that put the row there.
  */
-function rowsOf(records, { mentionsOnly, channelsOn, channelName, tldr = false, fold = false }) {
+function rowsOf(records, { mentionsOnly, channelsOn, off, channelName, tldr = false, fold = false }) {
   const rows = [];
   for (const r of records) {
-    const why = reasonOf(r, { mentionsOnly, channelsOn });
+    const why = reasonOf(r, { mentionsOnly, channelsOn, off });
     if (!why) continue;
     const channel = r.kind === 'channel';
     const at = why.message.time;

@@ -650,6 +650,186 @@ test('a profile action runs only while its row is drawn', async () => {
   await s.extension.deactivate();
 });
 
+// a group of two of the profiles (note 232), and Agents' answer with it
+const groupedNow = () => ({ rows: [...profilesNow().rows, { id: 'profile:p-2', name: 'second', vendor: 'claude', way: 'signIn', state: 'connected' }],
+  groups: [{ key: 'personal', name: 'personal', ids: ['profile:p-1', 'profile:p-2'] }] });
+// that answer, with the Due date of the group's first account on or off
+const dueNow = (answer, on) => ({ ...answer, rows: answer.rows.map((r) => (r.id === 'profile:p-1' ? { ...r, due: { on, resets: 'Monday 9:00 PM' } } : r.id === 'profile:p-2' ? { ...r, due: { on: false, resets: '' } } : r)) });
+
+// the groups, each as [name, whether its first account's Due date is on], of every state posted to panel `p` after its first `had` messages
+const statesSince = (p, had) => p.posted.slice(had).filter((m) => m.type === 'state').map((m) => m.state.groups.map((g) => [g.name, m.state.rows.find((r) => r.id === g.ids[0]).due.on]));
+
+// a page with the group drawn, whose command changes what Agents answers from then on. `hold()`: the next ask of Agents
+// is left open, `asked` once made, with `was`, what it would have answered then
+async function groupPage() {
+  const s = await pageSetup();
+  let kept = dueNow(groupedNow(), false);
+  const held = [];
+  s.parts.answers.agents = () => { const h = held.shift(); if (!h) return kept; h.was = kept; h.asked = true; return h.promise; };
+  s.ui.commands['perch.groupAction'] = (o) => {
+    kept = o.action === 'due' ? dueNow(kept, o.on) : { ...kept, groups: [{ ...kept.groups[0], key: 'home', name: 'Home' }] };
+  };
+  const p = await s.open();
+  await settle();
+  const hold = () => { const h = deferred(); held.push(h); return h; };
+  const send = async (m) => { p.receive({ type: 'groupAction', group: 'personal', ...m }); await settle(); };
+  return { s, p, hold, send };
+}
+
+test("an account's kept Due date and its group's name show as its command ends, with a Check all still out (note 232)", async () => {
+  const { s, p, hold, send } = await groupPage();
+  const fresh = hold();
+  p.receive({ type: 'checkAll' });
+  await settle();
+  assert.ok(fresh.asked, 'the fresh ask is out');
+  let had = p.posted.length;
+  await send({ action: 'due', id: 'p-1', on: true });
+  assert.deepStrictEqual(statesSince(p, had), [[['personal', true]]], 'Due date, once');
+  had = p.posted.length;
+  await send({ action: 'rename' });
+  assert.deepStrictEqual(statesSince(p, had), [[['Home', true]]], 'the name, once');
+  // the ask begun before answers as things were then: not kept, and asked again in its place
+  had = p.posted.length;
+  const asks = s.parts.of('agents').length;
+  fresh.resolve(fresh.was);
+  await settle();
+  const after = statesSince(p, had);
+  assert.ok(after.length && after.every((x) => x.length === 1 && x[0][0] === 'Home' && x[0][1] === true), JSON.stringify(after));
+  assert.strictEqual(s.parts.of('agents').length, asks + 1, "Check all's answer was dropped, so it is asked again");
+  // nor is it kept when the ask after the command failed, and so brought nothing newer
+  const again = hold(), after2 = hold();
+  p.receive({ type: 'checkAll' });
+  await settle();
+  p.receive({ type: 'groupAction', group: 'home', action: 'due', id: 'p-1', on: false });
+  await settle();
+  assert.ok(again.asked && after2.asked);
+  after2.resolve(Promise.reject(new Error('no answer')));
+  await settle();
+  had = p.posted.length;
+  again.resolve(again.was);
+  await settle();
+  assert.deepStrictEqual(statesSince(p, had).pop(), [['Home', false]], 'asked once more, and that is kept');
+  await s.extension.deactivate();
+});
+
+test("nothing old is sent while the group's new answer is out, and one that fails or is slow is asked for again", async () => {
+  const { s, p, hold, send } = await groupPage();
+  // a plain ask begun before the command, ending while the one after it is out
+  const before = hold(), after = hold();
+  await s.run('setContext', 'perch.connection', 1);
+  await settle();
+  let had = p.posted.length;
+  await send({ action: 'due', id: 'p-1', on: true });
+  assert.ok(before.asked && after.asked);
+  before.resolve(before.was);
+  await settle();
+  assert.deepStrictEqual(statesSince(p, had), [], 'nothing until the new answer');
+  const asks = s.parts.of('agents').length;
+  after.resolve(after.was);
+  await settle();
+  assert.deepStrictEqual([statesSince(p, had), s.parts.of('agents').length], [[[['personal', true]]], asks], 'kept: nothing more to ask');
+  // one that fails, said in the output, or answers with no rows: the last answer, once, and Agents is asked again
+  let week = true;
+  for (const [answer, more] of [[Promise.reject(new Error('no answer')), 1], [{}, 0]]) {
+    const failing = hold(), again = hold(), n = s.parts.of('agents').length, lines = s.ui.out.length;
+    answer.catch?.(() => {});
+    had = p.posted.length;
+    await send({ action: 'due', id: 'p-1', on: !week });
+    failing.resolve(answer);
+    await settle();
+    assert.deepStrictEqual([statesSince(p, had), s.parts.of('agents').length, s.ui.out.length], [[[['personal', week]]], n + 2, lines + more]);
+    again.resolve(again.was);
+    await settle();
+    week = !week;
+    assert.deepStrictEqual(statesSince(p, had).pop(), [['personal', week]], 'what was kept shows');
+  }
+  assert.ok(s.ui.out.includes('Connections: perch.connectionState: no answer'));
+  // one that is slow: after 2 s the same, and what it answers then is dropped
+  const slow = hold(), again = hold();
+  had = p.posted.length;
+  await send({ action: 'due', id: 'p-1', on: false });
+  await s.time.advance(1999);
+  assert.deepStrictEqual(statesSince(p, had), []);
+  await s.time.advance(1);
+  assert.deepStrictEqual(statesSince(p, had), [[['personal', true]]]);
+  assert.ok(again.asked, 'asked again');
+  again.resolve(again.was);
+  await settle();
+  assert.deepStrictEqual(statesSince(p, had).pop(), [['personal', false]]);
+  had = p.posted.length;
+  slow.resolve(dueNow(groupedNow(), false));
+  await settle();
+  assert.deepStrictEqual(statesSince(p, had), []);
+  // changed again elsewhere, and asked for and answered while the one after a command is out: that one is older, and
+  // doesn't take the newer one's place
+  const older = hold();
+  await send({ action: 'due', id: 'p-1', on: true });
+  assert.ok(older.asked);
+  s.ui.commands['perch.groupAction']({ action: 'rename' });
+  await s.run('setContext', 'perch.connection', 1);
+  await settle();
+  older.resolve(older.was);
+  await settle();
+  assert.deepStrictEqual(statesSince(p, had).pop(), [['Home', true]]);
+  await s.extension.deactivate();
+});
+
+test('a group action runs only for a group the page drew, and the state is sent again after it', async () => {
+  const s = await pageSetup();
+  const ran = [];
+  let fail = false;
+  s.ui.commands['perch.groupAction'] = (...a) => { ran.push(a); if (fail) throw new Error('boom'); };
+  const late = deferred();
+  s.parts.answers.agents = () => late.promise;
+  const p = await s.open();
+  const send = (m) => p.receive({ type: 'groupAction', group: 'personal', ...m });
+  await send({ action: 'remove' });
+  assert.deepStrictEqual(ran, [], 'not before it is drawn');
+  late.resolve(dueNow(groupedNow(), false));
+  s.parts.answers.agents = dueNow(groupedNow(), false);
+  let st = await s.stateOf();
+  assert.deepStrictEqual([st.groups, st.rows.map((r) => r.id).slice(0, 4)], [[{ key: 'personal', name: 'personal', ids: ['profile:p-1', 'profile:p-2'] }], ['profile:company', 'profile:p-1', 'profile:p-2', 'profile:p-c']]);
+  // the page itself draws the box, and its buttons and its accounts' switches run the command
+  const page = livePage(p);
+  await page.sync();
+  assert.strictEqual(page.d.querySelector('.group h3').textContent, 'personal');
+  page.button(page.d.querySelector('.group'), 'Rename').click();
+  page.d.querySelector('.group [data-id="profile:p-2"] button.sw').click();
+  await settle();
+  await send({ action: 'remove', id: 'p-1', on: true, extra: 1 });
+  await send({ action: 'due', id: 'p-1', on: false });
+  const drawn = { group: 'personal', name: 'personal' };   // the key, and the drawn name for the words
+  assert.deepStrictEqual(ran, [[{ action: 'rename', ...drawn }], [{ action: 'due', ...drawn, id: 'p-2', on: true }], [{ action: 'remove', ...drawn }], [{ action: 'due', ...drawn, id: 'p-1', on: false }]]);
+  ran.length = 0;
+  for (const m of [{ action: 'delete' }, { action: 'constructor' }, { action: ['remove'] }, {}, { action: 'remove', group: 'work' }, { action: 'remove', group: 7 }, { action: 'remove', group: undefined },
+    { action: 'due' }, { action: 'due', id: 'p-1' }, { action: 'due', id: 'p-1', on: 1 }, { action: 'due', on: true }, { action: 'due', id: 'p-c', on: true }, { action: 'due', id: 'profile:p-1', on: true }, { action: 'due', id: 7, on: true }]) await send(m);
+  assert.deepStrictEqual(ran, [], 'none for a group not drawn, an unknown action, or a Due date of no account of it, or with no choice');
+  // sent again, whatever came of the command, with what is kept by then
+  for (const failing of [false, true]) {
+    fail = failing;
+    const had = p.posted.length;
+    s.parts.answers.agents = dueNow(groupedNow(), !failing);
+    await send({ action: 'due', id: 'p-1', on: !failing });
+    await settle();
+    assert.deepStrictEqual(statesSince(p, had), [[['personal', !failing]]], failing ? 'after one that threw' : 'after it');
+  }
+  assert.ok(s.ui.out.includes('Connections: groupAction: boom'), 'and the throw is logged');
+  ran.length = 0; fail = false;
+  // Agents not running: nothing
+  const agents = s.agenticWorks.entry('agents');
+  agents.state = 'off';
+  try { await send({ action: 'remove' }); } finally { agents.state = 'on'; }
+  assert.deepStrictEqual(ran, [], 'Agents not running');
+  // the group gone
+  s.parts.answers.agents = profilesNow();
+  await s.run('setContext', 'perch.connection', 1);
+  st = await s.stateOf();
+  assert.deepStrictEqual(st.groups, []);
+  await send({ action: 'remove' });
+  assert.deepStrictEqual(ran, [], 'not drawn any more');
+  await s.extension.deactivate();
+});
+
 test("a view's link to a profile's row opens the page at it, once Agents' answer draws it (R62)", async () => {
   const s = await pageSetup();
   const late = deferred();

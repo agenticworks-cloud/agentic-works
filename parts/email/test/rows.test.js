@@ -58,6 +58,16 @@ test("Needs you's line: Checking… until a check works, then the count and the 
 });
 
 
+test('with the switch off (note 613), a thread\'s row is its newest email that a rule of his let in, if it has one', () => {
+  const T8 = local(5, 8, 0), T9 = local(5, 9, 0), T10 = local(5, 10, 0);
+  const own = rec('own', 'c1', { receivedDateTime: T9, rule: 'r1' }), later = rec('later', 'c1', { receivedDateTime: T10 }), other = rec('other', 'c2', { receivedDateTime: T8 });
+  const ids = (o) => rowsOf([own, later, other], o).map((r) => r.id);
+  assert.deepStrictEqual([ids(), ids({}), ids({ toYou: true }), ids({ toYou: false })], [['later', 'other'], ['later', 'other'], ['later', 'other'], ['own']]);
+  assert.deepStrictEqual(rowsOf([{ ...own, state: 'cleared' }, later], { toYou: false }), [], 'one that no longer counts brings nothing');
+  // a rule whose file is gone since: the record still says a rule let it in
+  assert.deepStrictEqual(rowsOf([rec('g', 'c4', { rule: 'gone' })], { toYou: false }).map((r) => r.id), ['g']);
+});
+
 test("a Needs-you record is a row: the sender, the subject and the start, its time, a photo key, and Clear", () => {
   const row = recordRow(rowsOf([rec('1', 'conv-1', { receivedDateTime: local(5, 14, 1), preview: 'First line\nSecond   line' })])[0], at('15:00'));
   assert.deepStrictEqual(row, { id: 'conv-1', name: 'Ben Carter', time: '14:01', subject: 'RE: Nightly job failed',

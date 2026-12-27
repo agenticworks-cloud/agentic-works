@@ -27,10 +27,10 @@
   const todayList = el('div', 'list today'); todayList.setAttribute('role', 'listbox'); todayList.hidden = true;
   const filter = el('input', 'filter'); filter.type = 'text'; filter.placeholder = 'Filter chats and channels'; filter.setAttribute('aria-label', 'Filter chats and channels');
   const status = el('div', 'status'); status.hidden = true;
-  // Needs you: the chats and channels waiting on him, above Chats; the heading folds it
-  const needsHead = el('div', 'section needs-head'); needsHead.setAttribute('role', 'button'); needsHead.tabIndex = 0; needsHead.hidden = true;
-  const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line');
-  needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine);
+  // Needs you: the chats and channels waiting on him, above Chats; the heading folds it while there are any (needsAny)
+  const needsHead = el('div', 'section needs-head'); needsHead.hidden = true;
+  const needsTwisty = el('span', 'twisty'), needsLine = el('span', 'needs-line'), needsOff = el('span', 'needs-off');
+  needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsLine, needsOff);
   const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
   // Not for you (note 610): the rows a model is sure ask nothing of him, folded after the Needs you list. Its name says
   // the model put them there, so it reads as the model's call to check.
@@ -229,20 +229,34 @@
     return row;
   }
 
+  /** Whether there is a row under Needs you, Not for you's too and whatever the filter: with none there is nothing to
+   *  fold, and its heading is a plain line with no arrow, its words under it (Sean, 2026-12-27). */
+  const needsAny = () => ['rows', 'folded'].some((k) => ((state.needs && state.needs[k]) || []).length > 0);
   function renderNeeds() {
-    const n = state.needs;
+    const n = state.needs, any = needsAny();
     const show = !!n && !(!state.account && !!state.signIn);
     needsHead.hidden = !show;
-    const closed = !!saved.needsClosed;
+    const closed = any && !!saved.needsClosed;
     needsList.hidden = !show || closed;
-    needsHead.setAttribute('aria-expanded', String(!closed));
-    needsTwisty.textContent = closed ? '›' : '⌄';
+    needsHead.classList.toggle('plain', !any); needsHead.tabIndex = any ? 0 : -1;
+    if (any) { needsHead.setAttribute('role', 'button'); needsHead.setAttribute('aria-expanded', String(!closed)); }
+    else { needsHead.removeAttribute('role'); needsHead.removeAttribute('aria-expanded'); }
+    needsTwisty.textContent = !any ? '' : closed ? '›' : '⌄';
+    const off = show ? n.off : null;   // what is said of the rules switched off
+    needsOff.hidden = !off; needsOff.textContent = off ? off.line : ''; needsOff.title = off ? off.hover : '';
+    needsHead.classList.toggle('short', !!off);   // only then is the heading cut to one line (sidebar.css)
     if (!show) { needsList.replaceChildren(); renderFold(false); return; }
-    const words = n.mentionsOnly ? 'mentions only' : 'every new message';
-    needsLine.textContent = n.count > 0 ? `${n.count} · ${words}` : words;
+    const words = n.noGroups ? '' : n.mentionsOnly ? 'mentions only' : 'every new message';
+    needsLine.textContent = [n.count > 0 ? n.count : '', words].filter(Boolean).join(' · ');
+    needsLine.title = off ? needsLine.textContent : '';   // cut, they are whole on hover
     if (closed) { needsList.replaceChildren(); renderFold(false); return; }
     const rows = (n.rows || []).filter((r) => matches(r.name)).map(needsRow);
-    if (!rows.length) rows.push(el('div', 'empty', !n.checked ? 'Checking…' : filter.value.trim() ? 'No matches' : 'Nothing needs you.'));
+    if (!rows.length) {
+      const says = n.checked && !filter.value.trim() ? off : null;   // the empty line names what is off
+      const empty = el('div', 'empty', !n.checked ? 'Checking…' : filter.value.trim() ? 'No matches' : says ? says.empty : 'Nothing needs you.');
+      if (says) empty.title = says.hover;
+      rows.push(empty);
+    }
     needsList.replaceChildren(...rows);
     renderFold(true);
   }
@@ -261,7 +275,7 @@
     foldList.replaceChildren(...all.filter((r) => matches(r.name)).map(needsRow));
   }
   function toggleFold() { saved.foldOpen = !saved.foldOpen; vscode.setState(saved); render(); }
-  function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); render(); }
+  function toggleNeeds() { if (!needsAny()) return; saved.needsClosed = !saved.needsClosed; vscode.setState(saved); render(); }
 
   // ---- Today: what's past, going on and next is worked out here from the clock, and again each minute
   /** 12-hour h:mm with no AM/PM, as the design shows it: 10:00, 2:30. */

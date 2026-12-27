@@ -40,6 +40,10 @@ test('panel view, commands and settings', () => {
   assert.deepStrictEqual(props['pullRequests.accounts'].default, []);
   assert.deepStrictEqual(props['pullRequests.mergeMethod'].enum, ['squash', 'merge', 'rebase']);
   assert.strictEqual(props['pullRequests.mergeMethod'].default, 'squash');
+  for (const rule of ['reviews', 'yours']) {   // on, and one for every window of the editor (note 613)
+    const { type, default: is, scope } = props[`pullRequests.needsYou.${rule}`] || {};
+    assert.deepStrictEqual([type, is, scope], ['boolean', true, 'application'], rule);
+  }
 });
 
 test('the listing icon is a 128x128 PNG', () => {

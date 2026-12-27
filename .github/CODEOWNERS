@@ -1,0 +1,3 @@
+# Whose review GitHub asks for as a PR opens. It asks nobody on a PR of their own, so here only Dependabot's ask, and
+# no merge waits for the review. Why: docs/notes/911-repo.security-review.md, "Dependabot's PRs".
+* @seanahn

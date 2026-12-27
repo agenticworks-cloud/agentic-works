@@ -312,6 +312,9 @@ As it was before the build:
   says so in a line ("pstack is your default and is not installed for Codex. This chat works without a skill pack."),
   and the card offers **Install**. The default stays as it was.
 - **`/clear`** keeps the chat's pack.
+- **Every installed pack's skills are in the sidebar's Skills tab** (2026-12-26), for Claude, Codex or both, whichever
+  pack the chat in front is on and whatever `settings.json` and `config.toml` say
+  ([note 101](101-agentic-works.md), *Codex's skills too*).
 
 <a id="kept"></a>
 

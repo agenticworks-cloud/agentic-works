@@ -2,6 +2,7 @@
 // Microsoft Graph over fetch: a token from the Auth (auth.js) on every request, one refresh and retry on a 401, a timeout on every
 // request, and errors that say what happened (GraphError with the status and Retry-After, GraphTimeout, Offline).
 const { Readable } = require('stream');
+const { createServerClock } = require('./serverClock');
 const { Offline } = require('./tokenStore');
 
 const BASE = 'https://graph.microsoft.com/v1.0';
@@ -14,7 +15,9 @@ class GraphTimeout extends Error { constructor() { super('Teams did not answer i
 /** An image or file larger than the caller would take; `size` in bytes. */
 class TooBig extends Error { constructor(size) { super(`${size} bytes is too big`); this.name = 'TooBig'; this.size = size; } }
 
-function createGraph({ tokens, fetch, timeoutMs = 30000 }) {
+/** @param o.now  this computer's clock; the client's own now() is Graph's, as its answers date themselves (serverClock.js) */
+function createGraph({ tokens, fetch, timeoutMs = 30000, now = Date.now }) {
+  const clock = createServerClock({ now });
   /** `token` null: none is sent. `redirect` 'manual': a redirect comes back as it is, for bytes to follow. */
   async function once(method, url, body, token, redirect) {
     const sent = body === undefined ? undefined : JSON.stringify(body);
@@ -30,13 +33,20 @@ function createGraph({ tokens, fetch, timeoutMs = 30000 }) {
     } finally { clearTimeout(timer); }
   }
 
+  /** As once, for Graph's own answers alone: a download's can come from another host, dated as its copy there was made. */
+  async function heard(...what) {
+    const askedAt = now(), res = await once(...what);
+    clock.heard(res.headers.get('date'), askedAt);
+    return res;
+  }
+
   async function request(method, pathOrUrl, body) {
     const url = /^https:\/\//.test(pathOrUrl) ? pathOrUrl : BASE + pathOrUrl;
-    let res = await once(method, url, body, await tokens.accessToken());
-    if (res.status === 401) res = await once(method, url, body, await tokens.refresh());
+    let res = await heard(method, url, body, await tokens.accessToken());
+    if (res.status === 401) res = await heard(method, url, body, await tokens.refresh());
     if (res.status === 204 || res.status === 202) return null;
-    let data = null;
-    const text = await res.text();
+    let data = null, text;
+    try { text = await res.text(); } catch (_) { throw new Offline(); }   // cut off while it was read
     if (text) { try { data = JSON.parse(text); } catch (_) { data = null; } }
     if (!res.ok) {
       const ra = res.headers.get('retry-after');
@@ -96,7 +106,7 @@ function createGraph({ tokens, fetch, timeoutMs = 30000 }) {
     return { body: res.body ? Readable.fromWeb(res.body) : Readable.from([]), type: typeOf(res) };
   }
 
-  return { bytes, stream, get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), del: (p) => request('DELETE', p), getAll };
+  return { now: clock.now, bytes, stream, get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), del: (p) => request('DELETE', p), getAll };
 }
 
 module.exports = { createGraph, GraphError, GraphTimeout, TooBig, BASE };

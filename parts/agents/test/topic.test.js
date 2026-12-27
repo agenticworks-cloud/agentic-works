@@ -228,6 +228,74 @@ for (const w of ['1', '13', 'eight', '8.5', '-3', ''])
 for (const t of ['', '  \n', null, undefined, '---\n---\n', '---\nwords: 30\n---\n  '])
   assert.strictEqual(Topic.readRule(t), null, JSON.stringify(t));
 assert.strictEqual(Topic.readRule('r'.repeat(499) + 'st' + 'u'.repeat(100)).rule, 'r'.repeat(499) + 's', 'its first 500 characters');
+// switched off (note 613): `off: true` in the front matter, in any case; any other value is on
+{
+  const RULE = 'Name it after the ticket.';
+  assert.deepStrictEqual(Topic.readRule('---\nwords: 8\noff: true\n---\n' + RULE), { rule: RULE, words: 8, off: true });
+  assert.deepStrictEqual([Topic.readRule('---\noff: false\n---\n' + RULE), Topic.readRule('---\noff: true\n---\n')], [{ rule: RULE, words: 0 }, null]);
+  assert.deepStrictEqual(Topic.readRule('---\noff: TRUE \n---\n' + RULE), { rule: RULE, words: 0, off: true });
+  assert.deepStrictEqual(Topic.readRule('---\r\noff: True\r\n---\r\n' + RULE), { rule: RULE, words: 0, off: true });
+  assert.deepStrictEqual(Topic.readRule('---\nwords: 12\noff: true\n---\n'), { rule: '', words: 12, off: true }, 'a limit alone can be off too');
+  for (const v of ['yes', '1', 'truely', 'true # for now', '']) assert.deepStrictEqual(Topic.readRule(`---\noff: ${v}\n---\n${RULE}`), { rule: RULE, words: 0 }, v);
+  assert.deepStrictEqual(Topic.readRule('---\nOff: true\n---\n' + RULE), { rule: RULE, words: 0 }, 'the key in lower case, as words is');
+  assert.deepStrictEqual(Topic.readRule('off: true'), { rule: 'off: true', words: 0 }, 'no front matter: the whole file is the rule');
+  assert.deepStrictEqual(Topic.readRule('---\noff: true\n' + RULE), { rule: '---\noff: true\n' + RULE, words: 0 }, 'one not closed is none');
+  assert.deepStrictEqual(Topic.readRule('\ufeff---\nwords: 8\n---\n' + RULE), { rule: RULE, words: 8 }, 'a byte-order mark hides no front matter');
+
+  assert.strictEqual(Topic.setOff(RULE, true), '---\noff: true\n---\n' + RULE);
+  assert.strictEqual(Topic.setOff('---\nwords: 8\n---\n' + RULE, true), '---\nwords: 8\noff: true\n---\n' + RULE);
+  assert.strictEqual(Topic.setOff('---\noff: false\n---\n' + RULE, true), '---\noff: true\n---\n' + RULE, 'one line of it, not two');
+  assert.strictEqual(Topic.setOff('---\nwords: 8\noff: true\n---\n' + RULE, false), '---\nwords: 8\n---\n' + RULE);
+  assert.strictEqual(Topic.setOff('---\noff: true\n---\n' + RULE, false), RULE, 'the two lines go with it');
+  assert.strictEqual(Topic.setOff('---\n\noff: true\n\n---\n' + RULE, false), RULE, 'and with blank lines alone left');
+  assert.strictEqual(Topic.setOff('---\r\nwords: 8\r\n---\r\n' + RULE, true), '---\r\nwords: 8\r\noff: true\r\n---\r\n' + RULE);
+  assert.strictEqual(Topic.setOff('One.\r\nTwo.', true), '---\r\noff: true\r\n---\r\nOne.\r\nTwo.', 'line ends as in the file');
+  assert.strictEqual(Topic.setOff('\ufeff' + RULE, true), '\ufeff---\noff: true\n---\n' + RULE, 'the byte-order mark stays first');
+  assert.strictEqual(Topic.setOff('\ufeff---\noff: true\n---\n' + RULE, false), '\ufeff' + RULE);
+  assert.strictEqual(Topic.setOff('\ufeff---\nwords: 8\n---\n' + RULE, true), '\ufeff---\nwords: 8\noff: true\n---\n' + RULE);
+  assert.strictEqual(Topic.setOff('---\nname: x \nwords: 8\n---\n\n  ' + RULE + ' \n', true), '---\nname: x \nwords: 8\noff: true\n---\n\n  ' + RULE + ' \n', 'the rest byte for byte');
+  // a last line the closing `---` runs on from stays as it is, the `off:` line put before it
+  for (const [on, off] of [
+    ['---\nwords: 8---\n' + RULE, '---\noff: true\nwords: 8---\n' + RULE],
+    ['---\nwords: 8\n------\n' + RULE, '---\nwords: 8\noff: true\n------\n' + RULE],
+  ]) {
+    assert.deepStrictEqual([Topic.setOff(on, true), Topic.setOff(off, false)], [off, on]);
+    assert.deepStrictEqual([Topic.readRule(on), Topic.readRule(off)], [{ rule: RULE, words: 8 }, { rule: RULE, words: 8, off: true }]);
+  }
+  // a file that ends at its closing `---`
+  assert.deepStrictEqual(Topic.readRule('---\nwords: 8\n---'), { rule: '', words: 8 });
+  assert.strictEqual(Topic.setOff('---\nwords: 8\n---', true), '---\nwords: 8\noff: true\n---');
+  // line ends and blanks around the text
+  assert.strictEqual(Topic.readRule('One.\r\nTwo.').rule, 'One.\nTwo.');
+  assert.strictEqual(Topic.readRule('  ' + 'r'.repeat(500)).rule, 'r'.repeat(500), 'its first 500 characters, blanks before it not counted');
+  assert.strictEqual(Topic.readRule('r'.repeat(499) + ' x').rule, 'r'.repeat(499), 'and no blank at its end');
+  assert.strictEqual(Topic.setOff('---\n\nwords: 8\noff: true\n---\n' + RULE, false), '---\n\nwords: 8\n---\n' + RULE, 'a blank first line is not all of it');
+  // two of them: off when either says so
+  const TWO = '---\noff: false\nwords: 8\noff: true\n---\n' + RULE;
+  assert.deepStrictEqual(Topic.readRule(TWO), { rule: RULE, words: 8, off: true });
+  assert.strictEqual(Topic.setOff(TWO, false), '---\nwords: 8\n---\n' + RULE);
+  assert.strictEqual(Topic.setOff(TWO, true), '---\nwords: 8\noff: true\n---\n' + RULE);
+
+  // every mix of front matter and rule
+  const FRONTS = [null, [], [''], ['words: 8'], ['off: true'], ['off: TRUE'], ['off: false'], ['words: 8', 'off: true'], ['off: true', 'words: 8'], ['name: x'], ['words: 30', 'off: true']];
+  // each as its lines after the first `---`, the closing one last: of three dashes, of six, or run on from `words: 8`
+  const CLOSED = [...FRONTS.flatMap((f) => (f === null ? [null] : [[...f, '---'], [...f, '------']])), ['words: 8---'], ['off: true', 'words: 8---'], ['name: x', 'words: 8---']];
+  for (const bom of ['', '\ufeff']) for (const eol of ['\n', '\r\n']) for (const front of CLOSED) for (const body of ['', 'One.', 'One.\nTwo.', '---\nnot closed']) {
+    if (front === null && !body) continue;
+    const t = bom + (front === null ? '' : ['---', ...front, ''].join(eol)) + body.replace(/\n/g, eol);
+    const say = JSON.stringify(t), was = Topic.readRule(t), isOff = !!(front || []).some((l) => /^off: true$/i.test(l));
+    // with no `off:` line, and not a front matter of blank lines alone, which goes when it is switched on
+    const comesBack = !(front || []).some((l) => l.startsWith('off:')) && !(front && front.every((l) => l === '' || l === '---'));
+    if (comesBack) assert.strictEqual(Topic.setOff(Topic.setOff(t, true), false), t, 'there and back ' + say);
+    assert.strictEqual(!!(was && was.off), !!was && isOff, say);
+    for (const want of [true, false]) {
+      const out = Topic.setOff(t, want), read = Topic.readRule(out);
+      assert.deepStrictEqual(read && [read.rule, read.words, !!read.off], was && [was.rule, was.words, want], say + ' ' + want);
+      if (want === isOff) assert.strictEqual(out, t, 'reads so already: as it is ' + say);
+      else assert.ok(out.startsWith(bom) && out.endsWith(body.replace(/\n/g, eol)), say + ' -> ' + JSON.stringify(out));
+    }
+  }
+}
 // where it is: one file a tab, by its id, in Agentic Works' own folder; an id that isn't one names none
 assert.strictEqual(Topic.ruleFile('tab-t', '/h'), '/h/.config/agentic-works/topic-rules/tab-t.md');
 for (const id of ['', '../x', 'a/b', undefined, null]) assert.strictEqual(Topic.ruleFile(id, '/h'), '', JSON.stringify(id));
@@ -247,7 +315,9 @@ assert.strictEqual(Topic.DEFAULT_RULE, 'agentic-works:/topic-rule.md');
     + 'A tab with no topic yet is asked for one, with this question:\n\n'
     + indent(first("<the user's message>", A)) + '\n\n'
     + "The company's rule (topic in its company file) and the tab's own (tell the tab how to pick its topics) are added after any of these questions, the tab's last; where they disagree, the later one wins. "
-    + 'Either may let a topic have up to 12 words.\n');
+    + 'Either may let a topic have up to 12 words.\n\n'
+    + "The switches are in the Rules tab of AI: Sessions. \"Names each tab's work\" switches topics off (agents.topic.enabled). "
+    + "A rule in words that is switched off isn't added: the company's with a setting (agents.topic.companyRule), the tab's own with `off: true` in its file's front matter.\n");
 }
 // which tab a file there is: its name without .md; any other file is none
 assert.deepStrictEqual(['tab-t.md', 'tab-t.md.tmp', '.tab-t.md', 'a b.md', 'notes.txt'].map(Topic.ruleId), ['tab-t', '', '', '', '']);

@@ -5,6 +5,7 @@ const vscode = require('vscode');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { SignInNeeded, createApiTokenAuth, createFileAuth, runCommand, oldLockDir: oldLockDirOf } = require('./auth');
 const { createHttp } = require('./http');
+const { createServerClock } = require('./serverClock');
 const { createApi, FIELDS } = require('./api');
 const { createPeriods } = require('./periods');
 const { createLoader, viewKeyOf } = require('./loader');
@@ -23,7 +24,8 @@ const { createConfluenceSide } = require('./confluenceSide');
 const { siteOrigin } = require('./jiraLinks');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
 const { createNeedsStore } = require('./needsStore');
-const { createNeedsCheck } = require('./needsCheck');
+const { createNeedsCheck, isStop } = require('./needsCheck');
+const { offRules, offNames, offSaid } = require('./switches');
 const { createCounts } = require('./counts');
 const { hideText, holderFor } = require('./secretHide');
 const { createCopiesOpen, clearOnce } = require('./copiesOpen');
@@ -98,6 +100,8 @@ function activate(context, deps = {}) {
   const currentJira = path.join(cacheDir, 'current.jira'), currentConfluence = path.join(cacheDir, 'current.confluence');
   const configDir = deps.configDir || path.join(os.homedir(), '.config', 'agentic-works');   // shared with Agentic Works' other parts
   const now = deps.now || Date.now;
+  // what time it is at the site, as its answers tell it: for all that is compared with its tickets' and pages' times (note 621)
+  const clock = createServerClock({ now }), siteNow = clock.now;
   const fetchFn = deps.fetch || ((...a) => globalThis.fetch(...a));
   const run = deps.run || runCommand;
   const secrets = context.secrets; const store = context.globalState;
@@ -227,12 +231,14 @@ function activate(context, deps = {}) {
     try { needsStore.rewriteAll((r) => hideRecord(r, hideShort)); } catch (e) { log(e); throw e; }
   });
   let needsView = { rows: [], count: 0, checked: false };
-  // signedIn: the window shows an account (the sidebar shows the section only then)
-  const needsState = () => ({ ...needsView, signedIn: !!(s.running || s.starting) });
+  const confluenceOn = () => cfg('confluence.enabled', true) !== false;
+  // signedIn: the window shows an account (the sidebar shows the section only then); off: what is said of the switches
+  const needsState = () => ({ ...needsView, signedIn: !!(s.running || s.starting),
+    off: offSaid(offNames(offRules(cfg), { confluenceOn: confluenceOn() })) });
   // Needs you's counts (note 610), by day: the rows its rules let in and how they leave, and the watched count
   const counts = createCounts({ dir: path.join(configDir, 'jira', 'counts'), now });
   const needs = createNeedsCheck({
-    store: needsStore, now, log, counts, confluenceOn: () => cfg('confluence.enabled', true) !== false, hideSecrets: hideShort,
+    store: needsStore, now: siteNow, log, counts, confluenceOn, off: () => offRules(cfg), hideSecrets: hideShort,
     // the tickets' own lines and Mentions follow the records too (note 621, "One alert"), so all of it is drawn again
     onView: (v) => {
       needsView = { rows: v.rows, count: v.count, checked: v.checked };
@@ -240,7 +246,7 @@ function activate(context, deps = {}) {
       render();
     },
   });
-  const newEvents = () => createEvents({ file: seenFile, now, doneTo: (key) => doneTo(needs.record('jira:' + key)) });
+  const newEvents = () => createEvents({ file: seenFile, now: siteNow, doneTo: (key) => doneTo(needs.record('jira:' + key)) });
   const loader = createLoader({ api: apiRef, cacheDir: path.join(copiesDir, 'cache'), now, fields: WITH_DESCRIPTION });
   // one list of the copies this window shows, for the tickets' and the pages' mirrors: each instance writes the whole file
   const copiesOpen = createCopiesOpen({ part: 'jira', dir: deps.copiesOpenDir || (deps.home ? path.join(deps.home, 'copies-open') : undefined) });
@@ -258,7 +264,7 @@ function activate(context, deps = {}) {
   const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 420): the page tabs, tree, Mentions and My pages, with pollers of their own
-  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, isFocused, frontChanged,
+  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, clock, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOut: userOut, signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence
@@ -393,7 +399,7 @@ function activate(context, deps = {}) {
         if (s.remembered && s.account !== who.accountId) { s.remembered = false; if (!s.projectsLoaded) s.projects = []; }
         becomeAccount(who.accountId);
         s.me = who; Object.assign(me, who); s.trusted = who.accountId;
-        s.writer = createWriter({ api, meId: who.accountId, now });
+        s.writer = createWriter({ api, meId: who.accountId, now: siteNow });
         conf.onSession(who);
         // Needs you: a sign-in made here owns the folder (another account's records go); a restored one claims only a
         // folder that names no account. His rows show while it is his.
@@ -462,7 +468,7 @@ function activate(context, deps = {}) {
     if (g0 !== s.gen) return;
     s.starting = false;
     if (!auth) { s.error = userOut() ? null : signInText('none'); needs.hide(); render(); startFileCheck(); return; }
-    s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn, replaced: replaced(auth) }), auth); s.cleared = false;
+    s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn, now, clock, replaced: replaced(auth) }), auth); s.cleared = false;
     conf.build(auth);
     Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
     if (!s.events) s.events = newEvents();
@@ -698,16 +704,20 @@ function activate(context, deps = {}) {
     const g0 = s.gen;
     await ensureSession();
     if (!live(g0)) return;
-    // the window reaches back to the last poll that succeeded (+1 min), so a slow unfocused cycle misses nothing
-    const t = now();
-    const minutes = s.mineOkAt === null ? MINE_FIRST_MIN : Math.min(Math.ceil((t - s.mineOkAt) / 60000) + 1, MINE_MAX_MIN);
+    // the window reaches back to the last poll that succeeded (+1 min), so a slow unfocused cycle misses nothing. One later
+    // than now, on a clock put right since, says nothing
+    const t = siteNow(), since = s.mineOkAt === null ? -1 : t - s.mineOkAt;
+    const minutes = since < 0 ? MINE_FIRST_MIN : Math.min(Math.ceil(since / 60000) + 1, MINE_MAX_MIN);
     const found = await s.api.search(`assignee = currentUser() AND updated >= "-${minutes}m"`, { fields: WITH_DESCRIPTION });
     if (!live(g0)) return;
+    // its answer tells the time. When that wasn't `t`, the minutes may not have reached back to the last poll, and the next
+    // one goes on from there still
+    const knew = Math.abs(siteNow() - t) < 60000;
     s.mineKeys = new Set(found.map((i) => i.key));
     const mineKeys = new Set([...s.mineKeys, ...(s.view ? mineOf([...s.view.index.values()]) : [])]);
     if (!(await observe(found, g0, mineKeys))) return;
     s.events.save();
-    s.mineOkAt = t;
+    if (knew) s.mineOkAt = t;
     render();
   }
 
@@ -742,7 +752,10 @@ function activate(context, deps = {}) {
     const g0 = s.gen;
     await ensureSession();
     if (!live(g0)) return;
-    await needs.poll(needsArgs(g0));
+    // the poll goes by the time at Jira (needsCheck.js), which any answer tells, a refusal too: this computer's clock may
+    // have been put right, or wrong, since the last one. What would stop the poll stops it here
+    try { await s.api.myself(); } catch (e) { if (isStop(e) || !live(g0)) throw e; log(e); }
+    await needs.poll(needsArgs(g0));   // nothing, once the sign-in is another
   }
   async function sweepNeeds() {
     const g0 = s.gen;
@@ -854,7 +867,8 @@ function activate(context, deps = {}) {
     if (e.affectsConfiguration('jira.placeholderAssignees') || e.affectsConfiguration('jira.columns')) render();
     if (e.affectsConfiguration('jira.agentFiles') && cfg('agentFiles', true) === false) mirror.clearFiles();
     conf.settings(e);
-    if (e.affectsConfiguration('jira.confluence')) needs.render();   // page rows follow the switch at once, with no poll
+    // rows follow Confluence's switch and the rules' at once, with no poll
+    if (e.affectsConfiguration('jira.confluence') || e.affectsConfiguration('jira.needsYou')) needs.render();
   }
 
   /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with

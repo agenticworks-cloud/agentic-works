@@ -11,7 +11,7 @@ decided and why, what was built, how it was checked and what is still open. How 
 | [3xx](300-teams-and-email.md) | Teams and Email: what comes from Microsoft 365, and Gmail |
 | [4xx](400-jira-and-confluence.md) | Jira and Confluence: the Jira part |
 | [5xx](500-repos-and-prs.md) | Repos and Pull Requests: what comes from GitHub |
-| [6xx](600-needs-you.md) | Needs you: what waits on the user, across Teams, Email, Jira and Confluence |
+| [6xx](600-needs-you.md) | Needs you: what waits on the user, across Teams, Email, Jira, Confluence and GitHub |
 | [7xx](700-permissions-and-secrets.md) | Permissions and secrets: what an agent may do, and what it may see |
 | [8xx](800-installing-and-company.md) | Installing, and the company file: getting it onto a machine, and what a company sets |
 | [9xx](900-publishing.md) | Publishing and releases: how a change reaches the public repo, a release and the site |

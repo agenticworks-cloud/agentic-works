@@ -12,11 +12,12 @@ const senderOf = (r) => (r.from && (r.from.name || r.from.address)) || '';
 const subjectOf = (r) => r.subject || '(no subject)';
 const time = (r) => Date.parse(r.receivedDateTime);
 
-/** The newest counting record of each conversation, newest first: a thread is one row, counted once. */
-function rowsOf(records) {
+/** The newest counting record of each conversation, newest first: a thread is one row, counted once. `toYou`: whether
+ *  the rule "email to you from a person" is on (note 613); off, only a record that a rule of his let in makes a row. */
+function rowsOf(records, { toYou = true } = {}) {
   const newest = new Map();
   for (const r of records) {
-    if (r.state !== 'counting') continue;
+    if (r.state !== 'counting' || !(toYou || byRule(r))) continue;
     const seen = newest.get(r.conversationId);
     if (!seen || time(r) > time(seen)) newest.set(r.conversationId, r);
   }

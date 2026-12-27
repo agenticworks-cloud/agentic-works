@@ -16,7 +16,8 @@ const W = require('./workspaces.js');
 const { createMachineState } = require('./machineState.js');
 const { carryMachineState, repointCheckouts, repointOwnShim } = require('./standalone.js');
 const { alive, expandHome, parseOrigin, originOf } = require('./localRepos.js');
-const { GannetSidebar } = require('./sidebar.js');
+const { GannetSidebar, PRS_SWITCH } = require('./sidebar.js');
+const { createWaiting } = require('./waiting.js');
 const { createRepoCache } = require('./repoCache.js');
 const { createNewFolders, checkName, listFolders } = require('./newFolders.js');
 const { createRepoPanels } = require('./repoPanel.js');
@@ -271,6 +272,11 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
         return (await vscode.workspace.applyEdit(edit)) === true;
       } catch { return false; }
     } });
+  // Needs you and Review requests (note 512): what the PRs part says waits on him. The cat's count is a hidden, always
+  // empty tree view's, so it shows before the sidebar is ever opened, as Email's and Jira's do
+  const badgeView = vscode.window.createTreeView('gannet.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
+  const waiting = sidebar.waiting = createWaiting({ vscode, badge: badgeView, post: (m) => sidebar.post(m), isOn: () => sidebar.features().prs });
+  context.subscriptions.push(badgeView);
   const refreshAll = () => { tree.redraw(); sidebar.refreshWorkspaces(); };   // only ⟳ reads the repo lists again
   // Delete…'s box is drawn under its line: a row's in the Repos view, a workspace's own (w:<path>, no rows) in that
   // workspace's tab (note 710). One box at a time: the place it was drawn in hears when it moves or closes.
@@ -549,6 +555,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       for (const f of listed()) { local.cleanPartials(f); await local.scan(f); }   // clones made by hand since start
       sidebar.gitRefresh();   // git's waits end: each checkout listed after it is asked at once
       tree.refresh();
+      // the folders on top are the PRs part's reading
+      if (sidebar.features().prs) Promise.resolve(vscode.commands.executeCommand('kestrel.refresh')).catch(() => { /* it isn't running */ });
     },
     'gannet.newFolder': newFolder,
     'gannet.pinFolder': pinFolder,
@@ -664,6 +672,8 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
         try { const b = Buffer.alloc(4096); return specOfPageFile(b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0))); } finally { fs.closeSync(fd); }
       } catch (_) { return null; }
     },
+    // for the PRs part: what waits on him is no longer what it last said
+    'gannet.waitingChanged': () => waiting.ask(),
     // the listed workspaces that exist, for the Agents part; and the gear's tab: { path }, checked by the panels
     'gannet.workspaces': () => listed(),
     'gannet.openPermissions': (spec) => permissions.open(spec),
@@ -683,9 +693,12 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
     // for the Connections page in Agentic Works: one row, never throwing; not in the manifest, so not in the palette
     vscode.commands.registerCommand('gannet.connectionState', (opts) => connectionState(opts)),
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('repos')) refreshAll(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(PRS_SWITCH)) waiting.ask().catch((err) => log(err)); }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => sidebar.refreshWorkspaces()),
     { dispose: () => { if (server) server.close(); } },
   );
+
+  waiting.ask().catch((e) => log(e));   // the PRs part may have started first
 
   // resume checkouts an extension restart cut off, one after another, without holding up activation
   state.resumed = (async () => {

@@ -31,9 +31,11 @@ function resolveSkill(name, commands) {
 // The last workflow skill in the main conversation: a Skill call once its result has come back ok, or a user slash command.
 // In Build, the hints for its task count (taskProgress): `ledgers`, the SDD ledgers tool calls named, the newest first, and
 // `args`, what the skill was given; each only when there is one.
-function phaseFromEvents(events) {
+function phaseFromEvents(events) { return phaseOf(phaseState(events)); }
+/** The same in two steps, for a record read a part at a time: the state after `events`, going on from the state `before` them. */
+function phaseState(events, before) {
   const calls = new Map();   // Skill calls waiting for their result, by tool_use id
-  let found = null, ledgers = [];
+  let found = (before && before.found) || null, ledgers = (before && before.ledgers) || [];
   for (const e of events || []) {
     if (!e) continue;
     let skill = null, args = null;
@@ -44,9 +46,9 @@ function phaseFromEvents(events) {
     const phase = phaseOfSkill(skill);
     if (phase) found = Object.assign({ phase, skill }, typeof args === 'string' && args ? { args } : {});
   }
-  if (found && found.phase === 'Build' && ledgers.length) found.ledgers = ledgers;
-  return found;
+  return { found, ledgers };
 }
+function phaseOf({ found, ledgers }) { return found && found.phase === 'Build' && ledgers.length ? Object.assign({}, found, { ledgers }) : found; }
 
 // ---- Build's task count (Sean, 2026-11-24): from subagent-driven-development's ledger, <repo>/.superpowers/sdd/<plan>/progress.md
 
@@ -201,4 +203,4 @@ function pluginOfSkill(name) {
   return cut > 0 ? name.slice(0, cut) : null;
 }
 
-module.exports = { PHASES, phaseOfSkill, skillOfSlash, resolveSkill, phaseFromEvents, skillOfCommand, pluginOfSkill, ledgerOfInput, ledgerFromEvents, withLedger, parseLedger, planTasks, planOfArgs, taskProgress };
+module.exports = { PHASES, phaseOfSkill, skillOfSlash, resolveSkill, phaseFromEvents, phaseState, phaseOf, skillOfCommand, pluginOfSkill, ledgerOfInput, ledgerFromEvents, withLedger, parseLedger, planTasks, planOfArgs, taskProgress };

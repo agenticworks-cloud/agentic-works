@@ -405,6 +405,15 @@ test('listText: the folded entries, after the list, under Not for you', () => {
   assert.strictEqual(listText('T', [], []), listText('T', []));
 });
 
+test('listText: the rules switched off (note 613), on a line after the header, also when the list is not empty', () => {
+  const off = ['one-to-one chats', '@mentions of you in channels'];
+  const line = '# Switched off: one-to-one chats, @mentions of you in channels';
+  assert.strictEqual(listText('T', [], [], off), listText('T', []).replace('\n\nNothing', `\n${line}\n\nNothing`));
+  const entry = { name: 'Kim Lee', ids: 'chat id 19:a', line: 'Kim Lee, today: hi', tldr: null };
+  assert.strictEqual(listText('T', [entry], [], off), listText('T', [entry]).replace('\n\n## Kim', `\n${line}\n\n## Kim`));
+  assert.strictEqual(listText('T', [entry], [], []), listText('T', [entry]), 'none off: as before');
+});
+
 test('listText: with a row folded by his own rule, the heading says that some go by it', () => {
   const thanks = { name: 'Kim Lee', ids: 'chat id 19:a', kind: 'a thanks or an ok' }, ruled = { name: 'Ana Silva', ids: 'chat id 19:b', kind: 'by your rule' };
   const heading = (...folded) => listText('T', [], folded).split('\n').find((l) => l.startsWith('# Not for you: '));

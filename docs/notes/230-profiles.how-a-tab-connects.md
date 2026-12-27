@@ -211,6 +211,9 @@ The ways, each as it is today:
   2026-12-05)*. Until then, and for a profile that comes later: the company's first, then the rest in the order they
   were added *(my call)*. The company's sign-in profile, when it comes, goes just before the company's, wherever that
   is (note 821).
+- **Groups:** a Claude sign-in can have a label, and those with the same one are a group
+  ([note 232](232-profiles.groups.md)). Beside the list, in `~/.config/agentic-works/`, are `profile-labels.json`, the
+  labels and the Due date switches, and `limits/`, which account is out and until when.
 - **Keys and settings** live in files and in the list, not in one VS Code's storage, so every install on the machine
   has them *(my call)*. The OpenAI key moves out of VS Code's secret storage into a file of its own, as the Anthropic
   key is kept. Bedrock's profile and region move from globalState into the profile.
@@ -313,7 +316,9 @@ The ways, each as it is today:
   the connection has a problem, as `gw ⚠` does today. A tab with no profile reads `no profile`, with no ⚠: having
   none is a state, not a problem.
 - **The list** has every profile of both vendors. Each shows its mark and its way in grey; the tab's profile is ticked.
-  `＋ Add a profile…` comes last.
+  `＋ Add a profile…` comes after them, and `＋ New group…` last, once two Claude sign-ins can have a label.
+  - A group has a row of its own, with its accounts under it, each saying how it stands in place of its way
+    ([note 232](232-profiles.groups.md#the-footers-list)).
   - A profile of the other vendor opens a submenu of the models that profile runs, each with its efforts, as Continue
     on… does today. They are asked for as the submenu opens, and until they come it shows `default` alone. Clicking
     the profile's name itself takes the model and effort the tab last had on that profile; else, for Claude, those
@@ -340,7 +345,7 @@ The ways, each as it is today:
       click, which picks the profile, as ever.
     - Alt+↑ and Alt+↓ move the focused row one place, as they move a line in the editor. The arrows alone still move
       the focus.
-    - `＋ Add a profile…` stays last: a row let go below it goes last of the profiles.
+    - `＋ Add a profile…` stays below them: a row let go below it goes last of the profiles.
     - A profile's models don't open while a row is dragged, and any open close. Escape stops the drag: the row stays
       where it was, and the list stays open.
     - Saved, the new order shows in every window's list and on the Connections page, and a new tab with no last-used
@@ -423,8 +428,8 @@ them apart by their icons, with more icons to come.
   of two mockups, "A": on Change… only, not in Add)*. Change… comes to every profile the user added, on its row on the
   Connections page: beside a Claude sign-in's Sign In, beside ChatGPT's Log In and Device Code, and beside Connect
   Claude's control on the walkthrough's *(my call)*. For a sign-in and ChatGPT its details read "Opens this profile's
-  name and icon, to change them."; for the rest, as today. The panel, "Change a Profile", is the name, then an **Icon**
-  row, then the way's form:
+  name and icon, to change them." ("name, icon and label" for one that can have a label, note 232); for the rest, as
+  today. The panel, "Change a Profile", is the name, then an **Icon** row, then the way's form:
   - The row has a tile for each icon offered here, still, its name under it: `Claude`, `Codex`, `Bedrock` (the cube;
     until 2026-12-07 it read `Cube`), and the company file's `name` for the company's. The way's own also reads `default`. The profile's icon is the one picked. The row
     is a radio group, the arrows moving the pick, as in any.
@@ -495,6 +500,8 @@ them apart by their icons, with more icons to come.
   every Codex profile runs Codex's one model list. Its note: "This tab is on <profile> from the next message; the
   conversation continues, the prompt cache starts over." While the move waits for a turn, picking the profile the tab
   runs on calls it off, and the tab says it stays.
+- **By itself:** a tab that follows a group of Claude sign-ins moves among them with no pick, at a limit and as it sends
+  a message, and keeps its model and effort ([note 232](232-profiles.groups.md#which-account-a-message-goes-to)).
 - **Between two Claude sign-ins:** the conversations are shared (below), so the new account resumes the same session.
   If its org refuses another account's session, the tab resumes the session as a fork: a copy, under the new account.
   - It says so: "<profile> can't continue another account's conversation, so this tab continues a copy of it."
@@ -589,8 +596,8 @@ and effort. The ⋯ menu's and the Command Palette's New Claude Tab and New Code
   runs; the conversation goes on. A key typed there goes in the profile's key file; a profile with none gets one of
   its own. The company's profile has Connect Claude's form instead. Since 2026-12-06 Change… is on every profile the
   user added, with an Icon row; a sign-in's, ChatGPT's and the walkthrough's show a line in place of a form, so only
-  their name and icon change there ([A profile's icon](#a-profiles-icon)). Until then a sign-in and ChatGPT had only
-  their Sign In and Log In.
+  their name and icon change there ([A profile's icon](#a-profiles-icon)), and a Claude sign-in's label
+  ([note 232](232-profiles.groups.md)). Until then a sign-in and ChatGPT had only their Sign In and Log In.
 
 ### A sign-in profile's folder
 
@@ -888,6 +895,9 @@ every login that lands.
     <email>`, and the ChatGPT row `Signed in with ChatGPT`. Since 2026-12-05 a sign-in row also shows the profile's
     account when signed out, and `Signed in as <other>, not <account>` on the wrong account ([The account a sign-in
     lands on](#the-account-a-sign-in-lands-on)).
+
+  A group's accounts stand in a box, whose Rename, Remove Group and choice of order run `perch.groupAction`, as a row's
+  buttons run `perch.profileAction` ([note 232](232-profiles.groups.md#the-label-and-the-connections-page)).
 - **Place.** The page puts the profile rows where `claude` is in its order, and Codex's own place goes (`pageRows`,
   root src/connectionRows.js). With no profile yet, `＋ Add a profile…` stands there alone. Until Agents first
   answers, and while it isn't running, doesn't answer in time, or is an older part, today's `claude` and `codex`
@@ -930,8 +940,8 @@ every login that lands.
   `~/.config/agentic-works/anthropic-key` and the gateway file. A profile on them is only taken off the list.
   Conversations stay: they are in `~/.claude/projects`. A tab on a removed profile waits at its next message, with
   the pill's list open. Once the profile is off the list, its entry in `profile-icons.json` goes too
-  ([A profile's icon](#a-profiles-icon)); one that can't be deleted is said in the output, and the rest of Remove is
-  done.
+  ([A profile's icon](#a-profiles-icon)), and its label; one that can't be deleted is said in the output, and the rest
+  of Remove is done.
 
 ### Usage readings
 
@@ -1443,7 +1453,8 @@ design says above, the design says it now.
   then is linked, so sharing goes both ways. Otherwise a profile started before `~/.claude` had `projects/` would keep
   its conversations to itself, and a later switch to a profile on `~/.claude` (or a gateway, API key or Bedrock
   profile, which run on `~/.claude`) could not resume them. While `~/.claude` does not exist, the entry stays and moves
-  at a later start.
+  at a later start. `projects/` itself is made in `~/.claude` at a profile's start where it is missing, and linked: a
+  conversation kept in one account's folder until its next start couldn't go on with another account (note 232).
 - Copied into its `.claude.json` at each start: `mcpServers`, and each project's `mcpServers`, `allowedTools`,
   `hasTrustDialogAccepted`, `enabledMcpjsonServers` and `disabledMcpjsonServers`.
 - Files are opened so that nothing waits on a FIFO or writes through a link:
@@ -1652,7 +1663,8 @@ In each case the message goes back in the box, and the user sends it again.
     check it."
 
   Since 2026-12-06 a sign-in's, ChatGPT's and the walkthrough's rows (the company's excepted) also have Change…, after
-  their own controls, with "Opens this profile's name and icon, to change them." (A profile's icon, below).
+  their own controls, with "Opens this profile's name and icon, to change them." (A profile's icon, below); for a
+  profile that can have a label (note 232), "Opens this profile's name, icon and label, to change them."
 - What it stopped: `<n> Claude tabs on this profile`, or `<n> Codex tabs on this profile`, and `1 Claude tab on this
   profile` for one. With nothing from Agents: `New messages in Claude tabs.` or `New messages in Codex tabs.`
 - Before Agents first answers, and after it has run past its time to answer, Claude's place shows today's `claude` and
@@ -1675,7 +1687,7 @@ In each case the message goes back in the box, and the user sends it again.
     Tab order and is hidden from screen readers, as a button inside a menu item isn't announced: the row gives F2 as
     its shortcut (`aria-keyshortcuts`) instead. Its tooltip reads `Rename this profile (F2)`.
   - The field takes the name's place, the row's way still beside it, and the line under it reads `Enter saves · Escape
-    cancels`, or why the name can't be used, in red. The list keeps its width while the field is open. Starting closes
+    cancels`, or why the name can't be used, with a ⚠. The list keeps its width while the field is open. Starting closes
     a submenu open beside another row.
   - The page checks with the host's three rules and words (profiles.js `nameError`); a page test holds them alike.
     The host checks again, against the list as it is then: Rename on the Connections page and the list share that
@@ -1890,7 +1902,8 @@ In each case the message goes back in the box, and the user sends it again.
 - A tab with no profile shows its vendor's icon, where that is offered, as today.
 - The panel's words: the row's label is `Icon`, and a line form's button `Save`. The line under the title reads
   "Change its name, its icon, or its settings. Its way stays: for another way, add a profile.", and on a line form
-  "Change its name, or its icon." For a profile no longer listed, the Icon row is hidden, as the name is.
+  "Change its name, or its icon.", or for one that can have a label (note 232) "Change its name, its icon or its
+  label." For a profile no longer listed, the Icon row is hidden, as the name is.
 - Known gap: Change…'s panel may read only the folders it was opened with. An icon whose files appear elsewhere
   meanwhile (a company file changed, a vendor's extension installed) shows a broken tile until the panel opens again.
 

@@ -25,19 +25,23 @@ const safeId = (id) => (/^[A-Za-z0-9]+$/.test(String(id)) ? String(id) : null);
 
 /**
  * @param o.store        the shared folder (needsStore.js)
- * @param o.now          the clock, in ms
+ * @param o.now          what time it is at Jira, in ms, as every record's times are Jira's or Confluence's (serverClock.js).
+ *                       As a poll begins it is right to within OVERLAP_MS, so that nothing is lost between two
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  * @param o.onView       told { rows, count, checked, badge } at each render
  * @param o.hideSecrets (text) → the text with its secrets hidden: every title and text a record keeps goes through it
  * @param o.confluenceOn () → whether Confluence is on, asked at each render and each poll
+ * @param o.off          () → the rules switched off (switches.js), asked at each render: it filters the view alone
  * @param o.counts       a counts object (counts.js) the render adds what it drew and what left to, or null: none
  *                       counted
  */
-function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets = (t) => t, counts = null }) {
+function createNeedsCheck({ store, now, log, onView, confluenceOn, off = () => new Set(), hideSecrets = (t) => t,
+  counts = null }) {
   let shown = null;            // the account whose rows show; null while none do
   let pollOver = false;        // this window's first poll that wasn't stopped has ended
   let descriptionOff = false;  // the site refused `description ~ currentUser()`: skipped for the session
   let lastDrawn = null;        // the rows drawn at the last render (null: none shown), for the counts of rows that left
+  let lastOff = '';            // the rules off at the last render
   let known = new Map();       // the last render's records, by key; none while the folder isn't the account's shown
   let myPages = null;          // { meId, map: pageId → { title, url } }, from the first poll and each sweep
 
@@ -53,11 +57,15 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     safely(() => {
       const records = store.records();
       const shows = ours();
-      const rows = shows ? rowsOf(records, { confluenceOn: !!confluenceOn() }) : [];
+      const offNow = off();
+      const rows = shows ? rowsOf(records, { confluenceOn: !!confluenceOn(), off: offNow }) : [];
       known = new Map(shows ? records.map((r) => [r.key, r]) : []);
       onView({ rows, count: rows.length, checked: pollOver || records.length > 0, badge: badgeOf(rows) });
-      const before = lastDrawn;
+      // a row a switch took out, or put another in front of, was neither answered nor cleared: none counts as left
+      const switched = [...offNow].join();
+      const before = switched === lastOff ? lastDrawn : null;
       lastDrawn = shows ? rows : null;
+      lastOff = switched;
       if (counts && shows) for (const [name, key] of countsOf(before, rows, known)) counts.add(name, key);
     });
   }
@@ -85,9 +93,11 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   // A read that fails once they aren't ends the poll as an answer does: not logged, and nothing more asked.
   function session({ api, conf, meId, alive }) {
     const live = () => alive() && store.accountId() === meId;
-    const s = { api, conf, meId };
+    // began: no later than its first answer came. This computer's clock may have been set forward just before, and only that
+    // answer tells
+    const s = { api, conf, meId, began: now() };
     s.wait = async (p) => {
-      try { const v = await p; if (live()) return v; } catch (e) { if (live()) throw e; }
+      try { const v = await p; if (live()) return v; } catch (e) { if (live()) throw e; } finally { s.began = Math.min(s.began, now()); }
       throw STOPPED;
     };
     s.put = (partial) => { if (!live()) throw STOPPED; write(() => store.put(partial)); };
@@ -102,16 +112,17 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     };
     return s;
   }
-  // each side's span: from its last whole read, less a minute's overlap; never older than 7 days, nor the look-back's start
+  // the latest a last read can have begun: windows' clocks can be some seconds apart
+  const latest = () => now() + OVERLAP_MS;
+  // where each side goes on: from its last whole read, less a minute's overlap; never older than 7 days, nor the look-back's start
   function spans() {
     const start = store.start(now() - LOOK_BACK_MS);
-    const { at, confAt } = store.polled();
-    const one = (since) => {
-      const from = Math.max((since ?? start) - OVERLAP_MS, now() - LOOK_BACK_MS, start);
-      return { from, mins: Math.ceil((now() - from) / 60000) + 1 };
-    };
-    return { jira: one(at), conf: one(confAt) };
+    const { at, confAt } = store.polled(latest());
+    const from = (since) => Math.max((since ?? start) - OVERLAP_MS, now() - LOOK_BACK_MS, start);
+    return { jira: from(at), conf: from(confAt) };
   }
+  // how far back that is, as a search says it: Jira counts from when it answers, so this is asked just before each
+  const minsTo = (from) => Math.ceil((now() - from) / 60000) + 1;
 
   /**
    * What a ticket says since `sinceMs`, with what is stored that it no longer yields as `dropped`. `gap`: something from
@@ -223,18 +234,20 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     } catch (e) { s.failed(e, key); }
   }
 
-  async function pollJira(s, from, mins) {
-    const updated = (q) => `${q} AND updated >= "-${mins}m"`;
+  async function pollJira(s, from) {
+    const ago = () => `"-${minsTo(from)}m"`;
+    const updated = (q) => () => `${q} AND updated >= ${ago()}`;
     const searches = [
       updated('comment ~ currentUser()'), updated('description ~ currentUser()'),
-      `assignee = currentUser() AND assignee CHANGED AFTER "-${mins}m"`,
-      `assignee = currentUser() AND created >= "-${mins}m"`,
+      () => `assignee = currentUser() AND assignee CHANGED AFTER ${ago()}`,
+      () => `assignee = currentUser() AND created >= ${ago()}`,
       updated('assignee = currentUser()'),
       // tickets he reported, in any project: a comment by someone else, a close (Sean, 2026-12-22); his own are above
       updated('reporter = currentUser() AND (assignee != currentUser() OR assignee is EMPTY)'),
     ];
     const done = new Set();
-    for (const q of searches) {
+    for (const search of searches) {
+      const q = search();
       const description = q.startsWith('description');
       if (description && descriptionOff) continue;
       let hits;
@@ -252,12 +265,12 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     // a stored ticket of his that none of these returned waits for the sweep
   }
 
-  async function pollConfluence(s, mins) {
+  async function pollConfluence(s, from) {
     try {
       if (!myPages || myPages.meId !== s.meId) await loadMyPages(s);
-      const mentions = await cql(s, `mention = currentUser() AND lastmodified >= now("-${mins}m")`, CONF_MAX);
+      const mentions = await cql(s, `mention = currentUser() AND lastmodified >= now("-${minsTo(from)}m")`, CONF_MAX);
       // newest first: when there are more than are read, the ones read are the newest, and the span is read again
-      const others = `type = comment AND creator != currentUser() AND created >= now("-${mins}m") order by created desc`;
+      const others = `type = comment AND creator != currentUser() AND created >= now("-${minsTo(from)}m") order by created desc`;
       const comments = await cql(s, others, CONF_MAX);
       // a comment on a page not in his list may be on one he created since it was loaded: load it again, once
       if (comments.some((h) => h && h.pageId && !mineOf(s, String(h.pageId)))) await loadMyPages(s);
@@ -279,21 +292,20 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   async function poll(o) {
     if (!o.alive() || !claim(o.meId)) return;
     const s = session(o);
-    const startedAt = now();
     try {
-      const sp = spans();
-      await pollJira(s, sp.jira.from, sp.jira.mins);
+      const from = spans();
+      await pollJira(s, from.jira);
       const jiraWhole = s.whole;
       let confWhole = false;
       if (confluenceOn() && s.conf) {
         s.whole = true;
-        confWhole = (await pollConfluence(s, sp.conf.mins)) && s.whole;
+        confWhole = (await pollConfluence(s, from.conf)) && s.whole;
       }
       if (!s.live()) return;
       const moved = {};
-      if (jiraWhole) moved.at = startedAt;
-      if (confWhole) moved.confAt = startedAt;
-      if (jiraWhole || confWhole) write(() => store.setPolled(moved));
+      if (jiraWhole) moved.at = s.began;
+      if (confWhole) moved.confAt = s.began;
+      if (jiraWhole || confWhole) write(() => store.setPolled(moved, latest()));
       pollOver = true;
     } catch (e) {
       if (e !== STOPPED) throw e;
@@ -301,13 +313,14 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
   }
 
   /** Re-reads every record whose row shows, so an answer made elsewhere takes its row out; and each page that still has a
-   *  mention lit in Mentions (`o.litPages`, their ids), so an answer to that one ends its line. */
+   *  mention lit in Mentions (`o.litPages`, their ids), so an answer to that one ends its line. A row a switch hides is
+   *  read too: rowsOf is left without `off` here on purpose. */
   async function sweep(o) {
     if (!o.alive() || !claim(o.meId)) return;
     const s = session(o);
     const on = !!confluenceOn() && !!s.conf;   // without Confluence, a page's row is left as it is
     try {
-      const { from } = spans().jira;
+      const from = spans().jira;
       if (on) { try { await loadMyPages(s); } catch (e) { if (isStop(e)) throw e; log(e); } }
       const rows = rowsOf(store.records(), { confluenceOn: on });
       const lit = [...new Set(on && o.litPages ? o.litPages() : [])].map((id) => store.get('conf:' + id));
@@ -393,10 +406,10 @@ function createNeedsCheck({ store, now, log, onView, confluenceOn, hideSecrets =
     render();
   }
 
-  // another window's writes, and this one's, show within a second; a change never polls (polled.json wakes it too)
+  // another window's writes, and this one's, show within a second; a change never polls (read.json wakes it too)
   const listening = store.onDidChange(() => render());
 
   return { show, hide, claim, signedIn, poll, sweep, watched, fromComments, answered, clear, record, render, dispose: () => listening.dispose() };
 }
 
-module.exports = { createNeedsCheck };
+module.exports = { createNeedsCheck, isStop };

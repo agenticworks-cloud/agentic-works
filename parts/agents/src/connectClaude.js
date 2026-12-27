@@ -16,13 +16,16 @@
 // ChatGPT's sign-in shows while no profile has it (add.chatgpt). The Claude sign-in offers ~/.claude's login while no
 // profile has ~/.claude (add.claudeLogin, add.claudeDirFree); any other sign-in is in a folder of its own, which Windows
 // doesn't get (add.ownFolders). Sign In… sends the Account email typed beside it (`account`), which the host checks.
+// The Label box (note 232) shows where the host says a label can be had, by sending one (add.label, edit.label): in the
+// Claude sign-in's section as a profile is added, under the name and icon on Change…. `label` is posted only then.
 // Change… is add mode on one profile (state.add.edit {id, name, section, keySet?, baseUrl?, models?}, or {id, gone}):
 // its way's section alone, its name and settings filled in, never a key (keySet says one is saved, kept when the key is
 // left empty); every post carries `edit`, the profile's id. A Bedrock profile's form comes open, with its own AWS
 // profile and region (state.bedrock).
-// Page to host: addProfile {name, vendor, way, edit?, icon?, key?, baseUrl?, models?, force?, profile?, region?, useLogin?, account?};
-// bedrockPick; privateSignIn {id}, Sign In in a Private Window under a refused sign-in whose verdict named the profile
-// (privateRetry). Host to page: state; verdict {way, ...}, `way` a section's (codexBedrock for Codex's Bedrock) or 'name';
+// Page to host: addProfile {name, vendor, way, edit?, icon?, label?, key?, baseUrl?, models?, force?, profile?,
+// region?, useLogin?, account?}; bedrockPick; privateSignIn {id}, Sign In in a Private Window under a refused sign-in
+// whose verdict named the profile (privateRetry). Host to page: state; verdict {way, ...}, `way` a section's
+// (codexBedrock for Codex's Bedrock) or 'name';
 // added {way, text}, which clears the form (Change…: its keys, and the icon picked). Change… also gets state.add.icons
 // ({id, name, light, dark, own}) and .icon, and a line form (edit.section 'line', edit.line) in place of a form.
 
@@ -144,6 +147,11 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     <label id="addIconLabel">Icon</label>
     <div id="addIcons" role="radiogroup" aria-labelledby="addIconLabel"></div>
     </div>
+    <div id="addLabelBox" hidden>
+    <label for="addLabel">Label</label>
+    <input id="addLabel" type="text" maxlength="40" spellcheck="false" autocomplete="off" aria-describedby="addLabelAbout">
+    <p class="muted" id="addLabelAbout">Accounts with the same label make a group. Leave it empty for none.</p>
+    </div>
 
     <h2 class="vendor">Claude</h2>
     <section class="way" data-way="signIn">
@@ -236,12 +244,14 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
   const FORCE = { gateway: 'addGatewayForce', bedrock: 'addBedrockForce', codexBedrock: 'addCodexBedrockForce' };
   const MODELS = ${JSON.stringify(MODEL_VARS)};
   const KEY_FIELDS = ['addGatewayKey', 'addApiKey', 'addOpenaiKey'];
-  const FORM_FIELDS = ['addName', 'addAccount', 'addBaseUrl'].concat(KEY_FIELDS, MODELS.map((k) => 'add-' + k));
+  const FORM_FIELDS = ['addName', 'addAccount', 'addLabel', 'addBaseUrl'].concat(KEY_FIELDS, MODELS.map((k) => 'add-' + k));
   const KEY_SET = { gateway: 'addGatewayKeySet', apiKey: 'addApiKeySet', openaiKey: 'addOpenaiKeySet' };
   const ADD_ABOUT = 'A profile is one way to run Claude or Codex, under a name of yours. A tab is put on a profile in its footer.';
   let adding = false, editing = null, filledFor = '', picked = '', shownIcon = '', taken = [], addAws = [], addRegion = 'us-east-1';
   // the profile whose refused sign-in Sign In in a Private Window would sign in again, as the host named it (note 230)
   let privateFor = '';
+  // what Change… filled the Label box with, trimmed; null as a profile is added
+  let filledLabel = null;
   const post = (m) => vscode.postMessage(m);
   function clearVerdicts() { for (const w of WAYS) { $('verdict-' + w).textContent = ''; $('verdict-' + w).className = 'verdict'; } $('bedrockForce').hidden = true; $('subscriptionPrivate').hidden = true; }
   function clearAddVerdicts() { for (const w of ADD_WAYS) { $('verdict-add-' + w).textContent = ''; $('verdict-add-' + w).className = 'verdict'; } for (const id of Object.values(FORCE)) $(id).hidden = true; $('addPrivateSignIn').hidden = true; }
@@ -293,7 +303,7 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     const e = editing, gone = !!(e && e.gone), id = e ? String(e.id) : '';
     if (id !== filledFor) { picked = ''; for (const f of FORM_FIELDS) $(f).value = ''; $('addModels').open = false; filledFor = id; }
     $('addAbout').textContent = !e ? ADD_ABOUT : gone ? 'This profile is no longer listed: it was removed, in another window say.'
-      : e.section === 'line' ? 'Change its name, or its icon.' : 'Change its name, its icon, or its settings. Its way stays: for another way, add a profile.';
+      : e.section === 'line' ? (typeof e.label === 'string' ? 'Change its name, its icon or its label.' : 'Change its name, or its icon.') : 'Change its name, its icon, or its settings. Its way stays: for another way, add a profile.';
     $('addNameBox').hidden = gone;
     $('addIconBox').hidden = !e || gone;
     shownIcon = e && !gone ? String(a.icon || '') : '';
@@ -301,8 +311,15 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     for (const h of document.querySelectorAll('#add h2.vendor')) h.hidden = !!e;
     for (const sec of document.querySelectorAll('#add .way')) sec.hidden = e ? gone || sec.dataset.way !== e.section : sec.dataset.way === 'line' || (sec.dataset.way === 'chatgpt' && !a.chatgpt);
     for (const [section, box] of Object.entries(KEY_SET)) $(box).hidden = !(e && !gone && e.section === section && e.keySet);
+    // the Label box, moved to where this form has it; moved only then, as a box that is moved loses the focus
+    const above = $(e ? 'addIconBox' : 'addAccountBox');
+    if (above.nextElementSibling !== $('addLabelBox')) above.after($('addLabelBox'));
+    $('addLabelBox').hidden = e ? typeof e.label !== 'string' : typeof a.label !== 'string' || ($('addSignIn').hidden && $('addUseLogin').hidden);
+    filledLabel = null;
     if (!e || gone) return;
     $('addName').value = String(e.name || '');
+    $('addLabel').value = String(e.label || '');
+    filledLabel = $('addLabel').value.trim();
     if (e.section === 'line') $('addLine').textContent = String(e.line || '');
     if (e.section === 'gateway') {
       $('addBaseUrl').value = String(e.baseUrl || '');
@@ -352,7 +369,13 @@ function getConnectClaudeHtml({ nonce, cspSource, newTab = true }) {
     return n;
   }
   // Change…'s posts name the profile changed (edit)
-  const add = (vendor, way, more) => { const name = addName(); if (name !== null) post(Object.assign({ type: 'addProfile', name, vendor, way }, more, editing ? { edit: String(editing.id) } : {}, picked ? { icon: picked } : {})); };
+  // the label goes with a Claude sign-in alone, while its box is shown, and on Change… only once the box says something
+  // else than it was filled with: it may have been changed elsewhere since. With none, the profile's stays
+  const labelOf = (vendor, way) => {
+    const label = $('addLabel').value.trim();
+    return vendor === 'claude' && way === 'signIn' && !$('addLabelBox').hidden && label !== filledLabel ? { label } : {};
+  };
+  const add = (vendor, way, more) => { const name = addName(); if (name !== null) post(Object.assign({ type: 'addProfile', name, vendor, way }, more, labelOf(vendor, way), editing ? { edit: String(editing.id) } : {}, picked ? { icon: picked } : {})); };
   function showNormal(st) {
     const company = st.company || null;
     document.querySelector('#normal .way[data-way="gateway"] .name').textContent = company ? company.gatewayName : 'An LLM gateway';

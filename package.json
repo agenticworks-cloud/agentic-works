@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.59",
+  "version": "1.1.60",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -132,6 +132,11 @@
           "id": "gannet.main",
           "name": "",
           "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off"
+        },
+        {
+          "id": "gannet.badge",
+          "name": "Badge",
+          "when": "config.agenticWorks.repos.enabled && !agenticWorks.repos.failed && !agenticWorks.off && (false)"
         }
       ],
       "chirp": [
@@ -1210,7 +1215,7 @@
         },
         {
           "command": "chirp.countMentionsOnly",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (!config.teams.needsYou.mentionsOnly)"
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (!config.teams.needsYou.mentionsOnly || !config.teams.needsYou.groupMentions)"
         },
         {
           "command": "chirp.refresh",
@@ -1470,7 +1475,7 @@
         },
         {
           "command": "chirp.countMentionsOnly",
-          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar && !config.teams.needsYou.mentionsOnly)",
+          "when": "config.agenticWorks.teams.enabled && !agenticWorks.teams.failed && !agenticWorks.off && (view == chirp.sidebar && (!config.teams.needsYou.mentionsOnly || !config.teams.needsYou.groupMentions))",
           "group": "1_needs@1"
         },
         {
@@ -2035,10 +2040,20 @@
             "default": true,
             "description": "Name each tab's topic, the few words on its working line, with a small model in the background. Off, no tab names or shows one, and Topic… isn't offered; on again, each tab shows the topic it had."
           },
+          "agents.topic.companyRule": {
+            "type": "boolean",
+            "default": true,
+            "description": "Go by the company's rule when a tab's topic is picked: its words and its word limit, from the company file. Off, topics are picked without it. It does nothing with no such rule."
+          },
           "agents.needsYouTldr.enabled": {
             "type": "boolean",
             "default": true,
             "description": "Make a TL;DR of each chat and email in Needs you before you ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines, which show on the row's hover and at the end of the chat Ask opens. Off, nothing is read or run for it."
+          },
+          "agents.needsYouTldr.companyRule": {
+            "type": "boolean",
+            "default": true,
+            "description": "Go by the company's rule when Needs you is sorted and each row's TL;DR is written: its words, from the company file. Off, that is done without it, and your own rule still counts. It does nothing with no such rule."
           },
           "agents.needsYouFilter.enabled": {
             "type": "boolean",
@@ -2273,6 +2288,12 @@
             "type": "boolean",
             "default": true,
             "description": "Write copies of the email threads you open, for agents to read."
+          },
+          "email.needsYou.toYou": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "An email a person sent with you in To needs you. Off: only one that a rule you made with Needs me lets in does."
           }
         }
       },
@@ -2382,6 +2403,42 @@
             "type": "boolean",
             "default": true,
             "description": "Show the Jira | Confluence switch and check Confluence for mentions."
+          },
+          "jira.needsYou.mentions": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "An @mention of you in a ticket's description or comments needs you, until you comment there or clear it."
+          },
+          "jira.needsYou.assigned": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "A ticket someone else assigns to you needs you, until you change it, comment on it or clear it, or it goes to someone else."
+          },
+          "jira.needsYou.comments": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "Someone else's comment on a ticket assigned to you needs you, until you comment or clear it, or it goes to someone else."
+          },
+          "jira.needsYou.reported": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "On a ticket you reported, a comment by someone else needs you, and so does its close by anyone but you, until you comment or clear it. A close also goes with any change of yours, or its reopening."
+          },
+          "jira.needsYou.pageMentions": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "An @mention of you on a Confluence page or in its comments needs you, until you comment on the page or clear it."
+          },
+          "jira.needsYou.pageComments": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "Someone else's comment on a Confluence page you created needs you, until you comment on the page or clear it."
           }
         }
       },
@@ -2406,6 +2463,18 @@
             ],
             "default": "squash",
             "description": "How the Merge button merges a pull request."
+          },
+          "pullRequests.needsYou.reviews": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "A pull request that asks for your review by name needs you, in the Repos side bar. Off: none does; it stays in Review requests."
+          },
+          "pullRequests.needsYou.yours": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "A pull request of your own needs you, in the Repos side bar, while it has a conflict, failed CI, changes requested or a branch to update, or can be merged. Off: none does; it stays in the PRs tab."
           }
         }
       },
@@ -2472,11 +2541,29 @@
             "default": true,
             "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open; and the names of your chats to ~/.cache/agentic-works/chat-names.teams, so it can find one by its name. Off: no files, and chirp.activeConversationFile returns nothing."
           },
+          "teams.needsYou.oneToOne": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "A one-to-one chat the other person wrote last in needs you. Off: none does; unread ones stay bold in Chats."
+          },
+          "teams.needsYou.groupMentions": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "A group chat where someone @mentions you, or quotes a message of yours, needs you. Off: such a message counts only as any new one does (teams.needsYou.mentionsOnly)."
+          },
           "teams.needsYou.mentionsOnly": {
             "type": "boolean",
             "default": true,
             "scope": "application",
-            "description": "In group chats, only messages that @mention you need you. Off: every new message does."
+            "description": "In group chats, a message that doesn't @mention you doesn't need you. Off: every new message does."
+          },
+          "teams.needsYou.channelMentions": {
+            "type": "boolean",
+            "default": true,
+            "scope": "application",
+            "description": "A channel post or reply that @mentions you, or quotes a message of yours, needs you. Off: none does."
           },
           "teams.calendar.show": {
             "type": "boolean",

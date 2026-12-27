@@ -140,7 +140,7 @@
         },
         {
           "command": "chirp.countMentionsOnly",
-          "when": "!config.teams.needsYou.mentionsOnly"
+          "when": "!config.teams.needsYou.mentionsOnly || !config.teams.needsYou.groupMentions"
         }
       ],
       "view/title": [
@@ -151,7 +151,7 @@
         },
         {
           "command": "chirp.countMentionsOnly",
-          "when": "view == chirp.sidebar && !config.teams.needsYou.mentionsOnly",
+          "when": "view == chirp.sidebar && (!config.teams.needsYou.mentionsOnly || !config.teams.needsYou.groupMentions)",
           "group": "1_needs@1"
         },
         {
@@ -218,11 +218,29 @@
           "default": true,
           "description": "Write each open conversation to ~/.cache/agentic-works/copies/teams as plain text, and the one in front to ~/.cache/agentic-works/current.teams (files readable only by you), so an AI agent beside chirp knows which chat is open; and the names of your chats to ~/.cache/agentic-works/chat-names.teams, so it can find one by its name. Off: no files, and chirp.activeConversationFile returns nothing."
         },
+        "teams.needsYou.oneToOne": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "A one-to-one chat the other person wrote last in needs you. Off: none does; unread ones stay bold in Chats."
+        },
+        "teams.needsYou.groupMentions": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "A group chat where someone @mentions you, or quotes a message of yours, needs you. Off: such a message counts only as any new one does (teams.needsYou.mentionsOnly)."
+        },
         "teams.needsYou.mentionsOnly": {
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "description": "In group chats, only messages that @mention you need you. Off: every new message does."
+          "description": "In group chats, a message that doesn't @mention you doesn't need you. Off: every new message does."
+        },
+        "teams.needsYou.channelMentions": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "A channel post or reply that @mentions you, or quotes a message of yours, needs you. Off: none does."
         },
         "teams.calendar.show": {
           "type": "boolean",

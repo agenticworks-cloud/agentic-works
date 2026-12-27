@@ -2,7 +2,7 @@
 // Agentic Works' Connections rows (src/connectionRows.js): what a part's answer may carry onto the page, and the page's rows
 // made from the parts' answers, the Tools rows and the company file.
 const assert = require('node:assert');
-const { STATES, LINES, cleanAnswer, pageRows, addAt, asOfText, lineOf } = require('../src/connectionRows');
+const { STATES, LINES, cleanAnswer, pageRows, pageGroups, addAt, asOfText, lineOf } = require('../src/connectionRows');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -29,7 +29,7 @@ const one = (id, over) => rowsOf(over).find((r) => r.id === id);
 
 test("an answer keeps only Row's fields, cut to size", () => {
   const long = 'x'.repeat(400);
-  const rows = cleanAnswer({ rows: [{
+  const { rows } = cleanAnswer({ rows: [{
     id: 'teams', state: 'signedOut', who: 'lee@acme.example', reason: long, token: 'secret', extra: 1, stopped: 'The Teams view.',
     since: NOW + 120000, asOf: NaN, notes: ['a', 'b', 'c', 'd', 'e', 'f', 7],
     accounts: Array.from({ length: 25 }, (_, i) => ({ login: `u${i}`, via: 'gh', state: 'connected', token: 't' })),
@@ -40,7 +40,7 @@ test("an answer keeps only Row's fields, cut to size", () => {
   assert.deepStrictEqual(Object.keys(rows[0].accounts[0]).sort(), ['login', 'state', 'via']);
   assert.strictEqual(rows[0].notes.length, 5);
   assert.deepStrictEqual(rows[1], { id: 'jira', state: 'unchecked', since: NOW + 60000, asOf: NOW - 5 });
-  for (const junk of [null, 'x', { rows: 'x' }, undefined, {}]) assert.deepStrictEqual(cleanAnswer(junk, NOW), []);
+  for (const junk of [null, 'x', { rows: 'x' }, undefined, {}]) assert.deepStrictEqual(cleanAnswer(junk, NOW), { rows: [], groups: [] });
 });
 
 test("the rows come in Get started's order", () => {
@@ -238,10 +238,10 @@ test("profile rows take Claude's place, in the answer's order", () => {
 });
 
 test("an answer keeps a profile row's name, vendor and way, and its marks only as true or false", () => {
-  const [kept] = cleanAnswer({ rows: [{ ...HOME_P, name: 'n'.repeat(400), walkthrough: 1, removable: 'yes', token: 'secret' }] }, NOW);
+  const [kept] = cleanAnswer({ rows: [{ ...HOME_P, name: 'n'.repeat(400), walkthrough: 1, removable: 'yes', token: 'secret' }] }, NOW).rows;
   assert.deepStrictEqual(Object.keys(kept).sort(), ['company', 'id', 'name', 'state', 'vendor', 'way', 'who']);
   assert.deepStrictEqual([kept.name, kept.company], ['n'.repeat(299) + '…', false]);
-  const [marks] = cleanAnswer({ rows: [COMPANY_P] }, NOW);
+  const [marks] = cleanAnswer({ rows: [COMPANY_P] }, NOW).rows;
   assert.deepStrictEqual([marks.company, marks.walkthrough, marks.removable], [true, false, false]);
 });
 
@@ -279,6 +279,7 @@ test("a profile row's details: what it stopped, and what its button does", () =>
   });
   const CHANGE = "Opens this profile's form, to change it and check it.";
   const NAME_ICON = "Opens this profile's name and icon, to change them.";
+  const LABELLED = "Opens this profile's name, icon and label, to change them.";   // a Claude sign-in's (note 232)
   assert.deepStrictEqual(details(
     profile('p-1', { vendor: 'claude', way: 'signIn', state: 'signedOut', stopped: '2 Claude tabs on this profile' }),
     profile('p-c', { vendor: 'codex', way: 'chatgpt', state: 'refused' }),
@@ -286,7 +287,7 @@ test("a profile row's details: what it stopped, and what its button does", () =>
     profile('company', { vendor: 'claude', way: 'gateway', walkthrough: true, company: true }),
     profile('p-x', { vendor: 'constructor', way: 'constructor', state: 'signedOut' }),
   ), [
-    { stopped: '2 Claude tabs on this profile', does: "Runs Claude Code's sign-in for this profile, in a terminal.", change: NAME_ICON },
+    { stopped: '2 Claude tabs on this profile', does: "Runs Claude Code's sign-in for this profile, in a terminal.", change: LABELLED },
     { stopped: 'New messages in Codex tabs.', does: "Runs Codex's login: Log In in your browser, or Device Code with a code.", change: NAME_ICON },
     { stopped: 'New messages in Claude tabs.', change: CHANGE },
     { stopped: '', does: "Connect Claude's ways in, as on Get started." },
@@ -295,6 +296,8 @@ test("a profile row's details: what it stopped, and what its button does", () =>
   // a walkthrough profile that isn't the company's has Change… beside Connect Claude's control
   assert.deepStrictEqual(details(profile('p-w', { vendor: 'claude', way: 'apiKey', walkthrough: true })),
     [{ stopped: '', does: "Connect Claude's ways in, as on Get started.", change: NAME_ICON }]);
+  assert.deepStrictEqual(details(profile('p-w', { vendor: 'claude', way: 'signIn', walkthrough: true })),
+    [{ stopped: '', does: "Connect Claude's ways in, as on Get started.", change: LABELLED }]);
   // the company's sign-in profile (note 821): its Sign In, and no Change…, as it is locked
   assert.deepStrictEqual(details(profile('company-sign-in', { vendor: 'claude', way: 'signIn', company: true, state: 'signedOut' })),
     [{ stopped: 'New messages in Claude tabs.', does: "Runs Claude Code's sign-in for this profile, in a terminal." }]);
@@ -324,6 +327,82 @@ test("Add a profile… comes after the profile rows, or stands in Claude's place
   // not with today's rows (Agents not running, not answered yet or not in time, an older part), nor with Agents off
   for (const agents of [{ error: 'notRunning' }, { rows: [], pending: true }, { error: 'timeout' }, OLDER]) assert.strictEqual(place({ company: ACME, answers: { agents } }), null, JSON.stringify(agents));
   assert.strictEqual(place({ company: ACME, answers: profiles(HOME_P), shown: { ...ALL, claude: false, codex: false } }), null);
+});
+
+// ---- groups of profiles (note 232)
+
+const account = (id, extra = {}) => profile(id, { name: `${id}@example.com`, vendor: 'claude', way: 'signIn', ...extra });
+const ROW = (id, extra) => ({ id, state: 'connected', ...extra });
+const grouped = (groups, ...rows) => ({ agents: { rows, groups } });
+const group = (ids, extra = {}) => ({ key: 'personal', name: 'personal', ids: ids.map((id) => `profile:${id}`), ...extra });
+const ABC = ['a', 'b', 'c'].map((id) => account(id));
+
+test('an answer keeps what a group can draw, and no more', () => {
+  const clean = cleanAnswer({ rows: [ROW('a', { use: { text: 'out until 4:00 PM', tone: 'yellow' } }), ROW('b')], groups: [{ key: 'personal', name: 'personal', ids: ['a', 'b', 'gone'], more: 1 }, { key: 7 }, { key: 'one', name: 'one', ids: ['a'] }] }, NOW);
+  assert.deepStrictEqual([clean.groups, clean.rows[0].use], [[{ key: 'personal', name: 'personal', ids: ['a', 'b'] }], { text: 'out until 4:00 PM', tone: 'yellow' }], 'what it can draw, and no more');
+  assert.deepStrictEqual(cleanAnswer({ rows: [ROW('a')] }, NOW).groups, []);
+});
+
+test('junk in a group or a use is dropped', () => {
+  const rows = ['a', 'b', 'c', 'd'].map((id) => ROW(id));
+  const groups = (list) => cleanAnswer({ rows, groups: list }, NOW).groups;
+  const good = { key: 'k', name: 'n', ids: ['a', 'b'] };
+  for (const junk of [null, 'x', 7, {}, []]) assert.deepStrictEqual(groups(junk), [], JSON.stringify(junk));
+  for (const junk of [null, 'x', 7, [], {}, { ...good, key: '' }, { ...good, key: 7 }, { ...good, key: undefined }, { ...good, key: 'k'.repeat(301) }, { ...good, ids: 'ab' }, { ...good, ids: undefined }, { ...good, ids: ['a'] }, { ...good, ids: ['a', 'a'] }, { ...good, ids: ['a', 7, null, 'z'] }]) {
+    assert.deepStrictEqual(groups([junk]), [], JSON.stringify(junk));
+  }
+  assert.deepStrictEqual(groups([{ ...good, key: 'k'.repeat(300), name: 7, week: 'yes' }]), [{ key: 'k'.repeat(300), name: '', ids: ['a', 'b'] }]);
+  assert.deepStrictEqual(groups([{ ...good, name: 'n'.repeat(400) }])[0].name, 'n'.repeat(299) + '…');
+  assert.deepStrictEqual(groups([{ ...good, ids: ['b', 'a', 'b'] }])[0].ids, ['b', 'a'], 'an id twice');
+  assert.deepStrictEqual(groups([good, { ...good, key: 'other', ids: ['b', 'c', 'd'] }]).map((g) => g.ids), [['a', 'b'], ['c', 'd']], 'a row is in the first group that names it');
+  assert.deepStrictEqual(groups([good, { ...good, ids: ['c', 'd'] }]), [good], 'a second group of one key is passed over');
+  // one that was no group holds neither its key nor its rows
+  assert.deepStrictEqual(groups([{ ...good, ids: ['a'] }, good]), [good]);
+  const use = (v) => cleanAnswer({ rows: [ROW('a', { use: v })] }, NOW).rows[0].use;
+  for (const junk of [null, 'x', 7, [], {}, { tone: 'green' }, { text: '' }, { text: 7 }]) assert.strictEqual(use(junk), undefined, JSON.stringify(junk));
+  assert.deepStrictEqual([use({ text: 'x', tone: 'red', more: 1 }), use({ text: 'x', tone: 'green' }), use({ text: 'y'.repeat(400) })],
+    [{ text: 'x', tone: '' }, { text: 'x', tone: 'green' }, { text: 'y'.repeat(299) + '…', tone: '' }]);
+  // Due date: on or not, and when the week resets, '' for not known
+  const due = (v) => cleanAnswer({ rows: [ROW('a', { due: v })] }, NOW).rows[0].due;
+  for (const junk of [undefined, null, 'x', 7, [], true]) assert.strictEqual(due(junk), undefined, JSON.stringify(junk));
+  assert.deepStrictEqual([due({}), due({ on: 'yes', resets: 7 }), due({ on: true, resets: 'Monday 9:00 PM', more: 1 }), due({ on: false, resets: 'y'.repeat(400) })],
+    [{ on: false, resets: '' }, { on: false, resets: '' }, { on: true, resets: 'Monday 9:00 PM' }, { on: false, resets: 'y'.repeat(299) + '…' }]);
+});
+
+test('an answer cleaned twice is the same', () => {
+  const once = cleanAnswer({ rows: [ROW('a', { use: { text: 'in use by 1 tab', tone: 'green' }, due: { on: true, resets: 'Monday 9:00 PM' } }), ROW('b')], groups: [{ key: 'personal', name: 'personal', ids: ['b', 'a', 'x'] }] }, NOW);
+  assert.deepStrictEqual(cleanAnswer(once, NOW), once);
+});
+
+test("a group's rows stand together, in the group's order, where the topmost of them stood", () => {
+  const use = { text: 'out until 4:00 PM', tone: 'yellow' };
+  const ids = (answers) => rowsOf({ company: ACME, answers }).map((r) => r.id.replace('profile:', ''));
+  const answers = grouped([group(['c', 'a'])], COMPANY_P, account('a', { use }), account('b'), account('c'));
+  assert.deepStrictEqual(ids(answers).slice(0, 4), ['company', 'c', 'a', 'b']);
+  assert.deepStrictEqual(ids(grouped([group(['b', 'a']), group(['d', 'c'], { key: 'work' })], account('a'), account('c'), account('b'), account('d'))).slice(0, 4), ['b', 'a', 'd', 'c']);
+  const rows = rowsOf({ company: ACME, answers });
+  assert.deepStrictEqual(rows.filter((r) => r.id.startsWith('profile:')).map((r) => r.use), [null, null, use, null], "a profile's row has its use, or null");
+  const due = { on: true, resets: 'Monday 9:00 PM' }, dues = rowsOf({ company: ACME, answers: grouped([group(['a', 'b'])], account('a', { due }), account('b')) });
+  assert.deepStrictEqual(dues.filter((r) => r.id.startsWith('profile:')).map((r) => r.due), [due, null], 'and its Due date, or null');
+  // Add a profile… comes after a group that is last
+  const last = grouped([group(['c', 'b'])], account('a'), account('b'), account('c'));
+  assert.strictEqual(addAt(rowsOf({ company: ACME, answers: last }), { company: ACME, shown: ALL }), 3);
+});
+
+test('the groups the page draws are those whose rows it draws', () => {
+  const answers = grouped([group(['c', 'a'])], account('a'), account('b'), account('c'));
+  const draws = (over) => pageGroups(rowsOf({ company: ACME, ...over }), over.answers.agents);
+  assert.deepStrictEqual(draws({ answers }), [group(['c', 'a'])]);
+  // Agents off, not running, not answered yet or not in time, an older part
+  assert.deepStrictEqual(draws({ answers, shown: { ...ALL, claude: false, codex: false } }), []);
+  for (const agents of [{ error: 'notRunning' }, { error: 'timeout' }, { rows: [], pending: true }, OLDER, { rows: [account('a'), account('b')] }]) assert.deepStrictEqual(draws({ answers: { agents } }), [], JSON.stringify(agents));
+  assert.deepStrictEqual(pageGroups(rowsOf({ answers }), undefined), []);
+  // a group naming a row that is no profile's, and only one that is: none
+  const odd = { agents: { rows: [account('a'), ROW('other')], groups: [{ key: 'k', name: 'k', ids: ['profile:a', 'other'] }] } };
+  assert.deepStrictEqual(draws({ answers: odd }), []);
+  assert.deepStrictEqual(rowsOf({ answers: odd }).filter((r) => r.id.startsWith('profile:')).map((r) => r.id), ['profile:a']);
+  const beside = { agents: { rows: [account('a')], groups: [{ key: 'k', name: 'k', ids: ['profile:a', 'teams'] }] } };
+  assert.deepStrictEqual(draws({ answers: beside }), [], "the page's other rows are in no group");
 });
 
 // the company's file (note 822): its version, why not, or that it is behind what the company asks for

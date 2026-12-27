@@ -356,3 +356,61 @@ test('an x-github-sso header makes kind sso, with its url', async () => {
   const d = createClient({ request: fake(ok({ data: { repository: null }, errors }, { 'x-github-sso': 'partial-results; organizations=1' })).request });
   await assert.rejects(d.repoPulls('tok', WIDGETS), kindOf('partial'));
 });
+
+// ---- the PRs that ask for his review (design 530, "Review requests")
+const found = (number, more = {}) => ({ url: `https://github.com/acme/widgets/pull/${number}`, number, title: `Change ${number}`, isDraft: false,
+  updatedAt: '2026-01-02T00:00:00Z', author: { login: 'octo-ben', __typename: 'User', name: 'Ben Doe' }, repository: { nameWithOwner: 'acme/widgets' }, ...more });
+const searched = (nodes, issueCount = nodes.length, next = null) => ok({ data: { search: { issueCount, pageInfo: { hasNextPage: !!next, endCursor: next }, nodes }, rateLimit: page1.data.rateLimit } });
+
+test('reviewRequests asks by name and with his teams, and says who opened each', async () => {
+  const f = fake(searched([found(1)]), searched([found(1), found(2, { author: { login: 'octo-bot', __typename: 'Bot' }, isDraft: true }), found(3, { author: null }), found(4, { author: { login: 'octo-ann', __typename: 'User', name: null } }), null, {}]));
+  const r = await createClient({ request: f.request }).reviewRequests('tok');
+  assert.deepStrictEqual(f.calls.map((c) => c.body.variables), [
+    { q: 'is:pr is:open archived:false user-review-requested:@me sort:updated-desc' },
+    { q: 'is:pr is:open archived:false review-requested:@me sort:updated-desc' },
+  ]);
+  assert.deepStrictEqual(f.calls.map((c) => c.token), ['tok', 'tok']);
+  assert.deepStrictEqual(r.named, [{ url: 'https://github.com/acme/widgets/pull/1', repo: 'acme/widgets', number: 1, title: 'Change 1', author: 'Ben Doe', bot: false, isDraft: false, updatedAt: '2026-01-02T00:00:00Z' }]);
+  assert.deepStrictEqual(r.all.map((x) => [x.number, x.author, x.bot, x.isDraft]), [[1, 'Ben Doe', false, false], [2, 'octo-bot', true, true], [3, 'ghost', false, false], [4, 'octo-ann', false, false]]);
+});
+
+test('reviewRequests reads every page, four at most, and counts what it left', async () => {
+  const f = fake(searched([found(1)], 2, 'c1'), searched([found(2)], 2), ...[3, 4, 5, 6].map((n) => searched([found(n)], 9, `c${n}`)));
+  const r = await createClient({ request: f.request }).reviewRequests('tok');
+  assert.deepStrictEqual(r.named.map((x) => x.number), [1, 2]);
+  assert.strictEqual(f.calls[1].body.variables.after, 'c1');
+  assert.deepStrictEqual(r.all.map((x) => x.number), [3, 4, 5, 6]);
+  assert.strictEqual(f.calls.length, 6);
+  assert.strictEqual(r.more, 5);
+});
+
+/** GitHub's answer to a query: of `whole`, only the fields the query names. */
+function answered(query, whole) {
+  const words = query.replace(/\([^)]*\)/g, '').match(/\.{3} on \w+|\w+|[{}]/g).slice(2);   // past `query {`
+  const fields = () => {
+    const out = [];
+    for (let w; (w = words.shift()) !== '}';) out.push([w, words[0] === '{' ? (words.shift(), fields()) : null]);
+    return out;
+  };
+  const give = (o, want) => (Array.isArray(o) ? o.map((x) => give(x, want)) : !o || !want ? o
+    : Object.assign({}, ...want.map(([w, sub]) => (w.startsWith('...') ? give(o, sub) : { [w]: give(o[w], sub) }))));
+  return give(whole, fields());
+}
+
+test('reviewRequests asks for all that a row shows, for the next page and for how many there are', async () => {
+  const bots = found(2, { author: { login: 'octo-bot', __typename: 'Bot' }, isDraft: true });
+  const f = fake(({ query, variables: { after } }) => ok({ data: answered(query, { rateLimit: page1.data.rateLimit,
+    search: { issueCount: 5, pageInfo: { hasNextPage: !after, endCursor: 'c1' }, nodes: [after ? bots : found(1)] } }) }));
+  const r = await createClient({ request: f.request }).reviewRequests('tok');
+  const row = { repo: 'acme/widgets', updatedAt: '2026-01-02T00:00:00Z' };
+  assert.deepStrictEqual(r.all, [
+    { ...row, url: 'https://github.com/acme/widgets/pull/1', number: 1, title: 'Change 1', author: 'Ben Doe', bot: false, isDraft: false },
+    { ...row, url: 'https://github.com/acme/widgets/pull/2', number: 2, title: 'Change 2', author: 'octo-bot', bot: true, isDraft: true },
+  ]);
+  assert.strictEqual(r.more, 3);
+});
+
+test('reviewRequests: an error GitHub gives with part of the answer is a partial one', async () => {
+  const f = fake(ok({ data: { search: { nodes: [] } }, errors: [{ message: 'Something went wrong' }] }));
+  await assert.rejects(createClient({ request: f.request }).reviewRequests('tok'), kindOf('partial'));
+});

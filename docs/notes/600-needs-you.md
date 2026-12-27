@@ -1,7 +1,7 @@
 # 600 — Needs you
 
-What waits on the user, across Teams, Email, Jira and Confluence: a section near the top of each sidebar, and the count
-on its icon. Start with 610, which has every part's rules in one place.
+What waits on the user, across Teams, Email, Jira, Confluence and GitHub: a section near the top of each sidebar, and
+the count on its icon. Start with 610, which has every part's rules in one place.
 
 ## The rules
 
@@ -9,13 +9,14 @@ on its icon. Start with 610, which has every part's rules in one place.
   nothing of you to *Not for you*
 - [611](611-needs-you.your-own-rule.md) — your own rule: emails like this one, from the sidebar
 - [612](612-needs-you.in-your-own-words.md) — rules in your own words, and the company's, for that model
+- [613](613-needs-you.rule-switches.md) — a switch for each rule, the code's and the model's, in the Rules tab
 
 ## By part
 
 - [620](620-needs-you.teams.md) — the design for Teams, and what its badge counts
 - [621](621-needs-you.jira.md) — the design for Jira and Confluence
 
-Email's is in the design of the part, [320](320-email.design.md).
+Email's is in the design of the part, [320](320-email.design.md), and Repos' in [512](512-repos.review-requests.md).
 
 ## The model
 

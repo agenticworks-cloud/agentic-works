@@ -7,8 +7,15 @@ test('manifest', () => {
   assert.strictEqual(p.engines.vscode, '^1.90.0');
   assert.deepStrictEqual(Object.keys(p.dependencies || {}), []);
   const props = p.contributes.configuration.properties;
-  assert.deepStrictEqual(Object.keys(props).sort(), ['jira.agentFiles','jira.columns','jira.confluence.enabled','jira.period','jira.placeholderAssignees','jira.quarter.fiscalYearStart',
-    'jira.quarter.patterns','jira.signIn.refreshCommand','jira.signIn.tokenFile','jira.site','jira.ticketView']);
+  assert.deepStrictEqual(Object.keys(props).sort(), ['jira.agentFiles','jira.columns','jira.confluence.enabled',
+    'jira.needsYou.assigned','jira.needsYou.comments','jira.needsYou.mentions','jira.needsYou.pageComments','jira.needsYou.pageMentions',
+    'jira.needsYou.reported','jira.period','jira.placeholderAssignees','jira.quarter.fiscalYearStart','jira.quarter.patterns','jira.signIn.refreshCommand','jira.signIn.tokenFile','jira.site','jira.ticketView']);
+  // the switches of Needs you's rules (note 613): on by default, his for every window of the editor
+  for (const rule of ['mentions', 'assigned', 'comments', 'reported', 'pageMentions', 'pageComments']) {
+    const p1 = props['jira.needsYou.' + rule];
+    assert.deepStrictEqual([p1.type, p1.default, p1.scope], ['boolean', true, 'application'], rule);
+    assert.ok(p1.description, rule);
+  }
   assert.strictEqual(props['jira.quarter.fiscalYearStart'].default, 1);
   assert.deepStrictEqual(props['jira.quarter.patterns'].default, ['label:FY{YYYY}Q{Q}', 'label:FY{YY}-Q{Q}', 'summary:[Q{Q}FY{YY}]']);
   assert.deepStrictEqual(props['jira.placeholderAssignees'].default, []);

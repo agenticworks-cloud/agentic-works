@@ -19,7 +19,7 @@ const lists = { 'tok-octo-dev': [pr(1, 'acme/widgets')], 'tok-octo-work': [pr(2,
 const STATUS = 'github.com\\n  ✓ Logged in to github.com account octo-dev (keyring)\\n  ✓ Logged in to github.com account octo-work (keyring)\\n'.replace(/\\n/g, '\n');
 
 function world() {
-  const w = { listed: [], byUrl: [], ghCalls: [], scheduled: [], now: Date.parse('2026-03-01T00:00:00Z') };
+  const w = { listed: [], requested: [], requests: {}, byUrl: [], ghCalls: [], scheduled: [], now: Date.parse('2026-03-01T00:00:00Z') };
   w.run = async (args) => {
     w.ghCalls.push(args);
     if (args[1] === 'status') return { code: 0, stdout: STATUS, stderr: '' };
@@ -30,14 +30,21 @@ function world() {
     detailPrs: async (token, ids) => ({ prs: (lists[token] || []).filter((p) => ids.includes(p.id)), rateLimit: RATE }),
     prByUrl: async (token, url) => { w.byUrl.push([token, url]); return { ...pr(9, 'acme/api'), state: 'OPEN', author: 'octo-work' }; },
     merge: async () => {},
+    reviewRequests: async (token) => { w.requested.push(token); return w.requests[token] || { named: [], all: [], more: 0 }; },
   };
   w.timers = { set: (fn, ms) => { w.scheduled.push({ fn, ms }); return w.scheduled.length; }, clear: () => {} };
   return w;
 }
 const settle = () => new Promise((r) => setImmediate(r));
-const context = () => ({ subscriptions: [], extensionUri: { fsPath: '/x', path: '/x', scheme: 'file' }, globalState: memento() });
+const contexts = [];
+const context = () => {
+  contexts.push({ subscriptions: [], extensionUri: { fsPath: '/x', path: '/x', scheme: 'file' }, globalState: memento() });
+  return contexts.at(-1);
+};
 
 async function boot() {
+  // as VS Code does when it stops a part: what an earlier test started hears nothing of this one's settings
+  for (const c of contexts.splice(0)) for (const s of c.subscriptions) s.dispose();
   ui.out.length = 0; ui.commands = {}; ui.config = {};
   const w = world();
   const ctx = context();
@@ -500,4 +507,93 @@ test('a fresh ask while GitHub holds answers at once, from the last round, and s
     assert.ok(statuses() > before, `${kind}: the next round reads the accounts again`);
     ext.deactivate();
   }
+});
+
+// ---- what the Repos side bar shows of it (design 530, "Review requests")
+const request = (n, more = {}) => ({ url: `https://github.com/acme/tools/pull/${n}`, repo: 'acme/tools', number: n, title: `Ask ${n}`, author: 'Ben Doe', bot: false, isDraft: false, updatedAt: '2026-02-01T00:00:00Z', ...more });
+const toldRepos = () => ui.executed.filter((c) => c[0] === 'gannet.waitingChanged').length;
+
+test('kestrel.waiting: what asks his review and his own ready PRs; the Repos part is told; Clear is kept', async () => {
+  const { w, ctx } = await boot();
+  assert.deepStrictEqual(w.requested, ['tok-octo-dev', 'tok-octo-work'], 'read in the first round, once the accounts are known');
+  w.requests['tok-octo-work'] = { named: [request(5)], all: [request(5), request(6)], more: 0 };
+  const before = toldRepos(), asked = w.requested.length;
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  assert.deepStrictEqual(w.requested.slice(asked), ['tok-octo-dev', 'tok-octo-work'], 'Refresh reads them at once');
+  assert.ok(toldRepos() > before);
+  const v = await ui.commands['kestrel.waiting']();
+  assert.deepStrictEqual(v.needsYou.map((r) => [r.number, r.why, r.account]), [[5, 'asks your review', 'octo-work'], [2, 'ready to merge', 'octo-work'], [1, 'ready to merge', 'octo-dev']]);
+  assert.deepStrictEqual([v.requests.you.map((r) => r.number), v.requests.teams.map((r) => r.number)], [[5], [6]]);
+  const told = toldRepos();
+  assert.strictEqual(await ui.commands['kestrel.clearWaiting'](v.needsYou[0]), true);
+  assert.strictEqual(toldRepos(), told + 1);
+  assert.deepStrictEqual(ctx.globalState.get('kestrel.cleared', []), [{ url: v.needsYou[0].url, mark: v.needsYou[0].mark }]);
+  assert.deepStrictEqual((await ui.commands['kestrel.waiting']()).needsYou.map((r) => r.number), [2, 1]);
+  assert.strictEqual(await ui.commands['kestrel.clearWaiting'](), false);
+  // cleared in another window, whose store this one shares
+  ctx.globalState.update('kestrel.cleared', []);
+  assert.strictEqual((await ui.commands['kestrel.waiting']()).needsYou.length, 3);
+  // a store that isn't a list clears nothing
+  ctx.globalState.update('kestrel.cleared', { a: 1 });
+  assert.strictEqual((await ui.commands['kestrel.waiting']()).needsYou.length, 3);
+  ctx.globalState.update('kestrel.cleared', [null, { url: 5 }, { url: v.needsYou[0].url }]);
+  assert.strictEqual((await ui.commands['kestrel.waiting']()).needsYou.length, 3);
+  ext.deactivate();
+});
+
+test('a rule of Needs you switched in the settings: the Repos part is told at once, and only its folder changes', async () => {
+  const { w, api } = await boot();
+  w.requests['tok-octo-work'] = { named: [request(5)], all: [request(5)], more: 0 };
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  const shows = async () => {
+    const v = await ui.commands['kestrel.waiting']();
+    return [v.needsYou.map((r) => r.number), v.off && v.off.line, v.requests.you.map((r) => r.number), api.tracker.badge()];
+  };
+  assert.deepStrictEqual(await shows(), [[5, 2, 1], null, [5], 2]);
+  const read = [w.listed.length, w.requested.length];
+  for (const [key, value, now] of [
+    ['reviews', false, [[2, 1], '1 rule off', [5], 2]], ['yours', false, [[], '2 rules off', [5], 2]],
+    ['reviews', true, [[5], '1 rule off', [5], 2]], ['yours', true, [[5, 2, 1], null, [5], 2]],
+  ]) {
+    const told = toldRepos();
+    ui.setConfig(`pullRequests.needsYou.${key}`, value);
+    assert.strictEqual(toldRepos(), told + 1, `${key}: ${value}`);
+    assert.deepStrictEqual(await shows(), now, `${key}: ${value}`);
+  }
+  await settle(); await settle();
+  assert.deepStrictEqual([w.listed.length, w.requested.length], read, 'GitHub isn\'t asked for a switch');
+  ext.deactivate();
+});
+
+test('a throttle while reading the requests holds the poller, and the folder says so; the rows stay', async () => {
+  const { w, api } = await boot();
+  w.client.reviewRequests = async () => { throw new GitHubError('throttle', 'slow down', { retryAfterMs: 60000 }); };
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  assert.strictEqual(api.poller.holding(), true);
+  const v = await ui.commands['kestrel.waiting']();
+  assert.deepStrictEqual(v.notes, [THROTTLE_NOTE]);
+  assert.strictEqual(v.needsYou.length, 2);
+  ext.deactivate();
+});
+
+test('an account whose login expired has nothing in the lists, and no note of its own there', async () => {
+  const { w } = await boot();
+  w.requests['tok-octo-work'] = { named: [request(5)], all: [request(5)], more: 0 };
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  assert.strictEqual((await ui.commands['kestrel.waiting']()).needsYou.length, 3);
+  const list = w.client.listPrs;
+  w.client.listPrs = async (token) => { if (token === 'tok-octo-work') throw new GitHubError('auth', 'Bad credentials'); return list(token); };
+  await ui.commands['kestrel.refresh'](); await settle(); await settle();
+  const v = await ui.commands['kestrel.waiting']();
+  assert.deepStrictEqual([v.signedIn, v.needsYou.map((r) => r.number), v.requests.you, v.notes], [true, [1], [], []]);
+  ext.deactivate();
+});
+
+test('a hide in the PRs panel takes the row out of Needs you at once, and tells the Repos part', async () => {
+  const { api } = await boot();
+  const told = toldRepos();
+  api.tracker.hide('https://github.com/acme/api/pull/2');
+  assert.strictEqual(toldRepos(), told + 1);
+  assert.deepStrictEqual((await ui.commands['kestrel.waiting']()).needsYou.map((r) => r.number), [1]);
+  ext.deactivate();
 });

@@ -889,6 +889,10 @@ const refusals = (async () => {
       assert.ok(!fs.existsSync(markOf('f3')), 'off: not marked');
       cfg = on;
       assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'read')).sort(), ['f1.txt', 't0.txt', 't1.txt', 't3.txt', 't3o.txt']);
+      // what /clear starts in a copy (note 232) is no copy: the mark is the copy's, not the new conversation's
+      const copy = fork('t1', true);
+      for (const id of ['f4', 'f5']) P._onMessage.call(copy, { type: 'system', subtype: 'init', session_id: id });
+      assert.deepStrictEqual([copy.sessionId, fs.existsSync(markOf('f4')), fs.existsSync(markOf('f5'))], ['f5', true, false]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -1107,6 +1111,38 @@ const refusals = (async () => {
     assert.deepStrictEqual([r.options.resume, 'forkSession' in r.options, r.events.filter((e) => e.kind === 'session')], ['s', false, []]);
     r = await run({ fork: true }, [init('new-1')]);
     assert.deepStrictEqual(['resume' in r.options, 'forkSession' in r.options], [false, false], 'a copy of nothing: a new session');
+    // note 232: /clear starts another conversation in the same process, as Claude Code 2.1.357 says it: a reset with the
+    // old id and one that is not the new one's, an init with the new id, then the turn's result
+    {
+      const reset = (old) => ({ type: 'conversation_reset', session_id: old, new_conversation_id: 'not-its-id' });
+      const done = (id) => ({ type: 'result', subtype: 'success', session_id: id, total_cost_usd: 0 });
+      const ids = (x) => x.events.filter((e) => e.kind === 'session').map((e) => e.id);
+      const cleared = [init('one'), done('one'), reset('one'), init('two'), done('two')];
+      let c = await run({}, cleared);
+      assert.deepStrictEqual([ids(c), c.agent.sessionId], [['one', 'two'], 'two'], 'the conversation the process is on, said once each');
+      assert.strictEqual(c.events.filter((e) => e.kind === 'result').pop().session, 'two');
+      c = await run({}, [...cleared, reset('two'), init('three'), done('three')]);
+      assert.deepStrictEqual([ids(c), c.agent.sessionId], [['one', 'two', 'three'], 'three'], 'and a second /clear');
+      // the init alone names it
+      const assistant = { type: 'assistant', session_id: 'another', parent_tool_use_id: null, message: { content: [] } };
+      c = await run({}, [init('one'), reset('one'), done('other'), assistant, { type: 'system', subtype: 'status', session_id: 'yet-another' }]);
+      assert.deepStrictEqual([ids(c), c.agent.sessionId], [['one'], 'one'], 'no other message changes a known id');
+      c = await run({}, [init('one'), init('one')]);
+      assert.deepStrictEqual(ids(c), ['one'], 'the id it has: nothing to say');
+      c = await run({}, [init('one'), init(undefined)]);
+      assert.deepStrictEqual([ids(c), c.agent.sessionId], [['one'], 'one'], 'one that names none: nothing to say, and the id is kept');
+      c = await run({ resume: 'x' }, [init('x')]);
+      assert.deepStrictEqual(ids(c), [], 'a session resumed as itself');
+      c = await run({ resume: 'x' }, [init('x'), reset('x'), init('y')]);
+      assert.deepStrictEqual([ids(c), c.agent.sessionId], [['y'], 'y'], 'cleared after a resume');
+      // the new one's cost starts at 0, whatever the old one's was: also with no result of the /clear itself, as where
+      // a plan is approved with its context cleared
+      const costs = (x) => x.events.filter((e) => e.kind === 'result').map((e) => e.costTurn), cost = (id, usd) => ({ ...done(id), total_cost_usd: usd });
+      c = await run({ resume: 'x', costBefore: 5 }, [init('x'), cost('x', 5.5), init('x'), cost('x', 6), reset('x'), init('y'), cost('y', 0.25), cost('y', 0.75)]);
+      assert.deepStrictEqual(costs(c), [0.5, 0.5, 0.25, 0.5]);
+      c = await run({ resume: 'x' }, [init('x'), reset('x'), init('y'), cost('y', 0.25)]);
+      assert.deepStrictEqual(costs(c), [0.25], 'known, though the old one\'s wasn\'t');
+    }
     // the tab's topic rule file, named to its process, where the agent writes the rule it is told (skills/agentic-works-topic)
     r = await run({ topicRule: '/h/.config/agentic-works/topic-rules/tab-1.md' }, [init('s')]);
     assert.strictEqual(r.options.env.AGENTIC_WORKS_TOPIC_RULE, '/h/.config/agentic-works/topic-rules/tab-1.md');
@@ -1280,6 +1316,15 @@ const refusals = (async () => {
     };
     const init = (more) => Object.assign({ type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-resolved', permissionMode: 'default' }, more);
     const result = (more) => Object.assign({ type: 'result', subtype: 'success', is_error: false, duration_ms: 1, num_turns: 1, session_id: 's' }, more);
+
+    // a turn Claude Code began for work in the background that ended, and ended without asking the model: its result
+    // says so. Not that of one that asked, that failed, or that a message began (a command answered on this computer)
+    for (const [more, unasked] of [[{}, true], [{ num_turns: 1 }, undefined], [{ is_error: true, result: 'No.' }, undefined], [{ origin: { kind: 'human' } }, undefined], [{ origin: undefined }, undefined]]) {
+      const own = start({}); await own.push(init());
+      await own.push(result({ num_turns: 0, result: '', origin: { kind: 'task-notification' }, ...more }));
+      assert.deepStrictEqual(own.events.filter((e) => e.kind === 'result').map((e) => e.unasked), [unasked], JSON.stringify(more));
+      await own.end();
+    }
 
     // asked at its start: in the settings the process is given, beside its backend's; unasked, they are as they were
     let r = start({ fast: true });
@@ -1632,6 +1677,208 @@ const refusals = (async () => {
       await r.agent.setFast(true);
       assert.deepStrictEqual(r.flags, [{ fastMode: false }, { fastMode: true }], 'and it knows it is on');
       await r.end();
+    }
+  }
+  // ---- a limit, as a record beside Claude Code's own words (note 232): whatever it says of one, and a refusal, just
+  // before the message that says it, so that a tab can mark the account and go on with the next
+  {
+    const { ClaudeAgent, headlessLaunch, launchSettings } = require('../src/claudeAgent.js');
+    // a stand-in for the Agent SDK, which starts no claude: its query says nothing until end() ends it, and takes none
+    // of the messages sent, which queue() has
+    const start = (opts) => {
+      const events = []; let options = null, over; const open = new Promise((r) => { over = r; });
+      const sdk = { query: (q) => { options = q.options; return (async function* () { await open; })(); } };
+      const agent = new ClaudeAgent(Object.assign({ cwd: '/w', resume: 's', executable: '/nonexistent/perch-test/claude', emit: (e) => events.push(e), askPermission: async () => ({ decision: 'deny' }), sdk }, opts));
+      return { agent, events, options, queue: () => agent.queue.items, end: () => { over(); return agent.done; } };
+    };
+    const turn = (...messages) => { const { agent, events, end } = start(); for (const m of messages) agent._onMessage(m); const said = events.slice(); end(); return said; };
+    // their kinds, but for what every run emits
+    const kinds = (events) => events.filter((e) => e.kind !== 'busy' && e.kind !== 'responded' && e.text !== 'ready').map((e) => e.kind);
+    const find = (events, kind) => events.find((e) => e.kind === kind);
+    const WORDS = "You've hit your 5-hour limit · resets 4pm", INFO = { status: 'rejected', resetsAt: 1798156800, rateLimitType: 'five_hour', isUsingOverage: false };
+    const EVENT = { type: 'rate_limit_event', rate_limit_info: INFO, uuid: 'e-1', session_id: 's' };
+    const REFUSED = { type: 'assistant', error: 'rate_limit', api_error_params: { rate_limit_info: INFO }, parent_tool_use_id: null, uuid: 'm-1', session_id: 's', message: { model: '<synthetic>', content: [{ type: 'text', text: WORDS }] } };
+    const RESULT = { type: 'result', subtype: 'success', is_error: true, result: WORDS, duration_ms: 4, num_turns: 1, session_id: 's' };
+
+    // `turn(...messages)`: what one run of the agent emits for these messages of the SDK's, as [kind, …]
+    assert.deepStrictEqual(kinds(turn(EVENT, REFUSED, RESULT)), ['limit', 'refusal', 'text', 'result'], 'the record before the words');
+    assert.deepStrictEqual(kinds(turn({ ...REFUSED, error: 'authentication_failed' })), ['refusal', 'loginFailed', 'text']);
+    assert.strictEqual(find(turn({ ...REFUSED, parent_tool_use_id: 'toolu_1' }), 'refusal').sub, true, "a sub-agent's");
+    assert.strictEqual(find(turn(EVENT, RESULT, { ...REFUSED, api_error_params: undefined }), 'refusal'), undefined, "a limit named in an earlier turn isn't this one's");
+
+    // both records, whole; a refusal by the turn's event, where the message has no record; all of a message's words
+    const LIMIT = { of: 'limit', limit: 'five_hour', model: '', ends: 1798156800000, code: '' };
+    assert.deepStrictEqual(find(turn(EVENT), 'limit'), { kind: 'limit', status: 'rejected', limit: 'five_hour', ends: 1798156800000, credits: false, code: '' });
+    assert.deepStrictEqual(find(turn(REFUSED), 'refusal'), { kind: 'refusal', refusal: LIMIT, words: WORDS, sub: false });
+    assert.deepStrictEqual(find(turn(EVENT, { ...REFUSED, api_error_params: undefined }), 'refusal').refusal, LIMIT);
+    assert.deepStrictEqual(find(turn({ ...EVENT, rate_limit_info: { ...INFO, status: 'allowed_warning' } }, EVENT, { ...REFUSED, api_error_params: undefined }), 'refusal').refusal, LIMIT, 'by the last one, not the warning before it');
+    assert.strictEqual(find(turn({ ...REFUSED, message: { content: ['One.', 'Two.'].map((text) => ({ type: 'text', text })) } }), 'refusal').words, 'One.\nTwo.');
+    // each event on a limit is passed on, one that refuses nothing too; one that says nothing isn't
+    assert.deepStrictEqual(turn(...['allowed', 'allowed_warning', 'rejected'].map((status) => ({ ...EVENT, rate_limit_info: { ...INFO, status } }))).filter((e) => e.kind === 'limit').map((e) => e.status), ['allowed', 'allowed_warning', 'rejected']);
+    assert.deepStrictEqual([kinds(turn({ type: 'rate_limit_event' })), kinds(turn({ ...EVENT, rate_limit_info: {} }))], [[], []]);
+    // an answer that credits pay for is no refusal, though its event says rejected; a sub-agent's login isn't the tab's
+    const answer = { ...REFUSED, error: undefined, api_error_params: undefined, message: { id: 'a-1', model: 'claude-opus-5-6', content: [{ type: 'text', text: 'Done.' }] } };
+    assert.deepStrictEqual(kinds(turn({ ...EVENT, rate_limit_info: { ...INFO, isUsingOverage: true } }, answer)), ['limit', 'text']);
+    assert.deepStrictEqual(kinds(turn({ ...REFUSED, error: 'authentication_failed', parent_tool_use_id: 'toolu_1' })), ['refusal', 'text']);
+
+    // Claude Code's own wait for a limit's end, turned off in the process of a tab that waits, or moves on, itself
+    const given = (opts) => { const { options, end } = start(opts); end(); return options; }, asked = given({ noLimitWait: true }), plain = given();
+    assert.deepStrictEqual([asked.settings.autoContinueAtUsageLimit, 'autoContinueAtUsageLimit' in (plain.settings || {})], [false, false], 'turned off where noLimitWait asks for it, and unsaid elsewhere');
+    // beside the process's other settings, none lost; never in a headless run's, which is given launchSettings alone
+    assert.deepStrictEqual(given({ noLimitWait: true, fast: true, signIn: true }).settings, { ...launchSettings({ signIn: true }), fastMode: true, autoContinueAtUsageLimit: false });
+    assert.deepStrictEqual([launchSettings({ noLimitWait: true }), headlessLaunch({ noLimitWait: true, signIn: true }).settings], [null, launchSettings({ signIn: true })]);
+
+    // ids: a message under a new one each time, its bubble's own kept
+    {
+      const { agent, events, queue, end } = start();
+      const one = agent.send('first'), two = agent.send('second'), bubble = events.filter((e) => e.kind === 'user')[1].qid;
+      assert.ok(one && two && one !== two && bubble !== two && queue().every((x) => /^[0-9a-f-]{36}$/.test(x.uuid)));
+      assert.deepStrictEqual(await agent.unqueue(bubble), { ok: true });
+      const again = agent.send('second', [], undefined, { qid: bubble, unseen: true });
+      assert.ok(again !== two && events.filter((e) => e.kind === 'user').length === 2, 'sent again: another id, no other bubble');
+      assert.deepStrictEqual(queue().map((x) => [x.message.content[0].text, x.uuid]), [['first', one], ['second', again]], 'each under the id it was said to have, the first of a turn too; the one taken back is gone');
+      agent._onMessage({ type: 'assistant', user_message_uuids: [two], message: { content: [] } });
+      assert.strictEqual(find(events, 'dequeued'), undefined, "an id it went under before is no longer the bubble's");
+      agent._onMessage({ type: 'assistant', user_message_uuids: [again], message: { content: [] } });
+      assert.deepStrictEqual(events.filter((e) => e.kind === 'dequeued'), [{ kind: 'dequeued', qid: bubble }]);
+      await end();
+    }
+    // a message that has its bubble, sent while no turn runs: a queued one all the same, until a turn takes it up.
+    // Words of the tab's own have no bubble, so none is said to be queued, in a turn either. Both wait for an answer,
+    // as a message that is seen does
+    {
+      const { agent, events, end } = start(), of = (...k) => events.filter((e) => k.includes(e.kind)), counted = () => [agent.running, agent.pending];
+      const kept = agent.send('kept', [], undefined, { qid: 'b-1', unseen: true });
+      assert.deepStrictEqual([of('user', 'dequeued', 'busy'), agent.waiting, counted()], [[{ kind: 'busy', busy: true }], ['b-1'], [true, 1]]);
+      agent._onMessage({ type: 'stream_event', user_message_uuid: kept });
+      assert.deepStrictEqual([of('dequeued'), agent.waiting], [[{ kind: 'dequeued', qid: 'b-1' }], []]);
+      agent.send('Go on.', [], undefined, { unseen: true });
+      assert.deepStrictEqual([of('user'), agent.waiting, counted()], [[], [], [true, 2]]);
+      // nothing to send: no id, and nothing said
+      const n = events.length;
+      assert.deepStrictEqual([agent.send('  '), agent.send(undefined, []), events.length], ['', '', n]);
+      await end();
+    }
+    // messages a turn answers unnamed till then (folded into it as it ran, or a /compact) are named by its result: each
+    // is said to be taken up just ahead of that, as the tab holds a turn's messages answered by its result
+    {
+      const { agent, events, end } = start(), first = agent.send('first'), more = ['second', 'third'].map((text) => agent.send(text));
+      const bubbles = events.filter((e) => e.kind === 'user' && e.queued).map((e) => e.qid), n = events.length;
+      agent._onMessage({ ...RESULT, is_error: false, result: 'Done.', user_message_uuids: [first, ...more] });
+      assert.deepStrictEqual(events.slice(n).filter((e) => e.kind === 'dequeued' || e.kind === 'result').map((e) => e.qid || e.kind), [...bubbles, 'result']);
+      await end();
+    }
+  }
+  // ---- an agent is done once its process has exited (note 232), which can be after its last message: until then it
+  // may write to the conversation's file, which the process after it reads as it starts
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js'), { EventEmitter } = require('events');
+    const { setTimeout, clearTimeout } = global, timers = new Set();
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+    // the SDK's process, as its query has it: still there, unless `more` says otherwise
+    const child = (more) => Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, ...more });
+    // a stand-in for the Agent SDK, which starts no claude: its query, with `more`, ends with no message given
+    const query = (more) => () => Object.assign((async function* () { /* no messages */ })(), more);
+    const lines = [];   // for the output
+    // an agent whose query is over: whether it has said that no turn runs, whether it is done, and how many timers wait
+    const over = async (query) => {
+      const said = []; let done = false;
+      const agent = new ClaudeAgent({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => said.push(e), trace: (l) => lines.push(l), askPermission: async () => ({ decision: 'deny' }), sdk: { query } });
+      agent.done.then(() => { done = true; });
+      await settle();
+      return () => [said.some((e) => e.kind === 'busy' && !e.busy), done, timers.size];
+    };
+    global.setTimeout = (fn, ms) => { const timer = { fn, ms, unref: () => timer }; timers.add(timer); return timer; };
+    global.clearTimeout = (timer) => { timers.delete(timer); };
+    try {
+      const process = child(), now = await over(query({ transport: { process } }));
+      assert.deepStrictEqual([now(), [...timers].map((t) => t.ms)], [[true, false, 1], [6000]], 'its messages are over, its process is not');
+      process.exitCode = 0; process.emit('exit', 0, null); await settle(); assert.deepStrictEqual(now(), [true, true, 0]);
+      // nothing to wait for: gone already, by itself or by a signal; a query with no process, and none at all
+      const gone = [{ exitCode: 0 }, { exitCode: 1 }, { signalCode: 'SIGTERM' }].map((more) => query({ transport: { process: child(more) } }));
+      for (const q of [...gone, query({ transport: {} }), query({}), () => { throw new Error('no claude'); }]) assert.deepStrictEqual((await over(q))(), [true, true, 0]);
+      assert.deepStrictEqual(lines, [], 'each of those was gone');
+      // one that stays is waited for that long and no longer, which the output says
+      const stays = await over(query({ transport: { process: child() } })); assert.strictEqual(stays()[1], false);
+      for (const { fn } of timers) fn(); await settle();
+      assert.deepStrictEqual([stays()[1], lines], [true, ["its process hasn't exited 6 s after its last message; nothing waits for it any longer"]]);
+    } finally { Object.assign(global, { setTimeout, clearTimeout }); }
+  }
+
+  // ---- an Always is said, with what it allowed, for another process to be given (note 232): no other answer is
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const P = ClaudeAgent.prototype, updates = [{ type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: 'WebSearch' }] }];
+    const said = async (tool, input, answer, suggestions) => {
+      const events = [];
+      await P._ask.call({ emit: (e) => events.push(e), opts: { askPermission: async () => answer }, _stop: async () => {} }, tool, input, { suggestions });
+      return events.filter((e) => e.kind === 'granted');
+    };
+    assert.deepStrictEqual(await said('WebSearch', {}, { decision: 'always' }, updates), [{ kind: 'granted', updates }]);
+    for (const [tool, input, answer, suggestions] of [
+      ['WebSearch', {}, { decision: 'allow' }, updates], ['WebSearch', {}, { decision: 'deny' }, updates], ['WebSearch', {}, { decision: 'deny', message: 'card taken back' }, updates],
+      ['AskUserQuestion', ask, { decision: 'answer', answers: { 'Proceed?': 'Yes' } }, updates], ['AskUserQuestion', ask, { decision: 'always' }, updates],
+      ['WebSearch', {}, { decision: 'always' }, []], ['WebSearch', {}, { decision: 'always' }, undefined],
+    ]) assert.deepStrictEqual(await said(tool, input, answer, suggestions), [], `${tool} ${answer.decision}`);
+  }
+
+  // ---- what was allowed before is given to a process while it runs, never with its launch options (note 232)
+  {
+    const { ClaudeAgent } = require('../src/claudeAgent.js');
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+    // an agent on a stand-in query: what it started with, what was asked of it and in what order, and what it said
+    const run = async (more, apply = async () => {}) => {
+      const asked = [], events = [];
+      let options;
+      const query = (o) => {
+        options = o.options;
+        return Object.assign((async function* () {
+          yield { type: 'system', subtype: 'init', permissionMode: 'plan' };
+          await new Promise((r) => setImmediate(r));
+          yield { type: 'system', subtype: 'status', status: null, permissionMode: 'default' };
+          for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));   // it goes on after a refusal
+        })(), {
+          applyFlagSettings: (flags) => { asked.push(['flags', flags]); return apply(); },
+          supportedCommands: async () => { asked.push(['commands']); return []; },
+        });
+      };
+      await new ClaudeAgent({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => events.push(e), askPermission: async () => ({ decision: 'deny' }), sdk: { query }, ...more }).done;
+      await settle();
+      return { options, asked, errors: events.filter((e) => e.kind === 'error').map((e) => e.text), modes: events.filter((e) => e.kind === 'mode') };
+    };
+    const pluginSettings = { permissions: { allow: ['Glob'], deny: ['Bash(rm:*)'] } }, grants = { rules: ['Bash(echo made-up)'], folders: ['/granted-folder'] };
+    const after = await run({ pluginSettings, grants });
+    assert.deepStrictEqual(after.asked, [['flags', { permissions: { allow: ['Glob', 'Bash(echo made-up)'], deny: ['Bash(rm:*)'], additionalDirectories: ['/granted-folder'] } }], ['commands']]);
+    assert.ok(!/made-up|granted-folder/.test(JSON.stringify(after.options)), 'nothing of it on the command line');
+    assert.deepStrictEqual([after.options.settings.permissions, pluginSettings, after.errors], [{ allow: ['Glob'], deny: ['Bash(rm:*)'] }, { permissions: { allow: ['Glob'], deny: ['Bash(rm:*)'] } }, []]);
+    assert.deepStrictEqual((await run({ pluginSettings })).asked, [['commands']], 'nothing granted, nothing asked');
+    // refused, or thrown at once: said once, without Claude Code's words, and the messages go on
+    const SAID = 'what you allowed for this session could not be passed on: Claude Code asks again';
+    for (const apply of [async () => { throw new Error('bad rule Bash(echo made-up)'); }, () => { throw new Error('bad rule Bash(echo made-up)'); }]) {
+      const r = await run({ grants }, apply);
+      assert.deepStrictEqual([r.errors, r.modes.length], [[SAID], 2]);
+    }
+    // a process that has ended refuses what it was asked too: its own error says it, alone
+    {
+      const events = [];
+      const query = () => Object.assign((async function* () { throw new Error('Claude Code process exited with code 1'); })(),
+        { applyFlagSettings: async () => { throw new Error('the process has ended'); } });
+      await new ClaudeAgent({ cwd: '/w', executable: '/nonexistent/perch-test/claude', emit: (e) => events.push(e), askPermission: async () => ({ decision: 'deny' }), grants, sdk: { query } }).done;
+      await settle();
+      assert.deepStrictEqual(events.filter((e) => e.kind === 'error').map((e) => e.text), ['Claude Code process exited with code 1']);
+    }
+    // the answer is not waited for
+    assert.strictEqual((await run({ grants }, () => new Promise(() => {}))).modes.length, 2);
+
+    // each word of the mode is passed on: the one a turn starts with, and each change of it
+    assert.deepStrictEqual(after.modes, [{ kind: 'mode', mode: 'plan', changed: false }, { kind: 'mode', mode: 'default', changed: true }]);
+    const said = [], a = { emit: (e) => said.push(e), _taken() {} };
+    ClaudeAgent.prototype._onMessage.call(a, { type: 'system', subtype: 'status', status: 'compacting' });
+    assert.deepStrictEqual(said.filter((e) => e.kind === 'mode'), [], 'a status that names no mode says none');
+
+    // a process that may be put in Bypass later is started so
+    for (const [more, may] of [[{ permissionMode: 'plan', mayBypass: true }, true], [{ permissionMode: 'plan' }, undefined], [{ permissionMode: 'bypassPermissions' }, true]]) {
+      assert.strictEqual((await run(more)).options.allowDangerouslySkipPermissions, may, JSON.stringify(more));
     }
   }
 

@@ -3,6 +3,8 @@
 // 401, a timeout on every request that takes in its wait for the token, and errors that say what happened (GraphError
 // with the status and Retry-After, GraphTimeout, Offline; TokenTimeout and NotPosted when nothing was sent). Copied from
 // the Teams part's graph.js, which no part may require, and cut to what Email calls.
+const { createServerClock } = require('./serverClock');
+
 const BASE = 'https://graph.microsoft.com/v1.0';
 
 /** No answer because the network is gone. Told apart from Teams' own Offline by `name`, never by instanceof. */
@@ -18,7 +20,11 @@ class NotPosted extends Error { constructor() { super('Not posted: the attempt i
 
 const realTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) };
 
-function createGraph({ tokens, fetch, timeoutMs = 30000, timers = realTimers }) {
+/**
+ * @param o.now    this computer's clock
+ * @param o.clock  Microsoft's (serverClock.js), told the time by each answer's date
+ */
+function createGraph({ tokens, fetch, timeoutMs = 30000, timers = realTimers, now = Date.now, clock = createServerClock({ now }) }) {
   /** Every request asks for ids that survive a move between folders; `text` also asks for bodies as plain text. */
   const prefer = (text) => ['IdType="ImmutableId"'].concat(text ? ['outlook.body-content-type="text"'] : []).join(', ');
 
@@ -41,7 +47,11 @@ function createGraph({ tokens, fetch, timeoutMs = 30000, timers = realTimers }) 
       if (!plain) headers.Prefer = prefer(text);   // not on a binary fetch: IdType means nothing to $value
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       left = true;
-      return await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      const askedAt = now();
+      const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
+      // not a binary fetch's either: the bytes can come from another host, dated as its copy there was made
+      if (!plain) clock.heard(res.headers.get('date'), askedAt);
+      return res;
     } catch (e) {
       if (!left) throw e;   // the sign-in's own error, TokenTimeout or NotPosted: nothing was sent
       if (ctl.signal.aborted) throw new GraphTimeout();

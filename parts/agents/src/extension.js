@@ -3,7 +3,7 @@
 const BINARY_VIEW = /\.(png|jpe?g|gif|webp|bmp|ico|pdf)$/i;
 const vscode = require('vscode');
 const { randomBytes, randomUUID } = require('crypto');
-const { ClaudeAgent, headlessLaunch, launchSettings, processEnv, isOwnerRefusal } = require('./claudeAgent');
+const { ClaudeAgent, headlessLaunch, launchSettings, processEnv, isOwnerRefusal, ownerRefused } = require('./claudeAgent');
 const { ensureSheet: ensurePstackSheet, writtenLine: pstackWrittenLine } = require('./pstackModels');
 const { CodexAgent, codexEnv } = require('./codexAgent');
 const { getHtml } = require('./webview');
@@ -59,7 +59,7 @@ const { knotIcons } = require('./knotIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
-const { claudeProjectsDir, claudeKnows, listSessions, renameSession, deleteSession, forkSession, loadTranscript, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
+const { claudeProjectsDir, claudeKnows, claudeHolds, listSessions, renameSession, deleteSession, forkSession, loadTranscript, claudePhase, lastEntries, codexTranscript, cleanTitle, ago, titleOf, sessionUsage, claudeSessionUsage } = require('./sessionStore');
 const Handoff = require('./handoff');
 const { text: secretText, maskText } = require('./toolSecrets');
 const { RULES: SECRET_RULES } = require('./secretCheck');   // a rule's name for the list that takes Not a secret back (note 212)
@@ -71,6 +71,7 @@ const ItemChats = require('./itemChats');
 // a Needs you conversation's TL;DR, made ahead (note 630), its lines hidden again as the records hide them
 const ItemLines = require('./itemLines');
 const NeedsRule = require('./needsRule');   // his own rule for it, in words (note 612)
+const RuleLines = require('./ruleLines');   // the Rules tab's lines, and what switches each (note 613)
 const { createCounts, dayOf } = require('./counts');   // Needs you's runs a day, every window's together (note 610)
 const { hideText } = require('./secretHide');
 const Chips = require('./chips');
@@ -90,6 +91,11 @@ const PRIVATE_SIGN_IN = 'Sign In in a Private Window';   // a refusal's button: 
 const ProfilePanel = require('./profilePanel');   // the host side of the profile panel's modes: Add a Profile
 const { addSection } = ProfilePanel;
 const ProfileActions = require('./profileActions');   // a profile row's actions: Rename, Remove and the rest
+const { LABELS_FILE } = require('./profileLabels');
+const { GroupHost } = require('./groupHost');   // the groups accounts with one label make, and which account is out (note 232)
+const { CarryOn } = require('./carryOn');   // and how a tab goes from one of a group's accounts to another
+const WaitStore = require('./waitStore');   // what is queued in a tab that waits for one
+const { addGrants } = require('./sessionGrants');   // and what was allowed for the session, which goes along
 
 const VENDOR = { claude: 'Claude', codex: 'Codex' };
 /** A phase as src/phase.js finds it, with Build's hints for its task count when it has them. */
@@ -112,6 +118,8 @@ const SKILL_PACK_UNDER_KEY = 'perch.skillPack.under';   // what the company file
 // last changed last, the latest PACK_RECORDS_MAX kept
 const PACK_RECORDS_KEY = 'perch.packBySession.v1';
 const PACK_RECORDS_MAX = 500;
+// what was found of each Claude session's phase, and how far its file was read for it (note 281): the latest PHASES_MAX
+const PHASES_KEY = 'perch.phaseBySession.v1', PHASES_MAX = 100;
 const STATE_KEY = 'perch.sessions.v1';
 const GATEWAY_DEFAULT_KEY = 'perch.claude.newTabsOnGateway';   // an earlier build's: true once its footer put a tab on the gateway, until on another way; read for new Claude tabs (newTabProfile) and the upgrade
 const REFUSED_LOGIN_KEY = 'perch.codex.refusedLogin';   // the authStamp of the Codex login Codex last refused here, until auth.json holds another
@@ -185,11 +193,6 @@ function codexHeldNote(p, reason, { host, refused, bedrock: b }) {
   if (p.way === 'openaiKey') return { kind: 'note', text: `This tab is on ${p.name}: ${reason} ${p.keyFile ? 'Save one in ' + p.keyFile : 'Set OPENAI_API_KEY'}, then send the message again.` };
   return { kind: 'note', text: `This tab is on ${p.name}: ${reason.replace(/\.$/, '')} for Amazon Bedrock on ${host} (${b.region}${b.profile ? ', profile ' + b.profile : ''}): no ~/.aws credentials or profile, no AWS_* variables. Set them up, or use the ChatGPT login, then send the message again.`, actions: [{ id: 'codexChatgpt', label: 'Use ChatGPT' }] };
 }
-/**
- * Whether a Claude agent's event is its org's refusal of another account's session (claudeAgent.isOwnerRefusal): an
- * error, when Claude Code's run ends on it, or the turn's failed result, when it goes on.
- */
-function ownerRefused(ev) { return (ev.kind === 'error' && isOwnerRefusal(ev.text)) || (ev.kind === 'result' && !ev.ok && isOwnerRefusal(ev.error)); }
 // how long to wait for VS Code to bring back editor tabs before opening them ourselves (shortened by the tests)
 const RESTORE_GRACE_MS = Number(process.env.PERCH_RESTORE_GRACE_MS) > 0 ? Number(process.env.PERCH_RESTORE_GRACE_MS) : 4000;
 // how long after a Perch tab leaves a group its lock is looked at: a tab that takes the place of another opens a moment
@@ -292,7 +295,8 @@ function vendorGlyphFiles(kind) {
   } catch (_) { return undefined; }
 }
 const MAX_HISTORY = 2000;
-const EXPLORER_TABS = ['sessions', 'skills', 'mcp', 'agents', 'commands'];   // the Perch view's explorer, when it holds no tab
+// the tabs of the Perch view's explorer, which shows when it holds no tab: the page's own, its ETABS
+const EXPLORER_TABS = ['sessions', 'skills', 'rules', 'mcp', 'agents', 'commands'];
 const RECENT = 5;   // the sessions to go back to in an editor tab's + list (sendRecent)
 const EXPLORER_TAB_KEY = 'perch.explorer.tab';
 const SECRET_ALLOWED_KEY = 'perch.secretCheck.allowed';   // SHA-256 hex of each value the user said is not a secret (note 212); never the value
@@ -569,6 +573,20 @@ const SERVICE_WAIT_MS = 30000;
 const SERVICE_WAIT_MAX_MS = 1800000;
 
 function cfg(key) { return vscode.workspace.getConfiguration('agents').get(key); }
+/** A setting of any part, by its whole key, as the Rules tab's lines have it: its section, and its key in that. */
+function inSection(key) { const dot = key.indexOf('.'); return [vscode.workspace.getConfiguration(key.slice(0, dot)), key.slice(dot + 1)]; }
+function settingNow(key) { const [c, k] = inSection(key); return c.get(k); }
+/**
+ * Writes one, for every window of this editor; an agents.* one that the workspace has a value of its own for, there, as
+ * the user's would change nothing. The other parts' are the user's alone (scope application).
+ */
+async function writeSetting(key, value) {
+  const [c, k] = inSection(key), T = vscode.ConfigurationTarget;
+  const here = key.startsWith('agents.') && c.inspect(k).workspaceValue !== undefined;
+  await c.update(k, value, here ? T.Workspace : T.Global);
+}
+// the sections of the settings those lines read: each one's own, and what says whether its part is on
+const RULE_SECTIONS = [...new Set(RuleLines.LINES.flatMap((l) => [l.setting, ...l.needs]).filter(Boolean).map((key) => key.slice(0, key.lastIndexOf('.'))))];
 /**
  * Whether tabs have topics (agents.topic.enabled, on unless set to false; Sean, 2026-12-12: "not everyone will want it").
  * Off: none is asked for, shown or typed, and a tab keeps the one it had, for when they're switched on again.
@@ -737,7 +755,7 @@ function onALine(box, text) {
 }
 
 class Session {
-  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, fast, ide, resume, location, paneled, costSoFar, kept, profile, wayWanted, gatewayCost, gatewayEstimate, periods, left, handoff, wholes, records, dir, chosenOn, perBackend, itemKey, tip, itemWaiting, topic, pack, packTold, packMissing, packWhenIdle }) {
+  constructor(view, { id, kind, title, titled, unsaved, named, mode, effort, model, fast, ide, resume, location, paneled, costSoFar, kept, profile, wayWanted, gatewayCost, gatewayEstimate, periods, left, handoff, wholes, records, dir, chosenOn, perBackend, itemKey, tip, itemWaiting, topic, pack, packTold, packMissing, packWhenIdle, alone }) {
     this.view = view;
     this.id = id || randomUUID();
     this.kind = kind;
@@ -782,6 +800,17 @@ class Session {
     // one of today's ways it was asked onto (LEGACY_WAYS) whose profile could not be made, the list being unreadable or
     // unwritable; it keeps the way, saved as an older build saves it, until a send makes the profile
     this.wayWanted = !this.profile && LEGACY_WAYS[kind].includes(wayWanted) ? wayWanted : '';
+    // claude only, a profile in a group (note 232): whether this tab is set to that account, or follows the group
+    // (follow), each message going to the first account with room (onward)
+    this.alone = kind === 'claude' && alone === true;
+    this.onward = new CarryOn(this);
+    // what a move to another account takes along (letGo), and a restart or a pick by hand doesn't (dropGrants): what an
+    // Always allowed for the session (sessionGrants.js), and where the process went from the tab's mode by itself
+    // (modeSaid), null or { mode }, for Plan with `was` and `from`. Neither is saved
+    this.grants = null;
+    this.inMode = null;
+    this.saidMode = '';              // the mode the process there is last said, at its start the one it is started in
+    this.afterPlan = '';             // for one started in the middle of a plan, the mode to go on in after it
     this.ranOn = '';                 // the profile its agent started on, or moved to (syncCodexLaunch); '' for none
     this.moveWhenIdle = false;       // a profile picked during a turn, which the process moves to once it ends (setProfile)
     // what its process was last given: on Codex, the key and Bedrock settings ({ apiKey, bedrock }, each or null); on
@@ -797,6 +826,17 @@ class Session {
     this.ownerRefusal = false;
     this.turnSent = null;
     this.queuedClaudeSends = new WeakMap();   // attachments of queued Claude messages, by their transcript event
+    // claude only: the messages its process has and hasn't answered, in the order they went (dispatch), each
+    // { composed, qid, ids, carried, went, up, recall }: the message as compose gave it; its bubble's id, '' for one
+    // that wasn't queued; every id it went under; what went with it once, { handoff, records, tldr, pack } (how many
+    // records, the pack it told of or ''), and the tab's `handoff` and `tldr` then, as it may have others once that is
+    // known; whether a turn has taken it up; and of one the user took back (unqueue), 'asked', then what the page was
+    // told, 'gone', or 'late' for one a turn had. One that was answered isn't kept: after a /clear the conversation
+    // doesn't hold it, and it would look like one that never got there
+    this.turnMessages = [];
+    // claude only, what tells whether an answer ends a mark (accountSaid): when the running turn's first message went
+    // out, and each queued one, by its transcript event; and what its process last said of a limit, past a turn's end
+    this.turnFrom = 0; this.queuedFrom = new WeakMap(); this.limitLast = null;
     this.copying = null;
     this.crossedTurn = false;
     // claude only: the profile the model and effort are for ('' for none), and what the tab had on each profile it left,
@@ -817,7 +857,9 @@ class Session {
     this.costSoFar = typeof costSoFar === 'number' ? costSoFar : null;   // claude only: the session's cost at API rates, as last reported, so each turn's own cost can be told
     this.collab = new Map();         // codex only: the sub-agents of the running turn, by name: { state: working|finished|interrupted, at, reports }
     this.tasksStopping = new Set();  // claude only: the ids of tasks in the background the user asked to stop, till Claude Code lists them no more
-    this.queue = [];                 // codex only: messages waiting for the current turn to end
+    // messages that wait in the tab itself: Codex's, for the running turn to end; and Claude's, { qid, composed },
+    // typed while the turn goes from one account to another (onward.keeps), for the next process
+    this.queue = [];
     this.thumbs = [];                // the thumbnails of each message sent, until the agent reports the message and they join it
     this.kept = Array.isArray(kept) ? kept : [];   // the thumbnails of every message sent with images, oldest first, saved with the tab: the agent's record has the images, not these
     this.ide = ide === undefined ? cfg('ideContext') !== false : !!ide;   // attach the active file and selection to each message, as the vendors' own panels do
@@ -880,11 +922,15 @@ class Session {
     this.history = [];
     this.pending = new Map();        // permission id -> resolve
     this.busy = false;
-    this.needsRuleWas = null;        // the user's own rule for Needs you, its lines as the work going on now began (needsRuleSaid)
+    this.needsRuleWas = null;        // the user's own rule for Needs you (linesNow) as the work going on began (needsRuleSaid)
     this.attention = false;          // a prompt is waiting while the tab is not active
     this.lastStatus = this.idleStatus();
-    if (this.periods.length > 1) { this.history.push(this.resumed = { kind: 'note', text: 'earlier transcript is not shown yet, the agents still have it' }); this.loadPeriods(); }
-    else if (resume) { this.history.push(this.resumed = { kind: 'note', text: `resumed ${kind} session ${String(resume).slice(0, 8)} · earlier transcript is not shown, the agent still has it` }); this.loadPast(resume); }
+    // settles once that is read, or can't be: what waited in the tab as its window went is shown behind it (onward)
+    this.past = null;
+    if (this.periods.length > 1) { this.history.push(this.resumed = { kind: 'note', text: 'earlier transcript is not shown yet, the agents still have it' }); this.past = this.loadPeriods(); }
+    else if (resume) { this.history.push(this.resumed = { kind: 'note', text: `resumed ${kind} session ${String(resume).slice(0, 8)} · earlier transcript is not shown, the agent still has it` }); this.past = this.loadPast(resume); }
+    // its phase after that: the search can take a second or more, and the transcript waits for nothing (note 281)
+    if (this.past) this.past.then(() => { if (this.kind === 'claude') this.loadPhase(this.agentSessionId); });
   }
 
   /** This tab's profile, or null: it has none, or its profile is listed nowhere, or not as its vendor's (gone). */
@@ -955,6 +1001,30 @@ class Session {
   pinChanged() {
     const file = this.view.userSettings();
     return !!file && this.pinnedAtStart !== this.view.machinePinned(file);
+  }
+  /**
+   * Whether the next message is to go to a new process, as this tab's holds what is no more so: null if not, or while
+   * it works; else why, in the `note` for the user, if one is due, and whether they are told of work that ends with it.
+   * A message sent (send) and a wait's end (CarryOn.resumes) go by it.
+   * @returns {{ note: string, tellsWork: boolean }|null}
+   */
+  outdated() {
+    if (this.busy) return null;
+    const on = (why, tellsWork) => ({ note: `${why}; the conversation continues, the prompt cache starts over.`, tellsWork });
+    // Claude Code refused the login its process holds: a fresh process reads the login there now
+    if (this.kind === 'claude' && this.agent && this.relogin) return { note: '', tellsWork: false };
+    // the machine's gateway pin came or went since this process started (pinChanged): a new one has the settings that
+    // keep a tab off the gateway where it is
+    if (this.kind === 'claude' && this.agent && !this.onGateway() && this.pinChanged()) return on('Claude Code\'s gateway settings changed, so this tab restarts on its own backend', false);
+    // the gateway's file has a key, address or model name this process was not started with (gatewayChanged), an API
+    // key's another key (keyChanged), ~/.claude/settings.json other models for Bedrock (namesChanged), or this tab's
+    // requests would carry others of the machine's own headers (headersChanged): a new one has things as they are
+    const changed = this.gatewayChanged();
+    if (changed) return on(`The gateway's ${changed} changed, so this tab restarts on ${changed === 'key' ? 'the new one' : 'them'}`, true);
+    if (this.keyChanged()) return on('The API key changed, so this tab restarts on the new one', true);
+    if (this.namesChanged()) return on('The settings for Bedrock in ~/.claude/settings.json changed, so this tab restarts', true);
+    if (this.headersChanged()) return on('The request headers for this tab (ANTHROPIC_CUSTOM_HEADERS) changed, so this tab restarts', true);
+    return null;
   }
   /**
    * Whether this tab runs through the window's gateway file: on the company's profile, or another on the same file (or
@@ -1050,18 +1120,15 @@ class Session {
    * (one that came with a copy) gives the oldest together to the tab's first.
    */
   async loadPeriods() {
-    const records = new Map(), phases = new Map();
+    const records = new Map();
     try {
       for (const p of this.periods) {
         const key = p.kind + ':' + p.resume;
         if (!p.resume || records.has(key)) continue;
         const past = await loadTranscript(p.kind, p.resume, { dir: this.workdir(), limit: Infinity, turns: true });   // a tab's transcript: with its lines (note 221)
-        records.set(key, Handoff.stretches(this.maskPast(past.events))); phases.set(key, past.phase || null);
-        if (p.kind === 'claude') this.keepPhase(p.resume, past.phase);
+        records.set(key, Handoff.stretches(this.maskPast(past.events)));
       }
     } catch (_) { return; }   // the note stays: the agents have the transcript, the page does not
-    const now = this.periods[this.periods.length - 1];
-    if (!this.disposed && now.kind === this.kind && now.resume === this.agentSessionId) this.recordPhase(phases.get(now.kind + ':' + now.resume));   // the phase of the session the tab is on now
     const at = this.history.indexOf(this.resumed);
     if (this.disposed || at < 0) return;
     const events = [];
@@ -1115,13 +1182,24 @@ class Session {
    * (crosses): a new thread is handed it whole, with this vendor's part after it (R33); a thread with no words of its
    * own, gone from the list say, only this vendor's part, and the divider says the thread could not be. Only an idle tab
    * switches. Throws when that thread's record can't be read, or a hand-off's file written; nothing has changed then,
-   * but for the tab's count of whole hand-offs (wholeHandoff).
+   * but for the tab's count of whole hand-offs (wholeHandoff). To Claude, `group`, a group's key, is a pick of its row
+   * (note 232): the tab follows it, on the account a message would go to now, on the model it takes there, whatever
+   * `profile` says; `shown`: the account whose models the row showed. `alone`: with `profile`, a pick of an account's
+   * own row in a group, which sets the tab to it; with neither, the tab is set as it was when it left that profile.
    * @param {'claude'|'codex'} kind
-   * @param {{ model?: string|null, effort?: string, handoff?: object|null, profile?: string }} [o]  `handoff` as prepareHandoff made it
+   * @param {{ model?: string|null, effort?: string, handoff?: object|null, profile?: string, group?: string,
+   *   shown?: string, alone?: boolean }} [o]  `handoff` as prepareHandoff made it
    */
-  switchVendor(kind, { model, effort, handoff, profile } = {}) {
-    if ((kind !== 'claude' && kind !== 'codex') || kind === this.kind || this.busy || this.pending.size) return false;
+  switchVendor(kind, { model, effort, handoff, profile, group: key, shown, alone } = {}) {
+    if ((kind !== 'claude' && kind !== 'codex') || kind === this.kind) return false;
+    this.onward.cancel();                // before anything of it is read: a wait's messages go back in the box
+    if (this.busy || this.pending.size) return false;
     const back = this.left[kind] || null;
+    const groups = this.view.profileGroups, group = kind === 'claude' && typeof key === 'string' ? groups.named(key) : null;
+    if (group) {
+      profile = groups.startsOn(group, model === null ? this.lastOn(kind, back, { profile: group.ids[0] }, true).model : model);
+      alone = false;
+    }
     const picked = typeof profile === 'string' && profile ? this.view.profileOf(profile) : null, mine = !!(picked && picked.vendor === kind);
     const land = mine ? { profile: picked.id, wayWanted: '' } : this.view.profileBack(back, kind);
     const ran = kind === 'codex' && back && back.resume ? this.ranProfile('codex', back.resume) : undefined;
@@ -1133,14 +1211,16 @@ class Session {
     const from = this.where();
     if (this.kind === 'claude' && this.agentSessionId && this.phase) this.phaseOf.set(this.agentSessionId, this.phase);   // as it is now, live calls and all
     // (a way waiting on its profile leaves no profile: its way is mapped again on the way back)
-    this.left[this.kind] = { model: this.model, effort: this.effort, mode: this.mode, ...this.placeState(), costSoFar: this.costSoFar, resume: this.agentSessionId };
+    this.left[this.kind] = { model: this.model, effort: this.effort, mode: this.mode, ...this.placeState(), costSoFar: this.costSoFar, resume: this.agentSessionId, ...(this.alone ? { alone: true } : {}) };
     this.restart();
     delete this.left[kind];
     this.kind = kind;
     this.fast = false;                   // fast mode is not kept for a return: it is turned on again
     this.agentSessionId = back && back.resume && !across ? back.resume : null;
-    const chosen = typeof model === 'string';   // from the list shown for where it lands; else it is one kept from before
-    if (model === null) ({ model, effort } = this.lastOn(kind, back, land, mine));
+    // Picked from the list of where it lands. Under a group's row that list may have been another account's: then the
+    // model and effort count as ones kept from before, which a list that only stands in doesn't judge (reconcile)
+    const chosen = typeof model === 'string' && (typeof key !== 'string' || shown === land.profile);
+    if (model === null) ({ model, effort } = this.lastOn(kind, back, land, mine, mine && alone === true));
     this.model = typeof model === 'string' ? model : back ? back.model : defaultModel(kind);
     // A model row in the footer sends the empty string deliberately: use that model's default even when this tab had an
     // explicit effort the last time it was on this vendor. With no effort choice (the command, or an internal return),
@@ -1148,6 +1228,7 @@ class Session {
     this.effort = typeof effort === 'string' ? effort : back ? back.effort : defaultEffort(kind);
     this.mode = back && MODES[kind].includes(back.mode) ? back.mode : kind === 'codex' && this.view.codexUnsandboxedHere() ? 'danger-full-access' : defaultMode(kind);
     ({ profile: this.profile, wayWanted: this.wayWanted } = land);
+    this.alone = kind === 'claude' && (mine && alone !== undefined ? alone : !!back && back.alone === true && back.profile === this.profile);
     if (kind === 'claude') this.chosenOn = this.backendKey();   // the settings it comes back with are those of where it lands
     this.costSoFar = back && typeof back.costSoFar === 'number' ? back.costSoFar : null;
     this.context = null; this.respondedAt = 0; this.collab.clear(); this.queue = []; this.shown = []; this.via = {}; this.lastVia = ''; this.viaQueue = [];
@@ -1172,6 +1253,7 @@ class Session {
     this.post(divider);
     this.post({ kind: 'note', text: `Mode: ${MODE_NAMES[this.mode] || this.mode}, ${VENDOR[kind]}'s own${back ? ', as this tab had it' : ''}. ` + (this.agentSessionId ? `Its earlier conversation is read from the prompt cache if that is still warm.` : `The prompt cache starts cold.`) + (this.handoff ? ' The conversation above goes with your next message.' : '') });
     this.packCheck(true);                // its pack, kept: said where the other program lacks it
+    if (this.alone) this.view.profileGroups.forgetAlone();   // its account may have left the group meanwhile
     this.view.persist();
     this.view.vendorChanged(this);
     return true;
@@ -1179,14 +1261,18 @@ class Session {
 
   /**
    * The model and effort last used on profile `land` of vendor `kind`, for a switch to it by the profile's own name
-   * (R30): the tab's own if it left that vendor there (`back`; an older build's, which names no profile, is where the
-   * tab lands unless a profile of that vendor's was `picked`); else, for Claude, what the tab had there or what was last
-   * chosen there in any tab, as a pick within Claude takes them (settleBackend); else the vendor's default.
+   * (R30): the tab's own if it left that vendor there, or, where it will follow a group, on any account of that group
+   * (`back`; an older build's, which names no profile, is where the tab lands unless a profile of that vendor's was
+   * `picked`); else, for Claude, what a tab that follows takes there (choiceOn: one that comes back set to an account
+   * has had its own already); else the vendor's default. `alone`: the tab is to be set to that account, so what it, or
+   * any tab, had on another of the group doesn't count.
    */
-  lastOn(kind, back, land, picked) {
-    const own = back && (typeof back.profile === 'string' ? back.profile === land.profile : !picked);
+  lastOn(kind, back, land, picked, alone = false) {
+    const group = kind === 'claude' && land.profile ? this.view.profileGroups.follows({ kind, profile: land.profile, alone }) : null;
+    const there = (id) => id === land.profile || (!!group && group.ids.includes(id));
+    const own = back && (typeof back.profile === 'string' ? there(back.profile) : !picked);
     if (own) return { model: typeof back.model === 'string' ? back.model : defaultModel(kind), effort: typeof back.effort === 'string' ? back.effort : defaultEffort(kind) };
-    const had = kind === 'claude' && land.profile ? choiceOf(this.perBackend[land.profile]) || this.view.lastChoice(land.profile) : null;
+    const had = kind === 'claude' && land.profile ? this.choiceOn(land.profile, alone) : null;
     return had || { model: defaultModel(kind), effort: defaultEffort(kind) };
   }
 
@@ -1233,8 +1319,6 @@ class Session {
   /** Put what was said before in place of the note that says it is not shown. It is read from the agent's own record. */
   async loadPast(id) {
     let past; try { past = await loadTranscript(this.kind, id, { dir: this.workdir(), turns: true }); } catch (_) { return; }   // the note stays as it is: the agent has the transcript, the page does not
-    if (this.kind === 'claude' && past) this.keepPhase(id, past.phase);
-    if (!this.disposed && past && this.agentSessionId === id) this.recordPhase(past.phase);
     const at = this.history.indexOf(this.resumed);
     if (this.disposed || at < 0 || !past || !past.events.length) return;
     this.maskPast(past.events);
@@ -1288,7 +1372,7 @@ class Session {
       if (!ev.isError) this.setPhase(skill);
     }
   }
-  /** The phase a session's record has (loadTranscript), unless the tab has one already from what happened since it opened. */
+  /** The phase a session's record has (claudePhase), unless the tab has one already from what happened since it opened. */
   recordPhase(found) {
     if (this.kind !== 'claude' || this.phase || !found || !found.phase) return;
     this.phase = phaseCopy(found); this.progress = null;
@@ -1297,11 +1381,12 @@ class Session {
   }
   /** A Claude session's phase as its record has it, kept unless the tab knows it already: its own calls are newer. */
   keepPhase(id, found) { if (id && !this.phaseOf.has(id)) this.phaseOf.set(id, found && found.phase ? phaseCopy(found) : null); }
-  /** Back on a Claude session after a stretch on Codex, its phase not known yet: read from its whole record. */
+  /** The phase of the Claude session the tab is on, not known yet: read from its whole record, or what was added since the last time. */
   async loadPhase(id) {
-    let past; try { past = await loadTranscript('claude', id, { dir: this.workdir(), limit: 0 }); } catch (_) { return; }   // no phase shown: the record could not be read
-    if (past) this.keepPhase(id, past.phase);
-    if (!this.disposed && this.kind === 'claude' && this.agentSessionId === id && past) this.recordPhase(past.phase);
+    if (!id || this.disposed) return;
+    const found = await claudePhase(id, { dir: this.workdir(), kept: this.view.phases });
+    this.keepPhase(id, found);
+    if (!this.disposed && this.kind === 'claude' && this.agentSessionId === id) this.recordPhase(found);
   }
   /** A Skill call of the main conversation counts once its result is in and is not an error. */
   watchSkill(ev) {
@@ -1405,11 +1490,13 @@ class Session {
    */
   leaving() { return this.kind === 'claude' && this.moveWhenIdle; }
   /**
-   * The model the session runs, as Claude Code last said: the one it moved the session to after a refusal, which holds
-   * until another is chosen (a report naming the model asked for does not undo it), else the one the process reports. ''
-   * while the tab leaves that process (leaving).
+   * The model the process runs, as Claude Code last said: the one it moved the session to after a refusal, which holds
+   * until another is chosen (a report naming the model asked for does not undo it), else the one the process reports.
+   * Said also of a process the tab leaves, whose account is still the one that answers or refuses.
    */
-  running() { return this.leaving() ? '' : this.swap ? this.swap.to : this.actualModel; }
+  said() { return this.swap ? this.swap.to : this.actualModel; }
+  /** The model the session runs, as said; '' while the tab leaves that process (leaving). */
+  running() { return this.leaving() ? '' : this.said(); }
   /**
    * The model this session is meant to run, as an id: the one Claude Code moved it off, else the one chosen, by the id
    * the catalog resolves it to. '' on default, whose label follows what the session runs, for a name the catalog lacks,
@@ -1556,14 +1643,14 @@ class Session {
   }
   /**
    * The work over, and the user's own rule for Needs you isn't what it was as that began (note 612): said under the
-   * answer, by its lines. A page or a ticket the tab read could have talked it into that, and a Codex tab writes there
-   * without asking, as a Claude tab does in a mode that asks for nothing. Nothing tells who wrote it, so each tab at work
-   * then says it.
+   * answer, by its lines, and that it was switched off or on (note 613). A page or a ticket the tab read could have
+   * talked it into that, and a Codex tab writes there without asking, as a Claude tab does in a mode that asks for
+   * nothing. Nothing tells who wrote it, so each tab at work then says it.
    */
   needsRuleSaid() {
     const was = this.needsRuleWas;
     this.needsRuleWas = null;
-    const text = was === null ? '' : NeedsRule.changeNote(was, NeedsRule.ruleInUse());
+    const text = was === null ? '' : NeedsRule.changeNote(was, NeedsRule.linesNow());
     if (text) this.post({ kind: 'note', text, actions: [{ id: 'needsYouRule', label: 'Open the File' }] });
   }
   effortOptions() {
@@ -1584,8 +1671,9 @@ class Session {
     const refusedLogin = ev.kind === 'error' && this.kind === 'codex' && this.backend === 'chatgpt' && codexAuth.refused(ev.text);
     // Codex's Linux sandbox is bubblewrap, which needs user namespaces; a container that forbids them fails every command this way
     if (ev.kind === 'tool_result' && this.kind === 'codex' && this.mode !== 'danger-full-access' && !this.sandboxAsked && /bwrap: No permissions to create a new namespace/.test(String(ev.text))) { this.sandboxAsked = true; this.view.codexNoSandbox(this); }
-    // the org's refusal of another account's session (note 230): acted on as the turn ends (copyRefused)
-    if (this.kind === 'claude' && this.busy && ownerRefused(ev)) this.ownerRefusal = true;
+    // the org's refusal of another account's session (note 230): acted on as the turn ends (copyRefused), or at once in
+    // one that went on by itself, whose messages the conversation's file accounts for (onward)
+    if (this.kind === 'claude' && this.busy && !this.onward.going && ownerRefused(ev)) this.ownerRefusal = true;
     // a process a switch started that ends before its first turn: said as the switch's failure, in place of its error. An
     // error from one that goes on (a mode it could not set) is its own. ClaudeAgent ends its run just after it says why
     // (_run's finally, in the same tick), so one not ended yet is looked at again once that has run
@@ -1607,7 +1695,7 @@ class Session {
         // process and thread, handed the conversation, where the thread can't go on there (crossOver). Its profile unable
         // to run a turn, it and those behind it go back in the box, and the turn's end is the tab's as with none queued; as
         // they do behind a thread the provider refused (crossRefused)
-        if (!ev.busy && this.queue.length && this.agent && !this.stopping && !this.crossedTurn) {
+        if (!ev.busy && this.kind === 'codex' && this.queue.length && this.agent && !this.stopping && !this.crossedTurn) {
           if (this.codexTurn()) {
             const next = this.queue.shift(), agent = this.ensureAgent(), carried = this.carry(), tell = this.packTell(next.message.text, false);
             this.markPeriod(); this.turnSent = next.message;
@@ -1619,15 +1707,16 @@ class Session {
         }
         const stopped = this.stopping;
         this.stopping = false;
-        if (ev.busy && !this.busy) this.needsRuleWas = NeedsRule.ruleInUse();   // looked at again as the work ends (needsRuleSaid)
+        if (ev.busy && !this.busy) this.needsRuleWas = NeedsRule.linesNow();   // looked at again as the work ends (needsRuleSaid)
         if (!ev.busy && this.kind === 'codex' && this.busy) { const t = setTimeout(() => this.view.meter.refreshCodex(), 400); if (t.unref) t.unref(); }   // Codex has just recorded its limits
         // a sign-in's turn over: its login's reading may have moved (the turn's use; a login its process renewed), asked
         // again, once a minute at most (R40)
         if (!ev.busy && this.kind === 'claude' && this.busy && this.view.meter) this.view.meter.turnEnded(this.view.signInFolder(this.view.profileOf(this.ranOn)));
-        if (ev.busy && !this.busy) { this.busySince = Date.now(); this.refusedTurn = false; this.refusedSaid = false; } else if (!ev.busy) this.busySince = 0;
+        if (ev.busy && !this.busy) { this.busySince = Date.now(); this.turnFrom = this.view.now(); this.refusedTurn = false; this.refusedSaid = false; } else if (!ev.busy) this.busySince = 0;
         if (ev.busy) this.packStarting = null;      // a turn began: the process a switch started is up
         else this.packSending = null;               // a turn that ended with no result told nothing: told again with the next message
         this.busy = !!ev.busy; if (!this.busy) this.collab.clear();   // a turn's sub-agents end with its process
+        if (!this.busy) { this.onward.idle(); this.turnMessages = []; }   // no message waits for its answer any more
         this.view.sendTabs(); this.view.sendEvent(this.id, ev); this.post({ kind: 'status', text: this.busy ? 'working' : 'ready' });
         if (!this.busy) this.needsRuleSaid();              // before what follows can start the tab's next turn
         if (!this.busy) this.view.saveName(this);          // a tab named before its first turn: the agent has a record to write the name to now
@@ -1647,13 +1736,13 @@ class Session {
           if (copying && !refused && copying.of && this.agentSessionId && this.agentSessionId !== copying.of) this.view.itemsCopied(copying.of, this.agentSessionId);
           if (this.restartWhenIdle || moved || refused || crossed) {
             const said = [typeof this.restartWhenIdle === 'string' ? this.restartWhenIdle : '', moved ? `This tab is on ${this.profileName()} from the next message; the conversation continues, the prompt cache starts over.` : ''].filter(Boolean);
-            this.restart();
+            // the conversation refused, alone: nobody picked anything, so the copy (copyRefused) has what a move would
+            if (refused && !this.restartWhenIdle && !moved && !crossed) this.letGo(); else this.restart();
             for (const text of said) this.post({ kind: 'note', text });
             if (refused) this.copyRefused({ copying, sent, moved });
             if (crossed) this.crossRefused({ sent, moved });
           }
-          // a skill pack picked during the work (setPack), the last pick, after the messages queued
-          if (this.packWhenIdle && !this.busy) { const id = this.packWhenIdle; this.packWhenIdle = null; this.switchPack(id); }
+          this.takePack();
         }
         if (!this.busy && this.kind === 'claude') this.queuedClaudeSends = new WeakMap();
         return;
@@ -1664,10 +1753,17 @@ class Session {
         if (this.kind === 'codex' && this.busy) { this.crossedTurn = true; delete this.periods[this.periods.length - 1].profile; this.view.persist(); }
         return;
       case 'model': this.ran(ev.id); this.view.sendTabs(); return;
+      case 'granted': this.grants = addGrants(this.grants, ev.updates); return;   // a rule can hold a command
+      case 'mode': this.modeSaid(ev); return;
       case 'fast': this.fastSaid(ev); return;   // Claude: how fast mode stands, a state of the tab
+      // Claude: what Claude Code says of a usage limit, and a refusal as a record (note 232), whose own words come
+      // next: the account is marked by both already, and the turn may have gone on with another (ensureAgent's emit)
+      case 'limit': if (ev.status !== 'allowed') this.post({ kind: 'status', text: 'rate limit: ' + ev.status }); return;
+      case 'refusal': return;
       case 'background': {           // what runs on between turns: a state of the tab
         this.background = Array.isArray(ev.tasks) ? ev.tasks : [];
         for (const id of this.tasksStopping) if (!this.background.some((x) => x.id === id)) this.tasksStopping.delete(id);   // stopped, or ended anyway
+        if (this.onward.wait) this.view.persist();   // a wait kept over a reload says whether that ended something
         this.view.sendTabs(); return;
       }
       case 'compacting': this.compacting = ev.on ? this.compacting || Date.now() : 0; this.view.sendTabs(); return;   // Claude compacts its context: since when, a state of the tab too
@@ -1691,8 +1787,9 @@ class Session {
         this.relogin = true;
         const why = String(ev.text || '').replace(/^Failed to authenticate:\s*/, '').split(/\.\s/)[0].replace(/\.$/, '');
         const back = this.turnText && String(this.turnText).trim() ? this.turnText : '';
-        const tail = (back ? ' The message is back in the box.' : '');
-        this.post({ kind: 'note', nid: 'claudeLogin', text: `${ran.name}'s login no longer works${why ? ': ' + why : ''}. Sign in again, then send the message again.` + tail, actions: [{ id: 'profileSignIn:' + ran.id, label: 'Sign In' }] });
+        // where the turn went on by itself (onward) the conversation has its message: it isn't asked for again
+        const again = this.onward.going ? '' : ', then send the message again', tail = (back ? ' The message is back in the box.' : '');
+        this.post({ kind: 'note', nid: 'claudeLogin', text: `${ran.name}'s login no longer works${why ? ': ' + why : ''}. Sign in again${again}.` + tail, actions: [{ id: 'profileSignIn:' + ran.id, label: 'Sign In' }] });
         if (back) this.view.deliver(this.id, back);
         return;
       }
@@ -1719,20 +1816,23 @@ class Session {
       case 'context': this.context = { percent: Math.max(0, Math.min(100, Math.round(ev.percent))), used: ev.used, max: ev.max }; this.ran(ev.model); this.view.sendTabs(); return;
       case 'responded': this.respondedAt = ev.at; this.view.sendTabs(); return;
       case 'result': {
-        if (this.kind === 'claude') this.turnText = '';   // the next turn is another message's, or none's (dequeued)
+        if (this.kind === 'claude') {
+          this.turnText = '';        // the next turn is another message's, or none's (dequeued)
+          this.stopping = false;     // nor is it the one the user stopped, with no `busy` between the two (onward)
+        }
+        this.turnMessages = this.turnMessages.filter((m) => !m.up);   // and those it took up are answered
         // the window's gateway, the company's: the walkthrough's, and the budget's (a gateway of a profile's own has neither)
         if (this.onWindowGateway() && ev.ok) gatewayAnswered();
         // the gateway budget is read after every turn's end, a refusal too: one turned away for its budget most of all
         if (this.onWindowGateway()) this.view.budget.turnEnded();
         if (typeof ev.cost === 'number') { this.costSoFar = ev.cost; this.view.persist(); }
         // what the turn carried is let go; a turn refused as another account's session delivered nothing, and it goes again
-        // with the message (copyRefused)
-        if (this.handoffSent && !this.ownerRefusal) { this.handoff = null; this.handoffSent = false; this.view.persist(); }
-        if (this.recordsSent && !this.ownerRefusal) { this.records.splice(0, this.recordsSent); this.recordsGone += this.recordsSent; this.recordsSent = 0; this.view.persist(); }
-        if (this.tldrSent && !this.ownerRefusal) { this.tldr = null; this.tldrSent = false; }   // drawn once: the next Ask draws it fresh
-        // the skill pack the turn told the agent of is what it was last told, once the turn has answered; a failed turn's
-        // telling goes again with the next message
-        if (this.packSending) { if (ev.ok && !this.ownerRefusal) { this.packTold = this.packSending; this.view.persist(); } this.packSending = null; }
+        // with the message (copyRefused), or with the next where the turn had gone on by itself (onward). The skill
+        // pack the turn told the agent of is what it was last told, once the turn has answered; a failed turn's telling
+        // goes again with the next message
+        if (this.kind === 'claude' && ownerRefused(ev)) { this.handoffSent = false; this.recordsSent = 0; this.tldrSent = false; }
+        else if (!this.ownerRefusal) this.delivered({ handoff: this.handoffSent, records: this.recordsSent, tldr: this.tldrSent, pack: ev.ok ? this.packSending : '' });
+        this.packSending = null;
         // the first turn is over: the item it read, if one, names the tab and may make it the item's chat
         if (this.itemScan) {
           const scan = this.itemScan; this.itemScan = false;
@@ -1789,7 +1889,10 @@ class Session {
       }
       case 'dequeued': {             // Claude: a turn has taken up a queued message: its words are that turn's from now, with those of any other it took up
         const h = this.started(ev.qid);
-        if (h) { this.turnText = [this.turnText, h.text].filter(Boolean).join('\n\n'); this.refusedSaid = false; }
+        if (h) {
+          this.turnText = [this.turnText, h.text].filter(Boolean).join('\n\n'); this.refusedSaid = false;
+          if (this.queuedFrom.has(h)) this.turnFrom = Math.min(this.turnFrom, this.queuedFrom.get(h));
+        }
         return;
       }
       case 'commands':
@@ -1799,11 +1902,16 @@ class Session {
         if (this.kind === 'claude') { this.packLoad = loadedPacks(ev.list, this.runPack); this.packLoadedSay(); this.view.sendTabs(); }
         return;
       case 'session': {
-        const fresh = this.agentSessionId !== ev.id, period = this.periods[this.periods.length - 1];
+        const was = this.agentSessionId, fresh = was !== ev.id, period = this.periods[this.periods.length - 1];
+        // a Claude tab's process on another conversation than the tab's: /clear started it
+        const cleared = this.kind === 'claude' && this.onward.leads(ev);
         // a copy's own id (copyRefused): the period keeps the session it copies, by which the tab is still found
         if (fresh && this.copying && this.copying.of && this.agentSessionId === this.copying.of) period.copyOf = [...(period.copyOf || []).filter((id) => id !== this.copying.of), this.copying.of];
         this.agentSessionId = ev.id; period.resume = ev.id;
-        if (fresh && this.named && (this.periods.length > 1 || this.copying)) this.unsaved = true;   // a new record after a switch, or a copy, takes the tab's name too
+        // its cost starts at 0. Behind a copy's first turn, the items' chats are still the conversation it copied, and
+        // nothing waits for the copy to answer any more
+        if (cleared) { this.costSoFar = 0; this.view.itemsCopied((this.copying && this.copying.of) || was, ev.id, 'cleared from'); this.copying = null; }
+        if (fresh && this.named && (this.periods.length > 1 || this.copying || cleared)) this.unsaved = true;   // a new record after a switch, a copy or /clear takes the tab's name too
         this.view.itemSession(this); this.view.persist(); if (fresh && this.kind === 'codex') this.view.sendTabs(); break;   // a thread to read the usage of: the footer offers its table
       }
       case 'clear': this.history = []; this.resumed = null; break;
@@ -1812,12 +1920,13 @@ class Session {
       case 'tldr':
         for (let i = this.history.length - 1; i >= 0 && this.history[i].kind !== 'user'; i--) if (this.history[i].kind === 'tldr') { this.history.splice(i, 1); break; }
         this.history.push(ev); break;
-      case 'delta': case 'tool_start': case 'stderr': case 'mode': case 'fill': break;
+      case 'delta': case 'tool_start': case 'stderr': case 'fill': break;
       case 'user': {
         const period = this.periods[this.periods.length - 1];
         if (period && !period.said) { period.said = true; this.view.persist(); }   // this stretch of the tab has words now: it is kept, and read back
       }
         if (!ev.queued) this.turnText = ev.text;   // the running turn's message: put back in the box if the agent's login or key is refused
+        else this.queuedFrom.set(ev, this.view.now());
         if (!ev.queued && this.turnSent && !this.turnSent.shown) this.turnSent.shown = ev;   // its line: those queued after it follow it (copyRefused)
         // A queued Codex message is shown when it is queued. When its turn starts, the agent reports it again: that echo is dropped.
         if (this.kind === 'codex' && !ev.queued && this.shown && this.shown[0] === ev.text) { this.shown.shift(); return; }
@@ -1839,6 +1948,36 @@ class Session {
     if (this.history.length > MAX_HISTORY) this.history.splice(0, this.history.length - MAX_HISTORY);
     this.view.sendEvent(this.id, ev);
     if (refusedLogin) this.loginRefused();
+  }
+
+  /**
+   * Claude: what an event says of the account its process runs on, which a move meanwhile isn't (note 232): a limit, a
+   * refusal, or a turn's result. An answer shows that the account has room, unless usage credits pay for it, which the
+   * process says once, as they begin to. A turn that no model answered (/context, say) shows nothing.
+   */
+  accountSaid(ev) {
+    const groups = this.view.profileGroups, id = this.ranOn, model = groups.modelOn(this, id);
+    if (ev.kind === 'limit') { this.limitLast = ev; groups.limitSaid(id, ev, { model }); return; }
+    // a sub-agent may run another model, and which one isn't said
+    if (ev.kind === 'refusal') { groups.refused(id, ev.refusal, { model: ev.sub ? '' : model }); return; }
+    if (ev.ok && !(this.limitLast && this.limitLast.credits)) for (const m of ev.models || []) groups.answered(id, { model: m, sentAt: this.turnFrom });
+    this.turnFrom = this.view.now();   // the next turn's, when Claude Code begins it by itself
+  }
+
+  /**
+   * What went once with a message, as dispatch notes it (`carried`), has got there: it goes with no other. That can be
+   * known late (onward): a conversation to hand over, or a TL;DR, that isn't the one that `went` is still to go.
+   */
+  delivered({ handoff, records, tldr, pack }, went = this) {
+    if (handoff && went.handoff === this.handoff) { this.handoff = null; this.handoffSent = false; }
+    if (records) {
+      this.records.splice(0, records); this.recordsGone += records; this.recordsSent = 0;
+      for (const m of this.turnMessages) m.carried.records = 0;   // counted: not again with a queued one that had them
+    }
+    // drawn once: the next Ask draws it fresh
+    if (tldr && went.tldr === this.tldr) { this.tldr = null; this.tldrSent = false; }
+    if (pack) this.packTold = pack;
+    if (handoff || records || pack) this.view.persist();
   }
 
   /**
@@ -1891,9 +2030,17 @@ class Session {
     if (this.agent && this.agent.ended) this.restart();
     if (this.agent) return this.agent;
     // the process's events, while it is this tab's: one let go (restart) still says it stopped once its run ends, which
-    // is not news of the process after it (a copy, started at once: copyRefused)
+    // is not news of the process after it (a copy, started at once: copyRefused). What a Claude one says of its account
+    // counts whatever becomes of the event, and comes first: the turn may go on with another by it (onward)
     let agent = null;
-    const emit = (ev) => { if (!agent || agent === this.agent) this.post(ev); };
+    const emit = (ev) => {
+      if (agent && agent !== this.agent) return;
+      if (this.kind === 'claude') {
+        if (ev.kind === 'limit' || ev.kind === 'refusal' || ev.kind === 'result') this.accountSaid(ev);
+        if (this.onward.takes(ev)) return;
+      }
+      this.post(ev);
+    };
     const resume = this.agentSessionId || undefined;
     const prog = program(this.kind);
     if (prog.from === 'none') this.post({ kind: 'error', text: MISSING[this.kind] });
@@ -1909,7 +2056,7 @@ class Session {
       const { backend, gw, pinned, headers, opts: launch } = this.claudeLaunch(), launched = { headers };
       if (baseOf(this.runPack) === 'pstack') this.pstackSheet(launch);   // before the process reads its CLAUDE.md
       this.backend = backend;   // fixed for the life of the agent process: a process cannot change how it authenticated
-      this.ranOn = this.profile;
+      this.ranOn = this.profile; this.limitLast = null;
       if (gw) {
         this.view.prices.load();   // the list prices a streamed response is priced at, for the turn's figure
         launched.gateway = gw.vars;   // fixed for the life of the process too: a change to the file restarts the tab (send)
@@ -1927,10 +2074,18 @@ class Session {
       this.search = search ? JSON.stringify(search.args) : '';   // whether this process has the tool: a change restarts it; where it works is no part of that
       // a copy of the session, its org having refused this account the session itself (copyRefused); the original stays
       const fork = !!(this.copying && resume);
+      // where the process before went by itself, else the tab's mode. In the middle of a plan that is Plan, never the
+      // looser mode first: what goes wrong must leave it asking
+      const startsIn = this.inMode ? this.inMode.mode : this.mode;
+      this.saidMode = startsIn; this.afterPlan = (this.inMode && this.inMode.from) || '';
       this.agent = new ClaudeAgent({
         search: search || undefined,
         cwd: this.workdir(), emit, resume, fork: fork || undefined, topicRule,
-        permissionMode: this.mode,
+        permissionMode: startsIn,
+        mayBypass: this.mode === 'bypassPermissions' || this.afterPlan === 'bypassPermissions' || undefined,
+        grants: this.grants || undefined,   // here, not in claudeLaunch, which a headless run beside the tab has too
+        noLimitWait: !!this.view.profileGroups.follows(this) || undefined,   // at a limit the tab goes on (onward)
+        trace: (line) => { if (!agent.givenUp) this.view.trace(`tab ${this.id.slice(0, 8)}: ${line}`); },   // else goneOf has said it
         // off a pinned gateway the subscription does not know the gateway's model names: keep the model only if the catalog has it
         model: this.processModel(pinned, launchCat) || undefined,
         effort: (!this.effortInName() && this.effort) || undefined,   // on the gateway's list the effort is in the model's name
@@ -2104,17 +2259,39 @@ class Session {
   /** A message sent while the agent is working is queued. Claude Code queues it itself; for Codex, whose SDK takes one
    * turn at a time, the queue is kept here and drained as each turn ends. */
   send(text, offered, chipIds, retryChips) {
+    const { onward } = this, { givenUp } = onward;
+    const send = (listed) => { try { return this.sendNow(text, offered, chipIds, retryChips, listed); } finally { onward.sent(); } };
+    // its turn come, the message goes, at once unless the tab first goes to another account (settleAccount). Not where
+    // the user has ended such a move since they sent it: it goes back in the box, its files still beside it
+    const turn = (listed) => {
+      if (onward.givenUp !== givenUp) { onward.late({ text: String(text || ''), images: usableImages(offered).images, chips: retryChips || [] }); return undefined; }
+      const moving = this.settleAccount();
+      return moving ? moving.then(() => send(listed)) : send(listed);
+    };
     // the file list (note 241, step 4): the search service's best files for the message, asked now and waited on for
-    // 300 ms at most. A message sent while one waits on its list goes after it, so messages reach the agent in order
+    // 300 ms at most. A message sent while one waits, on its list or for the tab to have moved, goes after it, so
+    // messages reach the agent in order
     const said = String(text || ''), want = this.wantsFileList(said);
-    if (!want && !this.sendWait) return this.sendNow(text, offered, chipIds, retryChips, null);
-    const list = want ? this.view.codeIndex.files(this.workdir(), said, 300).catch(() => null) : null;
-    const go = () => (list ? list.then((l) => this.sendNow(text, offered, chipIds, retryChips, { answer: l })) : this.sendNow(text, offered, chipIds, retryChips, null));
-    const p = (this.sendWait || Promise.resolve()).then(go, go);
+    let p;
+    if (!want && !this.sendWait) { p = turn(null); if (!p) return undefined; }
+    else {
+      const list = want ? this.view.codeIndex.files(this.workdir(), said, 300).catch(() => null) : null;
+      const go = () => (list ? list.then((l) => turn({ answer: l })) : turn(null));
+      p = (this.sendWait || Promise.resolve()).then(go, go);
+    }
     this.sendWait = p;
     const done = () => { if (this.sendWait === p) this.sendWait = null; };
     p.then(done, (e) => { done(); this.view.trace(`send of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`); });
     return undefined;
+  }
+  /**
+   * A tab that follows a group of profiles put on the account its message goes to (note 232, onward): a promise while
+   * it is on its way there, null when the message can go at once. What goes wrong is in the output, and the message
+   * goes where the tab is.
+   */
+  settleAccount() {
+    const failed = (e) => { this.view.trace(`the account for a message of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`); return null; };
+    try { const moving = this.onward.before(); return moving ? moving.catch(failed) : null; } catch (e) { return failed(e); }
   }
 
   /** Whether a message gets the file list: search on and usable here, the setting on, a message of four words or more,
@@ -2161,6 +2338,18 @@ class Session {
       if (before < MANY_IMAGES && after >= MANY_IMAGES) this.post({ kind: 'note', text: `This conversation now carries ${after} images. Past ${MANY_IMAGES}, the API refuses a conversation holding any image 2000 px or wider, which images from earlier versions of perch or from Claude Code's own reading may be. If a turn then fails with "an image could not be processed", /compact lets the earlier images go.` });
     }
     if (!text.trim() && !images.length && !picked.length) return;
+    // the running turn is on its way to another account, or every account is out (onward): the message is kept for the
+    // process there, put together now, with what stands beside it as it is written
+    if (this.onward.keeps()) {
+      const composed = this.compose(text, images, picked, listed), qid = randomUUID();
+      if (!composed) return;
+      const line = this.showWaiting(qid, composed);
+      if (composed.chips.length) this.queuedClaudeSends.set(line, { text, chips: composed.chips });
+      const message = { qid, composed };
+      this.onward.changes((queue) => [...queue, message]);
+      this.onward.typed(message);
+      return;
+    }
     // a tab on a way whose profile could not be made (the list can't be read or written): made now, which the tab takes;
     // else the message waits, with what to do (R20)
     if (this.wayWanted) {
@@ -2191,27 +2380,13 @@ class Session {
       this.view.openProfiles(this);
       return;
     }
-    // Claude Code refused the login its process holds: the next message gets a fresh process, which reads the login there now
-    if (this.kind === 'claude' && this.relogin && this.agent && !this.busy) { this.relogin = false; this.restart(); }
-    // the machine's gateway pin came or went since this process started (pinChanged): the message goes to a new one, which
-    // has the settings that keep a tab off the gateway where it is
-    if (this.kind === 'claude' && this.agent && !this.busy && !this.onGateway() && this.pinChanged()) {
+    // the tab's process holds what is no more so (outdated): the message goes to a new one. What ran in the background
+    // ends with the old one, as with a switch of skill pack
+    const old = this.outdated();
+    if (old) {
+      const background = old.tellsWork && (this.background || []).length > 0;
       this.restart();
-      this.post({ kind: 'note', text: 'Claude Code\'s gateway settings changed, so this tab restarts on its own backend; the conversation continues, the prompt cache starts over.' });
-    }
-    // the gateway's file has a key, address or model name this process was not started with (gatewayChanged), an API key's
-    // another key (keyChanged), ~/.claude/settings.json other models for Bedrock (namesChanged), or this tab's requests
-    // would carry others of the machine's own headers (headersChanged): the message goes to a new one, which has things as
-    // they are. What ran in the background ends with the old one, as with a switch of skill pack
-    const changed = this.busy ? '' : this.gatewayChanged();
-    const why = changed ? `The gateway's ${changed} changed, so this tab restarts on ${changed === 'key' ? 'the new one' : 'them'}`
-      : !this.busy && this.keyChanged() ? 'The API key changed, so this tab restarts on the new one'
-      : !this.busy && this.namesChanged() ? 'The settings for Bedrock in ~/.claude/settings.json changed, so this tab restarts'
-      : !this.busy && this.headersChanged() ? 'The request headers for this tab (ANTHROPIC_CUSTOM_HEADERS) changed, so this tab restarts' : '';
-    if (why) {
-      const background = (this.background || []).length > 0;
-      this.restart();
-      this.post({ kind: 'note', text: `${why}; the conversation continues, the prompt cache starts over.` });
+      if (old.note) this.post({ kind: 'note', text: old.note });
       if (background) this.post({ kind: 'note', text: 'The work this chat left running in the background was ended by the restart.' });
     }
     // a process is to start (and its topic's run beside it): what may hold it (claudeStartHeld) keeps the message
@@ -2235,23 +2410,43 @@ class Session {
       if (!this.profileOf()) { this.profileGone(); hold(); return; }
     }
     if (!this.busy) this.markPeriod();
-    this.view.nameTopic(this, text).catch((e) => this.view.trace(`topic of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`));   // in the background: the turn does not wait for it
-    const agent = this.ensureAgent();
-    const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
-    const carried = this.carry();
-    // and the sentences kept for the record since the last message (noteMerged), ahead of the message, which stays as typed.
-    // A slash command goes as typed, or it would not be run: the sentences wait for the message after it
-    const noted = this.records.length && !this.recordsSent && !skillOfSlash(text) ? this.records.join(' ') + '\n\n' : '';
-    if (noted) this.recordsSent = this.records.length;
-    // then the TL;DR Ask drew (note 630), as a marked block, once: nothing of it went before he wrote. A slash
-    // command goes without it, as without the sentences
-    const tldr = this.tldr && !this.tldrSent && !skillOfSlash(text) ? ItemLines.blockOf(this.tldr) + '\n\n' : '';
-    if (tldr) this.tldrSent = true;
-    const lead = carried + noted + tldr + text;
+    this.askTopic(text);
+    // before the message is put together: a conversation that went to a process now ended goes ahead of this one again
+    this.ensureAgent();
+    const composed = this.compose(text, images, picked, listed);
+    if (composed) this.dispatch(composed);
+  }
+  /** What the tab is about, asked with message `text`: in the background, the turn doesn't wait for it. */
+  askTopic(text) { this.view.nameTopic(this, text).catch((e) => this.view.trace(`topic of tab ${this.id.slice(0, 8)}: ${(e && e.message) || e}`)); }
+  /** The bubble of a message that waits in the tab (queue), as the agent gives that of one waiting there: its line. */
+  showWaiting(qid, { text, images, tag, files }) {
+    const thumbs = images.map((i) => i.thumb);
+    const line = Object.assign({ kind: 'user', text, queued: true, qid }, images.length ? { images: images.length } : {}, thumbs.some(Boolean) ? { thumbs } : {}, tag ? { tag } : {}, files.length ? { files } : {});
+    this.post(line);
+    return line;
+  }
+
+  /**
+   * What the user wrote and what goes with it, read now, as one message (note 232): it may go later, or more than once.
+   * The files it takes are gone from the tab. It is plain data, which a file can keep. null, once that is said, when
+   * nothing is left to send.
+   * @param {string} text
+   * @param {{ mime: string, data: string, thumb: string }[]} images  usableImages' pictures
+   * @param {{ id: string, path: string, dir: boolean }[]} picked  the tab's files to go with it
+   * @param {{ answer: object|null }|null} listed  what the search service answered, for one that gets the file list
+   * @returns {{ text: string, images: object[], chips: object[], body: string, tag: string, files: string[],
+   *   front: string|null, own: boolean }|null}  `chips`: the files as picked; `body`: the text, and the blocks behind
+   *   it; `tag`, `files`: what the transcript shows beside the text; `front`: the file in front; `own`: whether it is
+   *   one of Claude Code's own commands
+   */
+  compose(text, images, picked, listed) {
     // IDE context is read now, when the message is written, not later when a queued message starts. One of Claude Code's
     // own commands goes without it: they take what follows the name as their argument, and a /rename sent with the context
     // made the block the session's name (Sean, 2026-12-01). A skill started by its slash command gets it, as a message does.
-    const own = this.kind === 'claude' && builtinCommand(skillOfSlash(lead), this.view.commands.claude);
+    // Behind a conversation yet to be handed over (carry) it is none: Claude Code runs only what a message starts with
+    // (that goes ahead of the next message; one kept for the next process, onward, goes behind another)
+    const behind = !!this.handoff && !this.handoffSent && !this.onward.keeps();
+    const own = this.kind === 'claude' && !behind && builtinCommand(skillOfSlash(text), this.view.commands.claude);
     const ctx = this.ide && !own ? ideContext(this.workdir()) : null;
     // one line in the output for each message sent with IDE context on, so a message that went without it says why
     if (this.ide) this.view.trace(`ide context: ${ctx ? ctx.what : own ? "none (one of Claude Code's own commands)" : `none (${ideNothing()})`}`);
@@ -2264,38 +2459,76 @@ class Session {
     if (fl) this.view.trace(`file list: ${fl.none ? `none (${fl.none})` : `${fl.tag}, top score ${fl.top}`}`);
     const list = fl && !fl.none ? fl : null;
     const tags = [files ? files.tag : '', ctx ? ctx.tag : '', list ? list.tag : ''].filter(Boolean);
-    const body = lead + (files ? files.block : '') + (ctx ? ctx.block : '') + (list ? list.block : '');
-    const shown = Object.assign({ text, tag: tags.length ? tags.join(' · ') : undefined }, list ? { files: list.files } : {});
-    if (!body.trim() && !sent.length) { this.post({ kind: 'note', text: `${files.missing} file${files.missing > 1 ? 's' : ''} not found, so nothing was sent` }); return; }
+    const body = text + (files ? files.block : '') + (ctx ? ctx.block : '') + (list ? list.block : '');
+    if (!body.trim() && !images.length) {
+      if (files) this.post({ kind: 'note', text: `${files.missing} file${files.missing > 1 ? 's' : ''} not found, so nothing was sent` });
+      return null;
+    }
+    return { text, images, chips: files ? picked : [], body, tag: tags.join(' · '), files: list ? list.files : [], front: (ctx && ctx.file) || null, own };
+  }
+
+  /**
+   * A message that compose put together goes to the tab's agent, which its caller has seen to: what goes ahead of it
+   * once, the message, and what the agent is told behind it. A Claude tab keeps it till a turn has answered it
+   * (turnMessages).
+   * @param {{ qid?: string, unseen?: boolean, entry?: object }} [o]  `qid`, `unseen`: as ClaudeAgent.send takes them;
+   *   `entry`: what the tab keeps of the message already, for one that goes again
+   */
+  dispatch(composed, { qid, unseen, entry } = {}) {
+    const { agent } = this, { text, images } = composed;
+    const thumbs = images.map((i) => i.thumb), sent = images.map((i) => ({ mime: i.mime, data: i.data }));
+    const carried = this.carry();
+    // and the sentences kept for the record since the last message (noteMerged), ahead of the message, which stays as typed.
+    // A slash command goes as typed, or it would not be run: the sentences wait for the message after it
+    const noted = this.records.length && !this.recordsSent && !skillOfSlash(text) ? this.records.join(' ') + '\n\n' : '';
+    if (noted) this.recordsSent = this.records.length;
+    // then the TL;DR Ask drew (note 630), as a marked block, once: nothing of it went before he wrote. A slash
+    // command goes without it, as without the sentences
+    const tldr = this.tldr && !this.tldrSent && !skillOfSlash(text) ? ItemLines.blockOf(this.tldr) + '\n\n' : '';
+    if (tldr) this.tldrSent = true;
+    const shown = Object.assign({ text, tag: composed.tag || undefined }, composed.files.length ? { files: composed.files } : {});
     // and, last, the agent told of its skill pack (note 251), never shown: a queued Codex message is told as its turn starts.
     // Only a message that goes is told: one with nothing to send carries no rules, and leaves no switch being told
-    const tell = this.kind === 'codex' && this.busy ? '' : this.packTell(text, own);
-    const full = body + tell;
+    const tell = this.kind === 'codex' && this.busy ? '' : this.packTell(text, composed.own);
+    const full = carried + noted + tldr + composed.body + tell;
     // an item's new chat has its first message: from here on it is made as any chat is, recorded once it has a session id
     if (this.itemWaiting) { this.itemWaiting = false; this.view.persist(); }
     // a plain Claude tab's first turn is watched for the item it reads (note 224, "A tab that read an item"): the files its
     // main conversation Reads, and the file in front as it was sent. Only the first turn: false once it is over
     if (this.kind === 'claude' && !this.agentSessionId && !this.itemKey && !this.named && this.itemScan === undefined) {
-      this.itemScan = { reads: [], front: (ctx && ctx.file) || null };
+      this.itemScan = { reads: [], front: composed.front };
     }
     // a workflow skill the user starts with its slash command: Claude Code runs it only when what is sent starts with it
     if (this.kind === 'claude') { const sk = skillOfSlash(full); this.setPhase(resolveSkill(sk, this.view.commands.claude), sk ? full.slice(sk.length + 1) : ''); }
     // the turn's message, as typed: sent again, to a copy (copyRefused) or a new thread (crossRefused), if refused
-    const message = { text, offered: images, chips: files ? picked : [] };
+    const message = { text, offered: images, chips: composed.chips };
     if (!this.busy) this.turnSent = message;
     if (this.kind !== 'codex') {
-      if (sent.length) this.thumbs.push(thumbs);
-      const at = this.history.length;
-      agent.send(full, sent, shown);
-      // ClaudeAgent.send reports the queued user message synchronously, with no attachment paths in the event.
-      const queued = this.history[at];
-      if (message.chips.length && queued && queued.kind === 'user' && queued.queued) this.queuedClaudeSends.set(queued, { text, chips: message.chips });
+      if (sent.length && !unseen) this.thumbs.push(thumbs);   // unseen, it gets no bubble for them to join
+      // one that goes again, or was kept (onward), goes out now, whenever it was typed: accountSaid goes by that
+      const waits = unseen && qid ? this.history.find((h) => h.kind === 'user' && h.qid === qid) : null;
+      if (waits) this.queuedFrom.set(waits, this.view.now());
+      // its entry, made before it goes: whether a turn has it from the start goes by whether one ran till now, and the
+      // agent says that one does as it is given the message
+      entry = Object.assign(entry || { composed, qid: '', ids: [] }, qid ? { qid } : {}, {
+        carried: { handoff: !!carried, records: noted ? this.recordsSent : 0, tldr: !!tldr, pack: tell ? this.packSending : '' },
+        went: { handoff: this.handoff, tldr: this.tldr }, up: !qid && !this.busy,
+      });
+      if (!this.turnMessages.includes(entry)) this.turnMessages.push(entry);
+      entry.ids.push(agent.send(full, sent, shown, { qid, unseen }));
+      // ClaudeAgent.send reports the queued user message synchronously, with no attachment paths in the event. Its line
+      // is the user's last: its place isn't known before, as a long tab drops old lines for new ones (MAX_HISTORY)
+      const queued = unseen ? null : [...this.history].reverse().find((h) => h.kind === 'user');
+      if (queued && queued.queued) {
+        entry.qid = queued.qid;
+        if (message.chips.length) this.queuedClaudeSends.set(queued, { text, chips: message.chips });
+      }
       return;
     }
     if (this.busy) {
       const qid = require('crypto').randomUUID();
       this.queue.push({ qid, text: full, shown, images: sent, message }); (this.shown = this.shown || []).push(text);
-      this.post(Object.assign({ kind: 'user', text, queued: true, qid }, sent.length ? { images: sent.length } : {}, thumbs.some(Boolean) ? { thumbs } : {}, shown.tag ? { tag: shown.tag } : {}, shown.files ? { files: shown.files } : {}));
+      this.showWaiting(qid, composed);
       this.view.sendTabs();          // the queue count is part of the tab
       return;
     }
@@ -2412,12 +2645,13 @@ class Session {
   }
   /**
    * A pick of a profile listed nowhere now (removed in another window as the list was open, say): said. Within the
-   * vendor the tab stays where it is; a switch has gone on where it would with none picked (R31): `moved`.
+   * vendor the tab stays where it is; a switch has gone on where it would with none picked (R31): `moved`. `what`: a
+   * group of them, picked by its row (follow).
    */
-  pickGone(moved) {
+  pickGone(moved, what = 'profile') {
     const p = this.profileOf();
     const where = p ? (moved ? `is on ${p.name} instead` : `stays on ${p.name}`) : moved ? 'has no profile instead' : 'stays where it is';
-    this.post({ kind: 'note', text: `The profile picked is gone (removed in another window, say), so this tab ${where}. Pick another in the footer.` });
+    this.post({ kind: 'note', text: `The ${what} picked is gone (removed in another window, say), so this tab ${where}. Pick another in the footer.` });
   }
 
   setIde(on) { this.ide = !!on; this.view.persist(); }
@@ -2476,24 +2710,31 @@ class Session {
     for (const h of behind) if (h.queued && h.qid) this.gone(h.qid, true);
     const queued = behind.map((h) => this.queuedClaudeSends.get(h) || h)
       .filter((m) => String(m.text || '').trim() || (m.chips && m.chips.length));
-    // a copy refused: the tab goes back on the session it copied, no copy of it now
-    if (copying) {
-      const period = this.periods[this.periods.length - 1];
-      if (period.copyOf) { period.copyOf = period.copyOf.filter((id) => id !== copying.of); if (!period.copyOf.length) delete period.copyOf; }
-      this.agentSessionId = copying.of || null; period.resume = this.agentSessionId; this.view.persist();
-    }
+    if (copying) this.leaveCopy(copying);
     if (moved) { this.putBack([sent, ...queued]); return; }
-    const p = this.profileOf(), name = p ? p.name : 'Claude';
     if (copying) {
-      this.post({ kind: 'note', text: `${name} refused a copy of this conversation too, so nothing was sent.` });
+      this.noCopy();
       this.putBack([sent, ...queued]);
       return;
     }
-    this.copying = { of: this.agentSessionId || '' };
-    this.post({ kind: 'note', text: `${name} can't continue another account's conversation, so this tab continues a copy of it.` + (queued.length ? ` ${queued.length > 1 ? 'The queued messages are' : 'The queued message is'} back in the box.` : '') });
+    this.goOnInCopy(queued.length ? ` ${queued.length > 1 ? 'The queued messages are' : 'The queued message is'} back in the box.` : '');
     this.putBack(queued);
     if (sent) this.send(sent.text, sent.offered, undefined, sent.chips);
   }
+  // the steps of it that a turn which went on by itself takes too (onward), where the file says what goes again
+  /** The tab's next process resumes a copy of its session, which is said, with `more` behind it. */
+  goOnInCopy(more = '') {
+    this.copying = { of: this.agentSessionId || '' };
+    this.post({ kind: 'note', text: `${this.claudeName()} can't continue another account's conversation, so this tab continues a copy of it.${more}` });
+  }
+  /** A copy refused: the tab goes back on the session it copied, no copy of it now. */
+  leaveCopy({ of }) {
+    const period = this.periods[this.periods.length - 1];
+    if (period.copyOf) { period.copyOf = period.copyOf.filter((id) => id !== of); if (!period.copyOf.length) delete period.copyOf; }
+    this.agentSessionId = of || null; period.resume = this.agentSessionId; this.view.persist();
+  }
+  noCopy() { this.post({ kind: 'note', text: `${this.claudeName()} refused a copy of this conversation too, so nothing was sent.` }); }
+  claudeName() { const p = this.profileOf(); return p ? p.name : 'Claude'; }
 
   /**
    * A Codex turn has ended refused by its provider, which can't read the thread's reasoning (crossed): the thread was made
@@ -2592,6 +2833,9 @@ class Session {
    */
   started(qid, tell = true) {
     if (!qid) return undefined;
+    // a turn has it, by its id alone: its bubble has none once a × came too late (late). Of some only their
+    // conversation's file can say so (onward): those stay among the turn's messages till that is asked
+    for (const m of this.turnMessages) if (m.qid === qid && !this.onward.unsettled(m)) m.up = true;
     const h = this.history.find((x) => x.kind === 'user' && x.qid === qid);
     if (h) { h.queued = false; h.dequeued = true; delete h.qid; }
     if (tell) this.view.sendEvent(this.id, { kind: 'dequeued', qid });
@@ -2600,35 +2844,51 @@ class Session {
   /** A queued message is gone, taken back or dropped with a stopped turn: from the page, and from what is replayed. */
   gone(qid, quiet) {
     if (!qid) return;
+    this.turnMessages = this.turnMessages.filter((m) => m.qid !== qid);   // its process hasn't got it either
     const i = this.history.findIndex((x) => x.kind === 'user' && x.qid === qid);
     if (i >= 0) this.history.splice(i, 1);
     this.view.sendEvent(this.id, Object.assign({ kind: 'unqueued', qid, ok: true }, quiet ? { quiet: true } : {}));
   }
+  /** A queued message was taken back too late (`why`: 'taken', a turn has it, or 'unsupported'): its bubble says so. */
+  late(qid, why = 'taken') {
+    if (why === 'taken') this.started(qid, false);
+    this.view.sendEvent(this.id, { kind: 'unqueued', qid, ok: false, why });
+  }
   /**
-   * Take a queued message back, at the user's word (the x on its bubble): a Codex one from perch's own queue, a Claude one
-   * from Claude Code's (src/claudeAgent.js, unqueue). One a turn has taken up already cannot be.
+   * Claude: which of `ids`, as agent.send gave them, the file of conversation `id` names as taken up
+   * (sessionStore.claudeHolds). The accounts of a group share their conversations, so it is the same file on each.
+   * @returns {Promise<Set<string>>}
+   */
+  holds(ids, id) { return claudeHolds(id, ids, { dir: this.workdir() }); }
+  /**
+   * Take a queued message back, at the user's word (the x on its bubble): one that waits in the tab itself from there
+   * (a Codex one, or a Claude one kept for the next process), else a Claude one from Claude Code's queue
+   * (src/claudeAgent.js, unqueue). One a turn has taken up already cannot be. Where that is the conversation's file to
+   * say (onward), as its turn goes on with another account, the page is told once it has.
    */
   async unqueue(qid) {
     if (!qid) return;
+    const m = this.onward.message(qid);
+    if (m && !m.recall) { m.recall = 'asked'; this.onward.keep(); }   // at once: a move that begins before the answer goes by it
     let r = { ok: false, why: 'taken' };
-    if (this.kind === 'codex') {
-      const i = this.queue.findIndex((q) => q.qid === qid);
-      if (i >= 0) {
-        // its echo, which would have been dropped when it started: the echoes wait in the queue's order, behind at most one
-        // of a message that has just started and not yet echoed, so its place there is known, whatever the words
-        const shown = this.shown || [], at = shown.length - this.queue.length + i;
-        const [q] = this.queue.splice(i, 1);
-        if (at >= 0 && shown[at] === q.shown.text) shown.splice(at, 1); else { const k = shown.indexOf(q.shown.text); if (k >= 0) shown.splice(k, 1); }
-        r = { ok: true };
-      }
-    } else if (this.agent && typeof this.agent.unqueue === 'function') {
+    const i = this.queue.findIndex((q) => q.qid === qid);
+    if (i >= 0) {
+      // Codex: its echo, which would have been dropped when it started: the echoes wait in the queue's order, behind at
+      // most one of a message that has just started and not yet echoed, so its place there is known, whatever the words
+      const shown = this.shown || [], at = shown.length - this.queue.length + i;
+      const q = this.queue[i];
+      if (this.kind === 'claude') this.onward.changes((queue) => queue.filter((x) => x !== q)); else this.queue.splice(i, 1);
+      if (this.kind === 'codex') { if (at >= 0 && shown[at] === q.shown.text) shown.splice(at, 1); else { const k = shown.indexOf(q.shown.text); if (k >= 0) shown.splice(k, 1); } }
+      r = { ok: true };
+    } else if (this.kind === 'claude' && this.agent && typeof this.agent.unqueue === 'function' && !this.onward.keeps()) {
       try { r = await this.agent.unqueue(qid); } catch (_) { r = { ok: false, why: 'unsupported' }; }
     }
-    if (r.ok) this.gone(qid);
-    else {
-      if (r.why === 'taken') this.started(qid, false);
-      this.view.sendEvent(this.id, { kind: 'unqueued', qid, ok: false, why: r.why || 'taken' });
+    if (m) {
+      // the file has said it by now, and the page knows; or it is still to
+      if (m.recall !== 'asked' || (!r.ok && this.onward.unsettled(m))) return;
+      m.recall = r.ok ? 'gone' : r.why === 'unsupported' ? '' : 'late';   // '': it runs, as the page is told
     }
+    if (r.ok) this.gone(qid); else this.late(qid, r.why || 'taken');
     this.view.sendTabs();          // the queue count is part of the tab
   }
 
@@ -2644,18 +2904,31 @@ class Session {
 
   /**
    * Put this tab on profile `id`, one of its vendor's (the other vendor's is a switch: switchVendor), or '' for none,
-   * which runs on the machine's own settings (R14, R22). A Claude tab's model and effort become those it had there
-   * (settleBackend). A running process can't change how it authenticates, so it ends (after the current turn, if one is
-   * running) and the next message resumes the session there; a process already running where it is asked to go stays,
-   * and a move it was to make after the turn is called off. A Codex thread can't cross between OpenAI and Bedrock: a
-   * pick across them moves the same way, and the next message hands the thread over as text, to a new one (codexTurn,
-   * R32). Returns whether the tab is on it now.
+   * which runs on the machine's own settings (R14, R22). A Claude tab's model and effort become that profile's, or its
+   * group's for a tab that follows one (settleBackend). A running process can't change how it authenticates, so it ends
+   * (after the current turn, if one is running) and the next message resumes the session there; a process already
+   * running where it is asked to go stays, and a move it was to make after the turn is called off. A Codex thread can't
+   * cross between OpenAI and Bedrock: a pick across them moves the same way, and the next message hands the thread over
+   * as text, to a new one (codexTurn, R32). `alone`: whether the tab is set to that account of a group (note 232); not
+   * given, it stays as it is where the tab is on `id` already, and anywhere else the tab follows the group. A turn on
+   * its way to another account of the group (onward) goes on only where the group itself was picked (`alone` false):
+   * else it is over, and the tab is where the user put it, also where it was going. Returns whether the tab is on it
+   * now.
    */
-  setProfile(id) {
+  setProfile(id, { alone } = {}) {
     if (typeof id !== 'string') return false;
     const p = id ? this.view.profileOf(id) : null;
     if (id && !(p && p.vendor === this.kind)) return false;   // listed nowhere, or another vendor's
-    if (id === this.profile && !this.wayWanted) return true;
+    const ended = alone !== false && this.onward.stop();
+    if (alone !== false) this.onward.cancel();   // a wait ends before the pick's own steps
+    const here = id === this.profile && !this.wayWanted, was = this.alone;
+    const moved = () => this.post({ kind: 'note', text: `This tab is on ${this.profileName()} from the next message; the conversation continues, the prompt cache starts over.` });
+    this.alone = alone === undefined ? here && was : alone;
+    if (here) {
+      if (this.alone !== was) { this.view.persist(); this.view.sendTabs(); }
+      if (ended) { this.dropGrants(); moved(); }
+      return true;
+    }
     this.profile = id; this.wayWanted = '';
     this.settleBackend();                // the model and effort it had there, which the pill then shows
     // fast mode does not go with the tab to another account, nor is it back when the tab is: it is turned on again there.
@@ -2665,7 +2938,7 @@ class Session {
     this.view.persist();
     // no process to move: none is restarted, so a copy waiting for the next message, which was for the profile left
     // (copyRefused), is let go here
-    if (!this.agent) { this.copying = null; this.view.sendTabs(); return true; }
+    if (!this.agent) { this.copying = null; this.dropGrants(); this.view.sendTabs(); if (ended) moved(); return true; }
     // back where its process runs: no move, and one announced for after the turn is called off (a restart asked for
     // otherwise still waits for it)
     const stays = this.runsOn(id), calledOff = stays && this.moveWhenIdle, name = this.profileName();
@@ -2673,8 +2946,35 @@ class Session {
     this.view.sendTabs();                // the pick shows at once, whether or not the process has moved yet (once it is known: leaving)
     if (calledOff) this.post({ kind: 'note', text: `This tab stays on ${name} after the current turn.` });
     else if (this.moveWhenIdle) this.post({ kind: 'note', text: `This tab moves to ${name} after the current turn; the conversation continues, the prompt cache starts over.` });
-    else if (!stays) { this.restart(); this.post({ kind: 'note', text: `This tab is on ${name} from the next message; the conversation continues, the prompt cache starts over.` }); }
+    else if (!stays) { this.restart(); moved(); }
     return true;
+  }
+  /**
+   * The row of group `key` picked (note 232): the tab follows it. On an account of it, the tab stays there until its
+   * next message (onward), and a move to another of its accounts, picked for the turn's end, is called off. From any
+   * other profile it is a pick by hand, of the account a message would go to on the model the tab will have there. A
+   * group that is gone is said. Returns whether the tab follows it now.
+   */
+  follow(key) {
+    const groups = this.view.profileGroups, group = groups.named(key);
+    if (!group) { this.pickGone(false, 'group'); return false; }
+    if (!group.ids.includes(this.profile)) {
+      const had = this.choiceOn(group.ids[0], false);
+      return this.setProfile(groups.startsOn(group, had ? had.model : ''));
+    }
+    return this.setProfile(this.moveWhenIdle && group.ids.includes(this.ranOn) ? this.ranOn : this.profile, { alone: false });
+  }
+  /**
+   * This tab put on account `id` of the group it follows, as its message is to go there (onward): with the model and
+   * effort it has, unlike a pick by hand, but without fast mode, as with one. Nothing is said, and its process, which
+   * can't change account, is its caller's to let go (letGo).
+   */
+  moveTo(id) {
+    this.profile = this.chosenOn = id;
+    this.groupChoice();
+    if (this.fast) { this.fast = false; this.tellFast(); }
+    this.packCheck(true);
+    this.view.persist(); this.view.sendTabs();
   }
   /** Where this tab's next process runs, by name: its profile's, else the machine's own settings (Claude's backend, as the meter names it). */
   profileName() {
@@ -2695,10 +2995,23 @@ class Session {
   /** The profile a Claude tab's model and effort are for: its own, '' for none; '' for Codex. */
   backendKey() { return this.kind === 'claude' ? this.profile : ''; }
   /**
-   * A Claude tab on another profile than its model and effort were chosen for takes what it last had there; on a profile
-   * it was never on, what was last chosen there in any tab; else that profile's default model at its default effort
-   * (Sean, 2026-11-29). What it had where it was is kept for its return. With no profile it keeps what it has. Returns
-   * whether the model and effort changed.
+   * The model and effort a tab takes on Claude profile `id`, or null for none: what it last had there, else what was
+   * last chosen there in any tab. A tab that follows a group (`alone` false) has one for all its accounts, though one
+   * may have been chosen on some of them only: what it had on the first of them, in the group's order, where it had
+   * one, else what was last chosen on the first that has a choice. There the default at its default effort is no "one":
+   * it is what a tab has on an account nothing was chosen on, and would hide a choice on the next.
+   */
+  choiceOn(id, alone = this.alone) {
+    const group = this.view.profileGroups.follows({ kind: 'claude', profile: id, alone });
+    const ids = group ? group.ids : [id], first = (of) => ids.map(of).find(Boolean);
+    const had = (x) => { const c = choiceOf(this.perBackend[x]); return c && (!group || c.model || c.effort) ? c : null; };
+    return first(had) || first((x) => this.view.lastChoice(x)) || null;
+  }
+  /**
+   * A Claude tab on another profile than its model and effort were chosen for takes those of that one (choiceOn); with
+   * none, that profile's default model at its default effort (Sean, 2026-11-29). What it had where it was is kept for
+   * its return. Back where its process still runs, a move called off, what it had there comes first, the default too:
+   * the process goes on with it. With no profile it keeps what it has. Returns whether the model and effort changed.
    */
   settleBackend() {
     const to = this.backendKey();
@@ -2706,15 +3019,29 @@ class Session {
     if (this.chosenOn) this.perBackend[this.chosenOn] = { model: this.model, effort: this.effort };
     this.chosenOn = to;
     if (!to) return false;
-    const next = choiceOf(this.perBackend[to]) || this.view.lastChoice(to) || { model: '', effort: '' };
+    const kept = this.agent && this.ranOn === to ? choiceOf(this.perBackend[to]) : null;
+    const next = kept || this.choiceOn(to) || { model: '', effort: '' };
     this.model = next.model; this.effort = next.effort;
     return true;
   }
-  /** A model or effort chosen in a Claude tab: the choice for the profile it is on, which a tab new to that profile takes. */
+  /**
+   * A model or effort chosen in a Claude tab: the choice for the profile it is on, or for each account of the group it
+   * follows, which a tab new to that profile takes.
+   */
   noteChoice() {
     if (this.kind !== 'claude') return;
     this.chosenOn = this.backendKey();
-    this.view.noteChoice(this.chosenOn, this.model, this.effort);
+    for (const id of this.groupChoice() || [this.chosenOn]) this.view.noteChoice(id, this.model, this.effort);
+  }
+  /**
+   * The accounts of the group this tab follows, null for none: its model and effort are for all of them (note 232), so
+   * what it had on one of them before is let go, which a pick of that account would bring back.
+   */
+  groupChoice() {
+    const group = this.view.profileGroups.follows(this);
+    if (!group) return null;
+    for (const id of group.ids) delete this.perBackend[id];
+    return group.ids;
   }
 
   /** @param {Record<string,string>} [answers]  for a question: each question's answer, by the question's text */
@@ -2755,10 +3082,40 @@ class Session {
   setMode(value) {
     if (!MODES[this.kind].includes(value)) return;
     this.mode = value;
+    this.inMode = null; this.afterPlan = '';   // a pick comes before wherever the process went
     this.view.persist();
     if (!this.agent) return;
     if (this.kind === 'claude') this.agent.setPermissionMode(value);
     else this.agent.setSandboxMode(value);                            // Codex: from the next turn
+  }
+
+  /**
+   * The Claude process says its mode: `changed` for a change of it, else the one a turn starts with, which is no change
+   * (an account without Auto, or whose admin blocks Bypass, starts in default, and the next may have them). Where it
+   * goes by itself is kept for the next process (note 232); what it says of a pick is the tab's own mode, and does no
+   * harm kept.
+   */
+  modeSaid({ mode, changed }) {
+    const was = this.saidMode, known = (m) => MODES.claude.includes(m);
+    this.saidMode = mode;
+    if (!changed || mode === was) return;
+    const afterPlan = this.afterPlan;
+    this.afterPlan = '';               // for the one plan the process was started in
+    if (mode === 'plan') {
+      // `was`, where approval brings this process back, is not where the next goes on (`from`) when the account lacks
+      // the tab's mode, or refused the last pick
+      const next = this.inMode ? this.inMode.mode : this.mode;
+      this.inMode = { mode, was, from: next !== 'plan' ? next : known(was) ? was : 'default' };
+    } else if (was === 'plan' && afterPlan && mode === 'default') {
+      // a plan it was started in goes to default on approval: it is told the mode to go on in. Noted also when it
+      // refuses, as this account may lack the mode and the next may not
+      if (afterPlan !== 'default') this.agent.setPermissionMode(afterPlan);
+      this.inMode = { mode: afterPlan };
+    } else if (was === 'plan' && !afterPlan && this.inMode && mode === this.inMode.was) {
+      this.inMode = { mode: this.inMode.from };
+    // every other change is noted, `default` too: it can be a pick of Ask whose word comes behind that of the pick
+    // before it, or of an Always. But from Auto under an Auto footer, Claude Code has left it by itself
+    } else if (known(mode) && !(was === 'auto' && mode === 'default' && this.mode === 'auto')) this.inMode = { mode };
   }
 
   /** A gateway model whose effort is part of its name (`opus-high`), as the gateway's own list names them. */
@@ -2810,7 +3167,7 @@ class Session {
     if (!this.allowedModels().includes(value)) return;
     const hadFast = this.fast;
     this.model = value;
-    this.forgetRunning();
+    this.forgetRunning(); this.onward.modelPicked();
     // the new model may not accept the current effort. Default in a running Claude session is whatever Claude says it now
     // runs, so the effort is checked when it says (ran)
     const effortReset = !(value === '' && this.agent && !this.leaving() && this.kind === 'claude' && !this.onGateway()) && this.reconcile(true);
@@ -2821,6 +3178,7 @@ class Session {
     this.tellChoice({ model: true, effort: effortReset });
     // after the model: kept, it is asked again for that model; gone, it is told off, and that is said while a turn runs
     if (hadFast && this.fast) this.tellFast(); else if (hadFast) this.fastGone();
+    this.onward.look();                      // an account may have room for this one
   }
 
   /**
@@ -2838,7 +3196,7 @@ class Session {
     // moved: to another model, or back to its own from one the session runs in its place (Claude Code moved it there,
     // or says it runs another), which is asked for again
     const moved = model !== this.model || !!this.swap || !!this.offModel(), effortWas = this.effort, fastWas = this.fast;
-    if (moved) { this.model = model; this.forgetRunning(); }
+    if (moved) { this.model = model; this.forgetRunning(); this.onward.modelPicked(); }
     this.effort = o.efforts.includes(effort) ? effort : '';
     this.settlePickedFast();
     this.renameDivider();                    // after a switch, with nothing said yet: the divider names the model picked
@@ -2846,6 +3204,7 @@ class Session {
     this.view.persist();
     this.tellChoice({ model: moved, effort: moved || this.effort !== effortWas });
     if (fastWas && !this.fast) this.fastGone(); else if (fastWas && moved) this.tellFast();
+    this.onward.look();                      // an account may have room for this one
   }
 
   /**
@@ -2870,8 +3229,11 @@ class Session {
     this.view.sendTabs();
   }
 
-  /** Stops the current turn and drops anything queued behind it. */
-  interrupt() { if (!this.agent) return; if (this.queue.length) { this.post({ kind: 'note', text: `${this.queue.length} queued message${this.queue.length > 1 ? 's' : ''} dropped` }); for (const q of this.queue) this.gone(q.qid, true); this.queue = []; this.shown = []; this.view.sendTabs(); } this.stopping = true; this.agent.interrupt(); }
+  /**
+   * Stops the current turn, or its move to another account or its wait for one (onward), and drops anything Codex has
+   * queued behind it.
+   */
+  interrupt() { const { busy } = this; if (this.onward.stop() || (this.onward.cancel() && !busy) || !this.agent) return; if (this.kind === 'codex' && this.queue.length) { this.post({ kind: 'note', text: `${this.queue.length} queued message${this.queue.length > 1 ? 's' : ''} dropped` }); for (const q of this.queue) this.gone(q.qid, true); this.queue = []; this.shown = []; this.view.sendTabs(); } this.stopping = true; this.agent.interrupt(); }
   lastAnswer() { return this.agent ? this.agent.lastAnswer : ''; }
   /**
    * The agent's last answer as the transcript shows it, '' before the first: what a short reply's topic is asked with
@@ -2890,7 +3252,7 @@ class Session {
   setPack(id) {
     if (!isPack(id)) return false;
     this.view.setDefaultPack(id);
-    if (this.busy) {
+    if (this.busy || this.onward.wait) {
       if (id === this.pack) { this.packWhenIdle = null; this.view.persist(); this.view.sendTabs(); return true; }
       if (!this.packWhenIdle) this.post({ kind: 'note', text: 'This chat takes it up after the current work.' });
       this.packWhenIdle = id; this.view.persist(); this.view.sendTabs();   // the card marks the pick waiting
@@ -2898,6 +3260,14 @@ class Session {
     }
     if (id !== this.pack) this.switchPack(id);
     return true;
+  }
+  /**
+   * The pack picked during the work (setPack), the last pick, once that is over: after the messages queued, and a wait.
+   */
+  takePack() {
+    if (!this.packWhenIdle || this.busy || this.onward.state) return;
+    const id = this.packWhenIdle;
+    this.packWhenIdle = null; this.switchPack(id);
   }
   /**
    * The chat takes pack `id` from its next message, and says so. A running process starts again on the same chat with it
@@ -3005,12 +3375,24 @@ class Session {
   }
 
   /** End the agent process and keep the session: the next message resumes it, as after a window reload. */
-  restart() {
-    // a copy waiting for the next message (copyRefused, which asks for it after its own restart) is not carried over
-    this.restartWhenIdle = false; this.moveWhenIdle = false; this.copying = null; this.packStarting = null;
-    if (!this.agent) return;
+  restart() { this.letGo(); this.dropGrants(); }
+  /** What a move would take to the next process (note 232) is let go: it starts in the tab's mode, allowed nothing. */
+  dropGrants() { this.grants = null; this.inMode = null; this.afterPlan = ''; }
+  /**
+   * The process ended, keeping what a move takes along (grants, inMode), with a promise that settles once it is gone:
+   * another that went on with the session before that would miss what this one still writes to it (note 232). One that
+   * isn't gone in view.letGoMs is waited for no more, which the output says, as the conversation may have lost
+   * something then. With `working` the tab's turn goes on, in the next process: it stays on Working….
+   */
+  letGo({ working = false } = {}) {
+    const { agent } = this, gone = this.goneOf(agent);
+    // a copy waiting for the next message (copyRefused, which asks for it after its own restart) is not carried over,
+    // nor is a login refused in this process: the next reads the one there then
+    this.restartWhenIdle = false; this.moveWhenIdle = false; this.copying = null; this.packStarting = null; this.relogin = false;
+    if (!working) { this.onward.idle(gone); this.turnMessages = []; }   // else the turn goes on with them, in the next
+    if (!agent) return gone;
     this.packSending = null;
-    this.agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.tasksStopping.clear(); this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.tldrSent = false; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
+    agent.dispose(); this.agent = null; this.packLoad = null; this.background = []; this.tasksStopping.clear(); this.compacting = 0; this.handoffSent = false; this.recordsSent = 0; this.tldrSent = false; this.backend = ''; this.launched = null; this.actualModel = ''; this.swap = null; this.search = ''; this.via = {}; this.viaCost = null;
     this.gatewayUrl = '';            // the address its process found answering: the next may be on another gateway, whose key must not go there (headlessClaude)
     this.fastState = '';             // no process to say how fast mode stands; the tab's choice stays for the next
     // on default, the next process starts on the model new sessions start on, which may lack the effort, or fast mode
@@ -3020,19 +3402,40 @@ class Session {
     // page told, so none stays in its dock, where a card waits until it is answered (note 215). The process let go, its
     // own word of them is not heard (ensureAgent's emit)
     for (const id of [...this.pending.keys()]) this.post({ kind: 'taken_back', id });
-    this.busy = false; this.busySince = 0; this.attention = false;
+    if (!working) { this.busy = false; this.busySince = 0; }
+    this.attention = false;
     this.view.sendTabs();
+    return gone;
+  }
+  // a promise that settles once the process of `agent` is gone, or is waited for no more (letGo). The limit is needed
+  // beside the agent's own (claudeAgent.js, exited), which begins as the process's output closes: a program that the
+  // process started can hold that open, also once the process has exited
+  goneOf(agent) {
+    // Codex's says no `done`: each of its turns is a process of its own
+    if (!agent || !agent.done) return Promise.resolve();
+    return new Promise((resolve) => {
+      const ms = this.view.letGoMs, over = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => {
+        agent.givenUp = true;
+        this.view.trace(`tab ${this.id.slice(0, 8)}: its process hasn't ended ${ms / 1000} s after it was told to; the next one doesn't wait for it`);
+        resolve();
+      }, ms);
+      if (timer.unref) timer.unref();
+      agent.done.then(over, over);
+    });
   }
 
   dispose() {
     this.disposed = true;
+    this.turnMessages = []; this.onward.close();
     if (this.agent) { this.agent.dispose(); this.agent = null; }
     for (const r of this.pending.values()) r({ decision: 'deny', message: 'session closed' });
     this.pending.clear();
     if (secretValues) secretValues.service.release(claudeTabKey(this.id));   // what its check hid in MCP answers, let go (note 723)
   }
 
-  toTab() {
+  /** `groups`: the window's groups of profiles, made once for all the tabs drawn (sendTabs). */
+  toTab(groups) {
     // the profile the tab runs on, for the footer's pill: who it is, and whether its connection has a problem, and what
     // (profileProblem); null for none. With none it can run on, the pill says why (missing)
     const p = this.profileOf(), problem = p ? this.view.profileProblem(p) : null;
@@ -3040,6 +3443,7 @@ class Session {
     return {
       id: this.id, kind: this.kind, title: this.title, tip: this.tip, topic: topicsOn() ? this.topic : '', busy: this.busy, busySince: this.busy ? this.busySince || 0 : 0, attention: this.attention, started: !!this.agent,
       profile, icon: this.view.iconOf(this), missing: p ? null : this.profileMissing(),
+      group: this.view.profileGroups.tabView(this, groups),   // the group its account is in, followed or not (note 232)
       session: this.kind === 'claude' ? this.agentSessionId || '' : '',   // the conversation its answers' lines belong to: ⑂ shows on those
       thread: !!this.agentSessionId,   // a session on record: its usage, thread by thread, can be read from the agent's files
       index: (vscode.workspace.workspaceFolders || []).length > 0,   // a folder is open: the footer offers the index's state and its switches
@@ -3055,7 +3459,8 @@ class Session {
       path: this.path(),               // the vendors this tab has been on, in order, when more than one
       backend: this.agent ? this.backend : '',
       via: this.onGateway() ? this.lastVia : '',                // the model that last answered through the gateway
-      queued: this.queue.length,
+      waiting: this.onward.view() || null,   // for an account of its group, { text, offered } (note 232)
+      queued: this.kind === 'codex' ? this.queue.length : this.onward.queued(),   // those a Stop drops, or a wait's: Claude's other ones are its own
       subagents: this.kind === 'codex' && this.busy && this.collab.size ? this.collabSummary() : null,
       // Claude's tasks that run on between turns (a command or agent in the background), each the user asked to stop marked so
       background: (this.background || []).map((x) => (this.tasksStopping.has(x.id) ? Object.assign({}, x, { stopping: true }) : x)),
@@ -3104,12 +3509,13 @@ class Session {
   }
   /**
    * The model catalog used when this tab goes to `kind`: on Claude, that of the profile it lands on, as switchVendor puts
-   * it there: the one it left there (an older build's gateway, the window's), else (never on Claude) the one last used.
+   * it there: the one it left there (an older build's gateway, the window's), else (never on Claude) a new tab's.
    */
   destinationCatalog(kind) {
     if (kind !== 'claude') return this.view.catalog[kind];
     const back = this.left.claude || null;
-    const p = back ? (typeof back.profile === 'string' ? this.view.profileOf(back.profile) : null) : P.lastUsed(this.view.profiles.list, 'claude');
+    const id = back ? back.profile : this.view.lastProfile('claude').profile;
+    const p = typeof id === 'string' ? this.view.profileOf(id) : null;
     if (p && p.vendor === 'claude') return this.view.profileCatalog(p);
     return back && back.gateway ? this.view.gatewayCatalog() : this.view.catalog.claude;
   }
@@ -3130,7 +3536,7 @@ class Session {
   }
   // (where it is, placeState: its profile, and a Claude tab's gateway and own, as a build without profiles reads them; a
   // way waiting on its profile, those alone, which the next start maps again)
-  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, fast: this.fast || undefined, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, ...this.placeState(), gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, wholes: this.wholes, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, itemWaiting: this.itemWaiting || undefined, topic: this.topic, pack: this.pack, packTold: this.packTold, packMissing: this.packMissing || undefined, packWhenIdle: this.packWhenIdle || undefined }; }
+  toState() { return { id: this.id, kind: this.kind, title: this.title, titled: this.titled, unsaved: this.unsaved, named: this.named, mode: this.mode, effort: this.effort, model: this.model, fast: this.fast || undefined, ide: this.ide, resume: this.agentSessionId, location: this.location, paneled: this.paneled, costSoFar: this.costSoFar, kept: this.kept, ...this.placeState(), alone: this.alone || undefined, gatewayCost: this.gatewayCost, gatewayEstimate: this.gatewayEstimate, periods: this.periods, left: this.left, handoff: this.handoff, wholes: this.wholes, records: this.records, dir: this.dir, chosenOn: this.chosenOn, perBackend: this.perBackend, itemKey: this.itemKey, tip: this.tip, itemWaiting: this.itemWaiting || undefined, topic: this.topic, pack: this.pack, packTold: this.packTold, packMissing: this.packMissing || undefined, packWhenIdle: this.packWhenIdle || undefined, wait: this.onward.saved() || undefined }; }
 
   /** Save a message's thumbnails with the tab, letting the oldest go once they would weigh too much. */
   keep(thumbs) {
@@ -3188,6 +3594,7 @@ class PerchView {
     this.openTimer = null;           // the open-tabs file's rewrite every minute (publishOpen)
     this.switchingOff = false;       // confirmStop said yes: the dispose that follows closes the editor tabs (closeTabs)
     this.graceTimer = null;
+    this.timers = new Set();         // those of `later`; null once the window is disposed of
     this.firstStartTimer = null;     // agents.firstStart.openClaudeTab's look, once the wait for restored tabs is over
     // settled: resolves once that wait is over and firstStart has had its go (or Perch is disposed first), so a caller
     // that asks whether a tab is open (Agentic Works' Get started, perch.sessionCount) counts the tabs VS Code brings back
@@ -3203,6 +3610,7 @@ class PerchView {
     this.unlockTimer = null;
     this.now = () => Date.now();     // the clock of the connection rows' times; a test puts its own in place
     this.countsNow = Date.now;       // the clock of the day's runs (runCounts, note 610); a test puts its own in place
+    this.letGoMs = 15000;            // how long a process let go is waited for (Session.letGo); a test makes it short
     // the answer of perch.connectionState: when the files and settings were last read, the number last raised and the answer it was raised for
     this.conn = { filesAt: this.now(), seen: {}, number: 0, raisedFor: '', queued: false, freshMs: CONNECTION_FRESH_MS };
     this.meter = new MeterHost(context, (state, why, codex) => this.onMeter(state, why, codex), { program: () => program('claude'), now: () => this.now(), trace: (line) => this.trace(line) });
@@ -3219,6 +3627,7 @@ class PerchView {
     // a working tab's icon, the company's mark being drawn (icons.working): a copy each time a tab starts drawing, there
     // too; those of windows that are gone are removed now. The pages show them too, at the head of the working line
     this.workingDir = require('path').join(storage, 'working-icons');
+    this.waitsDir = require('path').join(storage, 'waits');   // what is queued in the tabs that wait for an account (note 232)
     this.workingIcons = workingIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
     this.workingIcons.clearLeftovers();
     SettingsFile.clearLeftovers();   // and the settings with a key in them that such a window's processes were given
@@ -3256,6 +3665,7 @@ class PerchView {
     this.switches = createSearchSwitches();   // which workspaces and copies are searched, in the machine's file (note 241)
     this.migrateSearch().catch((e) => this.trace(`codebase search: the settings could not be carried over: ${(e && e.message) || e}`));
     if (this.searchOn()) this.probeSearch().then(() => this.serviceTick());
+    this.profileGroups = new GroupHost(this);   // the groups of profiles, and which accounts are out (note 232); followed from start()
     this.setUpProfiles(ranBefore);   // before the tabs come back: a tab saved by an older build takes its way's profile
     this.restore();
     this.profilesReady = true;       // from now on a change of the list redraws the tabs
@@ -3274,6 +3684,7 @@ class PerchView {
   onMeter(state, why, codex) {
     this.raw(this.meterMessage(state, codex));
     this.syncClaudeConnected();   // a login landed, or the backend moved: whether Claude can run may have changed
+    this.profileGroups.readingsCame();
   }
   /**
    * The meter message: the window's Claude reading, Codex's, each Claude sign-in profile's own, by its id, from the
@@ -3296,12 +3707,19 @@ class PerchView {
   }
   /** A Claude sign-in profile's folder, as its process is given it (none: ~/.claude); '' for any other profile, or none. */
   signInFolder(p) { return p && p.vendor === 'claude' && p.way === 'signIn' ? Gateway.expandHome(p.folder || '~/.claude', require('os').homedir()) : ''; }
-  /** The folders of the sign-in profiles the Claude tabs are on, as their processes are given them: the readings the meter follows. */
-  signInFolders() {
+  /**
+   * The folders of the sign-in profiles the Claude tabs are on, as their processes are given them, and of every account
+   * of the groups they follow, as a tab may go on with any of those (note 232): the readings the meter follows.
+   */
+  signInFolders(groups = this.profileGroups.groups()) {
     const folders = new Set();
     for (const s of this.sessions) {
-      const folder = s.kind === 'claude' ? this.signInFolder(s.profileOf()) : '';
-      if (folder) folders.add(folder);
+      if (s.kind !== 'claude') continue;
+      const group = this.profileGroups.follows(s, groups);
+      for (const p of group ? group.ids.map((id) => this.profileOf(id)) : [s.profileOf()]) {
+        const folder = this.signInFolder(p);
+        if (folder) folders.add(folder);
+      }
     }
     return [...folders];
   }
@@ -3722,7 +4140,8 @@ class PerchView {
    * is (prepareProfile), so that no rewrite of the old account is read as the landed one. The company's sign-in
    * profile's account is the company email saved alone (syncCompanyAccount, note 821): with none kept, a landing passes
    * and nothing is kept for it. A verdict is told to the contexts (syncClaudeConnected) once the folder is no longer
-   * being checked: until then, Get started's don't go by its login (signInUnderway).
+   * being checked: until then, Get started's don't go by its login (signInUnderway). So is a pass to the groups
+   * (GroupHost.signedIn): a tab that waits for this account may start a process there at once.
    * @returns {Promise<{ ok: true, email: string } | { ok: false, text: string, rule: number, gone?: true } | { ok: false, unconfirmed: true, text: string, gone?: true }>}
    */
   async checkLanded(p, since, { unlisted = false } = {}) {
@@ -3732,7 +4151,10 @@ class PerchView {
     checking.add(dir);
     // until its verdict is kept, and a refused login signed out: no reading takes the landed account (adoptAccount),
     // nor do Get started's contexts go by it (signInUnderway), so they are told the verdict once the folder is out
-    try { return await this.judgeLanded(p, since, folder, home, t0, unlisted); } finally { checking.delete(dir); this.syncClaudeConnected(); }
+    let v;
+    try { v = await this.judgeLanded(p, since, folder, home, t0, unlisted); } finally { checking.delete(dir); this.syncClaudeConnected(); }
+    if (v.ok) this.profileGroups.signedIn(p.id, { since, profile: p });
+    return v;
   }
 
   /** checkLanded's wait for the landed account, and its verdict on it. */
@@ -3984,6 +4406,8 @@ class PerchView {
   // the accounts are (accountsFile)
   /** The file of the icons picked for profiles, expanded under the home. */
   iconsFile() { return Gateway.expandHome(PI.ICONS_FILE, require('os').homedir()); }
+  /** The file of the labels that make groups of profiles (note 232), expanded under the home. */
+  labelsFile() { return Gateway.expandHome(LABELS_FILE, require('os').homedir()); }
   /**
    * The picks read again into iconPicks: what the file holds when it can be read, else those last read stay, as the
    * list's do. True when they changed; the tabs are drawn again then. The output says it once as the file can't be
@@ -4090,15 +4514,22 @@ class PerchView {
   companyHooks() { const c = this.company(); return (c && c.ok && c.company.hooks) || []; }
   /** The company's rule for tab topics (topic in company.json: { rule, words }), or null. */
   companyTopic() { const c = this.company(); return (c && c.ok && c.company.topic) || null; }
-  /** The rules a tab's topic is asked with: the company's, then the tab's own, from the file its agent writes. */
+  /**
+   * The rules a tab's topic is asked with: the company's, then the tab's own, from the file its agent writes; null for
+   * one there is none of, or switched off (note 613: agents.topic.companyRule, `off: true` in the tab's file).
+   */
   topicRules(s) {
     let text = '';
     try { text = require('fs').readFileSync(Topic.ruleFile(s.id), 'utf8'); } catch (_) { /* none: the tab has no rule */ }
-    return { company: this.companyTopic(), tab: Topic.readRule(text) };
+    const tab = Topic.readRule(text);
+    return { company: cfg('topic.companyRule') === false ? null : this.companyTopic(), tab: tab && tab.off ? null : tab };
   }
-  /** The rules in words that Needs you goes by (note 612): the company's (needsYou in company.json), then his own, from its file; '' for none. */
+  /**
+   * The rules in words that Needs you goes by (note 612): the company's (needsYou in company.json), then his own, from
+   * its file; '' for none, or one switched off (note 613: agents.needsYouTldr.companyRule, the mark in his file).
+   */
   needsYouRules() {
-    const c = this.company();
+    const c = cfg('needsYouTldr.companyRule') === false ? null : this.company();
     return { company: (c && c.ok && c.company.needsYou && c.company.needsYou.rule) || '', own: NeedsRule.ruleInUse() };
   }
   /** The company's gateway, or null: no company file, an invalid one, or one that names no gateway. */
@@ -4296,7 +4727,7 @@ class PerchView {
 
   /**
    * perch.openFirstTab (Agentic Works' Get started's first run, with the company file's gateway.openTabOnTalk, note
-   * 821): once the wait for restored tabs is over, a Claude tab on the profile new tabs start on (P.lastUsed):
+   * 821): once the wait for restored tabs is over, a Claude tab on the profile new tabs start on (lastProfile):
    * 'notReady' while that profile can't run (newTabReady); else an open Claude tab on it is shown ('revealed'),
    * wherever it is; else a new one opens on it in an editor ('opened'), whatever the default for new tabs. 'failed'
    * when none could be opened.
@@ -4304,7 +4735,7 @@ class PerchView {
   async openFirstTab(spec) {
     await this.settled;
     if (this.closing) return 'failed';
-    const p = P.lastUsed(this.profiles.list, 'claude');
+    const p = this.profileOf(this.lastProfile('claude').profile);
     if (!p || !this.newTabReady()) return 'notReady';
     const open = this.sessions.find((s) => s.kind === 'claude' && s.profile === p.id);
     if (open) { this.focusTab(open); return 'revealed'; }   // shown as it is: nothing typed in a tab already there
@@ -4316,7 +4747,7 @@ class PerchView {
    * Tells VS Code whether there is a gateway file, so the menus offer a tab on it only then (perch.gateway), and whether
    * it is usable, with a base URL and a token (perch.gatewayReady: Agentic Works' walkthrough ticks its gateway step on it).
    */
-  syncGatewayContext() {
+  syncGatewayContext(groups) {
     const gw = this.gateway();
     if (gw.exists !== this.gatewayShown) {
       this.gatewayShown = gw.exists;
@@ -4335,7 +4766,7 @@ class PerchView {
       this.gatewayRefusedShown = said;
       Promise.resolve(vscode.commands.executeCommand('setContext', 'perch.gatewayRefused', said)).catch(() => { /* an older VS Code */ });
     }
-    this.syncClaudeConnected();
+    this.syncClaudeConnected(groups);
   }
 
   /**
@@ -5035,12 +5466,13 @@ class PerchView {
   }
 
   /**
-   * A tab's session went on in a copy, which has answered (note 230): every item whose chat was the original has the copy
-   * as its chat, so it reopens there once the tab has closed. A record that can't be written is said in the output.
+   * A tab's session went on in a copy, which has answered (note 230), or /clear started another one (note 232): every item
+   * whose chat was the old session has the new one as its chat, so it reopens there once the tab has closed. A record that
+   * can't be written is said in the output.
    */
-  async itemsCopied(from, to) {
-    try { for (const key of await ItemChats.records(this.context.globalState).moveSession(from, to)) this.trace(`openItemChat ${key}: the chat goes on in session ${to.slice(0, 8)}, a copy of ${from.slice(0, 8)}`); }
-    catch (e) { this.trace(`openItemChat: the chats of session ${from.slice(0, 8)} could not be moved to its copy ${to.slice(0, 8)}: ${(e && e.message) || e}`); }
+  async itemsCopied(from, to, how = 'a copy of') {
+    try { for (const key of await ItemChats.records(this.context.globalState).moveSession(from, to)) this.trace(`openItemChat ${key}: the chat goes on in session ${to.slice(0, 8)}, ${how} ${from.slice(0, 8)}`); }
+    catch (e) { this.trace(`openItemChat: the chats of session ${from.slice(0, 8)} could not be moved to session ${to.slice(0, 8)}, ${how} it: ${(e && e.message) || e}`); }
   }
 
   /**
@@ -5160,13 +5592,22 @@ class PerchView {
    * With none, the machine's own settings, as a plain tab's, where this window can sign in. With `prepare` false, its
    * folder is not made ready: for a question whether a run could go, which writes nothing there (a reading of a
    * profile may keep the account of one from before 2026-12-05, once: wrongAccountOf).
+   *
+   * Where that profile is in a group, the run goes to the account a message on Haiku would go to (note 232). Nobody
+   * asked for it, so it waits for none, and goes out on no usage credits: with no account that has room, it says so.
    * @returns {{ exe: string, env: object, settings: (string|object)[], profile: string, name: string } | { why: string }}
    */
   backgroundClaude({ prepare = true } = {}) {
     const prog = program('claude');
     const exe = prog.path || (prog.from === 'sdk' ? sdkClaude() : '');
     if (!exe) return { why: MISSING.claude };
-    const p = this.profileOf(this.lastProfile().profile);
+    let p = this.profileOf(this.lastProfile().profile);
+    const groups = this.profileGroups, group = p ? groups.groupOf(p.id) : null;
+    if (group) {
+      const { how, to } = groups.choose(groups.newTabOf(group, 'haiku'), { peek: !prepare });
+      if (how === 'wait' || how === 'credit') return { why: `no account of the group ${group.name} has room now` };
+      p = this.profileOf(to);
+    }
     if (!p) {
       const settings = this.meter && !this.meter.canRun() ? null : this.headlessSettings();
       return settings ? { exe, env: process.env, settings, profile: '', name: '' } : { why: this.cannotSignIn() };
@@ -5854,22 +6295,23 @@ class PerchView {
     return !!p && !!(this.accountOf(p.id) || {}).email && !this.signInUnderway(p) && profileReady(p, this.profileCtx()).ok;
   }
   /**
-   * Whether the profile new tabs start on (P.lastUsed) can run (claudeRuns): perch.newTabReady, which Get started's
+   * Whether the profile new tabs start on (lastProfile) can run (claudeRuns): perch.newTabReady, which Get started's
    * first run waits on for its tab (openFirstTab, note 821). No Claude profile, no; a sign-in profile, not while a
    * sign-in there waits or its account is checked (signInUnderway), so that no tab opens on a login then refused.
    */
-  newTabReady() {
-    const p = P.lastUsed(this.profiles.list, 'claude');
+  newTabReady(groups) {
+    const p = this.profileOf(this.lastProfile('claude', groups).profile);
     return !!p && !(p.way === 'signIn' && this.signInUnderway(p)) && this.claudeRuns(p);
   }
   /**
    * The contexts that follow what Claude can run with, each sent when it changes: perch.claudeConnected (Agentic
    * Works' walkthrough ticks Connect Claude on it), perch.companySignedIn and perch.newTabReady (Get started's sign-in
-   * step and its first run's tab, note 821).
+   * step and its first run's tab, note 821). `groups`, here and in newTabReady: the groups of profiles as they are now,
+   * where the caller has them.
    */
-  syncClaudeConnected() {
+  syncClaudeConnected(groups) {
     this.signalConnection();   // every change of what Claude can run with comes through here: the Connections page may have a new answer
-    const reads = { 'perch.claudeConnected': () => this.claudeConnected(), 'perch.companySignedIn': () => this.companySignedIn(), 'perch.newTabReady': () => this.newTabReady() };
+    const reads = { 'perch.claudeConnected': () => this.claudeConnected(), 'perch.companySignedIn': () => this.companySignedIn(), 'perch.newTabReady': () => this.newTabReady(groups) };
     for (const [key, read] of Object.entries(reads)) {
       let on;
       try { on = read(); } catch (e) { this.trace(`connect claude: ${key}: ${connectErrorText(e)}`); continue; }
@@ -5884,14 +6326,28 @@ class PerchView {
   // only checks set them: a gateway file's key check (its `at`), a sign-in's usage reading (its polledAt), and a read of
   // the files and settings (conn.filesAt: start-up, a fresh ask, a stale plain ask). Building a row sets no time, so an
   // ask cannot change the answer by itself, and none raises the signal.
+  /**
+   * The answer as the page is given it: the rows, and the groups of profiles (note 232), their `ids` the rows' own. A
+   * group's account says on its row what its use is, whether its Due date is on, and when its week resets.
+   */
+  connectionAnswer() {
+    const groups = this.profileGroups.groups();   // once for all of it
+    return { rows: this.connectionRows(groups), groups: groups.map((g) => ({ key: g.key, name: g.name, ids: g.list.map((id) => 'profile:' + id) })) };
+  }
+
   /** The rows, from what is known now: no check is made here, and no key, token or credential goes in. */
-  connectionRows() {
+  connectionRows(groups = this.profileGroups.groups()) {
     const rows = this.orderedProfiles().map((p) => this.profileRow(p));   // the footer list's order
     // since: when the row's state last changed, kept in memory per row; it moves only when the state does
     for (const r of rows) {
       const seen = this.conn.seen[r.id];
       if (!seen || seen.state !== r.state) this.conn.seen[r.id] = { state: r.state, since: this.now() };
       r.since = this.conn.seen[r.id].since;
+    }
+    for (const g of groups) for (const id of g.list) {
+      const r = rows.find((x) => x.id === 'profile:' + id), use = r && this.profileGroups.use(id, r.state);
+      if (use) r.use = use;
+      if (r) r.due = { on: g.due.includes(id), resets: this.profileGroups.resetText(g, id) };
     }
     return rows;
   }
@@ -6104,7 +6560,7 @@ class PerchView {
     Promise.resolve().then(() => {
       c.queued = false;
       if (this.closing) return;
-      const json = JSON.stringify(this.connectionRows());
+      const json = JSON.stringify(this.connectionAnswer());
       if (json === c.raisedFor) return;
       c.raisedFor = json;
       return vscode.commands.executeCommand('setContext', CONNECTION_CONTEXT, ++c.number);
@@ -6112,11 +6568,11 @@ class PerchView {
   }
 
   /**
-   * The answer to perch.connectionState: { rows: a profile's each }. { fresh: true } runs every profile's checks, and
-   * reads the files and Codex's login again, together, and waits for them (conn.freshMs, 8 s at most): each gateway
-   * file's key check, and each sign-in's usage reading, ~/.claude's by the window's poll; a file or folder two profiles
-   * share, once. A plain ask starts those whose time is more than five minutes old, or that were never made, without
-   * waiting. Answers with what is known; never throws.
+   * The answer to perch.connectionState: { rows: a profile's each, groups }. { fresh: true } runs every profile's
+   * checks, and reads the files and Codex's login again, together, and waits for them (conn.freshMs, 8 s at most): each
+   * gateway file's key check, and each sign-in's usage reading, ~/.claude's by the window's poll; a file or folder two
+   * profiles share, once. A plain ask starts those whose time is more than five minutes old, or that were never made,
+   * without waiting. Answers with what is known; never throws.
    */
   async connectionState(opts) {
     const fresh = !!(opts && opts.fresh === true), c = this.conn;
@@ -6171,16 +6627,18 @@ class PerchView {
   answerRows(reread) {
     try {
       if (reread) this.conn.filesAt = this.now();
-      return { rows: this.connectionRows() };
+      return this.connectionAnswer();
     } catch (e) {
       this.trace(`connection: ${(e && e.message) || e}`);
-      try { return { rows: this.orderedProfiles().map((p) => Object.assign(this.profileHead(p), { state: 'unchecked' })) }; }
-      catch (_) { return { rows: [] }; }
+      try { return { rows: this.orderedProfiles().map((p) => Object.assign(this.profileHead(p), { state: 'unchecked' })), groups: [] }; }
+      catch (_) { return { rows: [], groups: [] }; }
     }
   }
 
   /** What a profile's row asks (perch.profileAction, note 230, R56): profileActions.profileAction. Never rejects. */
   profileAction(o) { return ProfileActions.profileAction(this, o); }
+  /** What a group's box asks (perch.groupAction, note 232): profileActions.groupAction. Never rejects. */
+  groupAction(o) { return ProfileActions.groupAction(this, o); }
   /** Whether this window's Remove is ending, signing out or deleting this profile's own folder now (profileActions). */
   removingFolder(id) { return ProfileActions.removingFolder(this, id); }
 
@@ -6607,18 +7065,21 @@ class PerchView {
    * A pick in the "+" list (note 221): a tab on that profile, and on the model and effort picked under it, noted as a
    * pick in the footer is. A Claude profile's own name: the model and effort last chosen on it, as a tab moved to it
    * takes them (settleBackend); none noted there, the settings', as any new tab. No profile named: as before. A profile
-   * no longer listed, or of the other vendor: a warning, no tab.
+   * no longer listed, or of the other vendor: a warning, no tab. A group's row (`group`, its key; note 232): a tab that
+   * follows it, on the account its first message would go to, and on the group's model and effort (choiceOn); a profile
+   * in a group: one set to that account.
    */
   openNew(msg) {
     const name = typeof msg.name === 'string' ? msg.name : '';   // typed at the top of the list
-    if (typeof msg.profile !== 'string') { this.addSession(msg.kind, msg.gateway === undefined ? { name } : { name, gateway: !!msg.gateway }); return; }   // no flag: the default for new tabs decides
-    const p = this.profileOf(msg.profile);
-    if (!p || p.vendor !== msg.kind) { vscode.window.showWarningMessage('Perch: that profile is no longer listed.'); return; }
-    const s = this.addSession(msg.kind, { profile: p.id, name });
+    const groups = this.profileGroups, byGroup = typeof msg.group === 'string', group = byGroup ? groups.named(msg.group) : null;
+    if (!byGroup && typeof msg.profile !== 'string') { this.addSession(msg.kind, msg.gateway === undefined ? { name } : { name, gateway: !!msg.gateway }); return; }   // no flag: the default for new tabs decides
+    const p = this.profileOf(!byGroup ? msg.profile : group ? groups.startsOn(group, typeof msg.model === 'string' ? msg.model : undefined) : '');
+    if (!p || p.vendor !== msg.kind) { vscode.window.showWarningMessage(`Perch: that ${byGroup ? 'group' : 'profile'} is no longer listed.`); return; }
+    const s = this.addSession(msg.kind, { profile: p.id, name, alone: !byGroup && !!groups.groupOf(p.id) });
     if (!s) return;
     if (typeof msg.model === 'string') { s.setModel(msg.model); s.setEffort(typeof msg.effort === 'string' ? msg.effort : ''); this.sendTabs(); }
     // its model and effort not yet chosen for a profile: settled on this one as on a move to it
-    else if (s.kind === 'claude' && this.lastChoice(p.id)) { s.chosenOn = ''; s.settleBackend(); s.reconcile(); this.persist(); this.sendTabs(); }
+    else if (s.kind === 'claude' && s.choiceOn(p.id)) { s.chosenOn = ''; s.settleBackend(); s.reconcile(); this.persist(); this.sendTabs(); }
   }
   /** The gateways' lists the pages have asked for (askModels), as each file and the gateway's own list give them now. */
   keepGatewayLists() {
@@ -6670,7 +7131,7 @@ class PerchView {
    */
   setUpProfiles(ranBefore) {
     const gs = this.context.globalState, c = this.company();
-    this.profiles = new ProfileStore({ onChange: () => { if (this.profilesReady) this.sendTabs(); } });
+    this.profiles = new ProfileStore({ onChange: () => { if (this.profilesReady) this.profileGroups.changed(); } });   // the groups go by it too; changed() draws the tabs
     this.profileWarns = new Map();   // id -> { key, at, problem } (profileProblem)
     // the icons picked for profiles, by id: a file that can't be read now leaves every profile on its way's, and is said
     this.iconPicks = {}; this.iconsUnreadable = false; this.readIconPicks();
@@ -6853,8 +7314,15 @@ class PerchView {
     this.profileWarns.set(p.id, { key: JSON.stringify(p), at: Date.now(), problem });
     return problem;
   }
-  /** A vendor's last used profile, as `{ profile, wayWanted }` (profileOrWay); none for none listed. */
-  lastProfile(kind = 'claude') { const last = P.lastUsed(this.profiles.list, kind); return { profile: last ? last.id : '', wayWanted: '' }; }
+  /**
+   * A vendor's last used profile, as `{ profile, wayWanted }` (profileOrWay); none for none listed. One in a group
+   * stands for the group (note 232): it is the account a new tab's first message would go to.
+   */
+  lastProfile(kind = 'claude', groups = undefined) {
+    const last = P.lastUsed(this.profiles.list, kind), group = last ? this.profileGroups.groupOf(last.id, groups) : null;
+    const profile = group ? this.profileGroups.startsOn(group, defaultModel(kind), groups) : last ? last.id : '';
+    return { profile, wayWanted: '' };
+  }
   /**
    * Where a tab goes back on a vendor (switchVendor), as profileOrWay gives it: the profile it left there (a way, from an
    * older build), else the last used.
@@ -6934,7 +7402,7 @@ class PerchView {
     const home = require('os').homedir(), folder = p.folder || '~/.claude', path = require('path');
     if (isDefaultFolder(folder, home)) return '';
     let r;
-    try { r = prepareFolder(folder, '~/.claude', home); }
+    try { r = prepareFolder(folder, '~/.claude', home, { starts: true }); }
     catch (e) {
       const why = String((e && e.message) || e).replace(/\.$/, '');
       this.trace(`profile ${p.id}: its folder ${folder} could not be set up: ${why}`);
@@ -6963,7 +7431,9 @@ class PerchView {
       // a tab saved by an older build has no profile: it takes the profile of the way it was on (note 230), a Codex tab
       // that of the backend every Codex tab was on, or keeps the way while the list can't be written
       const place = typeof s.profile !== 'string' ? this.profileOrWay(legacyWay(s, { windowBackend: this.meter.backend(), codexBackend: this.legacyCodexBackend() })) : null;
-      this.sessions.push(new Session(this, Object.assign({}, s, place)));       // a tab saved before editor tabs existed has no location: it goes where new tabs go
+      const tab = new Session(this, Object.assign({}, s, place));   // a tab saved before editor tabs existed has no location: it goes where new tabs go
+      this.sessions.push(tab);
+      tab.onward.restore(s.wait, tab.past);
     }
     // counters are saved so a new tab never reuses the name of one that is still open
     for (const k of Object.keys(this.counters)) this.counters[k] = Math.max(this.counters[k], Number(saved.counters && saved.counters[k]) || 0);
@@ -7264,7 +7734,15 @@ class PerchView {
     }
     return r;
   }
-  persist() { this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.recordPacks(); this.publishOpen(); }
+  /** Does `what` in `ms`, if this window is there still. */
+  later(ms, what) {
+    if (!this.timers) return;
+    const timer = setTimeout(() => { this.timers.delete(timer); what(); }, ms);
+    if (timer.unref) timer.unref();
+    this.timers.add(timer);
+  }
+  /** Returns a promise that settles once VS Code has it: a moment before the disk does. */
+  persist() { const stored = this.context.workspaceState.update(STATE_KEY, { active: this.activeId, counters: this.counters, sessions: this.sessions.map((s) => s.toState()) }); this.recordPacks(); this.publishOpen(); return stored; }
   /**
    * Each open chat's pack, kept by its session past its tab (note 251, A chat's pack): a pick waiting for the turn to end
    * counts, and what its conversation was last told of goes with it. Written only when one has changed.
@@ -7282,6 +7760,14 @@ class PerchView {
     const keys = Object.keys(all);
     for (const k of keys.slice(0, keys.length - PACK_RECORDS_MAX)) delete all[k];
     this.context.workspaceState.update(PACK_RECORDS_KEY, all);
+  }
+  /** What claudePhase found of each session's phase, kept past a reload; the sessions read last, PHASES_MAX of them. */
+  get phases() {
+    const state = this.context.workspaceState, all = () => state.get(PHASES_KEY) || {};
+    return {
+      get: (id) => all()[id],
+      set: (id, value) => { const { [id]: _, ...others } = all(); state.update(PHASES_KEY, Object.fromEntries([...Object.entries(others), [id, value]].slice(-PHASES_MAX))); },
+    };
   }
   /** The pack a chat was last on, as recordPacks kept it for its session: { pack, told }, or null with no record. */
   packRecord(kind, id) {
@@ -7322,6 +7808,8 @@ class PerchView {
    * short wait, so no session is left without a surface.
    */
   start() {
+    this.profileGroups.start();
+    WaitStore.sweep(this.waitsDir, this.sessions.map((s) => s.id), this.now());
     for (const s of this.sessions) if (s.location === 'editor' && !s.paneled) this.openPanel(s, { preserveFocus: true });
     if (this.sessions.some((s) => s.location === 'editor' && s.paneled)) {
       this.graceTimer = setTimeout(() => {
@@ -7339,16 +7827,17 @@ class PerchView {
   }
 
   /**
-   * The tab a first start opens (chooseFirstTab, design 230): on Claude's profile last used when it is ready, else on
-   * Codex's when that is, else a Claude tab with no profile. Each is read afresh; a vendor with no profile has none.
+   * The tab a first start opens (chooseFirstTab, design 230): on the profile a new Claude tab starts on (lastProfile)
+   * when it is ready, else on Codex's when that is, else a Claude tab with no profile. Each is read afresh; a vendor with
+   * no profile has none.
    */
   async firstTab() {
     // a key in secret storage reads from its file once moved
     try { await this.openAiKeyMoved; } catch (_) { /* the profiles are read as they are */ }
     const ctx = this.profileCtx();
-    // a vendor's profile last used (else its first listed: P.lastUsed), and whether it can start a process now
+    // the profile a vendor's new tab starts on (lastProfile), and whether it can start a process now
     const last = (kind) => {
-      const p = P.lastUsed(this.profiles.list, kind);
+      const p = this.profileOf(this.lastProfile(kind).profile);
       if (!p) return null;
       let ready = false;
       try { ready = profileReady(p, ctx).ok; } catch (_) { /* not ready, as far as can be told */ }
@@ -7906,6 +8395,14 @@ class PerchView {
     if (from) { const e = this.panels.get(from); return e ? e.panel.webview : null; }
     return this.sidebar.view ? this.sidebar.view.webview : null;
   }
+  /**
+   * The page that asked for a change in the footer's list is told how it went, in `answer`: `kept` says why nothing
+   * changed, null once it did (profileActions.renameTo, GroupHost.make), and `what` is what a file could not take.
+   */
+  answerList(from, answer, kept, what) {
+    const to = this.pageOf(from);
+    if (to) to.postMessage({ ...answer, error: !kept ? '' : kept.kind === 'write' ? `${what} could not be saved: ${kept.reason}.` : kept.reason });
+  }
   /** To every page: things that are not about one session. */
   raw(msg) {
     if (this.sidebar.ready && this.sidebar.view) this.sidebar.view.webview.postMessage(msg);
@@ -7916,10 +8413,12 @@ class PerchView {
     // the readings the tabs' profiles show: each sign-in's own, and the cost of the machine's conversations for a tab on
     // an API key or Bedrock (note 230)
     this.permissionsTab.refresh();   // This tab: the mode, or the Claude tab, may have changed
-    this.meter.follow(this.signInFolders(), { cost: this.sessions.some((s) => s.kind === 'claude' && COST_WAYS.includes(s.way())) });
-    const file = this.gateway(); this.syncGatewayContext(); this.syncSessionContext(); this.syncBudget(file);
-    const side = this.sidebar.ready && this.sidebar.view, profiles = this.profileList(), newTab = this.newTabModels();
-    if (side) side.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => this.pageTab(s, null, side.webview)), active: this.activeId, profiles, newTab });
+    const groups = this.profileGroups.groups();   // once for all that is drawn: this runs often, and for many tabs
+    this.meter.follow(this.signInFolders(groups), { cost: this.sessions.some((s) => s.kind === 'claude' && COST_WAYS.includes(s.way())) });
+    const file = this.gateway(); this.syncGatewayContext(groups); this.syncSessionContext(); this.syncBudget(file);
+    const side = this.sidebar.ready && this.sidebar.view, all = { profiles: this.profileList(), newTab: this.newTabModels(), ...this.profileGroups.view(groups) };
+    if (side) side.webview.postMessage({ type: 'tabs', tabs: this.sessions.filter((s) => s.location === 'sidebar').map((s) => this.pageTab(s, null, side.webview, groups)), active: this.activeId, ...all });
+    this.sendWaits();
     for (const [sid, e] of this.panels) {
       const s = this.get(sid); if (!s) continue;
       const title = this.panelTitle(s); if (e.panel.title !== title) e.panel.title = title;
@@ -7932,7 +8431,7 @@ class PerchView {
     // (startDrawing), and each page's working line is told of the copy its tab shows
     for (const [sid, e] of this.panels) {
       const s = this.get(sid);
-      if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview)], active: sid, single: true, profiles, newTab });
+      if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview, groups)], active: sid, single: true, ...all });
     }
   }
   /**
@@ -7949,8 +8448,8 @@ class PerchView {
    * A tab as its page is told of it: with workIcon, the files the head of its working line shows in place of the spinner
    * as the page may load them, { light, dark }, or null for the spinner (workingFiles).
    */
-  pageTab(s, e, webview) {
-    const t = s.toTab(), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
+  pageTab(s, e, webview, groups) {
+    const t = s.toTab(groups), f = this.workingFiles(s, e), uri = (p) => webview.asWebviewUri(vscode.Uri.file(p)).toString();
     t.workIcon = f ? { light: uri(f.light), dark: uri(f.dark) } : null;
     return t;
   }
@@ -7984,7 +8483,7 @@ class PerchView {
     // starts) leaves it for the page's own replay. So does the keyboard for a new chat's empty box (makeItemChat): a
     // fill of nothing gives it, once
     const f = this.surface(s);
-    if ((s.prefill || s.focusBox) && f && f.ready) { this.sendEvent(s.id, { kind: 'fill', text: s.prefill }); s.prefill = ''; s.focusBox = false; }
+    if ((s.prefill || s.focusBox) && f && f.ready) { this.sendEvent(s.id, { kind: 'fill', text: s.prefill }); s.prefill = ''; s.focusBox = false; s.onward.keep(); }
   }
   get(id) { return this.sessions.find((s) => s.id === id); }
   /** The session the user is looking at: the focused editor tab if there is one, otherwise the sidebar's active tab. */
@@ -8050,18 +8549,25 @@ class PerchView {
       // the footer's vendor menu (note 222): a model of the other vendor's, or of one of its profiles; the profile's own name
       // is model null, the model last used there (R30). A profile listed nowhere now (gone as the list was open): the tab
       // goes on where it would with none picked (R31), and says so
+      // (note 232) A group's row says `group`, its key: `profile` is then only whose models were shown (`shown`). An
+      // account's own row in a group says `alone`
       case 'switchVendor': {
-        const profile = typeof msg.profile === 'string' ? msg.profile : undefined;
-        if (s) this.trace(`the page asks: tab ${s.id.slice(0, 8)} "${s.title}" ${s.kind} → ${msg.kind}, model ${JSON.stringify(msg.model)}, effort ${JSON.stringify(msg.effort)}${profile === undefined ? '' : ', profile ' + JSON.stringify(profile)}`);
+        const group = typeof msg.group === 'string' ? msg.group : undefined, named = typeof msg.profile === 'string' ? msg.profile : undefined;
+        const [profile, shown] = group === undefined ? [named, undefined] : [undefined, named];
+        if (s) this.trace(`the page asks: tab ${s.id.slice(0, 8)} "${s.title}" ${s.kind} → ${msg.kind}, model ${JSON.stringify(msg.model)}, effort ${JSON.stringify(msg.effort)}${profile === undefined ? '' : ', profile ' + JSON.stringify(profile)}${group === undefined ? '' : ', group ' + JSON.stringify(group)}`);
         if (s && (msg.kind === 'claude' || msg.kind === 'codex')) {
-          const gone = !!(profile && !this.profileOf(profile));
-          const done = this.continueIn(msg.kind, { sid: s.id, model: msg.model === null ? null : String(msg.model || ''), effort: typeof msg.effort === 'string' ? msg.effort : undefined, profile });
-          if (gone) done.then(() => { if (s.kind === msg.kind) s.pickGone(true); });
+          const gone = group === undefined ? !!(profile && !this.profileOf(profile)) : !this.profileGroups.named(group);
+          const done = this.continueIn(msg.kind, { sid: s.id, model: msg.model === null ? null : String(msg.model || ''), effort: typeof msg.effort === 'string' ? msg.effort : undefined, profile, group, shown, alone: msg.alone === true || undefined });
+          if (gone) done.then(() => { if (s.kind === msg.kind) s.pickGone(true, group === undefined ? 'profile' : 'group'); });
         }
         return;
       }
-      // a profile of the tab's vendor, picked in the footer; one listed nowhere now is said
-      case 'setProfile': if (s && typeof msg.id === 'string' && msg.id) { if (this.profileOf(msg.id)) s.setProfile(msg.id); else s.pickGone(); } return;
+      // a profile of the tab's vendor, picked in the footer, or a group of them by its row (note 232), which the tab
+      // then follows; one listed nowhere now is said. A profile in a group sets the tab to that account
+      case 'setProfile':
+        if (s && typeof msg.group === 'string') s.follow(msg.group);
+        else if (s && typeof msg.id === 'string' && msg.id) { if (this.profileOf(msg.id)) s.setProfile(msg.id, this.profileGroups.groupOf(msg.id) ? { alone: true } : {}); else s.pickGone(); }
+        return;
       // a skill pack picked on the chat's card (note 251)
       case 'setPack': if (s && typeof msg.pack === 'string') s.setPack(msg.pack); return;
       case 'installPack': if (s && typeof msg.pack === 'string') this.installPack(s.id, msg.pack).catch((e) => this.trace(`skill packs: install: ${(e && e.message) || e}`)); return;
@@ -8074,18 +8580,38 @@ class PerchView {
       // a profile renamed in the footer's list (its ✎, note 230): judged and written as Rename's (renameTo); the page that
       // asked is told how it went, and why when its name stays. Saved, the tabs message brings the name to every page
       case 'renameProfile': {
-        const id = typeof msg.id === 'string' ? msg.id : '', kept = ProfileActions.renameTo(this, id, msg.name), to = this.pageOf(from);
+        const id = typeof msg.id === 'string' ? msg.id : '', kept = ProfileActions.renameTo(this, id, msg.name);
         if (kept) this.trace(`profiles: ${id || 'no profile'} keeps its name: ${kept.reason}`);
-        if (to) to.postMessage({ type: 'profileRenamed', id, error: !kept ? '' : kept.kind === 'write' ? `The name could not be saved: ${kept.reason}.` : kept.reason });
+        this.answerList(from, { type: 'profileRenamed', id }, kept, 'The name');
         return;
       }
       // a profile moved in the footer's list (dragged, or Alt+↑/↓, note 230), the company's too: before another, or last;
       // judged and written as a rename is (moveTo), and the page that asked told how it went. Saved, the tabs message
-      // brings the order to every page, and the Connections page's rows follow
+      // brings the order to every page, and the Connections page's rows follow. An account of a group moves within it
+      // (note 232)
       case 'moveProfile': {
-        const id = typeof msg.id === 'string' ? msg.id : '', kept = ProfileActions.moveTo(this, id, msg.before), to = this.pageOf(from);
+        const id = typeof msg.id === 'string' ? msg.id : '', within = this.profileGroups.moveWithin(id, msg.before);
+        const kept = within === undefined ? ProfileActions.moveTo(this, id, msg.before) : within;
         if (kept) this.trace(`profiles: ${id || 'no profile'} stays where it was: ${kept.reason}`);
-        if (to) to.postMessage({ type: 'profileMoved', id, error: !kept ? '' : kept.kind === 'write' ? `The order could not be saved: ${kept.reason}.` : kept.reason });
+        this.answerList(from, { type: 'profileMoved', id }, kept, 'The order');
+        return;
+      }
+      // an account's Due date, switched on its row there (note 232); answered as a move is
+      case 'profileDue': {
+        const id = typeof msg.id === 'string' ? msg.id : '', kept = this.profileGroups.due(id, msg.on === true);
+        if (kept) this.trace(`profile groups: Due date of ${id || 'no profile'}: nothing changed: ${kept.reason}`);
+        this.answerList(from, { type: 'profileDue', id }, kept, 'Due date');
+        return;
+      }
+      // a group there (note 232): moved as one, before profile `before` or last; renamed by its ✎; and one made with
+      // New group…, of the accounts ticked, in that order. Saved, the tabs have it by the time the page is answered
+      case 'moveGroup': case 'renameGroup': case 'newGroup': {
+        const groups = this.profileGroups, key = typeof msg.key === 'string' ? msg.key : '';
+        const [kept, answer, what] = msg.type === 'moveGroup' ? [groups.move(key, typeof msg.before === 'string' ? msg.before : null), { type: 'profileMoved', key }, 'The order']
+          : msg.type === 'renameGroup' ? [groups.rename(key, msg.name), { type: 'groupRenamed', key }, 'The name']
+            : [groups.make({ name: msg.name, ids: Array.isArray(msg.ids) ? msg.ids : [] }), { type: 'groupMade' }, 'The group'];
+        if (kept) this.trace(`profile groups: ${msg.type}: nothing changed: ${kept.reason}`);
+        this.answerList(from, answer, kept, what);
         return;
       }
       // the plug at the end of the footer list's Add row: Agentic Works' Connections page, at the row of the profile of the
@@ -8127,6 +8653,8 @@ class PerchView {
         else if (typeof msg.action === 'string' && msg.action.startsWith('profileSignIn:')) this.profileSignIn(msg.action.slice('profileSignIn:'.length)).catch((e) => this.trace(`sign in: ${(e && e.message) || e}`));
         // (a profile listed nowhere now has no file to open: not the window's either; a company's without one of its own has the window's)
         else if (typeof msg.action === 'string' && msg.action.startsWith('gatewayFile:')) { const p = this.profileOf(msg.action.slice('gatewayFile:'.length)); if (p && p.way === 'gateway') this.openGatewayFile(p.gatewayFile ? Gateway.expandHome(p.gatewayFile, require('os').homedir()) : undefined); }
+        else if (msg.action === 'groupCancel') { if (s) s.onward.cancel(); }   // a line of a tab that waits for an account (note 232)
+        else if (msg.action === 'groupContinue') { if (s) s.onward.resume(); }   // or for a yes, after a reload
         else if (msg.action === 'gatewayFile') this.openGatewayFile();
         else if (msg.action === 'gatewayLeave') { if (s && s.onGateway()) { this.putOnWay(s, ''); this.openProfiles(s); } }   // off it, on none: the list, to pick where
         else if (msg.action === 'gatewayKey') this.getKeyFor(s);   // straight to the key: the gateway's form, its Get a key pressed
@@ -8162,6 +8690,9 @@ class PerchView {
       case 'skillChoice': this.chooseSkills(msg.ids, msg.on); return;
       case 'catalogChoice': this.chooseCatalog(msg.id, msg.on); return;
       case 'trimChoice': this.chooseTrim(msg.on); return;
+      // a line of the Rules tab, by its id alone: what it writes, opens or runs is the host's to know (note 613)
+      case 'ruleSwitch': this.switchRule(msg.id, msg.on); return;
+      case 'ruleOpen': this.openRule(msg.id); return;
       case 'trimSettings': vscode.commands.executeCommand('workbench.action.openSettings', 'agents.trimTranscripts'); return;
       case 'openSettings': Promise.resolve().then(() => vscode.commands.executeCommand('agenticWorks.openSettings')).catch(() => { /* Perch on its own: no Agentic Works to answer */ }); return;
       case 'explorerTab': if (EXPLORER_TABS.includes(msg.tab)) this.context.globalState.update(EXPLORER_TAB_KEY, msg.tab); return;   // the tab the explorer shows, for next time
@@ -8257,8 +8788,9 @@ class PerchView {
    *  that folder rather than the window's; `name` is a new tab's from the user ("+" list, note 221), kept as a rename's is; `after` is a tab id: the new tab goes right after it (its editor tab in its group); `note` opens its transcript with a line of perch's own;
    *  `pack` starts it on that skill pack rather than the default, as a fork of a tab is, and no pick gives way in it (note 221);
    *  `packTold` is what its conversation was last told of, with `pack`. A tab on a session with no `pack` given starts with the
-   *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 251) */
-  addSession(kind, { fill, location, resume, title, named, name, gateway, profile, wayWanted, dir, note, after, pack, packTold } = {}) {
+   *  pack the chat was last on, where its session has a record (packRecord), else with the default (note 251);
+   *  `alone` sets it to `profile`, an account of a group, rather than have it follow the group (note 232) */
+  addSession(kind, { fill, location, resume, title, named, name, gateway, profile, wayWanted, dir, note, after, pack, packTold, alone } = {}) {
     if (kind !== 'claude' && kind !== 'codex') return null;
     if (kind === 'claude' && typeof profile !== 'string') ({ profile, wayWanted } = this.newTabProfile(gateway, resume));
     else if (kind === 'codex' && typeof profile !== 'string') ({ profile, wayWanted } = this.lastProfile('codex'));   // Codex's last used, else none
@@ -8272,8 +8804,8 @@ class PerchView {
     const gaveWay = isPack(pack) ? '' : this.takeGiveWay();
     const own = resume ? '' : cleanTitle(name);   // a new tab's name from the user: as setTitle leaves one, and it takes no number
     const s = new Session(this, resume
-      ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, named: !!named && !!cleanTitle(title), resume, mode, location: location || this.where(), profile, wayWanted, dir, pack, packTold }
-      : { kind, ...(own ? { title: own, titled: true, named: true, unsaved: true } : { title: `${vendor} ${++this.counters[kind]}` }), mode, location: location || this.where(), profile, wayWanted, dir, pack });
+      ? { kind, title: cleanTitle(title) || `${vendor} ${String(resume).slice(0, 8)}`, titled: true, named: !!named && !!cleanTitle(title), resume, mode, location: location || this.where(), profile, wayWanted, dir, pack, packTold, alone }
+      : { kind, ...(own ? { title: own, titled: true, named: true, unsaved: true } : { title: `${vendor} ${++this.counters[kind]}` }), mode, location: location || this.where(), profile, wayWanted, dir, pack, alone });
     const i = after ? this.sessions.findIndex((t) => t.id === after) : -1;
     if (i >= 0) this.sessions.splice(i + 1, 0, s); else this.sessions.push(s);
     this.raw(this.secretMessage());   // the pages hear the new tab's own secret check (its folder's setting)
@@ -8406,6 +8938,7 @@ class PerchView {
     this.voice.closed(id);
     ItemChats.release(s.claimFile); s.claimFile = '';   // closed before its session id came: the next click makes the item's chat again
     s.dispose();
+    s.onward.discard();   // what was queued in it, if it waited for an account
     this.dropFound(id);   // its secret notes' hashes and values
     try { Handoff.removeHandoffs(id); } catch (_) { /* nothing written */ }
     const rule = Topic.ruleFile(id);   // its topic rule goes with it
@@ -8415,7 +8948,7 @@ class PerchView {
     if (e) { this.panels.delete(id); e.panel.dispose(); }
     if (this.activeId === id) { const side = this.sessions.filter((x) => x.location === 'sidebar'); const at = this.sessions.slice(0, i).filter((x) => x.location === 'sidebar').length; const next = side[Math.min(at, side.length - 1)]; this.activeId = next ? next.id : null; }
     if (!this.sessions.length) this.counters = { claude: 0, codex: 0 };   // nothing open, nothing to collide with: numbering starts over
-    this.persist();
+    s.onward.unfileAfter(this.persist());
     this.sendTabs();
     this.sendRules();   // the tab in front now, its rule
   }
@@ -8447,13 +8980,9 @@ class PerchView {
     const fs = require('fs'), path = require('path');
     // beside the sessions, not among them: in the first group that is not theirs
     const beside = () => { const other = ((vscode.window.tabGroups && vscode.window.tabGroups.all) || []).find((g) => !(g.tabs || []).some(isPerchTab)); return other ? other.viewColumn : vscode.ViewColumn.Beside; };
-    const setting = target === Topic.SETTING_TARGET ? Topic.SETTING : NeedsRule.settingOf(target);
-    if (setting) {   // the Rules tab's row for rules switched off: the setting, in VS Code's Settings
-      try { await vscode.commands.executeCommand('workbench.action.openSettings', setting); } catch (e) { this.trace(`the setting ${setting} could not be opened: ${e.message}`); }
-      return;
-    }
-    if (target === Topic.DEFAULT_RULE || target === NeedsRule.DEFAULT_RULE) {   // Agentic Works' own rules, from the Rules tab: read-only, the extension's documents
-      // always rendered, and no choice is read from them: VS Code doesn't turn such a document's text back into its page
+    if (target === Topic.DEFAULT_RULE || target === NeedsRule.DEFAULT_RULE || RuleLines.codeRule(target)) {
+      // Agentic Works' own rules, from the Rules tab: read-only, the extension's documents. They are always rendered,
+      // and no choice is read from them: VS Code doesn't turn such a document's text back into its page
       try { await vscode.commands.executeCommand('vscode.open', vscode.Uri.parse(target), { viewColumn: beside() }); }
       catch (e) { vscode.window.showWarningMessage(`Perch: Agentic Works' own rule could not be shown. ${e.message}`); }
       return;
@@ -8534,6 +9063,7 @@ class PerchView {
   /** Give an open tab the title of its record, unless the name is the user's. @returns {boolean} whether it changed */
   adoptTitle(s, t) {
     if (!s || s.disposed || s.named || s.unsaved || !t || !t.title) return false;
+    if (!t.named && t.title === '/clear') return false;   // all a conversation /clear started has for a title until something is said in it
     if (t.named) s.named = true;     // the record's name is one a user gave it
     if (t.title === s.title) return false;
     s.title = t.title; s.titled = true;
@@ -8729,16 +9259,60 @@ class PerchView {
     return qp;
   }
 
-  /** The Rules tab's rows (explorer.listRules): what the topic of the tab in front is asked with, and what Needs you's model goes by. */
+  /** The Rules tab's rows (explorer.listRules), as the settings and the rules' files are now, for the tab in front. */
   rulesNow() {
     const s = this.usedLast();
-    try { return require('./explorer').listRules({ off: !topicsOn(), tab: s ? { id: s.id, title: s.title } : null, companyFile: companyFile(), tldr: tldrOn(), filter: filterOn() }); } catch (_) { return []; }
+    try { return require('./explorer').listRules({ get: settingNow, tab: s ? { id: s.id, title: s.title } : null, companyFile: companyFile() }); }
+    catch (e) { this.trace(`rules: their lines could not be made: ${(e && e.message) || e}`); return []; }
   }
   /** Topics switched on or off (agents.topic.enabled): at once in open tabs, their pages and the Rules tab told again. */
   topicChanged() { this.sendTabs(); this.sendRules(); }
-  /** The Rules tab told again: another tab is in front, or one closed, or a rule was saved, changed, dropped or switched off. */
+  /** The Rules tab told again: another tab in front, or one closed; a rule saved, changed, dropped or switched. */
   sendRules() {
     if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage({ type: 'rules', rules: this.rulesNow() });
+  }
+  /**
+   * The switch of a line in the Rules tab (note 613): its rule on or off, in its setting or in its file. A refusal is
+   * said with its reason. The lines are sent again either way, so the switch shows what is in force.
+   */
+  async switchRule(id, on) {
+    const to = typeof on === 'boolean' ? RuleLines.writeFor(id, on) : null;
+    if (!to) return;
+    try { if (to.setting) await writeSetting(to.setting, to.value); else this.markRule(to, on); }
+    catch (e) { vscode.window.showErrorMessage(`Perch: the rule could not be switched ${on ? 'on' : 'off'}: ${String((e && e.message) || e)}`); }
+    this.sendRules();
+  }
+  /**
+   * A rule in words marked as off in its file, or no longer: the user's own for Needs you, or a tab's topic rule. The
+   * file is read now, as an agent may have changed it since the line was drawn; with no rule left in it, there is
+   * nothing to switch. It is written in place, so its mode stays, and a link to it stays a link. Where such a link
+   * leads to anything but a .md file, nothing is written: a Codex tab may write in the rules' two folders, and could
+   * put a link there to a file it may not change.
+   */
+  markRule({ file, tab }, on) {
+    const fs = require('fs'), own = file === 'own', Rule = own ? NeedsRule : Topic, given = own ? NeedsRule.ruleFile() : Topic.ruleFile(tab);
+    if (!given) return;   // no tab's id; realpathSync takes '' for the current folder
+    let at, bytes; try { at = fs.realpathSync(given); bytes = fs.readFileSync(at); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    const was = bytes.toString('utf8'), now = Rule.setOff(was, !on);
+    if (!Rule.readRule(was)) return;
+    if (now !== was) {
+      if (!at.endsWith('.md')) throw new Error(`its file is a link to ${at}, not to a .md file`);
+      if (!Buffer.from(was).equals(bytes)) throw new Error('its file is not all UTF-8 text');   // what isn't would go
+      fs.writeFileSync(at, now);
+    }
+    // his own click is no news to this window's tabs at work (needsRuleSaid): each takes the new on or off, and keeps
+    // the lines its work began with, so one that came since is still told. With none then, it has no on or off to take
+    if (own) for (const s of this.sessions) if (s.needsRuleWas && s.needsRuleWas.rule) s.needsRuleWas = { rule: s.needsRuleWas.rule, off: !on };
+  }
+  /**
+   * A click on a line's name: its rule opens as a row of the lists does, and nothing where there is none (ruleTarget's
+   * ''). The emails picked are Email's to list.
+   */
+  async openRule(id) {
+    try {
+      if (id === 'email.picked') await vscode.commands.executeCommand('pigeon.rules');
+      else await this.openTarget(require('./explorer').ruleTarget(id, { companyFile: companyFile() }), true);
+    } catch (e) { vscode.window.showWarningMessage(`Perch: the rule could not be opened. ${String((e && e.message) || e)}`); }
   }
   /**
    * Makes the two folders of rules a tab's agent writes when asked to, and follows them for the Rules tab: the tabs' topic
@@ -8760,6 +9334,24 @@ class PerchView {
     }
   }
 
+  /**
+   * What the Sessions list says of a session whose open tab waits for an account (note 232), by its row's key: the tabs
+   * in editors aren't in the sidebar's `tabs`. By the rows as last listed, so no file is read.
+   */
+  waitsNow() {
+    const waits = {}, says = (s) => s && s.onward.view();
+    if (!this.sessions.some(says)) return waits;
+    for (const [key, p] of this.pastByKey || []) { const w = says(this.owner(p.kind, p.id)); if (w) waits[key] = w.text; }
+    return waits;
+  }
+  /** That told to the sidebar, where it isn't what its page was last told (sendPast has it too). */
+  sendWaits() {
+    if (!this.sidebar.view || !this.sidebar.ready) return;
+    const waits = this.waitsNow(), told = JSON.stringify(waits);
+    if (told === (this.waitsTold || '{}')) return;
+    this.waitsTold = told;
+    this.sidebar.view.webview.postMessage({ type: 'waits', waits });
+  }
   /** The Sessions tab's switch for big old transcripts (note 280): the three settings, told again as they change. */
   sendTrim() {
     if (this.sidebar.view && this.sidebar.ready) this.sidebar.view.webview.postMessage({ type: 'trim', trim: trimConfig(cfg) });
@@ -8772,7 +9364,7 @@ class PerchView {
   }
 
   /**
-   * The sidebar's list of past sessions, both agents', of this folder, and the skills Claude Code loads here (src/skills.js): what it shows when it holds no tab of its own, so the
+   * The sidebar's list of past sessions, both agents', of this folder, and the skills Claude Code and Codex load here (src/explorer.js): what it shows when it holds no tab of its own, so the
    * Perch icon in the activity bar opens on the sessions to go back to. The rows are the Sessions command's; a click opens one
    * (openPast). Read when the sidebar is ready, comes into view, or asks again; only the latest read is sent.
    */
@@ -8788,10 +9380,9 @@ class PerchView {
       this.pastByKey.set(key, p);
       return { key, kind: p.kind, title: open && open.unsaved ? open.title : p.title, when: ago(p.updatedAt), open: !!open, file: p.file || '', size: sizeText(p.size, kept.get(p.id)) };
     });
-    // the explorer's other tabs: what Claude Code (and Codex, for MCP) load in this folder, read from their files
+    // the explorer's other tabs: what Claude Code (and Codex, for skills and MCP) load in this folder, read from their files
     const E = require('./explorer'), list = (f) => { try { return f({ dir: cwd() }) || []; } catch (_) { return []; } };
-    // the company's skills first, each with its switch (listCompanySkills); a copy of one in ~/.claude/skills isn't listed
-    // again as the user's own
+    // the company's skills first, each with its switch (listCompanySkills), then the rest, each with who has it (allSkills)
     const co = this.company(), coSkills = co.ok ? list(() => E.listCompanySkills({ company: co.company })) : [];
     // the catalog's node carries its skills (note 101), fetched by Agentic Works once a window while it is on
     for (const x of coSkills) {
@@ -8800,8 +9391,9 @@ class PerchView {
       if (this.catalogSkills === undefined) this.fetchCatalogSkills();
       x.catalog.list = this.catalogSkills;
     }
-    const coIds = new Set(coSkills.map((x) => x.name));
-    const skills = coSkills.concat(list(E.listSkills).filter((x) => !(x.source === 'yours' && coIds.has(x.name))));
+    // (Codex's can't be read, or no one list made with them: the list as without Codex)
+    const claude = list(E.listSkills), both = (codex) => E.allSkills({ company: coSkills, claude, codex });
+    let skills; try { skills = both(require('./codexSkills').listCodexSkills({ dir: cwd() })); } catch (_) { skills = both(null); }
     const mcp = list(E.listMcp), agents = list(E.listAgents), commands = list(E.listCommands);
     // a Claude tab's process says how each of its MCP servers is (connected, failed, needs-auth…); Codex's entries are not its
     const live = this.sessions.find((x) => x.kind === 'claude' && x.agent && typeof x.agent.mcpStatus === 'function');
@@ -8812,7 +9404,8 @@ class PerchView {
       if (gen !== this.pastGen || !this.sidebar.view) return;
     }
     const tab = this.context.globalState.get(EXPLORER_TAB_KEY) || 'sessions';
-    this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, failed: res.failed || [], trim: trimConfig(cfg) });
+    const waits = this.waitsNow(); this.waitsTold = JSON.stringify(waits);
+    this.sidebar.view.webview.postMessage({ type: 'past', tab, skills, rules: this.rulesNow(), mcp, agents, commands, sessions, waits, failed: res.failed || [], trim: trimConfig(cfg) });
   }
 
   /**
@@ -8878,7 +9471,7 @@ class PerchView {
     if (!got || !got.id) return;
     const from = this.owner(p.kind, p.id);
     const kept = from ? { pack: from.pack, told: from.packTold } : this.packRecord(p.kind, p.id);   // as the copy's conversation was last told
-    const s = this.addSession(p.kind, { resume: got.id, title: got.title, named: !!named, profile: from ? from.profile : undefined, wayWanted: from ? from.wayWanted : undefined, pack: kept ? kept.pack : undefined, packTold: kept ? kept.told : undefined });
+    const s = this.addSession(p.kind, { resume: got.id, title: got.title, named: !!named, profile: from ? from.profile : undefined, wayWanted: from ? from.wayWanted : undefined, alone: from ? from.alone : undefined, pack: kept ? kept.pack : undefined, packTold: kept ? kept.told : undefined });
     if (s && from) { s.model = from.model; s.effort = from.effort; s.mode = from.mode; this.persist(); this.sendTabs(); }
     this.sendPast();
   }
@@ -8893,11 +9486,11 @@ class PerchView {
       const from = this.get(sid);
       if (!from || from.kind !== 'claude' || !at) return;
       if (!session || session !== from.agentSessionId) { vscode.window.showWarningMessage('Perch: that answer is from an earlier conversation of this tab.'); return; }
-      const { profile, wayWanted, model, effort, mode, dir, location, pack, packTold } = from;   // as at the click: the tab may change while the copy is made
+      const { profile, wayWanted, alone, model, effort, mode, dir, location, pack, packTold } = from;   // as at the click: the tab may change while the copy is made
       const named = cleanTitle(typed);   // the name typed in ⑂'s box: the tab's own, as a rename's is
       const got = await forkSession('claude', session, { dir: from.workdir(), title: named || cleanTitle(from.title) + ' (fork)', upTo: at });
       if (!got || !got.id) return;
-      const s = this.addSession('claude', { resume: got.id, title: got.title, named: !!named, profile, wayWanted, dir, location, pack, after: sid });
+      const s = this.addSession('claude', { resume: got.id, title: got.title, named: !!named, profile, wayWanted, alone, dir, location, pack, after: sid });
       // the copy's conversation was last told of packs what its tab's was (packTell)
       if (s) { s.model = model; s.effort = effort; s.mode = mode; s.packTold = packTold; this.persist(); this.sendTabs(); }
       this.sendPast();
@@ -8956,10 +9549,12 @@ class PerchView {
    * Go on in the active tab with the other vendor (note 222): pick its model, see what it will read, then switch. The
    * conversation so far goes to it with the next message, as text: nothing is sent until the user sends.
    * @param {'claude'|'codex'} kind
-   * @param {{ sid?: string, model?: string|null, effort?: string, profile?: string }} [o]  the model picked, null for the
-   *   one last used on the profile (R30), none to ask; the profile picked, of that vendor (R31)
+   * @param {{ sid?: string, model?: string|null, effort?: string, profile?: string, group?: string, shown?: string,
+   *   alone?: boolean }} [o]  the model picked, null for the one last used on the profile (R30), none to ask; the
+   *   profile picked, of that vendor (R31), or the group and the account whose models it showed, or an account of a
+   *   group by its own row (switchVendor)
    */
-  async continueIn(kind, { sid, model, effort, profile } = {}) {
+  async continueIn(kind, { sid, model, effort, profile, group, shown, alone } = {}) {
     const s = sid ? this.get(sid) : this.active(), V = VENDOR[kind];
     if (!s) { vscode.window.showInformationMessage('Perch: no tab is active.'); return; }
     if (s.kind === kind) { vscode.window.showInformationMessage(`Perch: "${s.title}" is on ${V} already. Its model is chosen from the pill under the message box.`); return; }
@@ -8970,14 +9565,18 @@ class PerchView {
     // command, here
     const pick = typeof model === 'string' ? items.find((i) => i.value === model) || { label: model, value: model } : model === null ? { value: null } : await vscode.window.showQuickPick(items, { placeHolder: `Continue "${s.title}" on ${V} with…` });
     if (!pick) return;
+    // While the conversation is read, nothing of a wait goes out. Its end shows a turn that was held back, if one runs
+    const works = () => s.onward.cancel() && (s.busy || s.pending.size > 0);
+    if (works()) { vscode.window.showInformationMessage(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
     const failed = (what, err) => vscode.window.showErrorMessage(`Perch: could not ${what}: ` + String((err && err.message) || err));
     let h;
     try { h = await s.prepareHandoff(); } catch (err) { failed('read this tab\'s conversation', err); return; }
     // no confirmation: nothing is sent until the user sends, and a switch straight back costs nothing (a stretch in which
     // nothing was said is dropped). What goes is said on the divider, whose Preview shows it
+    if (works()) { vscode.window.showInformationMessage(`Perch: "${s.title}" is working. Switch once its turn has ended.`); return; }
     if (s.busy || s.pending.size || s.kind === kind) return;   // it started working, or switched, while the conversation was read
     // a thread to go back to that can't be read, or a hand-off's file that can't be written: the tab stays as it was
-    try { s.switchVendor(kind, { model: pick.value, effort, handoff: h, profile }); } catch (err) { failed('hand this tab\'s conversation over', err); return; }
+    try { s.switchVendor(kind, { model: pick.value, effort, handoff: h, profile, group, shown, alone }); } catch (err) { failed('hand this tab\'s conversation over', err); return; }
     this.activate(s.id);
   }
 
@@ -9027,6 +9626,8 @@ class PerchView {
     if (this.switchingOff) this.closeTabs();
     this.closing = true;             // the editor tabs are going away with the window, not being closed by the user
     clearTimeout(this.graceTimer);
+    for (const timer of this.timers || []) clearTimeout(timer);
+    this.timers = null;
     clearTimeout(this.firstStartTimer);
     this.settle();                   // a caller waiting on the restored tabs is answered now
     if (this.gatewayPanel) { try { this.gatewayPanel.dispose(); } catch (_) { /* gone */ } }
@@ -9041,6 +9642,7 @@ class PerchView {
     this.meter.dispose();
     if (this.profiles) this.profiles.dispose();   // the list's file is no longer followed
     if (this.iconsWatch) { this.iconsWatch.close(); this.iconsWatch = null; }   // nor the icons picked for its profiles
+    this.profileGroups.dispose();    // nor their labels, and which accounts are out
     for (const w of this.rulesWatch.values()) w.close();   // nor the rules a tab's agent writes
     this.rulesWatch.clear(); clearTimeout(this.rulesTimer);
     this.budget.dispose();           // a reading or a sign-in going is stopped, with its timers
@@ -9077,7 +9679,7 @@ function activate(context) {
   // the Rules tab follows the rules tabs' agents write; Agentic Works' own are read-only documents of the extension's scheme
   try { perch.watchRules(); } catch (e) { perch.trace(`rules: their folders are not followed: ${(e && e.message) || e}`); }
   context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(Topic.RULE_SCHEME,
-    { provideTextDocumentContent: (uri) => (String(uri) === NeedsRule.DEFAULT_RULE ? NeedsRule.defaultRule() : Topic.defaultRule()) }));
+    { provideTextDocumentContent: (uri) => RuleLines.codeRule(String(uri)) || (String(uri) === NeedsRule.DEFAULT_RULE ? NeedsRule.defaultRule() : Topic.defaultRule()) }));
   // terminal claude's gateway address follows the company address that answers: at a tab's start, and once now
   perch.onGatewayResolved.add((baseUrl) => perch.syncTerminalBaseUrl(baseUrl));
   // and a gateway saved again: terminal claude follows its address and key, where Agentic Works wrote them
@@ -9115,6 +9717,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.connectionState', (opts) => perch.connectionState(opts)),
     vscode.commands.registerCommand('perch.codexLogin', (opts) => { perch.codexSignIn(opts); }),
     vscode.commands.registerCommand('perch.profileAction', (o) => perch.profileAction(o)),   // a profile row's buttons (note 230)
+    vscode.commands.registerCommand('perch.groupAction', (o) => perch.groupAction(o)),   // a box's buttons (note 232)
     vscode.commands.registerCommand('perch.notePrMerged', (url) => perch.notePrMerged(url)),
     vscode.commands.registerCommand('perch.findPrSession', (url) => perch.findPrSession(url)),
     vscode.commands.registerCommand('perch.openPrSession', (spec) => perch.openPrSession(spec)),
@@ -9202,7 +9805,7 @@ function activate(context) {
     vscode.commands.registerCommand('perch.removeSecretExceptions', () => perch.removeSecretExceptions()),
     vscode.commands.registerCommand('perch.secretCheck.offForFolder', () => perch.secretFolder(false)),
     vscode.commands.registerCommand('perch.secretCheck.onForFolder', () => perch.secretFolder(true)),
-    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); if (e.affectsConfiguration('agents.needsYouTldr') || e.affectsConfiguration('agents.needsYouFilter')) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.codebaseIndex')) perch.searchChanged(); if (e.affectsConfiguration('agents.secretCheck')) perch.secretChanged(); if (e.affectsConfiguration('agents.topic')) perch.topicChanged(); else if (RULE_SECTIONS.some((k) => e.affectsConfiguration(k))) perch.sendRules(); if (e.affectsConfiguration('agents.trimTranscripts')) perch.sendTrim(); if (e.affectsConfiguration('agenticWorks.agents')) perch.syncTabButtons(); }),
     ...(vscode.workspace.onDidChangeWorkspaceFolders ? [vscode.workspace.onDidChangeWorkspaceFolders(() => { perch.searchChanged(); perch.secretChanged(); })] : []),   // a folder added or removed: the search covers it, or not, from each tab's next process; a tab's secret check may now be its folder's
     { dispose: () => perch.dispose() },
   );

@@ -75,6 +75,7 @@ class GannetSidebar {
     this.searchScope = null;
     this.fileSearch = null;
     this.selection = [];   // the rows the page has selected, by id: Delete… and the like act on them
+    this.waiting = null;   // Needs you and Review requests (waiting.js), set once both are made: it posts through this view
     this.deleteBox = null;   // the Delete… box (deleteBox.js), set once both are made: it posts through this view
     // the checkouts the rows drawn now show, whose answers go to the page (another's waits for its next listing), and
     // those whose colours the page has had since it was drawn (note 510)
@@ -192,6 +193,7 @@ class GannetSidebar {
       scriptUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'page.js'))),
       selectUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'select.js'))),
       boxUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'deletebox.js'))),
+      waitingUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'waiting.js'))),
       boxCssUri: String(view.webview.asWebviewUri(vs.Uri.joinPath(media, 'deletebox.css'))),
       nonce: crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, ''),
     });
@@ -647,6 +649,7 @@ class GannetSidebar {
         await this.hasConnections();
         this.postFeatures();   // first, so the first rows drawn have their buttons
         this.refreshWorkspaces();
+        if (this.waiting) this.waiting.tell();
         if (this.searchScope) this.postSearchScope();
         if (this.deleteBox) this.deleteBox.resend();   // a page drawn again (its view hidden and shown): the box open
         const rows = await this.store.root();
@@ -665,6 +668,10 @@ class GannetSidebar {
       case 'openSearchMatch':
         await this.openSearchMatch(m);
         return;
+      // a row of Needs you or Review requests, its Clear, and the line for those not listed (note 512)
+      case 'waitingOpen': if (this.waiting) await this.waiting.open(m.url); return;
+      case 'waitingClear': if (this.waiting) await this.waiting.clear(m.url, m.mark); return;
+      case 'waitingMore': if (this.waiting) await this.waiting.openMore(); return;
       case 'connections':
         if (await this.hasConnections()) await cmd(CONNECTIONS, { row: 'github' });
         return;
@@ -809,4 +816,4 @@ class GannetSidebar {
 }
 GannetSidebar.viewType = 'gannet.main';
 
-module.exports = { GannetSidebar };
+module.exports = { GannetSidebar, PRS_SWITCH };

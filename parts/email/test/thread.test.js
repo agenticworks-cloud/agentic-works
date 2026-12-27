@@ -10,6 +10,7 @@ const { ui, vscode } = install();
 const { Threads } = require('../src/thread');
 const { createStore, accountIn } = require('../src/store');
 const { createSavedTabs } = require('../src/savedTabs');
+const { createServerClock } = require('../src/serverClock');
 const { createGraph } = require('../src/graph');
 const { createMail } = require('../src/mail');
 const { treeOf, loadParser } = require('../src/htmlTree');
@@ -33,7 +34,8 @@ const dirs = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pigeon-thread-')); dirs.push(d); return d; };
 test.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
 // a test's tabs go with it: one left open looks for the Agents part's command 5 s on, while a later test counts its own looks
-test.afterEach(() => { for (const p of ui.panels) p.dispose(); });
+const earlier = [];   // the tabs of a test's window before the one it has now
+test.afterEach(() => { for (const p of [...earlier.splice(0), ...ui.panels]) p.dispose(); });
 
 const person = (name, address) => ({ emailAddress: { name, address } });
 const ANA = person('Ana Silva', 'ana.silva@example.com');
@@ -78,7 +80,7 @@ function fakeMail() {
  *  o.worker, in a worker: Email's own, as in Agentic Works, for true, else the one given (htmlTreeWorker's treeWorker).
  *  o.htmlTree stands in for either, and o.readClock for the clock a read's time is told by. */
 function make(o = {}) {
-  ui.panels.length = 0; ui.opened = []; ui.out = [];
+  earlier.push(...ui.panels.splice(0)); ui.opened = []; ui.out = [];
   const dir = tmp();
   const store = createStore({ dir: path.join(dir, 'email'), now: () => T0, watch: () => ({ close() {}, on() {} }) });
   store.account('u1');   // the folder's records are u1's
@@ -88,9 +90,9 @@ function make(o = {}) {
   const state = o.state || memento();
   const saved = createSavedTabs({ state, key: 'pigeon.openTabs.v1', viewType: 'pigeon.thread', tabGroups: vscode.window.tabGroups, graceMs: 1 });
   const threads = new Threads({
-    extensionUri: MEDIA, now: () => T0, signIn: () => world.signIn, store: () => store, saved, account: () => accountIn(path.join(dir, 'email')),
+    extensionUri: MEDIA, now: () => T0, signIn: () => world.signIn, store: o.folder || (() => store), saved, account: () => accountIn(path.join(dir, 'email')),
     faces: o.faces, photosDir: o.photosDir, faceRepaintMs: o.faceRepaintMs, onCleared: () => { world.cleared++; }, chatEveryMs: o.chatEveryMs, serial: o.serial, fetchWeb: o.fetchWeb, log: (l) => world.logs.push(String(l)),
-    ...(o.worker ? (o.worker === true ? {} : { treeWorker: o.worker }) : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
+    toYouOn: o.toYouOn, ...(o.worker ? (o.worker === true ? {} : { treeWorker: o.worker }) : { htmlTree: o.htmlTree || ((h) => treeOf(h)) }), readClock: o.readClock,
   });
   return Object.assign(world, { threads, store, saved, panels: () => ui.panels.filter((p) => p.viewType === 'pigeon.thread') });
 }
@@ -249,7 +251,7 @@ test('the page gets the thread: names, times, text as segments, attachments, and
   const t = w.threads.open('conv-1');
   await ready(w.panels()[0]);
   assert.deepStrictEqual(w.panels()[0].webview.posted, [{
-    type: 'thread', conversationId: 'conv-1', account: 'u1', subject: 'Nightly job failed', counting: true,
+    type: 'thread', conversationId: 'conv-1', account: 'u1', subject: 'Nightly job failed', counting: true, now: T0,
     // the newest email from a person is his own: only Reply all, to the people he wrote to
     reply: { answering: 'm2', newer: false, one: null,
       all: { line: 'Replying to your email of 13:58 · To: Ana Silva', title: 'To: Ana Silva <ana.silva@example.com>' } },
@@ -311,6 +313,78 @@ test('a clear made elsewhere reaches the tab through recount', async () => {
   w.threads.recount();
   assert.strictEqual(lastThread(panel).counting, false);
   assert.strictEqual(panel.webview.posted.length, 2);
+});
+
+// ---- the switch of "email to you from a person" (note 613)
+const at = (id, ago, over) => ({ ...counting(id), receivedDateTime: iso(T0 - ago * MIN), ...over });
+const statesOf = (w) => Object.fromEntries(w.store.emails().map((r) => [r.id, r.state]));
+/** A tab of conv-1 with `records` in the folder; its panel. */
+async function tabOf(w, records, conv = 'conv-1') {
+  for (const r of records) w.store.put(r);
+  w.mail.threads[conv] = records.filter((r) => r.conversationId === conv).map((r) => msg(r.id, { conversationId: conv }));
+  w.threads.open(conv);
+  const panel = w.panels().at(-1);
+  await ready(panel);
+  return panel;
+}
+
+test('the tab offers Clear only while its row shows', async () => {
+  let on = false;
+  const w = make({ toYouOn: () => on });
+  const panel = await tabOf(w, [at('other', 30)]);
+  assert.strictEqual(lastThread(panel).counting, false);
+  on = true; w.threads.recount();
+  assert.strictEqual(lastThread(panel).counting, true);
+  on = false; w.threads.recount();
+  assert.strictEqual(lastThread(panel).counting, false);
+  const ruled = make({ toYouOn: () => false });
+  assert.strictEqual(lastThread(await tabOf(ruled, [at('c1', 30, { rule: 'r1' }), at('later', 20)])).counting, true);
+});
+
+test('Clear in the tab goes as far as the row', async () => {
+  // another thread's row is the newest of all: the tab's own row is what is cleared through
+  const records = () => [at('zz', 1, { conversationId: 'conv-9', rule: 'r9' }), at('before', 40), at('own', 30, { rule: 'r1' }), at('later', 20)];
+  for (const [on, later] of [[false, 'counting'], [true, 'cleared']]) {
+    const w = make({ toYouOn: () => on });
+    const panel = await tabOf(w, records());
+    panel.webview._receive({ type: 'clear' });
+    await settle();
+    assert.deepStrictEqual(statesOf(w), { zz: 'counting', before: 'cleared', own: 'cleared', later }, `the switch: ${on}`);
+    assert.strictEqual(lastThread(panel).counting, false);
+  }
+});
+
+test('Clear in the tab when its row has just gone with the switch: as far as the row there would be with it on', async () => {
+  let on = true;
+  const w = make({ toYouOn: () => on });
+  const panel = await tabOf(w, [at('zz', 1, { conversationId: 'conv-9' }), at('before', 40), at('shown', 30)]);
+  assert.strictEqual(lastThread(panel).counting, true);
+  on = false;   // the click comes before the tab is told
+  panel.webview._receive({ type: 'clear' });
+  await settle();
+  assert.deepStrictEqual(statesOf(w), { zz: 'counting', before: 'cleared', shown: 'cleared' });
+});
+
+test("a thread's tab in a window whose folder isn't there yet is drawn, with no Clear", async () => {
+  const w = make({ folder: () => null });
+  w.threads.open('conv-1');
+  const panel = w.panels()[0];
+  await ready(panel);
+  w.threads.recount();
+  await settle();
+  const view = lastThread(panel);
+  assert.deepStrictEqual([view && view.messages.map((m) => m.id), view && view.counting, w.logs], [['m1'], false, []]);
+});
+
+test('Clear in a tab whose thread was cleared elsewhere changes no record, and the ✓ goes', async () => {
+  const w = make();
+  const panel = await tabOf(w, [at('shown', 30)]);
+  w.store.clear('conv-1');   // another window: this tab isn't told yet
+  assert.strictEqual(lastThread(panel).counting, true);
+  const before = JSON.stringify(w.store.emails());
+  panel.webview._receive({ type: 'clear' });
+  await settle();
+  assert.deepStrictEqual([lastThread(panel).counting, JSON.stringify(w.store.emails())], [false, before]);
 });
 
 test('only https links open, and only through the editor', async () => {
@@ -1758,7 +1832,7 @@ function mailbox(clock) {
 /** The same mailbox with its replies posted through the real mail.js and graph.js, whose timeouts run on the clock:
  *  a POST waits for its token within its 30 s, and calls its hook just before it leaves. `tokens`: what each wait for
  *  a token does (a function giving its promise of the token; none: at once); `answers`: the status each POST that
- *  leaves gets in turn (a function giving its promise; none: 202, taken). */
+ *  leaves gets in turn, or { status, headers } (a function giving its promise; none: 202, taken). */
 function graphMailbox(clock) {
   const mail = mailbox(clock);
   mail.answers = [];
@@ -1766,20 +1840,41 @@ function graphMailbox(clock) {
   const fetch = async (url, init) => {
     mail.posts.push({ id: decodeURIComponent(url.split('/messages/')[1].split('/')[0]), at: clock.t, html: JSON.parse(init.body).comment });
     const step = mail.answers.shift();
-    return new Response(null, { status: step ? await step() : 202 });
+    const answer = step ? await step() : 202;
+    return new Response(null, typeof answer === 'number' ? { status: answer } : answer);
   };
   mail.reply = createMail({ graph: createGraph({ tokens: { accessToken: token, refresh: token }, fetch, timers: clock.timers }) }).reply;
   return mail;
 }
 
-/** A window: Threads on the shared folder, signed in while `signedIn`. `open(out)`: its tab, whose page says it is
- *  ready, with the reply it kept if it kept one; `said()`: what its page was told about replies. */
-function windowOn(dir, mail, clock) {
-  const store = createStore({ dir, now: clock.now, watch: () => ({ close() {}, on() {} }) });
-  const sign = { mail, addresses: async () => ['ben.carter@example.com'] };
-  const w = { store, signedIn: true, logs: [] };
+/** The mailbox as a window whose own time is `now` reaches it: each of Microsoft's answers, a refusal too, is dated by
+ *  `clock`, in whole seconds, and `heard` with this window's time as it was asked for. No network is no answer. */
+function dated(mail, clock, now, heard) {
+  const seen = Object.create(mail);
+  for (const what of ['thread', 'threadOf', 'headers', 'reply']) {
+    seen[what] = async (...a) => {
+      const askedAt = now();
+      const answered = () => heard(new Date(clock.now()).toUTCString(), askedAt);
+      try { const r = await mail[what](...a); answered(); return r; } catch (e) {
+        if (e && e.name === 'GraphError') answered();
+        throw e;
+      }
+    };
+  }
+  return seen;
+}
+
+/** A window: Threads on the shared folder, signed in while `signedIn` (`signInAgain()`: a new sign-in, of the same
+ *  account). `open(out)`: its tab, whose page says it is ready, with the reply it kept if it kept one; `said()`: what
+ *  its page was told about replies. `off`: how far its computer's clock is ahead of `clock`, which is Microsoft's. */
+function windowOn(dir, mail, clock, { off = 0 } = {}) {
+  const now = () => clock.now() + w.off;
+  const site = createServerClock({ now });
+  const store = createStore({ dir, now, siteNow: site.now, watch: () => ({ close() {}, on() {} }) });
+  let sign = { mail: dated(mail, clock, now, site.heard), addresses: async () => [ME.emailAddress.address] };
+  const w = { store, off, signedIn: true, logs: [], signInAgain() { sign = { ...sign }; } };
   w.threads = new Threads({
-    extensionUri: MEDIA, now: clock.now, sleep: clock.sleep, store: () => store, signIn: () => (w.signedIn ? sign : null),
+    extensionUri: MEDIA, now, siteNow: site.now, sleep: clock.sleep, store: () => store, signIn: () => (w.signedIn ? sign : null),
     log: (l) => w.logs.push(String(l)),
   });
   w.open = async (out) => {
@@ -1956,9 +2051,9 @@ test('a tab opened again, whose page kept a reply another window found sent, emp
 
 /** "Thanks" to m1 went (his reply r1 shows on the thread); 5 minutes later Ana writes again on it (m2, which counts),
  *  and the tab has read it. */
-async function thanksThenAnaAgain() {
+async function thanksThenAnaAgain({ off } = {}) {
   ui.panels.length = 0;
-  const clock = virtualClock(); const mail = mailbox(clock); const a = windowOn(tmp(), mail, clock);
+  const clock = virtualClock(); const mail = mailbox(clock); const a = windowOn(tmp(), mail, clock, { off });
   await a.open();
   await a.press({ type: 'send', text: 'Thanks', all: true, answering: 'm1', pendingId: 'p1' });
   assert.strictEqual(a.last().type, 'sent');
@@ -2275,6 +2370,471 @@ test('after a 429 the record has the next attempt and its time before the second
   await clock.to(T0 + 30000);
   assert.strictEqual(mail.posts.length, 1);
   assert.deepStrictEqual([w.last().type, w.last().attempt], ['checking', 2]);
+});
+
+// ---- a 503 (note 320): Microsoft may have taken the reply all the same, so it is looked for as after a timeout; only when
+// it isn't there at the end of its 2 minutes does its try post it once more, by itself, as the next attempt
+
+const busy = () => Promise.reject(gerr(503, 'Busy', 5000));
+const minutesOf = (mail) => mail.posts.map((p) => (p.at - T0) / MIN);
+const countsStill = (w, id) => w.store.emails().some((r) => r.id === id && r.state === 'counting');
+
+/** A window whose Send, at T0, was answered with a 503: its tab looks for the reply. `next`: what the POSTs after it do.
+ *  With `gone`, its process ends just then: nothing it waits for comes. */
+async function afterBusy({ next = [], gone = false, off } = {}) {
+  ui.panels.length = 0;
+  const dir = tmp(); const clock = virtualClock(); const mail = mailbox(clock);
+  const w = windowOn(dir, mail, gone ? { ...clock, sleep: () => new Promise(() => {}) } : clock, { off });
+  w.store.put(counting('m1'));
+  await w.open();
+  mail.plan.push(busy, ...next);
+  await w.press(SEND);
+  assert.deepStrictEqual([w.last().type, w.last().attempt, mail.posts.length], ['checking', 1, 1]);
+  return { dir, clock, mail, w };
+}
+
+test('a reply that Microsoft took with a 503 goes once: found on its thread, it is sent, and the thread stops counting', async () => {
+  const { clock, mail, w } = await afterBusy();
+  await clock.to(T0 + 20000);
+  mail.appears('On it.', T0 + 1000);
+  await clock.to(T0 + 30000);
+  assert.deepStrictEqual(w.last(), { type: 'sent', pendingId: 'p1', answers: 'p1', text: 'On it.' });
+  assert.ok(!countsStill(w, 'm1'));
+  await clock.to(T0 + 6 * MIN);
+  assert.deepStrictEqual(minutesOf(mail), [0]);
+});
+
+test("a reply that isn't on its thread 2 minutes after a 503 is posted once more by itself, its next attempt on record before it leaves", async () => {
+  ui.panels.length = 0;
+  const clock = virtualClock(); const mail = graphMailbox(clock); const w = windowOn(tmp(), mail, clock);
+  await w.open();
+  const seen = [];
+  const record = () => { const r = w.store.pending('conv-1'); seen.push([r.attempt, r.triedAt - T0]); };
+  mail.answers.push(async () => { record(); return { status: 503, headers: { 'Retry-After': '5' } }; }, async () => { record(); return 202; });
+  await w.press(SEND);
+  await clock.to(T0 + 2 * MIN - 1);
+  assert.deepStrictEqual(minutesOf(mail), [0], 'not within its 2 minutes');
+  await clock.to(T0 + 2 * MIN);
+  assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+  assert.deepStrictEqual(seen, [[1, 0], [2, 2 * MIN]]);
+  assert.deepStrictEqual(w.said().map((m) => m.type), ['checking', 'sent']);
+  await clock.to(T0 + 10 * MIN);
+  assert.strictEqual(mail.posts.length, 2);
+});
+
+test('while that second POST is out no look runs beside it, and a page that loads again is told that it is being checked', async () => {
+  const post = deferred();
+  const { clock, mail, w } = await afterBusy({ next: [() => post.p] });
+  await clock.to(T0 + 2 * MIN);
+  assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+  const reads = mail.reads, said = w.said().length;
+  w.threads.recount(); await settle();            // the store changed
+  await w.press({ type: 'ready', out: { pendingId: 'p1', text: 'On it.', at: T0 } });   // its page loads again
+  await clock.to(T0 + 2 * MIN + 20000);
+  assert.strictEqual(mail.reads, reads, 'nothing is looked for');
+  const words = w.said().slice(said);
+  assert.ok(words.length && words.every((m) => m.type === 'checking' && m.pendingId === 'p1'), JSON.stringify(words));
+  post.reject(named('GraphTimeout')); await settle();   // unknown again: its own 2 minutes begin now
+  assert.deepStrictEqual([w.last().type, w.last().attempt], ['checking', 2]);
+  await clock.to(T0 + 4 * MIN + 20000);
+  assert.deepStrictEqual([w.last().type, w.last().error, w.last().retry, w.last().attempt], ['failed', 'Not sent', true, 2]);
+  assert.strictEqual(mail.posts.length, 2, 'the next one is his to press');
+});
+
+test('after a 503 the reply goes on without its tab: found, it is settled; not found, it is posted once more', async () => {
+  for (const went of [true, false]) {
+    const { clock, mail, w } = await afterBusy();
+    await clock.to(T0 + 5000);
+    w.panel.dispose();                            // he opened another email, which closes this one's tab
+    if (went) mail.appears('On it.', T0 + 1000);
+    await clock.to(T0 + 3 * MIN);
+    assert.deepStrictEqual(minutesOf(mail), went ? [0] : [0, 2]);
+    assert.strictEqual(w.store.pending('conv-1').settled, 'sent');
+    assert.ok(!countsStill(w, 'm1'), 'the thread stops counting');
+  }
+});
+
+test('a tab that only follows a reply looks no more once it has closed', async () => {
+  const { dir, clock, mail } = await afterBusy({ next: [() => new Promise(() => {})] });
+  const b = windowOn(dir, mail, clock);
+  await b.open();
+  assert.strictEqual(b.last().type, 'checking');
+  b.panel.dispose();
+  const reads = mail.reads;
+  await clock.to(T0 + 30000);
+  assert.strictEqual(mail.reads - reads, 2, "the sender's own two looks, at 15 and 30 s");
+});
+
+test('a reply refused after its tab closed keeps its words: its thread, opened again, offers Retry at once', async () => {
+  const { clock, mail, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
+  await clock.to(T0 + 5000);
+  w.panel.dispose();
+  await clock.to(T0 + 2 * MIN + 10000);
+  assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+  await w.open();
+  assert.deepStrictEqual(w.last(), { type: 'failed', error: 'Not sent', retry: true, pendingId: 'p1', text: 'On it.', attempt: 2, startedAt: T0 });
+  await w.press(retryOf(w));
+  assert.strictEqual(w.last().type, 'sent');
+  assert.strictEqual(mail.posts.length, 3);
+});
+
+test('one refused after its tab closed, with its thread open again by then, is told there, with why', async () => {
+  const { clock, mail, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
+  await clock.to(T0 + 5000);
+  w.panel.dispose();
+  await clock.to(T0 + 10000);
+  await w.open();                                 // it follows the reply
+  assert.deepStrictEqual([w.last().type, w.last().pendingId], ['checking', 'p1']);
+  await clock.to(T0 + 2 * MIN + 15000);
+  assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+  assert.deepStrictEqual(w.last(), { type: 'failed', error: 'Not sent: Slow down', retry: false, pendingId: 'p1', text: 'On it.' });
+  assert.strictEqual(w.store.pending('conv-1').settled, 'refused');
+});
+
+test("one refused while its thread's new tab isn't on it yet, or is on another reply, keeps its words for that tab", async () => {
+  // the new tab's page hasn't loaded
+  let { clock, mail, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
+  await clock.to(T0 + 5000);
+  w.panel.dispose();
+  await clock.to(T0 + 2 * MIN - 1000);
+  w.panel = w.threads.open('conv-1').panel;
+  await clock.to(T0 + 2 * MIN);
+  assert.deepStrictEqual([minutesOf(mail), w.said()], [[0, 2], []]);
+  await w.press({ type: 'ready' });
+  assert.ok(offersRetry(w));
+  assert.deepStrictEqual([w.last().pendingId, w.last().text], ['p1', 'On it.']);
+  // its page kept a Send of its own, which is still being looked for
+  ({ clock, mail, w } = await afterBusy({ next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] }));
+  await clock.to(T0 + 5000);
+  w.panel.dispose();
+  await clock.to(T0 + 2 * MIN - 1000);
+  w.panel = w.threads.open('conv-1').panel;
+  await w.threads.refresh();                      // its thread is read, so that the next read is the look's
+  const read = deferred();
+  mail.held = read.p;
+  await w.press({ type: 'ready', out: { pendingId: 'p9', text: 'Other words', at: T0 - MIN } });
+  await clock.to(T0 + 2 * MIN);
+  assert.deepStrictEqual([minutesOf(mail), w.last().type, w.last().pendingId], [[0, 2], 'checking', 'p9']);
+  read.resolve(); await settle();
+  assert.deepStrictEqual([w.last().type, w.last().pendingId, w.last().retry], ['failed', 'p9', false]);
+  w.threads.recount(); await settle();            // the store changed
+  assert.ok(offersRetry(w));
+  assert.deepStrictEqual([w.last().pendingId, w.last().text], ['p1', 'On it.']);
+});
+
+test('a window that goes within the 2 minutes after a 503 sends nothing more: another offers Retry once they are over', async () => {
+  const { dir, clock, mail } = await afterBusy({ gone: true });
+  const b = windowOn(dir, mail, clock);
+  await clock.to(T0 + 10000);
+  await b.open();
+  assert.strictEqual(b.last().type, 'checking');
+  await clock.to(T0 + 2 * MIN - 1);
+  assert.strictEqual(b.last().type, 'checking');
+  await clock.to(T0 + 10 * MIN);
+  assert.ok(offersRetry(b));
+  assert.deepStrictEqual(minutesOf(mail), [0]);
+});
+
+test('signed out within the 2 minutes after a 503, nothing more is posted; signed in again, it is looked for and Retry is offered', async () => {
+  const { clock, mail, w } = await afterBusy();
+  await clock.to(T0 + 20000);
+  w.signedIn = false;
+  await clock.to(T0 + 5 * MIN);
+  assert.deepStrictEqual(minutesOf(mail), [0]);
+  assert.strictEqual(w.last().type, 'checking', "it can't say how it went");
+  w.signedIn = true; w.signInAgain();
+  await w.threads.refresh(); await settle();
+  assert.ok(offersRetry(w));
+  assert.deepStrictEqual(minutesOf(mail), [0]);
+});
+
+/** Two windows at the end of a reply's 2 minutes after a 503: b, which follows it, has looked and offers Retry, while
+ *  a's own last look is still under way, until `answer()`. `next`: what the POSTs after the first do. */
+async function atTheEnd(next = []) {
+  ui.panels.length = 0;
+  const clock = virtualClock(); const mail = mailbox(clock); const dir = tmp();
+  const own = Object.create(mail); let slow = null;   // a's view of the mailbox: its reads can be slow
+  own.thread = async (id) => { if (slow) await slow.p; return mail.thread(id); };
+  own.threadOf = async (id) => ({ messages: await own.thread(id), older: false });
+  const a = windowOn(dir, own, clock), b = windowOn(dir, mail, clock);
+  await a.open();
+  mail.plan.push(busy, ...next);
+  await a.press(SEND);
+  await clock.to(T0 + 10000);
+  await b.open();
+  await clock.to(T0 + 2 * MIN - 1);
+  slow = deferred();
+  await clock.to(T0 + 2 * MIN);
+  assert.ok(offersRetry(b) && a.last().type === 'checking' && mail.posts.length === 1);
+  return { clock, mail, a, b, answer: async () => { slow.resolve(); slow = null; await settle(); } };
+}
+
+test("Retry pressed in another window at the end of the 2 minutes after a 503, before its own window has posted again: one second POST", async () => {
+  const post = deferred();
+  const { clock, mail, a, b, answer } = await atTheEnd([() => post.p]);
+  await b.press(retryOf(b));
+  assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+  await answer();                                 // a's look found nothing: the next attempt is b's
+  await clock.to(T0 + 2 * MIN + 20000);
+  assert.strictEqual(mail.posts.length, 2);
+  assert.strictEqual(a.last().type, 'checking', "a follows b's");
+  post.resolve(); await settle();
+  a.threads.recount(); await clock.to(T0 + 10 * MIN);
+  assert.deepStrictEqual([a.last().type, b.last().type, mail.posts.length], ['sent', 'sent', 2]);
+});
+
+test('and pressed just after its own window has posted again, it posts nothing and follows', async () => {
+  const post = deferred();
+  const { clock, mail, a, b, answer } = await atTheEnd([() => post.p]);
+  const offered = retryOf(b);
+  await answer();
+  assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+  await b.press(offered);                         // b hasn't heard yet
+  assert.deepStrictEqual([b.last().type, b.last().attempt], ['checking', 2]);
+  post.resolve(); await settle();
+  b.threads.recount(); await clock.to(T0 + 10 * MIN);
+  assert.deepStrictEqual([a.last().type, b.last().type, mail.posts.length], ['sent', 'sent', 2]);
+});
+
+test('other words sent from another window at the end of the 2 minutes take over: the reply that met a 503 is not posted again', async () => {
+  const { clock, mail, a, b, answer } = await atTheEnd();
+  await b.press({ type: 'send', text: 'B text', all: true, answering: 'm1', pendingId: 'b1' });
+  assert.deepStrictEqual(b.last(), { type: 'sent', pendingId: 'b1', answers: 'b1', text: 'B text' });
+  await answer();
+  await clock.to(T0 + 10 * MIN);
+  assert.deepStrictEqual(mail.posts.map((p) => p.html), ['On it.', 'B text']);
+  assert.deepStrictEqual([a.last().type, a.last().error, a.last().retry, a.last().pendingId], ['failed', 'Not sent', true, 'p1']);
+});
+
+test("and while their own POST is out, the first reply is looked for no longer: its window offers its Retry at once", async () => {
+  const { a, b, mail, answer } = await atTheEnd([() => new Promise(() => {})]);
+  await b.press({ type: 'send', text: 'B text', all: true, answering: 'm1', pendingId: 'b1' });
+  assert.strictEqual(mail.posts.length, 2);
+  await answer();
+  assert.deepStrictEqual([a.last().type, a.last().error, a.last().retry, a.last().pendingId], ['failed', 'Not sent', true, 'p1']);
+});
+
+test("a look that a new sign-in cuts off is begun again under it: Not sent isn't said from what it found before", async () => {
+  const { dir, clock, mail } = await afterBusy({ gone: true });
+  const b = windowOn(dir, mail, clock);
+  await b.open();
+  await clock.to(T0 + 2 * MIN - 5000);            // b's looks at 105 s and before found nothing
+  b.signInAgain();
+  mail.appears('On it.', T0 + 1000);
+  await clock.to(T0 + 2 * MIN);
+  assert.ok(!b.said().some((m) => m.type === 'failed'), 'never Not sent');
+  assert.strictEqual(b.last().type, 'sent');
+});
+
+// ---- a computer's clock that is off (note 320): the emails' times are Microsoft's, so a reply's record goes by the time
+// there too, as each of its answers tells it (serverClock.js)
+
+const AHEAD = 10 * MIN, BEHIND = -10 * MIN;
+
+/** A window whose computer's clock is `off`: its thread is open, and reading it told the time at Microsoft. */
+async function offBy(off) {
+  ui.panels.length = 0;
+  const dir = tmp(); const clock = virtualClock(); const mail = mailbox(clock);
+  const w = windowOn(dir, mail, clock, { off });
+  w.store.put(counting('m1'));
+  await w.open();
+  return { dir, clock, mail, w };
+}
+
+test('with the clock 10 minutes ahead, a reply that went though its POST failed is found on its thread, and goes once', async () => {
+  for (const failed of [() => Promise.reject(named('Offline')), () => Promise.reject(named('GraphTimeout')), busy]) {
+    const { clock, mail, w } = await offBy(AHEAD);
+    mail.plan.push(() => { mail.appears('On it.', clock.t + 1000); return failed(); });
+    await w.press(SEND);
+    await clock.to(T0 + 3 * MIN);
+    assert.deepStrictEqual([w.last().type, minutesOf(mail)], ['sent', [0]]);
+  }
+});
+
+test('and one that shows on its thread only after its 2 minutes is found by its Retry', async () => {
+  const { clock, mail, w } = await offBy(AHEAD);
+  mail.plan.push(() => Promise.reject(named('Offline')));
+  await w.press(SEND);
+  await clock.to(T0 + 2 * MIN);
+  assert.ok(offersRetry(w));
+  mail.appears('On it.', T0 + 1000);
+  await w.press(retryOf(w));
+  assert.deepStrictEqual([w.last().type, minutesOf(mail)], ['sent', [0]]);
+});
+
+test("with the clock 10 minutes behind, his same words of 5 minutes ago aren't taken for the reply that never went", async () => {
+  const { clock, mail, w } = await offBy(BEHIND);
+  mail.appears('On it.', T0 - 5 * MIN);
+  mail.plan.push(() => Promise.reject(named('Offline')));
+  await w.press(SEND);
+  await clock.to(T0 + 2 * MIN - 1);
+  assert.strictEqual(w.last().type, 'checking');
+  await clock.to(T0 + 2 * MIN);
+  assert.ok(offersRetry(w));
+});
+
+test('a sent reply stops the count of what came before it, and of nothing after, though the clock is off', async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    const { clock, mail, w } = await offBy(off);
+    const came = (id, at) => w.store.put(Object.assign(counting(id), { receivedDateTime: iso(at) }));
+    came('m2', T0 - MIN);
+    const post = deferred();
+    mail.plan.push(() => post.p);
+    await w.press(SEND);
+    await clock.to(T0 + 10000);
+    came('m3', T0 + 5000);                        // Ana writes again before Microsoft answers his POST
+    post.resolve(); await settle();
+    assert.strictEqual(w.last().type, 'sent');
+    assert.deepStrictEqual(['m1', 'm2', 'm3'].map((id) => countsStill(w, id)), [false, false, true], `off by ${off / MIN} minutes`);
+  }
+});
+
+test('though the clock is off, the same words to a newer message go, and to the message they answered they are that reply', async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    for (const [answering, posts] of [['m2', ['m1', 'm2']], ['m1', ['m1']]]) {
+      const { mail, a } = await thanksThenAnaAgain({ off });
+      await a.press({ type: 'send', text: 'Thanks', all: true, answering, pendingId: 'p2' });
+      assert.strictEqual(a.last().type, 'sent');
+      assert.deepStrictEqual(mail.posts.map((p) => p.id), posts, `off by ${off / MIN} minutes`);
+    }
+  }
+});
+
+test('a sent reply is known by its words for 10 minutes, whatever the clock says, and when it is put right meanwhile', async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    for (const right of [false, true]) {
+      const { clock, mail, w } = await offBy(off);
+      await w.press(SEND);
+      await clock.to(T0 + MIN);
+      if (right) w.off = 0;
+      await w.threads.refresh(); await settle();  // a check: Microsoft's answer tells the time again
+      await clock.to(T0 + 10 * MIN);
+      await w.press({ ...SEND, pendingId: 'p2' });
+      assert.deepStrictEqual([w.last().type, w.last().answers, minutesOf(mail)], ['sent', 'p2', [0]], `off by ${off / MIN} minutes`);
+      await clock.to(T0 + 11 * MIN);
+      await w.press({ ...SEND, pendingId: 'p3' });
+      assert.deepStrictEqual([w.last().type, w.last().answers, minutesOf(mail)], ['sent', 'p3', [0, 11]], `off by ${off / MIN} minutes`);
+    }
+  }
+});
+
+test("every time a reply's record has is Microsoft's, though the clock is off", async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    ui.panels.length = 0;
+    const clock = virtualClock(); const mail = graphMailbox(clock); const w = windowOn(tmp(), mail, clock, { off });
+    await w.open();
+    const seconds = () => { const r = w.store.pending('conv-1'); return [r.startedAt, r.triedAt, r.settledAt].map((t) => t && (t - T0) / 1000); };
+    const seen = [];
+    const after = (ms, v) => () => clock.sleep(ms).then(() => { seen.push(seconds()); return v; });
+    mail.tokens.push(after(5000, 'token'), after(5000, 'token'));
+    mail.answers.push(after(3000, { status: 503 }), after(3000, 400));
+    await w.press(SEND);                          // the token at 5 s, the 503 at 8 s, the last look at 128 s
+    await clock.to(T0 + MIN);
+    seen.push(seconds());
+    await clock.to(T0 + 3 * MIN);                 // the second POST's token at 133 s, its refusal at 136 s
+    seen.push(seconds());
+    assert.deepStrictEqual(seen, [[0, 0, undefined], [0, 5, undefined], [0, 8, undefined], [0, 128, undefined], [0, 133, undefined], [0, 133, 136]]);
+  }
+});
+
+test("a Retry's attempt begins by the time at Microsoft, though the clock is off, from when it is pressed", async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    const { clock, mail, w } = await offBy(off);
+    mail.plan.push(() => Promise.reject(named('Offline')));
+    await w.press(SEND);
+    await clock.to(T0 + 2 * MIN);
+    mail.tokens.push(() => clock.sleep(5000));
+    await w.press(retryOf(w));                    // its POST waits for a token
+    const r = w.store.pending('conv-1');
+    assert.deepStrictEqual([mail.posts.length, r.attempt, r.triedAt - T0], [1, 2, 2 * MIN], `off by ${off / MIN} minutes`);
+  }
+});
+
+test("other words go only after a look for the reply before them that began once its 2 minutes were over, though the clock is off", async () => {
+  for (const off of [0, AHEAD, BEHIND]) {
+    const { clock, mail, w } = await offBy(off);
+    mail.plan.push(() => Promise.reject(named('Offline')));
+    await w.press(SEND);
+    await clock.to(T0 + 2 * MIN - 1000);
+    const read = deferred();
+    mail.held = read.p;
+    const other = (pendingId) => w.press({ type: 'send', text: 'Other words', all: true, answering: 'm1', pendingId });
+    await other('p2');                            // its look begins a second before the 2 minutes are over
+    await clock.to(T0 + 2 * MIN + 1000);
+    read.resolve(); await settle();               // and is answered a second after
+    assert.strictEqual(w.said().find((m) => m.answers === 'p2').error, UNCLEAR, `off by ${off / MIN} minutes`);
+    assert.deepStrictEqual(minutesOf(mail), [0]);
+    await clock.to(T0 + 3 * MIN);
+    await other('p3');
+    assert.deepStrictEqual(minutesOf(mail), [0, 3], `off by ${off / MIN} minutes`);
+  }
+});
+
+test("a thread's days, and the line about an email for its chat, go by this computer's clock", async () => {
+  await withChat({ result: 'opened', filled: true }, async (specs) => {
+    const { w } = await offBy(24 * 60 * MIN);     // a day ahead
+    const { messages, reply } = threadPosts(w.panel).at(-1);
+    assert.strictEqual(messages[0].when, 'Dec 5, 13:30');
+    assert.match(reply.all.line, /email of Dec 5, 13:30/);
+    await w.press({ type: 'askMessage', id: 'm1' });
+    assert.deepStrictEqual(specs.map((s) => s.fill), ["About Ana Silva's email of Dec 5, 13:30: "]);
+  });
+});
+
+test('a reply refused after its tab closed offers its Retry at once when its thread is opened again, though the clock is off', async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    const { clock, mail, w } = await afterBusy({ off, next: [() => Promise.reject(gerr(429, 'Slow down', 5000))] });
+    await clock.to(T0 + 5000);
+    w.panel.dispose();
+    await clock.to(T0 + 2 * MIN + 10000);
+    assert.deepStrictEqual(minutesOf(mail), [0, 2]);
+    assert.strictEqual(w.store.pending('conv-1').triedAt, T0);
+    await w.open();
+    assert.ok(offersRetry(w));
+  }
+});
+
+test("a clock set forward since Microsoft's last answer doesn't end a reply's 2 minutes: neither other words nor a Retry post", async () => {
+  const { dir, clock, mail, w } = await offBy(0);
+  mail.plan.push(() => Promise.reject(named('Offline')));
+  await w.press(SEND);
+  await clock.to(T0 + 31000);
+  w.off = AHEAD;
+  await w.press({ type: 'send', text: 'Other words', all: true, answering: 'm1', pendingId: 'p2' });
+  assert.deepStrictEqual([w.last().error, minutesOf(mail)], [UNCLEAR, [0]]);
+  // a window that has had no answer yet knows only its computer's clock
+  const b = windowOn(dir, mail, clock, { off: AHEAD });
+  b.signedIn = false;
+  await b.open();                                 // it can't look
+  b.signedIn = true;
+  await b.press({ type: 'retry', pendingId: 'p1', attempt: 1 });
+  assert.deepStrictEqual([b.last().type, minutesOf(mail)], ['checking', [0]]);
+  await clock.to(T0 + 2 * MIN - 1);
+  assert.strictEqual(b.last().type, 'checking');
+  await clock.to(T0 + 2 * MIN);
+  assert.ok(offersRetry(b));
+});
+
+test("a window that starts with its clock ahead follows a reply that is out to the end of its 2 minutes", async () => {
+  const { dir, clock, mail, w } = await offBy(AHEAD);
+  mail.plan.push(() => Promise.reject(named('Offline')));
+  await w.press(SEND);
+  await clock.to(T0 + 30000);
+  const b = windowOn(dir, mail, clock, { off: AHEAD });
+  await b.open();
+  await clock.to(T0 + 2 * MIN - 1);
+  assert.deepStrictEqual(b.said().map((m) => m.type), ['checking']);
+  await clock.to(T0 + 2 * MIN);
+  assert.ok(offersRetry(b) && offersRetry(w));
+});
+
+test("each post of a thread says the time at Microsoft as it is posted, for the page's own Sends", async () => {
+  for (const off of [AHEAD, BEHIND]) {
+    const { clock, w } = await offBy(off);
+    await clock.to(T0 + MIN);
+    await w.press({ type: 'clear' });             // the thread counts no more: it is posted again
+    assert.deepStrictEqual(threadPosts(w.panel).map((m) => m.now), [T0, T0 + MIN]);
+  }
 });
 
 // ---- a POST's 2 minutes count from when it leaves (R36): its wait for a token is inside its 30 s, and just before it

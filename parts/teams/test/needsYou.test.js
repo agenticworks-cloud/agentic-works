@@ -1213,3 +1213,41 @@ test("mentionOver: under a message that his own rule let go, a channel's mention
   assert.deepStrictEqual(over(N.merge(own, { aside: { id: 'n', mine: at('11:20') } })), [false, true], "in the other's thread");
   assert.deepStrictEqual([over(N.merge(own, { cleared: at('11:00') })), over(N.merge(own, { cleared: at('11:10') }))], [[true, false], [true, true]], 'cleared');
 });
+
+// ---- the switches of its rules (note 613)
+const ONE_ONE = rec({ key: 'chat:d', kind: 'oneOnOne', id: 'd', theirs: fact('d1', at('10:00')) });
+const BOTH = rec({ mention: fact('g1', at('10:00')), theirs: fact('g2', at('11:00')) });
+const POST = rec({ key: 'channel:T/C', kind: 'channel', id: 'C', teamId: 'T', mention: fact('c1', at('09:00')) });
+const without = (...rules) => Object.assign({}, ON, { off: new Set(rules) });
+
+test('a rule switched off takes its rows, and only those', () => {
+  const rulesOf = (o) => N.rowsOf([ONE_ONE, BOTH, POST], o).map((r) => r.rule).sort();
+  assert.deepStrictEqual(rulesOf(ON), ['channelMention', 'groupMention', 'oneOnOne']);
+  assert.deepStrictEqual(rulesOf(without('oneOnOne')), ['channelMention', 'groupMention']);
+  assert.deepStrictEqual(rulesOf(without('groupMention')), ['channelMention', 'oneOnOne']);
+  assert.deepStrictEqual(rulesOf(without('channelMention')), ['groupMention', 'oneOnOne']);
+});
+
+test('the @mentions off, every new message on: a mention counts as any new message does, until he has read it', () => {
+  const every = Object.assign(without('groupMention'), { mentionsOnly: false });
+  assert.deepStrictEqual(N.rowsOf([BOTH], every).map((r) => [r.rule, r.at]), [['groupNew', at('11:00')]]);
+  assert.deepStrictEqual(N.rowsOf([Object.assign({}, BOTH, { read: at('11:00') })], every), []);
+  assert.strictEqual(N.rowsOf([Object.assign({}, BOTH, { theirs: BOTH.mention })], every)[0].rule, 'groupNew', 'the mention itself the newest');
+  // what answers the row ends the mention's too; what only read it doesn't
+  const on = Object.assign({}, ON, { mentionsOnly: false });
+  for (const [change, rows] of [[{ mine: at('11:30') }, []], [{ cleared: at('11:00') }, []], [{ read: at('11:30') }, ['groupMention']]]) {
+    const r = Object.assign({}, BOTH, change);
+    assert.deepStrictEqual([N.rowsOf([r], every), N.rowsOf([r], on).map((x) => x.rule)], [[], rows], JSON.stringify(change));
+  }
+});
+
+test("while its @mentions are off, a group chat's row goes by its own record, not the one from before what his rule let go", () => {
+  const no = { verdict: { asks: false, kind: 'yourRule', for: at('11:00'), at: at('11:05') } };
+  const first = rec({ mention: fact('g1', at('10:00')), theirs: fact('g1', at('10:00')) });
+  const r = N.merge(N.merge(first, { mention: fact('g2', at('11:00')), theirs: fact('g2', at('11:00')) }), no);
+  const goes = (off) => N.rowRecord(r, off).mention.id;
+  assert.deepStrictEqual([goes(), goes(new Set(['oneOnOne'])), goes(new Set(['groupMention']))], ['g1', 'g1', 'g2']);
+  // a channel's is untouched by the group chats' switch
+  const post = N.merge(N.merge(POST, { mention: fact('c2', at('11:00'), { postId: 'c2' }) }), no);
+  assert.strictEqual(N.rowRecord(post, new Set(['groupMention'])).mention.id, 'c1');
+});

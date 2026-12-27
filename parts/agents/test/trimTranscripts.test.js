@@ -2,6 +2,7 @@
 // A big old transcript, trimmed to its last days (src/trimTranscripts.js, note 280): made-up sessions, their lines as
 // Claude Code writes them, in a temporary folder.
 require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
+delete process.env.CLAUDE_CODE_TRANSCRIPT_LOCAL_GC;   // a tab that trims has it (claudeAgent.js), and so has what its agent runs
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');

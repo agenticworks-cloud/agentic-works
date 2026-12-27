@@ -84,6 +84,18 @@
           ],
           "default": "squash",
           "description": "How the Merge button merges a pull request."
+        },
+        "pullRequests.needsYou.reviews": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "A pull request that asks for your review by name needs you, in the Repos side bar. Off: none does; it stays in Review requests."
+        },
+        "pullRequests.needsYou.yours": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "A pull request of your own needs you, in the Repos side bar, while it has a conflict, failed CI, changes requested or a branch to update, or can be merged. Off: none does; it stays in the PRs tab."
         }
       }
     }

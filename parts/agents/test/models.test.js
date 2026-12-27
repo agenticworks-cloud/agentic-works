@@ -6,7 +6,7 @@ process.exitCode = 1;
 require('../../../test/ownTemp');   // what this file makes in the temp folder goes as it ends
 const assert = require('assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
-const { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml } = require('../src/models');
+const { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelLabel, modelKey, sameModel, modelFamily, fallbackNote, startModel, parseTopLevelToml } = require('../src/models');
 
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'models-home-'));   // a key's settings are a file there, never in this machine's
 
@@ -111,6 +111,10 @@ assert.deepStrictEqual(['us.anthropic.claude-opus-5-5-v1:0', 'claude-opus-5-5[1m
   ['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-haiku-4-5', 'claude-opus-4-1', 'global.openai.gpt-6-luna', '', '']);
 assert.deepStrictEqual([sameModel('us.anthropic.claude-opus-5-5', 'claude-opus-5-5'), sameModel('claude-opus-5-5', 'claude-opus-4-8'), sameModel('claude-opus-5', 'claude-opus-5-5'), sameModel('', ''), sameModel(undefined, 'x')], [true, false, false, false, false],
   'Opus 5 is not Opus 5.5, and no id is no model');
+
+// ---- a model's family, by its id, its name or words that name it: all that a limit on one model's use says of it
+assert.deepStrictEqual(['claude-fable-5-2', 'Opus 5.6', 'claude-sonnet-5-6[1m]', 'default', '', undefined].map(modelFamily), ['fable', 'opus', 'sonnet', '', '', '']);
+assert.deepStrictEqual(['claude-haiku-4-5-20251001', "You've reached your MYTHOS limit. Switch to Opus or Fable to go on.", 'global.openai.gpt-6-luna', null].map(modelFamily), ['haiku', 'mythos', '', ''], 'the first of them in it, in any case');
 
 // ---- what the transcript says when another model answered a refused response: Claude Code's words, else perch's
 assert.strictEqual(fallbackNote({ content: '  Opus 5.5\'s safeguards flagged this session.\n', from: 'a', to: 'b' }), 'Opus 5.5\'s safeguards flagged this session.');

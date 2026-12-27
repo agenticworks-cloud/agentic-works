@@ -32,7 +32,8 @@ function mapError(e, phase, product = 'Jira') {
 }
 
 // The shared guard: exclusive per key (flag set before any await), a guarded send that never resends, and a new comment.
-// `noun` is only for the busy message; `map(e)` may turn a known error into a Result before mapError.
+// `noun` is only for the busy message; `map(e)` may turn a known error into a Result before mapError. `now` is the time at
+// the site (serverClock.js): a comment whose answer was lost is known by when the site says it was made.
 function makeGuard({ product = 'Jira', noun = 'ticket', now = Date.now } = {}) {
   const busy = new Set();
 

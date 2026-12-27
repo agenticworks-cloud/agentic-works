@@ -7,19 +7,23 @@
 // row its list (src/toolsRows.js), Codex its Log In and Device Code, and GitHub its accounts, a line each with its Sign In.
 // A profile's row (note 230) has its way's own buttons, and Rename and Remove when the user added it; the one row marked
 // connectClaude (the walkthrough's profile, or today's claude row) has Connect Claude's control in place of its way's
-// buttons; ＋ Add a profile… follows the profile rows. A row for a part that isn't running has no buttons. This page
+// buttons; ＋ Add a profile… follows the profile rows. The rows of a group of profiles (note 232) stand in a box, with
+// its name, Rename and Remove Group; each says what keeps its account from being used, or how many tabs are on it, and
+// has its Due date's switch, with when its week resets. A row for a part that isn't running has no buttons. This page
 // draws only the page; the host (Task 11) sends the state, answers the messages and holds no page code. Every word of
 // a part (a reason, a note, a name, a login) is drawn as text, never as HTML and never as a link; the one link the page
 // holds is the Jira form's, which goes to the host.
 //
 // Host to page: state {state}, state = { title, checkedAt, checkedText, checking, rows: [PageRow] (src/connectionRows.js),
-//   addAt (where ＋ Add a profile… goes among the rows, or null), pick (the row the page was opened at, which starts open)
-//   and pickSeq (a number that goes up with each new open at a row: when it changes, pick is selected and opened,
-//   whatever the user did before), controls: { claude, github, teams, jira } (what src/signInActions.js shows), tools:
-//   [tools rows] }; agents {replies, of} or agents {error} and jira {error}, handed to the Claude and Jira controls as
-//   Get started hands them.
+//   groups: [{ key, name, ids }] (the boxes), addAt (where ＋ Add a profile… goes among the rows, or null), pick
+//   (the row the page was opened at, which starts open) and pickSeq (a number that goes up with each new open at a row:
+//   when it changes, pick is selected and opened, whatever the user did before), controls: { claude, github, teams,
+//   jira } (what src/signInActions.js shows), tools: [tools rows] }; agents {replies, of} or agents {error} and jira
+//   {error}, handed to the Claude and Jira controls as Get started hands them.
 // Page to host: ready; checkAll; publish (Publish Company File…, note 822); select {row}; codexLogin {device};
-//   profile {action, id} (a profile row's button, id the profile's own; Add's with no id); githubAccount {login,
+//   profile {action, id} (a profile row's button, id the profile's own; Add's with no id); groupAction {action, group,
+//   id, on} (a group box's button, or the Due date of an account in it, group its key; id, the profile's own, and on
+//   with due only); githubAccount {login,
 //   via}; the sign-in controls' messages (src/signInControls.js); tool {message} (a tools row's). No VS Code
 //   dependency. Its one link, the Jira form's Create one, VS Code opens itself, as it does any link clicked in a
 //   webview, and in a trusted workspace without asking; the host opening it too, with openExternal, opened it twice
@@ -38,11 +42,39 @@ const PAGE_CSS = `  .top { display: flex; flex-wrap: wrap; gap: 4px 14px; align-
   .details .detailsTitle { overflow-wrap: anywhere; }
   .step .line { font-weight: normal; }
   .step .asOf { font-size: 0.85em; font-weight: normal; color: var(--vscode-descriptionForeground); }
+  .step .use { font-weight: normal; }
+  .step.address .head { flex-wrap: wrap; justify-content: flex-end; }
+  .step.address .name { flex: 1 0 auto; max-width: calc(100% - 1.2em - 8px); }
+  .step.address .line { min-width: 0; overflow-wrap: anywhere; }
+  .use.green { color: var(--vscode-charts-green); }
+  .use.yellow { color: var(--vscode-charts-yellow); }
+  .group { margin: 10px 0; padding: 10px 8px 0; border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border)); border-radius: 6px; }
+  .groupHead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 4px; }
+  .groupHead h3 { flex: 1; min-width: 6em; margin: 0; font-size: 1.1em; overflow-wrap: anywhere; }
+  .groupUse { margin: 6px 0 0; padding: 0 4px; }
+  .due { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; justify-content: flex-end; margin-top: 4px; font-size: 0.9em; color: var(--vscode-descriptionForeground); }
+  .due .when { flex: 1; margin-left: calc(1.2em + 8px); }
+  .due label { cursor: pointer; }
+  .groupRows .step { margin: 8px 0; }
+  .groupRows .row { flex-wrap: wrap; }
   .addProfile { margin: 10px 0; }
   .accounts { margin-top: 8px; }
   .account { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 6px; }
   .details h3 { margin: 12px 0 2px; }
   .details .detailsText p { margin: 2px 0; }
+  /* the switch: the same in every part, which test/switch.test.js checks (note 101, One switch for every tab) */
+  button.sw[role="switch"] { position: relative; display: inline-block; flex: none; align-self: center; box-sizing: border-box; width: 28px; height: 14px; margin: 0; padding: 0;
+    vertical-align: middle; border-radius: 2px; border: 1px solid var(--vscode-checkbox-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.6)));
+    background: var(--vscode-checkbox-background, transparent); cursor: pointer; }
+  button.sw[role="switch"] .knob { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 1px; background: var(--vscode-descriptionForeground); }
+  button.sw[role="switch"].on { background: var(--vscode-button-background); border-color: var(--vscode-button-background); }
+  button.sw[role="switch"].on .knob { left: 16px; background: var(--vscode-button-foreground); }
+  button.sw[role="switch"].mixed { border-style: dashed; background: var(--vscode-inputOption-activeBackground, transparent); }
+  button.sw[role="switch"].mixed .knob { left: 9px; background: var(--vscode-foreground); }
+  button.sw[role="switch"]:hover { border-color: var(--vscode-focusBorder); }
+  button.sw[role="switch"]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  button.sw[role="switch"]:disabled { opacity: 0.5; cursor: default; }
+  /* the switch's end */
 `;
 
 // Written as a real function (so it is linted and needs no escaping) and sent to the page as its source.
@@ -63,6 +95,9 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   const text = (v) => (typeof v === 'string' ? v : '');
   const isOpen = (r) => (toggled.has(r.id) ? toggled.get(r.id) : !!r.open || r.id === state.pick);
   const isProfile = (id) => id.startsWith(PROFILE);
+  const ADDRESS = /^[^@\s]+@[^@\s]+$/;   // a name that is an address: its row's line wraps before it breaks
+  const boxes = new Map();     // group key → its box, kept across states as the rows are
+  let dueCount = 0;            // for an id of each switch's own
   // ＋ Add a profile…, after the profile rows, or in Claude's place while there are none (state.addAt)
   const addProfile = el('div', 'addProfile');
   addProfile.append(button('＋ Add a profile…', 'secondary', () => post({ type: 'profile', action: 'add' })));
@@ -105,6 +140,79 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     v.name.addEventListener('click', toggle);
     v.name.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
     return v;
+  }
+
+  // an account's Due date, under its row's head in its group's box (note 232), closed or open: when its week resets, and
+  // the switch, which posts { type: 'groupAction', action: 'due', group, id, on }. What it shows is the last state's
+  function makeDue(v) {
+    const d = { root: el('div', 'due'), when: el('span', 'when'), words: el('label', '', 'Due date'), sw: el('button', 'sw'), on: false, group: '' };
+    d.sw.type = 'button';
+    d.sw.id = d.words.htmlFor = 'due' + (++dueCount);
+    d.sw.setAttribute('role', 'switch');
+    d.sw.append(el('span', 'knob'));
+    d.sw.addEventListener('click', () => post({ type: 'groupAction', action: 'due', group: d.group, id: v.id.slice(PROFILE.length), on: !d.on }));
+    d.root.append(d.when, d.words, d.sw);
+    return d;
+  }
+  // `g`: the group whose box the row is in, if any
+  function paintDue(v, r, g) {
+    const due = g && r.due && typeof r.due === 'object' ? r.due : null;
+    if (!due) { if (v.due) v.due.root.remove(); return; }
+    if (!v.due) v.due = makeDue(v);
+    const d = v.due;
+    if (d.root.parentNode !== v.root) v.body.before(d.root);
+    d.group = g.key;
+    d.on = due.on === true;
+    d.when.textContent = text(due.resets) ? 'week resets ' + due.resets : '';
+    d.sw.classList.toggle('on', d.on);
+    d.sw.setAttribute('aria-checked', String(d.on));
+    d.sw.setAttribute('aria-label', 'Due date, ' + v.name.textContent);
+    d.sw.title = (d.on ? 'On: click to turn off' : 'Off: click to turn on') + '. Neighbours in the group with Due date on: the one whose week resets first is used first.';
+  }
+
+  // the box of a group of profiles (note 232): its name, Rename and Remove Group, and its accounts' rows. Its buttons
+  // post { type: 'groupAction', action, group }
+  function makeBox(key) {
+    const b = { key, root: el('section', 'group'), name: el('h3'), rows: el('div', 'groupRows') };
+    b.root.dataset.key = key;
+    const act = (action) => () => post({ type: 'groupAction', action, group: b.key });
+    const head = el('div', 'groupHead');
+    head.append(b.name, button('Rename', 'secondary', act('rename')), button('Remove Group', 'secondary', act('remove')));
+    const use = el('p', 'muted groupUse', 'The first that has room is used; of neighbours with Due date on, the one whose week resets first.');
+    b.root.append(head, use, b.rows);
+    return b;
+  }
+
+  function paintBox(b, g) {
+    b.ids = JSON.stringify(g.ids);
+    b.name.textContent = text(g.name);
+  }
+
+  // a group's box: its own; else, renamed to another key, the one that had the very same accounts, so that the focus in
+  // it stays; else a new one. `keys`: those of the state's groups
+  function boxFor(g, keys) {
+    let b = boxes.get(g.key);
+    if (b) return b;
+    const ids = JSON.stringify(g.ids), had = [...boxes].find(([key, x]) => !keys.has(key) && x.ids === ids);
+    if (had) {
+      b = had[1];
+      boxes.delete(had[0]);
+      b.key = b.root.dataset.key = g.key;
+    } else b = makeBox(g.key);
+    boxes.set(g.key, b);
+    return b;
+  }
+
+  // `nodes` in `parent`, in order, each moved only when out of place: a move takes the focus out of what is typed in.
+  // So the one with the focus, if it is there already, stays, and the others are put round it
+  function place(parent, nodes) {
+    const held = nodes.findIndex((n) => n.parentNode === parent && n.contains(document.activeElement));
+    if (held < 0) {
+      nodes.forEach((node, at) => { if (parent.children[at] !== node) parent.insertBefore(node, parent.children[at] || null); });
+      return;
+    }
+    for (let i = held - 1; i >= 0; i--) if (nodes[i].nextSibling !== nodes[i + 1]) parent.insertBefore(nodes[i], nodes[i + 1]);
+    for (let i = held + 1; i < nodes.length; i++) if (nodes[i].previousSibling !== nodes[i - 1]) parent.insertBefore(nodes[i], nodes[i - 1].nextSibling);
   }
 
   // Connect Claude's control, built when a row first has it. The one control goes to whichever row has it, so that what
@@ -154,11 +262,23 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     const running = r.state !== 'notRunning';
     if (r.id === 'claude' || isProfile(r.id)) rowControl(v, r, withClaude);
     v.name.textContent = text(r.name) || r.id;
+    v.root.classList.toggle('address', ADDRESS.test(v.name.textContent));
     v.mark.textContent = text(r.mark);
     v.mark.className = 'mark ' + text(r.state);
     v.line.textContent = text(r.line);
     v.asOf.textContent = text(r.asOfText);
-    v.asOf.hidden = !v.asOf.textContent;
+    // what a group's account says of its use (note 232): in place of a connected row's line and time, else before them
+    const use = r.use && typeof r.use === 'object' && text(r.use.text) ? r.use : null;
+    if (use) {
+      if (!v.use) v.use = el('span');
+      if (v.use.nextSibling !== v.line) v.line.before(v.use);
+      v.use.textContent = use.text;
+      v.use.className = 'use ' + text(use.tone);
+      v.use.title = use.tone === 'green' ? 'Tabs open in this window.' : '';
+    } else if (v.use) { v.use.remove(); v.use = null; }
+    const instead = !!use && r.state === 'connected';
+    v.line.hidden = instead;
+    v.asOf.hidden = instead || !v.asOf.textContent;
     v.reason.textContent = text(r.reason);
     v.reason.hidden = !v.reason.textContent;
     // the notes and the accounts are drawn again only when they changed: a box being typed in keeps its place
@@ -239,19 +359,37 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
     // the row with Connect Claude's control (R64), as src/connectionRows.js marks it: the walkthrough's profile, or today's
     // claude row; the first, if a state marked two
     const claudeAt = rows.find((r) => r.connectClaude === true);
+    const groups = Array.isArray(s.groups) ? s.groups.filter((g) => g && typeof g.key === 'string' && Array.isArray(g.ids)) : [];
+    const groupOf = new Map(groups.flatMap((g) => g.ids.map((id) => [id, g])));
     for (const r of rows) {
       let v = views.get(r.id);
       if (!v) { v = make(r.id); views.set(r.id, v); }
       update(v, r, r === claudeAt);
+      paintDue(v, r, groupOf.get(r.id));
       if (v.tools) v.tools.show(tools);
       if (v.ctl) v.ctl.rows(tools);
     }
-    // in the rows' order, with ＋ Add a profile… in its place, each moved only when out of place: moving a row takes the
-    // focus out of a box being typed in
-    const nodes = rows.map((r) => views.get(r.id).root);
-    if (Number.isInteger(s.addAt) && s.addAt >= 0 && s.addAt <= rows.length) nodes.splice(s.addAt, 0, addProfile);
-    else addProfile.remove();
-    nodes.forEach((node, at) => { if (list.children[at] !== node) list.insertBefore(node, list.children[at] || null); });
+    // in the rows' order, with ＋ Add a profile… in its place, and a group's rows in its box, where its first row is
+    const keys = new Set(groups.map((g) => g.key));
+    const nodes = [], boxed = new Map();   // a box → its rows, in order
+    rows.forEach((r, at) => {
+      if (at === s.addAt) nodes.push(addProfile);
+      const root = views.get(r.id).root, g = groupOf.get(r.id);
+      if (!g) { nodes.push(root); return; }
+      const b = boxFor(g, keys);
+      if (!boxed.has(b)) { boxed.set(b, []); nodes.push(b.root); paintBox(b, g); }
+      boxed.get(b).push(root);
+    });
+    if (s.addAt === rows.length) nodes.push(addProfile);
+    if (!nodes.includes(addProfile)) addProfile.remove();
+    // a box whose group went goes first, so that no other row has to move; its rows are put back in the list below
+    for (const [key, b] of boxes) if (!boxed.has(b)) { b.root.remove(); boxes.delete(key); }
+    for (const [b, own] of boxed) {
+      // one that left the box goes out first, so that those that stay don't move
+      for (const node of [...b.rows.children]) if (!own.includes(node)) node.remove();
+      place(b.rows, own);
+    }
+    place(list, nodes);
     paintOpen();
     paintDetails();
   }

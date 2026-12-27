@@ -11,6 +11,8 @@ const { dayOf } = require('./counts');
  * @param o.now          the clock, in ms
  * @param o.mentionsOnly () → whether only mentions count in group chats, asked at each render
  * @param o.channelsOn   () → whether channels are on, asked at each render
+ * @param o.off          () → the rules switched off (note 613), as reasonOf takes them, asked at each render. It takes
+ *                       rows out of what shows and what comes of it; the records are read and written as with none off
  * @param o.channelName  (teamId, channelId) → "Team › Channel" from the teams list, or null
  * @param o.lineShown    (key) → the time of the last message the chat's own line shows in this window, or null: how far
  *                       Clear may go past the message the row shows
@@ -28,7 +30,7 @@ const { dayOf } = require('./counts');
  * @param o.log          told what a write to the folder, or any other step of Needs you, threw
  */
 function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, onView, log, hideSecrets = (t) => t, tldrOn = () => false,
-  foldOn = () => false, counts = null, lineShown = () => null }) {
+  foldOn = () => false, counts = null, lineShown = () => null, off = () => new Set() }) {
   let shown = null;        // the account whose rows show; null while none do (signed out, or not known yet)
   let pollOver = false;    // this window's first chat poll is over
   let lastDrawn = null;    // the rows drawn at the last render (null: none shown), for the counts of rows that left
@@ -49,8 +51,9 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   // the folder names the account shown: only then do its rows show, and only then does a user action write to it
   const ours = () => shown !== null && store.accountId() === shown;
   // the record a conversation's row goes by: with the filter on, what it was for before the messages that a rule of his
-  // own words let go (note 612). Its own line in the lists goes by the record itself (`known`)
-  const byRow = (r) => (foldOn() ? rowRecord(r) : r);
+  // own words let go (note 612). Its own line in the lists goes by the record itself (`known`). `without`: the rules
+  // off, for what shows; none for what works on the records, whatever shows
+  const byRow = (r, without) => (foldOn() ? rowRecord(r, without) : r);
 
   /** Run at the part's start, at each poll and at each change of the folder: a throw leaves the view as it is. */
   function render() {
@@ -59,8 +62,8 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
       const only = mentionsOnly();
       const shows = ours();
       const on = foldOn();
-      const rules = { mentionsOnly: only, channelsOn: channelsOn() };
-      const rowsFrom = (list) => (shows ? rowsOf(list.map(byRow), Object.assign({ channelName, tldr: tldrOn(), fold: on }, rules)) : []);
+      const rules = { mentionsOnly: only, channelsOn: channelsOn() }, without = off();
+      const rowsFrom = (list) => (shows ? rowsOf(list.map((r) => byRow(r, without)), Object.assign({ channelName, tldr: tldrOn(), fold: on, off: without }, rules)) : []);
       let rows = rowsFrom(records);
       // what he has read is over, unless it asks him something. The rows are counted as they were first: one read before
       // its verdict came leaves in the render that first has it
@@ -213,7 +216,7 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   function channelsToCheck() {
     return safely(() => {
       const out = [], rules = { channelsOn: true };   // whether channels are on is the pass's to ask: it runs only while they are
-      for (const r of store.records().map(byRow)) {
+      for (const r of store.records().map((x) => byRow(x))) {
         const why = r.kind === 'channel' && reasonOf(r, rules), was = why && recordBefore(r);
         for (const m of [why && why.message, was && was.mention].filter(Boolean)) {
           const postId = m.postId || m.id;
@@ -296,16 +299,16 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
   const instant = (iso) => Date.parse(iso);
   // the message a record's row goes by, as reasonOf gives it, with the record it goes by (`row`: byRow), while it is the
   // one at `at`, else null: a row the page drew is still what it was
-  function reasonAt(stored, at) {
-    const row = byRow(stored), why = reasonOf(row, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
+  function reasonAt(stored, at, without = off()) {
+    const row = byRow(stored, without), why = reasonOf(row, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn(), off: without });
     return why && instant(why.message.time) === instant(at) ? Object.assign({ row }, why) : null;
   }
   // a row drawn for the message at `at`, cleared: as far as he has seen it (clearedAt), so a message that came since,
   // not drawn yet, is a row of its own. A mention missed before is seen now. A channel's that a rule of his own words let
   // go is cleared alone (asideFor), with those from before it when none of them waits (clearedUnder). Whether it was
-  // written
+  // written. A row whose rule has just gone off is cleared as it would have been a moment before (note 613)
   function clearTo(stored, at) {
-    const its = reasonAt(stored, at);
+    const its = reasonAt(stored, at) || reasonAt(stored, at, new Set());
     const cleared = clearedAt(stored, at, its ? lineShown(stored.key) : null);
     const seen = !its || !its.row.missed ? null
       : its.row === stored ? { missed: null } : beforeWith(stored, (m) => m.id === its.message.id, () => ({ missed: null }));
@@ -384,18 +387,23 @@ function createNeedsCheck({ store, now, mentionsOnly, channelsOn, channelName, o
    * wanted: whether a run may go is the pass's to ask, before each claim; and the claims make one run a newest message,
    * so one whose run kept no verdict ('not read', say) isn't run again until a newer message comes. A row that is again
    * what it was for before a message his own rule let go (byRow) has its own message in `through` too: a run of its own.
+   * The switches (note 613) say which conversations have a row, so what one hides costs no run. Which run a
+   * conversation gets, for which message, is as with none off: its record is every window's and holds one verdict, so a
+   * run for another message would take the verdict of the one that waits once its rule is on again.
    */
   function tldrWanted() {
     return safely(() => {
       if (!ours()) return [];
-      const stored = store.records(), records = stored.map(byRow);
+      const rules = { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() }, without = off();
+      const stored = store.records().filter((r) => reasonOf(byRow(r, without), Object.assign({ off: without }, rules)));
+      const records = stored.map((r) => byRow(r));
       const byKey = new Map(records.map((r) => [r.key, r]));
       const through = new Map(stored.map((r, i) => [r.key, (row) => (records[i] === r ? row.newest.id : `${row.message.id} ${newestOf(r).id}`)]));
       const on = foldOn();
       const kindOf = (row) => (row.rule === 'oneOnOne' ? 'oneOnOne' : row.ref.kind === 'channel' ? 'channel' : row.meeting ? 'meeting' : 'group');
       // a verdict on the row's message, compared as placeOf compares them: as instants
       const judged = (r, at) => verdictShape(r.verdict) && Date.parse(r.verdict.for) === Date.parse(at);
-      return rowsOf(records, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn(), channelName, tldr: true })
+      return rowsOf(records, Object.assign({ channelName, tldr: true }, rules))
         .map((row) => ({ row, fresh: !!tldrOf(byKey.get(row.key)) }))   // a TL;DR that reaches the newest message
         .filter(({ row, fresh }) => !fresh || (on && !judged(byKey.get(row.key), row.at)))
         .map(({ row, fresh }) => ({ row, talk: !fresh && !!row.tldr }))

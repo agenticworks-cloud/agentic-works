@@ -680,9 +680,9 @@
   confSearchBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { confSearchBox.value = ''; confSearch.input(); paint(); } });
 
   // ---- Needs you: the whole site's, above the switch on both sides; the search box and the pickers don't narrow it
-  const needsHead = el('div', 'section needs-head'); needsHead.setAttribute('role', 'button'); needsHead.tabIndex = 0; needsHead.hidden = true;
-  const needsTwisty = el('span', 'twisty'), needsCount = el('span', 'needs-line');
-  needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsCount);
+  const needsHead = el('div', 'section needs-head'); needsHead.hidden = true;
+  const needsTwisty = el('span', 'twisty'), needsCount = el('span', 'needs-line'), needsOff = el('span', 'needs-off');
+  needsHead.append(needsTwisty, d.createTextNode('Needs you'), needsCount, needsOff);
   const needsList = el('div', 'list needs'); needsList.setAttribute('role', 'listbox'); needsList.hidden = true;
   const initialsOf = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => (w[0] || '').toUpperCase()).join('') || '?';
   const firstLines = (t) => String(t || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' ');
@@ -716,23 +716,34 @@
     row.append(face, body);
     return row;
   }
+  /** Whether there is a row under Needs you: with none there is nothing to fold, and its heading is a plain line with no
+   *  arrow, its words under it (Sean, 2026-12-27). It still takes the focus of a last row cleared, though not Tab's. */
+  const needsAny = () => ((state.needs && state.needs.rows) || []).length > 0;
   function renderNeeds() {
-    const n = state.needs;
+    const n = state.needs, any = needsAny();
     const show = !!n && n.signedIn !== false && state.signedIn !== false;
     needsHead.hidden = !show;
-    const closed = !!saved.needsClosed;
+    const closed = any && !!saved.needsClosed;
     needsList.hidden = !show || closed;
-    needsHead.setAttribute('aria-expanded', String(!closed));
-    setTwisty(needsTwisty, true, !closed);
+    needsHead.classList.toggle('plain', !any); needsHead.tabIndex = any ? 0 : -1;
+    if (any) { needsHead.setAttribute('role', 'button'); needsHead.setAttribute('aria-expanded', String(!closed)); }
+    else { needsHead.removeAttribute('role'); needsHead.removeAttribute('aria-expanded'); }
+    setTwisty(needsTwisty, any, !closed);
+    const off = show ? n.off : null;   // what is said of the rules switched off
+    needsOff.hidden = !off; needsOff.textContent = off ? off.line : ''; needsOff.title = off ? off.hover : '';
     if (!show) { needsList.replaceChildren(); needsCount.textContent = ''; return; }
     const rowsOf = n.rows || [];
     needsCount.textContent = n.count > 0 ? String(n.count) : '';
     if (closed) { needsList.replaceChildren(); return; }
     const kids = rowsOf.map(needsRow);
-    if (!kids.length) kids.push(el('div', 'empty', !n.checked ? 'Checking\u2026' : 'Nothing needs you.'));
+    if (!kids.length) {
+      const empty = el('div', 'empty', !n.checked ? 'Checking\u2026' : off ? off.empty : 'Nothing needs you.');
+      if (n.checked && off) empty.title = off.hover;
+      kids.push(empty);
+    }
     needsList.replaceChildren(...kids);
   }
-  function toggleNeeds() { saved.needsClosed = !saved.needsClosed; vscode.setState(saved); renderNeeds(); }
+  function toggleNeeds() { if (!needsAny()) return; saved.needsClosed = !saved.needsClosed; vscode.setState(saved); renderNeeds(); }
   needsHead.addEventListener('click', toggleNeeds);
   needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } });
   /** Clear names the time of the last thing the row shows: it covers what he saw, not what came in since it was drawn. */

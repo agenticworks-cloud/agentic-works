@@ -83,7 +83,7 @@
   // what the page holds across a reload, and once the extensions have restarted (keptPage.js): which thread, whose mailbox
   // it is in (the host brings back only a page of the account the folder keeps then), the unsent text, the switch, and the
   // Send that is out until the host answers it: { pendingId, text, at } (at: when Send was pressed, or when the reply the
-  // box took up began)
+  // box took up began, by the time at Microsoft)
   const kept = self.keepPage(vscode, (state) => (state.draft || '').trim() !== '');   // a Send's text stays the draft until it is answered
   const prior = kept.state || {};
   const outOf = (o) => (o && typeof o === 'object' && typeof o.pendingId === 'string' && o.pendingId && typeof o.text === 'string'
@@ -96,6 +96,7 @@
   let current = null;      // the host's reply: what it answers, the lines
   let busy = !!out;        // a reply is being sent or looked for; one kept across a reload waits for the host's answer
   let retryAt = null;      // the attempt a Retry would ask for
+  let ahead = 0;           // how far this page's clock is ahead of Microsoft's, by the thread's last post
   // the last word the host had on whether this tab has unsent work (a draft or a reply in flight); null: none yet, as the
   // page is back with a Send that is out, whose text may be nowhere else (nobody heard it): the host says how it went first
   let reportedDirty = out ? null : false;
@@ -128,7 +129,7 @@
 
   function submit() {
     if (busy || out || !current || !text.value.trim()) return;
-    out = { pendingId: newId(), text: text.value, at: Date.now() };   // kept before it is posted: a reload reports it
+    out = { pendingId: newId(), text: text.value, at: Date.now() - ahead };   // kept before it is posted: a reload reports it
     busy = true; retryAt = null; say('');
     saveState();
     vscode.postMessage({ type: 'send', text: out.text, all: current.one ? all : true, answering: current.answering, pendingId: out.pendingId });
@@ -659,6 +660,7 @@
     const stick = !shown || atBottom();
     const was = list.scrollTop;
     conversationId = t.conversationId; keepAccount(t); saveState();
+    if (typeof t.now === 'number') ahead = Date.now() - t.now;
     current = t.reply && typeof t.reply === 'object' ? t.reply : null;
     refreshReply();
     title.textContent = t.subject;

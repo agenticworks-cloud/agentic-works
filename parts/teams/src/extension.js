@@ -13,6 +13,7 @@ const model = require('./model');
 const { createMentionState, scanChannelMentions } = require('./mentions');
 const { createNeedsStore } = require('./needsStore');
 const { createNeedsCheck } = require('./needsCheck');
+const { offRules, offNames, offSaid } = require('./switches');
 const { fromPerson, hideRecord, tldrMessages, lastOfHis, marksOf, beneath, rowRecord, reasonOf, nameCalls, tldrOf: recordTldr, later, readTo, mentionOver, lateBy, clearedAll } = require('./needsYou');
 const { createClaims, createAheadPass, listText, stampOf, tldrShape, verdictShape, VERDICT_KINDS } = require('./ahead');
 const { createCounts } = require('./counts');
@@ -85,7 +86,12 @@ function activate(context, deps = {}) {
   const now = deps.now || Date.now;
   const configDir = deps.configDir || path.join(os.homedir(), '.config', 'agentic-works');   // shared with Agentic Works' other parts
   const cfg = (k) => vscode.workspace.getConfiguration('teams').get(k);
-  const setMentionsOnly = (value) => vscode.workspace.getConfiguration('teams').update('needsYou.mentionsOnly', value, vscode.ConfigurationTarget.Global);
+  const setNeeds = (key, value) => vscode.workspace.getConfiguration('teams').update('needsYou.' + key, value, vscode.ConfigurationTarget.Global);
+  // Count Mentions Only counts them, as its name says it will: the @mentions' switch goes on with it (note 613)
+  const countMentionsOnly = async () => {
+    if (cfg('needsYou.groupMentions') === false) await setNeeds('groupMentions', true);
+    await setNeeds('mentionsOnly', true);
+  };
   const mentions = createMentionState(context.globalState);
   // What the secret rules find is hidden in the copies agents read and in what the sidebar keeps (note 721). The service
   // is the Agents part's; a context without services (a test of its own) hides with the short placeholder.
@@ -225,7 +231,7 @@ function activate(context, deps = {}) {
     });
   }
   buildAuth();
-  const g = createGraph({ tokens: { accessToken: () => readToken(() => auth.accessToken()), refresh: () => readToken(() => auth.refresh()), tenantId: () => auth.tenantId() }, fetch: fetchFn });
+  const g = createGraph({ tokens: { accessToken: () => readToken(() => auth.accessToken()), refresh: () => readToken(() => auth.refresh()), tenantId: () => auth.tenantId() }, fetch: fetchFn, now });
   const methodNow = () => (auth.current() ? auth.current().method : null);
   const channelsOn = () => s.channels === 'enabled';
   const userOut = () => !!context.globalState.get(USER_SIGNED_OUT);
@@ -262,8 +268,11 @@ function activate(context, deps = {}) {
   // nor a copy (note 630)
   let disposed = false;
   const mentionsOnly = () => cfg('needsYou.mentionsOnly') !== false;
+  // the rules of Needs you that he switched off (note 613), and their names as they are said
+  const rulesOff = () => offRules(cfg);
+  const rulesOffNamed = () => offNames(rulesOff(), { channelsOn: channelsOn() });
   const needs = createNeedsCheck({
-    store: needsStore, now, log, channelsOn, hideSecrets: hideShort, tldrOn, foldOn, counts, mentionsOnly,
+    store: needsStore, now, log, channelsOn, hideSecrets: hideShort, tldrOn, foldOn, counts, mentionsOnly, off: rulesOff,
     // "Team › Channel" from the teams list: getChannel's lookup, as getChannel is made further down
     channelName: (teamId, id) => {
       const t = s.teams.find((x) => x.id === teamId); const c = t && t.channels.find((x) => x.id === id);
@@ -284,7 +293,9 @@ function activate(context, deps = {}) {
         if (c) c.viewpoint = Object.assign({}, c.viewpoint, { lastMessageReadDateTime: later(model.readTime(c), read) });
       }
       mentions.settle((key, flag) => mentionOver(needs.record(key), flag));
-      sidebar.update({ needs: { rows: v.rows, folded: v.folded, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked }, chats: chatRows(), teams: teamRows() });
+      // noGroups: no rule lets a group chat in, so the heading has nothing to say of them
+      sidebar.update({ needs: { rows: v.rows, folded: v.folded, count: v.count, mentionsOnly: v.mentionsOnly, checked: v.checked,
+        off: offSaid(rulesOffNamed()), noGroups: v.mentionsOnly && rulesOff().has('groupMention') }, chats: chatRows(), teams: teamRows() });
       tldrFiles(v);
     },
   });
@@ -1291,8 +1302,8 @@ function activate(context, deps = {}) {
     // also once its row has left because he read it (note 620, "One alert"): the chat he has just opened keeps it. The
     // row's own, where a rule of his own words let a newer message go (note 612); and that message's, read by itself
     const unread = (x) => Object.assign({}, x, { done: null }), r = stored && Object.assign(unread(stored), { aside: unread(stored.aside) });
-    const row = r && foldOn() ? rowRecord(r) : r;
-    const why = row && reasonOf(row, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn() });
+    const off = rulesOff(), row = r && foldOn() ? rowRecord(r, off) : r;
+    const why = row && reasonOf(row, { mentionsOnly: mentionsOnly(), channelsOn: channelsOn(), off });
     return why ? recordTldr(row, why.message) : null;
   }
   /**
@@ -1308,7 +1319,7 @@ function activate(context, deps = {}) {
     try {
       if (v.drawn && v.checked && tldrOn()) {
         const up = v.drawn.filter((r) => !r.fold), fold = v.drawn.filter((r) => r.fold);
-        mirror.writeList(listText(LIST_TITLE, up.map(listEntry), fold.map((r) => Object.assign(listHead(r), { kind: VERDICT_KINDS[r.kind] }))));
+        mirror.writeList(listText(LIST_TITLE, up.map(listEntry), fold.map((r) => Object.assign(listHead(r), { kind: VERDICT_KINDS[r.kind] })), rulesOffNamed()));
       }
     } catch (e) { log(e); }
   }
@@ -1370,7 +1381,7 @@ function activate(context, deps = {}) {
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs });
   let switchingOff = false;   // confirmStop said yes: dispose closes the tabs, which a window closing leaves to VS Code
   const conversations = new Conversations({
-    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri, tldrOf,
+    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, sleep: deps.sleep, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri, tldrOf,
     me: ensureMe, meId: () => (s.me ? s.me.id : null), signedIn: signedInNow, signedOut: userOut, tenantId: () => auth.tenantId(),
     getChat: (id) => s.chats.find((c) => c.id === id), getChannel,
     addPoller: (run, everyMs) => addPoller(run, everyMs),
@@ -1448,7 +1459,8 @@ function activate(context, deps = {}) {
       if (e.affectsConfiguration('teams.signIn') && !writingApp && signInKey() !== builtKey) onSettings().catch(log);
       // off means the plain-text chats go too, and the list of what needs him; on again, the render writes the list
       if (e.affectsConfiguration('teams.agentFiles')) { if (cfg('agentFiles') === false) { mirror.clearAll(); chatNames.drop(); } else needs.render(); }
-      if (e.affectsConfiguration('teams.needsYou')) needs.render();   // the rows follow the switch at once, with no poll
+      // the rows follow the switches at once, with no poll, and a row one of them brings back is given its TL;DR
+      if (e.affectsConfiguration('teams.needsYou')) { needs.render(); tldrPass.kick().catch(tldrLog); }
       if (e.affectsConfiguration('teams.calendar')) { if (!calendarShown()) calendarTab.close(); calendarChanged(); redrawBells(); remindTick(); }
       // the TL;DR switch (note 630), at once too: on, the tooltips show the TL;DRs kept, and the missing ones are made;
       // off, the list goes, and the render writes the open copies again without their TL;DRs. Not for you's filter
@@ -1459,8 +1471,8 @@ function activate(context, deps = {}) {
       }
     }),
     // the switch is the user's own setting, so these write it for all their windows
-    vscode.commands.registerCommand('chirp.countEveryMessage', () => setMentionsOnly(false)),
-    vscode.commands.registerCommand('chirp.countMentionsOnly', () => setMentionsOnly(true)),
+    vscode.commands.registerCommand('chirp.countEveryMessage', () => setNeeds('mentionsOnly', false)),
+    vscode.commands.registerCommand('chirp.countMentionsOnly', () => countMentionsOnly()),
     vscode.commands.registerCommand('chirp.activeConversationFile', () => conversations.activeConversationFile()),
     vscode.commands.registerCommand('chirp.closePicture', (file) => conversations.pictures.close(file)),   // the Close of a picture's tab
     vscode.commands.registerCommand('chirp.itemChatOfFile', (file) => itemChatOfFile(file).catch(() => null)),

@@ -30,6 +30,21 @@ const LIST_QUERY = `query($q: String!, $after: String) {
   ${RATE}
 }`;
 
+// The PRs that ask for a review of his (design 530, "Review requests"), the one updated last first: by name (a request
+// to him alone), and every one, his teams' too. Both leave out those he has reviewed: GitHub ends a request at a review.
+const REQUESTED_BY_NAME = 'is:pr is:open archived:false user-review-requested:@me sort:updated-desc';
+const REQUESTED = 'is:pr is:open archived:false review-requested:@me sort:updated-desc';
+const REQUESTS_QUERY = `query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: ${PAGE}, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest {
+      url number title isDraft updatedAt author { login __typename ... on User { name } } repository { nameWithOwner }
+    } }
+  }
+  ${RATE}
+}`;
+
 const DETAIL_FIELDS = `
   id number title body url isDraft updatedAt state author { login } viewerCanUpdateBranch
   repository { nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed }
@@ -165,6 +180,15 @@ function toListItem(n) {
     id: n.id, url: n.url, updatedAt: n.updatedAt, headOid: n.headRefOid, mergeable: n.mergeable, canUpdateBranch: n.viewerCanUpdateBranch === true,
     mergeState: n.mergeStateStatus, isDraft: n.isDraft, reviewDecision: n.reviewDecision || null,
     rollup: (rollup && rollup.state) || null,
+  };
+}
+
+/** A PR that asks for his review: who opened it by name, else by login; `bot`, whether an app did. */
+function toRequest(n) {
+  const a = n.author;
+  return {
+    url: n.url, repo: (n.repository && n.repository.nameWithOwner) || '', number: n.number, title: n.title || '',
+    author: (a && (a.name || a.login)) || 'ghost', bot: !!a && a.__typename === 'Bot', isDraft: n.isDraft === true, updatedAt: n.updatedAt,
   };
 }
 
@@ -328,22 +352,35 @@ function createClient({ request = defaultRequest, now = Date.now } = {}) {
     return total;
   }
 
+  /** Every page of a search, MAX_PAGES at most: the nodes found, how many match in all, and the rate. */
+  async function searchAll(token, query, q) {
+    const nodes = [];
+    let rateLimit = noRate(), after = null, total = 0;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const data = await send(token, { query, variables: after ? { q, after } : { q } }, 'partial');
+      const search = data.search || {};
+      nodes.push(...nodesOf(search).filter(Boolean));
+      total = search.issueCount || 0;
+      rateLimit = addRate(rateLimit, data.rateLimit);
+      const info = search.pageInfo || {};
+      if (!info.hasNextPage || !info.endCursor) break;
+      after = info.endCursor;
+    }
+    return { nodes, total, rateLimit };
+  }
+
   return {
     async listPrs(token) {
-      const items = [];
-      let rateLimit = noRate();
-      let after = null;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const variables = after ? { q: SEARCH, after } : { q: SEARCH };
-        const data = await send(token, { query: LIST_QUERY, variables }, 'partial');
-        const search = data.search || {};
-        for (const n of nodesOf(search)) if (n && n.id) items.push(toListItem(n));
-        rateLimit = addRate(rateLimit, data.rateLimit);
-        const info = search.pageInfo || {};
-        if (!info.hasNextPage || !info.endCursor) break;
-        after = info.endCursor;
-      }
-      return { items, rateLimit };
+      const r = await searchAll(token, LIST_QUERY, SEARCH);
+      return { items: r.nodes.filter((n) => n.id).map(toListItem), rateLimit: r.rateLimit };
+    },
+
+    /** The open PRs that ask for his review: `named`, by name, `all`, his teams' too, and how many of these weren't read. */
+    async reviewRequests(token) {
+      const named = await searchAll(token, REQUESTS_QUERY, REQUESTED_BY_NAME);
+      const all = await searchAll(token, REQUESTS_QUERY, REQUESTED);
+      const read = (r) => r.nodes.filter((n) => n.url).map(toRequest);
+      return { named: read(named), all: read(all), more: Math.max(0, all.total - all.nodes.length) };
     },
 
     async detailPrs(token, ids) {

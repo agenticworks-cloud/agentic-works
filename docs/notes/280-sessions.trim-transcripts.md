@@ -206,7 +206,8 @@ Agentic Works leaves them all where they are, and one deleted by hand is only mi
 | The folder a session ran in (`recordedCwd`) | Takes the first one said, in the oldest part |
 | Moving a tab to Codex (`claudeThread`) | Has the whole conversation, across the cuts |
 
-A tab's scroll-back needs nothing: the Agent SDK reads it from the last compaction on, trimmed or not.
+A tab's scroll-back needs nothing: it is what follows the last compaction, trimmed or not
+([note 281](281-sessions.reading-the-end.md)).
 
 ## Not Claude Code's own cut
 

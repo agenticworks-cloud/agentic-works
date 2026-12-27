@@ -16,10 +16,12 @@
 
   // Needs you: a section above the quick links, its emails always under its line, as Teams' Needs you (Sean,
   // 2026-12-15). A click, Enter or Space on its line folds it; open at first, and folded it stays for the page's life.
+  // With no email under it there is nothing to fold: a plain line, with no arrow (Sean, 2026-12-27).
   const needsSec = el('div', 'needs');
-  const needsHead = el('div', 'needs-head'); needsHead.setAttribute('role', 'button'); needsHead.tabIndex = 0;
+  const needsHead = el('div', 'needs-head');
   const needsTw = el('span', 'tw'), needsName = el('span', 'ql-name', 'Needs you'), needsLine = el('span', 'ql-line');
-  needsHead.append(needsTw, needsName, needsLine);
+  const needsOff = el('span', 'needs-off'); needsOff.hidden = true;   // how many of its rules are off (note 613)
+  needsHead.append(needsTw, needsName, needsLine, needsOff);
   const needsNote = el('div', 'note needs-note'); needsNote.hidden = true;
   const needsList = el('div', 'list needs-list'); needsList.setAttribute('role', 'list'); needsList.setAttribute('aria-label', 'Needs you');
   // Not for you (note 610): the threads a model is sure ask nothing of him, after Needs you's list, while there are
@@ -38,12 +40,15 @@
   const notForList = el('div', 'list fold-list'); notForList.setAttribute('role', 'list'); notForList.setAttribute('aria-label', FOLD_NAME);
   notForSec.append(notForHead, notForList);
   needsSec.append(needsHead, needsNote, needsList, notForSec);
-  let needsOpen = true;
+  let needsOpen = true, needsAny = false;   // as he left it; whether there is an email under it, Not for you's too
   const drawFold = () => {
-    needsTw.textContent = needsOpen ? '▾' : '▸'; needsHead.setAttribute('aria-expanded', String(needsOpen));
-    needsSec.classList.toggle('folded', !needsOpen);
+    needsHead.classList.toggle('plain', !needsAny); needsHead.tabIndex = needsAny ? 0 : -1;
+    if (needsAny) { needsHead.setAttribute('role', 'button'); needsHead.setAttribute('aria-expanded', String(needsOpen)); }
+    else { needsHead.removeAttribute('role'); needsHead.removeAttribute('aria-expanded'); }
+    needsTw.textContent = !needsAny ? '' : needsOpen ? '▾' : '▸';
+    needsSec.classList.toggle('folded', needsAny && !needsOpen);
   };
-  const fold = () => { needsOpen = !needsOpen; drawFold(); };
+  const fold = () => { if (!needsAny) return; needsOpen = !needsOpen; drawFold(); };
   needsHead.addEventListener('click', fold);
   needsHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fold(); } });
   drawFold();
@@ -120,7 +125,8 @@
     const n = last.needs || {};
     needsList.replaceChildren(...(n.rows || []).map((r) => renderRow(r)));
     notForRows = Array.isArray(n.folded) ? n.folded : [];
-    drawNotFor();
+    needsAny = needsList.childElementCount + notForRows.length > 0;
+    drawFold(); drawNotFor();
     list.replaceChildren(...(last.rows || []).map((r) => renderRow(r, last.ruleLine)));
     if (!was) return;
     if (drawn && drawn.key === was.key) { const b = named(drawn.el, was.label); if (b) b.focus(); }
@@ -192,6 +198,11 @@
 
     const n = s.needs || {};
     needsLine.textContent = n.line || '';
+    needsOff.hidden = !n.off; needsOff.textContent = n.off ? n.off.line : ''; needsOff.title = n.off ? n.off.hover : '';
+    // cut, with the words whole on hover, only while "1 rule off" shows, and never while they say a rule can't be read
+    const short = !!n.off && !n.unreadable;
+    needsHead.classList.toggle('short', short); needsLine.title = short ? n.line || '' : '';
+    needsNote.title = (n.note && n.note.title) || '';   // the empty line's, while it names what is off
     needsNote.replaceChildren(); needsNote.hidden = !n.note; needsNote.classList.toggle('loading', !!n.note && !!n.note.loading);
     if (n.note) needsNote.append(el('span', null, n.note.text));
     last = s;
@@ -281,7 +292,7 @@
     }
     if (r.clearable) {
       // a check mark, as on the thread tab and in Teams' and Jira's Needs you
-      const c = btn('✓', 'clear', (e) => { e.stopPropagation(); post({ type: 'clear', id: r.id }); });
+      const c = btn('✓', 'clear', (e) => { e.stopPropagation(); post({ type: 'clear', id: r.id, emailId: r.emailId }); });
       c.title = 'Clear: done, or not for me'; c.setAttribute('aria-label', 'Clear');
       sub.append(c);
     }

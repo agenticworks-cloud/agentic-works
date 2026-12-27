@@ -13,14 +13,23 @@ button.primary:hover { background: var(--vscode-button-hoverBackground); }
 .needs-head, .fold-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 12px 4px 6px; cursor: pointer; }
 .needs-head { font-weight: 600; }
 .needs-head:hover, .fold-head:hover { background: var(--vscode-list-hoverBackground); }
+/* with nothing under it to fold */
+.needs-head.plain { cursor: default; }
+.needs-head.plain:hover { background: none; }
 .needs-head:focus-visible, .fold-head:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.needs-head .ql-line { font-weight: normal; }
+.needs-head .ql-line, .needs-head .needs-off { font-weight: normal; }
+/* `short`, while "1 rule off" shows and no rule's file is unreadable: a narrow side bar cuts the words after Needs you
+   first, on one line. Else they wrap, "1 rule off" after them, which gives way last */
+.needs-head .ql-line { flex-shrink: 1000; }
+.needs-head.short { white-space: nowrap; }
+.needs-head.short .ql-name { flex: 1 0 auto; }
+.needs-head.short .ql-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .needs .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
 .needs.folded .needs-note, .needs.folded .needs-list, .needs.folded .fold { display: none; }
 /* Not for you (note 610): its line at the foot of Needs you, not bold, with Clear all while it is open */
 .fold-head .clear-all { flex: none; font-size: 11px; color: var(--vscode-textLink-foreground); }
 .ql-name { flex: 1; }
-.ql-line { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.ql-line, .needs-off { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .quicklink.selected .ql-line { color: inherit; }
 .folders-wrap { display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-bottom: 1px solid var(--vscode-panel-border, transparent); }
 .folders-label { flex: none; }

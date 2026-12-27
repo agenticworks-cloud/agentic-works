@@ -35,19 +35,22 @@ test.after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: 
  *  with Outlook's sorting as a filter has only those sorted so, one with no `inferenceClassification` being Focused),
  *  and `found` what a search finds; Outlook's six answer by their names, with the ids `folder-<name>`, and no folder
  *  has folders in it. A thread's read answers `threads[id]` for its conversation's id, else `thread`, and fails with
- *  the status `threadFails[id]` when there is one. `/me` answers `me`, and fails with the status `meFails` when set. */
+ *  the status `threadFails[id]` when there is one. `/me` answers `me`, and fails with the status `meFails` when set. Each
+ *  POST is taken, its path kept in `posts`. With `at()`, the time at Microsoft, each answer is dated. */
 function fakeGraph() {
   const g = { messages: [], sent: [], fail: null, urls: [], thread: [], threadCalls: 0, tag: '', holdSent: null,
     holdThread: null, holdPage: null, folders: [], folderMessages: {}, found: [], otherGone: false, listFail: false,
     sentitems: null, sentAsks: 0, threads: {}, threadFails: {}, inboxSince: [], inboxAsks: [],
     me: { mail: 'sean@example.com', userPrincipalName: 'sean@example.com' }, meFails: null,
-    byId: {}, byIdFail: {}, holdById: null };
-  const reply = (status, body, headers = {}) => ({
-    status, ok: status < 300, text: async () => JSON.stringify(body), headers: { get: (k) => headers[k.toLowerCase()] || null },
-  });
-  g.fetch = async (url) => {
+    byId: {}, byIdFail: {}, holdById: null, posts: [], at: null };
+  const reply = (status, body, headers = {}) => {
+    const all = g.at ? { date: new Date(g.at()).toUTCString(), ...headers } : headers;
+    return { status, ok: status < 300, text: async () => JSON.stringify(body), headers: { get: (k) => all[k.toLowerCase()] || null } };
+  };
+  g.fetch = async (url, init) => {
     g.urls.push(url);
     if (g.fail === 'offline') throw new Error('network down');
+    if (init && init.method === 'POST') { g.posts.push(url.replace(GRAPH, '')); return reply(202, {}); }
     if (g.hold && url.includes('delta')) {   // a request held open: its answer is what the inbox said when it was made
       const held = g.hold; const asked = g.messages; const failWith = g.holdFail;
       g.hold = null; g.holdFail = null;
@@ -2409,6 +2412,37 @@ test("Needs you ahead: Ask, the footer's or a message's, sends the thread's TL;D
   } finally { w.stop(); }
 });
 
+test("Needs you ahead: with two threads in Needs you, Ask and the copy of each have its own TL;DR", async () => {
+  const w = boot({ offered: true, graph: twoAhead() });
+  try {
+    agentsStandIn({ answer: (spec) => Object.assign(linesOf(spec), { lines: [`About ${spec.key}.`] }) });
+    const specs = chatStandIn();
+    await until(() => tldrIn(w, 'q4') && tldrIn(w, 'r1'));
+    const asked = async (panel) => {
+      panel.webview._receive({ type: 'openChat' }); await settle();
+      const copy = fs.readFileSync(await w.commands['pigeon.activeThreadFile'](), 'utf8');
+      return [specs.at(-1).key, (specs.at(-1).tldr || {}).lines, copy.includes(`\n#   About ${specs.at(-1).key}.\n`)];
+    };
+    const { panel } = await budgetTab(w);
+    assert.deepStrictEqual(await asked(panel), ['email:conv-q', ['About email:conv-q.'], true]);
+    panel.webview._receive({ type: 'dirty', on: true });   // a reply begun there: Lunch opens beside it
+    ui.panels.length = 0;
+    assert.deepStrictEqual(await asked(await openTab(w, 'conv-r')), ['email:conv-r', ['About email:conv-r.'], true]);
+  } finally { w.stop(); }
+});
+
+test('Needs you ahead: a thread whose TL;DR the folder keeps already, with no claim of its run, gets no run', async () => {
+  const configDir = tmpConfig();
+  checkedElsewhere(configDir, twoAhead().messages);
+  createStore({ dir: path.join(configDir, 'email'), now: () => T0, watch: () => ({ close() {} }) }).putTldr('q4', BUDGET_TLDR);
+  const w = boot({ offered: true, graph: twoAhead(), configDir });
+  try {
+    const agents = agentsStandIn();
+    await until(() => tldrIn(w, 'r1'));   // Lunch is older: its run would come after Budget's
+    assert.deepStrictEqual([agents.calls.map((c) => c.key), tldrIn(w, 'q4')], [['email:conv-r'], BUDGET_TLDR]);
+  } finally { w.stop(); }
+});
+
 test('Needs you ahead: a TL;DR kept after the copy was written goes into the copy and current.email, which keeps its time line; either switch off, or the row cleared, takes it out again', async () => {
   let release; const held = new Promise((r) => { release = r; });
   const w = boot({ offered: true, graph: aheadGraph() });
@@ -3109,6 +3143,18 @@ test("Not for you: the filter on, the run judges the thread's newest email that 
   } finally { w.stop(); }
 });
 
+test('Not for you: with two threads in the fold, needs-you.email counts and lists both', async () => {
+  const graph = newsGraph();
+  oneMore(graph, 'u1', 'conv-u', ANA, 10, 'Budget', 'The totals are in.');
+  const w = boot({ offered: true, graph });
+  try {
+    agentsStandIn({ answer: newsletter });
+    await until(() => (listOf(w) || '').includes('# Not for you: 2, '));
+    const fold = (listOf(w) || '').split('# Not for you: 2, ')[1] || '';
+    assert.ok(fold.includes('\n## Budget\n') && fold.includes('\n## Acme weekly\n'), listOf(w));
+  } finally { w.stop(); }
+});
+
 test("Not for you: a rule of his own words on a thread's newest email moves the thread to the fold, unless an earlier email of it waits (note 612)", async () => {
   // any other kind folds the thread whatever its earlier emails ask, as before
   for (const [kind, words, earlier] of [['yourRule', 'by your rule', false], ['yourRule', 'by your rule', true], ['newsletter', 'a newsletter', true]]) {
@@ -3402,13 +3448,13 @@ const SUBJECT = 'Rate change at your station';
 /** The station's email as it lies in his Inbox. */
 const station = (id, over = {}) => inFolder('inbox', id, { from: STATION, subject: SUBJECT, ...over });
 /** A window showing his Inbox: `rows` in it, `up` what the check finds (Needs you's), and each of `rows` readable by
- *  its id as Microsoft has it. */
-async function ruleWindow(rows, { up = [], graph = fakeGraph() } = {}) {
+ *  its id as Microsoft has it. `clock`: its computer's, at T0 unless given. */
+async function ruleWindow(rows, { up = [], graph = fakeGraph(), clock } = {}) {
   graph.messages = up;
   graph.folders = [mailFolder('inbox', 'Inbox'), mailFolder('archive', 'Archive')];
   graph.folderMessages = { 'folder-inbox': rows };
   for (const m of rows) graph.byId[m.id] = m;
-  const w = boot({ offered: true, graph });
+  const w = boot({ offered: true, graph, clock });
   await settle();
   await show(w, 'inbox');
   return w;
@@ -3758,6 +3804,85 @@ test("Email stopped while Add rule's read is out: once it answers, nothing is wr
   assert.deepStrictEqual([w.posted().length, ui.out.slice(logged)], [posts, []]);
 });
 
+// ---- a computer's clock that is off (note 320): what is set against the emails' times, or says from when on to read, goes
+// by the time Microsoft's answers tell (serverClock.js), and what he reads by this computer's
+
+/** A mailbox, its answers dated by Microsoft's clock, T0 as the window starts; and the window's computer's, `off` from it. */
+function apart(off) {
+  const graph = fakeGraph(), own = { t: T0 + off };
+  graph.at = () => own.t - off;
+  return { graph, own };
+}
+const APART = [10 * MIN, -10 * MIN];
+const keptIn = (w, ...names) => JSON.parse(fs.readFileSync(path.join(w.configDir, 'email', ...names), 'utf8'));
+
+test("with the clock off, a check and the day's CC count keep Microsoft's time to read from, and the line says this computer's", async () => {
+  for (const off of APART) {
+    const { graph, own } = apart(off);
+    const w = boot({ offered: true, graph, clock: own });
+    try {
+      await until(() => graph.inboxAsks.length > 0); await settle();
+      const { since, lastChecked, sentUntil } = keptIn(w, 'check.json');
+      assert.deepStrictEqual([since, lastChecked, sentUntil], [iso(T0 - 7 * DAY), T0 + off, T0]);
+      assert.deepStrictEqual(markIn(w.configDir), { until: iso(T0) });
+      assert.strictEqual(w.line(), 'Last checked ' + clock(T0 + off));
+    } finally { w.stop(); }
+  }
+});
+
+test("once Microsoft has told its time, when a check was made and a thread's days are still this computer's", async () => {
+  const { graph, own } = apart(DAY);              // its clock is a day ahead
+  graph.thread = [threadMessage('t1', 'Budget')];
+  const w = boot({ offered: true, graph, clock: own });
+  try {
+    await until(() => graph.inboxAsks.length > 0); await settle();
+    own.t += 3 * MIN;
+    await w.timers.fire();
+    const { lastChecked, sentUntil } = keptIn(w, 'check.json');
+    assert.deepStrictEqual([lastChecked, sentUntil], [T0 + DAY + 3 * MIN, T0 + 3 * MIN]);
+    ui.panels.length = 0;
+    const panel = await openTab(w);
+    assert.strictEqual(panel.webview.posted.filter((m) => m.type === 'thread').at(-1).messages[0].when, 'Dec 5, 13:30');
+  } finally { w.stop(); }
+});
+
+test('with the clock off, a rule starts by the time at Microsoft', async () => {
+  for (const off of APART) {
+    const { graph, own } = apart(off);
+    const w = await ruleWindow([station('s1')], { graph, clock: own });
+    try {
+      await addRuleTo(w, 's1');
+      assert.deepStrictEqual(rulesIn(w).map((r) => [r.start, r.made]), [[iso(T0 - 5 * MIN), T0 + off]]);
+    } finally { w.stop(); }
+  }
+});
+
+test("with the clock off, a thread's reply is timed by Microsoft, on record and for its page, and its words are known for 10 minutes", async () => {
+  for (const off of APART) {
+    const { graph, own } = apart(off);
+    graph.thread = [threadMessage('t1', 'Budget')];
+    const w = boot({ offered: true, graph, clock: own });
+    try {
+      await settle();
+      ui.panels.length = 0;
+      const panel = await openTab(w);
+      const send = async (pendingId) => {
+        panel.webview._receive({ type: 'send', text: 'On it.', all: true, answering: 't1', pendingId });
+        await settle();
+        return graph.posts.length;
+      };
+      assert.strictEqual(panel.webview.posted.filter((m) => m.type === 'thread').at(-1).now, T0);
+      assert.strictEqual(await send('p1'), 1);
+      const { startedAt, settled, settledAt } = keptIn(w, 'pending', fs.readdirSync(path.join(w.configDir, 'email', 'pending'))[0]);
+      assert.deepStrictEqual([startedAt, settled, settledAt], [T0, 'sent', T0]);
+      own.t += 9 * MIN;
+      assert.strictEqual(await send('p2'), 1, 'the same words, 9 minutes on: that reply');
+      own.t += 2 * MIN;
+      assert.strictEqual(await send('p3'), 2, 'and 11 minutes on, a new one');
+    } finally { w.stop(); }
+  }
+});
+
 // ---- the pass over the conditions (note 611, the final review): what each of them is for
 
 test("Add rule does nothing while Teams is signed in as another account this window hasn't begun a sign-in for", async () => {
@@ -3898,8 +4023,15 @@ test("Needs you's line says a rule can't be read", async () => {
     await settle();
     const key = makeRule(w);
     const dir = path.join(w.configDir, 'email', 'rules');
-    fs.writeFileSync(path.join(dir, fs.readdirSync(dir)[0].replace(key, '0'.repeat(40))), 'not a rule');
     await rerender(w);
+    assert.strictEqual(w.page().needs.unreadable, 0);
+    const file = fs.readdirSync(dir)[0];
+    for (const n of [0, 1]) fs.writeFileSync(path.join(dir, file.replace(key, String(n).repeat(40))), 'not a rule');
+    await rerender(w);
+    assert.strictEqual(w.page().needs.unreadable, 2);
+    fs.rmSync(path.join(dir, file.replace(key, '1'.repeat(40))));
+    await rerender(w);
+    assert.strictEqual(w.page().needs.unreadable, 1);
     assert.strictEqual(w.line(), `Last checked ${clock(T0)}; a rule can't be read`);
   } finally { w.stop(); }
 });
@@ -3952,10 +4084,11 @@ test("Email: Needs You Rules with no rule it can read says how many can't be rea
   } finally { w.stop(); }
 });
 
-test("Email: Needs You Rules does nothing once the folder is another account's, before the list or while it asks", async () => {
+test("Email: the rules' command keeps them once the account changed; with no list, it says sign in", async () => {
   const w = boot({ offered: true });
   try {
     await settle();
+    const mark = ui.infos.length;
     const key = makeRule(w);
     ui.answerPick = (items) => items[0];
     // the other account has a rule with the same key: the yes must not remove it either
@@ -3966,7 +4099,9 @@ test("Email: Needs You Rules does nothing once the folder is another account's, 
     assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [key], "u1's");
     w.store().account('u2');
     await rulesCommand(w);
-    assert.strictEqual(ui.picks.length, 1);
+    assert.deepStrictEqual([ui.picks.length, ui.infos.slice(mark)],
+      [1, ['Sign in to Email first: the rules you made with Needs me are kept for each account.']]);
+    assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [key], 'nothing else changed');
   } finally { w.stop(); }
 });
 
@@ -3984,5 +4119,230 @@ test('Email: Needs You Rules asked of one account, another signed in here before
     };
     await rulesCommand(w);
     assert.deepStrictEqual(rulesIn(w).map((r) => r.key), [key]);
+  } finally { w.stop(); }
+});
+
+// ---- the switch of "email to you from a person" (note 613)
+const TO_YOU = 'email.needsYou.toYou';
+const OFF_EMPTY = 'Nothing needs you. Switched off: email to you from a person.';
+const OFF_HOVER = 'Switched off: email to you from a person.\nIts switch is in the Rules tab of AI: Sessions, or in Settings.';
+const OFF_SAID = { line: '1 rule off', empty: OFF_EMPTY, hover: OFF_HOVER };
+const OFF_LINE = '# Switched off: email to you from a person';
+const recordFiles = (w) => {
+  const dir = path.join(w.configDir, 'email', 'emails');
+  return fs.readdirSync(dir).sort().map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+};
+const statesIn = (w) => Object.fromEntries(w.store().emails().map((r) => [r.id, r.state]));
+/** A record as a check keeps one, `ago` minutes before T0. */
+const kept = (id, conv, ago, over) => ({ id, conversationId: conv, receivedDateTime: iso(T0 - ago * MIN),
+  from: { name: 'Ana Silva', address: 'ana.silva@example.com' }, subject: 'Budget', preview: 'x', webLink: 'https://example.com/m/' + id,
+  state: 'counting', ...over });
+/** A window with `records` in its folder and drawn, after a first check that found nothing. */
+async function seeded(records, o = {}) {
+  const w = boot({ offered: true, ...o });
+  await settle();
+  for (const r of records) w.store().put(r);
+  await rerender(w);
+  return w;
+}
+const rowEmails = (w) => w.needs().map((r) => [r.id, r.emailId]);
+/** A thread's tab, and whether it offers Clear. */
+const offersClear = (panel) => panel.webview.posted.filter((m) => m.type === 'thread').at(-1).counting;
+
+test('email to you off and on again: the rows, the fold, the badge, the line, the list, the TL;DR runs and Ask follow; the records stay as they are', async () => {
+  const graph = newsGraph();
+  const budget = oneMore(graph, 'u1', 'conv-u', ANA, 10, 'Budget', 'Can you send the numbers?');
+  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [budget] };
+  const w = boot({ offered: true, graph, config: { [TO_YOU]: false } });
+  try {
+    const agents = agentsStandIn({ answer: (spec) => (spec.key === 'email:conv-n' ? newsletter(spec) : linesOf(spec)) });
+    const specs = chatStandIn();
+    await until(() => listOf(w)); await settle();
+    await show(w, 'inbox');
+    const said = () => [upIds(w), foldIds(w), badge() && badge().value, w.page().needs.count, w.needsNotes(), w.page().needs.off];
+    const offState = [[], [], undefined, 0, [OFF_EMPTY], OFF_SAID];
+    const offList = [...LIST_HEAD, OFF_LINE, '', 'Nothing needs you.', ''].join('\n');
+    assert.deepStrictEqual(said(), offState);
+    assert.deepStrictEqual(w.page().needs.note, { text: OFF_EMPTY, title: OFF_HOVER, retry: false }, 'no Retry');
+    assert.strictEqual(listOf(w), offList);
+    assert.deepStrictEqual([agents.calls, rowNeeds(w)], [[], [['conv-u', true]]], 'no run for a hidden thread; Needs me on it in the Inbox');
+
+    ui.setConfig(TO_YOU, true);   // with no check: the listener alone brings the rows back and starts the runs
+    await until(() => foldIds(w).length > 0 && tldrIn(w, 'u1')); await settle();
+    assert.deepStrictEqual(said(), [['conv-u'], ['conv-n'], 1, 1, [], null]);
+    assert.deepStrictEqual(agents.calls.map((c) => c.key).sort(), ['email:conv-n', 'email:conv-u']);
+    assert.ok(!listOf(w).includes('Switched off') && listOf(w).includes('## Budget') && listOf(w).includes('# Not for you: 1'), listOf(w));
+    assert.deepStrictEqual(rowNeeds(w), [['conv-u', false]]);
+    ui.panels.length = 0;
+    const panel = await openTab(w, 'conv-u');
+    const file = await w.commands['pigeon.activeThreadFile']();
+    const ask = async () => { panel.webview._receive({ type: 'openChat' }); await settle(); return specs.at(-1).tldr; };
+    const tldr = tldrIn(w, 'u1');
+    assert.deepStrictEqual([offersClear(panel), await ask(), fs.readFileSync(file, 'utf8').includes('TL;DR')], [true, tldr, true]);
+    const [files, list, counted] = [recordFiles(w), listOf(w), countsIn(w)];
+
+    ui.setConfig(TO_YOU, false); await settle();
+    assert.deepStrictEqual(said(), offState);
+    assert.strictEqual(listOf(w), offList);
+    assert.deepStrictEqual([offersClear(panel), await ask(), fs.readFileSync(file, 'utf8').includes('TL;DR')], [false, undefined, false]);
+    assert.deepStrictEqual(rowNeeds(w), [['conv-u', true]]);
+    assert.deepStrictEqual(recordFiles(w), files, 'off');
+
+    ui.setConfig(TO_YOU, true); await settle();
+    assert.deepStrictEqual(said(), [['conv-u'], ['conv-n'], 1, 1, [], null]);
+    assert.deepStrictEqual([offersClear(panel), await ask(), fs.readFileSync(file, 'utf8').includes('TL;DR')], [true, tldr, true]);
+    assert.deepStrictEqual([recordFiles(w), listOf(w), countsIn(w), agents.calls.length], [files, list, counted, 2]);
+  } finally { w.stop(); }
+});
+
+test('email to you off before any check has worked: "Checking…" with no hover, and the heading says what is off', async () => {
+  const graph = fakeGraph(); graph.fail = 'offline';
+  const w = boot({ offered: true, graph, config: { [TO_YOU]: false } });
+  try {
+    await settle();
+    assert.deepStrictEqual([w.needsNotes(), w.page().needs.note.title, w.page().needs.off], [['Checking…'], undefined, OFF_SAID]);
+  } finally { w.stop(); }
+});
+
+test('Add rule on an email the switch hides: its row is there at once, by the rule, with its TL;DR, and one record', async () => {
+  const graph = aheadGraph();
+  const q4 = graph.threads['conv-q'][3];
+  graph.folders = [mailFolder('inbox', 'Inbox')];
+  graph.folderMessages = { 'folder-inbox': [q4] };
+  graph.byId.q4 = q4;
+  const w = boot({ offered: true, graph });
+  try {
+    const agents = agentsStandIn();
+    await until(() => tldrIn(w, 'q4'));
+    await show(w, 'inbox');
+    ui.setConfig(TO_YOU, false); await settle();
+    assert.deepStrictEqual([upIds(w), rowNeeds(w)], [[], [['conv-q', true]]]);
+    await addRuleTo(w, 'q4');
+    assert.deepStrictEqual(w.needs().map((r) => [r.id, r.emailId, !!r.rule, r.tip.startsWith(KEPT[0])]), [['conv-q', 'q4', true, true]]);
+    assert.deepStrictEqual([w.page().ruleLine, rowNeeds(w), badge().value], [null, [['conv-q', false]], 1]);
+    assert.deepStrictEqual([w.store().emails().filter((r) => r.id === 'q4').length, tldrIn(w, 'q4').lines, agents.calls.length], [1, KEPT, 1]);
+  } finally { w.stop(); }
+});
+
+test('a row the switch leaves in is one a rule of his let in: its newest such email, and its TL;DR is asked for that one', async () => {
+  const w = await seeded([kept('own', 'conv-a', 30, { rule: 'r1' }), kept('later', 'conv-a', 20), kept('alone', 'conv-b', 10),
+    kept('gone', 'conv-c', 40, { rule: 'f'.repeat(40) })], { config: { [TO_YOU]: false } });
+  try {
+    assert.deepStrictEqual(rowEmails(w), [['conv-a', 'own'], ['conv-c', 'gone']]);
+    // said while rows are there too, in the heading and in the agents' list
+    assert.deepStrictEqual(w.page().needs.off, OFF_SAID);
+    assert.ok(listOf(w).includes(`\n${OFF_LINE}\n`) && listOf(w).includes('## Budget'), listOf(w));
+    const agents = agentsStandIn({ ready: () => ({ ok: false, cap: true }) });
+    w.clock.t += MIN; await w.timers.fire();
+    assert.deepStrictEqual([agents.asked.length > 0, countsIn(w)['email.toYou.unjudged.cap']], [true, 2], 'the two rows, not the hidden one');
+    ui.setConfig(TO_YOU, true); await settle();
+    assert.deepStrictEqual(rowEmails(w), [['conv-b', 'alone'], ['conv-a', 'later'], ['conv-c', 'gone']]);
+  } finally { w.stop(); }
+});
+
+test('Clear for a shown email answered meanwhile stops at it all the same: a newer one stays', async () => {
+  const w = await seeded([kept('shown', 'conv-a', 30)]);
+  try {
+    w.store().put(kept('shown', 'conv-a', 30, { state: 'answered' }));   // the page hasn't been drawn again
+    w.store().put(kept('newer', 'conv-a', 20));
+    await w.send({ type: 'clear', id: 'conv-a', emailId: 'shown' });
+    assert.deepStrictEqual(statesIn(w), { shown: 'answered', newer: 'counting' });
+  } finally { w.stop(); }
+});
+
+test('Clear goes by the email its row showed: one that came since stays', async () => {
+  const w = await seeded([kept('before', 'conv-a', 40), kept('shown', 'conv-a', 30)]);
+  try {
+    w.store().put(kept('since', 'conv-a', 20));   // the page hasn't been drawn again
+    assert.deepStrictEqual(rowEmails(w), [['conv-a', 'shown']]);
+    await w.send({ type: 'clear', id: 'conv-a', emailId: 'shown' });
+    assert.deepStrictEqual([statesIn(w), rowEmails(w)], [{ before: 'cleared', shown: 'cleared', since: 'counting' }, [['conv-a', 'since']]]);
+    // with no email named, by the row as it is now
+    w.store().put(kept('newest', 'conv-a', 10));
+    await w.send({ type: 'clear', id: 'conv-a' });
+    assert.deepStrictEqual(statesIn(w), { before: 'cleared', shown: 'cleared', since: 'cleared', newest: 'cleared' });
+  } finally { w.stop(); }
+});
+
+test("Clear on the row of a thread with an email the switch hides: what came before the row goes with it, what came after stays; an email of another thread clears by the row as it is, never past it", async () => {
+  const records = [kept('before', 'conv-a', 30), kept('own', 'conv-a', 20, { rule: 'r1' }), kept('later', 'conv-a', 10), kept('other', 'conv-z', 1)];
+  for (const emailId of ['own', 'other', undefined]) {
+    const w = await seeded(records, { config: { [TO_YOU]: false } });
+    try {
+      assert.deepStrictEqual(rowEmails(w), [['conv-a', 'own']]);
+      await w.send({ type: 'clear', id: 'conv-a', emailId });
+      assert.deepStrictEqual(statesIn(w), { before: 'cleared', own: 'cleared', later: 'counting', other: 'counting' }, String(emailId));
+      ui.setConfig(TO_YOU, true); await settle();
+      assert.deepStrictEqual(rowEmails(w), [['conv-z', 'other'], ['conv-a', 'later']]);
+    } finally { w.stop(); }
+  }
+});
+
+test("pigeon.clear goes by the thread's row as it is now, not by another thread's, newer", async () => {
+  const w = await seeded([kept('own', 'conv-a', 20, { rule: 'r1' }), kept('later', 'conv-a', 10), kept('top', 'conv-z', 1, { rule: 'r1' })],
+    { config: { [TO_YOU]: false } });
+  try {
+    await w.commands['pigeon.clear']({ conversationId: 'conv-a' });
+    assert.deepStrictEqual(statesIn(w), { own: 'cleared', later: 'counting', top: 'counting' });
+  } finally { w.stop(); }
+});
+
+test('Clear on a row whose rule has just gone off clears the email it showed; with no email named, nothing', async () => {
+  const w = await seeded([kept('e1', 'conv-a', 20), kept('e2', 'conv-b', 10)]);
+  try {
+    ui.setConfig(TO_YOU, false);
+    await w.send({ type: 'clear', id: 'conv-a', emailId: 'e1' });
+    await w.send({ type: 'clear', id: 'conv-b' });
+    assert.deepStrictEqual(statesIn(w), { e1: 'cleared', e2: 'counting' });
+    assert.strictEqual(countsIn(w)['email.toYou.cleared.up'], undefined, 'a row the switch took out is not counted as cleared');
+    ui.setConfig(TO_YOU, true); await settle();
+    assert.deepStrictEqual(rowEmails(w), [['conv-b', 'e2']]);
+  } finally { w.stop(); }
+});
+
+test('a click on a row whose rule has just gone off: its thread opens, Needs me holds it, Clear all clears it', async () => {
+  const sure = { asks: false, kind: 'newsletter', for: iso(T0 - 20 * MIN), at: iso(T0) };
+  const w = await seeded([kept('e1', 'conv-a', 30), kept('e2', 'conv-b', 20, { verdict: sure }), kept('e3', 'conv-c', 20, { verdict: sure })]);
+  try {
+    assert.deepStrictEqual([upIds(w), foldIds(w).sort()], [['conv-a'], ['conv-b', 'conv-c']]);
+    ui.setConfig(TO_YOU, false);
+    ui.panels.length = 0;
+    await w.send({ type: 'open', id: 'conv-a' });
+    assert.strictEqual(livePanels().length, 1);
+    await w.send({ type: 'needsMe', id: 'conv-b', emailId: 'e2' });
+    await w.send({ type: 'clearAll', rows: [{ id: 'conv-c', emailId: 'e3' }] });
+    assert.deepStrictEqual(statesIn(w), { e1: 'counting', e2: 'counting', e3: 'cleared' });
+    assert.ok(w.store().emails().find((r) => r.id === 'e2').held);
+  } finally { w.stop(); }
+});
+
+test('what a check finds with the switch off is what it finds with it on: the rows once it is on again are the same', async () => {
+  const run = async (off) => {
+    const graph = fakeGraph();
+    graph.messages = [inbound('a'), inbound('b')];
+    const w = boot({ offered: true, graph });
+    try {
+      await settle();
+      if (off) ui.setConfig(TO_YOU, false);
+      graph.messages = [inbound('c', { receivedDateTime: iso(T0 - 10 * MIN) })];
+      graph.sent = [{ conversationId: 'conv-b', sentDateTime: iso(T0 - MIN) }];
+      w.clock.t += 2 * MIN; await w.timers.fire();
+      if (off) { assert.deepStrictEqual(rowEmails(w), []); ui.setConfig(TO_YOU, true); await settle(); }
+      return [statesIn(w), rowEmails(w)];
+    } finally { w.stop(); }
+  };
+  const never = await run(false);
+  assert.deepStrictEqual(never, [{ a: 'counting', b: 'answered', c: 'counting' }, [['conv-c', 'c'], ['conv-a', 'a']]]);
+  assert.deepStrictEqual(await run(true), never);
+});
+
+test("Email: Needs You Rules, signed out, says to sign in first", async () => {
+  const w = boot({ offered: true, world: { signedIn: false } });
+  try {
+    await settle();
+    const [mark, picks] = [ui.infos.length, ui.picks.length];
+    await rulesCommand(w);
+    assert.deepStrictEqual([ui.infos.slice(mark), ui.picks.length], [['Sign in to Email first: the rules you made with Needs me are kept for each account.'], picks]);
   } finally { w.stop(); }
 });

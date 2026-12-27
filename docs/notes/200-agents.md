@@ -30,6 +30,8 @@ holds the changes since 2026-11-28 that have no note of their own.
 - [230](230-profiles.how-a-tab-connects.md) — the design: profiles, named ways to connect, picked in the footer; and
   where a sign-in opens
 - [231](231-profiles.gateway-budget.md) — the budget of a company's gateway, in the footer
+- [232](232-profiles.groups.md) — groups of profiles: Claude accounts with one label, whose tabs go on with the next
+  account when one hits its limit
 
 A company's own two Claude profiles are [821](821-company.two-claude-profiles.md).
 
@@ -58,6 +60,8 @@ A company's own two Claude profiles are [821](821-company.two-claude-profiles.md
 
 - [280](280-sessions.trim-transcripts.md) — a big old Claude transcript, trimmed to its last days, and the dated files
   that keep the rest
+- [281](281-sessions.reading-the-end.md) — a tab's past read from the end of its file, and its phase kept, so that tabs
+  with big sessions open at once
 
 ## A third agent
 

@@ -35,16 +35,20 @@ const FILED = 'reporter = currentUser() AND statusCategory != Done AND (assignee
 // the tickets the fake knows: the tree's, and world.issues (tickets outside the project, for Needs you)
 const allIssues = (world) => [...Object.values(world.epics).flat(), ...world.children, ...(world.issues || [])];
 
-/** A fake Jira Cloud: routes by path, reads `world`, records every request. */
-function jira(world) {
+/** What time it is at the site: `clock.off` is how far this computer's clock is ahead of it, in ms. */
+const siteTime = (clock) => new Date(clock.t - (clock.off || 0));
+
+/** A fake Jira Cloud: routes by path, reads `world`, records every request. Its answers are dated only with a `clock.off`. */
+function jira(world, clock) {
   const calls = [];
   const fetch = async (url, init) => {
     const u = new URL(url);
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url: String(url), method: init.method, auth: init.headers.Authorization, jql: body && body.jql, fields: body && body.fields, max: body && body.maxResults });
-    const ok = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
-    if (world.reject) return new Response('{}', { status: 401 });
     const w = /^(?:\/ex\/confluence\/[^/]+)?\/wiki(\/.*)$/.exec(u.pathname);
+    const date = clock.off !== undefined && (w || !world.undated) ? { date: siteTime(clock).toUTCString() } : {};   // world.undated: Confluence's alone
+    const ok = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json', ...date } });
+    if (world.reject) return new Response('{}', { status: 401 });
     if (w) return wiki(world, decodeURIComponent(w[1]), u, ok);
     const p = decodeURIComponent(u.pathname.replace(/^\/ex\/jira\/[^/]+/, ''));
     if (world.offline && p === '/rest/api/3/search/jql') throw new TypeError('fetch failed');
@@ -76,6 +80,10 @@ function jira(world) {
       if (world.search && /^text ~ /.test(jql)) return world.search(body, ok);
       // Needs you's comment search: world.needsHits, the keys it finds (looked up as /issue/<key> is)
       if (/^comment ~ currentUser\(\) AND updated >= "-\d+m"$/.test(jql)) return ok({ issues: (world.needsHits || []).map((k) => allIssues(world).find((x) => x.key === k)).filter(Boolean) });
+      // and its search for the tickets she reported: world.reported, those updated in the minutes it asks for, which the site counts by its own clock
+      if ((m = /^reporter = currentUser\(\) AND \(assignee != currentUser\(\) OR assignee is EMPTY\) AND updated >= "-(\d+)m"$/.exec(jql))) {
+        return ok({ issues: (world.reported || []).filter((i) => Date.parse(i.fields.updated) >= siteTime(clock) - m[1] * 60000) });
+      }
       if (/^issuekey in issueHistory\(\) ORDER BY lastViewed DESC$/.test(jql)) return ok({ issues: (world.recent || []).slice(0, body.maxResults) });
       // a folder's: as many as it asked for, with a token for the next page while there are more
       if (jql === ASSIGNED || jql === FILED) {
@@ -87,7 +95,13 @@ function jira(world) {
     let m = /^\/rest\/api\/3\/issue\/([^/]+)\/remotelink$/.exec(p);
     if (m) return ok(((world.remoteLinks || {})[m[1]] || []).map((l) => ({ object: l })));
     m = /^\/rest\/api\/3\/issue\/([^/]+)\/comment$/.exec(p);
-    if (m) { const cs = (world.comments || {})[m[1]] || []; return ok({ comments: cs, total: cs.length }); }
+    if (m) {
+      const cs = (world.comments || {})[m[1]] || [];
+      if (init.method !== 'POST') return ok({ comments: cs, total: cs.length });
+      const at = siteTime(clock).toISOString(), c = { id: `new-${cs.length + 1}`, author: world.me || ME, created: at, updated: at, body: body.body };
+      world.comments = { ...world.comments, [m[1]]: [...cs, c] };
+      return world.garbled ? new Response('<html>', { status: 201 }) : ok(c);   // world.garbled: taken, and the answer can't be read
+    }
     m = /^\/rest\/api\/3\/issue\/([^/]+)\/changelog$/.exec(p);
     if (m) {
       const all = (world.changelog || {})[m[1]] || []; const from = Number(u.searchParams.get('startAt')) || 0; const max = Number(u.searchParams.get('maxResults')) || 100;
@@ -171,7 +185,8 @@ function start(o = {}) {
     epics: { DEMO: [raw('DEMO-1', { epic: true })] },
     children: [raw('DEMO-2', { parent: 'DEMO-1', assignee: OTHER })],
   }, o.world);
-  const fetch = jira(world);
+  const clock = { t: o.t || Date.UTC(2027, 0, 15, 12), off: o.off };
+  const fetch = jira(world, clock);
   const sec = o.secrets || secrets();
   if (!o.signedOut) { sec.m.set('jay.email', 'ann@example.com'); sec.m.set('jay.apiToken', 'tok-api'); ui.config['jira.site'] = SITE; }
   if (!o.confluence) ui.config['jira.confluence.enabled'] = false;   // the Jira tests run without Confluence's pollers
@@ -179,7 +194,6 @@ function start(o = {}) {
   const gs = o.gs || memento();
   const stored = Object.assign({ 'jay.project': 'DEMO', 'jay.quarter': 'any' }, o.stored);
   for (const [k, v] of Object.entries(stored)) if (v !== undefined) gs.update(k, v);
-  const clock = { t: o.t || Date.UTC(2027, 0, 15, 12) };
   const timers = fakeTimers();
   const context = { extensionUri: vscode.Uri.file(path.join(__dirname, '..')), globalState: gs, workspaceState: o.ws || memento(), secrets: sec, subscriptions: [] };
   // Needs you's folder: always a throwaway one, never ~/.config/agentic-works
@@ -251,7 +265,7 @@ test('signed out shows the form; a form sign-in stores secrets only after myself
   assert.deepStrictEqual(r, { type: 'signInResult', ok: true, error: null });
   await settle();
   const myself = h.fetch.calls.slice(before).filter((c) => c.url.endsWith('/myself')).length;
-  assert.strictEqual(myself, 2, 'one check before storing, one for the session: writing jira.site does not restart again');
+  assert.strictEqual(myself, 3, "one check before storing, one for the session, one by Needs you's poll: writing jira.site does not restart again");
   assert.strictEqual(h.secrets.m.get('jay.email'), 'ann@example.com');
   assert.strictEqual(h.secrets.m.get('jay.apiToken'), 'tok-good');
   assert.strictEqual(ui.config['jira.site'], SITE);
@@ -3188,6 +3202,37 @@ test('Needs you: the badge is the hidden view\'s and counts Needs you; the sideb
   assert.ok(needsFiles(h).length >= 3, 'the folder holds account.json, start.json and the record');
 });
 
+test('Needs you: a secret in the comment that mentions him is hidden in the row and in the record', async () => {
+  const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join(''), short = '[secret ' + 'hidden: AWS access key]';
+  const body = docOf([{ type: 'text', text: `the key is ${key} ` }, { type: 'mention', attrs: { id: ME.accountId, text: '@Ann' } }]);
+  const h = start({ world: needsWorld({ comments: { [NEEDS_KEY]: [{ id: '9001', author: OTHER, created: NEEDS_AT, updated: NEEDS_AT, body }] } }) });
+  await settle(80);
+  assert.strictEqual(needsOf(h).rows[0].text, `the key is ${short} @Ann`);
+  const kept = needsFiles(h).map((n) => fs.readFileSync(path.join(h.needsDir, n), 'utf8')).join('\n');
+  assert.ok(!kept.includes(key) && kept.includes(short), kept);
+});
+
+test('Needs you: a description search the site refuses is said in the output, once, and the other searches go on', async () => {
+  const refused = (p, init) => (p === '/rest/api/3/search/jql' && /^description ~ /.test(JSON.parse(init.body).jql)
+    ? new Response('{}', { status: 400 }) : null);
+  const h = start({ world: needsWorld({ fail: refused }) });
+  await settle(80);
+  h.timers.fire(); await settle(80);
+  assert.strictEqual(h.fetch.calls.filter((c) => /^comment ~ /.test(c.jql)).length, 2, 'the check was made again');
+  const said = 'Needs you: the site refused the description search (400); it is skipped for this session';
+  assert.strictEqual(ui.out.filter((l) => l.includes(said)).length, 1);
+  assert.strictEqual(needsOf(h).count, 1);
+});
+
+test('Needs you: while the part is still starting with a sign-in it remembers, the page has the section signed in', async () => {
+  const sec = secrets();
+  sec.get = () => new Promise(() => {});   // the editor's secrets never answer: the start stays where it is
+  const h = start({ secrets: sec });
+  h.view.webview._receive({ type: 'ready' }); await settle();
+  assert.strictEqual(h.fetch.calls.length, 0, 'still starting');
+  assert.strictEqual(needsOf(h).signedIn, true);
+});
+
 test('Needs you: the badge shows from the folder at start, before the sidebar opens, for the account last signed in', async () => {
   const gs = memento();
   const h = start({ gs, world: needsWorld() });
@@ -3340,9 +3385,9 @@ test('Needs you: jira.confluence.enabled false hides page rows at once', async (
 
 const needsKeys = (h) => needsFiles(h).map((n) => JSON.parse(fs.readFileSync(path.join(h.needsDir, n), 'utf8'))).filter((r) => r && typeof r.key === 'string').map((r) => r.key).sort();
 const needsAccount = (h) => { try { return JSON.parse(fs.readFileSync(path.join(h.needsDir, 'account.json'), 'utf8')).id; } catch (_) { return null; } };
-const polledWritten = (h) => fs.existsSync(path.join(h.needsDir, 'polled.json'));
+const polledWritten = (h) => fs.existsSync(path.join(h.needsDir, 'read.json'));
 
-const polledOf = (h) => JSON.parse(fs.readFileSync(path.join(h.needsDir, 'polled.json'), 'utf8'));
+const polledOf = (h) => JSON.parse(fs.readFileSync(path.join(h.needsDir, 'read.json'), 'utf8'));
 const probeFails = (p) => (p === '/api/v2/spaces' ? new Response('{}', { status: 500 }) : null);
 
 test("Needs you: a Confluence probe that keeps failing (500) still lets Jira land its rows; only Jira's since moves", async () => {
@@ -3365,7 +3410,7 @@ test('Needs you: a failing Confluence probe with nothing to show still ends "Che
   const h = start({ confluence: true, world: needsWorld({ needsHits: [], wikiFail: probeFails }) });
   await settle(120);
   assert.strictEqual(h.api.state.conf.available, null, 'still probing');
-  assert.deepStrictEqual(needsFiles(h).filter((n) => n !== 'account.json' && n !== 'start.json' && n !== 'polled.json'), [], 'no record');
+  assert.deepStrictEqual(needsFiles(h).filter((n) => n !== 'account.json' && n !== 'start.json' && n !== 'read.json'), [], 'no record');
   assert.strictEqual(needsOf(h).checked, true);
 });
 
@@ -4137,4 +4182,224 @@ test("One alert: after a sign-in as another account, Mentions follows that accou
   assert.deepStrictEqual([needsOf(h).rows.map((r) => r.key), mentionIds(lastState(h.view))], [['conf:1001'], ['5001']]);
   clearRow(h, 'conf:1001');
   assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [0, []]);
+});
+
+// ---- the switches of Needs you's rules (note 613)
+test('Needs you: a switch in Settings draws it again at once, and reads and starts nothing', async () => {
+  const h = start({ confluence: true, world: needsWorld() });
+  await settle(120);
+  assert.deepStrictEqual([needsOf(h).count, needsOf(h).off], [1, null]);
+  const conf = h.api.state.conf, calls = h.fetch.calls.length, timers = h.timers.delays();
+  ui.setConfig('jira.needsYou.mentions', false);
+  assert.deepStrictEqual([needsOf(h).count, needsBadge().value, needsOf(h).off.line], [0, 0, '1 rule off']);
+  ui.setConfig('jira.needsYou.mentions', true);
+  assert.deepStrictEqual([needsOf(h).count, needsOf(h).off], [1, null]);
+  ui.setConfig('jira.needsYou.assigned', false);
+  assert.deepStrictEqual([needsOf(h).count, needsOf(h).off.empty], [1, 'Nothing needs you. Switched off: tickets assigned to you.']);
+  await settle(80);
+  assert.deepStrictEqual([h.fetch.calls.length, h.timers.delays()], [calls, timers]);
+  assert.strictEqual(h.api.state.conf, conf);
+});
+
+test("Needs you: what is off counts Confluence's two only while Confluence is on", async () => {
+  const h = start({ confluence: true, world: needsWorld() });
+  await settle(120);
+  for (const rule of ['mentions', 'assigned', 'comments', 'reported', 'pageMentions', 'pageComments']) ui.setConfig('jira.needsYou.' + rule, false);
+  assert.strictEqual(needsOf(h).off.line, '6 rules off');
+  ui.setConfig('jira.confluence.enabled', false); await settle();
+  assert.strictEqual(needsOf(h).off.line, '4 rules off');
+});
+
+// ---- This computer's clock is off (note 621): `off` is how far it is ahead of the site's, whose answers tell what time it is there
+const MIN = 60000, OFF = [10 * MIN, -10 * MIN];
+/** The time at the site, `seconds` ago. */
+const there = (h, seconds = 0) => new Date(siteTime(h.clock) - seconds * 1000).toISOString();
+const putRight = (h) => { h.clock.t -= h.clock.off; h.clock.off = 0; };
+/** `ms` later, only the timers of that wait end, and what they run. */
+async function onlyAfter(h, ms, wait = ms) {
+  h.clock.t += ms;
+  for (const [id, t] of [...h.timers.pending]) if (t.ms === wait) { h.timers.pending.delete(id); t.fn(); }
+  await settle(120);
+}
+const NEEDS_POLL = 2 * MIN;
+const ASKED = 'ACME-7';
+/** Bo writes on the ticket Ann reported, a minute before Needs you's next poll. Only that poll's own search finds it: it is
+ *  in no tree and isn't hers. */
+async function boWrites(h, ms = NEEDS_POLL) {
+  const at = new Date(siteTime(h.clock).getTime() + ms - MIN).toISOString(), before = (h.world.comments || {})[ASKED] || [];
+  h.world.reported = h.world.issues = [raw(ASKED, { reporter: ME, assignee: OTHER, updated: at })];
+  h.world.comments = { ...h.world.comments, [ASKED]: [...before, said(`bo-${before.length + 1}`, OTHER, at)] };
+  await onlyAfter(h, ms, NEEDS_POLL);
+  return at;
+}
+const needsRows = (h) => needsOf(h).rows.map((r) => [r.key, r.time]);
+
+test("A clock that is off: a comment made between two polls of Needs you is a row; her answer from its tab ends it at once, and not the next one", async () => {
+  for (const off of [0, ...OFF]) {
+    const h = start({ off });
+    await settle(80);
+    assert.deepStrictEqual([await boWrites(h)].map((at) => ['jira:' + ASKED, at]), needsRows(h), `${off / MIN} minutes ahead`);
+    const panel = await openTicketTab(h, ASKED);
+    panel.webview._receive({ type: 'comment', adf: words('on it') }); await settle();
+    assert.deepStrictEqual(needsRows(h), []);
+    assert.deepStrictEqual([await boWrites(h)].map((at) => ['jira:' + ASKED, at]), needsRows(h), `${off / MIN} minutes ahead, once she had answered`);
+    h.api.dispose();
+  }
+});
+
+test('A clock put right while the window runs: Needs you asks what time it is first, and its searches go on from the last poll', async () => {
+  for (const off of OFF) {
+    const h = start({ off });
+    await settle(80);
+    putRight(h);
+    const n = h.fetch.calls.length, at = await boWrites(h);
+    const spans = h.fetch.calls.slice(n).map((c) => /"-(-?\d+)m"/.exec(c.jql || '')).filter(Boolean).map((m) => Number(m[1]));
+    assert.deepStrictEqual([[...new Set(spans)], needsRows(h)], [[4], [['jira:' + ASKED, at]]], `it was ${off / MIN} minutes ahead`);
+    assert.strictEqual(polledOf(h).at, h.clock.t);
+    h.api.dispose();
+  }
+});
+
+test("A clock put right while the window runs: a refusal tells Needs you the time too, and its poll goes on; a throttle ends it there", async () => {
+  const h = start({ off: 10 * MIN });
+  await settle(80);
+  putRight(h);
+  const refuse = (status) => { h.world.fail = (p) => (p === '/rest/api/3/myself' ? new Response('{}', { status, headers: { date: siteTime(h.clock).toUTCString() } }) : null); };
+  const searched = (n) => [...new Set(h.fetch.calls.slice(n).filter(needsSearch).map((c) => /"-(-?\d+)m"/.exec(c.jql)[1]))];
+  refuse(500);
+  let n = h.fetch.calls.length;
+  const at = await boWrites(h);
+  assert.deepStrictEqual([searched(n), needsRows(h)], [['4'], [['jira:' + ASKED, at]]]);
+  assert.strictEqual(ui.out.filter((l) => /Jira returned 500/.test(l)).length, 1, 'and is in the log');
+  refuse(429);
+  n = h.fetch.calls.length;
+  await onlyAfter(h, NEEDS_POLL);
+  assert.deepStrictEqual([searched(n), h.timers.delays().filter((ms) => ms === 5000 || ms === NEEDS_POLL)], [[], [5000]], 'asked again soon, and nothing else until then');
+});
+
+test('Needs you asks what time it is, and the refusal comes once she has signed in again: it is in no log', async () => {
+  const late = late401((p) => p === '/rest/api/3/myself', () => new Response('{}', { status: 500 })), h = start({ world: { fail: late.fail } });
+  await settle(80);
+  late.on = true;
+  await onlyAfter(h, NEEDS_POLL);
+  assert.deepStrictEqual(await signedInMeanwhile(h, late), [true, null]);
+  assert.deepStrictEqual(ui.out.filter((l) => /returned 500|signed in again/.test(l)), []);
+});
+
+test("A clock put right while the window runs: her tickets are read back to the last poll, or as at the start when that seems yet to come", async () => {
+  const span = (h) => Number(/"-(-?\d+)m"/.exec(h.fetch.calls.filter((c) => /^assignee = currentUser\(\) AND updated /.test(c.jql || '') && !needsSearch(c)).at(-1).jql)[1]);
+  const TREE_POLL = MIN, MINE_POLL = 5 * MIN;
+  // 3 minutes ahead, and the tree's poll has heard since that it no longer is
+  let h = start({ off: 3 * MIN }); await settle(80);
+  putRight(h);
+  await onlyAfter(h, 7 * MIN, TREE_POLL);
+  await onlyAfter(h, MIN, MINE_POLL);
+  assert.strictEqual(span(h), 9);
+  h.api.dispose();
+  // nothing has, so the next poll takes the last one for later than now, or for too short or too long ago. Its answer
+  // tells, and the one after goes on from that same last one
+  for (const [off, first] of [[10 * MIN, 6], [3 * MIN, 3], [-3 * MIN, 9], [-10 * MIN, 16]]) {
+    h = start({ off }); await settle(80);
+    putRight(h);
+    const spans = [];
+    for (let i = 0; i < 3; i++) { await onlyAfter(h, 5 * MIN, MINE_POLL); spans.push(span(h)); }
+    assert.deepStrictEqual(spans, [first, 11, 6], `it was ${off / MIN} minutes ahead`);
+    h.api.dispose();
+  }
+  // a clock that is right all along, and two minutes for the comments of what a poll found: the next still goes on from it
+  h = start(); await settle(80);
+  h.world.mine = [raw('ACME-8')];
+  h.world.fail = (p) => { if (p === '/rest/api/3/issue/ACME-8/comment') h.clock.t += 2 * MIN; return null; };
+  await onlyAfter(h, 5 * MIN, MINE_POLL);
+  await onlyAfter(h, 5 * MIN, MINE_POLL);
+  assert.strictEqual(span(h), 8);
+});
+
+test("A clock that is off: a ticket's line lights for a mention made after she opened it, and for none from before", async () => {
+  for (const off of OFF) {
+    const h = start({ off });
+    await settle();
+    h.clock.t += 2 * MIN;
+    const talk = [said('1', OTHER, there(h, 30), mentionsMe)];
+    await reread(h, talk);
+    assert.deepStrictEqual(lines(lastState(h.view)), ['DEMO-1', 'DEMO-2']);
+    (await openTicketTab(h, 'DEMO-2')).dispose();
+    assert.deepStrictEqual(lines(lastState(h.view)), []);
+    h.clock.t += MIN;
+    await reread(h, talk, { updated: there(h, 10) });
+    assert.deepStrictEqual(lines(lastState(h.view)), [], `${off / MIN} minutes ahead: the one she saw`);
+    h.clock.t += MIN;
+    talk.push(said('2', OTHER, there(h, 30), mentionsMe));
+    await reread(h, talk);
+    assert.deepStrictEqual(lines(lastState(h.view)), ['DEMO-1', 'DEMO-2'], `${off / MIN} minutes ahead: the next one`);
+    h.api.dispose();
+  }
+});
+
+test("A clock that is off: her comment that was taken, its answer unreadable, is known as sent, on a ticket and on a page", async () => {
+  for (const off of OFF) {
+    const h = start({ off, confluence: true, world: { ...confNeedsWorld(), garbled: true } });
+    await settle(120);
+    const footer = h.world.wikiPages['/api/v2/pages/1001/footer-comments'].results, mine = pageComment('5009', ME.accountId, words('on it'));
+    h.world.wikiFail = (p) => {
+      if (p !== '/api/v2/footer-comments') return null;
+      mine.version.createdAt = there(h); footer.push(mine);
+      return new Response('<html>', { status: 201 });
+    };
+    h.world.wikiPages['/api/v2/footer-comments/5009/children'] = { results: [], _links: {} };
+    await ui.commands['jay.openPage'](PAGE_URL);
+    const page = ui.panels.filter((p) => p.viewType === 'jay.page').at(-1);
+    page.webview._receive({ type: 'ready' }); await settle();
+    for (const panel of [await openTicketTab(h, 'DEMO-2'), page]) {
+      panel.webview._receive({ type: 'comment', adf: words('on it') }); await settle();
+      const { op, result } = panel.webview.posted.filter((m) => m.type === 'result').at(-1);
+      assert.deepStrictEqual([op, result.ok, result.message], ['comment', true, undefined], `${panel.viewType}, ${off / MIN} minutes ahead`);
+    }
+    assert.strictEqual(footer.filter((c) => c === mine).length, 1, 'sent once');
+    h.api.dispose();
+  }
+});
+
+test("A clock that is off: a Clear covers the mentions Mentions had found by then, and none it finds after", async () => {
+  const world = () => ({ ...confNeedsWorld(), mentionHits: [] });
+  // in a reply to a reply, which Needs you doesn't read
+  const deep = (h, id) => chit(id, { type: 'comment', title: 'Re: Demo Home', container: '1001', at: there(h, 10) });
+  for (const off of OFF) {
+    const h = start({ confluence: true, off, world: world() });
+    await settle(120);
+    const look = async (...found) => { h.clock.t += MIN; h.world.mentionHits = found.map((f) => f(h)); h.timers.fire(); await settle(120); };
+    const hits = [() => confNeedsWorld().mentionHits[0], (x) => deep(x, '5003'), (x) => deep(x, '5004')];
+    await look(...hits.slice(0, 2));
+    assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [1, ['5001', '5003']]);
+    clearRow(h, 'conf:1001');
+    assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [0, []], `${off / MIN} minutes ahead: found by then`);
+    await look(...hits);
+    assert.deepStrictEqual([needsOf(h).count, mentionIds(lastState(h.view))], [0, ['5004']], `${off / MIN} minutes ahead: found after`);
+    h.api.dispose();
+  }
+});
+
+test("A clock that is off: Confluence's own answers tell the time too, for an answer from a page's tab and the mentions after it", async () => {
+  for (const off of OFF) {
+    const h = start({ confluence: true, off, world: { ...confNeedsWorld(), undated: true } });
+    await settle(120);
+    const footer = h.world.wikiPages['/api/v2/pages/1001/footer-comments'].results;
+    const mentions = async (id) => {
+      const c = pageComment(id, OTHER.accountId, mentionsMe);
+      c.version.createdAt = new Date(siteTime(h.clock).getTime() + MIN).toISOString(); footer.push(c);
+      h.world.wikiPages[`/api/v2/footer-comments/${id}/children`] = { results: [], _links: {} };
+      h.world.mentionHits.push(chit(id, { type: 'comment', title: 'Re: Demo Home', container: '1001', at: c.version.createdAt }));
+      await onlyAfter(h, NEEDS_POLL);
+      return [['conf:1001', c.version.createdAt]];
+    };
+    assert.deepStrictEqual(await mentions('5002'), needsRows(h), `${off / MIN} minutes ahead`);
+    await ui.commands['jay.openPage'](PAGE_URL);
+    const panel = ui.panels.filter((p) => p.viewType === 'jay.page').at(-1);
+    panel.webview._receive({ type: 'ready' }); await settle();
+    h.api.state.conf.writer = { pending: () => false, addComment: async () => ({ ok: true, value: {} }) };
+    panel.webview._receive({ type: 'comment', adf: words('done') }); await settle();
+    assert.deepStrictEqual(needsRows(h), [], `${off / MIN} minutes ahead: she answered`);
+    assert.deepStrictEqual(await mentions('5003'), needsRows(h), `${off / MIN} minutes ahead, once she had answered`);
+    h.api.dispose();
+  }
 });

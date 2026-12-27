@@ -3,8 +3,9 @@
 // answer at once (design 230). No VS Code dependency. (Sean, 2026-11-24)
 
 /**
- * Each vendor's profile last used, `{ id, ready }`, or null for none. Claude's, when it is ready: a Claude tab on it.
- * Else Codex's, when that is: a Codex tab on it. Else a Claude tab with no profile (null), whose list opens on Add.
+ * The profile each vendor's new tab starts on, `{ id, ready }`, or null for none. Claude's, when it is ready: a Claude
+ * tab on it. Else Codex's, when that is: a Codex tab on it. Else a Claude tab with no profile (null), whose list opens
+ * on Add.
  * @param {{ claude?: { id: string, ready: boolean }|null, codex?: { id: string, ready: boolean }|null }} o
  * @returns {{ kind: 'claude'|'codex', profile: string|null }}
  */

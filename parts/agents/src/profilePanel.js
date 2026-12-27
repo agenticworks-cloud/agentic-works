@@ -5,6 +5,7 @@
 
 const P = require('./profiles');
 const PI = require('./profileIcons');
+const G = require('./profileGroups');
 const Gateway = require('./gateway');
 const Connections = require('./claudeConnections');
 const { checkKey, checkAnthropicKey, checkOpenaiKey } = require('./gatewayCheck');
@@ -43,6 +44,25 @@ function talk(ctx, post, at) {
   const mode = ctx.add, gone = () => !!ctx.closed || ctx.add !== mode;
   const say = (m) => { if (!gone()) post(m); };
   return { gone, say, verdict: (text, ok = false, canForce = false) => say({ type: 'verdict', way: at, text, ok, canForce }) };
+}
+
+/** `post`, with `more` behind each text: what a sign-in's answers go on to say of a label that couldn't be kept. */
+const noting = (post, more) => (m) => post(more && m.text ? { ...m, text: m.text + more } : m);
+
+/**
+ * Keeps the label `typed` in the form for profile `p` (note 232), when it isn't the one it has, by the file as it is
+ * now. '' when there is nothing to keep, as with no `typed`, or it is kept; else why not, without its last full stop.
+ */
+function keepLabel(view, p, typed) {
+  if (typeof typed !== 'string' || !G.canLabel(p)) return '';
+  const groups = view.profileGroups;
+  groups.readLabels();
+  if (G.cleanLabel(typed) === G.cleanLabel(groups.kept.labels[p.id])) return '';
+  const failed = groups.setLabel(p.id, typed);
+  if (!failed) return '';
+  const why = failed.reason.replace(/\.$/, '');
+  view.trace(`profiles: ${p.id}: its label could not be kept: ${why}`);
+  return why;
 }
 
 /**
@@ -84,6 +104,8 @@ function addState(view, ctx) {
     ownFolders: process.platform !== 'win32',
     // the profile a refusal's Sign In in a Private Window is offered for, while it stands in this form (signInOver)
     privateRetry: (ctx && ctx.privateRetry) || '',
+    // a sign-in yet to be added can have a label; with Change…, the profile says (editState)
+    ...(editing ? {} : { label: '' }),
   };
   if (editing) {
     state.edit = editState(view, editing);
@@ -102,6 +124,7 @@ function editState(view, id) {
   const p = view.profileOf(id);
   if (!p) return { id, gone: true };
   const ctx = view.profileCtx(), out = { id, name: p.name, vendor: p.vendor, way: p.way, section: editSection(p, view.profiles.list) };
+  if (G.canLabel(p)) out.label = G.cleanLabel(view.profileGroups.kept.labels[id]);
   if (out.section === 'line') {
     const account = p.vendor === 'claude' && p.way === 'signIn' ? view.accountOf(id) : null;
     out.line = isWalkthrough(p, view.profiles.list) ? 'Its way is changed with Connect Claude, on its row.'
@@ -132,7 +155,8 @@ async function addFromPanel(view, msg, ctx, post) {
   if (ctx.add.edit) { await editFromPanel(view, msg, ctx, post); return; }
   const vendor = msg.vendor === 'codex' ? 'codex' : 'claude', way = String(msg.way || ''), at = addSection(msg);
   if (!P.WAYS[vendor].includes(way)) return;
-  const { gone, say, verdict } = talk(ctx, post, at);
+  let unkept = '';   // behind what is said of a sign-in from here on: that its label couldn't be kept
+  const { gone, say, verdict } = talk(ctx, (m) => noting(post, unkept)(m), at);
   const name = String(msg.name == null ? '' : msg.name).trim();
   const wrong = P.nameError(view.profiles.list, name);   // the page checks it first; another window may have taken it since
   if (wrong) { say({ type: 'verdict', way: 'name', text: wrong, ok: false, canForce: false }); return; }
@@ -166,6 +190,14 @@ async function addFromPanel(view, msg, ctx, post) {
     }
   };
   const added = announce(view, say, at, from, name);
+  // a sign-in's label, kept once it is saved, with its account: a sign-in can take long, or never land. One that
+  // can't be kept undoes nothing
+  const keepNewLabel = (p) => {
+    const why = keepLabel(view, p, msg.label);
+    if (!why) return;
+    unkept = ` Its label could not be kept: ${why}.`;
+    (ctx.unkept || (ctx.unkept = new Map())).set(p.id, unkept);   // for its Sign In in a Private Window too
+  };
   switch (`${vendor}:${way}`) {
     case 'claude:apiKey': case 'codex:openaiKey': {
       const key = String(msg.key || '').trim();   // a key pasted with spaces or a newline: trimmed before the check and the save
@@ -241,6 +273,7 @@ async function addFromPanel(view, msg, ctx, post) {
         const p = save({ folder: '~/.claude' });
         // passed: its account kept, as a passing sign-in's is; with none named, it is taken at its first reading
         if (!p || (landed && !keepAccount(p, accountEntry(landed)))) return;
+        keepNewLabel(p);
         added(p, `Added ${name}, signed in as ${st.claudeLogin}.`);
         return;
       }
@@ -262,6 +295,7 @@ async function addFromPanel(view, msg, ctx, post) {
       const folder = inHome ? '~/.claude' : Gateway.tildePath(folderFor(id, home), home);
       const p = save(inHome ? { folder } : { folder, made: { folder: true } });
       if (!p || !keepAccount(p, { email: account })) return;   // kept before its sign-in opens, which is given it
+      keepNewLabel(p);
       verdict(`Added ${name}. Sign in in the terminal that opened; this panel notes it when you are done.`, true);
       const landed = await view.profileSignIn(p.id, { quiet: true });   // its folder made, then Claude Code's sign-in there (R13); a refusal said here, not as a warning too
       await signInOver(view, p, landed, ctx, { gone, say, verdict, added });
@@ -309,7 +343,7 @@ async function signInOver(view, p, landed, ctx, { gone, say, verdict, added }) {
 async function privateSignIn(view, msg, ctx, post) {
   const id = String(msg.id || '');
   if (!id || id !== ctx.privateRetry) return;
-  const { gone, say, verdict } = talk(ctx, post, 'signIn');
+  const { gone, say, verdict } = talk(ctx, noting(post, ctx.unkept && ctx.unkept.get(id)), 'signIn');
   const p = view.profileOf(id);
   if (!p) { ctx.privateRetry = null; verdict('This profile is no longer listed: it was removed, in another window say.'); return; }
   // one sign-in waits at a time (MeterHost.busy): said, and offered again for when that one is over
@@ -334,8 +368,9 @@ async function privateSignIn(view, msg, ctx, post) {
  * when it has none). A gateway's file is written as the gateway form writes the window's, and seen to as that form's
  * save is (keyChecked, its models, the window's contexts when it is the window's file). An icon picked in the panel is
  * kept after the list, once that is written, and only then (keepProfileIcon); when it can't be, the rest stays saved
- * and the panel says why. The tabs on the profile take a change of its settings from their next message (tabsFollow).
- * The company's profile has Connect Claude's own form (editable); nor has a profile removed meanwhile, which is said.
+ * and the panel says why. So is a label typed in its box (keepLabel). The tabs on the profile take a change of its
+ * settings from their next message (tabsFollow). The company's profile has Connect Claude's own form (editable); nor
+ * has a profile removed meanwhile, which is said.
  */
 async function editFromPanel(view, msg, ctx, post) {
   const id = ctx.add.edit, was = view.profileOf(id), list = view.profiles.list;
@@ -364,12 +399,15 @@ async function editFromPanel(view, msg, ctx, post) {
     view.profileChecked(p, profileReady(p, view.profileCtx()));   // the pill's warning, as the profile is now
     return p;
   };
-  // the icon picked kept, after the list; then the panel told the profile as it is now, and the text, with why the icon
-  // couldn't be kept; the tabs on it take what their processes start with from their next message; the footers now
+  // the icon picked and the label kept, after the list; then the panel told the profile as it is now, and the text,
+  // with why either couldn't be kept; the tabs on it take what their processes start with from their next message;
+  // the footers now
   const changed = (p, text, launch) => {
-    const why = icon ? view.keepProfileIcon(p, icon) : null;
+    const unkept = [['icon', icon ? view.keepProfileIcon(p, icon) : null], ['label', keepLabel(view, p, msg.label)]];
     say({ type: 'state', state: view.connectState(ctx) });
-    say({ type: 'added', way: at, text: !why ? text : text === `Saved ${name}.` ? `Saved ${name}, but its icon could not be kept: ${why}.` : `${text} Its icon could not be kept: ${why}.` });
+    let said = text;
+    for (const [what, why] of unkept) if (why) said = said === `Saved ${name}.` ? `Saved ${name}, but its ${what} could not be kept: ${why}.` : `${said} Its ${what} could not be kept: ${why}.`;
+    say({ type: 'added', way: at, text: said });
     if (launch) tabsFollow(view, p);
     view.sendTabs();
   };

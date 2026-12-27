@@ -133,19 +133,21 @@ const named = (name, message) => Object.assign(new Error(message || name), { nam
 
 /** A fake mail and a replier with no waiting: its clock moves by what it sleeps. `errors` are what the next replies
  *  throw (null: goes through); `appearAfter { n, text }` makes his reply show on the thread once the replier has slept n
- *  times; `onSleep(n)` runs after each sleep; `readAt` is when each look read the thread, from T0. */
+ *  times; `onSleep(n)` runs after each sleep, `onRead(n)` within each look's read; `readAt` is when each look read the
+ *  thread, `postedAt` when each POST left, from T0. */
 function rig({ errors = [] } = {}) {
   const clock = { t: T0 };
-  const mail = { posts: [], sleeps: [], errors, sent: [], readFails: false, reads: 0, hold: null, readAt: [], onSleep: null };
+  const mail = { posts: [], sleeps: [], errors, sent: [], readFails: false, reads: 0, hold: null, readAt: [], postedAt: [], onSleep: null, onRead: null };
   mail.reply = async (id, { beforePost, ...o }) => {
     if (beforePost && beforePost() === false) throw named('NotPosted');   // as graph.js does, just before it leaves
-    mail.posts.push({ id, ...o });
+    mail.posts.push({ id, ...o }); mail.postedAt.push(clock.t - T0);
     if (mail.hold) await mail.hold;
     const e = mail.errors.shift();
     if (e) throw e;
   };
   mail.thread = async () => {
     mail.reads++; mail.readAt.push(clock.t - T0);
+    if (mail.onRead) mail.onRead(mail.reads);
     if (mail.readFails) throw named('Offline');
     return [msg('m1'), ...mail.sent];
   };
@@ -183,27 +185,21 @@ test('a refusal keeps the text and Send works again', async () => {
   assert.deepStrictEqual(mail.sleeps, []);
 });
 
-test('a 429 or 503 is tried once more after its Retry-After', async () => {
+test('a 429 is tried once more after its Retry-After', async () => {
   let r = rig({ errors: [gerr(429, 'Slow down', 7000), null] });
   assert.deepStrictEqual(await go(r.replier), { ok: true });
   assert.deepStrictEqual(r.mail.sleeps, [7000]);
   assert.strictEqual(r.mail.posts.length, 2);
-  r = rig({ errors: [gerr(503, 'Busy'), null] });
+  r = rig({ errors: [gerr(429, 'Slow down'), null] });
   assert.deepStrictEqual(await go(r.replier), { ok: true });
   assert.deepStrictEqual(r.mail.sleeps, [5000], 'no Retry-After: five seconds');
   // a 429 twice is a refusal, as nothing was taken
   r = rig({ errors: [gerr(429, 'Slow down', 1), gerr(429, 'Still slow')] });
   assert.deepStrictEqual(await go(r.replier), { ok: false, error: 'Not sent: Still slow', retry: false });
-  assert.strictEqual(r.mail.posts.length, 2);
-  // a 503 twice is an unknown outcome: it is looked for
-  r = rig({ errors: [gerr(503), gerr(503)] });
-  let checking = 0;
-  assert.deepStrictEqual(await go(r.replier, { onChecking: () => checking++ }), { ok: false, error: 'Not sent', retry: true });
-  assert.strictEqual(checking, 1);
-  assert.strictEqual(r.mail.posts.length, 2);
+  assert.deepStrictEqual([r.mail.posts.length, r.mail.reads], [2, 0]);
 });
 
-test('after a 429 or 503 it posts again only while the try still owns its attempt; a Retry-After over a minute is busy', async () => {
+test('after a 429 it posts again only while the try still owns its attempt; a Retry-After over a minute is busy', async () => {
   // the next attempt is asked for when the wait is over, just before the second POST
   let r = rig({ errors: [gerr(429, 'Slow down', 30000), null] });
   const asked = [];
@@ -211,20 +207,126 @@ test('after a 429 or 503 it posts again only while the try still owns its attemp
   assert.deepStrictEqual(asked, [30000]);
   assert.strictEqual(r.mail.posts.length, 2);
   // another window has its attempt now: no second POST
-  r = rig({ errors: [gerr(503, 'Busy', 30000), null] });
+  r = rig({ errors: [gerr(429, 'Slow down', 30000), null] });
   assert.deepStrictEqual(await go(r.replier, { again: () => false }), { ok: false, lost: true });
   assert.strictEqual(r.mail.posts.length, 1);
   // Microsoft busy for over a minute: Not sent, with the text kept; one POST, and no wait
-  for (const busy of [gerr(429, 'Slow down', 61000), gerr(503, 'Busy', 150000)]) {
-    r = rig({ errors: [busy, null] });
-    assert.deepStrictEqual(await go(r.replier), { ok: false, error: 'Not sent: Microsoft is busy. Try again in a minute.', retry: false });
-    assert.strictEqual(r.mail.posts.length, 1);
-    assert.deepStrictEqual(r.mail.sleeps, []);
-  }
+  r = rig({ errors: [gerr(429, 'Slow down', 61000), null] });
+  assert.deepStrictEqual(await go(r.replier), { ok: false, error: 'Not sent: Microsoft is busy. Try again in a minute.', retry: false });
+  assert.strictEqual(r.mail.posts.length, 1);
+  assert.deepStrictEqual(r.mail.sleeps, []);
   // a minute is waited
   r = rig({ errors: [gerr(429, 'Slow down', 60000), null] });
   assert.deepStrictEqual(await go(r.replier), { ok: true });
   assert.deepStrictEqual(r.mail.sleeps, [60000]);
+});
+
+// A 503 can come from a server that never heard how the reply ended, so the reply may have gone: it is looked for as
+// after a timeout, and posted once more by itself only when it isn't there at the end of its 2 minutes.
+const LOOKS = [0, 15000, 30000, 45000, 60000, 75000, 90000, 105000, 120000];   // when a whole look reads the thread
+const later = (ms) => LOOKS.map((t) => t + ms);
+
+test('a reply that Microsoft took, though it answered with a 503, is found on its thread and not posted again', async () => {
+  for (const retryAfterMs of [undefined, 1000, 60000, 150000]) {
+    const { mail, replier } = rig({ errors: [gerr(503, 'Busy', retryAfterMs), null] });
+    mail.appearAfter = { n: 3, text: 'On it.' };
+    let checking = 0;
+    assert.deepStrictEqual(await go(replier, { onChecking: () => { checking++; } }), { ok: true });
+    assert.strictEqual(mail.posts.length, 1, 'one POST, with a Retry-After of ' + retryAfterMs);
+    assert.deepStrictEqual([checking, mail.readAt], [1, LOOKS.slice(0, 4)]);
+  }
+  // one that shows only by the last look, at the end of the 2 minutes
+  const { mail, replier } = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+  mail.appearAfter = { n: 8, text: 'On it.' };
+  assert.deepStrictEqual(await go(replier), { ok: true });
+  assert.deepStrictEqual([mail.posts.length, mail.readAt], [1, LOOKS]);
+});
+
+test("a reply that isn't on its thread 2 minutes after a 503 is posted once more by itself, as the next attempt", async () => {
+  for (const retryAfterMs of [undefined, 5000, 61000, 120000]) {
+    const { mail, replier, clock } = rig({ errors: [gerr(503, 'Busy', retryAfterMs), null] });
+    const asked = [];
+    assert.deepStrictEqual(await go(replier, { again: () => { asked.push([clock.t - T0, mail.posts.length]); return true; } }), { ok: true });
+    assert.deepStrictEqual(mail.postedAt, [0, 120000], 'with a Retry-After of ' + retryAfterMs);
+    assert.deepStrictEqual(asked, [[120000, 1]], 'the next attempt is asked for just before the second POST');
+    assert.deepStrictEqual(mail.readAt, LOOKS);
+    assert.deepStrictEqual(mail.sleeps, Array(8).fill(15000), 'its Retry-After is over by then: no wait of its own');
+  }
+});
+
+test('the POST after a 503 is the last by itself: with no answer it is looked for and Retry is offered; refused, it is a refusal', async () => {
+  for (const second of [gerr(503, 'Busy'), named('GraphTimeout'), named('Offline'), gerr(500)]) {
+    const { mail, replier } = rig({ errors: [gerr(503, 'Busy'), second, null] });
+    let checking = 0;
+    assert.deepStrictEqual(await go(replier, { onChecking: () => { checking++; } }), { ok: false, error: 'Not sent', retry: true }, second.name + second.status);
+    assert.deepStrictEqual(mail.postedAt, [0, 120000]);
+    assert.strictEqual(checking, 2, 'each POST has its own 2 minutes');
+    assert.deepStrictEqual(mail.readAt, [...LOOKS, ...later(120000)]);
+  }
+  for (const [second, answer] of [[gerr(400, 'Too old'), { ok: false, error: 'Not sent: Too old', retry: false }],
+    [gerr(429, 'Slow down', 5000), { ok: false, error: 'Not sent: Slow down', retry: false }],
+    [named('TokenTimeout'), { ok: false, error: "Not sent: couldn't reach Microsoft. Try again in a minute.", retry: false }],
+    [named('NotPosted'), { ok: false, lost: true }]]) {
+    const { mail, replier } = rig({ errors: [gerr(503, 'Busy'), second, null] });
+    assert.deepStrictEqual(await go(replier), answer);
+    assert.deepStrictEqual([mail.posts.length, mail.readAt], [2, LOOKS]);
+  }
+  // found by the second look: it went
+  const { mail, replier } = rig({ errors: [gerr(503, 'Busy'), gerr(503, 'Busy'), null] });
+  mail.appearAfter = { n: 10, text: 'On it.' };
+  assert.deepStrictEqual(await go(replier), { ok: true });
+  assert.strictEqual(mail.posts.length, 2);
+});
+
+test('a 503 to the POST after a 429 is looked for too, and nothing more is posted by itself', async () => {
+  const { mail, replier } = rig({ errors: [gerr(429, 'Slow down', 7000), gerr(503, 'Busy', 5000), null] });
+  assert.deepStrictEqual(await go(replier), { ok: false, error: 'Not sent', retry: true });
+  assert.deepStrictEqual(mail.postedAt, [0, 7000]);
+  assert.deepStrictEqual(mail.readAt, later(7000));
+});
+
+test("after a 503 nothing is posted by itself without a last look that found nothing, or when Microsoft asks for more than the 2 minutes", async () => {
+  // no look can read
+  let r = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+  r.mail.readFails = true;
+  assert.deepStrictEqual(await go(r.replier), { ok: false, error: 'Not sent (could not check whether the first try went out)', retry: true });
+  assert.deepStrictEqual([r.mail.posts.length, r.mail.readAt], [1, LOOKS]);
+  // only the last can't
+  r = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+  r.mail.onSleep = (n) => { if (n === 8) r.mail.readFails = true; };
+  assert.deepStrictEqual(await go(r.replier), { ok: false, error: 'Not sent (could not check whether the first try went out)', retry: true });
+  assert.strictEqual(r.mail.posts.length, 1);
+  // only the last can: it is what counts
+  r = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+  r.mail.readFails = true;
+  r.mail.onSleep = (n) => { if (n === 8) r.mail.readFails = false; };
+  assert.deepStrictEqual(await go(r.replier), { ok: true });
+  assert.deepStrictEqual(r.mail.postedAt, [0, 120000]);
+  // a wait past the 2 minutes is his to end: Retry is on offer
+  r = rig({ errors: [gerr(503, 'Busy', 121000), null] });
+  assert.deepStrictEqual(await go(r.replier), { ok: false, error: 'Not sent', retry: true });
+  assert.deepStrictEqual([r.mail.posts.length, r.mail.readAt], [1, LOOKS]);
+});
+
+test('after a 503 it posts again only while the try still owns its attempt', async () => {
+  // another window has its attempt at the end of the 2 minutes
+  let r = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+  assert.deepStrictEqual(await go(r.replier, { again: () => false }), { ok: false, lost: true });
+  assert.deepStrictEqual([r.mail.posts.length, r.mail.readAt], [1, LOOKS]);
+  // or already when the 503 came
+  r = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+  assert.deepStrictEqual(await go(r.replier, { onChecking: () => false }), { ok: false, lost: true });
+  assert.deepStrictEqual([r.mail.posts.length, r.mail.reads], [1, 0]);
+  // or the record is no longer that reply out while it looks (he signed out, say): the look ends, and nothing is posted
+  const cutOff = async (hooks, reads) => {
+    r = rig({ errors: [gerr(503, 'Busy', 5000), null] });
+    let until = T0 + 120000, asked = 0;
+    Object.assign(r.mail, hooks(() => { until = null; }));
+    assert.deepStrictEqual(await go(r.replier, { deadline: () => until, again: () => { asked++; return true; } }), { ok: false, lost: true });
+    assert.deepStrictEqual([r.mail.posts.length, r.mail.readAt, asked], [1, reads, 0]);
+  };
+  await cutOff((cut) => ({ onSleep: (n) => { if (n === 2) cut(); } }), LOOKS.slice(0, 2));
+  await cutOff((cut) => ({ onRead: (n) => { if (n === 9) cut(); } }), LOOKS);   // as the last look reads
 });
 
 test('an unknown outcome looks for the reply every 15 s for up to 2 minutes; found is sent; else Not sent', async () => {
@@ -294,6 +396,15 @@ test('lookFor finds a reply whose text came back with its links written the way 
   assert.strictEqual(await look('anything'), 'notFound', 'an empty body is not every reply');
 });
 
+test('lookFor finds a reply that is nothing but an address in <>, and not one of another address', async () => {
+  const { mail, replier } = rig();
+  const look = (text) => replier.lookFor({ conversationId: 'conv-1', text, since: T0 });
+  mail.sent.push(sentBy('<https://dash.example.com/7>\r\n'));
+  assert.strictEqual(await look(' <https://dash.example.com/7>'), 'found');
+  assert.strictEqual(await look('<https://dash.example.com/8>'), 'notFound');
+  assert.strictEqual(await look(' '), 'notFound', 'no message is a blank reply');
+});
+
 test("the look takes his message for the reply when it is the reply's text or begins with it, never a shorter one", async () => {
   const { mail, replier } = rig();
   const look = (text) => replier.lookFor({ conversationId: 'conv-1', text, since: T0 });
@@ -325,14 +436,51 @@ test("a look goes on until the record's deadline, its last look at the deadline,
   again(T0 + 120000, (n) => { if (n === 2) until = T0 + 30000 + 120000; });
   assert.strictEqual(await look(), 'notFound');
   assert.deepStrictEqual(mail.readAt, [0, 15000, 30000, 45000, 60000, 75000, 90000, 105000, 120000, 135000, 150000]);
-  // the record is no longer that reply out: it looks no more
+  // the record is no longer that reply out: it looks no more, and says that it left, not that the reply isn't there
   again(T0 + 120000, (n) => { if (n === 1) until = null; });
-  assert.strictEqual(await look(), 'notFound');
+  assert.strictEqual(await look(), 'left');
   assert.deepStrictEqual(mail.readAt, [0]);
+  again(T0 + 120000, null);
+  mail.onRead = () => { until = null; };          // or it becomes so while it reads, and the read finds nothing
+  assert.strictEqual(await look(), 'left');
+  assert.deepStrictEqual(mail.readAt, [0]);
+  mail.onRead = null;
+  again(null, null);
+  assert.strictEqual(await look(), 'left');
+  assert.deepStrictEqual(mail.readAt, [], 'nor does it look at all when it was so before');
   // found on the way: it stops there
   again(T0 + 120000, (n) => { if (n === 2) mail.sent.push(sentBy('On it.')); });
   assert.strictEqual(await look(), 'found');
   assert.deepStrictEqual(mail.readAt, [0, 15000, 30000]);
+});
+
+test('only a look begun at the deadline or after it ends the looking: one begun before, however late its answer, is followed by another', async () => {
+  const { mail, replier, clock } = rig();
+  const look = () => replier.lookUntil({ conversationId: 'conv-1', text: 'On it.', since: T0 }, () => T0 + 50000);
+  mail.onRead = (n) => { if (n === 4) clock.t += 10000; };   // the read begun at 45 s is answered at 55 s
+  assert.strictEqual(await look(), 'notFound');
+  assert.deepStrictEqual(mail.readAt, [0, 15000, 30000, 45000, 55000]);
+  // that other one finds a reply which showed meanwhile
+  clock.t = T0; mail.readAt.length = 0; mail.reads = 0;
+  mail.onRead = (n) => { if (n === 4) clock.t += 10000; else if (n === 5) mail.sent.push(sentBy('On it.')); };
+  assert.strictEqual(await look(), 'found');
+  assert.deepStrictEqual(mail.readAt, [0, 15000, 30000, 45000, 55000]);
+});
+
+// Microsoft's time is told by its answers (serverClock.js), so a look's own answer can put right a clock moved just
+// before it. What the clock said as that look began is then no longer to be gone by.
+test("a clock moved just before a look, and put right by its answer, neither ends the looking early nor makes it last", async () => {
+  let r = rig();
+  const look = () => r.replier.lookUntil({ conversationId: 'conv-1', text: 'On it.', since: T0 }, () => T0 + 50000);
+  r.mail.onSleep = (n) => { if (n === 1) r.clock.t += 10 * MIN; };   // on from 15 s in
+  r.mail.onRead = (n) => { if (n === 2) r.clock.t -= 10 * MIN; };
+  assert.strictEqual(await look(), 'notFound');
+  assert.deepStrictEqual(r.mail.readAt, [0, 10 * MIN + 15000, 30000, 45000, 50000], 'the look at 15 s is not the last');
+  r = rig();
+  r.mail.onSleep = (n) => { if (n === 4) r.clock.t -= 10 * MIN; };   // back as the last look is due
+  r.mail.onRead = (n) => { if (n === 5) r.clock.t += 10 * MIN; };
+  assert.strictEqual(await look(), 'notFound');
+  assert.deepStrictEqual(r.mail.readAt, [0, 15000, 30000, 45000, 50000 - 10 * MIN, 50000], 'one more at once');
 });
 
 test('a sign-in that is needed posted nothing, and says so in its own words', async () => {

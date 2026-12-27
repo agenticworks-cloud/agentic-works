@@ -762,7 +762,8 @@ On failure *(builder's call)*:
 - **A clear refusal** (4xx other than 429): the message stays with the
   error and a Retry button.
 - **429 or 503**: chirp waits `Retry-After` and resends by itself, once,
-  as [Microsoft says to](https://learn.microsoft.com/en-us/graph/errors).
+  as [Microsoft says to](https://learn.microsoft.com/en-us/graph/errors);
+  after a 503 it looks for the message first (below).
   Since 2026-12-23, only when that is a minute or less, as in Email. Asked
   for longer, the message says so at once, with Retry: "Not sent: Microsoft
   is busy. Try again in 5 minutes." Pressed too early, Retry says the
@@ -774,6 +775,10 @@ On failure *(builder's call)*:
   sign-in's own 429 can ask for minutes, and is waited out here too since
   then:
   [note 311](311-teams.sign-in.md#an-answer-that-isnt-about-the-sign-in-keeps-it-2026-12-23).)*
+  Since 2026-12-26 a second 429 or 503 that asks for no more than a minute
+  says the same, with "in a minute". It gave the answer's own words, such
+  as "Service unavailable", which don't say whether the message went *(my
+  call)*.
 - **A timeout or network error**: whether it posted is unknown, so before
   offering Retry, chirp fetches the latest messages and looks for one from
   Sean with the same text sent after the attempt. If found, it uses that
@@ -782,6 +787,54 @@ On failure *(builder's call)*:
   before), as a message looked for after a reload or a restart of the
   extensions may be older (*A chat tab*). One with images must have the
   same images too (*An image he pastes*).
+- **After a 503 it looks first** *(2026-12-26, my calls)*. A 429 does
+  nothing with the message. A 503 can come from a server in front of
+  Teams that never heard how it ended, with the message in the chat by
+  then. chirp posted it again all the same, so it could go out twice. Now,
+  once the wait is over, it looks for the message as after a timeout.
+  - Found: that is the one, and nothing is posted.
+  - Not there: it is posted once more. After a second 503 it is looked for
+    again, before the message says that it may not have gone out.
+  - Teams can't be asked: nothing is posted, and it says "Not sent (could
+    not check whether the first try went out)", with Retry.
+- **It has 5 s to show before it is looked for** *(2026-12-26, my calls)*,
+  after a 503, another 5xx, a timeout and a lost connection alike. It was
+  looked for at once, so one that Teams had taken, and didn't show yet,
+  said "Not sent", and a quick Retry posted it again.
+  - A message that fails says so those 5 s later. By then Retry can look
+    at once, and does. One whose 503 asks for more than a minute has its
+    5 s too, though it isn't looked for.
+  - After a reload, or a restart of the extensions, it has what is left of
+    the 5 s since he sent it.
+  - An answer cut off while it is read counts as a lost connection. The
+    message said "terminated", and wasn't looked for.
+- **The same words sent twice within seconds** *(2026-12-26, my call)*. The
+  look for the second could find the first. If Teams hadn't taken the
+  second, it was gone without a word. What the tab holds as a message's
+  first try begins isn't that message.
+- **The look goes by Teams' own time** *(2026-12-26, my call)*. "Sent after
+  the attempt" was by this computer's clock. More than 5 s ahead of
+  Teams', it didn't find a message that had gone out, and Retry sent it
+  twice; well behind, it took the same words sent a while before for this
+  one, and said it was sent. Teams' time is now read from the `Date` of
+  its answers (`src/serverClock.js`; the same file is in the Jira part,
+  [note 621](621-needs-you.jira.md#checking-my-calls), and the Email part,
+  [note 320](320-email.design.md#whose-time-it-is)). Measured that day
+  against a clock that was right, this `Date` was some 0.8 s behind, so
+  Teams' time can be read a second or so early. That does no harm, as the
+  look takes in the 5 s before the attempt too.
+- **Known limits:**
+  - One that Teams shows only more than 5 s after its answer would still
+    go twice *(not seen; how long it can take isn't known)*.
+  - Of the same words sent twice within seconds, each with a 503, Teams
+    may take only one. Both are then taken for that one.
+  - This computer's clock changed within seconds of a send without a
+    clear answer, or between a send and a reload: the look then goes by a
+    wrong time, so the message can still go twice, or an older one with
+    the same words pass for it.
+
+These were built on the branch `sent-once`, from local main at `6a2f62f6`, merged locally into main in `7e823361` and
+included in 1.1.60.
 
 ## More options on a message
 
@@ -964,8 +1017,9 @@ Failures *(builder's call)*:
 - **403 in a chat, or any other 4xx:** the message comes back as it was,
   with "Teams refused the delete (<status>)."
 - **429 or 503:** chirp waits `Retry-After` (5 s if Graph doesn't say)
-  and tries once more, as sending does. Deleting or restoring twice is
-  harmless. If the second try fails too, a 4xx is a refusal as above (two
+  and tries once more. It needs no look after a 503, as a message does:
+  deleting or restoring twice is harmless.
+  If the second try fails too, a 4xx is a refusal as above (two
   429s read "Teams refused the delete (429).") and anything else is an
   unknown outcome *(planning call)*. Since 2026-12-23 a wait of over a
   minute isn't made: the first answer decides *(my call, as sending)*.
@@ -1242,7 +1296,8 @@ with the quoted id instead; Graph builds the quote.
   |                  |                               |   a messageReference attachment    |
   |                  |                               |<-- the reply ----------------------|
   |                  |<-- replace pending -----------|                                    |
-  |                  |                               | [429/503: wait Retry-After, resend once]
+  |                  |                               | [429: wait Retry-After, resend once]
+  |                  |                               | [503: the same, if it isn't among the latest replies]
   |                  |                               | [timeout / network / other 5xx]    |
   |                  |                               |-- GET the latest replies --------->|
   |                  |                               | [Sean's text, quote aside, found: use it]
@@ -1352,6 +1407,7 @@ Sending a reply from a channel card:
   |                 |                       |<-- message ----------------|
   |                 |<-- replace pending ---|                            |
   |                 |                       |   [429: wait Retry-After, resend once]
+  |                 |                       |   [503: the same, if it isn't among the latest replies]
   |                 |                       |   [403: no permission]     |
   |                 |<-- error + Retry; reply boxes disabled, reason shown
   |                 |                       |   [timeout]                |
@@ -1430,7 +1486,8 @@ Added since, in `src/` too, with the note on each: `auth.js`,
 `deletions.js` ("More options on a message", above); `sentImages.js`,
 with `media/pastedImage.js` ("An image he pastes", above); `savedTabs.js` and
 `itemTabs.js`, with `media/keptPage.js` ([320](320-email.design.md));
-`sideBarTell.js` and `settingsCarryOver.js` ([101](101-agentic-works.md)).
+`sideBarTell.js` and `settingsCarryOver.js` ([101](101-agentic-works.md));
+`serverClock.js`, what time it is at Teams ("Sending", above).
 `html.js`, which turns Teams' HTML into text and back, was there from the
 first version.
 
@@ -1476,9 +1533,11 @@ These were made while writing the v1 plan (2026-11-18). They all count as
     50,000 characters sent, which only a message with images has.
   - After a timeout or network error, chirp checks the 50 latest messages
     (20 until 2026-12-24) for one from Sean with the same text
-    (whitespace-insensitive) sent no earlier than 5 s before the attempt.
+    (whitespace-insensitive) sent no earlier than 5 s before the attempt;
+    since 2026-12-26, once it has had 5 s to show, and by Teams' own time.
   - A 429 is resent once, after `Retry-After` (5 s if Graph doesn't say;
-    since 2026-12-23 not after one of over a minute: *Sending*).
+    since 2026-12-23 not after one of over a minute: *Sending*). So is a
+    503, since 2026-12-26 only when the message isn't in Teams by then.
   - A 403 when posting in a channel makes that tab read-only until it's
     closed, with the reason "Teams refused posting here (403)."
 - **Token file:**
@@ -1595,7 +1654,9 @@ Each of these was made while building and checking with Sean on
   stays read-only until it's closed.
 - **Unknown outcomes when sending:** a 503 is resent once, like a 429.
   Any other 5xx counts as "outcome unknown", like a timeout, so the
-  latest messages are checked before Retry is offered.
+  latest messages are checked before Retry is offered. *(Since 2026-12-26
+  a 503 counts as unknown too, and they are checked before the message is
+  sent again: "Sending", above.)*
 - **Restored tabs:** a tab remembers its names, so after a reload it has
   a title before the lists arrive.
 - **perch:** while a chirp tab is in front, perch asks chirp for the file

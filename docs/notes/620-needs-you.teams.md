@@ -164,17 +164,31 @@ Also *(my calls)*:
 ## The switch
 
 - **A setting, Teams › Needs You: Mentions Only** (`teams.needsYou.mentionsOnly`, a boolean, on by default *(my call:
-  as today)*). Its words: "In group chats, only messages that @mention you need you. Off: every new message does."
-  A change applies at once, without a reload *(my call)*.
+  as today)*). Its words: "In group chats, a message that doesn't @mention you doesn't need you. Off: every new
+  message does." A change applies at once, without a reload *(my call)*.
 - **It is a user setting, which a workspace can't change** (`scope: application`) *(my call)*. Each editor keeps its
   own settings, so his windows of one editor agree, and two editors differ only if he sets them differently. The
   shared records hold every fact whatever the switch (*Checking*), so editors with different settings don't undo each
   other's rows.
-- **In the view's … menu**, one item says what clicking it will do *(my call, since VS Code has no checkmark for it)*:
-  **Count Every New Message** while mentions only is on, and **Count Mentions Only** while it is off. Each shows by a
-  `when` on `config.teams.needsYou.mentionsOnly` and sets the setting for the user.
+- **In the view's … menu**, an item says what clicking it will do *(my call, since VS Code has no checkmark for it)*:
+  - **Count Every New Message** while mentions only is on (`teams.needsYou.mentionsOnly`).
+  - **Count Mentions Only** while mentions only is off, or the @mentions are (`teams.needsYou.groupMentions`).
+  - With mentions only on and the @mentions off, both show.
+  - Each sets its setting for the user; **Count Mentions Only** switches the @mentions on as well.
 - **Needs you's line says which is on**, muted: "Needs you 3 · mentions only", or "· every new message" *(my call: the
   menu's words name the other choice, so the line shows the one in force)*.
+- **Each rule may be switched off** ([note 613](613-needs-you.rule-switches.md)): `teams.needsYou.oneToOne`,
+  `.groupMentions` and `.channelMentions`, user settings, on by default.
+  - A rule that is off takes its rows out of Needs you, and with them the badge's count, *Not for you*, the TL;DR
+    runs, Clear all and the TL;DR that Ask and the copies hold.
+  - The checks and the records go on as before, and what he reads and is done with is still written so. So what still
+    waits is there when the rule is on again.
+  - The heading says "1 rule off" or "2 rules off", the empty line and `needs-you.teams` name them, and with no rule
+    that lets a group chat in, the heading leaves out "mentions only".
+  - With the @mentions off and every new message on, a mention counts as any new message does. The model still judges
+    the message it would with no rule off. So while an @mention waits, a later message of that chat stays up until he
+    has read it, and what he is done with isn't back once the rule is on again *(my call)*.
+  - **Count Mentions Only** switches the @mentions on too, and is offered while they are off.
 
 ## What it looks like
 
@@ -216,6 +230,13 @@ Also *(my calls)*:
   shows only while the folder holds no record: a lost sign-in keeps the records, so when it is back the rows show at
   once. A window whose folder names another account shows no rows and "Nothing needs you." The filter narrows it as
   it narrows Chats *(my call)*.
+- **Empty, the heading is a plain line** *(Sean, 2026-12-27: "need you folders on sidebars, they currently are still
+  clickable when empty. can we make it not clickable when empty?")*: no arrow, and a click, Enter and Space do nothing.
+  "Nothing needs you." or "Checking…" is under it, also when he had folded it, and his fold is back with the next row
+  *(my calls)*. A row in Not for you counts as one, and so do rows that only the filter hides. The same goes for Email
+  ([note 320](320-email.design.md)), Jira and Confluence ([note 621](621-needs-you.jira.md)) and Repos
+  ([note 512](512-repos.review-requests.md)). Built on the branch `needs-empty`, merged locally into main in `e78a3daf`
+  and included in 1.1.60, 2026-12-27.
 - **The heading folds and opens with Enter and Space** as well as a click. Enter on Clear clears without opening the
   row, and a folded section's rows are skipped by the arrow keys *(my call)*.
 - **A row looks like a chat row** *(my call)*: the photo for a one-to-one (since 1.1.42 two photos for a group chat and

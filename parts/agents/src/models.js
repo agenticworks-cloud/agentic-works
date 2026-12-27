@@ -83,6 +83,8 @@ function modelKey(id) {
 }
 /** Whether two ids name the same model (modelKey). An empty id names none. */
 function sameModel(a, b) { return !!a && !!b && modelKey(a) === modelKey(b); }
+/** The Claude family a model is of, by its id, its name or words that name it: the first of them in it, else ''. */
+function modelFamily(id) { const m = /fable|opus|sonnet|haiku|mythos/i.exec(String(id || '')); return m ? m[0].toLowerCase() : ''; }
 
 /** The catalog entry that is a model the CLI reported by its id: by value, or by the id it resolves to, else by the model the id names (modelKey); else null. */
 function modelEntry(cat, id) {
@@ -195,4 +197,4 @@ async function loadClaudeModels({ cwd, executable, settings, env, unset, timeout
   }
 }
 
-module.exports = { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, modelKey, sameModel, fallbackNote, startModel, parseTopLevelToml, FAST_COST };
+module.exports = { loadCodexModels, loadClaudeModels, normalizeClaudeModels, normalizeCommands, builtinCommand, modelEntry, modelLabel, modelKey, sameModel, modelFamily, fallbackNote, startModel, parseTopLevelToml, FAST_COST };

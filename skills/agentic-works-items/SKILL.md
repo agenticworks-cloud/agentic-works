@@ -75,9 +75,14 @@ nothing of the user: the sidebar shows them folded at the foot of Needs you, and
 badge. Each entry there is its name as a `## ` heading, then, indented beneath it, `ids:` and `not for you:`, the kind
 the model gave, such as "a file-share notice" or "an FYI". It has no newest message and no TL;DR.
 
+A list may have a line `# Switched off: one-to-one chats, @mentions of you in channels` near its top: the rules for it
+that the user switched off, in the Rules tab of AI: Sessions. What only those let in may be waiting, but isn't listed.
+
 - For "what needs me?", answer from the entries in Needs you, the part before `# Not for you`. Then say in one line
   how many are in Not for you, and of what kinds: "Also 3 not for you: 2 newsletters and a file-share notice." Name
   them only if asked. With no Not for you part, say nothing of it.
+- The last line of that answer is what is switched off, for each list with a `# Switched off:` line, one with entries
+  too: "One-to-one chats are switched off in Teams' Needs you, so any that wait aren't here."
 - For a question about a conversation in Needs you, answer from its entry first. Read the conversation, from its copy
   or through a Microsoft 365 MCP server with the ids given, only for more, or when its entry has no TL;DR yet.
 - Not for you is a small model's guess. Asked about one of its conversations, read it before you say it needs
