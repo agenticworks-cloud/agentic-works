@@ -151,6 +151,12 @@ test('prChatSpec: the key ignores the repo\'s spelling, an empty title leaves no
   assert.ok(!('prompt' in a), 'nothing asked: the chat waits for the user');
 });
 
+test('prChatSpec: another\'s PR says so', () => {
+  const base = { repo: 'acme/widgets', number: 7, title: 'Fix it', url: 'u' };
+  assert.deepStrictEqual(prChatSpec({ ...base, mine: false }).pr, { url: 'u', mine: false });
+  for (const his of [{ ...base, mine: true }, base]) assert.deepStrictEqual(prChatSpec(his).pr, { url: 'u' });
+});
+
 test('prChatSpec: a key in the title is hidden, in the short form, in the words and the tooltip', () => {
   const { hideText } = require('../src/secretHide');
   const key = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');

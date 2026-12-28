@@ -28,6 +28,8 @@ FIELDS['agents.trimTranscripts.enabled'] = { at: ['trimTranscripts', 'enabled'],
 for (const [k, least] of Object.entries(TRIM_LEAST)) FIELDS[`agents.trimTranscripts.${k}`] = { at: ['trimTranscripts', k], is: (v) => typeof v === 'number' && v >= least };
 // how the names of the company's meeting rooms start, for Teams' New meeting (note 313)
 FIELDS['teams.calendar.rooms'] = { at: ['teams', 'rooms'], is: (v) => typeof v === 'string' && v !== '' };
+// the long-lived part of the tools' sign-ins kept in VS Code's storage (note 140)
+FIELDS['agenticWorks.keepSignIns'] = { at: ['keepSignIns'], is: isBoolean };
 // The activity bar, by the company file's names: one key, the whole list of shown icons in order (a change to any
 // icon makes the whole bar the person's). No VS Code setting: it is in VS Code's state database, read at start and
 // written by a helper once VS Code has exited (activityBarAtStart).

@@ -2,7 +2,7 @@
 // A fake MCP server on stdio (newline-delimited JSON-RPC 2.0), for mcpClient.test.js and tools.test.js.
 // Tools: `login` (a device-code prompt; with { complete: true } it writes $FAKE_MCP_TOKEN_FILE) and `whoami`
 // (isError until that file exists). FAKE_MCP_MODE misbehaves: `exit` (exits at once), `garbage` (prints lines that
-// aren't JSON, never answers), `silent` (reads, never answers).
+// aren't JSON, never answers), `silent` (reads, never answers). FAKE_MCP_VERSION: the version it says it is, 1 without it.
 const fs = require('node:fs');
 
 const mode = process.env.FAKE_MCP_MODE || '';
@@ -19,7 +19,7 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], is
 
 function answer(req) {
   if (req.method === 'initialize') {
-    return { protocolVersion: req.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '1' } };
+    return { protocolVersion: req.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake', version: process.env.FAKE_MCP_VERSION || '1' } };
   }
   if (req.method === 'tools/call') {
     const { name, arguments: args = {} } = req.params;

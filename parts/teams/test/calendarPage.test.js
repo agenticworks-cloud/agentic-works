@@ -12,10 +12,10 @@ const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.js'
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
 
 // opts.now: the page's clock (epoch ms), moved with p.at(ms); opts.saved: the state a reload starts from; opts.storages:
-// { sessionStorage, localStorage }, refused without. The page's setInterval is recorded, never run: p.tick() runs the
-// minute timers once.
+// { sessionStorage, localStorage }, refused without; opts.styled: with its style sheet. The page's setInterval is
+// recorded, never run: p.tick() runs the minute timers once.
 function page(opts = {}) {
-  const dom = new JSDOM('<!doctype html><body data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"></body>', { runScripts: 'outside-only' });
+  const dom = new JSDOM(`<!doctype html><head><style>${opts.styled ? CSS : ''}</style></head><body data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"></body>`, { runScripts: 'outside-only' });
   const w = dom.window, posted = []; let saved = opts.saved;
   for (const [name, value] of Object.entries(opts.storages || {})) Object.defineProperty(w, name, { configurable: true, value });
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = JSON.parse(JSON.stringify(s)); } });
@@ -36,7 +36,7 @@ function page(opts = {}) {
 }
 const T = (day, h = 0, m = 0, month = 11) => new Date(2026, month, day, h, m).getTime();
 const meeting = (o) => Object.assign({ id: 'm', title: 'Meeting', start: T(15, 9), end: T(15, 9, 30), allDay: false, day: null, place: '', online: false, joinable: false, organizer: 'Ann Sample', response: 'accepted' }, o);
-const meetings = (list, o) => Object.assign({ type: 'meetings', view: 'week', start: '2026-12-14', meetings: list, now: T(17, 10, 15), error: null, signedIn: true }, o);
+const meetings = (list, o) => Object.assign({ type: 'meetings', view: 'week', start: '2026-12-13', meetings: list, now: T(17, 10, 15), error: null, signedIn: true }, o);
 const click = (p, target) => target.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
 const q = (p, sel) => p.d.querySelector(sel);
 const all = (p, sel) => [...p.d.querySelectorAll(sel)];
@@ -45,9 +45,9 @@ const HOUR = 48;   // the week view's pixels an hour (calendar.js)
 
 test('the bar: ‹ Today › the range, and Week | Month; the toggle posts show', () => {
   const p = page();
-  assert.deepStrictEqual(p.posted.slice(0, 2), [{ type: 'ready' }, { type: 'show', view: 'week', start: '2026-12-14' }]);
+  assert.deepStrictEqual(p.posted.slice(0, 2), [{ type: 'ready' }, { type: 'show', view: 'week', start: '2026-12-13' }]);
   assert.deepStrictEqual(all(p, '.bar > button, .toggle button').map((b) => b.textContent), ['‹', 'Today', '›', 'New meeting', '↻', 'Week', 'Month']);
-  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 14 – 18, 2026');
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 13 – 19, 2026');
   assert.deepStrictEqual([q(p, 'button.week').getAttribute('aria-pressed'), q(p, 'button.month').getAttribute('aria-pressed')], ['true', 'false']);
   click(p, q(p, 'button.month'));
   assert.deepStrictEqual(shows(p).at(-1), { type: 'show', view: 'month', start: '2026-12-01' });
@@ -58,18 +58,18 @@ test('the bar: ‹ Today › the range, and Week | Month; the toggle posts show'
   click(p, q(p, 'button.today'));
   assert.strictEqual(shows(p).at(-1).start, '2026-12-01');
   click(p, q(p, 'button.week'));
-  assert.deepStrictEqual(shows(p).at(-1), { type: 'show', view: 'week', start: '2026-12-14' }, "the week holding today, when the month does");
+  assert.deepStrictEqual(shows(p).at(-1), { type: 'show', view: 'week', start: '2026-12-13' }, "the week holding today, when the month does");
   click(p, q(p, 'button.prev'));
-  assert.deepStrictEqual([shows(p).at(-1).start, q(p, '.bar .range').textContent], ['2026-12-07', 'Dec 7 – 11, 2026']);
+  assert.deepStrictEqual([shows(p).at(-1).start, q(p, '.bar .range').textContent], ['2026-12-06', 'Dec 6 – 12, 2026']);
   click(p, q(p, 'button.prev'));
-  assert.strictEqual(q(p, '.bar .range').textContent, 'Nov 30 – Dec 4, 2026', 'across two months');
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Nov 29 – Dec 5, 2026', 'across two months');
   click(p, q(p, 'button.today')); click(p, q(p, 'button.next')); click(p, q(p, 'button.next'));
-  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 28, 2026 – Jan 1, 2027', 'across two years');
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 27, 2026 – Jan 2, 2027', 'across two years');
   click(p, q(p, 'button.refresh'));
   assert.deepStrictEqual(p.posted.at(-1), { type: 'refresh' });
-  p.send(meetings([], { start: '2026-12-28', error: "Couldn't refresh the calendar" }));
+  p.send(meetings([], { start: '2026-12-27', error: "Couldn't refresh the calendar" }));
   assert.strictEqual(q(p, '.bar .error').textContent, "Couldn't refresh the calendar", "a failed read says so in the bar");
-  p.send(meetings([], { start: '2026-12-28' }));
+  p.send(meetings([], { start: '2026-12-27' }));
   assert.strictEqual(q(p, '.bar .error').textContent, '', 'the next good read clears it');
   assert.ok(/\.bar\b[^{]*\{[^}]*var\(--vscode-/.test(CSS), "the theme's colours");
 });
@@ -79,32 +79,59 @@ const WEEK = [
   meeting({ id: 'sat', title: 'Acme offsite planning', start: T(19, 11), end: T(19, 12) }),
   meeting({ id: 'off', title: 'Acme offsite', start: T(17), end: T(18), allDay: true, day: '2026-12-17' }),
 ];
-const heads = (p) => all(p, '.week-view .day-head').map((h) => h.querySelector('.name').textContent);
+const heads = (p) => all(p, '.week-view div.day-head').map((h) => h.querySelector('span.name').textContent);
 const col = (p, day) => q(p, `.week-view .col[data-day="${day}"]`);
 
-test('week: Mon–Fri, Saturday added when it has a meeting; today marked with the now line; all-day in a strip', () => {
-  const p = page();
-  p.send(meetings(WEEK.filter((m) => m.id !== 'sat')));
-  assert.deepStrictEqual(heads(p), ['Mon 14', 'Tue 15', 'Wed 16', 'Thu 17', 'Fri 18']);
+test('week: Sunday to Saturday, with nothing on the weekend too; today marked with the now line; all-day in a strip', () => {
+  const p = page(), SEVEN = ['Sun 13', 'Mon 14', 'Tue 15', 'Wed 16', 'Thu 17', 'Fri 18', 'Sat 19'];
+  p.send(meetings([]));
+  assert.deepStrictEqual(heads(p), SEVEN, 'nothing on any day');
   p.send(meetings(WEEK));
-  assert.deepStrictEqual(heads(p), ['Mon 14', 'Tue 15', 'Wed 16', 'Thu 17', 'Fri 18', 'Sat 19'], 'Saturday has one; Sunday none');
-  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 14 – 19, 2026');
-  assert.deepStrictEqual(all(p, '.week-view .col').map((c) => c.classList.contains('today')), [false, false, false, true, false, false]);
-  assert.deepStrictEqual(all(p, '.week-view .day-head').map((c) => c.classList.contains('today')), [false, false, false, true, false, false]);
+  assert.deepStrictEqual(heads(p), SEVEN);
+  assert.strictEqual(q(p, '.bar .range').textContent, 'Dec 13 – 19, 2026');
+  assert.strictEqual(col(p, '2026-12-19').textContent, 'Acme offsite planning');
+  assert.deepStrictEqual(all(p, '.week-view .col').map((c) => c.classList.contains('today')), [false, false, false, false, true, false, false]);
+  assert.deepStrictEqual(all(p, '.week-view .day-head').map((c) => c.classList.contains('today')), [false, false, false, false, true, false, false]);
   const lines = all(p, '.week-view .now-line');
   assert.strictEqual(lines.length, 1);
   assert.strictEqual(lines[0].parentElement, col(p, '2026-12-17'), "in today's column");
   assert.strictEqual(lines[0].style.top, `${10.25 * HOUR}px`, 'at 10:15');
   const strip = all(p, '.week-view .allday-row .allday-cell');
-  assert.deepStrictEqual(strip.map((c) => c.textContent), ['', '', '', 'Acme offsite', '', ''], 'above the hours, on its day');
+  assert.deepStrictEqual(strip.map((c) => c.textContent), ['', '', '', '', 'Acme offsite', '', ''], 'above the hours, on its day');
   assert.strictEqual(col(p, '2026-12-17').querySelectorAll('.block').length, 1, 'only the timed one in the column');
   assert.strictEqual(all(p, '.week-view .hour-label')[8].textContent, '8 AM');
   p.send(meetings(WEEK.filter((m) => !m.allDay)));
   assert.strictEqual(q(p, '.week-view .allday-row').hidden, true, 'no all-day event: no strip');
-  p.send(meetings([meeting({ id: 'next', start: T(22, 9), end: T(22, 10) })], { start: '2026-12-21' }));
+  p.send(meetings([meeting({ id: 'next', start: T(22, 9), end: T(22, 10) })], { start: '2026-12-20' }));
   click(p, q(p, 'button.next'));
   assert.strictEqual(all(p, '.week-view .now-line').length, 0, 'another week: no now line, no today');
   assert.strictEqual(q(p, '.week-view .col.today'), null);
+});
+
+test('this week is the one a Sunday begins and a Saturday ends', () => {
+  const week = (day) => { const p = page({ now: T(day, 9) }); return [shows(p)[0].start, q(p, '.week-view .day-head.today .name').textContent]; };
+  assert.deepStrictEqual([week(20), week(26), week(27)], [['2026-12-20', 'Sun 20'], ['2026-12-20', 'Sat 26'], ['2026-12-27', 'Sun 27']]);
+});
+
+/** The colours of a page's elements, by its style sheet: 'red' for the red of the now line, else the theme's name. */
+const RED = /^var\(--vscode-editorError-foreground, ?var\(--vscode-errorForeground\)\)$/i;
+const inks = (p, sel) => all(p, sel).map((e) => { const c = p.w.getComputedStyle(e).color; return RED.test(c) ? 'red' : c.replace(/^var\(--vscode-([a-z-]+).*$/i, '$1').toLowerCase(); });
+
+test('Saturdays and Sundays are red: their heads in the week, their names and dates in the month', () => {
+  const p = page({ styled: true, now: T(20, 9) }), quiet = 'descriptionforeground';
+  assert.match(CSS, /\.now-line \{[^}]*var\(--vscode-editorError-foreground, var\(--vscode-errorForeground\)\)/, 'the red the now line has');
+  p.send(meetings(WEEK));
+  assert.deepStrictEqual(inks(p, '.week-view .day-head'), ['red', quiet, quiet, quiet, quiet, quiet, 'red'], 'today, a Sunday, too');
+  click(p, q(p, 'button.next'));
+  assert.deepStrictEqual(inks(p, '.week-view .day-head'), ['red', quiet, quiet, quiet, quiet, quiet, 'red']);
+  click(p, q(p, 'button.today')); click(p, q(p, 'button.month'));
+  assert.deepStrictEqual(inks(p, '.month-view .month-head span'), ['red', quiet, quiet, quiet, quiet, quiet, 'red']);
+  assert.deepStrictEqual(all(p, '.month-view .month-head span').map((x) => x.className), ['red', '', '', '', '', '', 'red']);
+  const dates = inks(p, '.month-view .mday .date'), red = all(p, '.month-view .mday').filter((_, i) => dates[i] === 'red').map((x) => x.dataset.day.slice(5));
+  assert.deepStrictEqual(red, ['11-29', '12-05', '12-06', '12-12', '12-13', '12-19', '12-26', '12-27', '01-02'], 'but today, whose date has a colour behind it');
+  assert.deepStrictEqual(inks(p, '.month-view .mday.today .date'), ['button-foreground']);
+  const faint = (day) => p.w.getComputedStyle(q(p, `.month-view .mday[data-day="${day}"] .date`)).opacity;
+  assert.deepStrictEqual([faint('2026-11-29'), faint('2027-01-02'), faint('2026-12-19')].map(Number), [0.6, 0.6, 1], "another month's are fainter, as its other days are");
 });
 
 test('week: two meetings at once share the column side by side', () => {
@@ -253,6 +280,9 @@ test('keyboard: Tab from a meeting onto its card keeps it, and so does the mouse
   hover(p, q(p, '.week-view .hour-label'));
   p.flush();
   assert.strictEqual(shown(p), true, 'focus in the card: the mouse leaving keeps it');
+  q(p, '.week-view .block').focus();
+  p.flush();
+  assert.strictEqual(shown(p), true, 'and back to the meeting: it stays');
   q(p, 'button.today').focus();
   p.flush();
   assert.strictEqual(shown(p), false, 'Tab past the card: gone');
@@ -344,7 +374,7 @@ test('month: Sunday first; a day lists as many as fit then +N more; a day click 
   assert.deepStrictEqual(shows(p)[0], { type: 'show', view: 'month', start: '2026-12-01' });
   p.send(meetings(MONTH, { view: 'month', start: '2026-12-01' }));
   assert.deepStrictEqual(all(p, '.month-view .month-head span').map((s) => s.textContent), ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
-  const days = all(p, '.month-view .mday');
+  const days = all(p, '.month-view div.mday');
   assert.strictEqual(days.length, 35, 'five weeks: Sun Nov 29 to Sat Jan 2');
   assert.deepStrictEqual([days[0].dataset.day, days.at(-1).dataset.day], ['2026-11-29', '2027-01-02']);
   assert.deepStrictEqual([days[0].classList.contains('other'), days[2].classList.contains('other'), days.at(-1).classList.contains('other')], [true, false, true]);
@@ -360,29 +390,49 @@ test('month: Sunday first; a day lists as many as fit then +N more; a day click 
   click(p, day('2026-12-17').querySelector('.mline'));
   assert.deepStrictEqual(p.posted, [{ type: 'openMeeting', id: 'busy0' }], 'a meeting opens, its day does not');
   click(p, day('2026-12-20').querySelector('.date'));
-  assert.deepStrictEqual(p.posted.at(-1), { type: 'show', view: 'week', start: '2026-12-14' }, "Sunday the 20th: its week, Monday the 14th's");
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'show', view: 'week', start: '2026-12-20' }, 'Sunday the 20th: the week it begins');
   assert.deepStrictEqual([q(p, '.week-view').hidden, q(p, '.month-view').hidden, p.saved().view], [false, true, 'week']);
   click(p, q(p, 'button.month'));
   click(p, day('2026-12-17').querySelector('.more'));
-  assert.deepStrictEqual(p.posted.at(-1), { type: 'show', view: 'week', start: '2026-12-14' }, '+3 more shows its week too');
+  assert.deepStrictEqual(p.posted.at(-1), { type: 'show', view: 'week', start: '2026-12-13' }, '+3 more shows its week too');
+});
+
+test('month: one that ends on a Sunday has the week that Sunday begins', () => {
+  const days = all(page({ saved: { view: 'month', start: '2027-01-01' } }), '.month-view .mday').map((x) => x.dataset.day);
+  assert.deepStrictEqual([days.length, days[0], days[35], days.at(-1)], [42, '2026-12-27', '2027-01-31', '2027-02-06']);
+});
+
+test('from another month, Week shows the week of its 1st, or the next from a Saturday; from another week, Month shows the month its Monday is in', () => {
+  const from = (view, start, to) => { const p = page({ saved: { view, start } }); click(p, q(p, `button.${to}`)); return shows(p).at(-1).start; };
+  assert.deepStrictEqual(['2026-11-01', '2027-01-01', '2026-08-01'].map((start) => from('month', start, 'week')), ['2026-11-01', '2026-12-27', '2026-08-02'], 'the 1st a Sunday, a Friday, a Saturday, alone in its week');
+  assert.deepStrictEqual([from('week', '2027-01-31', 'month'), from('week', '2026-11-29', 'month')], ['2027-02-01', '2026-11-01'], 'only its Sunday in January; its Monday in November too');
+  assert.strictEqual(from('week', '2027-01-31', 'week'), '2027-01-31', 'Week again: the same one');
+  const p = page({ now: T(1, 9, 0, 10), saved: { view: 'week', start: '2026-10-25' } }); click(p, q(p, 'button.month'));
+  assert.strictEqual(shows(p).at(-1).start, '2026-10-01', "on Sunday, November 1, the week that ended yesterday doesn't hold today");
 });
 
 test('the view and start are kept across reloads; first time Week', () => {
   const p = page();
-  assert.deepStrictEqual(p.saved(), { view: 'week', start: '2026-12-14' });
+  assert.deepStrictEqual(p.saved(), { view: 'week', start: '2026-12-13' });
   click(p, q(p, 'button.month')); click(p, q(p, 'button.prev'));
   assert.deepStrictEqual(p.saved(), { view: 'month', start: '2026-11-01' });
   const r = page({ saved: p.saved() });
   assert.deepStrictEqual(shows(r), [{ type: 'show', view: 'month', start: '2026-11-01' }]);
   assert.deepStrictEqual([r.d.querySelector('.month-view').hidden, r.d.querySelector('.bar .range').textContent], [false, 'November 2026']);
   const bad = page({ saved: { view: 'day', start: 'soon' } });
-  assert.deepStrictEqual(shows(bad), [{ type: 'show', view: 'week', start: '2026-12-14' }], 'a state it does not know: Week, this week');
+  assert.deepStrictEqual(shows(bad), [{ type: 'show', view: 'week', start: '2026-12-13' }], 'a state it does not know: Week, this week');
+});
+
+test('a week kept from its Monday, as before 2026-12-27, is shown and kept from its Sunday', () => {
+  const p = page({ saved: { view: 'week', start: '2026-12-07' } });
+  assert.deepStrictEqual([shows(p), p.saved()], [[{ type: 'show', view: 'week', start: '2026-12-06' }], { view: 'week', start: '2026-12-06' }]);
+  assert.deepStrictEqual([heads(p)[0], heads(p)[6], q(p, '.bar .range').textContent], ['Sun 6', 'Sat 12', 'Dec 6 – 12, 2026']);
 });
 
 test('the view and start are written down in the window too, for the tab that takes its place after the extensions restart (note 320)', () => {
   const { sessionStorage, localStorage } = new JSDOM('', { url: 'https://example.com/' }).window, p = page({ storages: { sessionStorage, localStorage } });
   const written = () => [sessionStorage, localStorage].map((s) => Object.fromEntries(Object.entries(s)));
-  assert.deepStrictEqual(written(), [{ 'chirp.calendar:Calendar': '{"view":"week","start":"2026-12-14"}' }, {}], 'and no mark of anything typed');
+  assert.deepStrictEqual(written(), [{ 'chirp.calendar:Calendar': '{"view":"week","start":"2026-12-13"}' }, {}], 'and no mark of anything typed');
   click(p, q(p, 'button.month')); click(p, q(p, 'button.prev'));
   assert.deepStrictEqual(written(), [{ 'chirp.calendar:Calendar': '{"view":"month","start":"2026-11-01"}' }, {}]);
 });
@@ -431,7 +481,7 @@ test('the card has the bell before Join and posts bell', () => {
   hover(p, block('off').querySelector('.title'));
   assert.deepStrictEqual([card(p).querySelector('button.bell').classList.contains('codicon-bell-slash'), card(p).querySelector('button.bell').getAttribute('aria-label')], [true, 'No reminders']);
   hover(p, block('past').querySelector('.title'));
-  assert.strictEqual(card(p).querySelector('button.bell'), null);
+  assert.deepStrictEqual([card(p).querySelector('button.bell'), card(p).querySelector('.actions').textContent], [null, 'Open in Outlook'], 'nor any word in its place');
 });
 
 test('the card of an ended meeting has no bell even when told on', () => {

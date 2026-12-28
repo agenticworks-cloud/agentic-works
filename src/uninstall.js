@@ -1,11 +1,11 @@
 'use strict';
-// VS Code runs this after Agentic Works is uninstalled (vscode:uninstall, note 250): the secret check's uninstall
-// first (note 720), then aw-mcp-filter's entries put back as the servers' own (note 722), then Agentic Works' own
-// skill (only while unedited), the parts' copies and the settings with a key that a killed window left (note 213), and
-// last the clean-up of an older version's places, which deletes them only when nothing older is installed or running
-// (note 131). Each step is tried on its own, and a failed one is logged (to stderr as a program, as are the clean-up's
-// lines); run as a program it exits 0, as VS Code ignores the answer. A folder where a copy should be isn't one Agentic
-// Works wrote, so it is left and logged.
+// VS Code runs this after Agentic Works is uninstalled (vscode:uninstall, note 250): the secret check's uninstall first
+// (note 720), then aw-mcp-filter's entries put back as the servers' own (note 722), then Agentic Works' own skill (only
+// while unedited), the parts' copies, what Codex tabs have of the company's server (note 823) and the settings with a
+// key that a killed window left (note 213), and last the clean-up of an older version's places, which deletes them only
+// when nothing older is installed or running (note 131). Each step is tried on its own, and a failed one is logged (to
+// stderr as a program, as are the clean-up's lines); run as a program it exits 0, as VS Code ignores the answer. A
+// folder where a copy should be isn't one Agentic Works wrote, so it is left and logged.
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,6 +28,8 @@ const COPIES = [
   '.cache/agentic-works/needs-you.email',
   '.cache/agentic-works/chat-names.teams',
 ];
+// The lists of the company's server's tools, and the skills got with it: folders of Agentic Works' alone.
+const FOLDERS = ['.cache/agentic-works/company-servers', '.cache/agentic-works/codex-skills'];
 
 function uninstallAll({ home, env, log = () => {} }) {
   const step = (name, fn) => { try { fn(); } catch (e) { log(`Uninstall: ${name}: ${e.message}`); } };
@@ -42,6 +44,7 @@ function uninstallAll({ home, env, log = () => {} }) {
   if (other && path.resolve(other) !== path.resolve(own)) step('MCP filters', () => unwrapFilters(other));
   step('own skill', () => syncSkills([], { home, record: OWN_RECORD, beginFrom: OLD_OWN_RECORD, gone: 'gone with Agentic Works', log }));
   for (const c of COPIES) step(c, () => fs.rmSync(path.join(home, c), { force: true }));
+  for (const f of FOLDERS) step(f, () => fs.rmSync(path.join(home, f), { recursive: true, force: true }));
   // a Claude process's settings with its key: those of a window that still runs, in another kind of VS Code say, stay
   step('keys left behind', () => clearLeftovers({ home, wait: 0 }));
   // last: the own skill's step has read the older version's record (beginFrom), which the clean-up may delete

@@ -13,5 +13,6 @@ in the README, [For a company's installer](../../README.md#for-a-companys-instal
 - [820](820-company.hooks.md) — a company's own hooks, put in front of the agents' tools
 - [821](821-company.two-claude-profiles.md) — two Claude profiles from a company: its gateway, and a sign-in
 - [822](822-company.publishing-the-file.md) — making the file from your own setup, and publishing it
+- [823](823-company.servers-in-codex.md) — the company's docs and skills server in Codex tabs
 
 The gateway's budget in a tab's footer, which the file also sets, is [231](231-profiles.gateway-budget.md).

@@ -364,9 +364,9 @@ current setting, which migrates old sidebar tabs on the next reload.
 ## The page protocol
 
 The page and the host exchange plain JSON with `postMessage`. The tables
-leave out a few plain messages (`copy`, `rename`, `openExternal`,
-`openSettings`) and those of features with a note of their own: files
-added to a message ([note 223](223-tab.adding-files.md)), the gateway's
+leave out a few plain messages (`copy`, `rename`, `openExternal`) and
+those of features with a note of their own: files added to a message
+([note 223](223-tab.adding-files.md)), the gateway's
 budget ([note 231](231-profiles.gateway-budget.md)), skill packs
 ([note 251](251-skills.packs.md)), permissions
 ([note 710](710-permissions.per-folder.md)) and the secret check

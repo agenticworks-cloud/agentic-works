@@ -65,9 +65,10 @@ test('detailPrs batches 20 and maps one PR to the exact Pr', async () => {
   assert.strictEqual(f.calls.length, 2);
   assert.strictEqual(f.calls[0].body.variables.ids.length, 20);
   assert.strictEqual(f.calls[1].body.variables.ids.length, 5);
+  assert.match(f.calls[0].body.query, /isDraft createdAt updatedAt/);
   assert.deepStrictEqual(r.prs, [{
     id: 'PR_7', url: 'https://github.com/acme/widgets/pull/7', number: 7, title: 'Add widget', repo: 'acme/widgets', account: '',
-    state: 'OPEN', author: 'octo-dev', origin: null, canUpdateBranch: false, isDraft: false, updatedAt: '2026-01-05T00:00:00Z', headOid: 'head7', mergeable: 'MERGEABLE', mergeState: 'BLOCKED',
+    state: 'OPEN', author: 'octo-dev', origin: null, canUpdateBranch: false, isDraft: false, createdAt: '2025-12-01T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z', headOid: 'head7', mergeable: 'MERGEABLE', mergeState: 'BLOCKED',
     reviewDecision: 'REVIEW_REQUIRED',
     checks: [{ name: 'test', state: 'success' }, { name: 'ci/legacy', state: 'pending', commitStatus: true }],
     reviews: [
@@ -359,7 +360,7 @@ test('an x-github-sso header makes kind sso, with its url', async () => {
 
 // ---- the PRs that ask for his review (design 530, "Review requests")
 const found = (number, more = {}) => ({ url: `https://github.com/acme/widgets/pull/${number}`, number, title: `Change ${number}`, isDraft: false,
-  updatedAt: '2026-01-02T00:00:00Z', author: { login: 'octo-ben', __typename: 'User', name: 'Ben Doe' }, repository: { nameWithOwner: 'acme/widgets' }, ...more });
+  createdAt: '2025-06-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', author: { login: 'octo-ben', __typename: 'User', name: 'Ben Doe' }, repository: { nameWithOwner: 'acme/widgets' }, ...more });
 const searched = (nodes, issueCount = nodes.length, next = null) => ok({ data: { search: { issueCount, pageInfo: { hasNextPage: !!next, endCursor: next }, nodes }, rateLimit: page1.data.rateLimit } });
 
 test('reviewRequests asks by name and with his teams, and says who opened each', async () => {
@@ -370,7 +371,8 @@ test('reviewRequests asks by name and with his teams, and says who opened each',
     { q: 'is:pr is:open archived:false review-requested:@me sort:updated-desc' },
   ]);
   assert.deepStrictEqual(f.calls.map((c) => c.token), ['tok', 'tok']);
-  assert.deepStrictEqual(r.named, [{ url: 'https://github.com/acme/widgets/pull/1', repo: 'acme/widgets', number: 1, title: 'Change 1', author: 'Ben Doe', bot: false, isDraft: false, updatedAt: '2026-01-02T00:00:00Z' }]);
+  assert.deepStrictEqual(r.named, [{ url: 'https://github.com/acme/widgets/pull/1', repo: 'acme/widgets', number: 1, title: 'Change 1', author: 'Ben Doe', bot: false, isDraft: false, createdAt: '2025-06-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z' }]);
+  assert.ok(f.calls.every((c) => /\bcreatedAt\b/.test(c.body.query)), 'asked for');
   assert.deepStrictEqual(r.all.map((x) => [x.number, x.author, x.bot, x.isDraft]), [[1, 'Ben Doe', false, false], [2, 'octo-bot', true, true], [3, 'ghost', false, false], [4, 'octo-ann', false, false]]);
 });
 
@@ -402,7 +404,7 @@ test('reviewRequests asks for all that a row shows, for the next page and for ho
   const f = fake(({ query, variables: { after } }) => ok({ data: answered(query, { rateLimit: page1.data.rateLimit,
     search: { issueCount: 5, pageInfo: { hasNextPage: !after, endCursor: 'c1' }, nodes: [after ? bots : found(1)] } }) }));
   const r = await createClient({ request: f.request }).reviewRequests('tok');
-  const row = { repo: 'acme/widgets', updatedAt: '2026-01-02T00:00:00Z' };
+  const row = { repo: 'acme/widgets', createdAt: '2025-06-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z' };
   assert.deepStrictEqual(r.all, [
     { ...row, url: 'https://github.com/acme/widgets/pull/1', number: 1, title: 'Change 1', author: 'Ben Doe', bot: false, isDraft: false },
     { ...row, url: 'https://github.com/acme/widgets/pull/2', number: 2, title: 'Change 2', author: 'octo-bot', bot: true, isDraft: true },

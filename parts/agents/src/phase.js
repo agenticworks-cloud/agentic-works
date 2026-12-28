@@ -111,11 +111,14 @@ function ledgerFromEvents(events) {
 }
 
 // A ledger's text: the plan its first line names ('# SDD ledger — plan: <path>', else null), and how many distinct tasks are complete.
+// A finished task is 'Task <N>: complete', and the skill shows that line as an item of a list: sessions write it plain, as
+// '- Task <N>: complete', and now and then in bold, whose marks are taken off first (Sean, 2026-12-28).
+const DONE_RE = /^(?:\s*[-*+]\s+)?Task (\d+): complete/;
 function parseLedger(text) {
   const lines = String(text || '').split(/\r?\n/);
   const head = /^# SDD ledger\s*[—–-]+\s*plan:\s*(.+?)\s*$/.exec(lines[0] || '');
   const done = new Set();
-  for (const l of lines) { const m = /^Task (\d+): complete/.exec(l); if (m) done.add(Number(m[1])); }
+  for (const l of lines) { const m = DONE_RE.exec(l.replace(/\*\*/g, '')); if (m) done.add(Number(m[1])); }
   return { plan: head ? head[1] : null, done: done.size };
 }
 

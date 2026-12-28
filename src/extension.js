@@ -33,6 +33,7 @@ const { publishCompany } = require('./publishCommand');
 const { offUntilTrusted, showNotice } = require('./off');
 const { closeInstallNote } = require('./installNote');
 const { createFullScreen } = require('./fullScreen');
+const { createStrayPage } = require('./strayPage');
 
 const settingKey = (id) => `agenticWorks.${id}.enabled`;
 const failedKey = (id) => `agenticWorks.${id}.failed`;
@@ -81,6 +82,9 @@ const NO_TOOLS = 'Your company file lists no tools.';
 // One argument for a POSIX shell: as it is when it is plainly safe, else in single quotes
 const shellQuote = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${String(a).replace(/'/g, "'\\''")}'`);
 const isWeb = (u) => typeof u === 'string' && /^https?:\/\//i.test(u);
+// Whether this window's person is at another computer than the one Agentic Works runs on: VS Code in a browser, or over
+// Remote-SSH. A window that a program opens here is out of their sight; a page opened through VS Code is in their browser
+const elsewhere = () => !!vscode.env.remoteName || vscode.env.uiKind === vscode.UIKind.Web;
 
 class AgenticWorks {
   // `makeTools`: for tests, a stand-in for Connect Your Tools' Tools (src/tools.js); `ghLogins`: the accounts gh is
@@ -99,7 +103,9 @@ class AgenticWorks {
   // `readActivityBar`: src/publish.js's, which runs python on VS Code's state databases (a fake in tests; under the same
   // flag, none runs: it reads nothing); `spawnActivityBar`: child_process.spawn for the helper that writes the company's
   // activity bar once VS Code has exited (a fake in tests; under the same flag, the real one throws)
-  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar, makeTimeOff = createTimeOff } = {}) {
+  // `keepSignIns`: src/keepSignIns.js's createKeepSignIns, which looks after the company's sign-ins that are kept in VS
+  // Code's storage (note 140; a fake in tests; under the same flag, none is made)
+  constructor(base, parts, output, { makeTools = (opts) => new Tools(opts), ghLogins, spawnGh, startCodeCommand = realStartCodeCommand, syncSkills, gitAddress, carryOver, cleanUp, readActivityBar, spawnActivityBar, makeTimeOff = createTimeOff, keepSignIns } = {}) {
     if (!ghLogins && process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH) throw new Error("Agentic Works: tests must stub ghLogins (activate(base, { ghLogins }))");
     this.base = base;
     this.output = output;
@@ -123,6 +129,9 @@ class AgenticWorks {
     this.gitAddress = gitAddress || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH
       ? async () => { throw new Error('Agentic Works: tests must stub gitAddress (activate(base, { gitAddress }))'); }
       : setCompanyGitAddress);
+    this.keepSignIns = keepSignIns || (process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH ? () => null : require('./keepSignIns').createKeepSignIns);
+    this.signIns = null;               // what it made, null where there is nothing to keep or to put back (offerSignIns)
+    this.signInsOffer = null;
     this.github = null;                // GitHub's sign-in while it runs: { flow, done, asked } (startGithubSignIn)
     this.getStarted = null;            // the Get started page's host (src/getStarted.js), made once startAll has begun
     this.connections = null;           // the Connections page's host (src/connections.js), made with its command
@@ -173,7 +182,12 @@ class AgenticWorks {
     }
   }
 
-  log(line) { this.output.appendLine(line); }
+  // VS Code closes the output channel as soon as it has called deactivate, while the parts and the keeper of the
+  // sign-ins are still stopping, and a closed channel throws. A line that comes then is dropped, or the stop it tells
+  // of would end the wait for all the others (stopAll, note 140)
+  log(line) {
+    try { this.output.appendLine(line); } catch (_) { /* its channel has been closed */ }
+  }
 
   start(id) {
     return this.queue(id, async (e) => {
@@ -260,12 +274,17 @@ class AgenticWorks {
   // Every serializer a part registers is noted against the part that owns its webview type, so one it keeps
   // outside its subscriptions (or leaves behind when it throws) is still removed when it stops or fails. Agentic Works' own
   // tab closers go through VS Code's function directly. Where the function cannot be replaced, nothing is noted.
+  // Each tab it gets back is watched for a page that VS Code draws over another group's (note 116).
   trackSerializers() {
     const w = vscode.window;
     const register = w.registerWebviewPanelSerializer;
     this.registerSerializer = (type, s) => register.call(w, type, s);
+    const stray = createStrayPage({ vscode, log: (err) => this.log(`A restored page over another group's: ${errorText(err)}`) });
     const tracked = (type, s) => {
-      const d = register.call(w, type, s);
+      const d = register.call(w, type, { deserializeWebviewPanel: (panel, state) => {
+        stray.watch(panel);
+        return s.deserializeWebviewPanel(panel, state);
+      } });
       const e = this.owners.get(type);
       if (e) e.serializers.add(d);
       return d;
@@ -350,6 +369,19 @@ class AgenticWorks {
     if (!this.hasTools() || !this.company.company.mcpServers.some((s) => s.skillCatalog && s.skillList)) return null;
     try { return await this.toolsNow().catalogList(); }
     catch (err) { return { error: String((err && err.message) || err) }; }
+  }
+
+  /**
+   * The tools of the company's server that Codex tabs have too, got anew when they are due (Tools.refreshCodexList, note
+   * 823): run by a Codex tab that wants them. The server as the company file has it by now, as the tab has read it: this
+   * window may have started with an older one, or with none. Returns what Tools says; null with no such server.
+   */
+  async refreshCodexList() {
+    const server = (this.companyNow().mcpServers || []).find((s) => s.codex);
+    if (!server) return null;
+    const r = await this.toolsNow().refreshCodexList(server);
+    if (r && r.error) this.log(`The company's server for Codex tabs: its tools couldn't be got: ${r.error}`);
+    return r;
   }
 
   setCompanyContexts() {
@@ -532,13 +564,47 @@ class AgenticWorks {
   }
 
   // The company's program for days off (teams.timeOff), offered to the Teams part by name, as parts offer one another
-  // things: its calendar shows Time off only when there is one
+  // things: its calendar shows Time off only when there is one. page: the company's own page for asking, where the
+  // program's windows would be out of sight
   offerTimeOff() {
     const c = this.company.ok ? this.company.company : null, t = c && c.teams && c.teams.timeOff;
     if (!t) return;
     const program = this.makeTimeOff({ name: t.name, command: t.command, env: () => ({ ...process.env, ...companyEmailEnv(c, this.base.globalState.get(EMAIL_KEY)) }), log: (l) => this.log(l) });
-    this.services.offer('agenticWorks', 'timeOff', { name: program.name, ask: (q) => program.ask(q) });
+    this.services.offer('agenticWorks', 'timeOff', { name: program.name, page: elsewhere() ? t.page : undefined, ask: (q) => program.ask(q) });
     this.base.subscriptions.push({ dispose: () => program.dispose() });
+  }
+
+  // A tool whose sign-in shows a window here (connect.screen) and that isn't signed in: a person at another computer
+  // couldn't do its step, so it is left out of this window (note 314)
+  leaveOutUnseen() {
+    if (!this.company.ok || !elsewhere()) return;
+    const { company } = this.company, unseen = company.mcpServers.filter(({ connect }) => connect.screen && !fs.existsSync(connect.doneWhen.file));
+    for (const s of unseen) this.log(`${s.name} isn't offered in this window: its sign-in shows a window on this computer, and the person is at another`);
+    company.mcpServers = company.mcpServers.filter((s) => !unseen.includes(s));
+  }
+
+  // The keeper of the company's sign-ins (note 140), offered to the parts by name: the Jira part asks it for a token,
+  // and the Agents part has its switch in the sidebar. Where it can't be made there is none, and the parts start all
+  // the same
+  offerSignIns() {
+    try {
+      const made = this.keepSignIns({ vscode, context: this.base, company: this.company.ok ? this.company.company : null, log: (l) => this.log(l) });
+      if (!made) return;
+      this.signInsOffer = this.services.offer('agenticWorks', 'signIns', made.service);
+      this.signIns = made;
+    } catch (err) {
+      this.log(`Sign-ins: they can't be kept in VS Code now: ${(err && err.message) || err}`);
+    }
+  }
+
+  // One of its steps: begin, settingChanged or stop. One that fails holds nothing up, and is a line in the log without
+  // its error's own words, which may quote what is in a file
+  async askSignIns(step, ...args) {
+    try {
+      if (this.signIns) await this.signIns[step](...args);
+    } catch (err) {
+      this.log(`Sign-ins: ${step} failed (${(err && (err.code || err.name)) || 'no code'})`);
+    }
   }
 
   stopCodeHelper() {
@@ -783,6 +849,7 @@ class AgenticWorks {
   onConfigChange(event) {
     if (this.closed) return;           // Agentic Works is stopping: a change now starts nothing
     this.noteCompanyChoices(event);
+    this.askSignIns('settingChanged', event);
     for (const id of this.parts.keys()) {
       if (!event.affectsConfiguration(settingKey(id))) continue;
       // a failure is already in the output channel (queue)
@@ -800,7 +867,10 @@ class AgenticWorks {
     this.stopCodeHelper();
     if (this.tools) this.tools.dispose();
     if (this.toolsPanel) this.toolsPanel.dispose();
-    await Promise.all([...this.parts.keys()].map((id) => this.stop(id)));
+    // the keeper of the sign-ins is asked first, and side by side with the parts: VS Code gives an extension about 5 s
+    // in all, and a sign-in that is just being renewed has to reach its file in that time
+    await Promise.all([this.askSignIns('stop'), ...[...this.parts.keys()].map((id) => this.stop(id))]);
+    if (this.signInsOffer) this.signInsOffer.dispose();
     for (const e of this.parts.values()) this.stopClosingTabs(e);
     if (this.untrackSerializers) this.untrackSerializers();
     if (this.contexts) this.contexts.dispose();
@@ -977,6 +1047,7 @@ function start(context, options = {}) {
   r.company = readCompany(file);
   if (!r.company.ok && !r.company.missing) r.log(`${file} is not a valid company file: ${r.company.error}`);
   if (r.company.ok) for (const note of r.company.notes || []) r.log(`${file}: ${note}`);
+  r.leaveOutUnseen();
   r.companySync = companySyncState(r, options);
   r.offerTimeOff();
   // the company file's values for the settings the person has not changed; not awaited (it logs its own failure).
@@ -1005,6 +1076,8 @@ function start(context, options = {}) {
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.applySkillCatalog', () => r.applySkillCatalog()));
   // its skills, for the Skills tab's tree: fetched here, where the token is
   context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.skillCatalogList', () => r.skillCatalogList()));
+  // its tools, for a Codex tab (note 823)
+  context.subscriptions.push(vscode.commands.registerCommand('agenticWorks.refreshCodexList', () => r.refreshCodexList()));
   // turned off while Agentic Works wasn't running: taken out of Claude Code now. On, a start checks nothing (a check is
   // a request to the company's server); Connect your tools registers it at its next check
   if (r.company.ok) {
@@ -1027,6 +1100,7 @@ function start(context, options = {}) {
     log: (l) => r.log(l),
   });
   context.subscriptions.push(r.services.offer('agenticWorks', 'sideBarViews', { shown: (viewId, visible) => r.sideBar.shown(viewId, visible), narrowed: (viewId, narrow) => r.sideBar.narrowed(viewId, narrow) }));
+  r.offerSignIns();
   // synchronous, before any part starts: VS Code restores tabs while they start (docs/notes/131-folders-under-one-name.md)
   try {
     r.carryOver({ home: os.homedir(), log: (l) => r.log(l) });
@@ -1035,6 +1109,7 @@ function start(context, options = {}) {
   }
   // not awaited: Agentic Works is active at once, whatever its parts do; `ready` is for tests
   const started = r.startAll();
+  r.askSignIns('begin');   // side by side with them, and not awaited either
   // made once startAll has begun: the watch on the parts' context keys (r.contexts) is in place from its first line
   r.getStarted = new GetStarted({ agenticWorks: r, vscode, store: context.globalState, ghLogins: () => r.ghLogins(), log: (l) => r.log(l),
     gitAddress: (address, orgs) => r.gitAddress(address, orgs) });

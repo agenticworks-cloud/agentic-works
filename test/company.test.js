@@ -64,7 +64,7 @@ assert.deepStrictEqual(c.mcpServers[2].connect.command, ['/h/.local/bin/t-login'
 // a minimal file, and defaults
 const min = read({ name: 'Min' });
 assert.deepStrictEqual(min.company, { name: 'Min', title: '', steps: { email: '', gateway: '', tools: '', talk: '', signIn: '' }, email: null, gateway: null, mcpServers: [], jira: { site: '', email: '' }, skills: [], hooks: [], notes: {}, icons: {}, teams: null, topic: null, needsYou: null, skillPack: null, signIn: null,
-  version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: {} });
+  version: 0, published: null, parts: {}, keepSignIns: null, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: {} });
 assert.deepStrictEqual(min.notes, []);
 // topic: the company's rule for a tab's topic, and how many words a topic may have (parts/agents/src/topic.js), either
 // one alone. A bad part is dropped with a note; the rest of the file loads
@@ -164,6 +164,13 @@ assert.deepStrictEqual(min.notes, []);
   ]) {
     const r = read({ name: 'T', teams: { rooms: 'Room-', timeOff } });
     assert.deepStrictEqual([r.company.teams, r.notes.length, r.notes[0].startsWith(note)], [{ rooms: 'Room-' }, 1, true], JSON.stringify([timeOff, r.notes]));
+  }
+  // page: its own page for asking, which a window whose person is at another computer opens; a bad one goes alone
+  const withPage = (page) => { const r = read({ name: 'T', teams: { timeOff: { name: 'Acme HR', command, page } } }); return [r.company.teams.timeOff, r.notes]; };
+  assert.deepStrictEqual(withPage('https://hr.example.com/time-off?form=1'), [{ name: 'Acme HR', command, page: 'https://hr.example.com/time-off?form=1' }, []]);
+  assert.deepStrictEqual(withPage(null), [{ name: 'Acme HR', command }, []]);
+  for (const page of ['http://hr.example.com/', 'hr.example.com/form', 'javascript:alert(1)', '', 7, ['https://hr.example.com/']]) {
+    assert.deepStrictEqual(withPage(page), [{ name: 'Acme HR', command }, ['teams.timeOff.page: must be an https URL; it is ignored']], JSON.stringify(page));
   }
 }
 // teams.rooms: how the names of the company's meeting rooms start (note 313); a bad one goes, and leaves codeCommand
@@ -361,6 +368,66 @@ for (const [jira, want, note] of [
     assert.ok(r.notes[0].startsWith(`mcpServers[${id === 'docs' ? 0 : 2}].connect.button:`), r.notes[0]);
   }
 }
+// connect.screen: a command whose sign-in shows a window on the computer Agentic Works runs on (note 314); a bad one is
+// dropped with a note
+{
+  const withScreen = (screen, i = 2) => { const d = clone(EXAMPLE); d.mcpServers[i].connect.screen = screen; const r = read(d); assert.strictEqual(r.ok, true, r.error); return [r.company.mcpServers[i].connect.screen, r.notes]; };
+  assert.deepStrictEqual(read(EXAMPLE).company.mcpServers.map((s) => s.connect.screen), [false, false, false]);
+  assert.deepStrictEqual([true, false, null].map((v) => withScreen(v)), [[true, []], [false, []], [false, []]]);
+  for (const v of ['true', 1, {}]) assert.deepStrictEqual(withScreen(v), [false, ['mcpServers[2].connect.screen: must be true or false; it is ignored']], JSON.stringify(v));
+  for (const i of [0, 1]) assert.deepStrictEqual([withScreen(true, i), withScreen(false, i)], [[false, [`mcpServers[${i}].connect.screen: only a command row's sign-in shows a window; it is ignored`]], [false, []]]);
+}
+// connect.keep: the tool's long-lived sign-in may be kept in VS Code's storage (note 140): the command that renews it, and
+// the tool's first version that lives with it. A bad one is dropped whole, with a note
+{
+  const file = (keep, more = []) => ({ name: 'Acme', mcpServers: [{ id: 'acme-jira', name: 'Acme Jira', about: 'tickets', register: { type: 'stdio', command: '/opt/acme/jira' },
+    connect: { kind: 'command', command: ['~/.acme/login'], doneWhen: { file: '~/.acme/jira.json' }, keep } }, ...more] });
+  const kept = (keep) => { const r = read(file(keep)); return [r.ok, r.company.mcpServers[0].connect.keep, r.notes]; };
+  const AT = 'mcpServers[0].connect.keep';
+  const RENEW = `${AT}.renew: must be a command whose program is an absolute path or starts with ~/; keep is ignored`;
+  const FROM = `${AT}.from: must be a version, such as 1.2.0; keep is ignored`;
+  assert.deepStrictEqual(kept({ renew: ['~/bin/renew', '--x'] }), [true, { renew: ['/h/bin/renew', '--x'], from: '' }, []]);
+  assert.deepStrictEqual(kept({ renew: ['/bin/renew'], from: '0.3.0' }), [true, { renew: ['/bin/renew'], from: '0.3.0' }, []]);
+  assert.deepStrictEqual(kept({ renew: ['/bin/renew', '~/x'] }), [true, { renew: ['/bin/renew', '~/x'], from: '' }, []], 'only the program is expanded');
+  for (const none of [undefined, null]) assert.deepStrictEqual(kept(none), [true, null, []]);
+  for (const [keep, note] of [[true, `${AT}: must be an object; it is ignored`], [['/r'], `${AT}: must be an object; it is ignored`],
+    [{}, RENEW], [{ renew: [] }, RENEW], [{ renew: 'renew' }, RENEW], [{ renew: ['renew'] }, RENEW], [{ renew: ['/r', 1] }, RENEW],
+    [{ renew: 'microsoft' }, `${AT}.renew: this version can't renew Microsoft's sign-in yet; keep is ignored`],
+    [{ renew: ['/r'], from: 'v1' }, FROM], [{ renew: ['/r'], from: 3 }, FROM], [{ renew: ['/r'], from: ['1'] }, FROM], [{ renew: ['/r'], from: null }, FROM],
+    [{ renew: ['/r'], form: '0.3.0' }, `${AT}.form: not one of renew, from; keep is ignored`],
+  ]) assert.deepStrictEqual(kept(keep), [true, null, [note]], JSON.stringify(keep));
+  // the file kept is doneWhen's: without one there is nothing to keep
+  const bare = file({ renew: ['/r'] });
+  bare.mcpServers[0].connect = { kind: 'none', keep: { renew: ['/r'] } };
+  const none = read(bare);
+  assert.deepStrictEqual([none.ok, none.company.mcpServers[0].connect.keep, none.notes], [true, null, [`${AT}: needs doneWhen, whose file is the one kept; it is ignored`]]);
+  // a file that is no absolute path can't be kept; doneWhen itself stays as it was
+  const relative = file({ renew: ['/r'] });
+  relative.mcpServers[0].connect.doneWhen = { file: 'acme/jira.json' };
+  const rel = read(relative), conn = rel.company.mcpServers[0].connect;
+  assert.deepStrictEqual([rel.ok, conn.keep, rel.notes], [true, null, [`${AT}: the file of doneWhen must be an absolute path or start with ~/; it is ignored`]]);
+  assert.strictEqual(conn.doneWhen.file, 'acme/jira.json');
+  // of two servers that name one file, however they write it, the first keeps it
+  const two = (doneWhen) => ({ id: 'acme-two', name: 'Acme Two', about: 'more', register: { type: 'stdio', command: '/opt/acme/two' },
+    connect: { kind: 'none', doneWhen: { file: doneWhen }, keep: { renew: ['/two'] } } });
+  const keeps = (r) => r.company.mcpServers.map((s) => s.connect.keep && s.connect.keep.renew[0]);
+  for (const same of ['~/.acme/../.acme/jira.json', '/h/.acme/jira.json', '/h/.acme/../.acme/jira.json']) {
+    const r = read(file({ renew: ['/r'] }, [two(same)]));
+    assert.deepStrictEqual([r.ok, keeps(r), r.notes], [true, ['/r', null], ['mcpServers[1].connect.keep: acme-jira keeps that file already; it is ignored']], same);
+  }
+  const other = read(file({ renew: ['/r'] }, [two('~/.acme/two.json')]));
+  assert.deepStrictEqual([keeps(other), other.notes], [['/r', '/two'], []]);
+  // a keep that was dropped keeps nothing
+  const after = read(file({ renew: [] }, [two('~/.acme/jira.json')]));
+  assert.deepStrictEqual([keeps(after), after.notes], [[null, '/two'], [RENEW]]);
+}
+// keepSignIns: the company turns that on for its people; a bad value is dropped with a note
+{
+  const keeps = (keepSignIns) => { const r = read({ name: 'Acme', keepSignIns }); return [r.ok, r.company.keepSignIns, r.notes]; };
+  for (const v of [true, false]) assert.deepStrictEqual(keeps(v), [true, v, []]);
+  for (const v of [undefined, null]) assert.deepStrictEqual(keeps(v), [true, null, []]);
+  assert.deepStrictEqual(keeps('yes'), [true, null, ['keepSignIns: must be true or false; it is ignored']]);
+}
 // skills: id and source; ~ expands, a relative source is from the company file's folder; a bad one makes the file invalid
 {
   assert.deepStrictEqual(read(EXAMPLE).company.skills, []);
@@ -488,6 +555,46 @@ invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillL
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/list?t=${token}' }; }), 'mcpServers[0].skillList.url');
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = 'https://mcp.example.com/skills/list'; }), 'mcpServers[0].skillList');
 invalid(mut((d) => { d.mcpServers[0].skillCatalog = true; d.mcpServers[0].skillList = { url: 'https://mcp.example.com/skills/list', open: 'platform' }; }), 'mcpServers[0].skillList.open');
+// codex: Codex tabs are given the server too (note 823): the skill catalog only, over http with a token from a page. What
+// is wrong in it drops it with a note, and the server stays as it was
+{
+  const FROM = 'https://mcp.example.com/skills/get/${name}';
+  const withCodex = (codex, fn = () => {}) => {
+    const r = read(mut((d) => { Object.assign(d.mcpServers[0], { skillCatalog: true, codex }); fn(d); }));
+    return [r.ok, r.ok ? r.company.mcpServers[0].codex : r.error, r.notes || []];
+  };
+  assert.strictEqual(c.mcpServers[0].codex, null, 'none unless the file has it');
+  assert.deepStrictEqual(withCodex(null), [true, null, []]);
+  assert.deepStrictEqual(withCodex({ instructions: '  Example\'s docs. Look here first. ', skills: { search: 'find_skills', from: FROM } }),
+    [true, { instructions: 'Example\'s docs. Look here first.', skills: { search: 'find_skills', from: FROM } }, []]);
+  assert.deepStrictEqual(withCodex({}), [true, { instructions: '', skills: null }, []], 'the server alone, with its own instructions');
+  assert.deepStrictEqual(withCodex({ instructions: 'x'.repeat(160), skills: null }), [true, { instructions: 'x'.repeat(160), skills: null }, []]);
+  const at = 'mcpServers[0].codex', gone = 'codex is ignored';
+  for (const [codex, note, fn] of [
+    ['yes', `${at}: must be an object; it is ignored`],
+    [[], `${at}: must be an object; it is ignored`],
+    [{ about: 'x' }, `${at}.about: not one of instructions, skills; ${gone}`],
+    [{ instructions: 5 }, `${at}.instructions: must be 1 to 160 characters on one line; ${gone}`],
+    [{ instructions: ' ' }, `${at}.instructions: must be 1 to 160 characters on one line; ${gone}`],
+    [{ instructions: 'x'.repeat(161) }, `${at}.instructions: must be 1 to 160 characters on one line; ${gone}`],
+    [{ instructions: 'a\nb' }, `${at}.instructions: must be 1 to 160 characters on one line; ${gone}`],
+    [{ skills: 'find_skills' }, `${at}.skills: must be an object; ${gone}`],
+    [{ skills: { search: 'find_skills', from: FROM, to: 'x' } }, `${at}.skills.to: not one of search, from; ${gone}`],
+    [{ skills: { from: FROM } }, `${at}.skills.search: must be the name of one of the server's tools; ${gone}`],
+    [{ skills: { search: 'find skills', from: FROM } }, `${at}.skills.search: must be the name of one of the server's tools; ${gone}`],
+    [{ skills: { search: 'find_skills' } }, `${at}.skills.from: must be an https URL with \${name} in it; ${gone}`],
+    [{ skills: { search: 'find_skills', from: 'http://mcp.example.com/${name}' } }, `${at}.skills.from: must be an https URL with \${name} in it; ${gone}`],
+    [{ skills: { search: 'find_skills', from: 'https://mcp.example.com/skills' } }, `${at}.skills.from: must be an https URL with \${name} in it; ${gone}`],
+    [{ skills: { search: 'find_skills', from: 'https://${name}.example.com/skills' } }, `${at}.skills.from: \${name} must come after the host; ${gone}`],
+    [{ skills: { search: 'find_skills', from: FROM + '?t=${token}' } }, `${at}.skills.from: \${token} may appear only in headers or env; ${gone}`],
+    [{}, `${at}: only the skill catalog (skillCatalog: true) may have it; it is ignored`, (d) => { delete d.mcpServers[0].skillCatalog; }],
+    [{}, `${at}: only a server with a token from a page (connect.kind tokenPage) may have it; it is ignored`,
+      (d) => { d.mcpServers[0].connect = { kind: 'none' }; delete d.mcpServers[0].register.headers; }],
+  ]) assert.deepStrictEqual(withCodex(codex, fn), [true, null, [note]], JSON.stringify(codex));
+  // a server started as a command can't have it, though it is the catalog
+  const mail = read(mut((d) => { Object.assign(d.mcpServers[1], { skillCatalog: true, codex: {} }); }));
+  assert.deepStrictEqual([mail.ok, mail.company.mcpServers[1].codex, mail.notes], [true, null, ['mcpServers[1].codex: only an http server may have it; it is ignored']]);
+}
 // secretFilter: Connect your tools puts aw-mcp-filter in front of the server (note 722); a boolean, and true only on a
 // server started as a command
 assert.strictEqual(c.mcpServers[1].secretFilter, false, 'off unless true');

@@ -355,6 +355,22 @@ A click on the panel's button opens the repo's panel as a tab in the main window
   merge; this replaces "it does not poll")*. "reading…" shows only when the tab moves to
   something else or has drawn nothing yet; a refresh keeps what is drawn until the answer comes *(builder's call)*.
   On the list, the list as last read stands in the place of "reading…" when there is one (below).
+- **After a merge or an update branch made on a PR's page,** what the tab had read of PRs and Commits no longer counts,
+  however fresh: the repo's other PRs change with it, not only that one. **← PRs** and **Commits** read again, the PR
+  list as last read standing meanwhile (below) *(Sean, 2026-12-28, "yes" to mending it for a merge; for an update, the
+  builder's call; built on `old-readings`, merged locally into main in `edc91428` and included in 1.1.61)*. A list or
+  another page that the tab has gone on to while `merging…` showed is read again once the action is over *(builder's
+  call)*. Until 2026-12-28 only the PR's own page was read again, and for up to two minutes **← PRs** could show the
+  merged PR as `can merge`, and the others as they had been.
+- **GitHub shows either a moment late:** the updated branch's new head, and whether the other PRs can still be merged.
+  So for half a minute after one, no list is drawn from memory, and the one in view is read again every 10 s, however
+  often the refresh button is pressed meanwhile. The PR's page is read again too while it says `updating…`, three times
+  at most. Without this the list said `update branch`, and the page `updating…`, for a minute or two after the PRs panel
+  had the new checks *(builder's call; built on `old-readings-2`, merged locally into main in `fcc1a245` and included
+  in 1.1.61)*.
+- **A reading that brings nothing new leaves the tab as it stands:** an open chooser, selected text and the keyboard's
+  place stay. One that does draws it again, and what was unfolded in a PR's page stays unfolded *(builder's call; built
+  on `old-readings-2`, merged locally into main in `fcc1a245` and included in 1.1.61)*.
 - **While GitHub works out a PR's merge state,** the tab reads again sooner. GitHub works out whether a PR can merge
   in the background, and says `UNKNOWN` until it has, for a while after the base branch moves, say; the line then
   reads `waiting for GitHub`, with the spinner, and the PRs part marks it `settling`. A list with such a line, or a PR's
@@ -443,7 +459,9 @@ a comment, Revert.
 - **Ask**, in a footer pinned to the bottom ([note 224](224-tab.open-chat.md), since 1.1.31): it opens the PR's one
   Claude chat, the chat that made the PR when one is found on this machine, else a new one. With the Agents part not
   running there is no such link. It replaced **Open its chat**, top right, which was what a click on the line in the
-  PRs panel did until now, and showed only when a chat that made the PR was found *(builder's call)*.
+  PRs panel did until now, and showed only when a chat that made the PR was found *(builder's call)*. Since 2026-12-27
+  another person's PR gets a new chat at once, with no search, and the footer says so while a chat is being looked for,
+  or when the one shown was in front already ([note 224](224-tab.open-chat.md#which-chat-made-a-pr)).
 - **Open on GitHub ↗**, for everything left out. On this page it opens the PR.
 
 Links inside the description and the comments open in the browser. Since 2026-12-17 a plain click on a link to a ticket
@@ -456,16 +474,17 @@ and the comments, and in a commit's title and message, whose `<pre>` is given to
 **The rest is the builder's call:**
 
 - The page is read again each time it is opened and on the refresh button. A PR that was merged or closed meanwhile
-  shows as that.
+  shows as that. What was unfolded in the page stays unfolded when it is read again ([The PR list](#list)).
 - **The reason link is the panel's own, not a copy of it.** The page shows what the panel's line shows at that
   moment: the reason and its link, the second link where the panel has one, `update branch: ask agent` after an
   update that failed, `updating…` and `merging…` while one runs, and the panel's error under it. The busy words take
   the place of both links, the second one too *(builder's call)*. A click runs the panel's own code, so `merge` asks
   in the same dialog and checks again that the PR is as the line said. When the action is over the page is read
-  again: a merged PR shows as merged, though it has left the panel by then. A click carries what the tab drew, the
-  link's kind and words, and the PRs part runs it only while its row still shows them: an open page is not told when
-  its line changes, so a link that has changed since does nothing, and the page read after the click shows it as it
-  is now *(builder's call)*.
+  again: a merged PR shows as merged, though it has left the panel by then. After `merge` and `update branch` the lists
+  are read again too, and the page itself while it says `updating…` ([The PR list](#list)). A click carries what the
+  tab drew, the link's kind and words, and the PRs part runs it only while its row still shows them: an open page is
+  not told when its line changes, so a link that has changed since does nothing, and the page read after the click
+  shows it as it is now *(builder's call)*.
 - **When the page cannot be read** it holds the list's lines for that, with **Try again**. **← PRs** and **Open on
   GitHub ↗** stay, since neither needs the reading.
 - **Only the latest request is drawn**, as in the list.
@@ -1002,7 +1021,7 @@ that reading. The first eight are the ones most likely to matter to Sean. Since 
 13. A checkout outside the window shows **Add to Window** where the search switch is.
 14. **Open** on the left-out line reads **Create** when there is no `.codebaseignore`.
 15. The list: at most 30, read again by the minute while in view, and 10 s on while GitHub works out a PR's merge
-    state; `can merge` for the panel's `merge`.
+    state or just after a merge (calls 61 to 65); `can merge` for the panel's `merge`.
 16. The PR page: read again on opening; comments capped; pictures from GitHub's own hosts only; **Open its chat**
     only when a chat is found (since 1.1.31 **Ask**, for any PR: call 34). The reason link shows only for a PR the PRs
     panel tracks, as that panel's line shows it, and a merge asks in that panel's dialog.
@@ -1063,7 +1082,8 @@ change what a section says, and they are marked there.
     while the Agents part runs: it opens the chat kept for the PR, else one found as here, else a new one,
     [note 224](224-tab.open-chat.md).)*
 35. **An open PR page is not told** when its line in the PRs panel changes. It is read again once an action from
-    its reason link is over, and on the refresh button, and since 2026-11-29 by the minute ([The PR list](#list)).
+    its reason link is over, and on the refresh button, and since 2026-11-29 by the minute ([The PR list](#list)),
+    sooner while it says `updating…` (call 65).
 36. **What the cleaning keeps:** the tags `p br hr h1 h2 h3 h4 h5 h6 strong b em i del s code pre blockquote`,
     `ul ol li table thead tbody tr th td` and `details summary sup sub kbd span div a img`; a link's `https:`
     address; a picture's `https:` address on `github.com` or a host under `githubusercontent.com`, and its `alt`; a
@@ -1133,6 +1153,27 @@ Calls 57 to 60 were made on 2026-12-16 for GitHub's shape of a PR, in [The PR li
     or a grey line too long for the tab wraps rather than being cut, so nothing runs off the right edge. Titles are in
     bold and thin lines part the PRs, as on GitHub; there are no comment counts, which the tab does not read.
 60. **Commits take GitHub's shape too** (note [521](521-repo-tab.branch-and-commits.md), "Commits").
+
+Calls 61 to 66 were made on 2026-12-28 for the lists after a merge, in [The PR list](#list).
+
+61. **Only `merge` and `update branch`** have the lists read again. The other links write in a chat's box or open the
+    browser, and change nothing on GitHub: after them the PR's own page alone is read again, as before.
+62. **Whatever became of the action.** The tab isn't told whether a merge was made, was refused or was cancelled in its
+    dialog, so after a cancelled one too the lists are read again for half a minute.
+63. **What is on screen when the action is over** is read again: a list, another PR's page, or a commit's, since a
+    commit that came with the merge says from then on which PR it was. A copy's switches and its Search aren't: they
+    are this computer's, and a reading would cut short a switch being changed.
+64. **Half a minute.** The tab isn't told when GitHub has caught up. Half a minute is what three readings 10 s apart
+    take, as for a PR that GitHub is still working out; what comes later shows by the minute. It ends by the clock: the
+    refresh button uses none of it up, and a PR GitHub is still working out at its end has its three readings from then
+    on. A list read within it is read again on **← PRs** or **Commits**, however fresh.
+65. **A PR's page that says `updating…`** is read again as one whose merge state GitHub is working out; it kept those
+    words until the minute. They are the PRs panel's, which looks every 10 s itself, so they can stand for some 20 s
+    after GitHub has the new head. A merged PR's page has nothing about to change, and is left to the minute.
+66. **Read again, the tab is drawn again only when what it shows reads otherwise,** its words of time ("3 hours ago")
+    included: drawing closes an open chooser and drops selected text and the keyboard's place, and the tab now reads
+    itself more often. What was unfolded in a PR's text, a bot's release notes say, is found again by its words and,
+    of those with the same words, by its place among them.
 
 <a id="builder"></a>
 
@@ -1255,6 +1296,25 @@ they have to cover.
     and the grey line wrap and no rule keeps either to one line, the title is bold, the grey line is under the title
     and a commit's title across its line, and a thin line parts two lines. A mutation check of the merged change
     found these untested; they were added on main on 2026-12-16, after the merge.
+  - **The lists after a merge** (2026-12-28, `test/repoPanel.test.js`). After `merge` and after `update branch` both
+    **← PRs** and **Commits** read again, though read a moment before; after a link that writes in a chat's box, one
+    that opens the browser and the second link, neither does. **← PRs** draws the list kept until the new one comes.
+    Gone on to the list, to Commits, to another PR or to a commit while it merges, that is read again once it is over;
+    a copy's switches and its Search aren't. A list asked for while it merged, and answered last, isn't shown, and one
+    read while its dialog stood open for a minute is read again. A link that fails, or whose command has gone with the
+    PRs part, is over like any other. While it merges a second click does nothing, and a tab shown again after a minute
+    isn't read; a tab closed by then reads nothing more. After a link that changes nothing on GitHub, only the PR's own
+    page is read, and only while the tab is still on it.
+  - **GitHub a moment late** (2026-12-28, the same test, on a clock that each reading moves on). After either, the list
+    in view is read again until the half minute is over, a first answer that fails among them, and then no more; so are
+    Commits. The refresh button pressed three times meanwhile uses no reading up, and a `waiting for GitHub` at its end
+    is read three times more. The list read last is drawn from memory, and one read within the half minute and gone back
+    to after it is read again. A PR's page is read again while it says `updating…`, and a merged one's isn't. A merge,
+    and an update whose new head came seconds late, were also tried with real clicks in a VS Code of its own, with a
+    made-up GitHub, before the change and after it.
+  - **A page read again** (2026-12-28, `test/repoPage.test.js`). With nothing changed it isn't drawn again, and what
+    stood beside **Ask** goes all the same. With something changed, what was unfolded stays unfolded, also one of three
+    with the same words after a new one has come before them; another PR's page starts with all folded.
 - **Stage 2.** The section for a folder of the window, for a checkout inside one, for a checkout outside it, and
   with search not installed; the switch writes the right folder's own setting; **Build again** runs the index for
   that folder alone.

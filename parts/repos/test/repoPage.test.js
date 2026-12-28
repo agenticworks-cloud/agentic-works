@@ -218,12 +218,9 @@ const pt = txt(p);
 assert.ok(/data-act="list"[^>]*>← PRs</.test(p));
 assert.ok(!p.includes('Open its chat'), 'not in the top row any more');
 // its tooltip (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
-assert.ok(p.endsWith(`<a class="link pill" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat">Ask</a></div>`), 'the footer ends the page');
-assert.ok(/<div class="footer">.*data-act="chat"[^>]*>Ask</.test(p));
+assert.ok(p.endsWith(`<div class="footer"><span class="fill"></span><span class="chatnote"></span><a class="link pill" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat">Ask</a></div>`), 'the footer ends the page, with a place beside the link for what the host says of the chat');
 // Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?"
 assert.ok(/\.link\.pill\s*\{[^}]*border-radius/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'repo.css'), 'utf8')), 'repo.css rounds it');
-assert.ok(R.pullHtml({ kind: 'pull', page: PAGE, login: 'lee' }, NOW, 'Its chat is open in the acme window.').endsWith(`<span class="chatnote">Its chat is open in the acme window.</span><a class="link pill" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat">Ask</a></div>`), 'the note stands beside the link, in the pinned footer');
-assert.ok(!R.pullHtml({ kind: 'pull', page: pg({ chat: false }), login: 'lee' }, NOW, 'note').includes('note'), 'no footer, no note');
 assert.strictEqual(R.footerHtml(false, 'chat'), '');
 assert.ok(/data-act="github" data-what="pull"[^>]*>Open on GitHub ↗</.test(p));
 assert.ok(!/data-act="chat"/.test(pull({ chat: false })) && !pull({ chat: false }).includes('class="footer"'), 'only when Perch found its chat');
@@ -422,9 +419,8 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
       files: [{ path: 'src/token.js', additions: 60, deletions: 8 }, { path: 'src/a.js', additions: 20, deletions: 4 }, { path: 'test/<x>.js', additions: 4, deletions: 0 }], filesTotal: 3, filesMore: false } };
     const c = R.commitHtml(COMMIT_BODY, NOW);
     assert.ok(!c.includes('class="footer"'), 'no chat command: no footer');
-    const withChat = R.commitHtml({ ...COMMIT_BODY, chat: true }, NOW, 'Its chat is being opened in the acme window.');
-    assert.ok(withChat.includes(`<div class="footer"><span class="fill"></span><span class="chatnote">Its chat is being opened in the acme window.</span><a class="link pill" data-act="commitChat" role="button" tabindex="0" title="Open this commit's Claude chat">Ask</a></div>`));
-    assert.ok(withChat.endsWith('</div>'));
+    const withChat = R.commitHtml({ ...COMMIT_BODY, chat: true }, NOW);
+    assert.ok(withChat.endsWith(`<div class="footer"><span class="fill"></span><span class="chatnote"></span><a class="link pill" data-act="commitChat" role="button" tabindex="0" title="Open this commit's Claude chat">Ask</a></div>`));
     assert.ok(c.includes('data-act="commits">← Commits</button>'));
     assert.ok(c.includes('data-act="pull" data-number="47">#47</button>'));
     assert.ok(c.includes('data-act="github" data-what="commit">Open on GitHub ↗</button>'));
@@ -584,9 +580,16 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   const found = [];
   // querySelectorAll finds, in what is drawn, as many elements as the page's selectors match there (class names only)
   const classOf = { '.ptitle': /class="ptitle"/g, '.md': /class="md"/g, 'pre.message': /<pre class="message"/g };
-  const root = { innerHTML: '', addEventListener: on(rootOn), contains: () => true,
-    querySelector: (q) => { found.push(q); return { focus: () => focused.push(q) }; },
-    querySelectorAll: (q) => q.split(',').map((x) => x.trim()).flatMap((sel) => (root.innerHTML.match(classOf[sel] || /$^/g) || []).map((_, i) => ({ sel, i }))) };
+  const chatnote = { textContent: '' };   // the place beside Ask, found while what is drawn has one
+  // the folds of what is drawn, made anew with it and shut, as a browser makes them, and so the place beside Ask, empty
+  let html = '', folds = [];
+  const foldsIn = (h) => [...h.matchAll(/<details>(?:<summary>([^<]*)<\/summary>)?/g)].map(([, words]) => ({ open: false, querySelector: (q) => (q === 'summary' && words ? { textContent: words } : null) }));
+  const root = { get innerHTML() { return html; }, set innerHTML(h) { html = h; folds = foldsIn(h); chatnote.textContent = ''; }, addEventListener: on(rootOn), contains: () => true,
+    querySelector: (q) => {
+      if (q === '.chatnote') return root.innerHTML.includes('<span class="chatnote">') ? chatnote : null;
+      found.push(q); return { focus: () => focused.push(q) };
+    },
+    querySelectorAll: (q) => (q === 'details' ? folds : q.split(',').map((x) => x.trim()).flatMap((sel) => (root.innerHTML.match(classOf[sel] || /$^/g) || []).map((_, i) => ({ sel, i })))) };
   // the links code is the Jira part's, tested in a real DOM (src/jiraLinks.js): here, what the page asks of it
   const linked = [];
   let taken = null;
@@ -620,18 +623,56 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
   winOn.message.forEach((f) => f({ data: { type: 'other' } }));
   assert.strictEqual(saved.length, 0, 'only draw draws');
+  // what the host says of the chat goes beside Ask, as text, and '' takes it back; the page is not drawn again for it, which
+  // would fold what he unfolded in it, drop his selection and take the focus off the pill
+  const say = (m) => winOn.message.forEach((f) => f({ data: { type: 'chatNote', ...m } }));
+  say({ text: 'on a page with no Ask' });
+  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
+  saved.length = 0;
+  const drawn = root.innerHTML;
+  assert.strictEqual(chatnote.textContent, '', 'no place for it there');
+  say({ text: 'Its chat is "a <b>", already in front.' });
+  assert.strictEqual(chatnote.textContent, 'Its chat is "a <b>", already in front.');
+  for (const text of [undefined, null, 5]) say({ text });
+  assert.strictEqual(chatnote.textContent, 'Its chat is "a <b>", already in front.', 'only words are said');
+  say({ text: '' });
+  assert.deepStrictEqual([chatnote.textContent, root.innerHTML === drawn, saved], ['', true, []]);
+  // drawn again, as the PR is read again, the page keeps unfolded what he unfolded in it: each fold is known by its words,
+  // if it has any, and, of those with the same, by which it is. Another PR's page, which comes after reading…, starts
+  // with all shut
+  const drawFolds = (words, want = PR45) => draw({ kind: 'pull', page: pg({ bodyHtml: words.map((w) => `<details>${w && `<summary>${w}</summary>`}<p>x</p></details>`).join('') }), login: 'lee', busy: null }, want);
+  drawFolds(['Release notes', 'Commits', 'Commits', 'Commits', '']);
+  folds[0].open = folds[2].open = folds[4].open = true;
+  for (const first of ['Changelog', 'News']) drawFolds([first, 'Release notes', 'Commits', 'Commits', 'Commits', '']);
+  assert.deepStrictEqual(folds.map((f) => f.open), [false, true, false, true, false, true]);
+  const PR48 = { kind: 'pull', number: 48 };
+  draw({ kind: 'reading' }, PR48);
+  drawFolds(['Release notes'], PR48);
+  assert.deepStrictEqual(folds.map((f) => f.open), [false]);
+  // read again with nothing changed, the page is not made anew, which would close an open chooser and drop his selection
+  // and the focus; what stood beside Ask goes all the same, as the host takes it to
+  const made = folds;
+  say({ text: 'Its chat is open in the gears window.' });
+  drawFolds(['Release notes'], PR48);
+  assert.deepStrictEqual([folds === made, chatnote.textContent], [true, '']);
+  drawFolds(['Changelog'], PR48);
+  assert.notStrictEqual(folds, made, 'and is once something has');
+  // two PRs being read look alike; the one read last comes back after a reload
+  for (const want of [PR45, PR48]) draw({ kind: 'reading' }, want);
+  assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 48 });
+  saved.length = 0;
   // Permissions: saved with the chosen copy; a switch click posts the set for the copy drawn; a draw keeps the focus
   const PW = { kind: 'permissions' };
   const PB = { kind: 'permissions', of: 'copy', path: '/git/widgets', label: '/git/widgets', home: false, view: SV };
   const header2 = { ...header, copies: ['/git/widgets', '/git/widgets-2'], copy: '/git/widgets-2' };
-  const drawP = () => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header: header2, links: { shown: 'permissions', permissions: true }, want: PW, body: PB } } }));
+  const drawP = (view = SV) => winOn.message.forEach((f) => f({ data: { type: 'draw', view: { header: header2, links: { shown: 'permissions', permissions: true }, want: PW, body: { ...PB, view } } } }));
   drawP();
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', view: 'permissions', copy: '/git/widgets-2' });
   assert.ok(root.innerHTML.includes('data-row="push"'));
   assert.deepStrictEqual(focused, [], 'nothing had the focus');
   doc.activeElement = { dataset: { row: 'push' } };
-  drawP();
-  assert.deepStrictEqual(focused, ['[data-row="push"]'], 'the switch that had the focus has it again');
+  drawP({ ...SV, rows: [swRow('push', false, 'copy', '/git/widgets')] });
+  assert.deepStrictEqual(focused, ['[data-row="push"]'], 'the switch that had the focus, clicked, has it again');
   doc.activeElement = null;
 
   // Jira links (note 411): clicks on the site's links are asked for once, with the rules as they are; a key's click posts
@@ -702,13 +743,14 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   const change = (s) => rootOn.change.forEach((f) => f({ target: { closest: () => s } }));
   change({ value: '/git/widgets-2', dataset: { act: 'copy' } });
   assert.deepStrictEqual(posted, [{ type: 'copy', path: '/git/widgets-2' }]);
-  // the branch chooser: a branch it offers, or Another branch…, after which it shows the tab's branch again until the
-  // host draws
-  draw({ kind: 'list', pulls: PULLS, total: 2, login: 'lee', branch: 'develop' });
+  // the branch chooser: a branch it offers, which it shows from then on, or Another branch…, after which it shows the
+  // tab's branch again until the host draws
+  draw({ kind: 'list', pulls: [{ ...PULLS[0], updatedAt: new Date(Date.now() - 2 * H).toISOString() }], total: 1, login: 'lee', branch: 'develop' });
+  assert.ok(root.innerHTML.includes('updated 2 hours ago'), 'the times are by the clock');
   posted.length = 0;
-  change({ value: 'main', dataset: { act: 'branch' } });
-  assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }]);
   root.innerHTML = '';
+  change({ value: 'main', dataset: { act: 'branch' } });
+  assert.deepStrictEqual([posted, root.innerHTML], [[{ type: 'branch', name: 'main' }], '']);
   change({ value: '', dataset: { act: 'branch' } });
   assert.deepStrictEqual(posted, [{ type: 'branch', name: 'main' }, { type: 'otherBranch' }]);
   assert.ok(root.innerHTML.includes('<option value="develop" selected>develop</option>'), 'drawn again, on the tab\'s branch');

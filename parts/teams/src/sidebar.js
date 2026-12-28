@@ -6,7 +6,7 @@ const crypto = require('crypto');
 // the page's buttons, and the commands they run
 const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
 // the Today section's clicks (note 313): Allow calendar, a meeting row, its Join, Week ↗
-const CALENDAR = new Set(['allowCalendar', 'openMeeting', 'joinMeeting', 'openCalendar', 'bell']);
+const CALENDAR = new Set(['allowCalendar', 'openMeeting', 'joinMeeting', 'openCalendar', 'bell', 'openTimeOff', 'seeTimeOff']);
 
 class Sidebar {
   constructor(extensionUri, { meName = () => '', faces = null, photosDir = null, faceRepaintMs } = {}) {
@@ -123,7 +123,7 @@ class Sidebar {
   onUseCompanyApp(fn) { this.companyAppHandlers.push(fn); }
   /** More chats…: fn(), for one more page of the chat list. */
   onMore(fn) { this.morers.push(fn); }
-  /** A click in Today: fn({ type: 'allowCalendar' | 'openMeeting' | 'joinMeeting' | 'openCalendar' | 'bell', id }). */
+  /** A click in Today: fn({ type: 'allowCalendar' | 'openMeeting' | 'joinMeeting' | 'openCalendar' | 'bell' | 'openTimeOff' | 'seeTimeOff', id }). */
   onCalendar(fn) { this.calendarHandlers.push(fn); }
   /** The view came into sight: its page said ready, or it was shown again. */
   onShown(fn) { this.showers.push(fn); }

@@ -20,6 +20,14 @@
       : d < 14 * DAY ? `${Math.floor(d / DAY)}d` : `${Math.floor(d / (7 * DAY))}w`;
   }
 
+  /** A row's line on hover: `Opened Nov 4, 2025, 2:05 PM (18w ago)`, on his own clock; '' for no time. */
+  function whenText(word, at, now) {
+    const age = ago(at, now);
+    if (!age) return '';
+    const t = new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+    return `${word} ${t} (${age === 'now' ? 'just now' : `${age} ago`})`;
+  }
+
   const plainMenu = esc(JSON.stringify({ webviewSection: 'waiting', preventDefaultContextMenuItems: true }));
 
   const offHtml = (off) => (off ? `<span class="woff" title="${esc(off.hover)}">${esc(off.line)}</span>` : '');
@@ -38,7 +46,7 @@
   /** One PR: its title, with Clear on a row of Needs you; then why it is there, where it is, whose, and how old. */
   function rowHtml(r, list, now, indent) {
     const where = `${esc(r.repo)} #${esc(r.number)}`, by = r.author == null ? 'yours' : `<bdi>${esc(r.author)}</bdi>`, when = ago(r.at, now);
-    const tip = [r.title, r.why, `${r.repo} #${r.number}`].filter(Boolean).join('\n');
+    const tip = [r.title, r.why, `${r.repo} #${r.number}`, whenText('Opened', r.opened, now), whenText('Updated', r.at, now)].filter(Boolean).join('\n');
     return `<div class="wrow" role="button" tabindex="0" data-url="${esc(r.url)}"${r.mark ? ` data-mark="${esc(r.mark)}"` : ''} data-key="${esc(`${list}:${r.url}`)}" title="${esc(tip)}" style="padding-left: ${indent}px" data-vscode-context='${plainMenu}'>`
       + `<div class="wline"><bdi class="wtitle">${esc(r.title)}</bdi>`
       + `${r.mark ? '<button class="act wclear" type="button" title="Clear: done, or not for me" aria-label="Clear">✓</button>' : ''}</div>`

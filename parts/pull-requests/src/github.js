@@ -39,14 +39,14 @@ const REQUESTS_QUERY = `query($q: String!, $after: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      url number title isDraft updatedAt author { login __typename ... on User { name } } repository { nameWithOwner }
+      url number title isDraft createdAt updatedAt author { login __typename ... on User { name } } repository { nameWithOwner }
     } }
   }
   ${RATE}
 }`;
 
 const DETAIL_FIELDS = `
-  id number title body url isDraft updatedAt state author { login } viewerCanUpdateBranch
+  id number title body url isDraft createdAt updatedAt state author { login } viewerCanUpdateBranch
   repository { nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed }
   mergeable mergeStateStatus reviewDecision headRefOid
   commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { pageInfo { hasNextPage } nodes {
@@ -188,7 +188,7 @@ function toRequest(n) {
   const a = n.author;
   return {
     url: n.url, repo: (n.repository && n.repository.nameWithOwner) || '', number: n.number, title: n.title || '',
-    author: (a && (a.name || a.login)) || 'ghost', bot: !!a && a.__typename === 'Bot', isDraft: n.isDraft === true, updatedAt: n.updatedAt,
+    author: (a && (a.name || a.login)) || 'ghost', bot: !!a && a.__typename === 'Bot', isDraft: n.isDraft === true, createdAt: n.createdAt, updatedAt: n.updatedAt,
   };
 }
 
@@ -199,7 +199,7 @@ function toPr(n) {
   return {
     id: n.id, url: n.url, number: n.number, title: n.title, repo: repo.nameWithOwner, account: '',
     state: n.state, author: (n.author && n.author.login) || null, origin: parseOrigin(n.body), canUpdateBranch: n.viewerCanUpdateBranch === true,
-    isDraft: n.isDraft, updatedAt: n.updatedAt, headOid: n.headRefOid, mergeable: n.mergeable,
+    isDraft: n.isDraft, createdAt: n.createdAt, updatedAt: n.updatedAt, headOid: n.headRefOid, mergeable: n.mergeable,
     mergeState: n.mergeStateStatus, reviewDecision: n.reviewDecision || null,
     checks: [
       ...normalizeChecks(nodesOf(rollup && rollup.contexts)),

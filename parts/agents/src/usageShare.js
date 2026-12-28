@@ -4,8 +4,9 @@
 // dependency: meterHost drives it.
 //
 // A file, ~/.config/agentic-works/usage/claude.json for ~/.claude and claude-<hash>.json for a folder of its own, holds
-// { folder, limits, fetchedAt, error, askedAt, answeredAt, backoffMs, backoffUntil }. A window asks only with the claim,
-// a file beside it made with O_EXCL, which a window that died leaves behind and which is taken over after CLAIM_MS.
+// { folder, limits, fetchedAt, error, refused, askedAt, answeredAt, backoffMs, backoffUntil }; refused: when the token of
+// a login that was refused runs out, which tells that login from the next. A window asks only with the claim, a file
+// beside it made with O_EXCL, which a window that died leaves behind and which is taken over after CLAIM_MS.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -48,10 +49,13 @@ function due(s, { now, every, force = false }) {
 /**
  * The reading after an answer from the endpoint, at `now`: a reading replaces the one kept and ends any wait; a refusal
  * keeps the reading and waits, the wait doubling from a minute to half an hour, or as long as Retry-After says when that
- * is longer; any other failure is noted, the reading and the wait left as they were.
+ * is longer; any other failure is noted, the reading and the wait left as they were. `login`: when the token of the
+ * login asked with runs out; none when that isn't known, or no login is there. One refused is kept as `refused` until it
+ * is let in, signed out, or another is asked with: no network, a wait, or its time running out says nothing of it.
  */
-function answered(s, { limits, error, retryAfterMs }, now) {
-  const n = Object.assign({}, s, { error: error || null, answeredAt: now });
+function answered(s, { limits, error, retryAfterMs, login }, now) {
+  const over = limits || error === 'no-credentials' || (login && login !== s.refused);
+  const n = Object.assign({}, s, { error: error || null, answeredAt: now, refused: (error === 'token-expired' ? login : !over && s.refused) || null });
   if (limits) Object.assign(n, { limits, fetchedAt: now, backoffMs: 0, backoffUntil: 0 });
   else if (error === 'rate-limited') {
     n.backoffMs = Math.max(Math.min(retryAfterMs || 0, MAX_RETRY_AFTER_MS), Math.min(MAX_BACKOFF_MS, Math.max(MIN_BACKOFF_MS, (s.backoffMs || 0) * 2)));

@@ -129,8 +129,8 @@ test('an Agentic Works section with the switches first, then one section per par
   assert.deepStrictEqual(cfg.map((c) => c.order), [0, 1, 2]);
   // the switches, then Agentic Works' own settings (note 822), the side bar's last (docs/notes/101, 2026-12-20), off by
   // default
-  assert.deepStrictEqual(Object.keys(cfg[0].properties), ['agenticWorks.a.enabled', 'agenticWorks.b.enabled', 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.sideBar.keep']);
-  assert.deepStrictEqual(Object.values(cfg[0].properties).map((p) => p.order), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepStrictEqual(Object.keys(cfg[0].properties), ['agenticWorks.a.enabled', 'agenticWorks.b.enabled', 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.keepSignIns', 'agenticWorks.sideBar.keep']);
+  assert.deepStrictEqual(Object.values(cfg[0].properties).map((p) => p.order), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
   const { order, ...sw } = cfg[0].properties['agenticWorks.a.enabled'];
   assert.deepStrictEqual(sw, { type: 'boolean', default: true, description: 'Part A: switch this part on or off.' });
   const keep = cfg[0].properties['agenticWorks.sideBar.keep'];
@@ -220,7 +220,12 @@ test('real tree builds', () => {
   const cfg = m.contributes.configuration;
   const props = cfg[0].properties;
   assert.strictEqual(cfg[0].title, 'Agentic Works');
-  assert.deepStrictEqual(Object.keys(props), [...parts.map((p) => `agenticWorks.${p.id}.enabled`), 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.sideBar.keep']);
+  assert.deepStrictEqual(Object.keys(props), [...parts.map((p) => `agenticWorks.${p.id}.enabled`), 'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.companySource', 'agenticWorks.companyVersion', 'agenticWorks.keepSignIns', 'agenticWorks.sideBar.keep']);
+  // keeping sign-ins in VS Code (note 140): off until it is turned on, and the person's, not a folder's
+  const signIns = props['agenticWorks.keepSignIns'];
+  assert.deepStrictEqual([signIns.type, signIns.default, signIns.scope], ['boolean', false, 'application']);
+  // the setting is there for everybody, and the switch only where the company file names such a tool
+  assert.match(signIns.description, / With such a tool, the same switch is under the list of sessions\.$/);
   // the company's location and version are the machine's, and the location's description links to Publish (note 822)
   assert.deepStrictEqual([props['agenticWorks.companySource'].scope, props['agenticWorks.companyVersion'].scope], ['machine', 'machine']);
   assert.match(props['agenticWorks.companySource'].markdownDescription, /\[Publish Company File\]\(command:agenticWorks\.publishCompany\)$/);

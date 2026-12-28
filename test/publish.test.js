@@ -33,6 +33,10 @@ function companyDir(extra = {}) {
     ],
     gateway: { name: 'Acme gateway', baseUrls: ['https://llm.example.com'], keyPage: 'https://llm.example.com/key',
       keyFiles: ['~/.acme/key'], keyCommand: ['/usr/local/bin/acme-key', '--print'] },
+    mcpServers: [{ id: 'acme-jira', name: 'Acme Jira', about: 'tickets', register: { type: 'http', url: 'https://jira.example.com/mcp' },
+      connect: { kind: 'none', doneWhen: { file: '~/.acme/jira.json' }, keep: { renew: ['~/bin/renew', '--x'] } } },
+    { id: 'acme-mail', name: 'Acme Mail', about: 'mail', register: { type: 'http', url: 'https://mail.example.com/mcp' },
+      connect: { kind: 'none', doneWhen: { file: '~/.acme/mail.json' }, keep: { renew: ['/opt/acme/renew-mail'] } } }],
     parts: { repos: false },
     statusBar: true,
     activityBar: ['explorer', 'search', 'ai'],
@@ -71,7 +75,7 @@ const builtJson = (buffer) => {
       'skills/acme-review/SKILL.md', 'skills/acme-review/logo.png', 'skills/acme-review/ref/x.md']);
     for (const f of g.files) assert.strictEqual(f.path, path.join(c.dir, ...f.name.split('/')));
     assert.deepStrictEqual([...g.mustBeThere].sort(), ['../outside/far.js', '/usr/local/bin/acme-key', '~/.acme/key',
-      '~/hooks/mine.js'].sort());
+      '~/hooks/mine.js', '~/.acme/jira.json', '~/bin/renew', '~/.acme/mail.json', '/opt/acme/renew-mail'].sort());
     assert.deepStrictEqual(g.changes, []);
     const b = build({ gathered: g, keep: [], findSecrets });
     assert.ok(b.ok, b.error);

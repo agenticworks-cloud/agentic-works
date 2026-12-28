@@ -5,9 +5,9 @@ const { createWaiting, EVERY_MS, KEPT_MS } = require('../src/waiting');
 const { offSaid } = require('../src/switches');
 
 const DAY = (n) => `2026-02-0${n}T00:00:00Z`;
-const ask = (n, more = {}) => ({ url: `u${n}`, repo: 'acme/widgets', number: n, title: `Ask ${n}`, author: 'Ben Doe', bot: false, isDraft: false, updatedAt: DAY(1), ...more });
+const ask = (n, more = {}) => ({ url: `u${n}`, repo: 'acme/widgets', number: n, title: `Ask ${n}`, author: 'Ben Doe', bot: false, isDraft: false, createdAt: `opened ${n}`, updatedAt: DAY(1), ...more });
 const own = (n, state, more = {}) => ({
-  pr: { url: `u${n}`, repo: 'acme/tools', number: n, title: `Mine ${n}`, account: 'octo-dev', updatedAt: DAY(1), ...more.pr },
+  pr: { url: `u${n}`, repo: 'acme/tools', number: n, title: `Mine ${n}`, account: 'octo-dev', createdAt: `opened ${n}`, updatedAt: DAY(1), ...more.pr },
   state: { rule: 3, key: '3:test', text: 'CI failed: test', dot: 'red', actionable: true, ...state }, hidden: !!more.hidden,
 });
 
@@ -41,8 +41,8 @@ test('by name, his teams\' and the bots\' apart, the newest first; only those by
   const v = await w.round();
   assert.deepStrictEqual([urls(v.requests.you), urls(v.requests.teams), urls(v.requests.bots), v.requests.more], [['u2', 'u1'], ['u4', 'u3'], ['u6', 'u5'], 7]);
   assert.deepStrictEqual(v.needsYou, [
-    { url: 'u2', repo: 'acme/widgets', number: 2, title: 'Ask 2', author: 'Ben Doe', account: 'octo-dev', isDraft: true, at: DAY(3), why: 'asks your review', dot: 'ask', mark: `review|${DAY(3)}` },
-    { url: 'u1', repo: 'acme/widgets', number: 1, title: 'Ask 1', author: 'Ben Doe', account: 'octo-dev', isDraft: false, at: DAY(1), why: 'asks your review', dot: 'ask', mark: `review|${DAY(1)}` },
+    { url: 'u2', repo: 'acme/widgets', number: 2, title: 'Ask 2', author: 'Ben Doe', account: 'octo-dev', isDraft: true, opened: 'opened 2', at: DAY(3), why: 'asks your review', dot: 'ask', mark: `review|${DAY(3)}` },
+    { url: 'u1', repo: 'acme/widgets', number: 1, title: 'Ask 1', author: 'Ben Doe', account: 'octo-dev', isDraft: false, opened: 'opened 1', at: DAY(1), why: 'asks your review', dot: 'ask', mark: `review|${DAY(1)}` },
   ]);
   assert.ok(![...v.requests.teams, ...v.requests.bots].some((r) => 'bot' in r));
 });
@@ -61,7 +61,7 @@ test('his own PRs that need a move: not the others, the hidden, or those of an a
   assert.deepStrictEqual(v.needsYou.map((r) => [r.url, r.author, r.why, r.dot, r.mark]), [
     ['u5', null, 'ready to merge', 'green', `9|${DAY(2)}`], ['u1', null, 'CI failed: test', 'red', `3:test|${DAY(1)}`]]);
   assert.deepStrictEqual(v.needsYou[1], { url: 'u1', repo: 'acme/tools', number: 1, title: 'Mine 1', author: null,
-    account: 'octo-dev', isDraft: false, at: DAY(1), why: 'CI failed: test', dot: 'red', mark: `3:test|${DAY(1)}` }, 'a whole row');
+    account: 'octo-dev', isDraft: false, opened: 'opened 1', at: DAY(1), why: 'CI failed: test', dot: 'red', mark: `3:test|${DAY(1)}` }, 'a whole row');
   assert.deepStrictEqual(v.requests, { you: [], teams: [], bots: [], more: 0 });
 });
 

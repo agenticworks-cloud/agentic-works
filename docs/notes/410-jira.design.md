@@ -88,8 +88,10 @@ about it on the right.
   puts one in a file it writes.
 - **Breaking another tool's login.** jay never writes a token file and
   never refreshes it except through the command Sean configures, which
-  does its own locking. With OAuth, a reused refresh token makes
-  Atlassian revoke the whole chain and log out every session.
+  does its own locking, or through Agentic Works, where that keeps the
+  sign-in ([note 140](140-sign-ins.kept-in-vs-code.md)). With OAuth, a
+  reused refresh token makes Atlassian revoke the whole chain and log
+  out every session.
 - **Hammering Jira.** jay never fetches more than the tree needs. It
   backs off on 429 and 503, and slows down when the window isn't
   focused.
@@ -280,7 +282,8 @@ Teams' sidebar shows the address alone too, where its account line was
 ([311](311-teams.sign-in.md)). The Connections page and Get started
 still say "Signed in as …". Parts share no files, so
 `test/underlinedTabs.test.js` runs Email's page and Jira's and holds
-their tabs to one look. Checked in headless Chrome at 170, 230 and
+their tabs to one look, and since 2026-12-27 the words in the Calendar
+tab's bar too ([314](314-teams.time-off.md)). Checked in headless Chrome at 170, 230 and
 300 px, in VS Code's 2026 Dark and Light and in both High Contrast
 themes; in the dark one the old buttons were black on black, so they
 didn't show which side was on. Built on sidebar-account, from local main
@@ -1447,6 +1450,72 @@ his address at its top: "Signed in as … (API token)" or "(token file)".
 - **If the refresh command fails, or isn't set and the token has
   expired,** jay stops polling. The sidebar shows "Sign in again with
   the tool that writes the token file", and jay watches the file.
+- **The view's Sign In button** tries the file first: it renews the
+  token when that is due, and asks Jira whose sign-in it is. The view
+  shows that jay is starting meanwhile. When the user has to sign in,
+  the button clears a Sign Out made in the view and runs the sign-in of
+  the tool that writes the file, through Agentic Works
+  (`agenticWorks.jiraSignIn`). The view says why until the file has the
+  new sign-in. With a token to use, or when jay is only offline, the
+  tool isn't run. *(Sean, 2026-12-27: until then this was so only for a
+  file that Agentic Works keeps, and any other was just read again)*
+  - The command Jira: Sign In only tries the file, and never runs the
+    tool: Agentic Works falls back to that command where it knows no
+    tool for the file, and the two would call each other for ever.
+  - A Sign In that fails says what the view says. Until 2026-12-27 it
+    said "the email or API token was rejected", though an OAuth file has
+    neither.
+- **A file that Agentic Works keeps** (2026-12-27, [note
+  140](140-sign-ins.kept-in-vs-code.md)). Its long-lived token is in VS
+  Code's storage. In its place the file has `kept_by`: the `app` that
+  keeps it, and the `id` of that storage. A file with both its tokens
+  isn't kept, whatever else is in it.
+  - jay never runs the command for such a file. At the same moments it
+    asks Agentic Works' keeper to renew it (the service `signIns`),
+    naming the token that got a 401, and then re-reads the file. The
+    token ends when the file's `expires_at` says, or else the JWT's
+    `exp`.
+  - Calls that need a token at the same time share one question. jay
+    never asks while it holds its own lock, which the keeper takes too.
+  - A token that hasn't ended is used, unless Jira refused it. When
+    there is none to use and the sign-in can't be renewed just now, as
+    with no network, jay is offline and goes on trying; it doesn't sign
+    out.
+  - When another VS Code keeps the file, jay re-reads it once a second,
+    for 20 seconds at most, as that one may be renewing it.
+  - Sign In has the keeper try at once, and so do Refresh and the
+    Connections page's Check all while signed out. The view shows that
+    jay is starting until it has answered. When there is no token to
+    use then, jay stays signed out and says why at once: it waits for
+    no other VS Code, and no call asks again.
+  - After a try that failed, as with no network, the keeper waits a
+    while, and jay's own looks wait with it. Refresh and Check all
+    while signed in have it try at once, so that a press helps as soon
+    as the network is back. They ask it only when the token has ended
+    or has 4 minutes left at most: with a good one nothing waits for
+    the keeper. When there is none to use, the looks that follow find
+    out why, and the view says it then.
+  - The view's Sign In button goes on from there as with any other file:
+    when the user has to sign in, it runs the tool's own sign-in.
+  - A new sign-in that the tool writes counts at once, also while the
+    keeper is still asked. A file that still has its `kept_by` is then
+    the keeper's own write, and starts nothing anew.
+  - A call can be refused late, when its token has been renewed for
+    another call. The keeper is asked about the token that call was sent
+    with, not the one in use by then, and the call goes again with the
+    new one.
+  - A fault of the keeper's own counts as offline. jay's log has a line
+    for it, with its code or name and what was asked: one for each new
+    fault, not one at every poll.
+  - When there is no token to be had, the sidebar says why, and so does
+    a Sign In that fails:
+    - "Your sign-in is in the computer's keyring, which is closed.
+      Restart VS Code and enter the keyring's password, or sign in
+      again."
+    - "Your sign-in is in VS Code's storage, which can't be read.
+      Restart VS Code, or sign in again."
+    - "This sign-in is kept by another VS Code on this computer (Acme
+      Works). Open that one, or sign in here."
 - **Why jay has no OAuth app of its own:** Atlassian's token endpoint
   asks for the app's client secret to refresh, even with PKCE. A public
   extension can't keep a secret, so jay leaves refreshing to the

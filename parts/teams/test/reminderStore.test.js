@@ -129,3 +129,10 @@ test('files are 600 and the folder 700', (t) => {
     assert.strictEqual(mode(path.join(dir, sub, names[0])), 0o600);
   }
 });
+
+test('an answer given in another window is heard, as the silenced list is', async (t) => {
+  const { root, dir } = tmp(); cleanup(t, root); let heard = 0;
+  const a = createReminderStore({ dir }), b = createReminderStore({ dir }); t.after(() => { a.dispose(); b.dispose(); });
+  b.answer('m0', 1, { joined: true });   // its folder is there before the watching starts
+  a.onChange(() => { heard++; }); b.answer('m1', 1, { joined: true }); await new Promise((r) => setTimeout(r, 300)); assert.ok(heard > 0);
+});

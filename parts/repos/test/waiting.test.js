@@ -174,6 +174,17 @@ const last = (h) => h.posted.at(-1);
   assert.deepStrictEqual(sub(draw(full)), ['asks your review · acme/widgets #1 · Ben Doe · 2d', 'CI failed: test · acme/widgets #9 · yours · 2d']);
   assert.deepStrictEqual(sub(draw(full, { needs: false, requests: true, you: false, teams: true }))[1], 'acme/widgets #3 · Ben Doe · draft · 2d');
   assert.ok(draw(full).includes('<span class="wwhy red">CI failed: test</span>') && (draw(full).match(/wclear/g) || []).length === 2);
+  // on hover: when it was opened and last updated, to the minute on his own clock, with how long ago (the line has its age
+  // at the end, which a narrow side bar cuts off)
+  {
+    const tip = (r) => draw(viewOf({ needsYou: [need(1, r)] })).match(/data-url="[^>]* title="([^"]*)"/)[1].split('\n').slice(3);
+    const opened = new Date(2025, 10, 4, 14, 5).toISOString(), at = new Date(2026, 2, 8, 9, 30).toISOString();
+    assert.deepStrictEqual(tip({ opened, at }).map((l) => l.replace(/ \(.*/, '')), ['Opened Nov 4, 2025, 2:05 PM', 'Updated Mar 8, 2026, 9:30 AM']);
+    assert.deepStrictEqual(tip({ opened: '2025-11-04T00:00:00Z', at: '2026-03-08T00:00:00Z' }).map((l) => l.match(/\(.*/)[0]), ['(18w ago)', '(2d ago)']);
+    assert.match(tip({ opened: '2026-03-10T00:00:00Z', at: '2026-03-10T00:00:00Z' })[0], /\(just now\)$/);
+    assert.deepStrictEqual([tip({ at: undefined }), tip({ opened: 'x', at: '' })], [[], []], 'a time not known has no line');
+    assert.match(draw(viewOf({ requests: { teams: [pr(2, { opened })] } }), { requests: true, teams: true }), /acme\/widgets #2\nOpened Nov 4, 2025/, 'in Review requests too');
+  }
   assert.ok(!some.includes('wclear') && !some.includes('wwhy'));
   // the arrow of an open folder is turned, and the ✓ says what it does
   assert.deepStrictEqual([...draw(full).matchAll(/aria-expanded="(\w+)"[^]*?class="chev( open)?"/g)].map((m) => [m[1], m[2]]), [['true', ' open'], ['false', undefined]]);
@@ -193,7 +204,7 @@ const last = (h) => h.posted.at(-1);
     assert.deepStrictEqual(W.askedBy({ closest: (q) => (q === '.wclear' ? {} : lines[1].closest(q)) }), { clear: { url: need(1).url, mark: 'm1' } });
     for (const { at } of lines) assert.deepStrictEqual([at.role, at.tabindex], ['button', '0'], at['data-key']);
     for (const { at } of lines.slice(0, -1)) assert.strictEqual(JSON.parse(at['data-vscode-context']).preventDefaultContextMenuItems, true, at['data-key']);
-    assert.deepStrictEqual([lines[1].at.title, lines[7].at.title], ['Change 1\nasks your review\nacme/widgets #1', 'Change 2\nacme/widgets #2'], 'on hover');
+    assert.deepStrictEqual([lines[1].at.title, lines[7].at.title].map((t) => t.replace(/\nUpdated .*/, '')), ['Change 1\nasks your review\nacme/widgets #1', 'Change 2\nacme/widgets #2'], 'on hover');
     // the two headings, the folders under the second, and how far in each line stands
     assert.deepStrictEqual(lines.map(({ at }) => [at.class, at.style].filter(Boolean).join(', ')), ['sec wsec', 'wrow, padding-left: 20px', 'wrow, padding-left: 20px', 'sec wsec',
       'wfold, padding-left: 12px', 'wrow, padding-left: 32px', 'wfold, padding-left: 12px', 'wrow, padding-left: 32px', 'wrow, padding-left: 32px',

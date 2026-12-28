@@ -35,6 +35,9 @@ assert.deepStrictEqual(COPIES, [
 const KEYS = path.join('.cache', 'agentic-works', 'launches'), ENDED = spawnSync(process.execPath, ['-e', '']).pid;
 const LEFT = path.join(KEYS, `${ENDED}-0a0a0a0a0a0a0a0a.json`), IN_USE = path.join(KEYS, `${process.ppid}-0b0b0b0b0b0b0b0b.json`);
 
+// What Codex tabs have of the company's server (note 823): the list of its tools, and a skill got with it
+const FOR_CODEX = ['.cache/agentic-works/company-servers/acme-docs.json', '.cache/agentic-works/codex-skills/acme-docs/seed-data/0123456789ab/SKILL.md'];
+
 // A temp home with the own skill (its ~/.agents copy edited), a company skill, the current files and the lists of what
 // needs him, two files beside them, Claude's settings with a key, and the secret check's program and entries.
 function setup() {
@@ -47,6 +50,7 @@ function setup() {
   put(path.join(src, 'SKILL.md'), '---\nname: acme-tool\n---\nv1\n');
   syncSkills([{ id: 'acme-tool', source: src }], { home });
   for (const c of COPIES) put(path.join(home, c), '# a copy\n');
+  for (const f of FOR_CODEX) put(path.join(home, f), '# got with the company\'s server\n');
   put(path.join(home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira'), 'issue\n');
   put(path.join(home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams'), 'chat\n');
   for (const f of [LEFT, IN_USE]) put(path.join(home, f), '{"env":{"ANTHROPIC_API_KEY":"sk-ant-made-up"}}');
@@ -89,6 +93,7 @@ function fillOld(home) {
   assert.ok(exists(path.join(s.home, '.claude', 'skills', 'acme-tool', 'SKILL.md')), 'the company skill stays');
   assert.ok(exists(path.join(s.home, RECORD)), 'the company record stays');
   for (const c of COPIES) assert.ok(!exists(path.join(s.home, c)), `${c} is gone`);
+  for (const f of FOR_CODEX) assert.ok(!exists(path.join(s.home, ...f.split('/').slice(0, 3))), `${f} is gone, its folder with it`);
   assert.deepStrictEqual([exists(path.join(s.home, LEFT)), exists(path.join(s.home, IN_USE))], [false, true], 'a key that was left behind is gone; one in use stays');
   assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'jira', 'issues', 'ACME-1.jira')), 'files beside the copies stay');
   assert.ok(exists(path.join(s.home, '.cache', 'agentic-works', 'copies', 'teams', 'chats', 'one.teams')));

@@ -41,16 +41,18 @@ function lastLine(stderr) {
 const failed = (reason) => ({ ok: false, text: `${PREFIX} ${maskReason(reason) || 'the key helper gave no reason.'}` });
 
 /**
- * Run a helper program, once: argv and no shell, stdin closed, its own process group, a timeout, stdout capped. Resolves
- * the raw outcome, never rejects: `end` is 'exit' (with `code` or `signal`, and `stdout`, held only for this), 'timeout',
- * 'tooMuch' (stdout over `maxStdout`), 'cancelled' (`signal` aborted), 'missing' (ENOENT, or an argv that is no
- * program) or 'unstartable' (any other spawn error, with its `errCode`). `lastErr` is the last non-empty stderr line,
- * not yet masked. `onProgress` gets each line the helper writes to stderr as it comes, without a leading `name: `
- * and masked as a reason is.
+ * Run a helper program, once: argv and no shell, its own process group, a timeout, stdout capped. Its stdin is closed,
+ * or, with `input`, gets that text and is closed after it; a program that ends without reading it is no error. Resolves
+ * the raw outcome, never rejects: `end` is 'exit' (with `code` or `signal`, and `stdout`, held only for this),
+ * 'timeout' (with the `stdout` it had printed by then), 'tooMuch' (stdout over `maxStdout`), 'cancelled' (`signal`
+ * aborted), 'missing' (ENOENT, or an argv that is no program) or 'unstartable' (any other spawn error, with its
+ * `errCode`). `lastErr` is the last non-empty stderr line, not yet masked. `onProgress` gets each line the helper
+ * writes to stderr as it comes, without a leading `name: ` and masked as a reason is.
  * @param {string[]} argv the program (absolute) and its arguments
- * @param {{ timeoutMs?: number, env?: object, cwd?: string, drainMs?: number, killGraceMs?: number, signal?: AbortSignal, onProgress?: (line: string) => void, maxStdout?: number }} [o]
+ * @param {{ timeoutMs?: number, env?: object, cwd?: string, drainMs?: number, killGraceMs?: number,
+ *   signal?: AbortSignal, onProgress?: (line: string) => void, maxStdout?: number, input?: string }} [o]
  */
-function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drainMs = DRAIN_MS, killGraceMs = KILL_GRACE_MS, signal, onProgress, maxStdout = MAX_STDOUT } = {}) {
+function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drainMs = DRAIN_MS, killGraceMs = KILL_GRACE_MS, signal, onProgress, maxStdout = MAX_STDOUT, input } = {}) {
   return new Promise((resolve) => {
     let child, done = false, out = [], outLen = 0, err = '', partial = '', timedOut = false, tooMuch = false, exited = false;
     const timers = [];
@@ -90,7 +92,7 @@ function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drain
     };
     const outcome = (end, code = null, sig = null, stdout = '', errCode = null) => ({ end, code, signal: sig, stdout, lastErr: lastLine(err), errCode });
     const settle = (code, sig) => {
-      if (timedOut) { finish(outcome('timeout')); return; }
+      if (timedOut) { finish(outcome('timeout', null, null, Buffer.concat(out).toString('utf8'))); return; }
       if (tooMuch) { finish(outcome('tooMuch')); return; }
       finish(outcome('exit', code, sig, Buffer.concat(out).toString('utf8')));
     };
@@ -99,10 +101,20 @@ function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drain
     if (signal) signal.addEventListener('abort', cancelled, { once: true });
     if (!Array.isArray(argv) || !argv.length || typeof argv[0] !== 'string' || !argv[0]) { finish(outcome('missing')); return; }
     try {
-      child = spawn(argv[0], argv.slice(1), { shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env, cwd, windowsHide: true });
+      child = spawn(argv[0], argv.slice(1), { shell: false, detached: true, stdio: [typeof input === 'string' ? 'pipe' : 'ignore', 'pipe', 'pipe'], env, cwd, windowsHide: true });
     } catch (e) {
       finish(e && e.code === 'ENOENT' ? outcome('missing') : outcome('unstartable', null, null, '', (e && e.code) || null));
       return;
+    }
+    child.on('error', (e) => {
+      // only the code: a spawn error's message names the program, nothing else, but keep to the known words
+      if (e && e.code === 'ENOENT') finish(outcome('missing'));
+      else finish(outcome('unstartable', null, null, '', (e && e.code) || null));
+    });
+    if (!child.stdout) return;   // no pipes to be had (EMFILE): 'error' follows
+    if (typeof input === 'string') {
+      child.stdin.on('error', () => { /* it ended or closed it without reading: its exit code says what happened */ });
+      child.stdin.end(input);
     }
     child.stdout.on('data', (b) => {
       if (tooMuch) return;
@@ -121,16 +133,13 @@ function runHelper(argv, { timeoutMs = TIMEOUT_MS, env = process.env, cwd, drain
         if (line && !done) { try { onProgress(line); } catch (_) { /* the page's trouble, not the run's */ } }
       }
     });
-    child.on('error', (e) => {
-      // only the code: a spawn error's message names the program, nothing else, but keep to the known words
-      if (e && e.code === 'ENOENT') finish(outcome('missing'));
-      else finish(outcome('unstartable', null, null, '', (e && e.code) || null));
-    });
     // the answer is the helper's exit, not its pipes' close (a child it left may hold them): its output is drained for
     // a moment, or until the pipes close if that is sooner
     child.on('exit', (code, signal) => {
       exited = true;
-      later(drainMs, () => settle(code, signal));
+      // when the time is up the pipes are looked at once more: in a window that was busy meanwhile, the timer comes
+      // before output that is there already is read
+      later(drainMs, () => setImmediate(() => settle(code, signal)));
       child.on('close', () => settle(code, signal));
     });
     later(timeoutMs, () => { if (!exited) { timedOut = true; stop(); } });

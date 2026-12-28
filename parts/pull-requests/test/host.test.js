@@ -316,6 +316,26 @@ test('activate registers the five commands, and kestrel.repoPulls answers from t
   ext.deactivate();
 });
 
+test('kestrel.openPullChat knows his PRs by every login gh has, and says when one is another\'s', async () => {
+  const { w } = await boot();
+  const asked = [];
+  ui.extraCommands = ['perch.openItemChat'];
+  ui.extensionsChanged.fire();   // perch arrives: the cached command set is read again
+  ui.extraHandlers['perch.openItemChat'] = (spec) => { asked.push(spec.pr); return { result: 'opened' }; };
+  const authors = { 5: 'octo-work', 6: 'mina' };
+  w.client.pullPage = async (token, { number }) => ({ ...pr(number, 'acme/widgets'), state: 'MERGED', author: authors[number] });
+  try {
+    for (const number of [5, 6]) {
+      assert.strictEqual((await ui.commands['kestrel.pullPage']({ repo: 'acme/widgets', number, account: 'octo-dev' })).ok, true);
+      assert.deepStrictEqual(await ui.commands['kestrel.openPullChat']({ repo: 'acme/widgets', number }), { result: 'opened' });
+    }
+    assert.deepStrictEqual(asked, [{ url: 'https://github.com/acme/widgets/pull/5' }, { url: 'https://github.com/acme/widgets/pull/6', mine: false }]);
+  } finally {
+    ui.extraCommands = []; delete ui.extraHandlers['perch.openItemChat'];
+    ext.deactivate();
+  }
+});
+
 test('kestrel.pullAct on a tracked PR that can merge asks the merge dialog first', async () => {
   const { w } = await boot();
   const asked = [], mergedIds = [];

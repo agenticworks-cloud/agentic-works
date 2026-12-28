@@ -22,7 +22,7 @@ for (const part of fs.readdirSync(path.join(root, 'parts')).sort()) {
 }
 const INLINE = {
   'parts/repos/src/page.js': () => require('../parts/repos/src/page.js').pageHtml({ cspSource: 'x', scriptUri: 'x', selectUri: 'x', nonce: 'n' }),
-  'parts/agents/src/webview.js': () => require('../parts/agents/src/webview.js').getHtml({ nonce: 'n', cspSource: 'x', icons: {} }),
+  'parts/agents/src/webview.js': () => require('../parts/agents/src/webview.js').getHtml({ nonce: 'n', cspSource: 'x' }),
 };
 for (const [name, html] of Object.entries(INLINE)) sheets.push({ name, css: styleOf(html()) });
 assert.ok(sheets.length >= 12, `the stylesheets were found (${sheets.length})`);

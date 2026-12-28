@@ -154,6 +154,11 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.strictEqual(runs.length, 1, 'a read a second for 50 s: `security` once');
     t += 10000; locked.readCredentials();
     assert.strictEqual(runs.length, 2, 'a minute after it gave up: asked again');
+    // what the usage reading says of the two: a Keychain that gave no answer isn't one with no login in it
+    let why = gaveUp; const said = [], both = mac('/h/.config/agentic-works/profiles/p-5/claude', () => { throw why(); });
+    said.push((await both.fetchUsage(NOW)).error); why = () => Object.assign(new Error('no such item'), { status: 44 });
+    t += 60000; said.push((await both.fetchUsage(NOW)).error);
+    assert.deepStrictEqual(said, ['keychain', 'no-credentials']);
     // a slow answer stands its 5 s from when it came, not from when it was asked
     runs.length = 0;
     const slow = mac('/h/.config/agentic-works/profiles/p-4/claude', () => { t += 1500; return LOGIN('slow-kc'); });
@@ -161,6 +166,8 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.strictEqual(runs.length, 1, '4.9 s after it came: kept');
     t += 200; slow.readCredentials();
     assert.strictEqual(runs.length, 2, '5.1 s after: read again');
+    t -= 3600000; slow.readCredentials();
+    assert.strictEqual(runs.length, 3, 'the clock set back an hour: read again, not kept until it has caught up');
     runs.length = 0;
     assert.deepStrictEqual([mac(undefined, 'home-kc').readCredentials().accessToken, runs[0][1][2]], ['home-kc', 'Claude Code-credentials'], '~/.claude\'s, from its item, as before');
     const dir = mk(); write(dir, 'claude/.credentials.json', { claudeAiOauth: { accessToken: 'file-login' } });
@@ -321,8 +328,23 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     assert.strictEqual(s.lines.length, 5); assert(/^▮▮▮▮▮▮▮▮▮▯  5h session  91%  resets /.test(s.lines[1]));
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits }, { now: NOW, display: 'used', showModelWeekly: false, warnBelow: 96, errorBelow: 92 });   // thresholds are strict: exactly at the threshold is still fine
     assert.strictEqual(s.text, '1.0h 9% 6.5d 5%'); assert.deepStrictEqual([s.segments.map((x) => x.level), s.level], [['error', 'warn'], 'error']);
-    s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: [{ kind: 'session', percent: 140, resetsAt: at(-1), model: null }] }, { now: NOW });
-    assert.strictEqual(s.text, '5h 0%', 'over the limit reads as empty, and a past reset falls back to the label');
+    s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: [{ kind: 'session', percent: 140, resetsAt: at(1), model: null }] }, { now: NOW });
+    assert.strictEqual(s.text, '1.0h 0%', 'over the limit reads as empty');
+
+    // a window whose reset has passed has started over, as Codex's does: full, by its label. A login unused overnight keeps
+    // yesterday's reading (note 230): its 5-hour window has ended since, its week hasn't
+    const windows = (...l) => l.map(([kind, percent, resetsAt, model = null]) => ({ kind, percent, resetsAt, model }));
+    const drawn = (list, o) => M.summarize(Object.assign({ mode: 'subscription', backend: 'subscription', limits: list }, o), { now: NOW });
+    const night = windows(['session', 96, at(-9)], ['weekly_all', 38, at(60)]), asRead = JSON.stringify(night);
+    s = drawn(night, { error: 'idle', fetchedAt: NOW - 14 * 3600000 });
+    assert.deepStrictEqual([s.text, s.level, s.stale, s.segments[0].title], ['5h 100% 2.5d 62%', 'ok', true, '5h session: 100% remaining, window has started over']);
+    assert.deepStrictEqual(s.limits[0], { kind: 'session', model: null, name: '5h session', remaining: 100, percent: 0, resetsAt: null, reset: '', eta: '', level: 'ok' }, 'the panel\'s row');
+    assert.deepStrictEqual([s.lines[1], /^Showing the last reading, from 14 h ago: this login hasn't been used/.test(s.lines[3])], ['▮▮▮▮▮▮▮▮▮▮  5h session  100%  window has started over', true], 'and how old the reading is, and why');
+    assert.strictEqual(JSON.stringify(night), asRead, 'the reading itself stays as it was: Due date goes by the reset it gives');
+    assert.strictEqual(M.summarize({ mode: 'subscription', backend: 'subscription', limits: night }, { now: NOW, display: 'used' }).text, '5h 0% 2.5d 38%');
+    assert.deepStrictEqual([0, 1].map((ms) => drawn(windows(['session', 96, new Date(NOW + ms).toISOString()])).text), ['5h 100%', '1m 4%'], 'from the moment it resets');
+    assert.strictEqual(drawn(windows(['weekly_all', 90, at(-1)], ['weekly_scoped', 70, at(-1), 'Opus'])).text, 'wk 100% opus 100%', 'a week too, and a model\'s with it');
+    assert.deepStrictEqual([null, undefined, 'soon'].map((resetsAt) => drawn(windows(['session', 30, resetsAt])).text), ['5h 70%', '5h 70%', '5h 70%'], 'with no time to go by, as read');
 
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits, error: 'rate-limited' }, { now: NOW });
     assert.deepStrictEqual([s.stale, s.segments.length, s.action], [true, 4, 'refresh'], 'a failed refresh keeps the reading and marks it stale');
@@ -338,12 +360,30 @@ const write = (home, rel, body) => { const p = path.join(home, rel); fs.mkdirSyn
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: 'rate-limited', retryAt: NOW + 60000 }, { now: NOW });
     assert.deepStrictEqual([s.text, s.lines], ['—', ['Claude usage unavailable: the usage server asked to slow down; next try at ' + clock(NOW + 60000) + '.']], 'never read: no reading to show, and when the next try is');
     assert(/rate limiting requests; it will be tried again after a pause\.$/.test(M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: 'rate-limited', retryAt: NOW - 1 }, { now: NOW }).lines[0]), 'a wait already over: as before');
-    assert.strictEqual(M.summarize({ mode: 'subscription', backend: 'subscription', limits, error: 'token-expired' }, { now: NOW }).action, 'login', 'an expired login is offered even while an old reading is shown');
+    // signed out, or refused, after a reading (Sean, 2026-12-28): only a sign-in brings one back, so the footer has none to
+    // draw, as where there never was one, and why comes first. The last reading is the panel's: its rows, and how old it is
+    const SIGNED_OUT = { 'no-credentials': 'not logged in to a Claude subscription on this machine', 'token-expired': 'the Claude login has expired or was refused; sign in again' };
+    for (const [error, why] of Object.entries(SIGNED_OUT)) {
+      s = drawn(night, { error, fetchedAt: NOW - 14 * 3600000 });
+      assert.deepStrictEqual([s.text, s.level, s.segments, s.action], ['—', 'none', [], 'login'], error);
+      assert.deepStrictEqual([s.stale, s.limits, s.lines], [true, drawn(night).limits, ['Claude usage unavailable: ' + why + '.', 'Showing the last reading, from 14 h ago: ' + why + '.']], error);
+      assert.deepStrictEqual(drawn([], { error, fetchedAt: NOW - 14 * 3600000 }), drawn(null, { error }), error + ': an answer with no limits before it leaves nothing to show');
+    }
+    // any other failure says nothing against the login: the last reading stays drawn, and refresh is offered
+    for (const error of ['idle', 'network', 'rate-limited', 'bad-response', 'keychain']) {
+      s = drawn(night, { error });
+      assert.deepStrictEqual([s.text, s.level, s.segments, s.action, s.stale], ['5h 100% 2.5d 62%', 'ok', drawn(night).segments, 'refresh', true], error);
+    }
+    // but with no reading before it, a Keychain that can't be read is as no login, as it was
+    s = drawn(null, { error: 'keychain' });
+    assert.deepStrictEqual([s.text, s.level, s.action, s.lines], ['—', 'none', 'login', ['Claude usage unavailable: the login in the macOS Keychain could not be read.']]);
     assert.strictEqual(M.summarize({ mode: 'subscription', backend: 'subscription', limits }, { now: NOW }).stale, undefined);
 
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: 'no-credentials' });
     assert.deepStrictEqual([s.text, s.level, s.action, s.segments], ['—', 'none', 'login', []]); assert(/not logged in/.test(s.lines[0]));
     assert.strictEqual(M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: 'network' }).action, 'refresh');
+    s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: null });
+    assert.deepStrictEqual([s.action, s.lines], ['refresh', ['Claude usage unavailable: no reading yet.']]);
     // an idle login: no reading, and no log in offered, as its next message renews it; one expired or refused: sign in
     const IDLE = 'this login hasn\'t been used for a while; Claude Code renews it with the next message sent on it';
     s = M.summarize({ mode: 'subscription', backend: 'subscription', limits: null, error: 'idle' });

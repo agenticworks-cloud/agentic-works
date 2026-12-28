@@ -95,11 +95,11 @@ Perch tab → Claude Code CLI or Codex CLI → MCP: codebase_search
 Perch needs to know nothing of the index. Its tabs already take whatever MCP servers the CLIs are
 configured with: a Claude tab loads all of Claude Code's settings, since Perch sets no
 `settingSources`, and a Codex tab reads `~/.codex/config.toml`, Perch overriding it only for
-Bedrock (since then also for this server and the tab's skill pack). Perch already shows Codex's MCP
-calls. So the server is installed once for the CLIs and the tabs inherit it, and so does `claude` in a
-terminal. (As built, Perch hands it to its own tabs instead, through the SDKs: *The toggle*, below.)
-Perch must not rewrite the MCP configuration in `~/.claude/settings.json` as a side effect of opening a
-tab; at most an explicit, reversible setting.
+Bedrock (since then also for this server, the tab's skill pack and [a company's docs and
+skills](823-company.servers-in-codex.md)). Perch already shows Codex's MCP calls. So the server is installed once for
+the CLIs and the tabs inherit it, and so does `claude` in a terminal. (As built, Perch hands it to its own tabs instead,
+through the SDKs: *The toggle*, below.) Perch must not rewrite the MCP configuration in `~/.claude/settings.json` as a
+side effect of opening a tab; at most an explicit, reversible setting.
 
 ### What the server must get right
 
@@ -146,12 +146,13 @@ Checked against Perch 0.6.55 and the Claude Agent SDK it ships (0.3.284):
 
 Not through a harness: the agent finds the tool, decides to call it, and words the query itself. Inside a repository,
 Perch adds one thing to a message, the file list ([note 241](241-search.across-repos.md), step 4). As built
-through note 241, brought up to date on 2026-12-19.
+through note 241, brought up to date on 2026-12-19, and for Codex on 2026-12-27.
 
 **What the agent reads,** once a session, so it sits in the cached prefix and costs nothing per turn as long as it does
 not change between turns:
 
-1. **The tool's description**, which both CLIs send to the model with the tool:
+1. **The tool's description**, which Claude Code sends to the model with the tool. The tabs' Codex keeps it back until
+   the model looks the tool up:
 
    > Search your repositories by meaning. Use it when you do not know the names of the files, functions or settings
    > involved: describe what the code or document does, in plain words. It returns the files whose sections match
@@ -162,7 +163,8 @@ not change between turns:
    Its arguments: `query`; `repo`, one repository by its name; `top_k`, how many files (5 in a repository, 8 outside
    one).
 2. **The MCP server's instructions**, returned in the handshake. Claude Code puts them in its system prompt, as it does
-   for every MCP server that gives some; whether Codex uses them is not verified:
+   for every MCP server that gives some. Codex gives them to the model with the server's name, in the versions that name
+   it at all ([below](#codex-by-version-2026-12-27)):
 
    > codebase_search finds files in your repositories by meaning, the one you are in first. Use it first when a
    > question describes what something does without naming its files or identifiers; use grep for exact names.
@@ -175,7 +177,8 @@ step 1.
 **What a search does:**
 
 1. **The agent decides to search, or not.** Nothing makes it. In note 241's step 1, Claude searched in 57 of 93 runs
-   inside a repository and in 47 of 54 from outside one; Codex in none.
+   inside a repository and in 47 of 54 from outside one. Codex did in none, as the version tested hid the tool from its
+   model; the one the tabs run searched in 3 of 3 ([below](#codex-by-version-2026-12-27)).
 2. **It writes the query in its own words:** the user's phrase, or what it guesses the code does. It can name one
    repository, and ask for more files.
 3. **The tab's server hands the query to the machine's search service,** which turns the words into a vector with the
@@ -194,7 +197,7 @@ step 1.
 
 **Where it goes wrong:**
 
-- **No search.** The agent's choice, above. Codex needs the line in `AGENTS.md`.
+- **No search.** The agent's choice, above, or a Codex that hides the tool, below.
 - **The words.** The model reads words in pieces, and a short name matches on its pieces. On 2026-12-19, from a tab
   outside any repository, a project's name written as one word found the project's main class first. Written as two
   words in a question ("what is the …"), the class fell out of the top eight, and one of the two words brought in
@@ -203,6 +206,48 @@ step 1.
 - **Time.** A search across every repository maps each repository's file of vectors into memory: about 1 s the first
   time here, 1.3 s read from disk, and 0.3 s after (note 241, "Made fast on 2026-12-19"). Until 2026-12-19 it read
   them through the store: 11 s, 16 s from disk.
+
+### Codex, by version (2026-12-27)
+
+In note 241's step 1 Codex had the tool and never called it. That was its version's doing. The test ran the Codex in
+`node_modules`, 0.159, which leaves an MCP server's tools out of what it shows the model and says only that some tools
+may be omitted. An installed Agentic Works doesn't bring that one: its tabs run the ChatGPT extension's, or one the user
+has set (`parts/agents/src/binaries.js`). The extension's tells the model each server's name and instructions as a
+conversation starts, and searches by itself. The real runs below used 0.178.0-alpha.5, from the extension 26.1212. The
+newest here on 2026-12-27, 26.1218, holds 0.180.0-alpha.5.1: it tells the model the same. No real run was made on it.
+
+Whether a version's first request names the tool or its server to the model, read with a stand-in for the model's
+service (gpt-5.6-sol, a scratch home, no account):
+
+| Codex | Named to the model |
+| --- | --- |
+| 0.115.0 to 0.143.0 (10 builds tried) | yes |
+| 0.144.0 to 0.166.0 (11 builds tried) | no |
+| 0.167.2 to 0.180.0 (7 builds tried, those of three ChatGPT extensions among them) | yes |
+
+Real runs on this repository (gpt-5.6-sol at effort ultra, read-only, no file list), on questions of step 1's that
+describe the code without naming it, one run a question:
+
+| Codex | Setup | Runs that searched |
+| --- | --- | --- |
+| 0.159 | as it is | 0 of 2 |
+| 0.159 | a line in its developer instructions | 3 of 3 |
+| 0.159 | the setting below | 4 of 4, one of them outside a repository |
+| 0.178, the ChatGPT extension's | as it is | 3 of 3 |
+
+- **So nothing was built.** A setting, `features.code_mode.direct_only_tool_namespaces=["mcp__codebase"]`, shows the
+  tool where a version hides it. But 0.141 and older don't start with it, and the tabs' version doesn't need it.
+- **No saving is shown.** Every answer was right, with a search or without, and one run a question is too few to compare
+  turns or tokens.
+- **Not tested:** other models, and whether the tabs' Codex still searches when the message brings the file list. In one
+  run 0.159 with the setting didn't, though the list held no answer.
+- **A Codex that hides the tool can still turn up:** in a terminal, as the user's own choice, or in an older ChatGPT
+  extension. It needs telling, by a line in the repository's `AGENTS.md`.
+- **A test of what Codex tabs do** runs the ChatGPT extension's Codex, not the one in `node_modules`, and the version
+  that extension holds that day: it updates itself.
+- **A Codex run cut off in the middle of a command** can leave empty `.git`, `.codex` and `.agents` folders in `/tmp`,
+  which its sandbox puts there. With `/tmp/.git` there, every folder under `/tmp` looks like part of a repository, and
+  six files of our suite fail until it is gone (`rmdir`).
 
 ## Phases
 
@@ -504,8 +549,8 @@ background when the setting is on, and again on a change), so the first tab find
 "hello" is needed; one shared server per machine (point 7 above: each tab's process has its own,
 the model loaded on its first search and let go when idle); vectors shared between clones of one
 repository; and a way for Codex to reach for the tool unprompted. (The first three came in 1.1.38, with the
-search service below. The last is still open: in note 241's step 1 Codex never called the tool. Since 1.1.42
-the file list goes after a Codex tab's messages too.)
+search service below. The last came with Codex itself: the version the tabs run searches unprompted
+([above](#codex-by-version-2026-12-27)). Since 1.1.42 the file list goes after a Codex tab's messages too.)
 
 The first stage of note 241's step 3 (2026-12-08) replaced the server per tab, each holding its own
 model and vectors, and each folder's `index.db`, by one search service per machine: the tabs' servers

@@ -88,6 +88,57 @@ function fakeChild(sent) {
   return child;
 }
 
+test('what the server said of itself in its first answer is kept', async () => {
+  const c = client({ FAKE_MCP_VERSION: '0.3.0' });
+  assert.strictEqual(c.serverInfo, null);
+  await c.start();
+  assert.deepStrictEqual(c.serverInfo, { name: 'fake', version: '0.3.0' });
+  c.close();
+  await gone(children[children.length - 1]);
+  const none = new McpStdioClient({ command: '/bin/x', spawn: () => fakeChild([]) });
+  await none.start();   // an answer with no serverInfo
+  assert.strictEqual(none.serverInfo, undefined);
+  none.close();
+});
+
+test('an answer that is nothing still ends start(), and so does an error, in the server\'s own words where it has any', async () => {
+  const answering = (more) => {
+    const child = fakeChild([]);
+    child.stdin.removeAllListeners('data');
+    child.stdin.on('data', (d) => child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(String(d).split('\n')[0]).id, ...more }) + '\n'));
+    return new McpStdioClient({ command: '/bin/x', spawn: () => child, startTimeoutMs: 200 });
+  };
+  const nothing = answering({ result: null });
+  await nothing.start();
+  nothing.close();
+  const OURS = 'the server answered with an error';
+  for (const [error, words] of [[{ message: 'Not signed in.' }, 'Not signed in.'], [{ message: { toString: 1 } }, OURS], [{ message: '' }, OURS], [{}, OURS]]) {
+    // a start() that never settles would let this file end as if it had passed, so it has a deadline
+    let timer;
+    const hung = new Promise((_, reject) => { timer = setTimeout(reject, 1000, new Error('start() never ended')); });
+    await rejects(Promise.race([answering({ error }).start(), hung]), words);
+    clearTimeout(timer);
+  }
+});
+
+test('the server\'s own requests: ping is answered and any other refused; one with no id, or whose method is no text, is passed over', async () => {
+  const sent = [];
+  const child = fakeChild(sent);
+  let thrown = null;
+  const asks = [{ id: 9, method: { toString: 1 } }, { method: 'ping' }, { id: null, method: 'ping' }, { id: 10, method: 'ping' }, { id: 11, method: 'roots/list' }];
+  child.stdin.prependOnceListener('data', () => {
+    try { for (const ask of asks) child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...ask }) + '\n'); } catch (e) { thrown = e; }
+  });
+  const c = new McpStdioClient({ command: '/bin/x', spawn: () => child, startTimeoutMs: 200 });
+  await c.start();
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(thrown, null);
+  assert.deepStrictEqual(sent.filter((m) => m.method).map((m) => m.method), ['initialize', 'notifications/initialized']);
+  assert.deepStrictEqual(sent.filter((m) => !m.method), [{ jsonrpc: '2.0', id: 10, result: {} },
+    { jsonrpc: '2.0', id: 11, error: { code: -32601, message: 'roots/list is not supported' } }]);
+  c.close();
+});
+
 test('the initialize request', async () => {
   const sent = [];
   const child = fakeChild(sent);

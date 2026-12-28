@@ -61,7 +61,9 @@ function install() {
     Uri, EventEmitter: Emitter,
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     ViewColumn: { Active: -1, Beside: -2, One: 1 },
+    UIKind: { Desktop: 1, Web: 2 },
     env: {
+      uiKind: 1, remoteName: undefined, appRoot: '/usr/share/code/resources/app',   // a window of a VS Code on this computer
       openExternal: async (uri) => { ui.opened.push(String(uri)); return true; },
       clipboard: { writeText: async (t) => { ui.clipboard.push(t); } },
     },
@@ -88,7 +90,13 @@ function install() {
         ui.panels.push(panel);
         return panel;
       },
-      createOutputChannel: (name) => { ui.channels.push(name); return { name, appendLine: (l) => ui.out.push(l), show() { ui.shown++; }, dispose() {} }; },
+      // a channel that has been disposed of throws, as VS Code's does
+      createOutputChannel: (name) => {
+        let closed = false;
+        const open = () => { if (closed) throw new Error('Channel has been closed'); };
+        ui.channels.push(name);
+        return { name, appendLine(l) { open(); ui.out.push(l); }, show() { open(); ui.shown++; }, dispose() { closed = true; } };
+      },
       onDidCloseTerminal: terminalClose.event,
       onDidEndTerminalShellExecution: executionEnd.event,
       createTerminal: (opts) => {

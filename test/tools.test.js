@@ -34,7 +34,7 @@ process.on('exit', () => {
 
 // filtered: docs started as a command (DOCS_STDIO), with the company file's secretFilter set to it; filterShim: the
 // Tools' (none given: its default)
-function setup({ claudeJson, run, fetch, now, catalog, skillList, filtered, filterShim } = {}) {
+function setup({ claudeJson, run, fetch, now, catalog, skillList, codex, filtered, filterShim } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-works-tools-'));
   temps.push(home);
   const data = JSON.parse(JSON.stringify(EXAMPLE));
@@ -42,7 +42,9 @@ function setup({ claudeJson, run, fetch, now, catalog, skillList, filtered, filt
     env: { FAKE_MCP_TOKEN_FILE: path.join(home, '.example-token.json') } };
   if (catalog) data.mcpServers[0].skillCatalog = true;   // docs, a tokenPage server, as the company's skill catalog
   if (skillList) data.mcpServers[0].skillList = skillList;
+  if (codex) Object.assign(data.mcpServers[0], { skillCatalog: true, codex });
   if (filtered !== undefined) Object.assign(data.mcpServers[0], { register: DOCS_STDIO, secretFilter: filtered });
+  if (codex) data.mcpServers.push(data.mcpServers.shift());   // not the first of them
   const file = path.join(home, 'company.json');
   fs.writeFileSync(file, JSON.stringify(data));
   const company = readCompany(file, { home }).company;
@@ -284,6 +286,41 @@ test('connectCommand, signing in again: an existing file is done only once it is
   assert.strictEqual(r2.reason, 'not signed in');
 });
 
+// Agentic Works may keep the old sign-in and renew it meanwhile (note 140): the file then has a new stamp, and kept_by
+test('connectCommand, signing in again: the old sign-in renewed by its keeper meanwhile is not the new one, nor is no file', async () => {
+  const s = setup();
+  s.runResult.code = 0;
+  s.tools.pollMs = 5;
+  const done = path.join(s.home, '.t', 'credentials.json');
+  fs.mkdirSync(path.dirname(done), { recursive: true });
+  const write = (data) => fs.writeFileSync(done, JSON.stringify(data));
+  const renew = (token) => write({ access_token: token, kept_by: { app: 'Acme Works', id: 'id-1' } });
+  const open = () => ({ closed: new Promise(() => {}) });
+  const { statSync } = fs;
+  let looks = 0, ended = false;
+  fs.statSync = (file, ...a) => { if (file === done) looks++; return statSync(file, ...a); };
+  const waiting = async (what) => {   // it has looked at the file as it is now, and waits on
+    for (looks = 0; looks < 4 && !ended;) await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual([row(s.tools, 'tickets').state, s.runs.length], ['connecting', 0], what);
+  };
+  try {
+    renew('access-1');
+    const p = s.tools.connectCommand('tickets', { runInTerminal: () => { renew('access-2, a longer one'); return open(); } })
+      .then((r) => { ended = true; return r; });
+    await waiting('renewed');
+    fs.rmSync(done);
+    await waiting('gone: the tool may delete the old one first');
+    write({ access_token: 'access-3', refresh_token: 'long-3' });
+    assert.strictEqual((await p).state, 'connected', "the user's own");
+    assert.strictEqual(s.runs.length, 1);
+  } finally { fs.statSync = statSync; }
+  // one that exits with an error has failed, whatever its keeper wrote; and a terminal that closes has the file checked
+  const failed = await s.tools.connectCommand('tickets', { runInTerminal: () => { renew('access-4'); return { ...open(), failed: Promise.resolve(1) }; } });
+  assert.deepStrictEqual([failed.state, s.runs.length], ['notConnected', 1]);
+  const closed = await s.tools.connectCommand('tickets', { runInTerminal: () => { renew('access-5, a longer one'); return { closed: Promise.resolve() }; } });
+  assert.deepStrictEqual([closed.state, s.runs.length], ['connected', 2]);
+});
+
 test('connectCommand: a sign-in that exits with an error ends the wait at once, and its button tries again', async () => {
   const s = setup();
   s.tools.pollMs = 20;
@@ -460,6 +497,136 @@ test('catalogList: the catalog\'s skills, fetched with its saved token in its he
   // no list in the company file, or no catalog: nothing to list
   assert.strictEqual(await setup({ catalog: true }).tools.catalogList(), null);
   assert.strictEqual(await setup().tools.catalogList(), null);
+});
+
+// The company's server that Codex tabs have too (note 823): its MCP address answered by `how`, a method's name to the
+// answer's body, a status or an error, by a fetch that keeps what was asked
+function mcpServer(how) {
+  const asked = [];
+  const fetch = async (url, init) => {
+    if (init.method === 'DELETE') { asked.push(['DELETE', init.headers.Authorization, url, init.headers['Mcp-Session-Id']]); return new Response(null, { status: 204 }); }
+    const m = JSON.parse(init.body);
+    asked.push([m.method, init.headers.Authorization, url, m.params]);
+    if (m.id === undefined) return new Response(null, { status: 202 });
+    const a = typeof how[m.method] === 'function' ? await how[m.method](m.params) : how[m.method];
+    if (a instanceof Error) throw a;
+    if (typeof a === 'number') return new Response(null, { status: a });
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: a }), { status: 200, headers: { 'Content-Type': 'application/json', ...(how.session ? { 'Mcp-Session-Id': how.session } : {}) } });
+  };
+  return { fetch, asked, methods: () => asked.splice(0).map((x) => x[0]) };
+}
+const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, instructions: 'The docs.' };
+const tool = (name) => ({ name, inputSchema: { type: 'object' } });
+const signInToDocs = (home, token = 'made-up-token-1') => { fs.mkdirSync(path.join(home, '.config/agentic-works/tokens'), { recursive: true }); fs.writeFileSync(path.join(home, '.config/agentic-works/tokens/docs'), token + '\n'); };
+
+// the list asked for as the window does for a Codex tab: of the server as the company file has it by then
+const docsOf = (s) => s.company.mcpServers.find((x) => x.id === 'docs');
+const askList = (s) => s.tools.refreshCodexList(docsOf(s));
+
+test('refreshCodexList: the tools of the server that Codex tabs have too, asked for with its token and saved', async () => {
+  let at = 1e12;
+  const first = { name: 'search', description: 'x', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true }, _meta: {} }, how = { initialize: HELLO,
+    'tools/list': (p) => (p && p.cursor === 'b' ? { tools: [tool('ask'), null, tool(''), { name: 'bare' }] } : { tools: [first], nextCursor: 'b' }) };
+  const m = mcpServer(how), s = setup({ codex: {}, fetch: m.fetch, now: () => at });
+  const list = path.join(s.home, '.cache/agentic-works/company-servers/docs.json');
+  assert.deepStrictEqual([await askList(s), m.asked], [null, []], 'not signed in: nothing is asked');
+  signInToDocs(s.home);
+  // a copy of a skill that nobody has used for long goes as the list is saved
+  const old = path.join(s.home, '.cache/agentic-works/codex-skills/docs/seed-data/0123456789ab'); fs.mkdirSync(old, { recursive: true }); fs.utimesSync(old, 1e9 - 31 * 86400, 1e9 - 31 * 86400);
+  const young = `${old.slice(0, -1)}c`; fs.mkdirSync(young); fs.utimesSync(young, 1e9 - 29 * 86400, 1e9 - 29 * 86400);
+  const url = EXAMPLE.mcpServers[0].register.url, both = [askList(s), askList(s)];   // two tabs at once
+  assert.deepStrictEqual(await Promise.all(both), [{ tools: 2 }, { tools: 2 }]);
+  assert.deepStrictEqual(m.asked.splice(0).map((x) => [x[0], x[1], x[2]]), ['initialize', 'notifications/initialized', 'tools/list', 'tools/list'].map((x) => [x, 'Bearer made-up-token-1', url]));
+  assert.deepStrictEqual(readJson(list), { url, at, instructions: 'The docs.', tools: [{ name: 'search', description: 'x', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }, tool('ask')] });
+  assert.deepStrictEqual([fs.existsSync(old), fs.existsSync(young)], [false, true]);
+  // the Agents part's own look at it, before a turn
+  const { serverNow } = require('../parts/agents/src/companyServer');
+  assert.strictEqual(serverNow({ company: s.company, home: s.home, now: at }).settings.url, url, 'the two agree on where the token and the list are');
+  // once a day
+  at += 86400e3 - 1; assert.deepStrictEqual([await askList(s), m.methods()], [null, []]);
+  at += 2; assert.deepStrictEqual([await askList(s), m.methods().length], [{ tools: 2 }, 4]);
+  // another address in the company file by now: asked for there at once, young as the list is
+  const elsewhere = 'https://new.example.com/mcp', docs = docsOf(s); m.methods();
+  assert.deepStrictEqual(await s.tools.refreshCodexList({ ...docs, register: { ...docs.register, url: elsewhere } }), { tools: 2 });
+  assert.deepStrictEqual([m.asked.splice(0).map((x) => x[2]), readJson(list).url], [Array(4).fill(elsewhere), elsewhere]);
+  // off in the Skills list, or no codex in the company file
+  at += 2 * 86400e3; require('../src/skillChoices').chooseCatalog(s.home, 'docs', false);
+  assert.deepStrictEqual([await askList(s), m.methods()], [null, []]);
+  // and the row says that neither agent is given it
+  for (const r of [await s.tools.check('docs'), await s.tools.applyCatalog('docs'), await s.tools.replaceRegistration('docs')]) {
+    assert.deepStrictEqual([r.state, r.reason], ['connected', 'Signed in. Off in the Skills list, so no agent is given it.']);
+  }
+  fs.writeFileSync(s.claude, '{'); assert.match((await s.tools.check('docs')).reason, /so no agent is given it\. Claude Code's settings couldn't be read: /);
+  await new Promise((r) => setTimeout(r, 20)); assert.ok(!m.methods().includes('tools/list'), 'nor is its list asked for after a check');
+  const none = mcpServer(how), t = setup({ catalog: true, fetch: none.fetch }); signInToDocs(t.home);
+  assert.deepStrictEqual([await askList(t), none.asked], [null, []]);
+});
+
+test('refreshCodexList: a failure in words, the old list kept, and a minute before the next try', async () => {
+  let at = 1e12;
+  const how = { initialize: HELLO, 'tools/list': { tools: [tool('a')] } }, m = mcpServer(how), s = setup({ codex: {}, fetch: m.fetch, now: () => at });
+  signInToDocs(s.home);
+  const list = path.join(s.home, '.cache/agentic-works/company-servers/docs.json');
+  assert.deepStrictEqual(await askList(s), { tools: 1 });
+  const had = fs.readFileSync(list, 'utf8'); m.methods();
+  for (const [bad, said, n = 3] of [[401, '401'], [new Error('getaddrinfo ENOTFOUND for made-up-token-1'), 'getaddrinfo ENOTFOUND for \u2026'], [{ tools: 'x' }, 'its answer has no tools'], [{ tools: [{ name: 'bare' }] }, 'its answer has no tools'],
+    [(p) => (p ? { tools: 'x' } : { tools: [tool('b')], nextCursor: '2' }), 'its answer has no tools', 4]]) {
+    at += 2 * 86400e3; how['tools/list'] = bad;
+    assert.deepStrictEqual([await askList(s), m.methods().length], [{ error: said }, n]);
+    at += 59e3; assert.deepStrictEqual([await askList(s), m.methods()], [null, []], 'not again at once');
+    at += 2e3; assert.deepStrictEqual([await askList(s), m.methods().length > 0], [{ error: said }, true]);
+    assert.strictEqual(fs.readFileSync(list, 'utf8'), had);
+  }
+  // a server that gives a session is told when it is done with, after a failure too
+  how.session = 's-1'; m.methods();
+  for (const [answer, said] of [[503, { error: 'HTTP 503' }], [{ tools: [tool('a')] }, { tools: 1 }]]) {
+    at += 2 * 86400e3; how['tools/list'] = answer;
+    assert.deepStrictEqual([await askList(s), m.asked.at(-1), m.methods()], [said, ['DELETE', 'Bearer made-up-token-1', docsOf(s).register.url, 's-1'], ['initialize', 'notifications/initialized', 'tools/list', 'DELETE']]);
+  }
+  how.session = '';
+  // a page that leads to itself ends
+  let pages = 0; at += 2 * 86400e3; how['tools/list'] = () => { pages++; return { tools: [tool('a')], nextCursor: 'again' }; };
+  assert.deepStrictEqual([await askList(s), pages], [{ tools: 50 }, 50]);
+});
+
+test('a passed check has the list for Codex tabs asked for anew in the background, a failure a moment ago or not', async () => {
+  const how = { initialize: 503, 'tools/list': { tools: [tool('search')] } }, m = mcpServer(how), s = setup({ codex: {}, fetch: m.fetch });
+  const list = path.join(s.home, '.cache/agentic-works/company-servers/docs.json');
+  signInToDocs(s.home);
+  assert.deepStrictEqual(await askList(s), { error: 'HTTP 503' });
+  how.initialize = HELLO; m.methods();
+  ticketsSignedIn(s); s.runResult.code = 0;
+  assert.deepStrictEqual([(await s.tools.check('tickets')).state, m.methods()], ['connected', []], 'another server\'s says nothing of this one');
+  assert.strictEqual((await s.tools.saveToken('docs', 'made-up-token-2')).state, 'connected');
+  assert.strictEqual(fs.existsSync(list), false, 'the row doesn\'t wait for it');
+  const tools = () => (fs.existsSync(list) ? readJson(list).tools.map((t) => t.name) : []);
+  const has = async (n) => { for (let i = 0; i < 200 && tools().length !== n; i++) await new Promise((r) => setTimeout(r, 5)); return tools(); };
+  assert.deepStrictEqual(await has(1), ['search']);
+  assert.strictEqual(m.asked.at(-1)[1], 'Bearer made-up-token-2');
+  // young as that one is, the next check asks again: the way to what the server has given the user since
+  how['tools/list'] = { tools: [tool('search'), tool('ask')] };
+  assert.strictEqual((await s.tools.check('docs')).state, 'connected');
+  assert.deepStrictEqual(await has(2), ['search', 'ask']);
+});
+
+test('a sign-in while the list is being asked for: asked for again with the new token, once the first has ended', async () => {
+  let letGo; const held = new Promise((r) => { letGo = r; });
+  const old = 'Bearer made-up-token-1', now = 'Bearer made-up-token-2';
+  const m = mcpServer({ initialize: async () => { if (m.asked.at(-1)[1] !== old) return HELLO; await held; return 401; }, 'tools/list': { tools: [tool('search')] } });
+  const s = setup({ codex: {}, fetch: m.fetch });
+  signInToDocs(s.home);
+  const first = askList(s);
+  for (let i = 0; i < 200 && !m.asked.length; i++) await new Promise((r) => setTimeout(r, 5));
+  ticketsSignedIn(s); s.runResult.code = 0; await s.tools.check('tickets');
+  const other = askList(s);   // another server's check between: a tab still gets this one's answer
+  assert.strictEqual((await s.tools.saveToken('docs', 'made-up-token-2')).state, 'connected');
+  assert.deepStrictEqual(m.asked.splice(1).map((x) => [x[0], x[1]]), [['initialize', now]], 'the check\'s own; the list, one at a time');
+  const tab = askList(s);   // a tab, meanwhile: the new sign-in's answer is its answer
+  letGo();
+  assert.deepStrictEqual([await first, await other], [{ error: '401' }, { error: '401' }]);
+  assert.deepStrictEqual(await Promise.all([tab, askList(s)]), [{ tools: 1 }, { tools: 1 }], 'and a tab that comes as the first has ended');
+  assert.deepStrictEqual(m.asked.map((x) => [x[0], x[1]]), [['initialize', old], ['initialize', now], ['notifications/initialized', now], ['tools/list', now]]);
+  assert.strictEqual(await askList(s), null, 'and then it is young');
 });
 
 test('a skill catalog turned off: an entry of that name that is not Agentic Works\' own is left', async () => {

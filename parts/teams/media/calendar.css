@@ -10,15 +10,18 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
 .bar .range { margin-left: 8px; font-weight: 600; }
 .bar .error { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--vscode-errorForeground); }
-.bar .toggle { display: inline-flex; }
-.bar .toggle button[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.bar .toggle { display: inline-flex; gap: 12px; margin-left: 6px; }
+/* its words, Week | Month and what opens a form or a sign-in: drawn as Email's Focused | Other is (Sean, 2026-12-27), a
+   line under the one that is on. 2px lower, they stand level with what has no room for a line */
+.bar .word { margin-top: 2px; padding: 2px 0; color: var(--vscode-descriptionForeground); background: none; border-bottom: 2px solid transparent; }
+.bar .word:hover { color: var(--vscode-foreground); }
+.bar .word:is([aria-pressed="true"], [aria-expanded="true"]) { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); }
 .signed-out { padding: 16px; color: var(--vscode-descriptionForeground); }
 
 /* the week or the month, and the form for a new meeting beside it */
 .main { flex: 1; min-height: 0; display: flex; }
 .views { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.bar .create { margin-left: auto; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-.bar .create:hover { background: var(--vscode-button-hoverBackground); }
+.bar .create { margin-left: auto; }
 
 /* the week */
 .week-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -53,6 +56,15 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
   border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, transparent)); box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent); }
 .card .card-line { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 .card .card-line.head { font-weight: 600; color: inherit; margin-bottom: 2px; }
+/* the location's: a holiday a line, its day and its name, under its year (timeOff.js); it scrolls in a short tab. The
+   location's open menu lies over it, so it's out of sight then, not half of it beside the menu (an older VS Code: as is) */
+.card:has(.days) { overflow-y: auto; }
+.place:open + .card { visibility: hidden; }
+.card .days { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; }
+.card .days > div { grid-column: 1 / -1; }
+.card .days > div, .card .days .when { color: var(--vscode-descriptionForeground); }
+.card .days .when { white-space: nowrap; }
+.card .days .year:not(:first-child) { margin-top: 6px; }
 .card .actions { display: flex; gap: 6px; margin-top: 8px; }
 .card .bell { display: inline-flex; align-items: center; padding: 0 6px; background: transparent; color: var(--vscode-descriptionForeground); }
 .card .bell:hover { color: var(--vscode-foreground); }
@@ -117,12 +129,17 @@ body.vscode-light .new-meeting input, body.vscode-high-contrast-light .new-meeti
 /* days off and holidays (timeOff.js, note 314): in the strip over the week and on the month's days, told from meetings by
    the line at their left and, one not approved yet, by its dashes; the form is the new meeting's, with these besides */
 .offs .allday-cell { min-height: 20px; }
-.event.holiday, .mline.holiday { color: var(--vscode-foreground); background: transparent; border-left: 3px solid var(--vscode-charts-purple, var(--vscode-focusBorder)); }
+.event.holiday, .mline.holiday { background: transparent; border-left: 3px solid; }
+/* a day he doesn't work, a weekend's or a holiday, by its name and date, and the holiday itself: in the now line's red.
+   Today's date in the month keeps the colour it has on its box */
+.day-head.red, .month-head .red, .mday.red:not(.today) .date, .event.holiday, .mline.holiday { color: var(--vscode-editorError-foreground, var(--vscode-errorForeground)); }
+.mday.other.red .date, .mday.other .mline.holiday { opacity: 0.6; }
 .event.off, .mline.off { color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border-left: 3px solid var(--vscode-charts-green, var(--vscode-focusBorder)); }
 .event.off.waiting, .mline.off.waiting { border-left-style: dashed; font-style: italic; }
+.event.off.refused, .mline.off.refused { text-decoration: line-through; color: var(--vscode-descriptionForeground); border-left-color: var(--vscode-descriptionForeground); }
 .bar { flex-wrap: wrap; }
-.off-bar { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
-.off-bar + .create { margin-left: 0; }
+.off-bar { display: inline-flex; align-items: center; gap: 12px; min-width: 0; margin-left: auto; }
+.off-bar + .create { margin-left: 6px; }
 .off-note { min-width: 0; max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .off-note .document { padding: 0; font-size: 12px; color: var(--vscode-textLink-foreground); background: transparent; }
 .off-bar select, .time-off select { font: inherit; padding: 2px 4px; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, transparent); }
@@ -132,7 +149,10 @@ body.vscode-light .new-meeting input, body.vscode-high-contrast-light .new-meeti
 .off-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 0; border: none; }
 .off-fields:disabled { opacity: 0.7; }
 .time-off .times input { flex: 1 1 100px; width: auto; }
-.time-off .off-hours { flex: 0 0 60px; }
+.time-off .times .off-hours { flex: 0 0 60px; }
+/* under the words of Outlook's box, whose time it is */
+.time-off .from-time { padding-left: 24px; }
+.time-off .from-time input { flex: 0 1 120px; }
 .time-off .count { font-size: 12px; }
 .time-off .ahead:empty, .time-off .said:empty { display: none; }
 .time-off .said { padding: 6px 8px; font-size: 12px; overflow-wrap: anywhere; border-left: 3px solid var(--vscode-focusBorder); background: var(--vscode-editorWidget-background); }

@@ -177,4 +177,15 @@ for (const junk of [Buffer.from('<html>'), Buffer.alloc(0), Buffer.alloc(100)]) 
   }
 }
 
+// Names that begin with / (note 823): refused, unless asked to take one / off; the rest is judged as ever.
+{
+  const z = (...names) => rawZip(names.map((name) => ({ name, data: Buffer.from(name.endsWith('/') ? '' : 'x') })));
+  const at = (buf, opts) => { const d = tmp(); const r = unpack(buf, d, opts); return [r.ok ? 'ok' : r.error, listing(d)]; };
+  assert.deepStrictEqual(at(z('/', '/s/', '/s/SKILL.md')), ['entry name is absolute: /', []]);
+  assert.deepStrictEqual(at(z('/', '/s/', '/s/SKILL.md', 't.md'), { slash: true }), ['ok', ['s', 's/SKILL.md', 't.md']]);
+  assert.deepStrictEqual(at(z('//etc/x'), { slash: true }), ['entry name is absolute: /etc/x', []]);
+  assert.deepStrictEqual(at(z('/../x'), { slash: true }), ['entry name leaves its folder: ../x', []]);
+  assert.deepStrictEqual(at(z('/s/a', 's/a'), { slash: true }), ['duplicate entry: s/a', []]);
+}
+
 console.log('companyArchive ok');

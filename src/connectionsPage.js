@@ -85,8 +85,9 @@ function Connections(vscode, ToolsList, SignInControls, JIRA_TOKEN_PAGE, ACCOUNT
   const { el, button, row, toolPost } = PageHelpers(post);
   const signIn = SignInControls(vscode, post, ToolsList, JIRA_TOKEN_PAGE, { notNow: false });   // no steps to put aside (call 50)
   const CONTROLS = ['github', 'teams', 'jira'];   // the rows built from SignInControls; Claude's is built once (claudeControl)
-  // the details, by their key in a row's: a Change… row says what Change… does (change), the others what Sign In does
-  const LABELS = [['now', 'Now'], ['why', 'Why'], ['stopped', 'What it stopped'], ['does', 'What Sign In does'], ['change', 'What Change… does']];
+  // the details, by their key in a row's: a Change… row says what Change… does (change), the others what Sign In does;
+  // and one whose sign-in is in VS Code's storage says so (kept, note 140)
+  const LABELS = [['now', 'Now'], ['why', 'Why'], ['stopped', 'What it stopped'], ['does', 'What Sign In does'], ['change', 'What Change… does'], ['kept', 'Its sign-in']];
 
   let state = null, rows = [], selected = null, checking = false, pickSeq;
   let claude = null;           // Connect Claude's control, once a row has had it: { control, lasting, ctl }

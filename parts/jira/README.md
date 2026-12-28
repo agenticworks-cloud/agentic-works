@@ -38,11 +38,30 @@ jay works with Jira Cloud only. There are three ways to sign in:
 
 - When `jira.signIn.tokenFile` is set, it wins over an API token: the
   view shows a **Sign In** button instead of the form, and it (or **Jira:
-  Sign In**) tries the token file again.
+  Sign In**) tries the token file again. When you have to sign in again,
+  the button goes on to the sign-in of the tool that writes the file, if
+  Agentic Works knows that tool from your company's file.
 - Signed in, **Jira: Sign In** opens the form above the tree, to sign in
   again with another site or account; **Cancel** closes it.
 - jay reads a token file, re-reading it when it changes. It never runs
   it and never writes it.
+- **A token file that Agentic Works keeps.** With its switch **Keep
+  sign-ins in VS Code** on, Agentic Works can take the file's long-lived
+  token into VS Code's storage. The file then has only the next hour's
+  token, and `kept_by`, which says who has the rest
+  ([note 140](../../docs/notes/140-sign-ins.kept-in-vs-code.md)). jay
+  never runs `jira.signIn.refreshCommand` for such a file: it asks
+  Agentic Works to renew the sign-in, then re-reads the file. When you
+  have to sign in again, the view's **Sign In** runs the sign-in of the
+  tool that writes the file, and the new sign-in counts as soon as the
+  file has it. Until then the view says why, at once if you clicked
+  **Sign In** or **Refresh**:
+  - "Your sign-in is in the computer's keyring, which is closed. Restart
+    VS Code and enter the keyring's password, or sign in again."
+  - "Your sign-in is in VS Code's storage, which can't be read. Restart
+    VS Code, or sign in again."
+  - "This sign-in is kept by another VS Code on this computer (Acme
+    Works). Open that one, or sign in here."
 - **Jira: Sign Out** deletes the API token from secret storage and the
   files it keeps (the copies, the current files and `seen.json`), in every
   window. It never touches a token file.

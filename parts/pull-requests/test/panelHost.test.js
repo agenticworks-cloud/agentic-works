@@ -266,14 +266,21 @@ test('rows carry ready and where the PR was made; with no repo tab a click opens
   assert.strictEqual(ui.opened.length, 1, 'no chat: GitHub instead');
   assert.deepStrictEqual(ui.infos, [], 'opened or none: no message');
 
-  // in another window, or being opened there: said in a message, with no browser
+  // in another window, being opened there, or in front already, where nothing changes on screen: said in a message, with
+  // no browser
   for (const [a, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'],
-    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.']]) {
+    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.'],
+    [{ result: 'opened', inFront: 'Token cache' }, 'Its chat is "Token cache", already in front.']]) {
     answer = a; ui.infos.length = 0;
     view.webview._receive({ type: 'pull', url: U(1) });
     await new Promise((r) => setImmediate(r));
     assert.deepStrictEqual([ui.infos, ui.opened.length], [[text], 1], JSON.stringify(a));
   }
+  // in front, by no name: nothing to say
+  answer = { result: 'opened', inFront: true }; ui.infos.length = 0;
+  view.webview._receive({ type: 'pull', url: U(1) });
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual([ui.infos, ui.opened.length], [[], 1]);
 });
 
 test('a row\'s detail lines go in its tooltip, before where it was made', () => {

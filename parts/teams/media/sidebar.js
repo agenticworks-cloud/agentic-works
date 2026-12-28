@@ -12,7 +12,7 @@
   let state = { chats: [], teams: [], status: null, meName: '', connections: false };
   // the highlighted row, by what it is (a chat, a channel, a team, a person), not by its position: the list reorders
   let selectedKey = null;
-  const keyOf = (r) => (r.dataset.meeting ? 'meeting:' + r.dataset.meeting : '') || (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : r.dataset.more ? 'more' : '');
+  const keyOf = (r) => (r.dataset.meeting ? 'meeting:' + r.dataset.meeting : '') || (r.dataset.timeOff ? 'timeOff:' + r.dataset.timeOff : '') || (r.dataset.needs ? 'needs:' + r.dataset.needs : '') || r.dataset.ref || (r.dataset.team ? 'team:' + r.dataset.team : r.dataset.person ? 'person:' + r.dataset.person : r.dataset.more ? 'more' : '');
   // More chats… asked for: the number of chats then, until the list grows or has no more (a photo's repaint is no answer);
   // meanwhile it says Loading and isn't asked again
   let moreAsked = null;
@@ -304,6 +304,17 @@
     row.append(line);
     return row;
   }
+  /** A time-off request (note 314): what came of it, until he has seen it (told), or that it waits. */
+  const isTold = (x) => x.state !== 'waiting';
+  function timeOffRow(x) {
+    const row = el('div', 'row time-off' + (isTold(x) ? ' told' : '')); row.setAttribute('role', 'option');
+    row.dataset.timeOff = x.id; row.title = x.tip;
+    const line = el('div', 'line');
+    line.append(el('span', 'name', x.text), el('span', 'place', '· ' + x.said));
+    if (isTold(x)) { const b = el('button', 'seen', '×'); b.title = 'Dismiss'; b.setAttribute('aria-label', 'Dismiss'); line.append(b); }
+    row.append(line);
+    return row;
+  }
   /** Before access: Allow calendar, its wait, a refusal with Try again, or the no-access line with nothing to click. */
   function accessNote(c) {
     const note = el('div', 'today-note');
@@ -327,6 +338,7 @@
     if (!show) { todayList.replaceChildren(); return; }
     if (!allowed) { todayList.replaceChildren(...(closed ? [] : [accessNote(c)])); return; }
     const { now, all, left } = meetingsNow();
+    const off = c.timeOff || [], told = off.filter(isTold).map(timeOffRow);
     if (closed) {
       const next = left[0];
       todayNext.textContent = next ? `· next ${clock(next.start)} ${next.title}` : '· nothing left';
@@ -334,10 +346,11 @@
       todayHead.title = left.length
         ? left.map((m) => `${pad(m.start)}–${pad(m.end)}  ${m.title}${m.place ? ' · ' + m.place : ''}${m.start <= now ? '  (now)' : ''}`).join('\n')
         : 'Nothing left today';
-      todayList.replaceChildren();
+      todayList.hidden = !told.length;   // folded, what he is to be told still shows
+      todayList.replaceChildren(...told); mark();
       return;
     }
-    const out = [];
+    const out = [...told];
     if (c.error) out.push(el('div', 'today-error', c.error));
     const rows = all.map((m) => meetingRow(m, now));
     // the now line, after the last meeting that has ended
@@ -345,6 +358,7 @@
     if (lastPast >= 0) rows.splice(lastPast + 1, 0, el('div', 'now-line'));
     out.push(...rows);
     if (!all.length) out.push(el('div', 'empty', 'Nothing left today'));
+    out.push(...off.filter((x) => !isTold(x)).map(timeOffRow));
     todayList.replaceChildren(...out);
     mark();
   }
@@ -439,6 +453,7 @@
   function activate(row) {
     if (!row) return;
     if (row.dataset.meeting) { vscode.postMessage({ type: 'openMeeting', id: row.dataset.meeting }); return; }
+    if (row.dataset.timeOff) { vscode.postMessage({ type: 'openTimeOff', id: row.dataset.timeOff }); return; }
     if (row.dataset.person) { const x = JSON.parse(row.dataset.person); vscode.postMessage({ type: 'startChat', userId: x.userId, name: x.name }); return; }
     if (row.dataset.more) { if (moreAsked === null) { moreAsked = state.chats.length; vscode.postMessage({ type: 'moreChats' }); render(); } return; }
     if (row.dataset.team) { const id = row.dataset.team; saved.expanded[id] = !saved.expanded[id]; vscode.setState(saved); render(); return; }
@@ -465,6 +480,7 @@
     if (e.target.closest && e.target.closest('.needs-head')) { toggleNeeds(); return; }
     const row = e.target.closest && e.target.closest('.row');
     if (!row) return;
+    if (e.target.closest('button.seen')) { vscode.postMessage({ type: 'seeTimeOff', id: row.dataset.timeOff }); return; }
     if (e.target.closest('button.bell')) { vscode.postMessage({ type: 'bell', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.join')) { vscode.postMessage({ type: 'joinMeeting', id: row.dataset.meeting }); return; }
     if (e.target.closest('button.needs-me')) { vscode.postMessage({ type: 'needsMe', key: row.dataset.needs, at: row.dataset.at }); return; }

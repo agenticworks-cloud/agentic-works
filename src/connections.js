@@ -356,7 +356,10 @@ class Connections {
       const t = id ? tools.find((r) => r.id === id) : null;
       return t && t.doneWhen ? t.doneWhen.file : '';
     };
-    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, companyFile: { source: this.companySource(), sync: this.agenticWorks.companySync }, now: this.now() });
+    // the files whose sign-in is in VS Code's storage (note 140), as its keeper has it now
+    const { signIns } = this.agenticWorks;
+    const keptFiles = signIns ? tools.filter((t) => t.doneWhen && signIns.service.keptHere(t.doneWhen.file)).map((t) => t.doneWhen.file) : [];
+    return pageRows({ company: this.company(), shown: this.shown(), titles, answers, tools, tokenFiles: { teams: fileOf('teams'), jira: fileOf('jira') }, keptFiles, companyFile: { source: this.companySource(), sync: this.agenticWorks.companySync }, now: this.now() });
   }
 
   state() {

@@ -65,6 +65,10 @@ REPOS                              [+] [⟳]
   (`gannet.badge`), as Email's and Jira's are. His own PRs count on the PRs tab as well.
 - A click opens the PR's page in its repo's tab ([520](520-repo-tab.panel.md)), as a click in the PRs tab does *(Sean)*;
   when the tab can't show it, the PR on GitHub.
+- **On hover** a row says when the PR was opened and when it was last updated, each with its date, its time and how long
+  ago *(Sean, 2026-12-28: all but the first "are all old, can we show the date time on hovering over each PR?")*. Its
+  age was only at the end of its second line, which a narrow side bar cuts off. Built on branch `pr-dates`, from local
+  main at `adbacba62`, merged locally into main in `b8f062ac` and included in 1.1.61.
 - ↑ and ↓ move from line to line, Enter and Space do what a click does, and Tab reaches a row's ✓.
 - ⟳ reads these again too.
 

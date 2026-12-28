@@ -175,7 +175,7 @@ function activate(context, deps = {}) {
   tracker.onLeft((rows) => { mergeWatch.handle(rows); });
   const origins = createLocalOrigins({ find: handoff.findSession, onChange: () => panel.render() });
   panel = new PanelProvider({ vscode, extensionUri: context.extensionUri, tracker, handoff, merger, origins, hide });
-  const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, now, hide });
+  const repoView = createRepoView({ client, tokenFor: sync.tokenFor, tracker, panel, handoff, origins, logins: () => sync.status().logins, now, hide });
 
   context.subscriptions.push(
     out,

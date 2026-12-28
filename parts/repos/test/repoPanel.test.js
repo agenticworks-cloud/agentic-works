@@ -18,6 +18,8 @@ const { createPageFiles, commitText, pullText } = require('../src/pageFiles.js')
 const { GitHubError } = require('../src/github.js');
 const { timeLine, timeLineOf, withTime } = require('../src/frontTime.js');
 
+process.exitCode = 1;   // cleared at the end: a promise never kept would end the process quietly, as if all had passed
+
 // acme/widgets has two copies, the first in a folder named as the design's /git/widgets
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-panel-'));
 function copyAt(dir, branch) {
@@ -284,18 +286,22 @@ async function until(what, ok) {
   // its chat, for the PR drawn
   await send(p, { type: 'chat', number: 99, url: 'https://evil.example/x' });
   assert.deepStrictEqual(calls.splice(0), [['openPullChat', { repo: 'acme/widgets', number: 45, dir: WIDGETS }]]);
-  // a chat elsewhere, being opened, or not to be opened: said under the footer; a command that throws or is missing too
+  // a chat elsewhere, being opened, in front already (showing it changes nothing on screen: Sean, 2026-12-27, "clicking ask
+  // button does nothing") or not to be opened: said beside the pill; a command that throws or is missing too
+  const noteOf = async (answer) => { answers.openPullChat = async () => { if (answer instanceof Error) throw answer; return answer; }; const n = posts(p).length; await send(p, { type: 'chat' }); return posts(p).slice(n); };
   for (const [answer, text] of [[{ result: 'elsewhere', window: 'acme' }, 'Its chat is open in the acme window.'], [{ result: 'pending', window: 'acme' }, 'Its chat is being opened in the acme window.'],
-    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.'], [{ result: 'none' }, "Couldn't open its chat; see the Agents output."]]) {
-    answers.openPullChat = async () => answer;
-    const n = posts(p).length;
-    await send(p, { type: 'chat' });
-    assert.deepStrictEqual(posts(p).slice(n), [{ type: 'chatNote', text }]);
+    [{ result: 'elsewhere' }, 'Its chat is open in another window.'], [{ result: 'pending', window: '' }, 'Its chat is being opened in another window.'],
+    [{ result: 'opened', inFront: 'Token cache' }, 'Its chat is "Token cache", already in front.'],
+    [{ result: 'none' }, "Couldn't open its chat; see the Agents output."], [new Error('boom'), "Couldn't open its chat; see the Agents output."]]) {
+    assert.deepStrictEqual(await noteOf(answer), [{ type: 'chatNote', text }], text);
   }
-  answers.openPullChat = async () => { throw new Error('boom'); };
-  { const n = posts(p).length; await send(p, { type: 'chat' }); assert.deepStrictEqual(posts(p).slice(n).map((x) => x.text), ["Couldn't open its chat; see the Agents output."]); }
-  answers.openPullChat = async () => ({ result: 'opened' });
-  { const n = posts(p).length; await send(p, { type: 'chat' }); assert.strictEqual(posts(p).length, n, 'opened: nothing to say'); }
+  // opened: nothing to say, and what was said of the click before goes
+  assert.deepStrictEqual(await noteOf({ result: 'opened' }), [{ type: 'chatNote', text: '' }]);
+  for (const answer of [{ result: 'opened' }, { result: 'created' }, { result: 'opened', inFront: true }]) assert.deepStrictEqual(await noteOf(answer), [], JSON.stringify(answer));
+  // a page drawn again says nothing of it, so there is nothing to take back
+  await noteOf({ result: 'none' });
+  await send(p, { type: 'pull', number: 45 });
+  assert.deepStrictEqual(await noteOf({ result: 'opened' }), []);
   calls.length = 0;
 
   // a PR's number, as a whole number only
@@ -310,18 +316,21 @@ async function until(what, ok) {
   assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets', 'https://github.com/acme/widgets/pull/45',
     `https://github.com/acme/widgets/pulls?q=${encodeURIComponent('is:pr is:open base:main')}`]);
 
-  // ← PRs reads the list again only when the last reading is over a minute old
-  await send(p, { type: 'list' });
-  assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
-  const listView = lastView(p);
-  await send(p, { type: 'pull', number: 45 });
-  calls.length = 0;
-  await send(p, { type: 'list' });
-  assert.deepStrictEqual(calls, []);
-  assert.deepStrictEqual(lastView(p), listView);
+  // ← PRs reads the list again only when the last reading is over a minute old. The clock is moved on first: what is read
+  // within half a minute of the merge and the update above is read again anyway
   const realNow = Date.now;
-  Date.now = () => realNow() + 61000;
+  let on = 61000;
+  Date.now = () => realNow() + on;
   try {
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
+    const listView = lastView(p);
+    await send(p, { type: 'pull', number: 45 });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(lastView(p), listView);
+    on += 61000;
     await send(p, { type: 'pull', number: 45 });
     calls.length = 0;
     await send(p, { type: 'list' });
@@ -665,6 +674,13 @@ async function until(what, ok) {
     await until('settled', () => body(p).pulls[0].state.text === 'update branch');
     await wait(80);
     assert.deepStrictEqual(calls.map(([name]) => name), ['repoBases', 'repoPulls', 'repoPulls'], 'settled: not read again');
+    // what GitHub has to work out after that has its three more readings all the same
+    const since = () => calls.slice(3).filter(([name]) => name === 'repoPulls').length;
+    answers.repoPulls = async () => listOf(SETTLING);
+    await send(p, { type: 'refresh' });
+    await until('three more readings after a settled one', () => since() === 4);
+    await wait(80);
+    assert.strictEqual(since(), 4, 'counted from nought again');
     inst.dispose(); p.dispose();
 
     // never settled: three more readings, then none till the minute; the branch is settled once, as the tab opens
@@ -684,10 +700,15 @@ async function until(what, ok) {
       await until(`PR #${number} read`, () => calls.length === many);
       await wait(80);
       assert.deepStrictEqual(calls.map(([name, spec]) => `${name} ${spec.number}`), Array(many).fill(`pullPage ${number}`));
+      assert.deepStrictEqual([body(p).kind, lastView(p).want.number], ['pull', number], 'and drawn');
     };
     await pageReads(45, { tracked: null, line: SETTLING }, 4);
     await pageReads(46, { tracked: { ...pageOf({ number: 46 }).page.tracked, settling: true } }, 4);
     await pageReads(47, { line: SETTLING }, 1);   // the panel's line is settled
+    // a PR whose branch is being updated: its page says updating… until the PRs panel has seen the new head (note 530), and
+    // is read again till then. Merged, it has nothing about to change
+    await pageReads(45, { tracked: { ...pageOf({ number: 45 }).page.tracked, busy: true, busyText: 'updating…' } }, 4);
+    await pageReads(46, { state: 'MERGED', tracked: null, line: null }, 1);
 
     // back to a list that was still settling: read again, not drawn from memory, and counted again
     calls.length = 0;
@@ -727,6 +748,132 @@ async function until(what, ok) {
     assert.deepStrictEqual(calls.map(([name, spec]) => (spec.base ? `${name} ${spec.base}` : name)), ['repoBases', ...Array(4).fill('repoPulls develop')]);
     inst.dispose(); p.dispose();
     fs.rmSync(BRANCHES, { force: true });   // nothing kept for the blocks below
+  }
+
+  // an Ask slow to be answered: the first search for the chat that made a PR reads every chat of a month, some 12 s. The
+  // page says its chat is being looked for until the answer, and through a page read again meanwhile
+  {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const LOOKING = { type: 'chatNote', text: 'Looking for its chat…' };
+    const held = [];   // the Asks out: each answered by its own
+    const slow = async (o = { lookingMs: 20 }) => {
+      reset(); calls.length = 0; held.length = 0;
+      answers.openPullChat = () => new Promise((r) => { held.push(r); });
+      const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pollMs: 1e9, ...o });
+      await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 });
+      const p = rec.panels.at(-1);
+      await until('PR 45', () => body(p).kind === 'pull');
+      const n = posts(p).length;
+      return { inst, p, since: () => posts(p).slice(n).map((x) => (x.type === 'chatNote' ? x.text : `${x.view.body.kind}${x.view.want.number ? ` ${x.view.want.number}` : ''}`)) };
+    };
+    const asks = () => calls.filter(([name]) => name === 'openPullChat').map(([, spec]) => spec.number);
+
+    // said once it is slow, and taken back when the chat opens; a click meanwhile is the same Ask
+    let { inst, p, since } = await slow();
+    let asked = send(p, { type: 'chat' });
+    assert.deepStrictEqual(since(), [], 'nothing yet: most answers come at once');
+    await until('the note', () => since().length === 1);
+    assert.deepStrictEqual(posts(p).at(-1), LOOKING);
+    send(p, { type: 'chat' });   // not waited for: an Ask of its own would never be answered
+    await wait(60);
+    assert.deepStrictEqual([asks(), since()], [[45], [LOOKING.text]]);
+    held[0]({ result: 'created' });
+    await asked;
+    assert.deepStrictEqual(since(), [LOOKING.text, '']);
+    // answered, the next click is an Ask of its own; what came of it takes the note's place
+    asked = send(p, { type: 'chat' });
+    await until('the note again', () => since().length === 3);
+    held[1]({ result: 'opened', inFront: 'Token cache' });
+    await asked;
+    assert.deepStrictEqual([asks(), since().slice(2)], [[45, 45], [LOOKING.text, 'Its chat is "Token cache", already in front.']]);
+    // one answered at once has no such note, then or later
+    asked = send(p, { type: 'chat' });
+    held[2]({ result: 'elsewhere', window: 'acme' });
+    await asked;
+    await wait(60);
+    assert.deepStrictEqual(since().slice(4), ['Its chat is open in the acme window.']);
+    inst.dispose(); p.dispose();
+
+    // slow is half a second; an answer sooner than what is slow has nothing said before it
+    ({ inst, p, since } = await slow({}));
+    asked = send(p, { type: 'chat' });
+    const from = Date.now();
+    await until('the note', () => since().length === 1);
+    assert.ok(Date.now() - from >= 450, `said after ${Date.now() - from} ms`);
+    held[0]({ result: 'opened' });
+    await asked;
+    inst.dispose(); p.dispose();
+    ({ inst, p, since } = await slow({ lookingMs: 2000 }));
+    asked = send(p, { type: 'chat' });
+    await wait(30);
+    held[0]({ result: 'opened' });
+    await asked;
+    assert.deepStrictEqual(since(), []);
+    inst.dispose(); p.dispose();
+
+    // the page read again while its chat is looked for says so still; read again before it is slow, it says nothing yet
+    ({ inst, p, since } = await slow());
+    asked = send(p, { type: 'chat' });
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(since(), ['pull 45']);
+    await until('the note', () => since().length === 2);
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(since(), ['pull 45', LOOKING.text, 'pull 45', LOOKING.text]);
+    held[0]({ result: 'opened' });
+    await asked;
+    await send(p, { type: 'refresh' });
+    assert.deepStrictEqual(since().slice(4), ['', 'pull 45'], 'answered: no longer said');
+    inst.dispose(); p.dispose();
+
+    // another PR on screen by then: nothing said there, and its own Ask is one of its own; back on the first, it is said
+    ({ inst, p, since } = await slow());
+    asked = send(p, { type: 'chat' });
+    await send(p, { type: 'pull', number: 48 });
+    await wait(60);
+    assert.deepStrictEqual(since(), ['reading 48', 'pull 48']);
+    await send(p, { type: 'pull', number: 45 });
+    assert.deepStrictEqual(since().slice(2), ['reading 45', LOOKING.text, 'pull 45', LOOKING.text]);
+    await send(p, { type: 'pull', number: 48 });
+    assert.deepStrictEqual(since().slice(6), ['reading 48', 'pull 48']);
+    const second = send(p, { type: 'chat' });
+    assert.deepStrictEqual(asks(), [45, 48]);
+    const m = since().length;
+    held[0]({ result: 'none' });
+    await asked;
+    assert.deepStrictEqual(since().slice(m), [], "the first PR's answer is not said on the second");
+    send(p, { type: 'chat' });
+    assert.deepStrictEqual(asks(), [45, 48], 'nor does it end the Ask that is out there');
+    held[1]({ result: 'opened', inFront: 'Gears' });
+    await second;
+    assert.deepStrictEqual(since().slice(m), ['Its chat is "Gears", already in front.']);
+    inst.dispose(); p.dispose();
+
+    // the tab closed, or the part stopped, meanwhile: nothing more is said
+    for (const stop of ['tab', 'part']) {
+      ({ inst, p, since } = await slow());
+      asked = send(p, { type: 'chat' });
+      if (stop === 'tab') p.dispose(); else inst.dispose();
+      await wait(60);
+      held[0]({ result: 'none' });
+      await asked;
+      assert.deepStrictEqual(since(), [], stop);
+      if (stop === 'tab') inst.dispose(); else p.dispose();
+    }
+
+    // a commit's Ask as a PR's
+    ({ inst, p, since } = await slow());
+    let opened;
+    vs.commands.registerCommand('perch.openItemChat', () => new Promise((r) => { opened = r; }));
+    await send(p, { type: 'commit', sha: SHA });
+    asked = send(p, { type: 'commitChat' });
+    await until('the note', () => posts(p).at(-1).type === 'chatNote');
+    assert.deepStrictEqual(posts(p).at(-1), LOOKING);
+    opened({ result: 'opened', inFront: '4e2f9a1' });
+    await asked;
+    assert.deepStrictEqual(posts(p).at(-1), { type: 'chatNote', text: 'Its chat is "4e2f9a1", already in front.' });
+    rec.commands.delete('perch.openItemChat');
+    inst.dispose(); p.dispose();
+    fs.rmSync(BRANCHES, { force: true });
   }
 
   // ---- the tab's branch (note 521). BRANCHES is shared by every block, so a block that wants nothing kept for its repo
@@ -789,7 +936,7 @@ async function until(what, ok) {
   }
 
   // ← PRs draws the list in memory only while it is the tab's branch's: a pick cut short before its PRs came, by a PR
-  // opened from the PRs panel say, has them read then, never the other branch's drawn under its name
+  // opened from the PRs panel say, is settled and has them read then, never the other branch's drawn under its name
   {
     fs.rmSync(BRANCHES, { force: true });
     reset(); calls.length = 0;
@@ -806,7 +953,7 @@ async function until(what, ok) {
     calls.length = 0;
     await send(p, { type: 'list' });
     assert.deepStrictEqual([body(p).kind, body(p).branch, lastView(p).links.branch], ['list', 'develop', 'develop']);
-    assert.deepStrictEqual(calls, [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'develop' }]]);
+    assert.deepStrictEqual(calls, [['repoBases', { repo: 'acme/widgets', account: 'lee' }], ['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'develop' }]]);
     answer(); await tick();
     assert.strictEqual(body(p).branch, 'develop');
     assert.ok(!posts(p).some((m) => m.view.links && m.view.body.branch && m.view.links.branch !== m.view.body.branch), 'never one branch named, another shown');
@@ -857,6 +1004,10 @@ async function until(what, ok) {
     rec.opened.length = 0;
     await send(p, { type: 'github', what: 'pulls' });
     assert.deepStrictEqual(rec.opened, ['https://github.com/acme/widgets/pulls'], 'no branch: the repo\'s PRs');
+    // a PR's page needs none
+    await send(p, { type: 'pull', number: 45 });
+    assert.strictEqual(body(p).kind, 'pull');
+    await send(p, { type: 'list' });
     // a repo GitHub answers for with no default branch: still a reason to give
     gh.getRepo = async () => ({ defaultBranch: null });
     await send(p, { type: 'refresh' });
@@ -985,7 +1136,7 @@ async function until(what, ok) {
     fs.rmSync(BRANCHES, { force: true });
     reset(); calls.length = 0; ghCalls.length = 0;
     answers.repoBases = async () => ({ ok: true, bases: [{ name: 'develop', count: 12 }, { name: 'main', count: 1 }], total: 13 });
-    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages, now: o.now, isFocused: o.isFocused, holder: o.holder, copiesOpen: o.open });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, pages: o.pages, now: o.now, isFocused: o.isFocused, holder: o.holder, copiesOpen: o.open, settleMs: o.settleMs });
     await inst.open({ repo: 'acme/widgets', account: 'lee' });
     const p = rec.panels.at(-1);
     await until('develop\'s list', () => body(p).kind === 'list' && body(p).branch === 'develop');
@@ -1108,6 +1259,221 @@ async function until(what, ok) {
     await inst.open({ repo: 'acme/widgets', account: 'mina' });
     await until('mina\'s commits', () => ghCalls.some(([m, login]) => m === 'listCommits' && login === 'mina'));
     await until('drawn', () => body(p).kind === 'commits' && body(p).login === 'mina');
+    inst.dispose(); p.dispose();
+  }
+  // a merge or an update from a PR's page changes what the lists say: the PR gone from them, the others behind their
+  // branch, a commit more. So ← PRs and Commits read again after one, however fresh; after any other link, from memory
+  {
+    const { inst, p } = await onDevelop();
+    const realNow = Date.now;
+    let on = 0;   // the clock, moved on a minute before each link, so that the one before counts no more
+    Date.now = () => realNow() + on;
+    const asked = () => [calls.filter(([m]) => m === 'repoPulls').length, ghCalls.filter(([m]) => m === 'listCommits').length];
+    const askedAfter = async (kind, which) => {
+      actionKind = kind;
+      on += 61000;
+      for (const type of ['commits', 'list']) await send(p, { type });
+      await send(p, { type: 'pull', number: 45 });
+      await send(p, { type: 'act', which });
+      calls.length = ghCalls.length = 0;
+      for (const type of ['list', 'commits']) { await send(p, { type }); assert.strictEqual(body(p).kind, type === 'list' ? 'list' : 'commits'); }
+      return asked();
+    };
+    for (const [kind, which, again] of [['merge', 'action', 1], ['update', 'action', 1], ['prompt', 'action', 0], ['open', 'action', 0], ['merge', 'extra', 0]]) {
+      assert.deepStrictEqual(await askedAfter(kind, which), [again, again], `${kind}, ${which}`);
+    }
+
+    // gone back to a list, or on to another PR, while it merges: what the tab shows by then is read again once it is over.
+    // `back` answers what is read then, after `m`, a message of the page's or anything else done, came while the link ran
+    actionKind = 'merge';
+    const back = async (m, q = p) => {
+      on += 61000;
+      await send(q, { type: 'list' });
+      await send(q, { type: 'pull', number: 45 });
+      let finish;
+      answers.pullAct = () => new Promise((r) => { finish = r; });
+      const merging = send(q, { type: 'act', which: 'action' });
+      await until('the merge', () => !!finish);
+      await (typeof m === 'function' ? m() : send(q, m));
+      calls.length = ghCalls.length = 0;
+      const merged = { ...PULLS, total: 1, pulls: [PULLS.pulls[0]] };
+      answers.repoPulls = async () => merged;
+      finish(true);
+      await merging;
+      return calls.map(([name, spec]) => [name, spec.number]).concat(ghCalls.filter(([name]) => ['listCommits', 'getCommit'].includes(name)).map(([name]) => [name]));
+    };
+    assert.deepStrictEqual(await back({ type: 'list' }), [['repoPulls', undefined]]);
+    assert.deepStrictEqual([body(p).kind, body(p).pulls.map((x) => x.number)], ['list', [48]], 'the merged PR is gone');
+    assert.deepStrictEqual(await back({ type: 'commits' }), [['listCommits']]);
+    assert.deepStrictEqual(await back({ type: 'pull', number: 48 }), [['pullPage', 48]]);
+    // a commit's page too: one the merge brought to the branch says from then on which PR it came with
+    assert.deepStrictEqual(await back({ type: 'commit', sha: SHA }), [['getCommit']]);
+    // its dialog left open for over a minute: a list read meanwhile, however fresh, is one of before the merge
+    await back(async () => {
+      on += 61000;
+      answers.repoPulls = async () => PULLS;
+      await send(p, { type: 'list' });
+      await send(p, { type: 'commit', sha: SHA });
+    });
+    calls.length = 0;
+    await send(p, { type: 'list' });
+    assert.deepStrictEqual([asked()[0], body(p).pulls.map((x) => x.number)], [1, [48]]);
+    // a link that fails, or whose command went with the PRs part: over all the same, and the PR is read again
+    for (const how of ['fails', 'gone']) {
+      await send(p, { type: 'pull', number: 45 });
+      if (how === 'fails') answers.pullAct = async () => { throw new Error('boom'); }; else rec.commands.delete('kestrel.pullAct');
+      const drawn = posts(p).length;
+      calls.length = 0;
+      await send(p, { type: 'act', which: 'action' });
+      assert.deepStrictEqual([posts(p).slice(drawn).map((x) => x.view.body.busy), calls.at(-1)], [['merging…', null], ['pullPage', { repo: 'acme/widgets', number: 45, account: 'lee' }]], how);
+      prsPart(true);
+    }
+    // a list asked while it merged, its answer the last to come, is not what the tab shows
+    const lists = [];
+    answers.repoPulls = () => new Promise((r) => { lists.push(r); });
+    await send(p, { type: 'pull', number: 45 });
+    let finish;
+    answers.pullAct = () => new Promise((r) => { finish = r; });
+    const merging = send(p, { type: 'act', which: 'action' });
+    await until('the merge', () => !!finish);
+    const early = send(p, { type: 'list' });   // within half a minute of the merge before, so it is asked
+    await until('a list asked while it merges', () => lists.length === 1);
+    finish(true);
+    await until('one asked once it is over', () => lists.length === 2);
+    lists[1]({ ...PULLS, total: 1, pulls: [PULLS.pulls[0]] });
+    await merging;
+    lists[0](PULLS);
+    await early;
+    assert.deepStrictEqual(body(p).pulls.map((x) => x.number), [48]);
+    answers.repoPulls = async () => PULLS;
+
+    // one link at a time: while it merges a second click is none, and the tab, shown again over a minute after its
+    // reading, is not read; the page left and come back to says merging… still, another PR's does not
+    assert.deepStrictEqual(await back(async () => {
+      calls.length = 0;
+      for (const which of ['action', 'extra']) send(p, { type: 'act', which });
+      on += 61000;
+      p._setVisible(false); p._setVisible(true); await tick();
+      assert.deepStrictEqual(calls, []);
+      for (const [number, busy] of [[48, null], [45, 'merging…']]) {
+        await send(p, { type: 'pull', number });
+        assert.deepStrictEqual([body(p).page.number, body(p).busy], [number, busy]);
+      }
+    }), [['pullPage', 45]]);
+    assert.strictEqual(body(p).busy, null);
+    // closed while it merges, the tab or its window: nothing is read any more
+    for (const close of [(t) => t.p.dispose(), (t) => t.inst.dispose()]) {
+      const t = await onDevelop();
+      assert.deepStrictEqual(await back(() => close(t), t.p), []);
+      t.inst.dispose(); t.p.dispose();
+    }
+    // any other link: the PR's own page is read again, not drawn for the click, and nothing once the tab has moved on
+    actionKind = 'prompt';
+    assert.deepStrictEqual(await back(() => assert.deepStrictEqual(posts(p).slice(-2).map((x) => x.view.body.kind), ['reading', 'pull'])), [['pullPage', 45]]);
+    for (const m of [{ type: 'pull', number: 48 }, { type: 'list' }, { type: 'commits' }]) assert.deepStrictEqual(await back(m), [], m.type);
+    actionKind = 'merge';
+
+    // ⟳ and a pick settle the tab's branch. Cut short there, by a page opened or by the reading once a merge is over, they
+    // leave it to the next list or commits, never drawn from memory then: a branch gone from GitHub is said to be. The
+    // page itself is of no branch, and is read at once
+    const MISSING = { kind: 'missing', branch: 'develop' }, again = { type: 'refresh' }, list = { type: 'list' }, pr = { type: 'pull', number: 45 };
+    const start = async (name) => { resetGh(); await send(p, { type: 'branch', name }); };
+    const stopped = async (m) => {   // m's reading, stopped where it settles, develop gone by then; answers what lets it go on
+      gh.hasBranch = async (owner, repo, name) => name === 'main';
+      const { repoBases } = answers;
+      let answer;
+      answers.repoBases = () => new Promise((r) => { answer = () => r(repoBases()); });
+      const late = send(p, m);
+      await until('the branch being settled', () => answer);
+      answers.repoBases = repoBases;
+      return async () => { answer(); await late; };
+    };
+    for (const [m, from] of [[again, 'develop'], [{ type: 'branch', name: 'develop' }, 'main']]) {
+      await start(from);
+      let goOn = await stopped(m);
+      calls.length = ghCalls.length = 0;
+      await send(p, pr); await send(p, { type: 'commit', sha: SHA });
+      assert.deepStrictEqual([...calls, ...ghCalls].map(([name]) => name), ['pullPage', 'getCommit', 'commitPulls'], `${m.type}, then a PR's page and a commit's`);
+      await send(p, list);
+      assert.deepStrictEqual(body(p), MISSING, `${m.type}, then ← PRs`);
+      await goOn();
+      await start(from);
+      await back(async () => { await send(p, list); goOn = await stopped(m); });
+      assert.deepStrictEqual(body(p), MISSING, `${m.type}, then the merge over`);
+      await goOn();
+      assert.deepStrictEqual(body(p), MISSING);
+    }
+    on += 61000;   // so that the list is one to draw from memory, but for its branch
+    await start('develop');
+    await send(p, pr);
+    const goOn = await stopped(again);
+    await send(p, list);
+    assert.deepStrictEqual(body(p), MISSING, '⟳ on a PR, then ← PRs');
+    await goOn();
+    Date.now = realNow;
+    inst.dispose(); p.dispose();
+  }
+  // GitHub shows a merge or an update a moment late: the updated branch's new head, the merge state of the PRs left. For
+  // half a minute after one, three settleMs, a list in view is read again every settleMs, also one that could not be read
+  // and however often ⟳ is pressed, and none read within it is drawn from memory, then or later. What GitHub is still
+  // working out at its end has its three tries from then on. A page is read once
+  {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const realNow = Date.now;
+    let at = realNow(), takes = 0;   // the clock, which only moves by hand and by what a list's reading takes
+    Date.now = () => at;
+    const { inst, p } = await onDevelop({ settleMs: 20 });   // so the half minute is 60 of the clock's
+    let says = () => PULLS;
+    answers.repoPulls = async () => { at += takes; return says(); };
+    gh.listCommits = async () => { at += takes; return COMMITS; };
+    const list = { type: 'list' }, commits = { type: 'commits' }, commit = { type: 'commit', sha: SHA }, again = { type: 'refresh' };
+    const asks = { list: 'repoPulls', commits: 'listCommits', act: 'pullPage', commit: 'getCommit' };   // what each reads
+    // `ms`, messages of the page's one after another, have the first's view read `many` times in all, and no more
+    const readOn = async (ms, many, what) => {
+      const reads = () => [...calls, ...ghCalls].filter(([name]) => name === asks[ms[0].type]).length;
+      calls.length = ghCalls.length = 0;
+      for (const m of ms) await send(p, m);
+      await until(`${what}: ${many} readings`, () => reads() >= many);
+      await wait(60);
+      assert.strictEqual(reads(), many, what);
+    };
+    // the link pressed on #45's page, over at once: the half minute starts, in which each list's reading takes `each`
+    const acted = async (each, kind = 'merge') => {
+      actionKind = kind;
+      at += 61000; takes = 0; says = () => PULLS;
+      await send(p, list); await send(p, { type: 'pull', number: 45 });
+      await readOn([{ type: 'act', which: 'action' }], 1, `the PR's page after the ${kind}`);
+      takes = each;
+    };
+    const GEARS = PULLS.pulls[0], late = { ...PULLS, pulls: [{ ...GEARS, state: { text: 'update branch', dot: 'red' } }] };
+    for (const kind of ['update', 'merge']) {
+      await acted(20, kind);
+      await readOn([commit], 1, `a commit's page after the ${kind}`);
+      const answered = [{ ok: false, error: { kind: 'other', message: 'x' } }, PULLS, late];
+      says = () => answered.shift();
+      await readOn([list], 3, `the list after the ${kind}`);
+      assert.deepStrictEqual(body(p).pulls, late.pulls, `${kind}: what GitHub shows by then`);
+      await readOn([list], 0, `${kind}: that one drawn from memory`);
+    }
+    await acted(1);
+    at += 58;
+    await readOn([commits], 2, 'Commits in the last moment of it');
+    await readOn([commits], 0, 'those drawn from memory');
+    await acted(0);
+    await readOn([list, commit], 1, 'the list left before it is read again');
+    at += 60;
+    await send(p, commit);
+    await readOn([list], 1, 'gone back to once the half minute is over, from a page read since');
+    await readOn([list], 0, 'then drawn from memory');
+    await acted(5);
+    const over = at;
+    says = () => (at < over + 30 ? PULLS : late);
+    await readOn([list, again, again, again], 12, '⟳ pressed meanwhile uses no reading up');
+    assert.deepStrictEqual(body(p).pulls, late.pulls);
+    await acted(20);
+    says = () => ({ ...PULLS, pulls: [{ ...GEARS, state: { text: 'waiting for GitHub', dot: 'running', settling: true } }] });
+    await readOn([list], 6, 'waiting for GitHub: the half minute, then three times more');
+    Date.now = realNow;
     inst.dispose(); p.dispose();
   }
   // old readings: a stale minute reads again
@@ -1935,6 +2301,21 @@ async function until(what, ok) {
         [[TOOLS2, 'reading', undefined], [TOOLS2, 'permissions', TOOLS2]], JSON.stringify(late));
     }
 
+    // a merge over by the time the tab shows a copy's switches, or its Search: neither is read again for it, which would
+    // cut short a switch being changed
+    actionKind = 'merge';
+    for (const type of ['search', 'permissions']) {
+      await send(p, { type: 'pull', number: 45 });
+      let finish;
+      answers.pullAct = () => new Promise((r) => { finish = r; });
+      const merging = send(p, { type: 'act', which: 'action' });
+      await until('the merge', () => !!finish);
+      await send(p, { type });
+      before = asked.length; drawn = posts(p).length;
+      finish(true); await merging;
+      assert.deepStrictEqual([body(p).kind, asked.length, posts(p).length], [type, before, drawn]);
+    }
+
     // a switch clicked on a page not yet drawn again since the tab moved on, to another copy or another view: the
     // change is the copy's whose page it was, and what the tab moved to is still drawn once read
     holdNext();
@@ -2341,6 +2722,21 @@ async function until(what, ok) {
       assert.deepStrictEqual(calls.splice(0), [['repoPulls', { repo: 'acme/widgets', account: 'lee', base: 'main' }]]);
     } finally { Date.now = realNow; }
 
+    // ← PRs after a merge, the list under a minute old: that list, with when, then the new one
+    let later = 61000;   // the time the list before was read
+    Date.now = () => realNow() + later;
+    actionKind = 'merge';
+    await send(t3, { type: 'pull', number: 48 });
+    await send(t3, { type: 'act', which: 'action' });
+    const afterMerge = send(t3, { type: 'list' });
+    await until('the reading', () => pulls.asked() === 1);
+    assert.deepStrictEqual(shown(t3).at(-1), { links: { shown: 'prs', branch: 'main', choices: ON_MAIN },
+      body: { kind: 'list', pulls: [P48], total: 1, login: 'lee', branch: 'main', kept: { at: lists.get('lee', 'acme/widgets', 'main').at } } });
+    pulls.release({ ok: true, total: 0, pulls: [] });
+    await afterMerge;
+    assert.deepStrictEqual(body(t3), { kind: 'list', pulls: [], total: 0, login: 'lee', branch: 'main' });
+    later += 61000;   // from here on a list is drawn from memory again
+
     // a branch picked: the list kept for it, while it is read, under the chooser the tab has
     assert.strictEqual(lists.set('lee', 'acme/widgets', 'develop', { pulls: [P45], total: 1, at: DAY_BEFORE, choices: [{ name: 'develop', count: 5 }] }), true);
     const picking = send(t3, { type: 'branch', name: 'develop' });
@@ -2373,6 +2769,7 @@ async function until(what, ok) {
     assert.strictEqual(body(t3).kind, 'pull');
     resetGh();
     answers.pullPage = async (spec) => pageOf(spec);
+    Date.now = realNow;
     t3.dispose();
     fs.rmSync(BRANCHES, { force: true });   // the pick, kept for the repo
 
@@ -2753,4 +3150,5 @@ async function until(what, ok) {
 
   fs.rmSync(root, { recursive: true, force: true });
   console.log('REPO PANEL OK');
+  process.exitCode = 0;   // it got here: the 1 set at the top is cleared
 })().catch((e) => { console.error(e); process.exit(1); });

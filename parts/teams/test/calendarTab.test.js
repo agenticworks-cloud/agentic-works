@@ -8,6 +8,7 @@ const { install, memento, secrets } = require('./vscodeStub');
 const { inTabs } = require('../../../test/oneTabPerKind');
 const { ui, vscode } = install();
 const { createCalendarTab, VIEW_TYPE } = require('../src/calendarTab');
+const { createTimeOffNews } = require('../src/timeOffNews');
 const ext = require('../src/extension');
 
 const TITLE = 'Calendar\u2064';   // the kind, and a character that shows as nothing: a title of its own (savedTabs.js)
@@ -48,7 +49,7 @@ function tabWith(o = {}) {
 }
 const show = async (panel, view, start) => { panel.webview._receive({ type: 'show', view, start }); await settle(); };
 
-test.afterEach(() => { for (const p of ui.panels) p.dispose(); for (const t of made.splice(0)) t.dispose(); for (const h of running.splice(0)) h.api.dispose(); });
+test.afterEach(() => { delete ui.config['teams.calendar.remind']; for (const p of ui.panels) p.dispose(); for (const t of made.splice(0)) t.dispose(); for (const h of running.splice(0)) h.api.dispose(); });
 
 test('open twice gives one panel; Week ↗ reveals it', async () => {
   const { tab } = tabWith();
@@ -79,21 +80,23 @@ test('open twice gives one panel; Week ↗ reveals it', async () => {
   assert.deepStrictEqual([calendarPanels().length, calendarPanels()[0].revealed], [1, 2], 'and so does Week ↗ again');
 });
 
-test('show reads its range: a week Mon–Sun, a month its Sunday-started weeks', async () => {
+test('show reads its range: a week from its Sunday to its Saturday, a month the weeks that cover it', async () => {
   const h = tabWith(); h.tab.open(); const [panel] = calendarPanels();
   panel.webview._receive({ type: 'ready' }); await settle();
   assert.deepStrictEqual(h.reads, [], 'ready alone reads nothing: the page says what it shows');
-  await show(panel, 'week', '2026-12-14');
-  assert.deepStrictEqual(h.reads.at(-1), [local(14).getTime(), local(21).getTime()], 'Monday to the next Monday');
-  assert.deepStrictEqual(lastMeetings(panel), { type: 'meetings', view: 'week', start: '2026-12-14', now: NOW, error: null, signedIn: true, create: null,
+  await show(panel, 'week', '2026-12-13');
+  assert.deepStrictEqual(h.reads.at(-1), [local(13).getTime(), local(20).getTime()], 'Sunday to the next Sunday');
+  assert.deepStrictEqual(lastMeetings(panel), { type: 'meetings', view: 'week', start: '2026-12-13', now: NOW, error: null, signedIn: true, create: null,
     meetings: [{ id: 'okr', title: 'OKR weekly review', start: local(17, 10).getTime(), end: local(17, 10, 30).getTime(), allDay: false, day: null,
       place: 'Room 4B', online: true, organizer: 'Bo Example', response: 'accepted', joinable: true, bell: null }] }, 'no joinUrl or webLink: the host keeps them');
-  await show(panel, 'week', '2026-12-20');
-  assert.deepStrictEqual(h.reads.at(-1), [local(14).getTime(), local(21).getTime()], "a Sunday's week is the Monday before");
+  await show(panel, 'week', '2026-12-26');
+  assert.deepStrictEqual(h.reads.at(-1), [local(20).getTime(), local(27).getTime()], "a Saturday's week is the one it ends");
   await show(panel, 'month', '2026-12-01');
   assert.deepStrictEqual(h.reads.at(-1), [local(29, 0, 0, 10).getTime(), local(3, 0, 0, 0, 2027).getTime()], 'Sun Nov 29 to the Sunday after Sat Jan 2');
   await show(panel, 'month', '2026-02-01');
   assert.deepStrictEqual(h.reads.at(-1), [local(1, 0, 0, 1).getTime(), local(1, 0, 0, 2).getTime()], 'February 2026 is four whole weeks');
+  await show(panel, 'month', '2026-08-20');
+  assert.deepStrictEqual(h.reads.at(-1), [local(26, 0, 0, 6).getTime(), local(6, 0, 0, 8).getTime()], 'by any day of it: August 2026, from the Sunday before its 1st, a Saturday');
   const n = h.reads.length;
   await show(panel, 'day', '2026-12-17'); await show(panel, 'week', 'soon');
   assert.strictEqual(h.reads.length, n, 'nothing read for a view or a date it does not know');
@@ -188,8 +191,8 @@ test('sign out closes it; restored while signed out it reads nothing', async () 
 
 // ---- the tab among VS Code's own: one at a time, and back by itself after the extensions restart (note 320)
 {
-  const THIS_WEEK = { view: 'week', start: '2026-12-14' }, NOVEMBER = { view: 'month', start: '2026-11-01' };
-  const READ_THIS_WEEK = [local(14).getTime(), local(21).getTime()], READ_NOVEMBER = [local(1, 0, 0, 10).getTime(), local(6).getTime()];
+  const THIS_WEEK = { view: 'week', start: '2026-12-13' }, NOVEMBER = { view: 'month', start: '2026-11-01' };
+  const READ_THIS_WEEK = [local(13).getTime(), local(20).getTime()], READ_NOVEMBER = [local(1, 0, 0, 10).getTime(), local(6).getTime()];
   const inWindow = new Map();   // what its pages wrote down there, by their tabs' titles
   const attribute = (panel, name) => (new RegExp(`<body[^>]* data-${name}="([^"]*)"`).exec(panel.webview.html) || [])[1];
   /** What calendar.js and keptPage.js do as the page goes to a range: keep it in its tab, write it down, and tell the host. */
@@ -379,9 +382,9 @@ test('a sign-in reads the tab once, also when it changes the calendar access', a
   const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: 'Chat.ReadWrite User.Read' }) }); ui.resolveSidebar(); await settle();
   await ui.commands['chirp.openCalendar']();
   const [panel] = calendarPanels();
-  await show(panel, 'week', '2026-12-14');
+  await show(panel, 'week', '2026-12-13');
   assert.strictEqual(h.api.calendar.now(), 'noAccess');
-  const weekReads = () => calReads(h).filter((c) => c.path.includes('startDateTime=' + local(14).toISOString())).length;
+  const weekReads = () => calReads(h).filter((c) => c.path.includes('startDateTime=' + local(13).toISOString())).length;
   const posts = () => panel.webview.posted.filter((m) => m.type === 'meetings').length;
   const [reads, posted] = [weekReads(), posts()];
   // a sign-in again (the sign-in settings changed: another token file), now holding the calendar
@@ -484,17 +487,21 @@ test("Time off: looked at as the tab opens, and the meetings don't wait for it; 
   signedIn = false; panel.webview._receive({ type: 'refresh' }); await settle(); assert.deepStrictEqual(looks, [[]]);
 });
 
+const iconBadge = () => ui.treeViews['chirp.badge'].badge;
 const DAY_OFF = { id: '7', type: 'Vacation', from: '2026-12-18', to: '2026-12-18', status: 'approved', said: '' };
-/** The tab over a company's program that has DAY_OFF, its entry in the calendar of `who`; scp: what the sign-in may do. */
-async function timeOffTab({ who = 'me', scp = 'Calendars.ReadWrite' } = {}) {
+/** The tab over a company's program that has DAY_OFF, its entry in the calendar of `who`; scp: what the sign-in may do;
+ *  page: the company's own page for asking. */
+async function timeOffTab({ who = 'me', scp = 'Calendars.ReadWrite', page } = {}) {
   const asked = [], state = memento(); await state.update('chirp.timeOff.blocks', { 7: { event: 'away', who, from: DAY_OFF.from, to: DAY_OFF.to, allDay: true, at: 0 } });
   const answers = { kept: () => ({ ok: true, holidays: [{ year: 2026, url: 'https://hr.example.com/2026', locations: [] }], fresh: true, signedIn: true }), list: () => ({ ok: true, requests: [DAY_OFF] }),
     request: () => ({ ok: true, id: '8', done: 'Filed: 8.' }), cancel: () => ({ ok: true, line: 'Cancel it.', done: 'Cancelled.' }) };
-  const none = { value: undefined, onDidChange: () => ({ dispose() {} }), dispose() {} }, program = { name: 'Acme HR', ask: async (q) => { asked.push(q.confirm ? `${q.ask}: ${q.confirm}` : q.ask); return answers[q.ask](q); } };
-  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: `Chat.ReadWrite User.Read ${scp}` }), state, services: { use: (n) => (n === 'timeOff' ? { ...none, value: program } : none), offer: () => ({ dispose() {} }) } });
-  ui.resolveSidebar(); await settle(); await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); panel.webview._receive({ type: 'ready' }); await show(panel, 'week', '2026-12-14'); await settle(40);
+  const none = { value: undefined, onDidChange: () => ({ dispose() {} }), dispose() {} }, program = { name: 'Acme HR', page, ask: async (q) => { asked.push(q.confirm ? `${q.ask}: ${q.confirm}` : q.ask); return answers[q.ask](q); } };
+  let heard = null; const service = { ...none, value: program, onDidChange: (fn) => { heard = fn; return { dispose() {} }; } };
+  const h = host({ accessToken: JWT({ oid: 'me', tid: 'tid', scp: `Chat.ReadWrite User.Read ${scp}` }), state, services: { use: (n) => (n === 'timeOff' ? service : none), offer: () => ({ dispose() {} }) } });
+  ui.resolveSidebar(); await settle(); await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels(); panel.webview._receive({ type: 'ready' }); await show(panel, 'week', '2026-12-13'); await settle(40);
   const answering = async (yes, m) => { const was = vscode.window.showWarningMessage; vscode.window.showWarningMessage = async (text, ...more) => { was(text); return yes ? more.at(-1) : undefined; }; try { panel.webview._receive(m); await settle(40); } finally { vscode.window.showWarningMessage = was; } };
-  return { h, asked, answers, answering, last: (type) => panel.webview.posted.filter((m) => m.type === type).at(-1), deleted: () => h.fetch.calls.filter((c) => c.method === 'DELETE').map((c) => c.path) };
+  return { h, asked, answers, answering, last: (type) => panel.webview.posted.filter((m) => m.type === type).at(-1), deleted: () => h.fetch.calls.filter((c) => c.method === 'DELETE').map((c) => c.path),
+    withdraw: () => { service.value = undefined; heard(); } };   // the company file names a program no more
 }
 
 test("Time off: no box for Outlook in a sign-in that only reads; a year's document opens in the browser", async () => {
@@ -502,10 +509,16 @@ test("Time off: no box for Outlook in a sign-in that only reads; a year's docume
   await answering(true, { type: 'holidayDocument', year: 2026 }); assert.strictEqual(ui.opened.at(-1), 'https://hr.example.com/2026');
 });
 
+test("Time off: the company's own page, where the program comes with one, opens in the browser, and his days off show as ever", async () => {
+  const page = 'https://hr.example.com/time-off?form=1&new=2', { last, answering } = await timeOffTab({ page });
+  assert.deepStrictEqual([last('timeOff').page, last('timeOff').requests.length], [true, 1]);
+  await answering(true, { type: 'timeOffPage' }); assert.strictEqual(ui.opened.at(-1), page);
+});
+
 test('Time off: with his entry made, the tab and Today are read again, and he is told what was filed', async () => {
-  const { h, answering } = await timeOffTab(), reads = () => [14, 17].map((day) => calReads(h).filter((c) => c.path.includes('startDateTime=' + local(day).toISOString())).length), before = reads();
+  const { h, answering } = await timeOffTab(), reads = () => [13, 17].map((day) => calReads(h).filter((c) => c.path.includes('startDateTime=' + local(day).toISOString())).length), before = reads();
   await answering(true, { type: 'timeOffSubmit', n: 1, request: { from: '2026-12-16', to: '2026-12-16', kind: 'Vacation', message: '', hours: null }, confirm: 'One day.', block: { zone: 'UTC' } });
-  assert.deepStrictEqual([h.made.length, reads(), ui.infos.at(-1)], [1, before.map((n) => n + 1), 'Filed: 8.']);
+  assert.deepStrictEqual([h.made.length, reads(), ui.infos.at(-1)], [1, before.map((n) => n + 1), "Filed, waiting for approval. You'll be told."]);
 });
 
 test("Time off: an entry in this account's calendar goes with its request; one in another's is left, and he is told", async () => {
@@ -587,13 +600,101 @@ function host(o = {}) {
   writeToken(o.accessToken || 'a');
   Object.assign(ui.config, { 'teams.signIn.method': 'auto', 'teams.signIn.tokenFile': tokenFile, 'teams.agentFiles': true, 'teams.signIn.clientId': '', 'teams.signIn.tenant': '' });
   ui.focused = true;
-  const h = { refuse: false, writeToken };
+  const h = { refuse: false, writeToken, now: NOW };
   const fetch = graph(h), timers = fakeTimers();
   const context = { extensionUri: { fsPath: path.join(__dirname, '..') }, globalState: o.state || memento(), workspaceState: memento(), subscriptions: [], ...(o.services ? { services: o.services } : {}) };
   const api = ext.activate(context, { fetch, cacheDir: path.join(dir, 'cache'), downloadsDir: path.join(dir, 'Downloads'), tempDir: path.join(dir, 'tmp'),
     watchFile: () => {}, unwatchFile: () => {}, secrets: secrets(), sleep: async () => {}, clientId: 'cid', configDir: path.join(dir, 'config'),
-    now: () => NOW, setTimeout: timers.set, clearTimeout: timers.clear, handOverMs: o.handOverMs });
-  Object.assign(h, { api, fetch, timers });
+    now: () => h.now, setTimeout: timers.set, clearTimeout: timers.clear, handOverMs: o.handOverMs });
+  Object.assign(h, { api, fetch, timers, dir });
   running.push(h);
   return h;
 }
+
+test('opened at a day: the page is sent there once it is up, and again only until it shows that day', async () => {
+  const { tab } = tabWith(), sent = (p) => p.webview.posted.filter((m) => m.type === 'goTo').map((m) => m.day);
+  tab.open('2026-12-30'); const [panel] = calendarPanels();
+  panel.webview._receive({ type: 'ready' }); assert.deepStrictEqual(sent(panel), ['2026-12-30', '2026-12-30'], 'a page still loading heard nothing of the first');
+  await show(panel, 'week', '2027-01-10'); panel.webview._receive({ type: 'ready' }); assert.strictEqual(sent(panel).length, 3, 'it shows a later week still');
+  await show(panel, 'week', '2026-12-13'); panel.webview._receive({ type: 'ready' }); assert.strictEqual(sent(panel).length, 4, 'or an earlier one');
+  await show(panel, 'week', '2026-12-27'); const n = sent(panel).length; panel.webview._receive({ type: 'ready' }); await settle(); assert.strictEqual(sent(panel).length, n, 'there: a reload of the page stays where he goes next');
+  tab.open('2027-01-15'); assert.deepStrictEqual([sent(panel).slice(n), calendarPanels().length], [['2027-01-15'], 1]);
+  tab.open(); panel.webview._receive({ type: 'ready' }); await settle(); assert.strictEqual(sent(panel).length, n + 1, 'opened with no day: left where it is');
+});
+
+test('Time off, told what came of it: Submit, then approved with the calendar closed; the line opens its day and is gone', async () => {
+  ui.config['teams.calendar.remind'] = false;   // only the meetings' reminders: this isn't one
+  const { h, answers, answering, asked } = await timeOffTab(), day = { ...DAY_OFF, id: '8', from: '2026-12-30', to: '2026-12-30', status: 'pending' };
+  const view = ui.resolveSidebar(); await settle();
+  const lines = () => { const c = view.webview.posted.filter((m) => m.type === 'state').at(-1).calendar; return c.timeOff.map((r) => [r.id, r.state, r.text]); };
+  answers.list = () => ({ ok: true, requests: [DAY_OFF, day] });
+  await answering(true, { type: 'timeOffSubmit', n: 1, request: { from: day.from, to: day.to, kind: 'Vacation', message: '', hours: null }, confirm: 'One day.', block: null }); await settle(150);
+  assert.deepStrictEqual(lines(), [['8', 'waiting', 'Time off Dec 30']]);
+  for (const p of ui.panels) p.dispose();
+  answers.list = () => ({ ok: true, requests: [DAY_OFF, { ...day, status: 'approved' }] }); const n = asked.length;
+  await h.api.timeOff.check(); await settle(150);
+  assert.deepStrictEqual([asked.slice(n), lines(), iconBadge()], [['kept', 'list'], [['8', 'approved', 'Time off Dec 30']], { value: 1, tooltip: 'Time off Dec 30 approved' }]);
+  view.webview._receive({ type: 'openTimeOff', id: '8' }); await settle(150); const [panel] = calendarPanels();
+  assert.deepStrictEqual([panel.webview.posted.filter((m) => m.type === 'goTo').map((m) => m.day), lines(), iconBadge().value], [['2026-12-30'], [], 0]);
+  await ui.commands['chirp.signOut'](); await settle(); assert.deepStrictEqual(lines(), []);
+});
+
+test('Time off, not approved: × takes the line and the badge, and the day stays in the calendar until dropped there', async () => {
+  ui.config['teams.calendar.remind'] = false;   // only the meetings' reminders: this isn't one
+  const { h, answers, last, answering } = await timeOffTab(), day = { ...DAY_OFF, id: '8', from: '2026-12-16', to: '2026-12-16', status: 'pending' };
+  const later = h.api.timeOff.news, view = ui.resolveSidebar(); await settle();
+  answers.list = () => ({ ok: true, requests: [DAY_OFF, { ...day, from: '2026-12-30', to: '2026-12-30' }] }); await answering(true, { type: 'refresh' });
+  h.now += 11 * 60000; answers.list = () => ({ ok: true, requests: [DAY_OFF] }); await answering(true, { type: 'refresh' }); await settle(150);
+  assert.deepStrictEqual([later.rows().map((r) => r.state), last('timeOff').requests.map((r) => r.status), iconBadge().value], [['refused'], ['approved', 'refused'], 1]);
+  view.webview._receive({ type: 'seeTimeOff', id: '8' }); await settle(150);
+  assert.deepStrictEqual([later.rows(), last('timeOff').requests.map((r) => r.status), iconBadge().value], [[], ['approved', 'refused'], 0]);
+  await answering(true, { type: 'timeOffDrop', id: '8' }); await settle(150); assert.deepStrictEqual(last('timeOff').requests.map((r) => r.status), ['approved']);
+});
+
+const WAITS = { ...DAY_OFF, id: '8', from: '2026-12-30', to: '2026-12-30', status: 'pending' };
+test("Time off: with the company's program gone, no access to the calendar or Teams signed out, nothing is told", async () => {
+  ui.config['teams.calendar.remind'] = false;   // only the meetings' reminders: this isn't one
+  for (const [what, end] of [['program', (t) => t.withdraw()], ['access', (t) => { t.h.refuse = true; return t.h.api.refresh(); }], ['signed out', () => ui.commands['chirp.signOut']()]]) {
+    const t = await timeOffTab(), view = ui.resolveSidebar(); await settle();
+    const told = () => [view.webview.posted.filter((m) => m.type === 'state').at(-1).calendar.timeOff.map((r) => r.state), iconBadge().value];
+    for (const r of [WAITS, { ...WAITS, status: 'approved' }]) { t.answers.list = () => ({ ok: true, requests: [DAY_OFF, r] }); await t.answering(true, { type: 'refresh' }); }
+    await settle(150); assert.deepStrictEqual(told(), [['approved'], 1], what);
+    await end(t); await settle(); assert.deepStrictEqual(told(), [[], 0], what);
+    for (const p of ui.panels) p.dispose(); t.h.api.dispose(); running.splice(running.indexOf(t.h), 1);
+  }
+});
+
+test('Time off: what another window reads shows in the calendar open in this one, which asks nothing', async () => {
+  const { h, asked, answers, last, answering } = await timeOffTab(); answers.list = () => ({ ok: true, requests: [DAY_OFF, WAITS] }); await answering(true, { type: 'refresh' }); await settle(150);
+  const other = createTimeOffNews({ dir: path.join(h.dir, 'config', 'teams', 'timeOff'), now: () => h.now, on: () => true, name: () => 'Acme HR', timers: { setInterval() {}, clearInterval() {} },
+    check: async () => {}, companion: { has: async () => false }, onBadge() {}, changed() {} }), n = asked.length;
+  try {
+    assert.strictEqual(last('timeOff').requests.at(-1).status, 'pending'); other.took([{ ...WAITS, status: 'approved' }]); await settle(200);
+    assert.deepStrictEqual([last('timeOff').requests.map((r) => [r.id, r.status]), asked.length], [[['7', 'approved'], ['8', 'approved']], n]);
+  } finally { other.stop(); }
+});
+
+test('Time off: the program is asked while a request waits, and no more once Teams is switched off', async () => {
+  const { h, asked, answers, answering } = await timeOffTab(); answers.list = () => ({ ok: true, requests: [DAY_OFF, WAITS] }); await answering(true, { type: 'refresh' }); const n = asked.length;
+  h.now += 61 * 60000; await h.api.timeOff.news.tick(); assert.deepStrictEqual(asked.slice(n), ['kept', 'list']);
+  h.api.dispose(); running.splice(running.indexOf(h), 1); h.now += 61 * 60000; await h.api.timeOff.news.tick(); assert.strictEqual(asked.length, n + 2);
+});
+
+test("Time off: the notice after Submit has Open Calendar, which shows the request's day", async () => {
+  const { answering } = await timeOffTab(), buttons = []; for (const p of ui.panels) p.webview.posted.length = 0;
+  ui.answerInfo = (m, items) => { buttons.push(items); return items[0]; };
+  try { await answering(true, { type: 'timeOffSubmit', n: 1, request: { from: '2026-12-30', to: '2026-12-31', kind: 'Vacation', message: '', hours: null }, confirm: 'Two days.', block: null }); } finally { ui.answerInfo = null; }
+  assert.deepStrictEqual([buttons, calendarPanels().at(-1).webview.posted.filter((m) => m.type === 'goTo').map((m) => m.day)], [[['Open Calendar']], ['2026-12-30']]);
+  await answering(true, { type: 'timeOffSubmit', n: 2, request: { from: '2027-01-14', to: '2027-01-14', kind: 'Vacation', message: '', hours: null }, confirm: 'One day.', block: null });
+  assert.strictEqual(calendarPanels().at(-1).webview.posted.filter((m) => m.type === 'goTo').length, 1, 'closed, the calendar stays where it is');
+});
+
+test("Time off: a cancelled request's notice has no button; Open Calendar pressed with the calendar switched off meanwhile opens none", async () => {
+  const { answering } = await timeOffTab(), buttons = []; let press;
+  ui.answerInfo = (m, items) => { buttons.push(items); return items.length ? new Promise((r) => { press = () => r(items[0]); }) : undefined; };
+  try {
+    await answering(true, { type: 'timeOffSubmit', n: 1, request: { from: '2026-12-30', to: '2026-12-30', kind: 'Vacation', message: '', hours: null }, confirm: 'One day.', block: null });
+    await answering(true, { type: 'timeOffCancel', id: '7' }); assert.deepStrictEqual(buttons, [['Open Calendar'], []]);
+    ui.setConfig('teams.calendar.show', false); await settle(); press(); await settle(40); assert.strictEqual(calendarPanels().length, 0);
+  } finally { ui.answerInfo = null; delete ui.config['teams.calendar.show']; }
+});

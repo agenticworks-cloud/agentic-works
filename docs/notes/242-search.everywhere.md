@@ -478,14 +478,51 @@ the five general questions, "what's this ticket about?" and the made-up name.
 
 ## Later
 
-- **Codex tabs**, once Codex gets the company's servers: behind the filter, their tokens kept off its command line,
-  and its calls going ahead without a card. In note 241's test Codex never called `codebase_search`, so whether it
-  reaches for this skill is measured then.
+- **Codex tabs**, once Codex gets the company's servers of mail, chat and Jira: behind the filter, their tokens kept off
+  its command line, and its calls going ahead without a card. A server of the company's docs and skills it can have
+  since 2026-12-27 ([note 823](823-company.servers-in-codex.md)). Whether it reaches for this skill is measured then. In
+  note 241's test Codex never called `codebase_search`, but that version hid the tool from its model; the tabs' version
+  searches by itself ([note 240](240-search.codebase-indexing.md#codex-by-version-2026-12-27)). What a first try showed
+  is [below](#codex-with-a-companys-server-2026-12-27).
 - **Mail and chat sources that open** in the Email and Teams parts, as a Jira key opens in the Jira part.
 - **Faster** *(the chat names: done, 2026-12-24, [Chat names](#chat-names))*: a search of chat names that doesn't scan
   chat by chat, or one tool that asks every place at once. About half of the ten names' median of 61 seconds is the
   chat-name searches.
 - **An index by meaning**, if a test shows misses the spellings can't catch (Non-goals, above).
+
+<a id="codex-company-server"></a>
+
+### Codex with a company's server (2026-12-27)
+
+A try, with nothing built: the ChatGPT extension's Codex (0.178.0-alpha.5, gpt-5.6-sol at effort ultra) in a small
+made-up package, with a stand-in for one company's server of docs and skills. The stand-in had the real server's tools,
+gave no instructions, and found nothing in its docs; its five skills were made up, and its search of skills was allowed
+by name (below). Codex used the server in all three runs, one a question:
+
+| Question, in short | Searched for a skill | Then |
+| --- | --- | --- |
+| Run a nightly job over these objects | after 25 searches of the docs | a sub-agent downloaded the right one; cut off |
+| Define and evaluate this metric | after 9 searches of the docs | picked the right one; cut off |
+| Is there a skill for loading seed data? | at once | downloaded it, read it and answered by it |
+
+- **Codex uses such a server by its name alone.** It had no other word of when to. The extension's newer Codex,
+  0.180.0-alpha.5.1, is told the same; no real run was made on it.
+- **That it looks for skills unasked is less sure.** It did so only once the docs had found nothing, and the stand-in's
+  docs never find anything. With docs that answer, it may stop there.
+- **Two runs were cut off** by the usage limit of the account's plan, about a minute and a half in. Codex started
+  sub-agents in both, and in the first they made 38 of the 46 calls to the server.
+
+What giving Codex a company's servers would take, besides the points above:
+
+- **A yes for each tool not marked read-only.** A Codex tab can't ask, so such a call is refused ("interactive approval
+  is unavailable in exec mode"), and the stand-in's search of skills was one. Either the server marks the tool
+  read-only, or the tab allows it by name: `mcp_servers.<id>.tools.<tool>.approval_mode="approve"`.
+- **A way to get a skill.** The stand-in's download command needed no network, and that alone is why it worked. A real
+  one needs it, and the commands Codex runs in a tab have none in its default sandbox (seen later the same day).
+- **The token** can come from the environment, by `env_http_headers` for a server over HTTP. Tried later the same day:
+  it works, but every command that Codex runs then sees that variable, unless it is blanked for them.
+
+Built the same day, for that one server: [note 823](823-company.servers-in-codex.md).
 
 ## Left to the builder
 

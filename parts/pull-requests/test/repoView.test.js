@@ -24,9 +24,9 @@ const CR = (url, ref = 'acme/widgets#45') => `check only the blocking review com
 
 /**
  * A repo view over a real tracker and the real panel, with GitHub, gh and Perch faked. `tracked` rows are applied under
- * lee; `pages` answers pullPage by number; `found` answers Perch's search by url.
+ * lee; `pages` answers pullPage by number; `found` answers Perch's search by url; `logins` are gh's.
  */
-function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, bases = { bases: [], total: 0 }, found = {}, local = {}, tokenFails = false, itemAnswer = { result: 'opened' }, canChat = false } = {}) {
+function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, bases = { bases: [], total: 0 }, found = {}, local = {}, logins = ['lee'], tokenFails = false, itemAnswer = { result: 'opened' }, canChat = false } = {}) {
   const { vscode, ui } = install();
   delete require.cache[require.resolve('../src/panel')];
   delete require.cache[require.resolve('../src/repoView')];
@@ -62,7 +62,7 @@ function setup({ tracked = [], pages = {}, list = { prs: [], total: 0 }, bases =
   const panel = new PanelProvider({ vscode, extensionUri: vscode.Uri.file('/ext'), tracker, handoff, merger, origins });
   const realAct = panel.act.bind(panel);
   panel.act = async (url, which) => { calls.act.push([url, which]); return realAct(url, which); };
-  const view = createRepoView({ client, tokenFor, tracker, panel, handoff, origins, now: () => NOW });
+  const view = createRepoView({ client, tokenFor, tracker, panel, handoff, origins, logins: () => logins, now: () => NOW });
   return { view, calls, ui, tracker };
 }
 
@@ -311,6 +311,45 @@ test('openPullChat asks the Agents part for the PR\'s chat and never the browser
   assert.strictEqual(calls.item[2].tooltip, 'acme/widgets#46 Other');
   assert.strictEqual(calls.item[2].about, about('acme/widgets#46', 'Other'));
   assert.deepStrictEqual(ui.opened, [], 'never the browser');
+});
+
+test('openPullChat says when a PR is another\'s: no chat of his made it, and none is looked for', async () => {
+  const pages = {
+    45: page(45, { author: 'lee-was' }), 46: page(46, { author: 'mina', origin: RECORD }), 47: page(47, { author: 'dependabot' }), 48: page(48, { author: null }),
+    49: page(49, { author: 'Lee' }), 50: page(50, { author: 'Lee-Acme', state: 'MERGED' }), 52: page(52, { author: 'leeward' }),
+  };
+  const { view, calls } = setup({ tracked: [pr(45, { author: 'lee-was' })], pages, logins: ['mo', 'LEE-acme'] });
+  const asked = async (number, read = true) => {
+    if (read) await view.pullPage({ repo: 'acme/widgets', number, account: 'lee' });
+    assert.deepStrictEqual(await view.openPullChat({ repo: 'acme/widgets', number }), { result: 'opened' });
+    return calls.item.pop().pr;
+  };
+  // a colleague's, whose text names a chat; a bot's; one whose author is gone from GitHub; one whose login begins as his
+  for (const n of [46, 47, 48, 52]) assert.deepStrictEqual(await asked(n), { url: U(n), mine: false }, `#${n}`);
+  // his: the one the panel tracks, whatever his login is called now (gh keeps the name he signed in with); the account's
+  // that read it; his other login's, also merged. A login's case counts for nothing
+  for (const n of [45, 49, 50]) assert.deepStrictEqual(await asked(n), { url: U(n) }, `#${n}`);
+  assert.deepStrictEqual(await asked(51, false), { url: U(51) }, 'not read here: it may be his');
+});
+
+test('what GitHub said of a PR is found however its repo is spelled, for the last 200 PRs read', async () => {
+  const URL45 = 'https://github.com/Acme/Widgets/pull/45';
+  const pages = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [i + 1, page(i + 1, { author: 'mina', title: `Theirs ${i + 1}` })]));
+  const { view, calls } = setup({ tracked: [pr(245, { url: 'https://github.com/Acme/Widgets/pull/245', repo: 'Acme/Widgets' })], pages: { ...pages, 45: page(45, { author: 'mina', url: URL45 }) } });
+  const read = (number, repo = 'acme/widgets') => view.pullPage({ repo, number, account: 'lee' });
+  const asked = async (number, repo = 'acme/widgets') => { await view.openPullChat({ repo, number }); return calls.item.pop(); };
+  await read(45);
+  assert.deepStrictEqual((await asked(45, 'ACME/widgets')).pr, { url: URL45, mine: false });
+  assert.deepStrictEqual((await asked(245)).pr, { url: 'https://github.com/Acme/Widgets/pull/245' }, 'not read: the panel\'s row has its address');
+  // read 200, all are known; one read again is the newest, so that the 201st lets the next oldest go
+  const known = async (n) => { const a = await asked(n); return [a.pr.mine === false, a.tooltip]; };
+  const theirs = (n) => [true, `acme/widgets#${n} Theirs ${n}`], unknown = (n) => [false, `acme/widgets#${n}`];
+  for (let n = 1; n <= 200; n++) await read(n);
+  assert.deepStrictEqual([await known(1), await known(2), await known(200)], [theirs(1), theirs(2), theirs(200)]);
+  await read(1);
+  assert.deepStrictEqual([await known(1), await known(2)], [theirs(1), theirs(2)], 'read again, none goes');
+  await read(201);
+  assert.deepStrictEqual([await known(1), await known(2), await known(3), await known(201)], [theirs(1), unknown(2), theirs(3), theirs(201)]);
 });
 
 test('openPullChat passes the Agents part\'s answer on, and none when it cannot', async () => {

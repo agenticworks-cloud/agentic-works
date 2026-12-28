@@ -23,6 +23,7 @@ class McpStdioClient {
     this.buf = '';
     this.exited = null;   // the Error every later call rejects with, once the process is gone
     this.killTimer = null;
+    this.serverInfo = null;   // what the server says of itself in its first answer: its name and version
   }
 
   start() {
@@ -42,7 +43,10 @@ class McpStdioClient {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: 'agentic-works' },
-    }, this.startTimeoutMs).then(() => { this._send({ jsonrpc: '2.0', method: 'notifications/initialized' }); }, (e) => {
+    }, this.startTimeoutMs).then((result) => {
+      this.serverInfo = result ? result.serverInfo : undefined;
+      this._send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    }, (e) => {
       this.close();
       throw e;
     });
@@ -107,14 +111,16 @@ class McpStdioClient {
       if (!p) continue;
       this.pending.delete(msg.id);
       clearTimeout(p.timer);
-      if (msg.error) p.reject(new Error(String(msg.error.message || 'the server answered with an error')));
+      // only a text of the server's is taken: making one of anything else can throw, and the call would never end
+      if (msg.error) p.reject(new Error(typeof msg.error.message === 'string' && msg.error.message || 'the server answered with an error'));
       else p.resolve(msg.result);
     }
   }
 
   // A request from the server: ping is answered; anything else is refused. Notifications are ignored.
   _serverRequest(msg) {
-    if (msg.id === undefined || msg.id === null) return;
+    // only a text is taken for a method: making one of anything else can throw, here outside every call
+    if (typeof msg.method !== 'string' || msg.id === undefined || msg.id === null) return;
     if (msg.method === 'ping') this._send({ jsonrpc: '2.0', id: msg.id, result: {} });
     else this._send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `${msg.method} is not supported` } });
   }

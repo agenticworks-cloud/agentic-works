@@ -91,7 +91,7 @@ Each section says which folder its paths start from. The root's own files are wr
 | [Claude tabs](#claude) | Claude Code retries silently (Working…); then the error comes as an answer marked done (failed, since 1.1.34); the session survives | Subscription: a note with Sign In, and the message back in the box. Gateway key: Get a Key or Leave the Gateway | Send again (Up-arrow recalls the message); there is no Retry button |
 | [Codex tabs](#codex) | "Reconnecting… n/5", then failed; the thread is kept | A note with Log In or Device Code; messages wait until the login lands | Send again |
 | [Claude's tools (MCP)](#tools) | Checked only when Connect Your Tools opens, or after a sign-in; since 1.1.23 on the Connections page too | The row turns red: "Not connected: …" | Connect on that page; Claude tabs already open probably keep the old connection *(inferred)* |
-| [Usage meter](#meter) | Keeps the last reading, in italics | A log in button | Recovers by itself |
+| [Usage meter](#meter) | Keeps the last reading, in italics | Reads `log in` (since 2026-12-28 also where there is a reading from before); its panel has the button | Recovers by itself |
 
 **Is there an easy way to reconnect?** One service at a time. Each view's ⟳ is its retry; Jira's and Teams' also
 sign in again with what is stored when an error has signed them out. Where a sign-in is needed, Jira and Teams put a
@@ -520,14 +520,22 @@ Each turn is a new `codex exec` process, through the Codex SDK (src/codexAgent.j
   *Since 2026-12-24 (built on works9, merged locally into main in `ab62ebfd` and included in 1.1.57) a Sign In that
   lands in a profile's folder asks for its reading at once, whether or not a tab is on it. Before, with no tab on it,
   the profile's row on the Connections page stayed "Signed out" until Check all, or until the page was opened again
-  more than five minutes after the last reading.*
+  more than five minutes after the last reading.* *Since 2026-12-28 one that lands in `~/.claude` does too, on macOS and
+  while the window counts cost, where nothing else told of it.*
 - The network down, or a 5xx: the last reading stays, in italics, with "could not reach api.anthropic.com". With
   nothing cached it tries again every 15 s (meter.js:228; meterHost.js:20, 332-336; test/host.test.js:694-701).
 - A 401 or 403, or a token past its expiry: a **log in** button (meter.js:204, 293, 301). *Since 1.1.37 a token past its
-  expiry that Claude Code can still renew shows `—` instead, with the reason in its hover.*
+  expiry that Claude Code can still renew shows the last reading instead, dimmed, or `—` where there never was one, with
+  the reason in its hover.* *Since 2026-12-28 a login that is refused, past renewing or missing has the footer itself
+  read `log in`, also where there is a reading from before, which it went on showing; the usage panel keeps that one.*
+- A macOS Keychain that can't be read (locked, or `security` not answering in 2 s): the last reading stays, in italics,
+  with "the login in the macOS Keychain could not be read"; where there never was one, `log in`. *Before 2026-12-28 it
+  read as no login.*
 - A 429: it waits 1 min, doubling up to 30, honouring Retry-After; Refresh is ignored meanwhile
   (meterHost.js:43-46, 314, 328-331; test/host.test.js:670-693).
-- It reads again as soon as `~/.claude/.credentials.json` changes (meterHost.js:272-280).
+- It reads again as soon as `~/.claude/.credentials.json` changes (meterHost.js:272-280). On macOS, where the login
+  isn't in that file, and while the window counts cost, a sign-in made outside Agentic Works, in a terminal of yours, is
+  seen at the next poll, within 5 minutes, or when **log in** is clicked.
 - By hand: the meter's refresh or log in; **Agents: Refresh Claude Usage** (`perch.meter.refresh`); **Agents: Log in to
   Claude (subscription)** (`perch.meter.login`).
 - Codex's usage, and cost mode, are file reads, with no network.
@@ -629,7 +637,9 @@ Paths start at the repo's root.
     token that fails its check isn't saved, so the old one stays (tools.js:132-133).
   - **command:** Connect (or the row's `connect.button` label) runs the sign-in again in a terminal, in place of the
     last one (extension.js:347-374). It counts as done once its file is written again (tools.js:149-150). A sign-in
-    that exits with an error says "…Press the button to try again." (tools.js:165).
+    that exits with an error says "…Press the button to try again." (tools.js:165). *Since 2026-12-28 one that shows a
+    window (`connect.screen`) has no row, before it is signed in, in a window whose person is at another computer ([note
+    314](314-teams.time-off.md#in-a-window-whose-person-is-at-another-computer)).*
   - **mcpTool:** Connect runs the server's own sign-in tool again: a code, Copy code and open, and a wait of up to
     15 min (tools.js:172-197).
   - **none:** Connect checks again.
@@ -922,9 +932,9 @@ how it is now and can be brought back, and where the views and the Claude tabs s
   Code has from elsewhere aren't rows.
 - **A sign-in kept by another tool.** When `teams.signIn.tokenFile` or `jira.signIn.tokenFile` names a file that a
   tool keeps, the part uses only that file (`createAuth`, parts/teams/src/auth.js), and its own Sign In only reads the
-  file again (the Teams view's button runs the tool's sign-in since stage 1: [call 28](#design-calls)). Bringing it
-  back is that tool's sign-in, which Get started runs when the company file lists the tool as a row whose `doneWhen`
-  file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`).
+  file again (the views' buttons run the tool's sign-in: Teams' since stage 1, Jira's since 2026-12-27,
+  [call 28](#design-calls)). Bringing it back is that tool's sign-in, which Get started runs when the company file lists
+  the tool as a row whose `doneWhen` file is that file (note 101's table of steps; `toolSignIn`, `src/extension.js`).
 - **What a Claude tab knows.** What is in front is named by the part that shows it: a Teams conversation
   (`chirp.activeConversationFile`), a Jira ticket (`jay.activeIssueFile`) or a Confluence page (`jay.activePageFile`)
   is a file the part keeps for agents (`WEBVIEW_FILES`, parts/agents/src/extension.js). Since then a commit's or a
@@ -1128,6 +1138,8 @@ Stage 2, not built yet. The tab shows a note with the link in two cases *(my cal
   unauthorized, expired, sign in, log in). Which words each company tool uses is the builder's to find. Pending and
   disabled don't count, nor a server the turn didn't call. In a Codex tab only the error's words count: Codex
   reports each tool call's server and error (`mcp_tool_call`, parts/agents/src/codexAgent.js), but no server states.
+  Since 2026-12-27 the tab also knows a call that the server itself answered with an error, by the call's status
+  ([note 823](823-company.servers-in-codex.md)); before, it knew only those that Codex refused or couldn't make.
 
 One note per connection in a turn, whichever case or both (a Teams chat in front, and Claude calling a Teams tool,
 make one). The notes the tabs already show when a connection has gone (Claude's login, the gateway's key, Codex's
@@ -1399,7 +1411,8 @@ Stage 1's calls, made while planning it (20 to 37), as it was built (38 to 49) a
     error, or none.
 28. **The Teams view's button** runs the shared sign-in only from the view's own button, never from `chirp.signIn`,
     so the root's fallback to `chirp.signIn` can't loop. It clears a Sign Out made in the view, so Teams comes back
-    once the tool writes its file.
+    once the tool writes its file. The Jira view's button does the same since 2026-12-27, once it has tried the file
+    again ([note 410](410-jira.design.md)).
 29. **Teams' and Jira's Sign In on the page,** when the part signs in from a tool's file: first a Sign Out made in
     the view is cleared and the file watched again, as the view's own Sign In does (call 28); then the part's own
     refresh; then, if it is still signed out 5 s after the press, the tool's sign-in, even when the tool's check

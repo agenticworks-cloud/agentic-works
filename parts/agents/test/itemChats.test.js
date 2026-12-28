@@ -23,6 +23,21 @@ const DEAD = 999999999;
   await rec.drop('jira:PROJ-1');
   assert.strictEqual(rec.get('jira:PROJ-1'), null);
   assert.strictEqual(rec.get('jira:PROJ-2').session, 's2');
+  // a session found not to be the item's chat: the item has none on record, and that session, no other, is known not to be
+  // it, for that item, until the item's chat is recorded
+  await rec.refuse('jira:PROJ-2', 's2');
+  assert.deepStrictEqual([rec.get('jira:PROJ-2'), rec.refused('jira:PROJ-2', 's2'), rec.refused('jira:PROJ-2', 's3'), rec.refused('jira:PROJ-1', 's2')], [null, true, false, false]);
+  // the record's place is left empty: a window still on 1.1.60 takes whatever is there for the item's chat. It may record
+  // such a session again: still none here, also once another is found not to be it either; any other session is the item's
+  assert.strictEqual(store.has(C.RECORD_PREFIX + 'jira:PROJ-2'), false);
+  await rec.refuse('jira:PROJ-2', 's3');
+  const recorded = (session) => { store.set(C.RECORD_PREFIX + 'jira:PROJ-2', { session }); return rec.get('jira:PROJ-2'); };
+  assert.deepStrictEqual(['s2', 's3', 's4'].map(recorded), [null, null, { session: 's4' }]);
+  await rec.put('jira:PROJ-2', { session: 's2b', dir: '/w/y', title: 't', at: 7 });
+  assert.deepStrictEqual([rec.get('jira:PROJ-2').session, rec.refused('jira:PROJ-2', 's2'), rec.refused('jira:PROJ-2', 's2b')], ['s2b', false, false]);
+  // one that is recorded after all (Claude Code has linked it to the PR since) is the item's chat, and nothing else is kept
+  await rec.refuse('jira:PROJ-2', 's2b'); await rec.put('jira:PROJ-2', { session: 's2b' });
+  assert.deepStrictEqual([rec.get('jira:PROJ-2'), [...store.keys()]], [{ session: 's2b' }, [C.RECORD_PREFIX + 'jira:PROJ-2']]);
   // one key per item: two windows putting different items, each from its own stale copy, both survive
   const shared = new Map();
   const win = () => { const seen = new Map(shared); return { get: (k, def) => (seen.has(k) ? seen.get(k) : def), update: async (k, v) => { seen.set(k, v); shared.set(k, v); } }; };
@@ -39,6 +54,21 @@ const DEAD = 999999999;
     assert.deepStrictEqual(await C.records(m).moveSession('x', 'x2'), ['jira:A', 'github:acme/web#7']);
     assert.deepStrictEqual([...kept.entries()].map(([k, v]) => [k, v.session]), [[C.RECORD_PREFIX + 'jira:A', 'x2'], [C.RECORD_PREFIX + 'github:acme/web#7', 'x2'], [C.RECORD_PREFIX + 'jira:B', 'y'], ['perch.other', 'x']]);
     assert.deepStrictEqual(kept.get(C.RECORD_PREFIX + 'jira:A'), { session: 'x2', dir: '/w', title: 'A', at: 1 });
+    // one found not to be an item's chat goes on as that, under both sessions, and is not said to be the item's; another
+    // one stays as it was
+    await C.records(m).refuse('jira:B', 'y'); await C.records(m).refuse('jira:D', 'z');
+    assert.deepStrictEqual(await C.records(m).moveSession('y', 'y2'), []);
+    assert.deepStrictEqual([C.records(m).get('jira:B'), ...['y', 'y2'].map((s) => C.records(m).refused('jira:B', s)), ...['z', 'y2'].map((s) => C.records(m).refused('jira:D', s))],
+      [null, true, true, true, false]);
+    // all are changed at once, before the first is written: the turn that starts right after (itemSession) finds each so.
+    // An item whose chat has been recorded since has none found not to be it any more
+    await C.records(m).refuse('jira:C', 'y2'); await C.records(m).put('jira:D', { session: 'd' });
+    const moving = C.records(m).moveSession('y2', 'y3');
+    assert.deepStrictEqual(['jira:B', 'jira:C', 'jira:D'].map((k) => C.records(m).refused(k, 'y3')), [true, true, false]);
+    await moving;
+    // what can't be written is told to whoever asked
+    const full = C.records(Object.assign({}, m, { update: async () => { throw new Error('the disk is full'); } }));
+    for (const write of [() => full.moveSession('x2', 'x3'), () => full.put('jira:A', { session: 'a' }), () => full.refuse('jira:A', 'a')]) await assert.rejects(write(), /the disk is full/);
     // a memento that can't list its keys moves nothing
     assert.deepStrictEqual(await C.records(memento).moveSession('s2', 's3'), []);
   }

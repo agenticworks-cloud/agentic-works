@@ -10,6 +10,7 @@ const HOLIDAYS = [{ year: 2026, url: 'https://hr.example.com/2026', locations: [
 const VACATION = { id: '7', type: 'Vacation', from: '2026-12-21', to: '2026-12-22', status: 'approved', said: 'Approved' };
 const ASKED = { from: '2027-01-04', to: '2027-01-05', kind: 'Vacation', message: ' Away ', hours: null };
 const LINE = 'You are requesting 2 days.';
+const FILED = ['info', "Filed, waiting for approval. You'll be told.", 'Open Calendar'];
 
 /** What the host side is made with. o.answers: the program's, by question, over those of a program that takes everything. */
 function make(o = {}) {
@@ -25,7 +26,7 @@ function make(o = {}) {
   const g = (method) => async (path, body) => { h.graph.push({ method, path, ...(body ? { body } : {}) }); return o.graph ? o.graph(method, path, body) : { id: 'ev1' }; };
   h.t = createTimeOff({ program: () => h.program, state: { get: (k) => kept.get(k), update: async (k, v) => { kept.set(k, JSON.parse(JSON.stringify(v))); } }, graph: { get: g('GET'), post: g('POST'), del: g('DELETE') },
     canBlock: () => h.can, me: () => h.me, ask: async (...a) => { h.said.push(['ask', ...a]); return h.yes; }, offer: async (...a) => { h.said.push(['offer', ...a]); return h.yes; },
-    info: (x) => h.said.push(['info', x]), warn: (x) => h.said.push(['warn', x]), openOutside: (u) => h.said.push(['open', u]), changed: () => { h.changed++; }, now: () => h.now });
+    info: o.info || (async (...x) => { h.said.push(['info', ...x]); return !!h.press; }), openDay: (day) => h.said.push(['day', day]), warn: (x) => h.said.push(['warn', x]), openOutside: (u) => h.said.push(['open', u]), changed: () => { h.changed++; }, now: () => h.now, news: o.news });
   h.kept = kept;
   h.t.attach((m) => h.posted.push(JSON.parse(JSON.stringify(m))));
   h.last = (type = 'timeOff') => h.posted.filter((m) => m.type === type).at(-1);
@@ -45,7 +46,7 @@ test('looking: what is kept at once, then his days off; holidays only when not l
   await h.t.look();
   assert.deepStrictEqual(h.questions(), ['kept', 'list']);
   const s = h.last();
-  assert.deepStrictEqual([s.connect, s.busy, s.note, s.canBlock, s.place], [false, '', '', true, '']);
+  assert.deepStrictEqual([s.connect, s.busy, s.note, s.canBlock, s.place, s.lastType], [false, '', '', true, '', '']);
   assert.deepStrictEqual(s.requests, [{ ...VACATION, hours: null }]);
   assert.deepStrictEqual(h.kept.get('chirp.timeOff.days').map((r) => r.id), ['7'], 'kept for the next start');
   assert.deepStrictEqual(s.holidays, [{ year: 2026, problem: '', link: true, locations: [{ name: 'Italy', note: '', days: [{ day: '2026-06-29', name: 'Patron Saints', note: 'Rome only' }] }] }], 'and no address in the page');
@@ -56,6 +57,9 @@ test('looking: what is kept at once, then his days off; holidays only when not l
   assert.deepStrictEqual(h.last().holidays.map((y) => y.year), [2026, 2027]);
   h.answers.kept = () => ({ ok: true, holidays: [{ ...HOLIDAYS[0], problem: 'no table for France' }], fresh: true, signedIn: true });
   await Promise.all([h.t.look(true), h.t.look(true)]); assert.deepStrictEqual(h.questions().slice(5), ['kept', 'list', 'holidays'], 'Refresh tries a document it could not read again; one read at a time');
+  h.answers.kept = () => ({ ok: true, holidays: [...HOLIDAYS, { ...HOLIDAYS[0], year: 2027, problem: 'no table' }], fresh: true, signedIn: true });
+  h.now += LOOK_MS; await h.t.look(); assert.deepStrictEqual(h.questions().slice(8), ['kept', 'list'], 'a look of its own does not');
+  await h.t.look(true); assert.deepStrictEqual(h.questions().slice(10), ['kept', 'list', 'holidays'], 'whichever year it is');
 });
 
 test('the days off last read show before the program answers', () => {
@@ -73,7 +77,7 @@ test('what is not well formed in an answer is left out', async () => {
 
 test('not signed in: Connect, and nothing opened by itself; signing in then reads; a closed window says nothing', async () => {
   const h = make({ answers: { kept: () => ({ ok: true, holidays: [], signedIn: false }) } });
-  await h.t.look(); assert.deepStrictEqual([h.questions(), h.last().connect], [['kept'], true]);
+  await h.t.look(); assert.deepStrictEqual([h.questions(), h.last().connect, h.last().note], [['kept'], true, '']);
   h.answers.signIn = () => ({ ok: false, error: 'the window was closed', closed: true });
   await h.t.receive({ type: 'timeOffConnect' }); assert.deepStrictEqual([h.said, h.last().connect, h.last().busy], [[], true, '']);
   h.answers.signIn = () => ({ ok: false, error: 'not from here' });
@@ -109,7 +113,7 @@ test('submit gives the line back, shows it waiting, and marks him out of office 
   const h = make(); await h.t.look(); h.list = [VACATION, { ...VACATION, id: '900', from: '2027-01-04', to: '2027-01-05', status: 'pending' }];
   await h.t.receive({ type: 'timeOffSubmit', n: 6, request: ASKED, confirm: LINE, block: { zone: 'Asia/Kolkata' } });
   assert.deepStrictEqual(h.asked.filter((q) => q.ask === 'request'), [{ ask: 'request', from: '2027-01-04', to: '2027-01-05', type: 'Vacation', message: 'Away', confirm: LINE }], 'once');
-  assert.deepStrictEqual([h.last('timeOffFiled'), h.said, h.last().requests.map((r) => [r.id, r.status])], [{ type: 'timeOffFiled', n: 6 }, [['info', 'Filed: 900.']], [['7', 'approved'], ['900', 'pending']]]);
+  assert.deepStrictEqual([h.last('timeOffFiled'), h.said, h.last().requests.map((r) => [r.id, r.status])], [{ type: 'timeOffFiled', n: 6 }, [FILED], [['7', 'approved'], ['900', 'pending']]]);
   assert.deepStrictEqual(h.graph, [{ method: 'POST', path: '/me/events', body: { subject: 'Out of office', showAs: 'oof', isReminderOn: false, isAllDay: true, transactionId: 'time-off-900',
     start: { dateTime: '2027-01-04T00:00:00', timeZone: 'Asia/Kolkata' }, end: { dateTime: '2027-01-06T00:00:00', timeZone: 'Asia/Kolkata' } } }], 'no one invited, nothing of what it is');
   assert.deepStrictEqual([h.changed, h.t.covers('ev1'), h.t.isBlock('ev1'), h.t.covers('else'), h.t.isBlock('else'), h.last().lastType], [1, true, true, false, false, 'Vacation']);
@@ -236,6 +240,8 @@ test('the bar says what went wrong: no start, a refusal with no words, no new ho
   h.answers.kept = () => ({ ok: true, holidays: HOLIDAYS, fresh: false, signedIn: true }); h.answers.holidays = () => ({ ok: false, error: 'no network' });
   await h.t.look(true); assert.ok(h.posted.some((m) => m.busy === 'Looking for holidays…'), 'it says what it is doing');
   assert.deepStrictEqual([h.last().note, h.last().holidays.map((y) => y.year)], ["Couldn't look for new holidays: no network", [2026]], 'those it has stay');
+  h.answers.holidays = () => ({ ok: false, error: 'signed out', signIn: true }); await h.t.look(true); assert.deepStrictEqual([h.last().note, h.last().connect], ['', true], 'Connect says it');
+  h.asked.length = 0; h.answers.list = () => ({ ok: false, error: 'no network' }); await h.t.look(true); assert.deepStrictEqual(h.questions(), ['kept', 'list'], 'and no holidays are looked for after it');
 });
 
 test('the box for Outlook is there only while this sign-in can write', () => {
@@ -283,4 +289,116 @@ test("why one can't be cancelled is said, and he is asked nothing", async () => 
 test('Connect signs in once, however often it is pressed, and the bar says so', async () => {
   const h = make(); await Promise.all([h.t.receive({ type: 'timeOffConnect' }), h.t.receive({ type: 'timeOffConnect' })]);
   assert.strictEqual(h.questions().filter((q) => q === 'signIn').length, 1); assert.ok(h.posted.some((m) => m.busy === 'Signing in to Acme HR…'));
+});
+
+/** timeOffNews.js, as far as this file goes: what it is told, and the records o.records. */
+function newsOf(records = []) {
+  const n = { heard: [], list: records, wanted: true };
+  return Object.assign(n, { took: (r, there) => n.heard.push(['took', r.map((x) => x.id), [...there]]), filed: (r) => n.heard.push(['filed', r.id, r.from, r.to, r.hours]), cancelled: (r) => n.heard.push(['cancelled', r.id]),
+    drop: (id) => n.heard.push(['drop', id]), records: () => n.list, signInWanted: () => { const w = n.wanted; n.wanted = false; return w; } });
+}
+
+test('what came of a request: every list read is passed on, with the ids that are not well formed; so is what he files and cancels', async () => {
+  const news = newsOf(), h = make({ news }); h.list = [VACATION, { ...VACATION, id: '9', from: 'soon' }, null]; await h.t.look();
+  assert.deepStrictEqual(news.heard, [['took', ['7'], ['7', '9']]]);
+  h.list = [VACATION]; await h.t.receive({ type: 'timeOffSubmit', n: 1, request: ASKED, confirm: LINE, block: null });
+  assert.deepStrictEqual(news.heard.slice(1), [['filed', '900', '2027-01-04', '2027-01-05', null], ['took', ['7'], ['7']]], 'filed first: the list can lag behind');
+  news.heard.length = 0; h.list = []; await h.t.receive({ type: 'timeOffCancel', id: '7' });
+  assert.deepStrictEqual(news.heard, [['cancelled', '7'], ['took', [], []]]);
+  news.heard.length = 0; h.answers.list = () => ({ ok: false, error: 'no network' }); await h.t.look(true); assert.deepStrictEqual(news.heard, [], 'a list that could not be read says nothing');
+});
+
+test('a request he keeps, or that could not be cancelled, still waits', async () => {
+  const news = newsOf(), h = make({ news }); await h.t.look(); news.heard.length = 0;
+  h.yes = false; await h.t.receive({ type: 'timeOffCancel', id: '7' }); assert.deepStrictEqual(news.heard, []);
+  h.yes = true; h.answers.cancel = (q) => (q.confirm ? { ok: false, error: 'locked', signIn: true } : { ok: true, line: 'Cancel request 7.' }); await h.t.receive({ type: 'timeOffCancel', id: '7' }); assert.deepStrictEqual(news.heard, []);
+});
+
+test('Submit says it waits in one short line, with a button for its day: a notice shows one line, and the program can say a lot', async () => {
+  const filing = async (o, press) => { const h = make(o); h.press = press; await h.t.receive({ type: 'timeOffSubmit', n: 1, request: ASKED, confirm: LINE, block: null }); return h.said; };
+  assert.deepStrictEqual(await filing({ answers: { request: () => ({ ok: true, id: '900' }) } }, false), [FILED], 'closed, nothing opens');
+  assert.deepStrictEqual(await filing({ answers: { request: () => ({ ok: true, id: '900', done: `Filed: ${'x'.repeat(200)}` }) } }, true), [FILED, ['day', '2027-01-04']]);
+});
+
+test("Submit doesn't wait for its notice, which can stay up", async () => {
+  const news = newsOf(), h = make({ news, info: () => new Promise(() => {}) }); await h.t.receive({ type: 'timeOffSubmit', n: 1, request: ASKED, confirm: LINE, block: { zone: 'UTC' } });
+  assert.deepStrictEqual([h.graph.length, h.questions()], [1, ['request', 'list']]);
+});
+
+test('the calendar shows what another window read: approved, or refused and still on its day until he drops it', async () => {
+  const waits = { ...VACATION, id: '8', status: 'pending', from: '2026-12-28', to: '2026-12-28' }, rec = (r, state) => ({ ...r, hours: null, state });
+  const news = newsOf(), h = make({ news }); h.list = [waits]; await h.t.look(); const shown = () => h.last().requests.map((r) => [r.id, r.status]);
+  news.list = [rec(waits, 'waiting')]; h.t.send(); assert.deepStrictEqual(shown(), [['8', 'pending']]);
+  news.list = [rec(waits, 'approved')]; h.t.send(); assert.deepStrictEqual(shown(), [['8', 'approved']]);
+  news.list = []; h.t.send(); assert.deepStrictEqual(shown(), [['8', 'approved']], 'seen: it stays approved');
+  news.list = [{ ...rec(waits, 'refused'), seen: true, hours: 4 }, rec({ ...waits, id: '5' }, 'cancelled')]; h.t.send(); assert.deepStrictEqual(shown(), [['8', 'refused']]);
+  h.asked.length = 0; await h.t.receive({ type: 'timeOffCancel', id: '8' }); assert.deepStrictEqual(h.asked, [], 'nothing left to cancel');
+  assert.deepStrictEqual([h.last().requests[0].type, h.last().requests[0].from, h.last().requests[0].hours], ['Vacation', '2026-12-28', 4]);
+  await h.t.receive({ type: 'timeOffDrop', id: '8' }); assert.deepStrictEqual(news.heard.at(-1), ['drop', '8']);
+  news.list = []; h.t.send(); assert.deepStrictEqual(shown(), []);
+});
+
+test('asked with the calendar closed: the list only, no holidays looked for, and nothing shown as busy', async () => {
+  const news = newsOf(), h = make({ news, answers: { kept: () => ({ ok: true, holidays: HOLIDAYS, fresh: false, signedIn: true }) } }); await h.t.check();
+  assert.deepStrictEqual([h.questions(), news.heard.length, h.posted.filter((m) => m.busy).length, h.said], [['kept', 'list'], 1, 0, []]);
+  const heard = () => [h.last().requests.map((r) => r.id), h.last().holidays.map((y) => y.year)]; assert.deepStrictEqual(heard(), [['7'], [2026]], 'an open calendar hears it');
+  h.answers.list = () => ({ ok: false, error: 'no network' }); await h.t.check(); assert.deepStrictEqual(h.said, []);
+  h.asked.length = 0; h.answers.kept = () => ({ ok: false, error: "can't be started" }); await h.t.check(); assert.deepStrictEqual([h.questions(), heard()], [['kept'], [['7'], [2026]]], 'a program that is not there is asked no more');
+  h.program = undefined; h.asked.length = 0; await h.t.check(); assert.deepStrictEqual(h.asked, []);
+});
+
+test('asked while the calendar reads: one read does for both', async () => {
+  const h = make({ news: newsOf() }); await Promise.all([h.t.look(), h.t.check()]); assert.deepStrictEqual(h.questions(), ['kept', 'list']);
+});
+
+test('filed, and the program gives it no id: no other request is taken for it', async () => {
+  const news = newsOf(), h = make({ news, answers: { request: () => ({ ok: true }) } }); await h.t.look();
+  await h.t.receive({ type: 'timeOffSubmit', n: 1, request: ASKED, confirm: LINE, block: null }); assert.deepStrictEqual(news.heard.filter((x) => x[0] === 'filed'), []);
+});
+
+test('asked with the calendar closed and the sign-in run out: said once, with Connect', async () => {
+  for (const ends of [{ kept: () => ({ ok: true, holidays: [], signedIn: false }) }, { list: () => ({ ok: false, error: 'signed out', signIn: true }) }]) {
+    const news = newsOf(), h = make({ news, answers: ends }); h.yes = false; await h.t.check(); await settle();
+    assert.deepStrictEqual([h.said, h.questions().includes('signIn'), h.last().connect], [[['offer', "You aren't signed in to Acme HR, so you can't be told what comes of your time off.", 'Connect Acme HR']], false, true]);
+    await h.t.check(); await settle(); assert.strictEqual(h.said.length, 1);
+    news.wanted = true; h.yes = true; h.answers.kept = () => ({ ok: true, holidays: [], fresh: true, signedIn: h.asked.some((q) => q.ask === 'signIn') });
+    h.answers.list = () => ({ ok: true, requests: [VACATION] }); await h.t.check(); await settle(20);
+    if (ends.kept) assert.deepStrictEqual(h.questions().slice(-4), ['kept', 'signIn', 'kept', 'list']);
+    const alone = make({ answers: ends }); await alone.t.check(); assert.deepStrictEqual([alone.said, alone.last().connect], [[], true], 'with nothing that keeps what was said: Connect alone');
+  }
+});
+
+// for a window whose person is at another computer, where a window of the program's would be out of their sight
+const PAGE = 'https://hr.example.com/time-off';
+test("the company's own page: Time off opens it, the tab hears only that there is one, and what the program reads here still shows", async () => {
+  const h = make(); assert.strictEqual(h.last().page, false);
+  await h.t.receive({ type: 'timeOffPage' }); assert.deepStrictEqual(h.said, [], 'none here');
+  h.program.page = PAGE; await h.t.receive({ type: 'timeOffPage' }); assert.deepStrictEqual(h.said, [['open', PAGE]]);
+  await h.t.look(); assert.deepStrictEqual([h.last().page, h.last().requests.length, h.last().holidays.length], [true, 1, 1]);
+  assert.strictEqual(JSON.stringify(h.posted).includes(PAGE), false);
+  h.asked.length = 0; await h.t.check(); assert.deepStrictEqual(h.questions(), ['kept', 'list'], 'and what waits is asked about with the calendar closed');
+});
+
+test("the company's own page: no Connect, no notice of a sign-in, and not a word of a program that isn't there; a read that fails is said", async () => {
+  const news = newsOf(), h = make({ news }), { kept } = h.answers, gone = () => ({ ok: false, error: "The program for Acme HR can't be started." }); h.program.page = PAGE;
+  h.answers.kept = gone; await h.t.look(); assert.deepStrictEqual([h.last().note, h.last().connect], ['', false]);
+  h.answers.kept = () => ({ ok: true, holidays: HOLIDAYS, signedIn: false }); await h.t.look(true); assert.deepStrictEqual([h.last().connect, h.last().holidays.length], [false, 1]);
+  await h.t.check(); await settle(); assert.deepStrictEqual([h.said, news.wanted], [[], true], 'a window at this computer is left to say it');
+  Object.assign(h.answers, { kept, list: () => ({ ok: false, error: 'no network' }) }); await h.t.look(true); assert.strictEqual(h.last().note, "Couldn't refresh your days off: no network");
+  h.answers.kept = gone; await h.t.look(true); assert.strictEqual(h.last().note, '', 'which goes with the program');
+});
+
+test('requests waiting when this came are waited for', () => {
+  const news = newsOf(), waits = { ...VACATION, id: '8', status: 'pending' };
+  make({ news, state: { 'chirp.timeOff.days': [VACATION, waits] } }); assert.deepStrictEqual(news.heard, [['filed', '8', waits.from, waits.to, null]]);
+  const known = newsOf([{ ...waits, state: 'cancelled' }]); make({ news: known, state: { 'chirp.timeOff.days': [waits] } }); assert.deepStrictEqual(known.heard, [], 'but not one it knows of');
+});
+
+test('two refused with entries in Outlook: each is offered for removal, though both days stay in the calendar', async () => {
+  const b = (n) => ({ event: `ev${n}`, who: 'ann', from: `2026-12-2${n}`, to: `2026-12-2${n}`, allDay: true, at: 0 });
+  const news = newsOf(), h = make({ news, state: { 'chirp.timeOff.blocks': { 1: b(1), 2: b(2) } } }); h.list = [];
+  news.list = ['1', '2'].map((id) => ({ id, type: 'Vacation', from: b(id).from, to: b(id).to, hours: null, state: 'refused' }));
+  h.t.send(); assert.strictEqual(h.t.covers('ev1'), false, 'heard from another window: the entry still in Outlook shows beside the day struck out');
+  await h.t.look(); await settle(); assert.deepStrictEqual([h.said.filter((x) => x[0] === 'offer').length, h.graph.map((x) => x.path)], [2, ['/me/events/ev1', '/me/events/ev2']]);
+  assert.deepStrictEqual([h.last().requests.map((r) => r.status), h.t.covers('ev1')], [['refused', 'refused'], false]);
 });

@@ -94,6 +94,14 @@ const OWN_SETTINGS = {
     scope: 'machine',
     markdownDescription: 'The version of the company file your company asks for: `3` for exactly 3, `>=3` for 3 or later. An install below it says so on the Connections page and keeps working. Your company usually sets this.',
   },
+  // the long-lived part of the tools' sign-ins kept in VS Code's storage (note 140), off by default; the person's, so no
+  // folder's settings can turn it on or off
+  'agenticWorks.keepSignIns': {
+    type: 'boolean',
+    default: false,
+    scope: 'application',
+    description: "Keep the long-lived part of your sign-ins in VS Code's storage, for the tools your company file says can work that way: their files then hold only the next hour's token. With no VS Code window open for an hour, claude in a terminal can't use these tools until one is opened. With such a tool, the same switch is under the list of sessions.",
+  },
   // the side bar dragged closed comes back (src/sideBar.js, docs/notes/101, 2026-12-20), off by default
   'agenticWorks.sideBar.keep': {
     type: 'boolean',

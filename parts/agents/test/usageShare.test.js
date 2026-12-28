@@ -52,6 +52,19 @@ try {
   s = S.answered(s, { limits: null, error: 'network' }, now);
   assert.deepStrictEqual([s.error, s.backoffMs, s.limits], ['network', 30 * 60000, LIM], 'another failure leaves the wait and the reading');
 
+  // a login refused, kept by when its token runs out: what fails after says nothing of it, so it stays; not once it is
+  // let in, signed out, or another is asked with. One with no such time can't be told from the next, and isn't kept
+  const no = (error, login) => ({ limits: null, error, login });
+  s = S.answered({ limits: LIM }, no('token-expired', 7), now);
+  assert.deepStrictEqual([s.error, s.refused, s.limits], ['token-expired', 7, LIM]);
+  for (const e of ['network', 'bad-response', 'rate-limited', 'idle']) { s = S.answered(s, no(e, 7), now); assert.deepStrictEqual([s.error, s.refused], [e, 7]); }
+  s = S.answered(s, no('keychain', null), now); assert.strictEqual(s.refused, 7, 'a Keychain that can\'t be read: it may be there still');
+  assert.strictEqual(S.answered(s, { limits: LIM, error: null, login: 7 }, now).refused, null, 'let in');
+  assert.strictEqual(S.answered(s, no('no-credentials', null), now).refused, null, 'signed out');
+  assert.strictEqual(S.answered(s, no('network', 8), now).refused, null, 'another login');
+  assert.strictEqual(S.answered(s, no('token-expired', 8), now).refused, 8, 'another, refused too');
+  assert.deepStrictEqual([S.answered({}, no('token-expired', 0), now).refused, S.answered({}, no('network', 8), now).refused], [null, null]);
+
   // the claim: one window asks; another is refused while it holds; a release lets the next; a claim left by a window
   // that died is taken over once it is past its time, and the old holder's release does not free the new one's
   const g = S.fileFor(dir, '/home/me/.claude-work');

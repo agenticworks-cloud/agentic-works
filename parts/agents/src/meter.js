@@ -168,6 +168,12 @@ function labelFor(limit) {
 function nameFor(limit) { if (limit.name) return limit.name; return limit.kind === 'session' ? '5h session' : limit.kind === 'weekly_all' ? 'Weekly' : limit.kind === 'spend' ? 'Monthly spend' : 'Weekly ' + (limit.model || 'model'); }
 const SPEND_OFF = 'Spending is off, so it can\'t cover requests.';
 
+/**
+ * A reading's limit as it stands at `now`: a window whose reset has passed since has started over, with none of it used,
+ * as Codex's has (codexMeter.windowOf). A new one: the reading is left as it was read, for who goes by its reset time.
+ */
+const limitAt = (l, now) => (l.resetsAt && new Date(l.resetsAt).getTime() <= now ? Object.assign({}, l, { percent: 0, resetsAt: null }) : l);
+
 /** '43m' / '4.2h' / '1.6d', or '' when the reset is in the past or unparsable. */
 function fmtEta(resetsAt, now = Date.now()) {
   const ms = new Date(resetsAt).getTime() - now;
@@ -194,6 +200,7 @@ const ERRORS = {
   'no-credentials': 'not logged in to a Claude subscription on this machine',
   idle: 'this login hasn\'t been used for a while; Claude Code renews it with the next message sent on it',
   'token-expired': 'the Claude login has expired or was refused; sign in again',
+  keychain: 'the login in the macOS Keychain could not be read',
   network: 'could not reach api.anthropic.com',
   'rate-limited': 'the usage endpoint is rate limiting requests; it will be tried again after a pause',
   'bad-response': 'the usage endpoint returned something unexpected',
@@ -246,14 +253,14 @@ function summarize(s, o = {}) {
     return out;
   }
 
-  if (!s.limits) {
-    out.level = 'none';
-    out.lines.push(vendor + ' usage unavailable: ' + (s.error ? whyNone(s, now) : 'no reading yet') + '.');
-    if (s.error === 'no-credentials' || s.error === 'token-expired') out.action = 'login';
-    return out;
-  }
+  // signed out, or refused: only a sign-in brings a reading. A Keychain that can't be read says neither, so the last reading
+  // stays drawn; with none to draw, it is as signed out
+  const signedOut = s.error === 'no-credentials' || s.error === 'token-expired' || (s.error === 'keychain' && !s.limits);
+  const unavailable = vendor + ' usage unavailable: ' + (s.error ? whyNone(s, now) : 'no reading yet') + '.';
+  if (signedOut) out.action = 'login';
+  if (!s.limits || (signedOut && !s.limits.length)) return Object.assign(out, { level: 'none', lines: [unavailable], fetchedAt: null });
   const showRemaining = o.display !== 'used';
-  const shown = s.limits.filter((l) => o.showModelWeekly !== false || l.kind !== 'weekly_scoped');
+  const shown = s.limits.map((l) => limitAt(l, now)).filter((l) => o.showModelWeekly !== false || l.kind !== 'weekly_scoped');
   const weeklyAll = shown.find((l) => l.kind === 'weekly_all');
   const sameReset = (a, b) => Math.abs(new Date(a.resetsAt).getTime() - new Date(b.resetsAt).getTime()) < 60000;
   const levelOf = (rem) => (rem < errorBelow ? 'error' : rem < warnBelow ? 'warn' : 'ok');
@@ -290,7 +297,9 @@ function summarize(s, o = {}) {
     }
     out.text = out.segments.map((x) => x.text).join(' ');
   }
-  if (s.error) { out.stale = true; out.lines.push('Showing the last reading' + (s.fetchedAt ? ', from ' + fmtAgo(s.fetchedAt, now) : '') + ': ' + whyNone(s, now) + '.'); if (s.error === 'token-expired') out.action = 'login'; }
+  if (s.error) { out.stale = true; out.lines.push('Showing the last reading' + (s.fetchedAt ? ', from ' + fmtAgo(s.fetchedAt, now) : '') + ': ' + whyNone(s, now) + '.'); }
+  // the footer then has nothing to draw but Log In, as where there never was a reading; the last one is the usage panel's
+  if (signedOut) Object.assign(out, { segments: [], text: '—', level: 'none', lines: [unavailable, out.lines.pop()] });
   return out;
 }
 
@@ -326,7 +335,7 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
   const SETTINGS = path.join(claudeDir, 'settings.json');
   const fileCache = new Map();   // transcript path -> {offset, tail, records}
   const envs = new Map();        // a settings file's name -> its env block when last read as JSON (settingsEnv)
-  let keychain = null;           // the last Keychain reading: { at, ms, login }, at when `security` answered, login null for none
+  let keychain = null;           // the last Keychain reading: { at, failed, login }, at when `security` answered, login null for none
 
   /** Read the Claude Code OAuth credentials. Returns {accessToken, expiresAt, renews, renewsUntil} or null. */
   function readCredentials() {
@@ -337,14 +346,14 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
     if (platform !== 'darwin') return null;
     // Claude Code on macOS keeps the login in the Keychain, in the folder's own item; read again once its reading is old
     const t = clock();
-    if (keychain && t >= keychain.at && t - keychain.at < keychain.ms) return keychain.login;
-    let raw = null, ms = KEYCHAIN_MS;
+    if (keychain && t >= keychain.at && t - keychain.at < (keychain.failed ? KEYCHAIN_FAILED_MS : KEYCHAIN_MS)) return keychain.login;
+    let raw = null, failed = false;
     try {
       raw = execFileSync('security', ['find-generic-password', '-s', keychainService(claudeDir, home), '-w'], { encoding: 'utf8', timeout: SECURITY_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] });
-    } catch (e) { if (!e || e.status !== NO_SUCH_ITEM) ms = KEYCHAIN_FAILED_MS; }
+    } catch (e) { failed = !e || e.status !== NO_SUCH_ITEM; }
     let login = null;
     try { login = raw ? loginOf(JSON.parse(raw).claudeAiOauth) : null; } catch (_) { /* not a login */ }
-    keychain = { at: clock(), ms, login };
+    keychain = { at: clock(), failed, login };
     return login;
   }
 
@@ -353,11 +362,12 @@ function createMeter({ home = os.homedir(), claudeDir = path.join(home, '.claude
    * mistaken for a malformed body.
    * 'idle': the access token is past its time, and Claude Code renews it with the next message sent on that login, as
    * a refresh token is there and not past its own time; 'token-expired': past its time and not renewable, or refused.
-   * @returns {Promise<{limits: object[]|null, error: null|'no-credentials'|'idle'|'token-expired'|'rate-limited'|'network'|'bad-response', retryAfterMs?: number}>}
+   * 'no-credentials': no login there; 'keychain': whether one is there isn't known, as the macOS Keychain can't be read.
+   * @returns {Promise<{limits: object[]|null, error: null|'no-credentials'|'keychain'|'idle'|'token-expired'|'rate-limited'|'network'|'bad-response', retryAfterMs?: number}>}
    */
   async function fetchUsage(now = Date.now()) {
     const creds = readCredentials();
-    if (!creds) return { limits: null, error: 'no-credentials' };
+    if (!creds) return { limits: null, error: keychain && keychain.failed ? 'keychain' : 'no-credentials' };
     // no request with a token past its time, renewable or not: renewing it would rotate the refresh token under Claude Code
     if (creds.expiresAt && creds.expiresAt < now) return { limits: null, error: creds.renews && !(creds.renewsUntil !== null && creds.renewsUntil <= now) ? 'idle' : 'token-expired' };
     let res;

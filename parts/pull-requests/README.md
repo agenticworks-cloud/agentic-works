@@ -14,10 +14,10 @@ agent's message box. It never sends it: you press Enter.
 - **Rows:** a status dot, `owner/repo #number`, the title, an action link,
   and `↗` to open the PR on github.com. Clicking anywhere else on the line
   opens the PR's page in its repo's tab in the main window, which the Repos
-  part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); **Open its
-  chat** there opens the Claude chat that made the PR (see "Where a PR was
-  made"). With the Repos part off, the click opens that chat, or the PR on
-  github.com when perch can't find one. A row that can
+  part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); **Ask**
+  there opens the PR's Claude chat, the one that made it or else a new one
+  (see "Where a PR was made"). With the Repos part off, the click opens that
+  chat, or the PR on github.com when perch can't. A row that can
   be merged now is tinted green. With more than one account, a small
   tag shows which one authored the PR.
 - **Changes stand out:** when a PR's state changes, its row moves to the top
@@ -78,10 +78,12 @@ branch, so pull before you push again.
 ## Where a PR was made
 
 Hovering a row shows where the PR was made: the machine, the Claude Code
-session, its folder and its transcript. **Open its chat** on the PR's page
-(or a click on the row, with the Repos part off) opens that chat in
+session, its folder and its transcript. **Ask** on the PR's page (or a click
+on the row, with the Repos part off) opens that chat in
 [perch](https://github.com/seanahn/perch): it switches to the tab if the
 chat is open, or resumes it in a new tab in its own folder. Nothing is sent.
+When no chat here made the PR, or another person opened it, a new chat is
+made for it ([note 224](../../docs/notes/224-tab.open-chat.md)).
 
 kestrel looks in two places, in this order:
 
@@ -103,12 +105,12 @@ kestrel looks in two places, in this order:
    [note 131](../../docs/notes/131-folders-under-one-name.md)).
 2. **This machine's transcripts.** For a PR with no record, perch searches
    the last 30 days of Claude Code transcripts here, in the background as the
-   PR first appears, for the session that printed the PR's URL from
-   `gh pr create`.
+   PR first appears, for the session that got the PR's URL back from
+   `gh pr create` or a GitHub tool, else the one Claude Code linked to the PR.
+   A session that only mentioned the PR isn't taken for its maker.
 
 A chat on another machine can't be opened from this one: the tooltip says
-where it is, the PR's page has no **Open its chat**, and with the Repos part
-off a click opens the PR on GitHub.
+where it is, and a click makes a new chat for the PR here.
 
 ## Merging
 

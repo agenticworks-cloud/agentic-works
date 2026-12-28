@@ -134,7 +134,11 @@ These make their own connections, and their own documentation says what they sen
   Agentic Works Audio 20 seconds after a start, where only the old Perch Audio answers.
 - **Your company's programs**, from its company file: MCP servers, sign-in and key commands, hooks. A gateway's budget
   command runs every 5 minutes while a gateway tab is in view. The one for days off runs every 30 minutes at most while
-  the Calendar tab is in view, and files or cancels a request only once you've said yes to what it says it will do.
+  the Calendar tab is in view, and files or cancels a request only once you've said yes to what it says it will do. With
+  `agenticWorks.keepSignIns` on, the one that renews a tool's sign-in runs about every 50 minutes while a window is
+  open, with the Jira part off too, and gets the sign-in on its input; the switch, or deleting the tool's sign-in file,
+  stops it. Where the company file names the first version of a tool that can work so (`keep.from`), the tool's server
+  is started to ask its version: once, and again after its program has changed, or 10 minutes after a start that failed.
 - **Skill packs** for Claude Code and Codex, installed when you ask, from three repositories on `github.com`.
 - **The pull request hook** (`parts/pull-requests/hooks`), only if you install it by hand: it writes your machine's
   name, the Claude session's id, its folder and its transcript's path into each pull request Claude opens, hidden in

@@ -193,6 +193,7 @@ class FakeAgent {
   }
   dispose() { this.disposed = true; this.gone(knobs.keepDone); }
   setSearch(s) { (this.searches = this.searches || []).push(s || null); this.o.search = s || undefined; }
+  setCompanyServer(e) { (this.companyServers = this.companyServers || []).push(e); this.o.companyServer = e || undefined; }
   setApiKey(k) { this.setBackend({ apiKey: k }); }
   setBackend(b) { (this.apiKeys = this.apiKeys || []).push(b.apiKey || null); (this.backends = this.backends || []).push(b); this.o.apiKey = b.apiKey || undefined; this.o.bedrock = b.bedrock || undefined; }
 }

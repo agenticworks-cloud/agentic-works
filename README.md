@@ -69,8 +69,8 @@ where VS Code runs. Not Windows, and not a server reached over Remote-SSH. The d
 
 ## Switching parts on and off
 
-Open **Settings → Agentic Works** (the gear on the AI view, the **Settings** row at the end of its explorer, or
-**Agentic Works: Settings** in the Command Palette). The first section holds one switch per part, all on by default:
+Open **Settings → Agentic Works** (the gear on the AI view, or **Agentic Works: Settings** in the Command Palette). The
+first section holds one switch per part, all on by default:
 
 | Part | Switch |
 |---|---|
@@ -91,8 +91,9 @@ there. Uninstalling Agentic Works removes the secret check on what tools return 
 Claude Code's `~/.claude/settings.json`), Agentic Works' own skill (unless you edited it), those six copies of the
 item in front, beside them the lists of what needs you (`needs-you.teams`, `needs-you.email`) and the names of your
 Teams chats (`chat-names.teams`), and any Claude key a window left in `launches/` there as it was killed; the
-company's skills stay. Uninstall then deletes the old folders (`~/.chirp`, `~/.jay`, `~/.cache/perch`,
-`~/.cache/kestrel`, `~/.local/share/perch`) once nothing older is installed or running.
+company's skills stay. If **Keep sign-ins in VS Code** is on, turn it off first: that puts the sign-ins back into their
+files, and without it those tools need a new sign-in. Uninstall then deletes the old folders (`~/.chirp`, `~/.jay`,
+`~/.cache/perch`, `~/.cache/kestrel`, `~/.local/share/perch`) once nothing older is installed or running.
 A part that fails to start is reported once and left off; the others keep working. Each part's own settings
 follow in a section of their own, under the part's name: `agents.*`, `teams.*`, `email.*`, `jira.*`, `pullRequests.*`
 and `repos.*`, and its commands are listed as **Agents: …**, **Teams: …**, **Email: …**, **Jira: …**,
@@ -107,6 +108,9 @@ dragged under the minimum width, and the window then starts without it until you
 a side bar dragged closed on one of Agentic Works' views comes back at once, on that view (at the minimum width: drag
 it wider from there). Ctrl+B, the activity bar and View → Appearance still hide it, and the bottom panel is left as
 VS Code has it. An installer that sets a company's people up may set it for them.
+
+There too is `agenticWorks.keepSignIns`, off by default: it keeps the long-lived part of your sign-ins in VS Code's
+storage, for the tools whose [`keep`](docs/notes/140-sign-ins.kept-in-vs-code.md#company-file) says they can.
 
 Email's are new; the others were `perch.*`, `chirp.*`, `jay.*`, `kestrel.*` and `gannet.*` in the standalone
 extensions. On its first start each of those parts copies any value you set under the old name to the new one, at
@@ -219,7 +223,9 @@ files. Required keys are marked **required**.
   false hides it. `newTabs` (optional): `{ "claude": false }` hides the New Claude Tab buttons and menu entries, and
   `codex` Codex's. `stepsOff` (optional): Get started steps left out, from `email`, `secrets`, `skillPack`,
   `claude`, `tools` (every tool's step) and `codebase`; a step left out isn't shown, doesn't count, and has no
-  Connections row. `trimTranscripts` (optional): whether a big old Claude transcript is trimmed to its last days
+  Connections row. `keepSignIns` (optional): true turns on the setting `agenticWorks.keepSignIns`, which keeps the
+  long-lived part of the tools' sign-ins in VS Code's storage, for each tool with a `keep` (below).
+  `trimTranscripts` (optional): whether a big old Claude transcript is trimmed to its last days
   ([note 280](docs/notes/280-sessions.trim-transcripts.md)), such as
   `{ "enabled": true, "days": 14, "megabytes": 50 }`. Each of the three can be left out: it is off without `enabled`,
   `days` is 7, which is the least it can be, and `megabytes` 20, with 5 the least. All of these go to the matching
@@ -260,8 +266,10 @@ files. Required keys are marked **required**.
   wins. `timeOff` is what the company files days off in: `name`, 1 to 40 characters, and `command`, a program as
   `codeCommand` is. The Calendar tab then shows the person's days off and the company's holidays, and has a **Time
   off** form. The program answers one JSON question a run, on its input and output: [note
-  314](docs/notes/314-teams.time-off.md#the-program) says which. Each is optional, and a bad value is dropped with a
-  note, as `jira`'s is.
+  314](docs/notes/314-teams.time-off.md#the-program) says which. Its `page` (optional) is the https address of the
+  company's own page for asking. The program's windows open on the computer Agentic Works runs on, so in a window whose
+  person is at another one (VS Code in a browser, or a remote window) **Time off** opens that page in their browser, in
+  place of the form. Each is optional, and a bad value is dropped with a note, as `jira`'s is.
 - `signIn` (optional; it needs `email`): a second Claude profile from the company, beside the gateway's, signed in on
   the address the email step saves, such as the company's Claude Enterprise. `name` (**required**: 1 to 200
   characters, not the company's `name`, which the gateway's profile has) names it. `browserCommand` (optional: a
@@ -314,6 +322,28 @@ files. Required keys are marked **required**.
     the sign-in) or `{ "command": [ ... ] }` (a status command). A `command` row's check runs only once its
     `doneWhen.file` exists; before that the row says it isn't signed in yet. A `command` or `mcpTool` row may have
     `button` (1 to 40 characters), the label of its button in place of **Connect**; a bad one is ignored with a note.
+    A `command` row may have `screen`, `true` when its sign-in shows a window on the computer Agentic Works runs on. A
+    window whose person is at another computer (VS Code in a browser, or a remote window) then leaves the server out of
+    Get started, Connect Your Tools and the Connections page until it is signed in there ([note
+    314](docs/notes/314-teams.time-off.md#in-a-window-whose-person-is-at-another-computer)).
+
+    `keep` (optional, with `doneWhen`) says that the tool can work with a sign-in kept in VS Code's storage: the file
+    `doneWhen` names then holds only the next hour's token ([note 140](docs/notes/140-sign-ins.kept-in-vs-code.md)). It
+    has two keys. `renew` (required) is a command, a non-empty array of strings whose first word is an absolute path or
+    starts with `~/`. It gets the whole sign-in on its standard input and prints the renewed one, whole, on its standard
+    output; nothing secret is in its arguments or its environment. Read the standard input itself: on Linux it can't be
+    opened by the name `/dev/stdin`. The sign-in says when its token ends in `expires_at` (seconds since 1970), or else
+    the token is a JWT, which says it in `exp`. The command exits 0 when done, 2 when the service refused the sign-in, 3
+    when the service can't be reached, and anything else means the command itself doesn't work; no answer in 60 s counts
+    as 3. `from` (optional) is the first version of the tool that can work with such a file, as the tool's server
+    reports it, such as `"0.3.0"`. The server is started once to ask it, so `from` needs a `register` of the type
+    `stdio` whose `command` is a path, absolute or starting with `~/`: a server found by its name, such as one run by
+    `npx`, `uvx` or `docker`, can't be asked, and its sign-in stays in its file. A sign-in stays in its file when the
+    renew command's program isn't there, when the sign-in says no end (neither `expires_at` nor a JWT's `exp`), and
+    when the tool's version is older than `from` or not known. A bad `keep` is dropped whole with a note, and so is one
+    with any other key, or whose `doneWhen.file` isn't an absolute path or one starting with `~/`; of two servers that
+    name one file, the first one's counts. The tool itself has to do what
+    [the note's "What a tool has to do"](docs/notes/140-sign-ins.kept-in-vs-code.md#contract) says.
   - `install` (optional): where the server's program comes from when it isn't there yet:
     `{ "github": { "repo": "owner/name", "tag": "latest", "assets": { "darwin-arm64": "<asset>", "darwin-x64": …,
     "linux-x64": …, "linux-arm64": … } }, "to": "~/.local/bin/<name>" }`. `tag` is `latest` (the default) or a
@@ -347,7 +377,8 @@ files. Required keys are marked **required**.
   off. On, the server is registered for Claude Code as any connected row is; with no token yet, Connect your tools
   opens on it. Off, Agentic Works takes its own entry out of `~/.claude.json` (an entry of that name it didn't write is
   left), keeps the token, and doesn't register it again until it is turned back on. A chat sees the change from its
-  next start. Codex isn't given it. What the server offers, and where a fetched skill goes, is the company's.
+  next start. Codex tabs have it only with `codex` (below). What the server offers, and where a fetched skill goes, is
+  the company's.
 - `skillList` (optional, on the skill catalog, whose `register` must be `http`): `{ "url": "https://…", "open": [...] }`,
   where the catalog's whole list can be read. Agentic Works fetches it with a GET and the register's headers (the saved
   token in them), expecting a JSON array of `{ name, description, semanticVersion, category }`, and keeps the newest
@@ -361,6 +392,19 @@ files. Required keys are marked **required**.
   an older version's `own-skills.json`). A copy you edited, or a folder of that name Agentic Works never wrote, is left
   alone.
   A company `skills` entry with one of those ids is dropped with a note, and the file stays valid.
+- `codex` (optional, on the skill catalog, whose `register` must be `http` and whose `connect` must be `tokenPage`):
+  gives that server to Codex tabs too, while the user is signed in to it and it is on in the Skills tab. `{}` is
+  enough: Codex then has the tools that the server marks as only reading (`readOnlyHint`), to look things up in the
+  company's docs. `instructions` (optional) tells Codex what the server is for, in 1 to 160 characters on one line:
+  Codex shows its model no more, so name the tool to look things up with. Without it Codex is given the server's own, if
+  it has any. `skills` (optional) lets Codex get a skill and work by it:
+  `{ "search": "find_skills", "from": "https://tools.example.com/skills/${name}" }`. `search` is the server's tool that
+  finds skills, given to Codex whether it is marked or not. `from` is an `https://` address with `${name}` after its
+  host: a GET of it, with the register's headers, answers with that skill's zip or with the zip's address. It may not
+  hold `${token}`. What Codex reads from the server goes to OpenAI or to Bedrock, as what Claude reads goes to
+  Anthropic or to your gateway. Nothing is written in the user's own Codex settings, and `codex` in a terminal isn't
+  given the server. A wrong value is dropped with a note, and the server stays as it was for Claude. Its design:
+  [note 823](docs/notes/823-company.servers-in-codex.md).
 - `secretFilter` (optional, on an entry of `mcpServers`): `true` puts Agentic Works' `aw-mcp-filter` in front of that
   server, so what the secret check's rules find in its answers is hidden before an agent reads it
   ([note 722](docs/notes/722-secrets.mcp-answers.md)). Only a server started as a command (a `stdio` `register`)

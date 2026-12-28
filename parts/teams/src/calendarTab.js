@@ -19,16 +19,12 @@ const shown = (view, start) => VIEWS.has(view) && DATE.test(String(start));
 const dayOf = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const plus = (d, days) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
 
-/** What a view reads, in local days: a week is Monday to Sunday of `start`'s week; a month, the Sunday-started weeks
- *  covering it. `to` is the midnight after the last day. */
+/** What a view reads, in local days: whole weeks, Sunday to Saturday; `start`'s week, or those covering its month. `to` is
+ *  the midnight after the last day. */
 function rangeOf(view, start) {
-  const s = dayOf(start);
-  if (view === 'month') {
-    const first = new Date(s.getFullYear(), s.getMonth(), 1), last = new Date(s.getFullYear(), s.getMonth() + 1, 0);
-    return { from: plus(first, -first.getDay()), to: plus(last, 7 - last.getDay()) };
-  }
-  const monday = plus(s, -((s.getDay() + 6) % 7));
-  return { from: monday, to: plus(monday, 7) };
+  const s = dayOf(start), month = view === 'month';
+  const first = month ? new Date(s.getFullYear(), s.getMonth(), 1) : s, last = month ? new Date(s.getFullYear(), s.getMonth() + 1, 0) : s;
+  return { from: plus(first, -first.getDay()), to: plus(last, 7 - last.getDay()) };
 }
 
 /**
@@ -41,6 +37,8 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
   // the one tab, by ITEM: { id, panel, title, view, start, meetings (whole), error, signedIn, seq, timer, missed }
   const tabs = new Map();
   const isOpen = (t) => tabs.get(ITEM) === t;
+  let goTo = null;   // the day the page is to show, until it does: one still loading hears nothing
+  const sendTo = () => { if (goTo && tabs.get(ITEM)) tabs.get(ITEM).panel.webview.postMessage({ type: 'goTo', day: goTo }); };
   const media = vscode.Uri.joinPath(context.extensionUri, 'media');
   // Its page keeps the range it shows, and says it as it loads; nothing is typed there. No list of it is kept: one closed
   // as Teams is switched off isn't opened again.
@@ -98,7 +96,13 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
 
   function receive(t, m) {
     if (!m) return;
-    if (m.type === 'show' && shown(m.view, m.start)) { t.view = m.view; t.start = m.start; return load(t); }
+    if (m.type === 'show' && shown(m.view, m.start)) {
+      t.view = m.view; t.start = m.start;
+      const day = goTo && new Date(`${goTo}T12:00:00`), r = day && rangeOf(t.view, t.start);
+      if (day && day >= r.from && day < r.to) goTo = null;
+      return load(t);
+    }
+    if (m.type === 'ready') sendTo();
     if (m.type === 'ready' && timeOff) return timeOff.attach((x) => { if (isOpen(t)) t.panel.webview.postMessage(x); });
     if (m.type === 'refresh') { if (timeOff && signedIn()) timeOff.look(true).catch(log); return load(t); }
     if (m.type === 'openMeeting' && m.id != null) return openMeeting(String(m.id));
@@ -125,8 +129,8 @@ function createCalendarTab({ vscode, context, read, openMeeting, joinMeeting, ne
   const tab = () => tabs.get(ITEM);
   return {
     /** Week ↗ and Teams: Open Calendar: the tab, made or brought forward. One that waits since a reload, or was left as
-     *  the extensions restarted, closes at once: no page need say what is typed in it. */
-    open() { items.open(ITEM, null); items.typed([]); },
+     *  the extensions restarted, closes at once: no page need say what is typed in it. `day`: the one it shows. */
+    open(day = null) { goTo = day; items.open(ITEM, null); items.typed([]); sendTo(); },
     /** A tab VS Code brought back at a reload; its page has the { view, start } it kept. */
     restore(panel) { items.restore(panel, null); },
     /** As Teams starts: a tab left as the extensions restarted comes back. */

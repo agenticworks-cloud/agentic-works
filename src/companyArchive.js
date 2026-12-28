@@ -167,7 +167,8 @@ function readEntry(buf, e, room) {
   return data;
 }
 
-function unpack(buf, destDir) {
+// slash: names may begin with one `/`, which is taken off first (a skill's zip, note 823); else such a name is refused
+function unpack(buf, destDir, { slash = false } = {}) {
   try {
     const dir = readDirectory(buf);
     const seen = new Set();
@@ -175,7 +176,8 @@ function unpack(buf, destDir) {
     const items = [];
     let total = 0;
     for (const e of dir) {
-      const name = checkName(e.name);
+      if (slash && e.name === '/') continue;   // the folder itself
+      const name = checkName(slash ? e.name.replace(/^\//, '') : e.name);
       const key = name.replace(/\/$/, '');
       if (seen.has(key)) throw new Error(`duplicate entry: ${e.name}`);
       seen.add(key);

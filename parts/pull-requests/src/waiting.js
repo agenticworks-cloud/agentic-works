@@ -26,7 +26,7 @@ function createWaiting({ client, tokenFor, logins, rows, note = () => null, off,
   let last = -Infinity, told = null;
 
   const requestRow = (r, account) => ({
-    url: r.url, repo: r.repo, number: r.number, title: r.title, author: r.author, account, isDraft: r.isDraft, at: r.updatedAt,
+    url: r.url, repo: r.repo, number: r.number, title: r.title, author: r.author, account, isDraft: r.isDraft, opened: r.createdAt, at: r.updatedAt,
   });
   /** Each PR once, though two accounts are asked: the first account's. */
   function once(list, seen = new Set()) {
@@ -40,7 +40,7 @@ function createWaiting({ client, tokenFor, logins, rows, note = () => null, off,
    */
   function waitingRows(accounts, without = new Set()) {
     const own = without.has('yours') ? [] : rows().filter((r) => r.state.actionable && !r.hidden && accounts.includes(r.pr.account)).map(({ pr, state }) => ({
-      url: pr.url, repo: pr.repo, number: pr.number, title: pr.title, author: null, account: pr.account, isDraft: false, at: pr.updatedAt,
+      url: pr.url, repo: pr.repo, number: pr.number, title: pr.title, author: null, account: pr.account, isDraft: false, opened: pr.createdAt, at: pr.updatedAt,
       why: state.rule === 9 ? 'ready to merge' : state.text, dot: state.dot, mark: markOf(pr.updatedAt, state.key),
     }));
     const asked = without.has('reviews') ? [] : accounts.flatMap((login) => (read.has(login) ? read.get(login).named.map((r) => ({

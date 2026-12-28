@@ -238,8 +238,9 @@ function livePage(panel) {
 // Agentic Works activated with a company file (ACME, or none), its first start and Get started done (so neither opens
 // anything), the parts' answers, Tools, gh and the clock faked; the page not opened yet. open(...a) runs Agentic Works:
 // Connections, and a page made by it sends its ready; stateOf(), once settled, the last state the page was sent.
-// moveErrors: what the fake Tools' window-start pass answers (fakeTools).
-async function pageSetup({ company = ACME, config = {}, moveErrors } = {}) {
+// moveErrors: what the fake Tools' window-start pass answers (fakeTools); keepSignIns: a stand-in for the keeper of the
+// company's sign-ins (note 140), with none otherwise.
+async function pageSetup({ company = ACME, config = {}, moveErrors, keepSignIns } = {}) {
   const env = setup(config);
   if (company) {
     const file = path.join(env.root, 'company.json');
@@ -250,7 +251,7 @@ async function pageSetup({ company = ACME, config = {}, moveErrors } = {}) {
   const time = fakeTime();
   const fakes = fakeTools({ moveErrors });
   const gh = fakeSpawn();
-  const agenticWorks = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: gh.spawn, now: () => time.now, timers: time });
+  const agenticWorks = await env.extension.start(env.base, { makeTools: fakes.makeTools, ghLogins: async () => [], spawnGh: gh.spawn, now: () => time.now, timers: time, keepSignIns });
   await agenticWorks.ready;
   await agenticWorks.firstStarted;
   const parts = fakeParts(env.ui);
@@ -1089,6 +1090,23 @@ test("Jira's Sign In with a token file refreshes first, then signs in with the t
   await n.time.advance(5000);
   assert.deepStrictEqual([own, n.toolCalls('connect')], [['jay.signIn'], []]);
   await n.extension.deactivate();
+});
+
+test("a part whose sign-in is kept in VS Code's storage says so, as its keeper has it each time the rows are made (note 140)", async () => {
+  const OTHER = '/home/lee/.acme-tickets.json', asked = [], kept = new Set([TOKEN_FILE]);
+  const keepSignIns = () => ({ begin() {}, settingChanged() {}, stop: async () => {}, service: { keptHere: (file) => { asked.push(file); return kept.has(file); } } });
+  const tickets = { id: 'acmeTickets', name: 'Acme Tickets', about: 'the tickets', register: { type: 'stdio', command: '/opt/acme/tickets-mcp' },
+    connect: { kind: 'command', command: ['/opt/acme/tickets-login'], doneWhen: { file: OTHER } } };
+  const s = await pageSetup({ company: { ...ACME, mcpServers: [tickets, ...ACME.mcpServers] }, config: { 'jira.signIn.tokenFile': TOKEN_FILE }, keepSignIns });
+  assert.deepStrictEqual(asked, [], 'nobody asks before the page is opened');
+  await s.open();
+  const line = async () => (await s.row('jira')).details.kept;
+  assert.strictEqual(await line(), "Kept in VS Code's storage; the file has the next hour's token at most.");
+  assert.deepStrictEqual([...new Set(asked)], [OTHER, TOKEN_FILE], "each tool's file, and none for the tool that has none");
+  kept.clear();   // put back into its file: the page says so the next time it is drawn
+  s.tools().set('acmeDocs', { state: 'connected', checkedAt: NOW });
+  assert.strictEqual(await line(), undefined);
+  await s.extension.deactivate();
 });
 
 test("with a tools row keeping their token files, Teams and Jira show their own Sign In on the page; Get started has the tool's step", async () => {

@@ -58,7 +58,7 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
       const askedAt = now(), res = await fetch(base() + path + queryString(query), init);
       clock.heard(res.headers.get('date'), askedAt);
       const text = await res.text();
-      return { res, text };
+      return { res, text, sent: headers.Authorization };   // sent: what a refusal is about (onUnauthorized)
     } catch (e) {
       throw ctl.signal.aborted || e.name === 'AbortError' ? new Timeout() : new Offline(e && e.message);
     } finally { clearTimeout(timer); }
@@ -75,7 +75,7 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
     const rejected = () => (unavailableOn401 ? new ConfluenceUnavailable(401) : new SignInNeeded('rejected'));
     let r = await once(method, path, query, body);
     if (r.res.status === 401) {
-      if (!(await auth.onUnauthorized())) throw rejected();
+      if (!(await auth.onUnauthorized(r.sent))) throw rejected();
       r = await once(method, path, query, body);
       if (r.res.status === 401) throw rejected();
     }
@@ -94,7 +94,7 @@ function createHttp({ auth, fetch, timeoutMs = 30000, base = () => auth.baseUrl(
     send: told(async (method, path, body, { read: isRead = false } = {}) => {
       if (isRead) return read(method, path, undefined, body);
       const r = await once(method, path, undefined, body);
-      if (r.res.status === 401) await auth.onUnauthorized();
+      if (r.res.status === 401) await auth.onUnauthorized(r.sent);
       return result(r);
     }, (method, path, body, o) => !!(o && o.read)),
   };

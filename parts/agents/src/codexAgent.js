@@ -80,6 +80,7 @@ class CodexAgent {
    * @param {string} [opts.resume]   thread id to resume
    * @param {string} [opts.executable]  path to a codex program, in place of the one that comes with the SDK
    * @param {{command: string, args: string[], env?: object}} [opts.search]  the codebase search MCP server (src/codeIndex.js)
+   * @param {{name: string, server: object}} [opts.companyServer]  the company's docs and skills server (src/companyServer.js entryFor)
    * @param {string} [opts.topicRule]  the tab's topic rule file, named to the process as AGENTIC_WORKS_TOPIC_RULE
    * @param {boolean} [opts.handOffOnCross]  a thread that can't cross providers is said as `{ kind: 'crossed' }`, and the
    *   turn ends, for the tab to hand its conversation over as text (note 230); without, a new thread starts empty
@@ -121,8 +122,10 @@ class CodexAgent {
     if (this.opts.topicRule) o.env.AGENTIC_WORKS_TOPIC_RULE = this.opts.topicRule;
     if (this.opts.executable) o.codexPathOverride = this.opts.executable;
     if (this.opts.apiKey) o.apiKey = this.opts.apiKey;
-    // codebase search (codeindex/server.py) as one more MCP server, given as --config overrides: ~/.codex/config.toml is not touched
-    const config = Object.assign({}, this.opts.bedrock ? bedrockConfig(this.opts.bedrock) : {}, this.opts.search ? { mcp_servers: { codebase: this.opts.search } } : {});
+    // codebase search (codeindex/server.py) and the company's server (note 823) as MCP servers beside the user's own, given
+    // as --config overrides: ~/.codex/config.toml is not touched
+    const { search, companyServer } = this.opts, servers = { ...(search ? { codebase: search } : {}), ...(companyServer ? { [companyServer.name]: companyServer.server } : {}) };
+    const config = Object.assign({}, this.opts.bedrock ? bedrockConfig(this.opts.bedrock) : {}, Object.keys(servers).length ? { mcp_servers: servers } : {});
     if (Object.keys(config).length) o.config = config;
     // the tab's skill pack (note 251): a raw --config, since the SDK writes a nested `config` as dotted keys Codex ignores
     const overrides = [this.opts.pluginOverride, this.opts.skillOverride].filter(Boolean);
@@ -130,8 +133,11 @@ class CodexAgent {
     return new this.sdk.Codex(o);
   }
   /** Give the next turn codebase search, or take it away: Codex runs each turn as a process, so nothing restarts. */
-  setSearch(search) {
-    this.opts.search = search || undefined;
+  setSearch(search) { this._setServer({ search: search || undefined }); }
+  /** The same with the company's server, as entryFor has it (note 823). */
+  setCompanyServer(entry) { this._setServer({ companyServer: entry || undefined }); }
+  _setServer(opts) {
+    Object.assign(this.opts, opts);
     if (!this.sdk) return;
     this.codex = this._client(); this.changed = true;
   }
@@ -276,7 +282,7 @@ class CodexAgent {
             return;
           case 'mcp_tool_call':
             if (e.type === 'item.started') this.emit({ kind: 'tool_use', id: it.id, name: `${it.server}.${it.tool}`, input: it.arguments });
-            if (final) this.emit({ kind: 'tool_result', id: it.id, text: it.error ? it.error.message : JSON.stringify(it.result && it.result.structured_content || it.result || '').slice(0, 4000), isError: !!it.error });
+            if (final) this.emit({ kind: 'tool_result', id: it.id, text: it.error ? it.error.message : JSON.stringify(it.result && it.result.structured_content || it.result || '').slice(0, 4000), isError: !!it.error || it.status === 'failed' });
             if (final) this._connect(it);
             return;
           case 'web_search':

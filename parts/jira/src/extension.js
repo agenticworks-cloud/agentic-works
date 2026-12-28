@@ -63,7 +63,16 @@ const realTimers = { set: setTimeout, clear: clearTimeout };
 const SEARCH_FAILED = 'Jira search failed';
 const NOT_SIGNED_IN = { ok: false, kind: 'failed', message: 'Not signed in' };
 
-function signInText(reason, kind, file) {
+// Why a token file that Agentic Works keeps has no token to use (note 140), and what he can do about it; undefined for
+// any other reason. `app`: who keeps the file, as it says itself
+const keptText = (reason, app) => ({
+  keyringClosed: "Your sign-in is in the computer's keyring, which is closed. Restart VS Code and enter the keyring's password, or sign in again.",
+  storageUnread: "Your sign-in is in VS Code's storage, which can't be read. Restart VS Code, or sign in again.",
+  keptElsewhere: `This sign-in is kept by another VS Code on this computer (${app}). Open that one, or sign in here.`,
+}[reason]);
+function signInText(reason, kind, file, app) {
+  const kept = keptText(reason, app);
+  if (kept) return kept;
   if (kind === 'envFile' || reason === 'envFile') return `Update the Jira API token in ${file}`;
   if (kind === 'tokenFile') return 'Sign in again with the tool that writes the token file';
   return reason === 'none' || !kind ? 'Sign in to Jira' : 'API token rejected: Jira: Sign In again';
@@ -354,9 +363,22 @@ function activate(context, deps = {}) {
   }
 
   // ---- sign-in
+  // Agentic Works' keeper, which renews a token file it keeps (note 140); undefined where there is none
+  const signInsUse = context.services ? context.services.use('signIns') : undefined;
+  if (signInsUse) context.subscriptions.push(signInsUse);
+  const signIns = () => signInsUse && signInsUse.value;
+  // a fault of its own shows only as offline, so the log says it; the same one again, at each poll, says nothing new
+  let lastFault = null;
+  const keeperFault = (fault, asked) => {
+    if (fault && fault !== lastFault) log(`sign-in: the token file's keeper failed when asked ${asked}: ${fault}`);
+    lastFault = fault;
+  };
+  /** Who keeps this sign-in's token file, or '' when it isn't kept, or there is none. */
+  const keptBy = (auth) => (auth && auth.keptBy ? auth.keptBy() : '');
+
   async function buildAuth() {
     const file = userCfg('signIn.tokenFile', '');
-    if (file) return createFileAuth({ file: expand(file), refreshCommand: userCfg('signIn.refreshCommand', '') || null, lockDir: dataDir, oldLockDir: oldLockDirOf(home), run, now });
+    if (file) return createFileAuth({ file: expand(file), refreshCommand: userCfg('signIn.refreshCommand', '') || null, lockDir: dataDir, oldLockDir: oldLockDirOf(home), run, now, signIns, keeperFault });
     const email = await secrets.get('jay.email'); const token = await secrets.get('jay.apiToken'); const site = userCfg('site', '');
     return email && token && site ? createApiTokenAuth({ site, email, token }) : null;
   }
@@ -450,9 +472,10 @@ function activate(context, deps = {}) {
    * Builds the sign-in from the settings and secrets, and polls if there is one. { signIn: true }: a sign-in made in this
    * window (Sign In, the form, a sign-in setting changed, the root's Sign In), whose account owns Needs you's folder once
    * myself() says who it is; a sign-in restored at the window's start, or a token file renewed, only claims a folder
-   * that names no account, so two editors on two accounts don't empty each other's.
+   * that names no account, so two editors on two accounts don't empty each other's. `first()` comes before the sign-in
+   * is read, while the view shows that it is starting: what it resolves to, if anything, is why he has to sign in.
    */
-  async function restart({ signIn = false } = {}) {
+  async function restart({ signIn = false, first = null } = {}) {
     stopAll();
     periods.signedInAgain();
     const g0 = s.gen;
@@ -463,11 +486,12 @@ function activate(context, deps = {}) {
     Object.assign(me, { accountId: null, displayName: null });
     render();
     watchTokenFile();
-    const auth = userOut() ? null : await buildAuth();
+    const lost = first && await first();
+    const auth = userOut() || lost ? null : await buildAuth();
     const fingerprint = auth ? await fingerprintOf() : null;
     if (g0 !== s.gen) return;
     s.starting = false;
-    if (!auth) { s.error = userOut() ? null : signInText('none'); needs.hide(); render(); startFileCheck(); return; }
+    if (!auth) { s.error = userOut() ? null : lost || signInText('none'); needs.hide(); render(); startFileCheck(); return; }
     s.auth = auth; s.api = createApi(createHttp({ auth, fetch: fetchFn, now, clock, replaced: replaced(auth) }), auth); s.cleared = false;
     conf.build(auth);
     Object.assign(s, { fingerprint, projectsLoad: null, projectsLoaded: false, projectsStale: false });
@@ -494,7 +518,7 @@ function activate(context, deps = {}) {
     if (!s.running) return;
     s.starting = false;
     stopAll();
-    s.running = false; s.error = signInText(reason, s.auth && s.auth.kind, userCfg('signIn.tokenFile', ''));
+    s.running = false; s.error = signInText(reason, s.auth && s.auth.kind, userCfg('signIn.tokenFile', ''), keptBy(s.auth));
     needs.hide();   // a lost sign-in keeps the records, for when it is back; Sign Out empties them (signOutHere)
     setSignedIn(false);
     render();
@@ -534,8 +558,13 @@ function activate(context, deps = {}) {
     watcher = null; watched = file;
     if (!file) return;
     watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
-    // the auth re-reads the file by itself when it changes; signed out because of it, jay tries again
-    const changed = () => { if (!s.running && !userOut()) restart().catch(log); };
+    // the auth re-reads the file by itself when it changes; signed out because of it, jay tries again. While it is
+    // starting, a file that is still kept is the keeper's own write, asked for as he signs in, which goes on with it
+    // (note 140); anything else is a new sign-in, which counts at once, and as his own where he is signing in here
+    const changed = () => {
+      const own = s.starting && keptBy(createFileAuth({ file }));
+      if (!s.running && !own && !userOut()) restart({ signIn: s.starting && s.userSignIn }).catch(log);
+    };
     watcher.onDidChange(changed); watcher.onDidCreate(changed);
   }
 
@@ -544,19 +573,65 @@ function activate(context, deps = {}) {
    *  note 110, calls 28 and 29). */
   const clearSignOut = () => store.update(SIGNED_OUT, undefined);
 
-  /** Checks a sign-in with myself(); on success clears the signed-out flag. Returns null, or why it failed (never the token). */
+  /** What the view is to say when `e`, which this sign-in failed with, means that he has to sign in; else null. */
+  const lostText = (e, auth) => (e instanceof SignInNeeded ? signInText(e.reason, auth.kind, userCfg('signIn.tokenFile', ''), keptBy(auth)) : null);
+
+  const whoIs = (auth) => createApi(createHttp({ auth, fetch: fetchFn }), auth).myself();
+  /** Checks a sign-in with myself(); on success clears the signed-out flag. Returns null, or why it failed (never the
+   *  token): of a token file what the view would say, as only the form has an email and an API token to speak of. */
   async function check(auth) {
-    try { await createApi(createHttp({ auth, fetch: fetchFn }), auth).myself(); }
-    catch (e) { return signInFailure(e); }
+    try { await whoIs(auth); }
+    catch (e) { return (auth.kind !== 'apiToken' && lostText(e, auth)) || signInFailure(e); }
     await clearSignOut();
     return null;
   }
 
-  /** Signs in with a token file: its sign-in is tried again, errors as a notification (the sidebar shows a button, not the form). */
-  async function signInTokenFile() {
-    const why = await check(await buildAuth());
+  /** Signs in with a token file: its sign-in is tried again, errors as a notification (the sidebar shows a button, not
+   *  the form). `view`: by the view's own button, which goes on to the sign-in of the tool that writes the file where he
+   *  has to sign in (note 410). jay.signIn never does: the root runs that where it knows no tool for the file, and the
+   *  two would call each other for ever. */
+  async function signInTokenFile({ view = false } = {}) {
+    const auth = await buildAuth(), tool = view && await rootHas('agenticWorks.jiraSignIn');
+    if (tool || keptBy(auth)) { await restart({ signIn: true, first: () => tryTokenFile(auth, tool) }); return; }
+    const why = await check(auth);
     if (why) { vscode.window.showErrorMessage(`jay couldn't sign in: ${why}`); return; }
     await restart({ signIn: true });
+  }
+
+  /** Before the restart of a Refresh or a Check all: has the keeper renew a token file it keeps. Resolves to what the
+   *  view is to say when he has to sign in, else to null: offline signs nobody out, so the part goes on then. */
+  async function renewKept() {
+    const auth = await buildAuth();
+    return keptBy(auth) ? auth.renewNow().then(() => null, (e) => lostText(e, auth)) : null;
+  }
+
+  /** The same while signed in, before the requests of a Refresh or a Check all: a poll would only hear that the keeper
+   *  waits out a gap. Why there is no token is for those requests to find out and say, as at any other time. Resolves
+   *  to whether this is still the sign-in: a Sign Out or another one meanwhile has the say. */
+  async function renewedHere() {
+    const g0 = s.gen;
+    await s.auth.renewNow().catch(() => { /* the requests say it */ });
+    return g0 === s.gen;
+  }
+
+  /**
+   * Before the restart of a Sign In with a token file: renewed where Agentic Works keeps it, then checked as any other.
+   * Resolves to what the view is to say when he has to sign in, else to null: offline signs nobody out, so the part
+   * goes on then. A second click, a Sign Out or a changed setting meanwhile has the say, and this one's outcome is
+   * dropped. `tool`: when he has to sign in, he does so with the tool that writes the file, through the root.
+   */
+  async function tryTokenFile(auth, tool) {
+    const g0 = s.gen;
+    let failed = null;
+    try { await auth.renewNow(); if (g0 === s.gen) await whoIs(auth); } catch (e) { failed = e; }
+    if (g0 !== s.gen) return null;
+    if (!failed) { await clearSignOut(); return null; }
+    const lost = lostText(failed, auth);
+    if (!lost || !tool) { vscode.window.showErrorMessage(`jay couldn't sign in: ${lost || signInFailure(failed)}`); return lost; }
+    await clearSignOut();   // or what the tool writes wouldn't be heeded
+    // not waited for: it ends only once he has signed in, and until then the view says why he has to
+    if (g0 === s.gen) Promise.resolve(vscode.commands.executeCommand('agenticWorks.jiraSignIn', { force: true })).catch(log);
+    return lost;
   }
 
   let pendingSite = null;   // the jira.site value Sign In is writing: its settings change needn't restart again
@@ -841,7 +916,7 @@ function activate(context, deps = {}) {
     }
     if (conf.message(m)) return;
     if (m.type === 'connections') { Promise.resolve(vscode.commands.executeCommand('agenticWorks.connections', { row: 'jira' })).catch(log); return; }
-    if (m.type === 'signIn') { (userCfg('signIn.tokenFile', '') ? signInTokenFile() : signIn()).catch(log); return; }
+    if (m.type === 'signIn') { (userCfg('signIn.tokenFile', '') ? signInTokenFile({ view: true }) : signIn()).catch(log); return; }
     if (m.type === 'signInForm') { submitSignIn(m); return; }
     if (m.type === 'signInCancel') { s.formOpen = false; render(); return; }
     if (m.type === 'open') {
@@ -872,21 +947,26 @@ function activate(context, deps = {}) {
   }
 
   /** The view's Refresh, and the root's. { signIn: true } (only the root's Connections page passes it, for its Sign In with
-   *  a tools row that keeps the token file) first clears a Sign Out made in the view, so the restart reads the file. */
+   *  a tools row that keeps the token file) first clears a Sign Out made in the view, so the restart reads the file. A
+   *  token file that Agentic Works keeps is renewed first, where that is due (note 140). Any other sign-in waits for
+   *  nothing. */
   async function refresh(opts) {
     if (opts && opts.signIn === true) await clearSignOut();
-    if (!s.running) { if (!userOut()) await restart({ signIn: !!(opts && opts.signIn === true) }); return; }
+    if (!s.running) { if (!userOut()) await restart({ signIn: !!(opts && opts.signIn === true), first: renewKept }); return; }
     s.projectsStale = true; periods.markStale();
+    if (keptBy(s.auth) && !(await renewedHere())) return;
     for (const p of [...pollers, ...needsPollers]) p.kick();
     folders.kick(); conf.kick(true);
   }
 
-  /** One request to Jira for the Connections page; never signs back in a sign-out made in the view. */
+  /** One request to Jira for the Connections page's Check all; never signs back in a sign-out made in the view. He
+   *  asked for it himself, so a kept token file is renewed first, as by Refresh. */
   async function askJira() {
     if (userOut()) return;
     try {
       const was = s.running;
-      if (!was) { if (s.starting) return; await restart(); if (!s.running) return; }
+      if (!was) { if (s.starting) return; await restart({ first: renewKept }); if (!s.running) return; }
+      else if (keptBy(s.auth) && !(await renewedHere())) return;
       await (was ? s.api.myself() : ensureSession());
       for (const k of NOTE_POLLS) setNote(k, 'offline', null);
       markAnswer();

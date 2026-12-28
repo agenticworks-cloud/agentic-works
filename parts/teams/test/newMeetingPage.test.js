@@ -10,12 +10,12 @@ const T = (day, h = 0, m = 0, month = 11) => new Date(2026, month, day, h, m).ge
 const ROOMS = [{ name: 'Room-2 Elm', mail: 'elm@example.com' }, { name: 'Room-1 Oak', mail: 'oak@example.com' }, { name: 'Room-3 Fir', mail: 'fir@example.com' }];
 const BEN = { name: 'Ben Doe', mail: 'ben@example.com' };
 
-/** The page, on Thursday, December 17, 2026 at 10:15. o.saved: what a reload kept; o.create: what the host says. */
+/** The page, on Thursday, December 17, 2026 at 10:15, or at o.now. o.saved: what a reload kept; o.create: what the host says. */
 function page(o = {}) {
   const dom = new JSDOM('<!doctype html><body data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"></body>', { runScripts: 'outside-only' });
   const w = dom.window, d = w.document, posted = []; let saved = o.saved;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = JSON.parse(JSON.stringify(s)); } });
-  w.Date.now = () => T(17, 10, 15); w.setInterval = () => 0;
+  w.Date.now = () => o.now || T(17, 10, 15); w.setInterval = () => 0;
   let later = []; w.setTimeout = (fn, ms) => { const t = { fn, ms }; later.push(t); return t; }; w.clearTimeout = (t) => { later = later.filter((x) => x !== t); };
   for (const s of SCRIPTS) w.eval(s);
   const p = { w, d, posted, saved: () => saved, q: (s) => d.querySelector(s), all: (s) => [...d.querySelectorAll(s)] };
@@ -55,10 +55,19 @@ test("a sign-in that can't create: Outlook's form, by the button only", () => {
   assert.match(p.q('.create').title, /^In Outlook on the web/, 'and the button says so');
 });
 
-test('in another week the button starts at 9 AM of its first day', () => {
-  const p = page(); p.click(p.q('.next')); p.click(p.q('.create')); assert.deepStrictEqual(p.times(), ['2026-12-21', '09:00', '09:30']);
+test('in another week or month the button starts at 9 AM of its first weekday', () => {
+  const p = page(); p.click(p.q('.next')); p.click(p.q('.create')); assert.deepStrictEqual([p.times(), p.saved().start, p.all('.draft').length], [['2026-12-21', '09:00', '09:30'], '2026-12-20', 1], 'Monday, not the Sunday the week begins with; and that week stays');
+  const first = (start) => { const x = page({ saved: { view: 'month', start } }); x.click(x.q('.create')); return x.times(); };
+  assert.deepStrictEqual(['2027-05-01', '2027-08-01', '2027-01-01', '2027-02-01'].map(first), ['2027-05-03', '2027-08-02', '2027-01-01', '2027-02-01'].map((day) => [day, '09:00', '09:30']), 'the 1st a Saturday, a Sunday, a Friday, a Monday');
   const m = page(); m.click(m.q('button.month')); m.click(m.q('.create')); assert.deepStrictEqual(m.times(), ['2026-12-17', '10:30', '11:00'], 'the month that holds today');
-  const o = page(); o.click(o.q('.prev')); o.click(o.q('.create')); assert.deepStrictEqual([o.times(), o.saved().start, o.all('.draft').length], [['2026-12-17', '10:30', '11:00'], '2026-12-14', 1], 'a week that is over: this one');
+  const o = page(); o.click(o.q('.prev')); o.click(o.q('.create')); assert.deepStrictEqual([o.times(), o.saved().start, o.all('.draft').length], [['2026-12-17', '10:30', '11:00'], '2026-12-13', 1], 'a week that is over: this one');
+});
+
+test('on a Sunday, the first day of its week, and on the 1st of a month it starts at the next half hour, as on any day', () => {
+  const on = (day, view) => { const p = page({ now: T(day, 10, 15) }); p.click(p.q(`button.${view}`)); p.click(p.q('.create')); return p.times(); };
+  assert.deepStrictEqual([on(20, 'week'), on(1, 'month')], [['2026-12-20', '10:30', '11:00'], ['2026-12-01', '10:30', '11:00']]);
+  const p = page({ now: T(20, 10, 15), saved: { view: 'week', start: '2026-12-13' } }); p.click(p.q('.create'));
+  assert.deepStrictEqual([p.times(), p.saved().start, p.all('.draft').length], [['2026-12-20', '10:30', '11:00'], '2026-12-20', 1], 'the week that ended yesterday is over: this one');
 });
 
 test('a slot clicked opens the form there, on the half hour; clicked again, the meeting moves, as long as it was', () => {
@@ -71,6 +80,7 @@ test('a slot clicked opens the form there, on the half hour; clicked again, the 
   slot(p, 18, 5000); assert.deepStrictEqual(p.times(), ['2026-12-18', '23:30', '23:59'], 'no further than its day');
   slot(p, 18, -20); assert.strictEqual(p.times()[1], '00:00');
   p.set('.to', '00:05'); assert.strictEqual(p.q('.block.draft').style.height, '12px', 'a short one is drawn as a quarter of an hour');
+  p.q('.col[data-day="2026-12-18"]').getBoundingClientRect = () => ({ top: -300 }); slot(p, 18, 132); assert.strictEqual(p.times()[1], '09:00', "from the top of its day, which the week's scroll takes above the window");
 });
 
 test('another day: the meeting goes to it, and who is free is asked again', () => {
@@ -201,7 +211,7 @@ test('Send: all of it goes, an address still in the box too; off while it is sen
 
 test('a reload brings it back as it was, and asks who is free again; a kept form that is broken is left out', () => {
   const p = opened(); p.type('.title-in', 'Plan'); p.type('.who', 'cy@example.org'); p.key(p.q('.who'), 'Enter'); p.click(p.q('.online')); p.set('.online', 'on');
-  const kept = p.saved(); assert.deepStrictEqual([kept.view, kept.start, kept.draft.title, kept.draft.online], ['week', '2026-12-14', 'Plan', false]);
+  const kept = p.saved(); assert.deepStrictEqual([kept.view, kept.start, kept.draft.title, kept.draft.online], ['week', '2026-12-13', 'Plan', false]);
   p.click(p.q('.next')); assert.strictEqual(p.saved().draft.title, 'Plan', 'through another week too');
   const r = page({ saved: kept });
   assert.deepStrictEqual([r.q('.new-meeting').hidden, r.q('.title-in').value, r.times(), r.all('.chip').length, r.q('.online').checked, r.of('rooms').length], [false, 'Plan', ['2026-12-17', '10:30', '11:00'], 1, false, 1]);

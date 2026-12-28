@@ -109,11 +109,13 @@ opens one. After VS Code's **Restart Extensions** the tab comes back by itself i
 it showed, as a chat's does ([note 320](320-email.design.md), *After the extensions restart*). Before, its buttons did
 nothing then, and Week ↗ opened a second one. Week ↗ clicked within that second opens it at this week.
 
-- **The bar:** `‹ Today ›`, the range shown (`Dec 14 – 18, 2026`, or `December 2026`), and at the right a **Week |
-  Month** toggle *(Sean)*. ‹ and › step a week or a month; Today goes back to the one holding today. The view last
-  used is remembered across reloads; the first time it's Week *(my call)*.
+- **The bar:** `‹ Today ›`, the range shown (`Dec 13 – 19, 2026`, or `December 2026`), and at the right a **Week |
+  Month** toggle *(Sean)*, two words with a line under the one shown since 2026-12-27
+  ([note 314](314-teams.time-off.md#the-bars-words-and-the-locations-card)). ‹ and › step a week or a month; Today goes
+  back to the one holding today. The view last used is remembered across reloads; the first time it's Week *(my call)*.
 - **Week:** hours down the left, one column per day, like Teams' week view.
-  - Monday to Friday; Saturday or Sunday is added only when it has something on it *(my call)*.
+  - Sunday to Saturday, with weekends and holidays in red, since 2026-12-27 *(Sean,
+    [below](#sunday-first-weekends-and-holidays-in-red-2026-12-27))*.
   - Today's column is marked, with a line at the current time.
   - All-day events in a strip above the hours.
   - Meetings at the same time sit side by side in their day's column.
@@ -213,7 +215,8 @@ sign-in.
 - **One step for mail and calendar together at a sign-in**, replacing the mail-only step there; each of the other
   steps (channels, Allow mail, Allow calendar) carries whichever of the two is wanted.
 - **A command, "Teams: Open Calendar"** (`chirp.openCalendar`), opens the tab as Week ↗ does.
-- **The week read** covers Monday to Sunday, so the weekend can be shown when it has meetings.
+- **The week read** covers all seven days, so the weekend can be shown when it has meetings: from Monday then, from
+  Sunday since 2026-12-27.
 
 ### Settled while building (2026-12-17)
 
@@ -257,8 +260,9 @@ works2 from `9decdeb0`, merged locally into main in `41ee9cf5` and included in 1
 - **The tab's Join and chat moved into a card** *(Sean: "is it possible to show join or chat in tooltip instead of
   in place?")*. VS Code's own tooltip holds text only, so it's a card of the page's own, drawn over the grid: on
   hover, or on Tab, placed right after the meeting so Tab reaches its buttons next. It waits 200 ms after the mouse
-  leaves, so the mouse can move onto it; Escape closes it, and a button press does. The sidebar's Today rows keep
-  their Join *(Sean: "join in today rows is fine")*.
+  leaves, so the mouse can move onto it; Escape closes it, and a button press does. Since 2026-12-27 a click on its
+  words leaves it open, and it goes too when the mouse leaves the tab straight from the meeting, for the side bar say;
+  before, it was left behind. The sidebar's Today rows keep their Join *(Sean: "join in today rows is fine")*.
 - **A week block under 20 minutes gets one small line** (10 px type on a 12 px line, no top or bottom border), so a
   quarter hour holds it; before, a 15-minute meeting's text was cut in half *(Sean: "why are some strings in the main
   window tab, with bottom half cut")*.
@@ -283,6 +287,36 @@ Sean, with a screenshot of the week in a narrow tab, where each block read `10:0
   `a12953a3`, merged locally into main in `29c37f84` and included in 1.1.47. A mutation check at the merge found one
   of its rules untested, and its test was added on main the same day: a meeting under 20 minutes shows its title
   only too.
+
+### Sunday first, weekends and holidays in red (2026-12-27)
+
+Sean: "team calendar atm starts with monday, can we make it start with sunday? can we can show them in red?", and then
+"also, the vacantion, once location is set, show the holidays in red, just like sat and sun".
+
+- **The week starts on Sunday** *(Sean)*, as the month's weeks did already, and always shows its seven days. Before, it
+  was Monday to Friday, with a Saturday or a Sunday only when something was on it.
+- **Saturdays and Sundays are red, and so are the holidays of the location picked** *(Sean)*
+  ([note 314](314-teams.time-off.md)): a day's name and date over the week, its date in the month, and in both the
+  holiday's own line. His days off keep their green one.
+
+The rest is mine:
+
+- **The red is the now line's,** the theme's for errors. The theme's red for charts is a salmon in 2026 Dark.
+- **A holiday that has a note ("Rome only")** is red itself, but its day's date isn't: it may not be his, and the form
+  for days off counts it as a working day.
+- **In the month,** today's date keeps the colour it has on its box, on a red day too. Another month's red is fainter,
+  as its other dates are.
+- **New meeting,** for a week or a month to come, starts on its first weekday at 9 AM: in a week the Monday, as before.
+- **Month,** from a week, shows the month its Monday is in: its Sunday can be all it has of the month before. **Week,**
+  from a month, shows the week its 1st is in, but from a Saturday the 1st the week after, which has more of the month.
+- **A week kept from its Monday,** by a tab open at the update, goes on from its Sunday.
+- **No setting** says which day a week starts on.
+
+Beside a form, in a tab of 650 px, a day of the week is 42 px wide, and was 60 with five: its name and date take two
+lines there. The form still takes the week's place only in a narrower tab, as the week shows which hours are free.
+
+Built on branch `calendar-sunday`, from local main at `6f7ad7ad2`, merged locally into main in `53b23151` and included
+in 1.1.61.
 
 ## Reminders (designed 2026-12-18)
 
@@ -591,13 +625,14 @@ my call *(Sean: "yes")*.
 
 ### What Sean sees
 
-- **New meeting**, a button in the Calendar tab's bar, opens a form at the right of the week or month (in their place
-  in a tab under 650 px: [note 314](314-teams.time-off.md)). A click on an empty slot of the week opens it at that
+- **New meeting**, in the Calendar tab's bar, opens a form at the right of the week or month (in their place in a tab
+  under 650 px: [note 314](314-teams.time-off.md)). It was a blue button until 2026-12-27, when it became a word like
+  Week | Month, with a line under it while its form is in front. A click on an empty slot of the week opens it at that
   half hour; with the form open, the click moves the meeting there, as long as it was. The week shows the meeting
   being made as a dashed block.
-- **When:** the button starts it at the next half hour when today is in the range shown, at 9 AM of the first day in a
-  later range, and goes back to this week or month from one that is over *(my call)*. Half an hour long; the end moves
-  with the start. It ends the day it starts *(my call)*.
+- **When:** the button starts it at the next half hour when today is in the range shown, at 9 AM of the first weekday
+  in a later range, and goes back to this week or month from one that is over *(my call)*. Half an hour long; the end
+  moves with the start. It ends the day it starts *(my call)*.
 - **People:** a name or part of one finds colleagues, and a whole email address is taken as typed, so someone outside
   the company can be asked. Each one added says **busy**, **out of office** or **maybe busy** when they are at that
   time.

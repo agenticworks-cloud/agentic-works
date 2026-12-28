@@ -8,6 +8,7 @@ const { oneTabPerKind, keptPages } = require('../../../test/oneTabPerKind');
 const { ui, vscode } = install();
 const part = require('../src/extension');
 const { createNeedsStore } = require('../src/needsStore');
+const { Services } = require('../../../src/services');
 
 // a stop as VS Code makes it: deactivate(), then what the part registered goes. Left registered, every start in this file
 // would go on hearing each change of a setting or of the focus, and slow the tests after it down
@@ -196,6 +197,7 @@ function start(o = {}) {
   for (const [k, v] of Object.entries(stored)) if (v !== undefined) gs.update(k, v);
   const timers = fakeTimers();
   const context = { extensionUri: vscode.Uri.file(path.join(__dirname, '..')), globalState: gs, workspaceState: o.ws || memento(), secrets: sec, subscriptions: [] };
+  if (o.services) context.services = o.services;   // what Agentic Works' other parts, and its root, offer this one
   // Needs you's folder: always a throwaway one, never ~/.config/agentic-works
   const configDir = o.configDir || fs.mkdtempSync(path.join(os.tmpdir(), 'jay-config-'));
   // the folder's watcher never keeps the test process alive: a test may leave an earlier window running
@@ -524,6 +526,626 @@ test('the token file check stops on Sign Out, on a token file setting change, an
   assert.deepStrictEqual(h.timers.delays(), [30000]);
   ext.deactivate(); running.length = 0;
   assert.strictEqual(h.timers.pending.size, 0, 'dispose');
+});
+
+// ---- a token file that Agentic Works keeps (note 140): its long-lived token is in VS Code's storage, and the part has
+// the keeper renew it, through the service `signIns`, instead of running the refresh command
+const GOOD = (sub = 'good') => JWT({ sub, exp: Math.floor(Date.UTC(2027, 0, 15, 12) / 1000) + 3600 });
+let writes = 0;
+/** Writes the file as the keeper does: whole, and never twice with the same time. No token: the service refused it. */
+function writeKept(home, token, scope) {
+  const file = path.join(home, 'creds.json'), t = new Date(Date.now() + 1000 * ++writes);
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ access_token: token, kept_by: { app: 'Acme Works', id: 'i1' }, cloud_id: 'cloud-1', jira_url: SITE, scope }));
+  fs.utimesSync(file + '.tmp', t, t); fs.renameSync(file + '.tmp', file);
+  return file;
+}
+/**
+ * A window whose token file is kept, with o.token in it, or one that ended an hour ago. renew(how, write) is what the
+ * keeper does and says, and `asked` has each question. No keeper is there when `renew` is null.
+ */
+function startKept(renew, o = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-kept-')), file = writeKept(home, o.token || EXPIRED(), o.scope), write = (token) => writeKept(home, token);
+  const registry = new Services({ log: () => {} }), asked = [], ran = [];
+  if (renew) registry.offer('root', 'signIns', { renew: async (at, how) => { asked.push([at, how]); return renew(how, write); } });
+  const h = start({ home, services: registry.forPart('jira'), run: async (cmd) => { ran.push(cmd); return { code: 1, timedOut: false, stderr: '' }; }, ...o,
+    config: { 'jira.signIn.tokenFile': '~/creds.json', 'jira.signIn.refreshCommand': 'your-login --refresh', ...o.config } });
+  return { ...h, file, write, registry, asked, ran };
+}
+const answer = (how) => ({ how, app: 'the name is read in the file' });
+/** The end of one round of a test: the refresh command never ran. */
+const closeKept = (h) => { assert.deepStrictEqual(h.ran, []); ext.deactivate(); running.length = 0; assert.strictEqual(h.registry.uses.size, 0, 'its uses of the services end with it'); };
+const looks = (h) => { const st = lastState(h.view); return [st.signedIn, st.error, st.note]; };
+const OUT = (text = null) => [false, text, null], IN = [true, null, null], OFFLINE_NOW = [true, null, 'Offline, retrying'];
+const errorsShown = () => ui.out.filter((l) => l.startsWith('error: '));
+/** Who had the keeper asked, in turn: the user, each time, and requests, which may share a question or not. */
+const askers = (h) => h.asked.map(([, q]) => (q.byUser ? 'the user' : 'a request')).filter((who, i, all) => who === 'the user' || who !== all[i - 1]);
+const connection = async () => (await ui.commands['jay.connectionState']()).rows[0];
+const sentWith = (h, from = 0) => [...new Set(h.fetch.calls.slice(from).map((c) => c.auth))];
+const until = async (is) => { for (let i = 0; i < 1000 && !is(); i++) await settle(5); assert.ok(is(), 'it came about'); };
+/** The 20 waits of a second each for a file that another VS Code keeps: here they take no time, and are counted. */
+function quickWaits(tt) {
+  const real = global.setTimeout, waits = { n: 0 };
+  global.setTimeout = (fn, ms, ...a) => { if (ms === 1000) waits.n++; return real(fn, ms === 1000 ? 0 : ms, ...a); };
+  tt.after(() => { global.setTimeout = real; });
+  return waits;
+}
+
+const KEPT_TEXTS = [
+  ['closed', "Your sign-in is in the computer's keyring, which is closed. Restart VS Code and enter the keyring's password, or sign in again."],
+  ['unread', "Your sign-in is in VS Code's storage, which can't be read. Restart VS Code, or sign in again."],
+  ['elsewhere', 'This sign-in is kept by another VS Code on this computer (Acme Works). Open that one, or sign in here.'],
+  ['refused', 'Sign in again with the tool that writes the token file'],
+];
+test("a kept token file, its token ended: the view says why it isn't renewed, and so does Sign In", async (tt) => {
+  quickWaits(tt);
+  for (const [how, text] of KEPT_TEXTS) {
+    const h = startKept(() => answer(how));
+    await until(() => lastState(h.view).error);
+    assert.deepStrictEqual(looks(h), OUT(text)); assert.deepStrictEqual(h.timers.delays(), [30000], 'only the look at the file every 30 s');
+    assert.ok(h.asked.length > 0 && h.asked.every(([at, q]) => at === h.file && Object.keys(q).length === 0), 'asked for a token, by nobody in particular');
+    await ui.commands['jay.signIn']();
+    assert.deepStrictEqual(errorsShown(), [`error: jay couldn't sign in: ${text}`]);
+    assert.deepStrictEqual(looks(h), OUT(text)); assert.deepStrictEqual(h.timers.delays(), [30000]);
+    assert.strictEqual(h.fetch.calls.length, 0, 'Jira never got the ended token');
+    closeKept(h);
+  }
+});
+
+const PRESSES = [
+  ['Refresh', () => ui.commands['jay.refresh']()], ["the Connections page's Sign In", () => ui.commands['jay.refresh']({ signIn: true })],
+  ['Jira: Sign In', () => ui.commands['jay.signIn']()], ["the view's Sign In", (h) => { h.view.webview._receive({ type: 'signIn' }); }],
+];
+const pressView = async (h) => { h.view.webview._receive({ type: 'signIn' }); await settle(); };
+/** The root's command for the sign-in of the tool that writes the file, until the test ends: `run` stands in for it. */
+const TOOL = 'agenticWorks.jiraSignIn', toolRuns = () => ui.executed.filter((c) => c[0] === TOOL);
+const withTool = (tt, run = () => {}) => { ui.commands[TOOL] = run; tt.after(() => { delete ui.commands[TOOL]; }); };
+/** Writes the file as the tool does once he has signed in: with both its tokens, so nobody keeps it yet. */
+function toolWrites(file, token) {
+  const t = new Date(Date.now() + 1000 * ++writes);
+  fs.writeFileSync(file, JSON.stringify({ access_token: token, refresh_token: 'long-1', cloud_id: 'cloud-1', jira_url: SITE })); fs.utimesSync(file, t, t);
+}
+test('signed out with a kept token file: Refresh and Sign In have the keeper asked as by the user, and then the file is read again', async () => {
+  for (const [name, press] of PRESSES) {
+    const g = gate(), h = startKept(async ({ byUser }, write) => { if (!byUser) return answer('closed'); await g.p; write(GOOD()); return answer('fresh'); });
+    await settle(); assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1]), name);
+    h.asked.length = 0;
+    const done = press(h); await settle();
+    assert.deepStrictEqual(h.asked, [[h.file, { byUser: true }]], name);
+    assert.deepStrictEqual([looks(h), lastState(h.view).account], [IN, 'Signing in…'], `${name}: the view shows that it is starting`);
+    assert.deepStrictEqual(h.timers.delays(), [], `${name}: and nothing else is under way`); assert.strictEqual(h.fetch.calls.length, 0, name);
+    g.release(); await done; await settle();
+    assert.deepStrictEqual([looks(h), lastState(h.view).account], [IN, 'Ann Example'], name);
+    assert.deepStrictEqual(sentWith(h), ['Bearer ' + GOOD()], name); assert.strictEqual(h.asked.length, 1, name); assert.deepStrictEqual(errorsShown(), [], name);
+    closeKept(h);
+  }
+});
+
+test('signed out with a kept token file: Refresh and Sign In that find no token to use say so at once, and ask Jira nothing', async (tt) => {
+  const waits = quickWaits(tt), signedIn = (from) => ui.executed.slice(from).some((c) => c[1] === 'jay.signedIn' && c[2]);
+  // the last two: no keeper in the window, and no services of the root's at all
+  const none = [[null, KEPT_TEXTS[2][1], {}], [null, KEPT_TEXTS[2][1], { services: undefined }]];
+  for (const [name, press] of PRESSES) for (const [how, text, o] of [...KEPT_TEXTS.map(([how, text]) => [how, text, {}]), ...none]) {
+    const h = startKept(how && (() => answer(how)), o); await until(() => lastState(h.view).error);
+    h.asked.length = 0; waits.n = 0; const n = ui.executed.length;
+    await press(h); await settle();
+    assert.deepStrictEqual(looks(h), OUT(text), `${name}, ${how}`); assert.strictEqual(waits.n, 0, `${name}, ${how}: no wait for another VS Code`);
+    assert.deepStrictEqual(h.asked, how ? [[h.file, { byUser: true }]] : [], `${name}, ${how}: asked once`); assert.strictEqual(h.fetch.calls.length, 0, name);
+    assert.ok(!signedIn(n), `${name}, ${how}: nor does he count as signed in for a moment, or the Connections page wouldn't sign him in`);
+    assert.deepStrictEqual(h.timers.delays(), [30000], name);
+    closeKept(h);
+  }
+});
+
+test('a Sign Out, a changed setting or a second click while the keeper is asked has the say', async () => {
+  for (const [name, press] of PRESSES.filter(([n]) => !/view/.test(n))) {
+    const begin = async () => {
+      const g = gate(), h = startKept(async ({ byUser }, write) => { if (!byUser) return answer('closed'); await g.p; write(GOOD()); return answer('fresh'); });
+      await settle(); const done = press(h); await settle();
+      return { h, end: async () => { g.release(); await done; await settle(); } };
+    };
+    let { h, end } = await begin();
+    await ui.commands['jay.signOut'](); await end();
+    assert.deepStrictEqual(looks(h), OUT(), `${name}, Sign Out`); assert.strictEqual(h.gs.get('jay.signedOut'), true, name);
+    assert.strictEqual(h.fetch.calls.length, 0, name); assert.strictEqual(h.timers.pending.size, 0, name);
+    closeKept(h);
+
+    ({ h, end } = await begin());
+    const other = tokenFile(fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), GOOD('other'));
+    ui.setConfig('jira.signIn.tokenFile', other); await settle(); await end();
+    assert.deepStrictEqual(looks(h), IN, `${name}, another file`); assert.deepStrictEqual(sentWith(h), ['Bearer ' + GOOD('other')], name);
+    closeKept(h);
+
+    const calls = [];   // to Jira, after one click and after two
+    for (const again of [() => {}, press]) {
+      ({ h, end } = await begin());
+      const second = again(h); await settle(); await end(); await second; await settle();
+      assert.deepStrictEqual(looks(h), IN, name); assert.strictEqual(h.timers.pending.size, 5, name);
+      calls.push(h.fetch.calls.map((c) => c.url).sort());
+      closeKept(h);
+    }
+    assert.deepStrictEqual(calls[1], calls[0], `${name}: the first of two clicks asks Jira nothing any more`);
+  }
+});
+test("a Sign Out while a kept token file's sign-in is checked stays one", async () => {
+  for (const reject of [false, true]) {
+    const g = gate(), h = startKept(({ byUser }, write) => { if (byUser) write(GOOD()); return answer(byUser ? 'fresh' : 'closed'); }, { world: { hold: { '/rest/api/3/myself': g.p } } });
+    await settle(); const done = ui.commands['jay.signIn'](); await settle(); assert.strictEqual(h.fetch.calls.length, 1, 'being checked');
+    if (reject) h.world.fail = () => new Response('{}', { status: 401 });
+    await ui.commands['jay.signOut'](); g.release(); await done; await settle();
+    assert.deepStrictEqual(looks(h), OUT()); assert.strictEqual(h.gs.get('jay.signedOut'), true); assert.deepStrictEqual(errorsShown(), []);
+    closeKept(h);
+  }
+});
+test("the keeper's own change of the file is no second click: his Sign In goes on, and says how it went", async () => {
+  for (const good of [true, false]) {
+    const g = gate(), h = startKept(({ byUser }, write) => { if (byUser) write(GOOD()); return answer(byUser ? 'fresh' : 'closed'); }, { world: { hold: { '/rest/api/3/myself': g.p } } });
+    await settle(); const done = ui.commands['jay.signIn'](); await settle();
+    // VS Code tells of the change a moment later, while the sign-in is checked
+    ui.watchers.at(-1).changed.fire({}); await settle();
+    if (!good) h.world.fail = () => new Response('{}', { status: 401 });
+    g.release(); await done; await settle();
+    assert.deepStrictEqual(looks(h), good ? IN : OUT(KEPT_TEXTS[0][1]));
+    assert.deepStrictEqual(errorsShown(), good ? [] : [`error: jay couldn't sign in: ${KEPT_TEXTS[0][1]}`]);
+    assert.strictEqual(h.api.state.userSignIn, true, "a sign-in he made in this window, so Needs you's folder is this account's");
+    closeKept(h);
+  }
+});
+
+test('what the keeper writes while he waits for it restarts nothing, with a token in it or without', async () => {
+  for (const [, press] of PRESSES) for (const [token, how, shows] of [[GOOD(), 'fresh', IN], [EXPIRED(), 'closed', OUT(KEPT_TEXTS[0][1])], [undefined, 'refused', OUT(KEPT_TEXTS[3][1])]]) {
+    const g = gate(), h = startKept(async ({ byUser }, write) => { if (!byUser) return answer('closed'); write(token); await g.p; return answer(how); });
+    await settle(); const done = press(h); await settle(); const { gen } = h.api.state;
+    ui.watchers.at(-1).changed.fire({}); await settle();
+    assert.strictEqual(h.api.state.gen, gen, 'no restart'); assert.strictEqual(lastState(h.view).account, 'Signing in…');
+    g.release(); await done; await settle(); assert.deepStrictEqual(looks(h), shows);
+    closeKept(h);
+  }
+});
+test('a new sign-in that the tool writes while the keeper is asked counts at once, and the answer is not waited for', async (tt) => {
+  withTool(tt);
+  // written in one go, or half of it first, as a tool may
+  for (const [name, press] of PRESSES) for (const halfFirst of [false, true]) {
+    const g = gate(), h = startKept(async ({ byUser }) => { if (byUser) await g.p; return answer('closed'); });
+    await settle(); const done = press(h); await settle(); assert.strictEqual(lastState(h.view).account, 'Signing in…', name);
+    if (halfFirst) { fs.writeFileSync(h.file, '{"access_token":'); ui.watchers.at(-1).changed.fire({}); await settle(); }
+    toolWrites(h.file, GOOD('new')); ui.watchers.at(-1).changed.fire({}); await settle();
+    assert.deepStrictEqual([looks(h), lastState(h.view).account], [IN, 'Ann Example'], `${name}: signed in while the keeper is still asked`);
+    if (!halfFirst) assert.strictEqual(h.api.state.userSignIn, name !== 'Refresh', `${name}: Needs you's folder is this account's only where he is signing in here`);
+    const n = h.fetch.calls.length; g.release(); await done; await settle();
+    assert.deepStrictEqual(looks(h), IN, name); assert.deepStrictEqual(sentWith(h), ['Bearer ' + GOOD('new')], name); assert.strictEqual(h.fetch.calls.length, n, `${name}: the answer changes nothing`);
+    assert.deepStrictEqual(errorsShown(), [], name); assert.deepStrictEqual(toolRuns(), [], name);
+    closeKept(h);
+  }
+});
+
+test("a token file that isn't kept, an env file, an API token and no sign-in at all never reach the keeper; and the tool's sign-in is for the view's Sign In with a file alone", async (tt) => {
+  withTool(tt);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), env = envFile(home);
+  for (const [tokenFileSetting, world, text, runs, signedOut] of [
+    [tokenFile(home, EXPIRED()), {}, 'Sign in again with the tool that writes the token file', 1],
+    [env, { reject: true }, `Update the Jira API token in ${env}`, 1],
+    ['', { reject: true }, 'API token rejected: Jira: Sign In again', 0],
+    ['', {}, 'Sign in to Jira', 0, true],
+  ]) {
+    const h = startKept(() => answer('fresh'), { world, signedOut, config: { 'jira.signIn.tokenFile': tokenFileSetting, 'jira.signIn.refreshCommand': '' } });
+    await settle(); assert.deepStrictEqual(looks(h), OUT(text));
+    for (const [name, press] of PRESSES) {
+      await press(h); await settle(); assert.deepStrictEqual(looks(h), OUT(text), name);
+      assert.strictEqual(toolRuns().length, /view/.test(name) ? runs : 0, `${name}: ${text}`);
+    }
+    assert.deepStrictEqual(h.asked, []);
+    closeKept(h);
+  }
+});
+
+test("a token file that isn't kept: Sign In checks it as ever, and the view stays as it is until that is good", async () => {
+  const text = 'Sign in again with the tool that writes the token file', home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), file = tokenFile(home, EXPIRED());
+  const h = startKept(() => answer('fresh'), { config: { 'jira.signIn.tokenFile': file } }); await settle(); assert.deepStrictEqual(looks(h), OUT(text));
+  rewrite(file, GOOD());
+  for (const good of [false, true]) {
+    const g = gate(); h.world.hold = { '/rest/api/3/myself': g.p }; h.world.fail = good ? null : () => { throw new TypeError('fetch failed'); };
+    const done = ui.commands['jay.signIn'](); await settle();
+    assert.deepStrictEqual(looks(h), OUT(text), 'while it is checked'); assert.deepStrictEqual(h.timers.delays(), [30000]);
+    g.release(); await done; await settle();
+    assert.deepStrictEqual(looks(h), good ? IN : OUT(text)); assert.deepStrictEqual(errorsShown(), ["error: jay couldn't sign in: couldn't reach the site"]);
+  }
+  assert.deepStrictEqual(h.asked, []); assert.strictEqual(h.ran.length > 0, true, 'the refresh command, for its first token');
+  ext.deactivate(); running.length = 0;
+});
+
+test('a token file that turns out to be kept elsewhere while Sign In checks it: it says who keeps it', async (tt) => {
+  quickWaits(tt);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), file = tokenFile(home, EXPIRED()); let ends = false;
+  const h = startKept(null, { config: { 'jira.signIn.tokenFile': file },
+    run: async () => { if (ends) writeKept(home, EXPIRED()); return { code: ends ? 0 : 1, timedOut: false, stderr: '' }; } });
+  await until(() => lastState(h.view).error); ends = true; await ui.commands['jay.signIn']();
+  assert.deepStrictEqual(errorsShown(), [`error: jay couldn't sign in: ${KEPT_TEXTS[2][1]}`]);
+  closeKept(h);
+});
+
+test('signed out with a kept token file, and the keeper writes a token: the part is back with its 30 s check, or as the file changes', async () => {
+  for (const notice of [(h) => h.timers.fire(), () => ui.watchers.at(-1).changed.fire({})]) {
+    const h = startKept(() => answer('closed')); await settle();
+    assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1])); h.timers.fire(); await settle(); assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1]), 'no change yet');
+    h.write(GOOD()); notice(h); await settle();
+    assert.deepStrictEqual(looks(h), IN); assert.deepStrictEqual(sentWith(h), ['Bearer ' + GOOD()]);
+    assert.strictEqual(h.api.state.userSignIn, false, "a file renewed is no sign-in made here, so Needs you's folder stays whose it is");
+    closeKept(h);
+  }
+});
+test('signed in, and the token file is written, by the keeper or by the tool: no restart, and the next request has the new token; nor one after a Sign Out', async () => {
+  for (const write of [(h) => h.write(GOOD('two')), (h) => toolWrites(h.file, GOOD('two'))]) {
+    const h = startKept(() => answer('fresh'), { token: GOOD('one') }); await settle(); assert.deepStrictEqual(looks(h), IN);
+    const written = async () => { const { gen } = h.api.state; write(h); ui.watchers.at(-1).changed.fire({}); await settle(); assert.strictEqual(h.api.state.gen, gen, 'no restart'); };
+    await written(); const n = h.fetch.calls.length; h.timers.fire(); await settle();
+    assert.deepStrictEqual(looks(h), IN); assert.deepStrictEqual(sentWith(h, n), ['Bearer ' + GOOD('two')]);
+    await ui.commands['jay.signOut'](); await written(); assert.deepStrictEqual(looks(h), OUT());
+    closeKept(h);
+  }
+});
+
+test("only Refresh, Sign In and Check all have the keeper asked as by the user: not the start, a poll, the 30 s check, the watcher, a changed setting or the Connections page's look", async () => {
+  let how = 'closed'; const h = startKept(() => answer(how));
+  for (const [what, come] of [
+    ['the start', () => {}],
+    ['the 30 s check', () => { h.write(EXPIRED()); h.timers.fire(); }],
+    ['the watcher', () => { h.write(EXPIRED()); ui.watchers.at(-1).changed.fire({}); }],
+    // and offline from here, which signs nobody out, so there are polls to look at
+    ['a changed setting', () => { how = 'offline'; ui.setConfig('jira.signIn.refreshCommand', 'your-login --renew'); }],
+    ["the Connections page's look", () => { h.clock.t += 61000; return connection(); }],
+    ['a poll', () => h.timers.fire()],
+  ]) {
+    if (what !== 'the start') h.asked.length = 0;
+    await come(); await settle();
+    assert.ok(h.asked.length > 0, `${what}: asked`); assert.deepStrictEqual(h.asked.filter(([, q]) => Object.keys(q).length), [], what);
+  }
+  closeKept(h);
+});
+test('Confluence alone refuses a kept token, and the keeper knows of no better one: Confluence says so, and Jira stays signed in', async () => {
+  const h = startKept(() => answer('fresh'), { token: GOOD(), scope: 'read:page:confluence write:page:confluence', confluence: true, world: { wikiFail: () => new Response('{}', { status: 401 }) } });
+  for (let i = 0; i < 3; i++) {
+    await settle(80); assert.deepStrictEqual([looks(h), lastState(h.view).conf.note], [IN, "Confluence isn't available with this sign-in"]);
+    h.timers.fire();
+  }
+  await settle(); assert.ok(h.asked.length > 0 && h.asked.every(([, q]) => q.refused === GOOD()), 'the keeper is asked about that token');
+  closeKept(h);
+});
+
+test("a kept token file and a service that can't be reached: offline, not signed out, and back with the next token", async () => {
+  const h = startKept(() => answer('offline')); await settle();
+  assert.deepStrictEqual(looks(h), OFFLINE_NOW); assert.strictEqual(h.fetch.calls.length, 0);
+  h.asked.length = 0; await ui.commands['jay.refresh'](); await settle();
+  assert.deepStrictEqual(looks(h), OFFLINE_NOW); assert.deepStrictEqual(askers(h), ['the user', 'a request'], 'Refresh has the keeper try, and then the polls run, as ever');
+  h.write(GOOD()); h.timers.fire(); await settle();
+  assert.deepStrictEqual(looks(h), IN); assert.deepStrictEqual(sentWith(h), ['Bearer ' + GOOD()]);
+  closeKept(h);
+});
+
+// A laptop that wakes before its Wi-Fi: the token has ended and the first try failed, so the keeper waits out a gap.
+// A poll is answered `offline` until then, and only a question by the user has it try again (note 140)
+const CHECK_ALL = ['Check all', () => ui.commands['jay.connectionState']({ fresh: true })], NOW_PRESSES = [PRESSES[0], CHECK_ALL];
+/** Good for another hour once GOOD's token has ended. */
+const NEXT = (sub = 'next') => JWT({ sub, exp: Math.floor(Date.UTC(2027, 0, 15, 12) / 1000) + 3 * 3600 });
+/** Such a window: it was signed in, and is offline since its token ended. byUser(write) is what the keeper does and
+ *  says when the user has it asked. h.from: how many requests Jira had got by then. */
+async function woken(byUser) {
+  const h = startKept((how, write) => (how.byUser ? byUser(write) : answer('offline')), { token: GOOD('one') });
+  await settle(); assert.deepStrictEqual(looks(h), IN); assert.deepStrictEqual(h.asked, []);
+  h.clock.t += 2 * 3600e3; h.timers.fire(); await settle(); assert.deepStrictEqual(looks(h), OFFLINE_NOW);
+  assert.deepStrictEqual(askers(h), ['a request']); h.asked.length = 0;
+  return { ...h, from: h.fetch.calls.length };
+}
+const renews = (write) => { write(NEXT()); return answer('fresh'); };
+test('signed in with a kept token file whose keeper waits out a gap: Refresh and Check all have the token renewed at once', async () => {
+  for (const [name, press] of NOW_PRESSES) {
+    const h = await woken(renews), { gen } = h.api.state;
+    await press(h); await settle();
+    assert.deepStrictEqual(h.asked, [[h.file, { byUser: true }]], `${name}: asked once, by the user`);
+    assert.deepStrictEqual(looks(h), IN, name); assert.deepStrictEqual(sentWith(h, h.from), ['Bearer ' + NEXT()], name);
+    assert.strictEqual((await connection()).state, 'connected', name); assert.strictEqual(h.api.state.gen, gen, `${name}: no restart`);
+    closeKept(h);
+  }
+});
+test('signed in with a kept token file that has a token to use: Refresh and Check all ask Jira, and the keeper nothing', async () => {
+  for (const [name, press] of NOW_PRESSES) {
+    const h = startKept(() => answer('offline'), { token: GOOD() }); await settle(); const n = h.fetch.calls.length;
+    await press(h); await settle();
+    assert.deepStrictEqual(h.asked, [], name); assert.ok(h.fetch.calls.length > n, name); assert.deepStrictEqual(looks(h), IN, name);
+    closeKept(h);
+  }
+});
+test('signed in, and the keeper takes its time: Refresh and Check all ask Jira nothing until it has answered', async () => {
+  for (const [name, press] of NOW_PRESSES) {
+    const g = gate(), h = await woken(async (write) => { await g.p; return renews(write); });
+    const done = press(h); await settle();
+    assert.deepStrictEqual(h.asked, [[h.file, { byUser: true }]], name); assert.strictEqual(h.fetch.calls.length, h.from, name);
+    assert.strictEqual(h.api.state.projectsStale, name === 'Refresh', `${name}: what needs no token is done by then`);
+    g.release(); await done; await settle();
+    assert.deepStrictEqual(looks(h), IN, name); assert.deepStrictEqual(sentWith(h, h.from), ['Bearer ' + NEXT()], name);
+    closeKept(h);
+  }
+});
+test('signed in, and a Sign Out or another sign-in while Refresh or Check all has the keeper renew: that has the say', async () => {
+  for (const [name, press] of NOW_PRESSES) {
+    const begin = async () => {
+      const g = gate(), h = await woken(async (write) => { await g.p; return renews(write); }), done = press(h); await settle();
+      return { h, end: async () => { h.clock.t += 1000; g.release(); await done; await settle(); } };
+    };
+    let { h, end } = await begin();
+    await ui.commands['jay.signOut'](); const said = await connection(); await end();
+    assert.deepStrictEqual(looks(h), OUT(), `${name}, Sign Out`); assert.strictEqual(h.gs.get('jay.signedOut'), true, name);
+    assert.strictEqual(h.fetch.calls.length, h.from, name); assert.strictEqual(h.timers.pending.size, 0, name);
+    assert.deepStrictEqual(await connection(), said, `${name}: nor has Jira said anything since`);
+    closeKept(h);
+
+    ({ h, end } = await begin());
+    ui.setConfig('jira.signIn.tokenFile', tokenFile(fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), NEXT('other'))); await settle();
+    assert.deepStrictEqual(looks(h), IN, `${name}, another file`); const n = h.fetch.calls.length; await end();
+    assert.strictEqual(h.fetch.calls.length, n, `${name}: its polls aren't run again`); assert.deepStrictEqual(sentWith(h, h.from), ['Bearer ' + NEXT('other')], name);
+    closeKept(h);
+  }
+});
+test('signed in, and the keeper has no token to give when Refresh or Check all has it asked: the view says why', async (tt) => {
+  quickWaits(tt);
+  for (const [name, press] of NOW_PRESSES) for (const [how, text] of KEPT_TEXTS) {
+    let now = 'offline'; const h = startKept(() => answer(now)); await settle(); assert.deepStrictEqual(looks(h), OFFLINE_NOW);
+    h.asked.length = 0; now = how; await press(h); await until(() => !lastState(h.view).signedIn);
+    assert.strictEqual(lastState(h.view).error, text, `${name}, ${how}`); assert.deepStrictEqual(errorsShown(), [], `${name}, ${how}`);
+    assert.deepStrictEqual(askers(h), ['the user', 'a request'], `${name}, ${how}: a request has found it out`);
+    closeKept(h);
+  }
+});
+test('signed out with a kept token file: Check all has the keeper asked as by the user too, and answers with what came of it', async () => {
+  for (const [how, shows, state] of [['fresh', IN, 'connected'], ['closed', OUT(KEPT_TEXTS[0][1]), 'signedOut'], ['offline', OFFLINE_NOW, 'offline']]) {
+    let now = 'closed'; const h = startKept((_, write) => { if (now === 'fresh') write(GOOD()); return answer(now); }); await settle();
+    assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1])); h.asked.length = 0; now = how;
+    const { rows: [row] } = await CHECK_ALL[1](); await settle();
+    assert.strictEqual(row.state, state); assert.deepStrictEqual(looks(h), shows, how);
+    assert.deepStrictEqual(askers(h), how === 'offline' ? ['the user', 'a request'] : ['the user'], how);
+    assert.strictEqual(h.api.state.userSignIn, false, "no sign-in made here, so Needs you's folder stays whose it is");
+    closeKept(h);
+  }
+});
+test("signed in with a token file nobody keeps, an env file or an API token: Refresh and Check all don't wait, not even for a turn", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-'));
+  for (const [what, setting] of [['a token file', tokenFile(home, GOOD())], ['an env file', envFile(home)], ['an API token', '']]) {
+    const h = startKept(() => answer('fresh'), { config: { 'jira.signIn.tokenFile': setting, 'jira.signIn.refreshCommand': '' } }); await settle();
+    assert.deepStrictEqual(looks(h), IN, what); assert.strictEqual(h.timers.pending.size, 5, what);
+    const refreshed = ui.commands['jay.refresh'](); assert.strictEqual(h.timers.pending.size, 0, `${what}: the polls run already`);
+    await refreshed; await settle();
+    const { api } = h.api.state, { myself } = api; let asked = 0; api.myself = () => { asked++; return myself(); };
+    const checked = CHECK_ALL[1](); assert.strictEqual(asked, 1, `${what}: Jira is asked already`);
+    assert.strictEqual((await checked).rows[0].state, 'connected', what); assert.deepStrictEqual(h.asked, [], what);
+    closeKept(h);
+  }
+});
+test('Sign In with a kept token file while offline says so, and the part goes on, whether it was signed out or not', async () => {
+  for (const before of ['closed', 'offline']) {
+    let how = before; const h = startKept(() => answer(how)); await settle();
+    assert.deepStrictEqual(looks(h), before === 'closed' ? OUT(KEPT_TEXTS[0][1]) : OFFLINE_NOW);
+    how = 'offline'; await ui.commands['jay.signIn'](); await settle();
+    assert.deepStrictEqual(errorsShown(), ["error: jay couldn't sign in: couldn't reach the site"]); assert.deepStrictEqual(looks(h), OFFLINE_NOW);
+    closeKept(h);
+  }
+});
+
+test("a kept token file after a Sign Out in the view: Refresh asks nobody, and only a sign-in that is good ends it", async () => {
+  let how = 'closed';
+  const h = startKept((_, write) => { if (how === 'fresh') write(GOOD()); return answer(how); }); await settle();
+  await ui.commands['jay.signOut'](); h.asked.length = 0; const n = ui.executed.length;
+  await ui.commands['jay.refresh'](); await settle();
+  assert.deepStrictEqual(h.asked, []); assert.deepStrictEqual(looks(h), OUT());
+  for (const [now, why] of [['closed', KEPT_TEXTS[0][1]], ['offline', "couldn't reach the site"]]) {
+    how = now; ui.out.length = 0; await ui.commands['jay.signIn'](); await settle();
+    assert.deepStrictEqual(errorsShown(), [`error: jay couldn't sign in: ${why}`]); assert.deepStrictEqual(looks(h), OUT());
+    assert.strictEqual(h.gs.get('jay.signedOut'), true); assert.strictEqual(h.timers.pending.size, 0);
+  }
+  assert.ok(!ui.executed.slice(n).some((c) => c[1] === 'jay.signedIn' && c[2]), 'nor was he signed in for a moment');
+  how = 'fresh'; await ui.commands['jay.signIn'](); await settle();
+  assert.deepStrictEqual(looks(h), IN); assert.strictEqual(h.gs.get('jay.signedOut'), undefined);
+  closeKept(h);
+});
+
+test('a kept token file and a keeper that fails, or none: the file is read all the same', async () => {
+  for (const [, press] of PRESSES) for (const renew of [({ byUser }) => { if (byUser) throw new Error('boom'); return answer('closed'); }, null]) {
+    const h = startKept(renew, { world: { reject: true } }); h.write(GOOD('refused')); await until(() => lastState(h.view).error);
+    h.world.reject = false; h.write(GOOD()); await press(h); await settle();
+    assert.deepStrictEqual(looks(h), IN); assert.deepStrictEqual(errorsShown(), []); assert.strictEqual(sentWith(h).at(-1), 'Bearer ' + GOOD());
+    closeKept(h);
+  }
+});
+
+test("a keeper that fails itself leaves a line in the log: when its fault is another than the last one, not once a poll, and with nothing of its message", async () => {
+  const secret = GOOD('secret'), typeError = new TypeError(`no ${secret}`), said = () => ui.out.map((l) => /^\[\S+\] (sign-in: .*)$/s.exec(l)).filter(Boolean).map((m) => m[1]);
+  const LINE = "sign-in: the token file's keeper failed when asked ", first = `${LINE}for a token: TypeError`, second = `${LINE}by the user: EPIPE`;
+  let fault = typeError; const h = startKept(() => { if (fault) throw fault; return answer('offline'); }); await settle();
+  const polls = async () => { const n = h.asked.length; for (let i = 0; i < 3; i++) { h.timers.fire(); await settle(); } assert.ok(h.asked.length > n + 2, 'asked at each poll'); };
+  await polls(); assert.deepStrictEqual(looks(h), OFFLINE_NOW); assert.deepStrictEqual(said(), [first]);
+  await ui.commands['jay.signIn'](); await settle(); assert.deepStrictEqual(said(), [first], 'the same one again, whoever asks');
+  fault = Object.assign(new Error(secret), { code: 'EPIPE' }); await ui.commands['jay.signIn'](); await settle(); await polls();
+  assert.deepStrictEqual(said(), [first, second]);
+  const last = fault; fault = null; await polls(); assert.deepStrictEqual(said(), [first, second]);
+  fault = last; await polls(); assert.deepStrictEqual(said(), [first, second, `${LINE}for a token: EPIPE`], 'the last one again, once it had answered');
+  assert.ok(!ui.out.some((l) => l.includes(secret) || /\n\s+at /.test(l)), 'no message, no stack');
+  closeKept(h);
+});
+
+test('the keeper may start after the part, and stop before it: the part asks the one there is then', async () => {
+  const h = startKept(null, { token: GOOD() }), asked = []; await settle(); assert.deepStrictEqual(looks(h), IN);
+  // what the polls send as they come round `secs` later. The token in the file has 200 s left each time: due, but good
+  const later = async (secs) => {
+    const from = h.fetch.calls.length; h.clock.t += secs * 1000; h.timers.fire(); await settle();
+    assert.deepStrictEqual(looks(h), IN); return sentWith(h, from);
+  };
+  const next = JWT({ sub: 'next', exp: Math.floor(h.clock.t / 1000) + 7200 });
+  const offer = h.registry.offer('root', 'signIns', { renew: async (...q) => { asked.push(q); h.write(next); return answer('fresh'); } });
+  assert.deepStrictEqual(await later(3400), ['Bearer ' + next]); assert.deepStrictEqual(asked, [[h.file, {}]]);
+  offer.dispose();
+  assert.deepStrictEqual(await later(3600), ['Bearer ' + next]); assert.strictEqual(asked.length, 1, 'one that has gone is asked no more');
+  closeKept(h);
+});
+
+// The view's own Sign In: where he has to sign in, "or sign in here" is the sign-in of the tool that writes the file
+test("the view's Sign In with a kept token file: where he has to sign in, the tool's sign-in is run, and the view says why meanwhile", async (tt) => {
+  quickWaits(tt); let ends; withTool(tt, () => new Promise((r) => { ends = r; }));   // he takes his time in the browser
+  // the last one: Jira refuses a token that the keeper calls fresh. It has time left, so the keeper is asked only that
+  const refusedByJira = ['fresh', KEPT_TEXTS[3][1], { token: GOOD('old'), world: { reject: true } }];
+  for (const [how, text, o] of [...KEPT_TEXTS.map(([how, text]) => [how, text, {}]), refusedByJira]) {
+    const h = startKept(() => answer(how), o); await until(() => lastState(h.view).error);
+    h.asked.length = 0; await pressView(h); await until(() => toolRuns().length);
+    assert.deepStrictEqual(h.asked[0], [h.file, how === 'fresh' ? { refused: GOOD('old') } : { byUser: true }], `${how}: the keeper comes first`);
+    assert.deepStrictEqual(toolRuns(), [[TOOL, { force: true }]], how); assert.deepStrictEqual(errorsShown(), [], how);
+    await settle(); assert.deepStrictEqual(looks(h), OUT(text), how); assert.deepStrictEqual(h.timers.delays(), [30000], `${how}: the file is looked at`);
+    assert.strictEqual(h.asked.length, 1, `${how}: and nobody asks again`);
+    toolWrites(h.file, GOOD('new')); h.world.reject = false; h.timers.fire(); await settle();
+    assert.deepStrictEqual(looks(h), IN, how); assert.strictEqual(sentWith(h).at(-1), 'Bearer ' + GOOD('new'), how);
+    ends(); await settle(); assert.strictEqual(toolRuns().length, 1, how); closeKept(h);
+  }
+});
+test("the view's Sign In after a Sign Out made in it: that is over before the tool signs in, so what it writes counts", async (tt) => {
+  let flag; withTool(tt, () => { flag = h.gs.get('jay.signedOut'); });
+  const h = startKept(() => answer('closed')); await settle();
+  await ui.commands['jay.signOut'](); assert.strictEqual(h.gs.get('jay.signedOut'), true); flag = 'not run yet';
+  await pressView(h); assert.strictEqual(flag, undefined); assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1]));
+  toolWrites(h.file, GOOD('new')); ui.watchers.at(-1).changed.fire({}); await settle(); assert.deepStrictEqual(looks(h), IN);
+  closeKept(h);
+});
+test("the view's Sign In with a kept token file: with a token to use, or offline, the tool's sign-in isn't run", async (tt) => {
+  withTool(tt);
+  for (const [then, shows, errors] of [['fresh', IN, []], ['offline', OFFLINE_NOW, ["error: jay couldn't sign in: couldn't reach the site"]]]) {
+    let how = 'closed'; const h = startKept((_, write) => { if (how === 'fresh') write(GOOD()); return answer(how); }); await settle();
+    how = then; await pressView(h);
+    assert.deepStrictEqual(looks(h), shows); assert.deepStrictEqual(errorsShown(), errors); assert.deepStrictEqual(toolRuns(), []);
+    closeKept(h);
+  }
+});
+test("Jira: Sign In never runs the tool's sign-in, as the root falls back to it: with no tool for the file he gets its error, once", async (tt) => {
+  // what the root does then; three times at most, as the two would else call each other for ever where this is broken
+  let left = 3; withTool(tt, () => (left-- > 0 ? ui.commands['jay.signIn']() : undefined));
+  const h = startKept(() => answer('closed')); await settle(); const said = `error: jay couldn't sign in: ${KEPT_TEXTS[0][1]}`;
+  await ui.commands['jay.signIn'](); await settle();
+  assert.deepStrictEqual(toolRuns(), []); assert.deepStrictEqual(errorsShown(), [said]); assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1]));
+  ui.out.length = 0; await pressView(h);
+  assert.strictEqual(toolRuns().length, 1); assert.deepStrictEqual(errorsShown(), [said]); assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1]));
+  closeKept(h);
+});
+test("the view's Sign In with a kept token file, and no such command in the root: the error, as from Jira: Sign In", async () => {
+  const h = startKept(() => answer('closed')); await settle(); await pressView(h);
+  assert.deepStrictEqual(toolRuns(), []); assert.deepStrictEqual(errorsShown(), [`error: jay couldn't sign in: ${KEPT_TEXTS[0][1]}`]);
+  assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1])); closeKept(h);
+});
+test("the view's Sign In, and a Sign Out, another file or a second click while the keeper is asked: they have the say", async (tt) => {
+  withTool(tt);
+  const other = tokenFile(fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), GOOD('other'));
+  for (const [then, shows, runs] of [
+    [() => ui.commands['jay.signOut'](), OUT(), 0],
+    [() => { ui.setConfig('jira.signIn.tokenFile', other); }, IN, 0],
+    [(h) => pressView(h), OUT(KEPT_TEXTS[0][1]), 1],
+  ]) {
+    const g = gate(), h = startKept(async ({ byUser }) => { if (byUser) await g.p; return answer('closed'); }); await settle();
+    await pressView(h); await then(h); await settle(); g.release(); await settle();
+    assert.deepStrictEqual(looks(h), shows); assert.strictEqual(toolRuns().length, runs); assert.deepStrictEqual(errorsShown(), []);
+    closeKept(h);
+  }
+});
+test("the view's Sign In, and a Sign Out just before the tool signs in: it doesn't", async (tt) => {
+  withTool(tt);
+  const h = startKept(() => answer('closed')), { update } = h.gs, g = gate(); await settle();
+  // VS Code takes its time to store that an earlier Sign Out is over
+  h.gs.update = async (k, v) => { if (k === 'jay.signedOut' && v === undefined) await g.p; else update(k, v); };
+  await pressView(h); await ui.commands['jay.signOut'](); g.release(); await settle();
+  assert.deepStrictEqual(toolRuns(), []); assert.deepStrictEqual(looks(h), OUT()); assert.strictEqual(h.gs.get('jay.signedOut'), true);
+  closeKept(h);
+});
+test("the view's Sign In, and the tool's sign-in fails to run: a line in the log, and no more", async (tt) => {
+  withTool(tt, async () => { throw new Error('no such command'); });
+  const h = startKept(() => answer('closed')); await settle(); await pressView(h);
+  assert.strictEqual(ui.out.filter((l) => /no such command/.test(l)).length, 1); assert.deepStrictEqual(errorsShown(), []);
+  assert.deepStrictEqual(looks(h), OUT(KEPT_TEXTS[0][1])); closeKept(h);
+});
+
+// The same button with a file that nobody keeps: the file is tried again first, and then it is the tool's sign-in too
+/** A window whose token file nobody keeps. Its refresh command fails, unless `o.run` is given. */
+const startOwn = (file, o = {}) => ({ ...startKept(() => answer('fresh'), { ...o, config: { 'jira.signIn.tokenFile': file, ...o.config } }), file });
+const closeOwn = (h) => { assert.deepStrictEqual(h.asked, [], 'the keeper is never asked'); ext.deactivate(); running.length = 0; };
+const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'jay-tf-')), WITH_THE_TOOL = KEPT_TEXTS[3][1];
+/** The files whose sign-in is over: [what is wrong, the file, the window's rest, what the view says, and how one more try
+ *  goes: the runs of the refresh command and the requests to Jira]. */
+function overFiles() {
+  const env = envFile(newHome()), refused = { world: { reject: true } };
+  return [
+    ['ended, with no refresh command', tokenFile(newHome(), EXPIRED()), { config: { 'jira.signIn.refreshCommand': '' } }, WITH_THE_TOOL, [0, 0]],
+    ['ended, and the refresh command fails', tokenFile(newHome(), EXPIRED()), {}, WITH_THE_TOOL, [1, 0]],
+    ['not there', path.join(newHome(), 'creds.json'), {}, WITH_THE_TOOL, [0, 0]],
+    ['refused by Jira', tokenFile(newHome(), GOOD('old')), refused, WITH_THE_TOOL, [1, 1]],
+    ['an env file, refused by Jira', env, refused, `Update the Jira API token in ${env}`, [0, 1]],
+  ];
+}
+test("the view's Sign In with a token file that nobody keeps: where he has to sign in, the tool's sign-in is run, and the view says why meanwhile", async (tt) => {
+  let ends; withTool(tt, () => new Promise((r) => { ends = r; }));   // he takes his time in the browser
+  for (const [is, file, o, text, tried] of overFiles()) {
+    const h = startOwn(file, o); await until(() => lastState(h.view).error); await settle(); assert.deepStrictEqual(looks(h), OUT(text), is);
+    h.ran.length = 0; h.fetch.calls.length = 0; await pressView(h); await until(() => toolRuns().length);
+    assert.deepStrictEqual([h.ran.length, h.fetch.calls.length], tried, `${is}: the file is tried first, once`);
+    assert.deepStrictEqual(toolRuns(), [[TOOL, { force: true }]], is); assert.deepStrictEqual(errorsShown(), [], is);
+    await settle(); assert.deepStrictEqual(looks(h), OUT(text), is); assert.deepStrictEqual(h.timers.delays(), [30000], `${is}: the file is looked at`);
+    toolWrites(file, GOOD('new')); h.world.reject = false; h.timers.fire(); await settle();
+    assert.deepStrictEqual(looks(h), IN, is); assert.strictEqual(sentWith(h).at(-1), 'Bearer ' + GOOD('new'), is);
+    ends(); await settle(); assert.strictEqual(toolRuns().length, 1, is); closeOwn(h);
+  }
+});
+test("the view's Sign In after a Sign Out, with a token file that nobody keeps: a good one signs him in; else the Sign Out is over before the tool signs in", async (tt) => {
+  let flag; withTool(tt, () => { flag = h.gs.get('jay.signedOut'); });
+  const h = startOwn(tokenFile(newHome(), GOOD())); await settle(); assert.deepStrictEqual(looks(h), IN);
+  await ui.commands['jay.signOut'](); assert.deepStrictEqual(looks(h), OUT()); await pressView(h);
+  assert.deepStrictEqual(looks(h), IN); assert.strictEqual(h.gs.get('jay.signedOut'), undefined); assert.deepStrictEqual(toolRuns(), []);
+  await ui.commands['jay.signOut'](); rewrite(h.file, EXPIRED()); flag = 'not run yet';
+  await pressView(h); assert.strictEqual(flag, undefined); assert.deepStrictEqual(looks(h), OUT(WITH_THE_TOOL));
+  toolWrites(h.file, GOOD('new')); ui.watchers.at(-1).changed.fire({}); await settle(); assert.deepStrictEqual(looks(h), IN);
+  closeOwn(h);
+});
+test("the view's Sign In with a token file that nobody keeps: offline, the tool's sign-in isn't run", async (tt) => {
+  withTool(tt);
+  const h = startOwn(tokenFile(newHome(), GOOD()), { world: { reject: true } }); await settle(); assert.deepStrictEqual(looks(h), OUT(WITH_THE_TOOL));
+  h.world.reject = false; h.world.fail = () => { throw new TypeError('fetch failed'); }; await pressView(h);
+  assert.deepStrictEqual(errorsShown(), ["error: jay couldn't sign in: couldn't reach the site"]); assert.deepStrictEqual(toolRuns(), []);
+  assert.deepStrictEqual(looks(h), OFFLINE_NOW); closeOwn(h);
+});
+test("the view's Sign In with a token file that nobody keeps, and the refresh command works this time: no tool's sign-in, and it is a sign-in he made", async (tt) => {
+  withTool(tt);
+  for (const told of [false, true]) {   // VS Code tells of the command's write while the sign-in is checked, or not at all
+    const file = tokenFile(newHome(), EXPIRED()), g = gate(); let works = false;
+    const h = startOwn(file, { world: { hold: { '/rest/api/3/myself': g.p } },
+      run: async () => { if (works) rewrite(file, GOOD()); return { code: works ? 0 : 1, timedOut: false, stderr: '' }; } });
+    await until(() => lastState(h.view).error); works = true; await pressView(h);
+    assert.deepStrictEqual([looks(h), lastState(h.view).account], [IN, 'Signing in…'], 'the view shows that it is starting');
+    if (told) { ui.watchers.at(-1).changed.fire({}); await settle(); }
+    g.release(); await settle(); assert.deepStrictEqual([looks(h), lastState(h.view).account], [IN, 'Ann Example']);
+    assert.strictEqual(h.api.state.userSignIn, true, "so Needs you's folder is this account's");
+    assert.deepStrictEqual(toolRuns(), []); assert.deepStrictEqual(errorsShown(), []); closeOwn(h);
+  }
+});
+test("a token file that a tool writes long after he signed in here is no sign-in he made here", async () => {
+  const h = startOwn(tokenFile(newHome(), GOOD())); await settle();
+  await ui.commands['jay.signIn'](); await settle(); assert.deepStrictEqual([looks(h), h.api.state.userSignIn], [IN, true]);
+  h.world.reject = true; await ui.commands['jay.refresh'](); await settle(); assert.deepStrictEqual(looks(h), OUT(WITH_THE_TOOL));
+  h.world.reject = false; toolWrites(h.file, GOOD('new')); ui.watchers.at(-1).changed.fire({}); await settle();
+  assert.deepStrictEqual([looks(h), h.api.state.userSignIn], [IN, false], "so Needs you's folder stays whose it is"); closeOwn(h);
+});
+test("a token file that nobody keeps, and no tool for it: Jira: Sign In and the view's Sign In say once what he has to do", async (tt) => {
+  const both = async (runs) => {
+    for (const [is, file, o, text] of overFiles()) {
+      const h = startOwn(file, o), said = [`error: jay couldn't sign in: ${text}`]; await until(() => lastState(h.view).error);
+      await ui.commands['jay.signIn'](); await settle(); assert.deepStrictEqual(toolRuns(), [], is); assert.deepStrictEqual(errorsShown(), said, is);
+      ui.out.length = 0; await pressView(h); await settle();
+      assert.strictEqual(toolRuns().length, runs, is); assert.deepStrictEqual(errorsShown(), said, is); assert.deepStrictEqual(looks(h), OUT(text), is);
+      closeOwn(h);
+    }
+  };
+  await both(0);   // no such command: the part is there without Agentic Works
+  // what the root does where it knows no tool for the file; three times at most, as the two would else call each other for
+  // ever where this is broken
+  withTool(tt, () => (toolRuns().length < 4 ? ui.commands['jay.signIn']() : undefined)); await both(1);
 });
 
 test('API token rejected: the sidebar says to sign in again', async () => {
@@ -1324,6 +1946,20 @@ async function signedInMeanwhile(h, late) {
   return [lastState(h.view).signedIn, lastState(h.view).error];
 }
 const theTicket = (p, init) => p === '/rest/api/3/issue/DEMO-1' && init.method === 'GET';
+
+test('a kept token file: a request refused late, once the keeper has renewed its token for another one, goes again and signs nobody out', async () => {
+  const one = GOOD('one'), late = late401((p) => p === '/rest/api/3/search/jql'); let refusing = false, renewed = false;
+  // as the keeper does: it renews once for a token that Jira refused, and knows of no better one when asked again
+  const h = startKept((_, write) => { if (!renewed) { renewed = true; write(GOOD('two')); } return answer('fresh'); }, { token: one, world: {
+    fail: (p, init) => (refusing && init.headers.Authorization === 'Bearer ' + one ? late.fail(p, init) || new Response('{}', { status: 401 }) : undefined) } });
+  await settle(); assert.deepStrictEqual(looks(h), IN); assert.deepStrictEqual(sentWith(h), ['Bearer ' + one]);
+  refusing = late.on = true; const from = h.fetch.calls.length; h.timers.fire(); await settle();
+  assert.strictEqual(late.on, false, 'one search is held'); assert.deepStrictEqual(sentWith(h, from), ['Bearer ' + one, 'Bearer ' + GOOD('two')], 'the rest went again with the new token');
+  const n = h.fetch.calls.length; late.come(); await settle();
+  assert.deepStrictEqual(looks(h), IN); assert.strictEqual(h.fetch.calls[n].auth, 'Bearer ' + GOOD('two'), 'and so did that one');
+  assert.ok(h.asked.length > 1 && h.asked.every(([, how]) => how.refused === one), 'only ever asked about the one that was refused');
+  closeKept(h);
+});
 
 test("an open ticket tab's check, refused late for a sign-in that was replaced, signs nobody out of the new one", async () => {
   const late = late401(theTicket), h = start({ world: { fail: late.fail } });

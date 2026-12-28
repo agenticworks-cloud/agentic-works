@@ -53,6 +53,14 @@ test('send on 401 calls onUnauthorized and throws JiraError 401 without resendin
   await assert.rejects(() => h.send('POST', '/x', { a: 1 }), (e) => e instanceof JiraError && e.status === 401);
   assert.strictEqual(f.calls.length, 1); assert.strictEqual(n, 1);
 });
+// Another token may have been handed out by the time a refusal comes, so each says what its own request was sent with
+test('onUnauthorized hears what the refused request was sent with: a read, a search and a change that are out at once', async () => {
+  let n = 0; const heard = [], f = fake([() => json(401, {})]);
+  const h = createHttp({ auth: mkAuth({ header: async () => `Bearer t${++n}`, onUnauthorized: async (sent) => { heard.push(sent); return false; } }), fetch: f.fetch });
+  const asked = [h.get('/a'), h.send('POST', '/b', {}, { read: true }), h.send('PUT', '/c', {})];
+  for (const p of asked) await assert.rejects(p);
+  assert.deepStrictEqual(f.calls.map((c) => c.init.headers.Authorization), ['Bearer t1', 'Bearer t2', 'Bearer t3']); assert.deepStrictEqual(heard.sort(), ['Bearer t1', 'Bearer t2', 'Bearer t3']);
+});
 test('429 carries retryAfterMs; network failure is Offline; abort is Timeout', async () => {
   const f = fake([json(429, {}, { 'Retry-After': '7' })]);
   await assert.rejects(() => createHttp({ auth: mkAuth(), fetch: f.fetch }).get('/x'), (e) => e instanceof JiraError && e.status === 429 && e.retryAfterMs === 7000);

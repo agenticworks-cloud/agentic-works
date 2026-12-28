@@ -153,36 +153,39 @@ one of them ([Tabs](#tabs)). The icon is a company's mark
 (`icons.claude`) on the company's profiles, and on another its way's,
 Claude's own, Codex's or the cube, or one picked for it
 ([profiles](#profiles-in-the-footer)), as is its badge in the sidebar's tab
-strip, and a switch in its footer shows at once. A working tab's icon turns
-into VS Code's spinner until the turn ends and the tasks Claude Code runs
-for it in the background, subagents and commands, are done; a tab showing a
-company's mark shows that mark being drawn instead, when the company file
-has a drawing of it (`icons.working`). A tab showing Claude's own shows
-Claude's splash breathing, each ray pulling in and out at its own time
-while the whole splash fades to a quarter and back, made from the installed
-Claude Code's icon (`src/splashIcon.js`). A tab showing Codex's shows the
-Codex extension's knot drawn: over a faint copy of the knot, one triangle a
+strip, and a switch in its footer shows at once. A line that only says
+Claude, as a past session's or a skill's does, has Claude's own. A
+working tab's icon turns into VS Code's spinner until the turn ends and
+the tasks Claude Code runs for it in the background, subagents and
+commands, are done; a tab showing a company's mark shows that mark being
+drawn instead, when the company file has a drawing of it
+(`icons.working`). A tab showing Claude's own shows Claude's splash
+breathing, each ray pulling in and out at its own time while the whole
+splash fades to a quarter and back, made from the installed Claude
+Code's icon (`src/splashIcon.js`). A tab showing Codex's shows the Codex
+extension's knot drawn: over a faint copy of the knot, one triangle a
 side at a time, each side's two lines together, then the other, then a
-fade, made from the installed Codex extension's knots (`src/knotIcon.js`).
-Without the extension, or when its icon isn't a splash of rays or a knot,
-the tab spins. A tab showing the cube shows it turning, its lines pulsing
-orange. The working line above the message box starts with the same moving
-icon in place of its spinner, or, in the sidebar, which has no editor tab
-to keep in step with, the drawing itself: the company's for a tab showing
-its mark, the knot's for one showing Codex's. Between turns, while only
-those tasks run, the line says what runs in the background, in grey, with a
-slower spinner of its own. Where the line names them (the task, "2 tasks",
-or in a turn "1 in the background"), a click opens their list under it,
-each with how long it has run and a Stop of its own: that task stops, and
-the turn and the other tasks go on. Stop itself is as it was. While Claude
-Code compacts a Claude tab's conversation, by /compact or by itself, the
-line says Compacting… in place of what the turn does; between turns, where
-Claude Code compacts a tab left idle, it says so in that grey. A failed
+fade, made from the installed Codex extension's knots
+(`src/knotIcon.js`). Without the extension, or when its icon isn't a
+splash of rays or a knot, the tab spins. A tab showing the cube shows it
+turning, its lines pulsing orange. The working line above the message
+box starts with the same moving icon in place of its spinner, or, in the
+sidebar, which has no editor tab to keep in step with, the drawing
+itself: the company's for a tab showing its mark, the knot's for one
+showing Codex's. Between turns, while only those tasks run, the line
+says what runs in the background, in grey, with a slower spinner of its
+own. Where the line names them (the task, "2 tasks", or in a turn "1 in
+the background"), a click opens their list under it, each with how long
+it has run and a Stop of its own: that task stops, and the turn and the
+other tasks go on. Stop itself is as it was. While Claude Code compacts
+a Claude tab's conversation, by /compact or by itself, the line says
+Compacting… in place of what the turn does; between turns, where Claude
+Code compacts a tab left idle, it says so in that grey. A failed
 compaction is said in the transcript with Claude Code's reason. A tab
-waiting on a permission prompt or a
-question while hidden starts with `●`. A prompt Claude Code takes back, its
-turn stopped while the prompt was open, no longer counts as waiting.
-Closing the editor tab closes the session.
+waiting on a permission prompt or a question while hidden starts with
+`●`. A prompt Claude Code takes back, its turn stopped while the prompt
+was open, no longer counts as waiting. Closing the editor tab closes the
+session.
 
 **`sidebar`**: sessions are tabs inside the AI view, under the Perch
 icon in the activity bar.
@@ -226,14 +229,16 @@ puts the focus in it:
   server is its skill catalog gets one node above them, "<company>'s
   skills", with one switch: on, Agentic Works registers that server for
   Claude (Connect your tools opens when it has no token yet); off, it
-  takes it out, the token kept. With a `skillList` in the company file,
+  takes it out, the token kept. Where the company gives that server to
+  Codex tabs too, the one switch is for both, and its rows have both
+  icons ([below](#a-companys-docs-and-skills-in-codex-tabs)). With a
+  `skillList` in the company file,
   the node, on, holds the catalog's skills by group (its open groups
   first; the node and every group closed at first, and opened or closed
   by a click on the row; turning the switch on opens the node),
   each with its version and its description on hover. Agentic Works
   fetches the list once a window, and again on ↻ or the switch turned
-  on. The search finds them too. A line under the node and all it holds
-  sets it apart from the skills below.
+  on. The search finds them too.
 - **Rules**: a line for each rule that decides what names a tab's work and
   what is in Needs you, under headings that say who goes by it, code or the
   AI: the topic, with the rule of the tab in front and the company's; Needs
@@ -261,7 +266,8 @@ puts the focus in it:
   needs-auth.
 - **Agents** and **Commands**: the sub-agent definitions
   (`.claude/agents`) and slash commands (`.claude/commands`) of the
-  folder, yours, and those of plugins and skill packs.
+  folder, yours, and those of plugins and skill packs. A plugin's agents
+  are under a node of its name, closed at first, as its skills are.
 
 Each row but a rule's says where it comes from; hover for what it is and
 its file; click to open the file, at its entry where the file can say. A
@@ -450,28 +456,33 @@ record yet; its name is written when its first turn ends.
 
 Claude Code only ever adds to a session's file, so one used for months
 grows big. The switch at the bottom of the sidebar's list, **Trim
-transcripts over 20 MB to 7 days**, keeps them short. It is off by
-default, and one switch for all your Claude sessions. With it on, a
-session whose file is over 20 MB is trimmed with the first message you
-send after a window reload, or after opening the session again. Its file
-keeps the last 7 days, and a little more: it is cut at a compaction, the
-newest one over 7 days old, and one with none that old stays whole. It is
-trimmed again once there are 7 more days to move, so in between its file
-grows to about 14 days. What is older moves to a file beside it, named
-for the last day in it and zipped within a day. The agent is told where
-it is; a session's usage table, a move to Codex and finding the session
-that made a PR read it too; and a copy of the session gets it as well. It
-goes when the session does: at once when you delete it here, or a week
-after Claude Code deletes one you haven't used for 30 days. So if you
-move a session's file out of `~/.claude/projects` yourself, take the
-files named `….jsonl.until-…` beside it along.
+transcripts**, keeps them short. It is off by default, and one switch for
+all your Claude sessions. With it on, a session whose file is over 20 MB
+is trimmed with the first message you send after a window reload, or
+after opening the session again. Its file keeps the last 7 days, and a
+little more: it is cut at a compaction, the newest one over 7 days old,
+and one with none that old stays whole. It is trimmed again once there
+are 7 more days to move, so in between its file grows to about 14 days.
+What is older moves to a file beside it, named for the last day in it and
+zipped within a day. The agent is told where it is; a session's usage
+table, a move to Codex and finding the session that made a PR read it
+too; and a copy of the session gets it as well. It goes when the session
+does: at once when you delete it here, or a week after Claude Code
+deletes one you haven't used for 30 days. So if you move a session's file
+out of `~/.claude/projects` yourself, take the files named
+`….jsonl.until-…` beside it along.
 Other programs that read Claude Code's files, such as cost trackers, no
 longer see what has moved.
 
-Click the switch's words to change the days or the size
-(`agents.trimTranscripts.days`, `agents.trimTranscripts.megabytes`).
-Hover over a session to see how big its file is and how many dated files
-it has. See [the design](../../docs/notes/280-sessions.trim-transcripts.md).
+Hover over the switch's words to see the days and the size, and click
+them to change either (`agents.trimTranscripts.days`,
+`agents.trimTranscripts.megabytes`). Hover over a session to see how big
+its file is and how many dated files it has. See
+[the design](../../docs/notes/280-sessions.trim-transcripts.md).
+
+The switch under it, **Keep sign-ins in VS Code**, is off by default, and
+shows only where your company's file names a tool whose sign-in can be
+kept: see [the design](../../docs/notes/140-sign-ins.kept-in-vs-code.md).
 
 Tabs do not share history. **Hand off** (`Agents: Hand Off Last Answer to
 Another Tab…`, in the `…` menu of the title bar and in the command
@@ -1128,6 +1139,10 @@ named the same way, by a file with what the page shows, labelled `(PR)` or `(com
 call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, sending nothing, or makes it with
 its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first message,
 unseen in its bubble. A chat open in another window is only named ([note 224](../../docs/notes/224-tab.open-chat.md)). A
+PR's chat is the one that made it on this machine, if one did; one that only mentioned it doesn't count, and for a PR
+said to be another person's (`pr.mine` false) none is looked for. The chat shown has the keyboard in its box, a draft
+there left as it is. `inFront` in the result names the chat's tab when it was in front before the click, which then
+changes little on screen. A
 Teams message's own **Ask** passes `fill`, a line naming the message: it goes in the chat's box, on a line of its own
 after a draft, and `filled` in the result says it went in. A new Claude tab whose
 first turn read an item's copy (a Teams chat's, a ticket's, a page's, a PR's or a commit's) takes the item's name when
@@ -1581,10 +1596,12 @@ note: a search pack.
   query itself; it sees only the hits, a line a file, and reads the
   first. Step by step, and where it goes wrong:
   [note 240](../../docs/notes/240-search.codebase-indexing.md#how-the-agents-learn-to-use-it).
-- **Codex may need telling.** Claude reaches for the tool by itself;
-  Codex, in testing, kept to `rg`. A line in the repository's `AGENTS.md`
-  ("use `codebase_search` when you do not know the names involved")
-  changes that.
+- **Codex searches by itself too,** in the version its tabs run, the
+  ChatGPT extension's. Codex 0.144 to 0.166 hides the tool from its model
+  and keeps to `rg`: with one of those, in a terminal say, a line in the
+  repository's `AGENTS.md` ("use `codebase_search` when you do not know the
+  names involved") changes that. By version:
+  [note 240](../../docs/notes/240-search.codebase-indexing.md#codex-by-version-2026-12-27).
 - **In a terminal too.** The server is Perch's `codeindex/server.py`;
   `claude mcp add -s user codebase -- python3 <it>` or `codex mcp add
   codebase -- python3 <it>` gives the CLIs the same tool outside Perch.
@@ -1712,9 +1729,12 @@ is shown as full again. perch re-reads after each Codex turn it runs.
   the percent of its monthly spend limit left, and the tooltip the
   amounts left, used and the limit. It turns red while spending is off,
   and shows `—` when the seat has no spend limit either. A sign-in not
-  used for a while shows `—` too, until its next message, which Claude
-  Code renews its login with; the Connections page still shows it
-  signed in. On
+  used for a while keeps its last reading, dimmed (`—` if it never had
+  one), until its next message, which Claude Code renews its login with;
+  the Connections page still shows it signed in. One signed out, or
+  refused, reads `log in`, whatever was read before; if you have signed in
+  since, in a terminal, say, a click on it brings the reading. A window whose reset
+  time has passed since the reading is shown as full again. On
   an API key or Bedrock: the model in use and today's tokens and
   estimated cost, from the local transcripts. Hover for detail.
 - the usage panel, which the gauge opens (a **usage** pill beside
@@ -1731,7 +1751,8 @@ is shown as full again. perch re-reads after each Codex turn it runs.
   sub-agents table. On the API key or on Bedrock it says there are no
   plan limits, only the account's bill, and under Claude's API key or
   Bedrock it shows the cost estimate, marked as one; through the gateway it says
-  nothing is reported. A stale reading is kept and marked stale. One of
+  nothing is reported. A stale reading is kept and marked stale, also
+  beside **log in**, where the gauge no longer shows it. One of
   the three panels is open at a time; Escape closes it.
 
 This is [AI Meter](https://github.com/seanahn/ai-meter) merged into perch.
@@ -1838,6 +1859,19 @@ handed pstack or tstack gets pstack's model sheet, with every role on the chat's
 none ([pstack's model sheet](../../docs/notes/251-skills.packs.md#models)). The design and what was tried: [note
 251](../../docs/notes/251-skills.packs.md).
 
+## A company's docs and skills in Codex tabs
+
+A company file can give Codex tabs the server of the company's docs and skills that Claude tabs have: `codex` on its
+skill catalog ([For a company's installer](../../README.md#for-a-companys-installer)). A tab has it while you are signed
+in to the server, in Connect your tools, and it is on in the Skills list; both count from the tab's next message. The
+sidebar's MCP list then has a row for it, such as `aw-acme-docs`.
+
+Codex doesn't reach the server itself. It starts a small program of Agentic Works', `bin/aw-company-server.js`, with
+each message. That one gives Codex only the server's tools that read, and one of its own, `get_skill`: it fetches a
+skill and unpacks it, as the commands Codex runs in a tab have no network. Your token stays in its file: Codex isn't
+given it. A server that is down holds nothing up: only a call to it fails. The design: [note
+823](../../docs/notes/823-company.servers-in-codex.md).
+
 ## Cost
 
 Both agents run on your subscriptions through their normal logins. This
@@ -1920,6 +1954,11 @@ itself is installed with `make install` in the repository's root.
   MCP server, a thin client of the search service that answers from disk while the service starts
 - `codeindex/indexing.py` — the indexer thread: the queue, priorities, power and disk, the upkeep
 - `codeindex/service.py` — the search service, one per machine: its lock and socket, the indexer, the answers
+- `src/companyServer.js`, `bin/aw-company-server.js` — a company's docs and skills server in a Codex tab: when a tab has
+  it, what Codex is given, and the program that stands between the two; no VS Code dependency
+- `src/mcpHttp.js`, `src/splitLines.js` — a client of an MCP server over HTTP, and lines out of a stream's pieces
+- `src/skillFetch.js`, `src/companyArchive.js` — a company's skill, fetched and unpacked for a Codex tab; the second is
+  a copy of Agentic Works' own, held equal by a test
 - `audio/` — Agentic Works Audio, the recording companion, an extension of its own
 - `src/webview.js` — the page: tab bar, per-tab panes, compose box
 - `test/meter.test.js` — usage and cost, against throwaway home directories
@@ -1935,6 +1974,8 @@ itself is installed with `make install` in the repository's root.
 - `test/codeindex_test.py` — the index, against throwaway git repositories, no model
 - `test/codeservice_test.py` — the service, the indexer and the tabs' servers, against throwaway git repositories and
   a temporary cache, no model
+- `test/companyServer.test.js`, `test/mcpHttp.test.js`, `test/skillFetch.test.js` — a company's server in Codex tabs,
+  against made-up servers on this computer
 - `audio/test/recorder.test.js` — the recorder, with a library that plays back frames
 - `test/host.test.js` — host logic against a stubbed VS Code API, no model calls
 - `test/page.test.js` — the real page script in a DOM, no model calls

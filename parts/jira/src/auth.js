@@ -2,25 +2,32 @@
 // Credentials: an Atlassian API token, or a token file another tool keeps (design 410, "Signing in").
 // jay never writes the token file; a refresh is the user's command, serialised across windows by lockDir/refresh.lock
 // (~/.local/share/agentic-works/jira), and by the old version's lock too while that folder is there (oldLockDir).
-const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
+// A file that Agentic Works keeps (note 140) is renewed by its keeper, which jay asks instead of running the command.
+const fs = require('node:fs'); const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { takeLocks, releaseLocks } = require('./refreshLock');
 
 const REFRESH_MARGIN_S = 240; // below jira-mcp's 300, so a token we just refreshed is never "expiring" to jay
 const REFRESH_TIMEOUT_MS = 60000;
-const LOCK_POLL_MS = 200;
-const LOCK_STALE_MS = 90000;
 const STDERR_KEEP = 2000;
 const STDERR_GRACE_MS = 100;
+// How often a file that another VS Code keeps is read again, as that one may be renewing it just then
+const WAITS = 20;
+const WAIT_MS = 1000;
+const APP_MAX = 60; // of the name of who keeps a file, in a message
+// The keeper's answers (src/keeper.js, renew) that sign him out once there is no token to use, and the reason of each
+const SIGNED_OUT = { refused: 'refreshFailed', closed: 'keyringClosed', unread: 'storageUnread', elsewhere: 'keptElsewhere' };
 
 class SignInNeeded extends Error {
   constructor(reason) { super(`sign-in needed: ${reason}`); this.name = 'SignInNeeded'; this.reason = reason; }
 }
+// An Offline as http.js has it. That file requires this one, so its class can't be used here; callers go by the name
+const offline = () => Object.assign(new Error("The sign-in can't be renewed just now; try again"), { name: 'Offline' });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The folder the part's older version kept its files and refresh lock in: the lock is taken there while it exists, never made. */
 const oldLockDir = (home) => path.join(home, '.jay');
-// Why the old folder's lock can't be made or moved: an older version can't make its lock in a folder this user can't
-// write either, so it is passed over, as when the folder has gone (ENOENT).
-const CANT_LOCK = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOTDIR']);
 
 const stripSlash =(s) => String(s || '').replace(/\/+$/, '');
 
@@ -60,13 +67,30 @@ function runCommand(cmd, { timeoutMs }) {
 function jwtExp(token) {
   try { const exp = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString()).exp; return typeof exp === 'number' ? exp : null; } catch { return null; }
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null, run = runCommand, now = Date.now, lockPollMs = LOCK_POLL_MS, lockStaleMs = LOCK_STALE_MS }) {
-  let cache = null;        // { sig, creds }: the file as last read, keyed by mtime and size
+/**
+ * Who keeps a sign-in's long-lived token, as its file says: { app, id }, or null when nobody does. A sign-in with both
+ * its tokens is whole, whatever a tool has left in it beside them: the keeper goes by that too (src/keptFile.js).
+ */
+function keeperIn({ kept_by: by, access_token: token, refresh_token: longLived }) {
+  return by && by.id && typeof by.id === 'string' && !(token && longLived) ? by : null;
+}
+
+/**
+ * @param o.signIns () → the service that has a kept sign-in renewed (note 140): renew(file, { refused, byUser }) →
+ *                  { how, app }. Undefined while there is none
+ * @param o.keeperFault (fault, asked) → hears how each question to that service ended: a fault of its own, by its code
+ *                  or name, and what it was asked; or null, once it answers
+ * @param o.wait    (ms) → a promise: for tests
+ */
+function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null, run = runCommand, now = Date.now, lockPollMs, lockStaleMs,
+  signIns = () => undefined, keeperFault = () => {}, wait = sleep }) {
+  let cache = null;        // { sig, creds, kept }: the file as last read, keyed by mtime and size; kept: keeperIn's
   let used = null;         // the access token last handed out, so onUnauthorized knows what was rejected
   let accepted = false;    // the command exited 0 but the token is still expiring: use it until a 401 (or it really expires)
   let inflight = null;
+  let asking = null;       // { refused, how }: the question to the keeper that is under way, and its answer to come
+  let waiting = null;      // the wait for another VS Code's token that is under way
 
   function read() {
     let st, creds;
@@ -74,55 +98,26 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null,
     const sig = `${st.mtimeMs}:${st.size}`;
     if (cache && cache.sig === sig) return cache;
     try { creds = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new SignInNeeded('none'); }
-    if (!creds || !creds.access_token) throw new SignInNeeded('none');
-    return (cache = { sig, creds });
+    // a kept one with no token is no reason to stop here: its keeper may have written one by the time it has answered
+    if (!creds || !(creds.access_token || keeperIn(creds))) throw new SignInNeeded('none');
+    return (cache = { sig, creds, kept: keeperIn(creds) });
   }
-  const secsLeft = (c) => { const e = jwtExp(c.creds.access_token); return e === null ? Infinity : e - now() / 1000; };
+  // A kept sign-in says itself when its token ends, or else the token does, as its keeper has it (1e11 and over is
+  // milliseconds, which some tool may write). In any other file only the token counts.
+  const endsAt = ({ creds, kept }) => (kept && Number.isFinite(creds.expires_at) && creds.expires_at < 1e11 ? creds.expires_at : jwtExp(creds.access_token));
+  const secsLeft = (c) => { const e = endsAt(c); return e === null ? Infinity : e - now() / 1000; };
   const expiring = (c) => secsLeft(c) <= REFRESH_MARGIN_S;
 
-  // The lock file holds its owner's id. Release only removes our own; a stale lock is moved aside and checked
-  // to be the very file we judged stale before it is deleted. Each try again comes after a wait (lockPollMs), never at
-  // once: this runs on the extension host. A stale lock that can't be moved aside is waited out and tried again, but
-  // in the old folder (not `make`) a move that fails with a CANT_LOCK code throws, for takeLocks to pass it over.
-  async function takeLock(dir, make) {
-    if (make) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const lock = path.join(dir, 'refresh.lock'), id = `${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
-    for (;;) {
-      try { const fd = fs.openSync(lock, 'wx', 0o600); fs.writeSync(fd, id); return { fd, lock, id }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-      let st;
-      try { st = fs.statSync(lock); } catch { await sleep(lockPollMs); continue; } // released just now; retry
-      if (Date.now() - st.mtimeMs <= lockStaleMs) { await sleep(lockPollMs); continue; }
-      const aside = `${lock}.${id}`;
-      try { fs.renameSync(lock, aside); } catch (e) { if (!make && CANT_LOCK.has(e.code)) throw e; await sleep(lockPollMs); continue; }
-      const moved = fs.statSync(aside);
-      if (moved.ino !== st.ino || moved.mtimeMs !== st.mtimeMs) { try { fs.linkSync(aside, lock); } catch { /* a newer lock exists; ours is lost */ } } // not the one we judged: put it back
-      fs.unlinkSync(aside);
-      await sleep(lockPollMs);
-    }
-  }
-  function releaseLock({ fd, lock, id }) {
-    try { fs.closeSync(fd); } catch { /* ignore */ }
-    try { if (fs.readFileSync(lock, 'utf8') === id) fs.unlinkSync(lock); } catch { /* gone or not ours */ }
-  }
-
   // Our lock, then the old one while its folder is there: an older version of the part, still running in another window,
-  // takes that one. The old folder is never made. One that goes before the lock is opened has no older version to keep
-  // out, and neither has one whose lock can't be made or moved (CANT_LOCK): the refresh goes on under our lock alone.
-  async function takeLocks() {
-    const mine = await takeLock(lockDir, true);
-    let old = null;
-    try {
-      let there = false; try { there = fs.statSync(oldLockDir).isDirectory(); } catch { /* none */ }
-      if (there) { try { old = await takeLock(oldLockDir, false); } catch (e) { if (e.code !== 'ENOENT' && !CANT_LOCK.has(e.code)) throw e; } }
-    } catch (e) { releaseLock(mine); throw e; }
-    return { mine, old };
-  }
-  function releaseLocks({ mine, old }) { if (old) releaseLock(old); releaseLock(mine); }
+  // takes that one. The old folder is never made.
+  const places = [{ dir: lockDir, make: true }, ...(oldLockDir ? [{ dir: oldLockDir, make: false }] : [])];
 
   async function refresh(force) {
-    const held = await takeLocks();
+    const held = await takeLocks(places, { pollMs: lockPollMs, staleMs: lockStaleMs });
     try {
       let c = read(); // another window may have refreshed while we waited
+      // or the keeper taken the file over: it needs this lock too, so it is asked once the lock is let go
+      if (c.kept) return c;
       if (force ? c.creds.access_token !== used : !expiring(c)) return c;
       if (!refreshCommand) { if (secsLeft(c) <= 0) throw new SignInNeeded('expired'); return c; }
       const r = await run(refreshCommand, { timeoutMs: REFRESH_TIMEOUT_MS });
@@ -133,6 +128,79 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null,
     } finally { releaseLocks(held); }
   }
   const single = (force) => (inflight || (inflight = refresh(force).finally(() => { inflight = null; })));
+
+  /** For a file nobody keeps: has the command renew the token when that is due. Resolves to the file as it is then. */
+  async function ownToken(c) {
+    if (!expiring(c)) accepted = false;
+    else if ((!accepted || secsLeft(c) <= 0) && (refreshCommand || secsLeft(c) <= 0)) return single(false);
+    return c;
+  }
+
+  // ---- a file that Agentic Works keeps (note 140)
+  const lasts = (c, secs = 0) => Boolean(c.creds.access_token) && secsLeft(c) > secs;
+  const hasOther = (c, refused) => Boolean(c.creds.access_token) && c.creds.access_token !== refused;
+
+  /** The keeper's answer, once it has renewed what was due. `what`: { refused }, the token that got a 401 before its
+   *  time; { byUser: true }, asked by the user; or {}, as a token is needed. */
+  async function question(what) {
+    try {
+      const keeper = signIns(), how = keeper ? (await keeper.renew(file, what)).how : 'elsewhere';
+      keeperFault(null);
+      return how;
+    } catch (e) {
+      // never its message, which may quote what is in the file
+      keeperFault((e && (e.code || e.name)) || 'no code', what.byUser ? 'by the user' : 'refused' in what ? 'about a refused token' : 'for a token');
+      return 'offline';
+    }
+  }
+  // One question at a time, and whoever needs a token meanwhile shares it. A refused token has a question of its own:
+  // the answer to any other says nothing about it.
+  async function ask(what) {
+    const { refused } = what;
+    while (asking && refused !== undefined && asking.refused !== refused) await asking.how;
+    if (!asking) asking = { refused, how: question(what).finally(() => { asking = null; }) };
+    return asking.how;
+  }
+
+  /**
+   * Another VS Code keeps the file, so it can't be renewed here: waits for a token with time left to come into it.
+   * Resolves to the file with that token, or to null when nobody keeps it any more and its token has ended.
+   */
+  async function comingToken() {
+    for (let i = 0; i < WAITS; i++) {
+      await wait(WAIT_MS);
+      const c = read();
+      if (lasts(c)) return c;
+      if (!c.kept) return null;
+    }
+    throw new SignInNeeded('keptElsewhere');
+  }
+
+  /**
+   * Asks the keeper for a token, or for another one than `refused`, and resolves to the file as it is then, or to null
+   * when nobody keeps it any more, so it goes its own way. Throws when there is no token to use: SignInNeeded only for
+   * what he can mend by signing in or by restarting VS Code, and Offline for the rest. Asked by the user (`byUser`), it
+   * says so at once, with no wait for another VS Code; and that is a question of its own, as the answer to another may
+   * only be that the keeper waits out a gap.
+   */
+  async function askKeeper(what = {}) {
+    const { refused, byUser } = what, how = await (byUser ? question(what) : ask(what)), c = read();
+    if (!c.kept) return null;
+    if (refused === undefined ? lasts(c) : hasOther(c, refused)) return c;
+    // No better token than the file's can be had, so if that one has ended, it is the clock that is wrong. After
+    // 'none', the file was taken over again before we read it
+    if (how === 'fresh' || how === 'none') return c;
+    if (how === 'elsewhere' && !byUser) return lasts(c) ? c : (waiting || (waiting = comingToken().finally(() => { waiting = null; })));
+    throw SIGNED_OUT[how] ? new SignInNeeded(SIGNED_OUT[how]) : offline();
+  }
+
+  /** Who keeps the file, by the name in it, on one line; '' when nobody does. Never throws. */
+  function keptBy() {
+    let by = null;
+    try { by = read().kept; } catch { /* no sign-in in it: nobody keeps it */ }
+    if (!by) return '';
+    return (typeof by.app === 'string' && by.app.replace(/[\s\p{Cc}]+/gu, ' ').slice(0, APP_MAX).trim()) || 'Agentic Works';
+  }
 
   return {
     kind: 'tokenFile',
@@ -145,19 +213,36 @@ function createTokenFileAuth({ file, refreshCommand, lockDir, oldLockDir = null,
     },
     async header() {
       let c = read();
-      if (!expiring(c)) accepted = false;
-      else if ((!accepted || secsLeft(c) <= 0) && (refreshCommand || secsLeft(c) <= 0)) c = await single(false);
+      if (!c.kept) c = await ownToken(c);
+      // kept already, or by the time we had the lock
+      if (c.kept && !lasts(c, REFRESH_MARGIN_S)) c = (await askKeeper()) || (await ownToken(read()));
+      if (!c.creds.access_token) throw new SignInNeeded('refreshFailed');
       used = c.creds.access_token;
       return 'Bearer ' + used;
     },
-    // May throw SignInNeeded (e.g. 'refreshFailed') instead of resolving false; callers let it propagate.
-    async onUnauthorized() {
+    // May throw SignInNeeded (e.g. 'refreshFailed') instead of resolving false, and Offline for a kept file; callers
+    // let either propagate. `sent`: the refused request's Authorization header
+    async onUnauthorized(sent) {
       accepted = false;
-      if (!refreshCommand) { const c = read(); return c.creds.access_token !== used; }
-      await single(true);
-      return true;
+      // What was refused: in a kept file the token that request was sent with, as another may have been handed out
+      // since; in any other file the one handed out last, as ever
+      const last = used, refused = /^Bearer /.test(sent) ? sent.slice(7) : last;
+      const kept = Boolean(keptBy());   // never throws: a file that can't be read just now may be one being refreshed
+      if (kept) {
+        const c = await askKeeper({ refused });
+        if (c) return hasOther(c, refused);
+      }
+      if (!refreshCommand) return read().creds.access_token !== (kept ? refused : last);
+      if (!(await single(true)).kept) return true;
+      const c = await askKeeper({ refused });   // taken over while we waited for the lock
+      return !c || hasOther(c, refused);
     },
+    /** For a Refresh, a Check all or a Sign In: has the keeper renew a file it keeps, whatever gap it waits out. Not
+     *  while the token has more left than a request asks for, as the keeper may take 20 s to answer. Throws why there
+     *  is no token to use, as no request has to find that out again. */
+    async renewNow() { if (keptBy() && !lasts(read(), REFRESH_MARGIN_S)) await askKeeper({ byUser: true }); },
     describe: () => 'token file',
+    keptBy,
   };
 }
 
@@ -221,9 +306,11 @@ function createFileAuth(opts) {
     wikiBaseUrl: () => pick().wikiBaseUrl(),
     confluenceAccess: () => pick().confluenceAccess(),
     header: () => pick().header(),
-    onUnauthorized: () => pick().onUnauthorized(),
+    onUnauthorized: (sent) => pick().onUnauthorized(sent),
+    renewNow: () => oauth.renewNow(),   // an env file is never kept
     describe: () => cur.describe(),
     email: () => (cur.email ? cur.email() : null),
+    keptBy: () => (cur.keptBy ? cur.keptBy() : ''),
   };
 }
 

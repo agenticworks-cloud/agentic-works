@@ -23,6 +23,8 @@
 // the server's own it wraps (claudeMcp.js), so what Agentic Works wrote before, in either form, moves to the form due
 // now: when the row passes a check, and at each window start (moveEntries). That pass is a registration, not a check:
 // it runs, fetches and spawns nothing, changes no row, and adds no entry.
+// A server that Codex tabs have too (company.js codex, note 823): its list of tools is asked for here, where the token
+// is, and saved for the tabs (refreshCodexList).
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -30,10 +32,17 @@ const path = require('node:path');
 const { McpStdioClient, PROTOCOL_VERSION } = require('./mcpClient');
 const { CLAUDE_JSON, registration, register, unregister } = require('./claudeMcp');
 const { readCatalogs, catalogOn } = require('./skillChoices');
+const { readSignIn } = require('./keptFile');
+const { McpHttp } = require('../parts/agents/src/mcpHttp');
+const { serverNow, listFile, skillsDir, writeList } = require('../parts/agents/src/companyServer');
+const { sweepSkills } = require('../parts/agents/src/skillFetch');
 
 const TOKEN_DIR = '~/.config/agentic-works/tokens';
 const CHECK_MS = 30000;
-const LIST_MS = 10000;   // the skill catalog's list (catalogList)
+const LIST_MS = 10000;   // the skill catalog's list (catalogList), and a page of the tools for Codex tabs
+const LIST_PAGES = 50;
+const LIST_AGAIN_MS = 60000;   // after the tools for Codex tabs couldn't be got
+const NO_TOOLS = 'its answer has no tools';
 /** Whether version `a` is newer than `b`, by their numbers in turn (1.10.0 after 1.9.3); a missing number is 0. */
 function newer(a, b) {
   const pa = String(a).split(/[.-]/), pb = String(b).split(/[.-]/);
@@ -59,6 +68,9 @@ const NOT_SIGNED_IN = 'Not signed in yet.';
 const NO_TOKEN = 'No token saved yet.';
 /** A skill catalog's row (company.js skillCatalog) while it is off in the Skills list: signed in, not given to Claude. */
 const CATALOG_OFF = "Signed in. Off in the Skills list, so Claude isn't given it.";
+/** The same row of one that Codex tabs have too (company.js codex, note 823): the switch is both agents'. */
+const CATALOG_OFF_BOTH = 'Signed in. Off in the Skills list, so no agent is given it.';
+const offWords = (server) => (server.codex ? CATALOG_OFF_BOTH : CATALOG_OFF);
 /** The same, when ~/.claude.json has an entry of that name that isn't what Agentic Works would write now (registered
  *  before the company file changed it, or the user's own): it is left, and the row says so. */
 const CATALOG_OFF_LEFT = (id) => `Signed in. Off in the Skills list, but Claude Code still has a server named ${id} that isn't as Agentic Works would write it; it was left as it is.`;
@@ -132,6 +144,8 @@ class Tools {
       state: 'unknown', reason: '', prompt: null, conflict: false, signedIn: false, action: '', notYet: false, checkedAt: null,   // checkedAt: ms when the last check or sign-in ended
     }]));
     this.clients = new Set();
+    this.codexList = null;        // the tools for Codex tabs, being asked for (refreshCodexList)
+    this.codexFailedAt = -Infinity;
     this.disposed = false;
   }
 
@@ -178,7 +192,9 @@ class Tools {
     this._set(id, { state: 'connecting', reason: '', prompt: null });
     const file = server.connect.doneWhen && server.connect.doneWhen.file;
     const before = stamp(file);   // signing in again: the file is usually there already, and only a new one is done
-    const fresh = () => { const now = stamp(file); return now !== null && now !== before; };
+    // The keeper may renew the old one meanwhile and write its file anew; that one is still kept, a new one isn't yet
+    // (note 140)
+    const fresh = () => { const now = stamp(file); return now !== null && now !== before && readSignIn(file).state !== 'kept'; };
     let terminal;
     try {
       terminal = runInTerminal(server.connect.command.slice());
@@ -240,7 +256,7 @@ class Tools {
   async replaceRegistration(id) {
     const server = this._server(id);
     const row = this._row(id);
-    if (this._catalogOff(server)) return this._set(id, { conflict: false, reason: row.signedIn ? CATALOG_OFF : row.reason });   // nothing replaced while off
+    if (this._catalogOff(server)) return this._set(id, { conflict: false, reason: row.signedIn ? offWords(server) : row.reason });   // nothing replaced while off
     try {
       register(this.claudeJson, id, this._entry(server, this._readToken(id)), { replace: true });
       if (!row.signedIn) return this._set(id, { conflict: false });
@@ -284,6 +300,48 @@ class Tools {
       if (!had || newer(s.version, had.version)) newest.set(s.name, s);
     }
     return { skills: [...newest.values()] };
+  }
+
+  /**
+   * The tools of `server`, one of the company's that Codex tabs have too (note 823), asked for with the saved token and
+   * saved for them (parts/agents/src/companyServer.js), with what the server says it is for. Nothing is asked while they
+   * don't have it (not signed in, off in the Skills list, no `codex` on it), while the saved list is the server's and
+   * under a day old, or for a minute after a failure; with `anew`, for a check that has just passed, neither of the two
+   * last counts. One at a time: whoever asks meanwhile gets that one's answer, but `anew` waits for its end, as it may
+   * be asking with the sign-in before. The copies of skills not used for 30 days go as a list is saved. Resolves
+   * `{ tools }`, how many; `{ error }` in words, never with the token; null when nothing was asked. Never rejects.
+   */
+  refreshCodexList(server, { anew = false } = {}) {
+    if (anew || !this.codexList) {
+      const asked = Promise.resolve(this.codexList).then(() => this._codexList(server, anew))
+        .finally(() => { if (this.codexList === asked) this.codexList = null; });
+      this.codexList = asked;
+    }
+    return this.codexList;
+  }
+
+  async _codexList(server, anew) {
+    const now = this.now(), home = this.home, { settings, want } = serverNow({ company: { mcpServers: [server] }, home, now });
+    if (anew ? !want && !settings : !want || now - this.codexFailedAt < LIST_AGAIN_MS) return null;
+    const { headers } = registration(server, { token: this._readToken(server.id) });
+    const client = new McpHttp({ url: server.register.url, headers: () => headers, fetch: this.fetch, connectMs: LIST_MS, callMs: LIST_MS });
+    try {
+      const tools = [];
+      let cursor;
+      for (let page = 0; page < LIST_PAGES && (cursor || !page); page++) {
+        const r = await client.request('tools/list', cursor ? { cursor } : undefined);
+        if (!Array.isArray(r.tools)) throw new Error(NO_TOOLS);
+        tools.push(...r.tools);
+        cursor = r.nextCursor;
+      }
+      const saved = writeList(listFile(home, server.id), { url: server.register.url, instructions: client.opened.instructions, tools }, now);
+      if (!saved) throw new Error(NO_TOOLS);
+      sweepSkills(skillsDir(home), { now });
+      return { tools: saved };
+    } catch (e) {
+      this.codexFailedAt = now;
+      return { error: e.message };
+    } finally { client.close(); }
   }
 
   /**
@@ -393,7 +451,7 @@ class Tools {
     if (outcome === 'conflict' && previousToken !== undefined) {
       outcome = unregister(this.claudeJson, server.id, registration(server, { token: previousToken }));
     }
-    return outcome === 'conflict' ? CATALOG_OFF_LEFT(server.id) : CATALOG_OFF;
+    return outcome === 'conflict' ? CATALOG_OFF_LEFT(server.id) : offWords(server);
   }
 
   _readToken(id) {
@@ -509,11 +567,12 @@ class Tools {
   // A row that passes is registered with Claude Code; a different entry of the same name waits for Replace, unless it
   // is one Agentic Works wrote before: with this token or the one it replaces, in either form.
   _passed(server, token, previousToken) {
+    if (server.codex) this.refreshCodexList(server, { anew: true });   // in the background; what fails, the next Codex tab asks for again
     if (this._catalogOff(server)) {
       // off: signed in, and Claude isn't given it; an entry of ours left from before (this token or the one it
       // replaces) is taken out
       let reason;
-      try { reason = this._takeOut(server, token, previousToken); } catch (e) { reason = `${CATALOG_OFF} Claude Code's settings couldn't be read: ${e.message}`; }
+      try { reason = this._takeOut(server, token, previousToken); } catch (e) { reason = `${offWords(server)} Claude Code's settings couldn't be read: ${e.message}`; }
       return this._set(server.id, { state: 'connected', signedIn: true, prompt: null, conflict: false, reason });
     }
     let outcome;
@@ -596,4 +655,4 @@ class Tools {
   }
 }
 
-module.exports = { Tools, promptOf, platformKey, scrub, TOKEN_DIR, COMMAND_WAIT_HINT, COMMAND_FAILED, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT, FILTER_OFF };
+module.exports = { Tools, newer, promptOf, platformKey, scrub, TOKEN_DIR, COMMAND_WAIT_HINT, COMMAND_FAILED, GITHUB_FIRST, NOT_INSTALLED, CATALOG_OFF, CATALOG_OFF_LEFT, FILTER_OFF };

@@ -864,6 +864,31 @@ test('Join goes from a meeting when it ends; the minute tick takes it off', () =
   assert.deepStrictEqual(joins(), [false, false, false, false], 'at its end, no Join');
 });
 
+const OFF_ROWS = [{ id: '8', state: 'approved', text: 'Time off Dec 30', said: 'approved', tip: 'Your time off was approved' }, { id: '9', state: 'waiting', text: 'Time off Jan 4', said: 'waiting for approval', tip: 'Click for its day' }];
+test('time off in Today: what he is to be told stands first, what waits last, and a click opens its day', () => {
+  const p = page({ now: T(9, 45) }); p.send(signedInWith(calendar({ timeOff: OFF_ROWS })));
+  const rows = todayRows(p), off = rows.filter((r) => r.classList.contains('time-off'));
+  assert.deepStrictEqual([rows.indexOf(off[0]), rows.indexOf(off[1]), off.map((r) => r.querySelector('.line').textContent)], [0, rows.length - 1, ['Time off Dec 30· approved×', 'Time off Jan 4· waiting for approval']]);
+  assert.deepStrictEqual([off.map((r) => r.classList.contains('told')), off.map((r) => r.title)], [[true, false], ['Your time off was approved', 'Click for its day']]);
+  click(p, off[0].querySelector('.name')); click(p, off[1].querySelector('.name')); assert.deepStrictEqual(todayRows(p).filter((r) => r.classList.contains('selected')).map((r) => r.dataset.timeOff), ['9']);
+  click(p, off[0].querySelector('button.seen'));
+  assert.deepStrictEqual(p.posted.filter((m) => /TimeOff$/.test(m.type)), [{ type: 'openTimeOff', id: '8' }, { type: 'openTimeOff', id: '9' }, { type: 'seeTimeOff', id: '8' }]);
+});
+
+test('time off in Today: two to tell and two that wait are four lines, and × has a name', () => {
+  const p = page({ now: T(9, 45) }); p.send(signedInWith(calendar({ timeOff: [...OFF_ROWS, { ...OFF_ROWS[0], id: '10' }, { ...OFF_ROWS[1], id: '11' }] })));
+  assert.deepStrictEqual(todayRows(p).map((r) => r.dataset.timeOff).filter(Boolean), ['8', '10', '9', '11']);
+  assert.strictEqual(p.d.querySelector('button.seen').getAttribute('aria-label'), 'Dismiss');
+});
+
+test('time off in Today: folded, by him or by itself, it still shows what he is to be told, and only that', () => {
+  const shown = (p) => [p.d.querySelector('.list.today').hidden, todayRows(p).map((r) => r.dataset.timeOff || 'meeting')];
+  const late = page({ now: T(20, 0) }); late.send(signedInWith(calendar({ timeOff: OFF_ROWS }))); assert.deepStrictEqual(shown(late), [false, ['8']]);
+  late.send(signedInWith(calendar({ timeOff: [OFF_ROWS[1]] }))); assert.deepStrictEqual(shown(late), [true, []]);
+  const his = page({ now: T(8, 0), saved: { todayClosed: true } }); his.send(signedInWith(calendar({ timeOff: OFF_ROWS }))); assert.deepStrictEqual(shown(his), [false, ['8']]);
+  his.send(signedInWith(calendar({ access: 'notAsked', timeOff: OFF_ROWS }))); assert.deepStrictEqual(shown(his), [true, []]);
+});
+
 test('nothing left today folds Today by itself; opened then, it stays open that day; the next day, his own fold again', () => {
   const ended = [meeting({ id: 'a', title: 'A', start: T(9, 0), end: T(9, 30), online: true, joinable: true })];
   const p = page({ now: T(9, 10) });

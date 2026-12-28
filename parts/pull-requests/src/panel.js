@@ -120,7 +120,8 @@ class PanelProvider {
 
   /**
    * The PR's chat through the Agents part (its own record of the origin goes along), else the PR on GitHub. A chat in
-   * another window, or being opened there, is said in a message: the click would otherwise seem to do nothing.
+   * another window, being opened there, or in front already is said in a message: the click would otherwise seem to do
+   * nothing.
    */
   async openChat(pr) {
     const origin = pr.origin || (this.origins && this.origins.get(pr.url)) || null;
@@ -130,7 +131,8 @@ class PanelProvider {
     if (!r || r.result === 'none') { this.open(pr.url); return; }
     // as the footers in the other parts word it
     const where = typeof r.window === 'string' && r.window ? `the ${r.window} window` : 'another window';
-    const note = r.result === 'elsewhere' ? `Its chat is open in ${where}.` : r.result === 'pending' ? `Its chat is being opened in ${where}.` : null;
+    const note = r.result === 'elsewhere' ? `Its chat is open in ${where}.` : r.result === 'pending' ? `Its chat is being opened in ${where}.`
+      : typeof r.inFront === 'string' ? `Its chat is "${r.inFront}", already in front.` : null;
     if (note) Promise.resolve(this.vscode.window.showInformationMessage(note)).catch(() => { /* a message not shown is no failure */ });
   }
 

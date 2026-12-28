@@ -7,7 +7,7 @@
   const pad2 = (n) => String(n).padStart(2, '0');
   const iso = (x) => `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`;
   const dayOf = (s) => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); };
-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const short = (s) => { const x = dayOf(s); return `${MONTHS[x.getMonth()]} ${x.getDate()}`; };
   const span = (a, b) => (a === b ? short(a) : `${short(a)} – ${a.slice(0, 7) === b.slice(0, 7) ? dayOf(b).getDate() : short(b)}`);
   const weekend = (s) => [0, 6].includes(dayOf(s).getDay());
@@ -27,6 +27,7 @@
    * @param o.years()     the years the week or month shown touches
    */
   window.timeOffForm = function ({ d, el, post, changed, kept, years }) {
+    // what the host last said. page: time off is asked for on the company's own page, in his browser; no form here (note 314)
     let s = { name: null, place: '', holidays: [], requests: [], cancelling: [], connect: false, note: '', busy: '', canBlock: false, lastType: '' };
     let f = null;            // { from, to, part, hours, at, type, message, block }, null: closed
     let types = null, typesError = '', typesAsked = false, typesMore = false;
@@ -40,22 +41,40 @@
     /** A holiday with a note ("Rome only") may not be his, so it isn't counted as a day he has off anyway. */
     const free = (day) => weekend(day) || holidaysOn(day).some((h) => !h.note);
     const placeNote = () => { const l = s.holidays.flatMap((y) => y.locations).find((x) => x.name === s.place && x.note); return l ? `${s.place} (${l.note})` : s.place; };
-    /** What a day shows: [{ key, kind, title, lines, cancel }]. A run of days off isn't drawn on the days in it he has off anyway. */
+    const named = (h) => (h.note ? `${h.name} (${h.note})` : h.name);
+    /** Those still to come, today's too, in the order of their days. */
+    const coming = () => holidays().filter((h) => h.day >= today()).sort((a, b) => (a.day < b.day ? -1 : 1));
+    /** The location's card (calendar.js): { title, days }, `days` every holiday of its still to come, under its year. Null
+     *  with no location picked. */
+    function list() {
+      if (!s.place || !s.holidays.length) return null;
+      const days = el('div', 'days'), all = coming(), unread = s.holidays.filter((y) => y.problem).map((y) => String(y.year)).filter((y) => y >= today().slice(0, 4));
+      for (const year of [...new Set([...all.map((h) => h.day.slice(0, 4)), ...unread])].sort()) {
+        days.append(el('div', 'year', year));
+        for (const h of all) if (h.day.startsWith(year)) days.append(el('span', 'when', `${DAYS[dayOf(h.day).getDay()]}, ${short(h.day)}`), el('span', '', named(h)));
+        if (unread.includes(year)) days.append(el('div', '', "Couldn't be read."));
+      }
+      if (!days.childNodes.length) days.append(el('div', '', 'No more are published yet.'));
+      return { title: `Holidays, ${placeNote()}`, days };
+    }
+    /** What a day shows: [{ key, kind, title, lines, cancel, page, drop }], `page` the program's name where a request is
+     *  cancelled on its page. A run of days off isn't drawn on the days in it he has off anyway. */
     function on(day) {
       if (!s.name) return [];
-      const out = holidaysOn(day).map((h, i) => ({ key: `h${i}@${day}`, kind: 'holiday', title: h.note ? `${h.name} (${h.note})` : h.name, lines: [h.name, short(day), ...(h.note ? [h.note] : []), `Holiday, ${placeNote()}`] }));
+      const out = holidaysOn(day).map((h, i) => ({ key: `h${i}@${day}`, kind: 'holiday', title: named(h), lines: [h.name, short(day), ...(h.note ? [h.note] : []), `Holiday, ${placeNote()}`] }));
       for (const r of s.requests) {
         if (day < r.from || day > r.to || (r.from !== r.to && free(day))) continue;
-        const gone = s.cancelling.includes(r.id), state = gone ? 'Cancelling…' : r.status === 'pending' ? 'Waiting for approval' : r.status === 'approved' ? 'Approved' : r.said;
-        out.push({ key: `r${r.id}@${day}`, id: r.id, kind: r.status === 'approved' ? 'off' : 'off waiting', title: `Time off${r.hours ? `, ${some(r.hours, 'hour')}` : ''}${r.status === 'pending' ? ' (waiting)' : ''}`,
-          lines: [r.type, `${span(r.from, r.to)}${r.hours ? `, ${some(r.hours, 'hour')}` : ''}`, ...(state ? [state] : [])], cancel: !gone && r.to >= today() });
+        const gone = s.cancelling.includes(r.id), no = r.status === 'refused', state = no ? `Not approved: rejected, or cancelled in ${s.name}` : gone ? 'Cancelling…' : r.status === 'pending' ? 'Waiting for approval' : r.status === 'approved' ? 'Approved' : r.said;
+        const his = !gone && !no && r.to >= today();   // to cancel
+        out.push({ key: `r${r.id}@${day}`, id: r.id, kind: no ? 'off refused' : r.status === 'approved' ? 'off' : 'off waiting', title: `Time off${r.hours ? `, ${some(r.hours, 'hour')}` : ''}${no ? ', not approved' : r.status === 'pending' ? ' (waiting)' : ''}`,
+          lines: [r.type, `${span(r.from, r.to)}${r.hours ? `, ${some(r.hours, 'hour')}` : ''}`, ...(state ? [state] : [])], cancel: his && !s.page, page: his && s.page ? s.name : '', drop: no });
       }
       return out;
     }
 
     // ---- in the bar
-    const bar = el('span', 'off-bar'), place = el('select', 'place'), connect = el('button', 'connect'), noted = el('span', 'off-note'), ask = el('button', 'ask-off', 'Time off');
-    place.title = 'Whose holidays the calendar shows'; place.setAttribute('aria-label', 'Location for holidays');
+    const bar = el('span', 'off-bar'), place = el('select', 'place'), connect = el('button', 'connect word'), noted = el('span', 'off-note'), ask = el('button', 'ask-off word', 'Time off');
+    place.setAttribute('aria-label', 'Location for holidays');
     bar.append(noted, connect, place, ask); bar.hidden = true;
     /** What there is to say of the holidays in the years shown: { text, year } (year: its document can be opened). */
     function about() {
@@ -70,11 +89,12 @@
     function drawBar() {
       bar.hidden = !s.name;
       if (!s.name) return;
+      ask.title = s.page ? `Opens ${s.name} in your browser` : '';
       const names = [...new Set(s.holidays.flatMap((y) => y.locations.map((l) => l.name)))].sort();
       if (s.place && !names.includes(s.place)) names.push(s.place);
       const option = (value, text) => { const o = el('option', '', text); o.value = value; return o; };
       if ([...place.options].map((o) => o.value).join('\n') !== ['', ...names].join('\n')) place.replaceChildren(option('', 'No holidays'), ...names.map((x) => option(x, x)));
-      place.value = s.place; place.hidden = !s.holidays.length;
+      place.value = s.place; place.hidden = !s.holidays.length; place.title = s.place ? '' : 'Whose holidays the calendar shows';   // with one picked, its card says so
       connect.textContent = `Connect ${s.name}`; connect.hidden = !s.connect || !!s.busy; connect.title = `Sign in to ${s.name}, for your days off and the holidays`;
       const a = about();
       noted.replaceChildren(a.year ? el('button', 'document', `${a.text} ↗`) : a.text || ''); noted.title = a.tip || ''; noted.hidden = !a.text;
@@ -93,19 +113,23 @@
     const dates = el('div', 'times'); dates.append(first, el('span', '', '–'), last);
     const part = input('part', 'checkbox', 'Part of the day'), partOf = check(part, 'Part of the day');
     const hours = input('off-hours', 'number', 'Hours'); Object.assign(hours, { min: '0.25', max: String(MOST_HOURS), step: '0.25' });
-    const at = input('at', 'time', 'From'), from = el('span', 'from-time'); from.append(d.createTextNode('from '), at);
-    const some_ = el('div', 'times part-of'); some_.append(hours, el('span', '', 'hours'), from);
+    const some_ = el('div', 'times part-of'); some_.append(hours, el('span', '', 'hours'));
     const count = el('div', 'count'), ahead = el('div', 'hint ahead');
     const type = el('select', 'type'); type.setAttribute('aria-label', 'Type'); const typeNote = el('div', 'hint');
     const message = input('message', 'text', 'Message to the approver'); message.maxLength = 400; message.placeholder = 'Optional';
     const block = input('in-outlook', 'checkbox', 'Out of office in Outlook'), blockOf = check(block, 'Also show me as out of office in Outlook');
-    body.append(field('Days', dates, partOf, some_, count), field('Type', type, typeNote), field('Message to the approver', message), blockOf, ahead);
+    // Outlook's alone, so under its box: what is asked for has hours, and no time they start at
+    const at = input('at', 'time', 'Out of office from'), from = el('div', 'times from-time'); from.append(el('span', '', 'from'), at);
+    const outlook = el('div', 'field'); outlook.append(blockOf, from);
+    body.append(field('Days', dates, partOf, some_, count), field('Type', type, typeNote), field('Message to the approver', message), outlook, ahead);
     const said = el('div', 'said'), wrongNote = el('div', 'form-error'); wrongNote.setAttribute('role', 'alert'); said.setAttribute('aria-live', 'polite');
     const go = el('button', 'send'), change = el('button', 'change', 'Change');
     root.append(head, body, said, wrongNote, go, change);
 
     const whole = () => DAY.test(f.from) && DAY.test(f.to);
     const partly = () => f.part && f.from === f.to;
+    /** Whether Outlook has to be told a time: for some hours of a day. */
+    const timed = () => partly() && Number(f.hours) < MOST_HOURS && f.block && s.canBlock;
     /** The days asked for: from the first he works to the last. */
     const working = () => (whole() ? daysIn(f.from, f.to).filter((x) => !free(x)) : []);
     function counted() {
@@ -119,11 +143,11 @@
       root.hidden = !f;
       if (!f) return;
       for (const [box, v] of [[first, f.from], [last, f.to], [hours, f.hours], [at, f.at], [message, f.message]]) if (box.value !== v) box.value = v;
-      last.min = f.from; part.checked = f.part; partOf.hidden = f.from !== f.to; some_.hidden = !partly(); from.hidden = !(f.block && s.canBlock);
-      block.checked = f.block; blockOf.hidden = !s.canBlock;
+      last.min = f.from; part.checked = f.part; partOf.hidden = f.from !== f.to; some_.hidden = !partly();
+      block.checked = f.block; outlook.hidden = !s.canBlock; from.hidden = !timed();
       count.textContent = counted();
-      const next = holidays().filter((h) => h.day >= today()).sort((a, b) => (a.day < b.day ? -1 : 1)).slice(0, 3);
-      ahead.replaceChildren(...(next.length ? [el('div', '', `Next holidays, ${placeNote()}:`), ...next.map((h) => el('div', '', `${short(h.day)}  ${h.name}${h.note ? ` (${h.note})` : ''}`))] : !s.place && s.holidays.length ? ['Pick your location above to see its holidays.'] : []));
+      const next = coming().slice(0, 3);
+      ahead.replaceChildren(...(next.length ? [el('div', '', `Next holidays, ${placeNote()}:`), ...next.map((h) => el('div', '', `${short(h.day)}  ${named(h)}`))] : !s.place && s.holidays.length ? ['Pick your location above to see its holidays.'] : []));
       const option = (value, text) => { const o = el('option', '', text); o.value = value; return o; };
       type.replaceChildren(...(f.type ? [] : [option('', types ? 'Pick one' : '')]), ...(types || (f.type ? [{ name: f.type, left: '' }] : [])).map((t) => option(t.name, t.left ? `${t.name}, ${left(t.left)}` : t.name)));
       type.value = f.type;
@@ -137,6 +161,7 @@
     function edited() { error = ''; draw(); changed(); }
     function askTypes() { typesAsked = true; typesError = ''; typesMore = true; post({ type: 'timeOffTypes' }); }
     function open(day) {
+      if (s.page) return post({ type: 'timeOffPage' });
       const at_ = day || today();
       if (!f) {
         f = { from: at_, to: at_, part: false, hours: '4', at: '13:00', type: '', message: '', block: true };
@@ -158,7 +183,7 @@
       if (f.to < f.from) return ['It ends before it starts.', last];
       if (!working().length) return ['There is no working day in it.', first];
       if (partly() && !(Number(f.hours) > 0 && Number(f.hours) <= MOST_HOURS && Number(f.hours) % 0.25 === 0)) return [`Hours are from 0.25 to ${MOST_HOURS}, in quarters.`, hours];
-      if (partly() && f.block && s.canBlock && !blockTime()) return ['Those hours go past the end of the day.', at];
+      if (timed() && !blockTime()) return ['Those hours go past the end of the day.', at];
       if (!f.type) return ['It needs a type.', type];
       return null;
     }
@@ -185,7 +210,7 @@
     first.addEventListener('change', () => { const long = whole() && f.to >= f.from ? daysIn(f.from, f.to).length : 1; f.from = first.value; if (DAY.test(f.from)) { const x = dayOf(f.from); x.setDate(x.getDate() + long - 1); f.to = iso(x); } edited(); });
     last.addEventListener('change', () => { f.to = last.value; edited(); });
     part.addEventListener('change', () => { f.part = part.checked; edited(); });
-    hours.addEventListener('input', () => { f.hours = hours.value; error = ''; count.textContent = counted(); wrongNote.textContent = ''; changed(); });
+    hours.addEventListener('input', () => { f.hours = hours.value; error = ''; count.textContent = counted(); from.hidden = !timed(); wrongNote.textContent = ''; changed(); });
     at.addEventListener('change', () => { f.at = at.value; edited(); });
     type.addEventListener('change', () => { f.type = type.value; edited(); });
     message.addEventListener('input', () => { f.message = message.value; error = ''; wrongNote.textContent = ''; changed(); });
@@ -201,7 +226,7 @@
       if (m.type === 'timeOff') {
         const was = s;
         s = { ...s, ...m, holidays: m.holidays || [], requests: m.requests || [], cancelling: m.cancelling || [] };
-        if (!s.name && f) f = null;
+        if (!s.name || s.page) f = null;
         if (f && (!typesAsked || (typesError && was.connect && !s.connect))) askTypes();   // a form a reload brought back, or he has signed in
         // what was reviewed stays as it was put to him; the days drawn change
         drawBar(); draw(); changed();
@@ -222,6 +247,6 @@
 
     // what a reload kept: his words back in the form, to review again
     if (kept && ['from', 'to', 'hours', 'at', 'type', 'message'].every((k) => typeof kept[k] === 'string')) { f = { from: kept.from, to: kept.to, part: kept.part === true, hours: kept.hours, at: kept.at, type: kept.type, message: kept.message, block: kept.block !== false }; }
-    return { root, bar, ask, on, open, receive, drawBar, isOpen: () => !!f, here: () => !!s.name, held: () => f };
+    return { root, bar, place, ask, on, free, list, open, receive, drawBar, isOpen: () => !!f, here: () => !!s.name && !s.page, held: () => f };
   };
 }());

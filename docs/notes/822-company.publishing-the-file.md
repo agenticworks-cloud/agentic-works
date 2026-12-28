@@ -222,7 +222,8 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   `pullRequests`, `repos`, `teams`, each true or false), `statusBar` (true or false), `newTabs` (`claude`, `codex`,
   each true or false), `stepsOff`, and `activityBar`, read by Agentic Works too now. A bad value in one is dropped
   with a note; the rest loads. *(my call)* Since 2026-12-23 also `trimTranscripts` (`enabled`, `days`, `megabytes`,
-  each alone: [note 280](280-sessions.trim-transcripts.md)).
+  each alone: [note 280](280-sessions.trim-transcripts.md)), and since 2026-12-27 `keepSignIns` (true or false:
+  [note 140](140-sign-ins.kept-in-vs-code.md)).
 - **Steps that can be left out** (`stepsOff`): `email`, `secrets`, `skillPack`, `claude`, `tools`, `codebase`, those
   with Not Now. A step left out is not shown, doesn't count toward the walkthrough's finish, and has no Connections
   row (that row filter is in `Connections.shown()`, `src/connections.js`). `[]` is a company value, every step shown;
@@ -247,8 +248,9 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   theirs: what Agentic Works last wrote itself, or the company's value where the setting had it already. The installer
   reads `userDir` and `chosen` too, to leave a status bar the person turned back on
   ([note 810](810-install.installer.md)); a test runs it on a record written here *(2026-12-23)*. Tracked: the
-  six part switches, `workbench.statusBar.visible`, the two tab buttons, `stepsOff`, the activity bar, and since
-  2026-12-23 the three settings that trim old transcripts ([note 280](280-sessions.trim-transcripts.md)). A value that
+  six part switches, `workbench.statusBar.visible`, the two tab buttons, `stepsOff`, the activity bar, since
+  2026-12-23 the three settings that trim old transcripts ([note 280](280-sessions.trim-transcripts.md)), and since
+  2026-12-27 `agenticWorks.keepSignIns` ([note 140](140-sign-ins.kept-in-vs-code.md)). A value that
   equals the company's, or with the company setting nothing Agentic Works' default, takes the choice out, and the
   person follows the company again. With no choice recorded, one that equals `written` is Agentic Works' own. Any other
   is the person's choice. *(my call)* Agentic Works' default for the status bar is off (what the installer writes), not
@@ -264,7 +266,8 @@ README's [For a company's installer](../../README.md#for-a-companys-installer) s
   the final review)*
   Carried: what `icons`, `skills[].source` and `hooks[].source` name by a path relative to the company file (a folder
   whole). Listed as "must be on each laptop already", not carried: a `~/` or absolute path there, the gateway's
-  `keyFiles`, `keyCommand` and `budgetCommand`, the tools' commands and `doneWhen` files, `teams.codeCommand`, and a
+  `keyFiles`, `keyCommand` and `budgetCommand`, the tools' commands and `doneWhen` files, since 2026-12-27 their renew
+  commands (`keep.renew`: [note 140](140-sign-ins.kept-in-vs-code.md)), `teams.codeCommand`, and a
   link that leads out of the company file's folder. *(my call)* Every text file going in, `company.json` too, goes
   through the Agents part's secret check; a key or token stops Publish, naming the file. A file the company file names
   beside it that isn't there stops Publish too. *(my call, in the build)* `jira.email` (the person's email, as the

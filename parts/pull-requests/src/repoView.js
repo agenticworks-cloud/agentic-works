@@ -9,7 +9,7 @@ const { prChatSpec } = require('./handoff');
 const REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9-]*$/;   // a GitHub login, which never begins with "-" (nor reads as an option to gh)
 const MAX_NUMBER = 2147483647;
-const KEPT_URLS = 200;   // the addresses GitHub gave for the PRs read in this window, for Perch's search
+const KEPT_READ = 200;   // what GitHub said of the PRs read in this window, for their chats
 
 /**
  * A branch name git accepts, by the rule the Repos part keeps too, in parts/repos/src/branchStore.js (the same rule:
@@ -75,26 +75,20 @@ function reviewersOf(states) {
   return [...latest].map(([login, state]) => ({ login, state }));
 }
 
-function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = null, now = Date.now, hide = (t) => t }) {
-  // 'owner/name#n' in lower case -> the address GitHub gave when the PR was last read: Perch finds a chat by the
-  // address as GitHub writes it, which a repo's own spelling of its name may not match.
-  const urls = new Map();
-  const titles = new Map();   // the same, for the title the prompt names
+function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = null, logins = () => [], now = Date.now, hide = (t) => t }) {
+  // 'owner/name#n' in lower case -> what GitHub said when the PR was last read: its address, as Perch finds a chat by the
+  // address as GitHub writes it, which a repo's own spelling of its name may not match; the title its chat's words name;
+  // its author, and the account that read it, for whose it is
+  const seen = new Map();
   const keyOf = (repo, number) => `${repo.toLowerCase()}#${number}`;
-  const addressOf = (repo, number) => urls.get(keyOf(repo, number)) || `https://github.com/${repo}/pull/${number}`;
-  function remember(repo, number, url, title) {
-    if (typeof url !== 'string') return;
+  function remember(repo, number, { url, title, author }, account) {
     const k = keyOf(repo, number);
-    urls.delete(k);
-    urls.set(k, url);
-    titles.delete(k);
-    if (typeof title === 'string') titles.set(k, title);
-    if (urls.size > KEPT_URLS) {
-      const old = urls.keys().next().value;
-      urls.delete(old);
-      titles.delete(old);
-    }
+    seen.delete(k);   // read again, it is the newest
+    seen.set(k, { url, title, author, account });
+    if (seen.size > KEPT_READ) seen.delete(seen.keys().next().value);
   }
+  /** Whether a PR read here is the user's own: its author is a login of gh's, or the account that read it. */
+  const isHis = ({ author, account }) => typeof author === 'string' && [account, ...logins()].some((l) => l.toLowerCase() === author.toLowerCase());
 
   /** The panel's row for this PR, its address matched without case, or null. */
   function rowOf(repo, number) {
@@ -152,7 +146,7 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
       if (!r.ok) return r;
       const raw = r.value;
       if (!raw) return { ok: false, error: { kind: 'other', message: `${repo} has no PR #${number}.` } };
-      remember(repo, number, raw.url, raw.title);
+      remember(repo, number, raw, account);
       const open = raw.state === 'OPEN';
       const row = open ? rowOf(repo, number) : null;
       const tracked = row ? panel.renderRow(row) : null;
@@ -197,17 +191,20 @@ function createRepoView({ client, tokenFor, tracker, panel, handoff, origins = n
 
   /**
    * The PR's one chat, through the Agents part, which also finds the chat that made it. The row's own record of that
-   * chat goes along. Perch's answer ({ result, window? }), or { result: 'none' }. Never the browser.
+   * chat goes along. A PR another person or a bot opened is said to be theirs: no chat of his made it, so Perch looks for
+   * none (its search reads every chat of the last 30 days). Perch's answer ({ result, window?, inFront? }), or { result:
+   * 'none' }. Never the browser.
    */
   async function openPullChat(spec) {
     try {
       if (!spec || !isRepo(spec.repo) || !isNumber(spec.number) || !handoff.openItemChat) return { result: 'none' };
-      const row = rowOf(spec.repo, spec.number);
-      const url = row ? row.pr.url : addressOf(spec.repo, spec.number);
+      const row = rowOf(spec.repo, spec.number), was = seen.get(keyOf(spec.repo, spec.number));
+      const url = row ? row.pr.url : was ? was.url : `https://github.com/${spec.repo}/pull/${spec.number}`;
       const origin = row ? row.pr.origin || (origins && origins.get(url)) || null : null;
-      const title = row ? row.pr.title : titles.get(keyOf(spec.repo, spec.number));
+      const title = row ? row.pr.title : was ? was.title : '';
       const r = await handoff.openItemChat(prChatSpec({
         repo: spec.repo, number: spec.number, title: title || '', url, origin, hide, dir: typeof spec.dir === 'string' ? spec.dir : undefined,
+        mine: !!row || !was || isHis(was),   // the panel's rows are his, by whatever name; one not read here may be
       }));
       return r && typeof r.result === 'string' ? r : { result: 'none' };
     } catch (_) { return { result: 'none' }; }

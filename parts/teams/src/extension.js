@@ -33,6 +33,7 @@ const { readMeetings, dayBounds, remindBounds, onDay, chatIdFromJoinUrl, meeting
 const { createCalendarTab, VIEW_TYPE: CALENDAR_VIEW } = require('./calendarTab');
 const { createNewMeeting, canCreate, readRoomAnswers } = require('./newMeeting');
 const { createTimeOff } = require('./timeOff');
+const { createTimeOffNews } = require('./timeOffNews');
 const { createReminderStore } = require('./reminderStore');
 const { createReminderHost } = require('./reminderHost');
 const { bellOf } = require('./reminders');
@@ -240,10 +241,11 @@ function activate(context, deps = {}) {
   // opened; VS Code adds up the badges of a container's views, so the sidebar's own view carries none.
   const badgeView = vscode.window.createTreeView('chirp.badge', { treeDataProvider: { getChildren: () => [], getTreeItem: (e) => e } });
   context.subscriptions.push(badgeView);
-  // its badge adds Needs you's share and the meeting reminders' (note 313), their tooltips one under the other
-  let needsBadge = { value: 0, tooltip: '' }, remindBadge = { value: 0, tooltip: '' };
+  // its badge adds the shares of Needs you, the meeting reminders (note 313) and time off (note 314), their tooltips one
+  // under the other
+  let needsBadge = { value: 0, tooltip: '' }, remindBadge = { value: 0, tooltip: '' }, timeOffBadge = { value: 0, tooltip: '' };
   const showBadge = () => {
-    badgeView.badge = { value: needsBadge.value + remindBadge.value, tooltip: [needsBadge.tooltip, remindBadge.tooltip].filter(Boolean).join('\n') };
+    badgeView.badge = { value: needsBadge.value + remindBadge.value + timeOffBadge.value, tooltip: [needsBadge.tooltip, remindBadge.tooltip, timeOffBadge.tooltip].filter(Boolean).join('\n') };
   };
   let reminders = null;   // the signed-in account's: { id, dir, store, host } (startReminders, below the Today section)
   const needsStore = createNeedsStore({ dir: path.join(configDir, 'teams', 'needs'), watch: deps.watch });
@@ -851,13 +853,21 @@ function activate(context, deps = {}) {
   // The tab's days off and holidays (note 314), from the company's own program, which Agentic Works offers when the company
   // file names one
   const timeOffUse = context.services ? context.services.use('timeOff') : undefined;
-  if (timeOffUse) context.subscriptions.push(timeOffUse, timeOffUse.onDidChange(() => timeOff.send()));
-  const timeOff = createTimeOff({ program: () => timeOffUse && timeOffUse.value, state: context.globalState, graph: { get: (p) => g.get(p), post: (p, b) => g.post(p, b), del: (p) => g.del(p) }, log, now, me: () => (s.me && s.me.id) || null,
+  if (timeOffUse) context.subscriptions.push(timeOffUse, timeOffUse.onDidChange(() => { timeOff.send(); sendCalendar(); }));
+  // what came of a request (note 314): one folder for every window, whoever is signed in to Teams, as the program's own
+  // sign-in is. Without the notifications' companion the badge and Today's line say it
+  const timeOffNews = createTimeOffNews({ dir: path.join(configDir, 'teams', 'timeOff'), watch: deps.watch, now, log,
+    timers: { setInterval: setIntervalFn, clearInterval: clearIntervalFn },
+    on: () => !!(timeOffUse && timeOffUse.value) && signedInNow() && calendarAccess() === 'allowed', name: () => timeOffUse.value.name,
+    check: () => timeOff.check(), companion: { has: () => companion.has(), remind: (r) => companion.remind(r) },
+    onBadge: (value, tooltip) => { timeOffBadge = { value, tooltip }; showBadge(); },
+    changed: () => { timeOff.send(); sendCalendar(); } });
+  const timeOff = createTimeOff({ program: () => timeOffUse && timeOffUse.value, state: context.globalState, graph: { get: (p) => g.get(p), post: (p, b) => g.post(p, b), del: (p) => g.del(p) }, news: timeOffNews, log, now, me: () => (s.me && s.me.id) || null,
     canBlock: () => newMeeting.mode() === 'here',
     ask: async (text, detail, yes) => (await vscode.window.showWarningMessage(text, { modal: true, detail }, yes)) === yes,
     offer: async (text, button) => (await vscode.window.showWarningMessage(text, button)) === button,
-    info: (text) => { vscode.window.showInformationMessage(text); }, warn: (text) => { vscode.window.showWarningMessage(text); },
-    openOutside: (url) => openOutside(url), changed: () => { calendarTab.refresh(); calendarPoller.kick(); } });
+    info: async (text, ...button) => (await vscode.window.showInformationMessage(text, ...button)) === button[0] && button.length > 0, warn: (text) => { vscode.window.showWarningMessage(text); },
+    openOutside: (url) => openOutside(url), openDay: (day) => openCalendar(day), changed: () => { calendarTab.refresh(); calendarPoller.kick(); } });
   /** The meetings he organizes that aren't over, with their rooms' answers: read only when there are any. */
   async function withRooms(meetings, range) {
     if (!meetings.some((m) => m.response === 'organizer' && m.place && m.end > now())) return meetings;
@@ -892,8 +902,9 @@ function activate(context, deps = {}) {
     sidebar.update({ calendar: {
       show: signedInNow() && calendarShown(), access,
       noAccess: access === 'noAccess' ? NO_ACCESS[methodNow() === 'tokenFile' ? 'tokenFile' : 'company'] : null,
-      meetings: meetingViews(cal.meetings), error: cal.error, day: cal.day || localDay(new Date(now())),
+      meetings: meetingViews(cal.meetings), error: cal.error, day: cal.day || localDay(new Date(now())), timeOff: timeOffNews.rows(),
     } });
+    timeOffNews.tick();
   }
   async function pollCalendar() {
     if (!signedInNow() || calendarNow() !== 'allowed' || cal.forbidden) return;
@@ -1082,9 +1093,14 @@ function activate(context, deps = {}) {
   function redrawBells() { sendCalendar(); calendarTab.redraw(); }
 
   /** Week ↗ and Teams: Open Calendar; with teams.calendar.show off there is no tab. */
-  function openCalendar() { if (calendarShown()) calendarTab.open(); }
+  function openCalendar(day) { if (calendarShown()) calendarTab.open(day); }
+  /** A time-off line in Today: its day in the calendar, and what it said is seen. */
+  function openTimeOff(id) {
+    const r = timeOffNews.find(id);
+    if (r) { openCalendar(r.from); timeOffNews.see(id); }
+  }
   sidebar.onCalendar(({ type, id }) => {
-    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinClicked(id), bell: () => bellClicked(id), openCalendar }[type];
+    const run = { allowCalendar: sidebarAllowCalendar, openMeeting: () => openMeeting(id), joinMeeting: () => joinClicked(id), bell: () => bellClicked(id), openCalendar: () => openCalendar(), openTimeOff: () => openTimeOff(id), seeTimeOff: () => timeOffNews.see(id) }[type];
     Promise.resolve().then(run).catch(log);
   });
   // the sidebar coming into sight reads Today; the poller is stopped while signed out or after a 403, and the read
@@ -1620,7 +1636,7 @@ function activate(context, deps = {}) {
     sidebar.dispose();
     for (const p of pollers) p.stop(); stopWatching();
     if (midnight !== null) { clearTimeoutFn(midnight); midnight = null; }
-    tldrPass.dispose(); needs.dispose(); needsStore.dispose(); stopReminders();
+    tldrPass.dispose(); needs.dispose(); needsStore.dispose(); stopReminders(); timeOffNews.stop();
     setSignedIn(false);
   }
 
@@ -1645,7 +1661,9 @@ function activate(context, deps = {}) {
     // the calendar permission, for tests
     calendar: { now: calendarNow, allow: allowCalendar, shown: calendarShown },
     // the meeting reminders (note 313), for tests: the account's folder (null while none runs) and a tick now
-    reminders: { dir: () => (reminders ? reminders.dir : null), tick: () => (reminders ? reminders.host.tick() : Promise.resolve()) } };
+    reminders: { dir: () => (reminders ? reminders.dir : null), tick: () => (reminders ? reminders.host.tick() : Promise.resolve()) },
+    // time off (note 314), for tests
+    timeOff: { check: () => timeOff.check(), news: timeOffNews } };
   return current;
 }
 

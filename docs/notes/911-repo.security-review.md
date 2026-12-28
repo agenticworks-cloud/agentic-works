@@ -585,9 +585,9 @@ included in 1.1.41. It reads the PR's lockfiles, not its text, and the Merge job
 - **A fix's versions: a week old where it runs for real** *(my suggestion; Sean: "do as you suggest")*. When
   `npm audit fix` picks a version less than a week old in the root's lockfile, whose packages the .vsix carries, the
   fix takes the newest fixed version at least a week old instead: `npm audit fix --before=<the date a week ago>`
-  picks it, and `npm view <package> time` gives a version's date. If no fixed version is a week old yet, the advisory
-  stays; what to do then isn't settled. The same goes for `.github/security-review`'s lockfile, whose packages run
-  in the review's job beside its secrets *(my call)*. The other lockfiles, the parts' tests and development, take
+  picks it, and `npm view <package> time` gives a version's date. Since 2026-12-27 only a version
+  that can run waits (the next bullet). The same goes for `.github/security-review`'s lockfile, whose packages run in
+  the review's job beside its secrets *(my call)*. The other lockfiles, the parts' tests and development, take
   what the fix picks. On 2026-12-15 it picked `hono` 4.13.27, published the day before, and `@hono/node-server`
   2.1.13, published that day, both in `parts/agents`'s lockfile alone, and they stayed: neither has an install
   script, and nothing loads either (only the MCP SDK's HTTP server does, which neither our code nor the Claude Agent
@@ -595,6 +595,18 @@ included in 1.1.41. It reads the PR's lockfiles, not its text, and the Merge job
   lockfile as it was before the fix, `--before=2026-12-08` took `hono` 4.13.23 and `@hono/node-server` 2.1.11
   instead, nothing newer than 2026-11-29, and npm audit then found nothing. Done on works2 (`1011e3d0`), merged locally
   into main in `55c4dd42` and included in 1.1.45.
+- **Only a version that can run waits** (2026-12-27). Of #48: "the thing is the pr will sit in needs you folder for a
+  week, then" *(Sean)*. The week is there for a release someone has tampered with, most of which are found within days,
+  and such a release does nothing until its code runs. So a new version in either of those two lockfiles *(Sean: "yes",
+  to my suggestion)*:
+  - goes in as soon as the tests pass, however new, when it has no install script and nothing that ships, or runs in
+    the review's job, loads it;
+  - waits until it is a week old when it has an install script or is loaded, unless the advisory is serious enough that
+    Sean merges it sooner. That is what to do when no fixed version is a week old yet, too.
+
+  An install script shows as `hasInstallScript` in the package's entry in the lockfile. Whether a package is loaded is
+  looked up by who requires it, from our code and from each package that brings it in; in doubt, it waits *(my call)*.
+  Built on week-old-rule, 2026-12-27, merged locally into main in `2277b706` and included in 1.1.61.
 - **main's ruleset.** It still requires TruffleHog alone; adding "npm audit" is Sean's call *(Sean)*. Until then a PR
   the review passes merges by itself even when the audit fails. Once it is required, a failing audit makes GitHub
   refuse the Merge job's merge, and the note in the comment says only that the merge failed.
@@ -649,11 +661,11 @@ How a PR that GitHub's Dependabot opens on awp gets in. Built on the branch `dep
   showed the docs right: the review signed in, the model read the PR, its status passed, its comment said to test it,
   and nothing merged.
 - **Merging it.** Sean, or a session for him, runs the tests on its branch here, as its comment says. First the new
-  versions' dates, as `make deps` runs their install scripts on this machine: `npm view <package> time` gives them
-  (the week-old rule, below). Then `make deps`, so the tests run on the new packages rather than the ones installed
-  before, and `make test`; and `make test-package` when the root's lockfile changed. `make deps` doesn't install
-  `.github/security-review`'s packages, as its tests run without them, so when its lockfile changed, these show the
-  SDK still loads the two pieces the review takes from it:
+  versions' dates, as `make deps` runs their install scripts on this machine: `npm view <package> time` gives them, and
+  the week-old rule, below, says which wait. Then `make deps`, so the tests run on the new packages rather than the
+  ones installed before, and `make test`; and `make test-package` when the root's lockfile changed. `make deps`
+  doesn't install `.github/security-review`'s packages, as its tests run without them, so when its lockfile changed,
+  these show the SDK still loads the two pieces the review takes from it:
 
   ```
   cd .github/security-review && npm ci --ignore-scripts
@@ -673,8 +685,12 @@ How a PR that GitHub's Dependabot opens on awp gets in. Built on the branch `dep
   No setting of ours changes that: Dependabot's cooldown is for version updates only, and for a security update it
   turns npm's own `min-release-age` off. (Read in its source on 2026-12-26: `update_checker.rb` and
   `update_checker/subdependency_version_resolver.rb`, in dependabot-core's `npm_and_yarn`.) When the root's or
-  `.github/security-review`'s lockfile changes, Sean waits until each new version is a week old before he merges it, or
-  merges knowing; the comment says so.
+  `.github/security-review`'s lockfile changes, a new version that can run waits until it is a week old, or Sean merges
+  it knowing; one that can't goes in once the tests pass ([Only a version that can run waits](#dependency-audit)). The
+  comment has the rule's short form, every version a week old or "merge knowing", and wasn't changed. #48 was the first
+  under it: `hono` 4.13.28, five days old, with no install script and nothing that loads it, merged on 2026-12-27 after
+  the whole suite and `make test-package` passed on it, merged with awp's main. A PR that waits stays in Needs you until
+  then.
 - **What it costs.** Dependabot's own runs are free. Each run of the review on its PRs is one review by the model, of
   a lockfile's lines mostly: when Dependabot opens the PR, and again each time it pushes to it, as when it rebases the
   PR on a newer main. Actions bills each job by the minute, rounded up, so the review, TruffleHog and the audit count
@@ -933,8 +949,8 @@ Settled with the build, all *(my calls)*:
 - `make deps` and `make test` cover npm's lockfiles only: a PR of Dependabot's that changes a Python requirement
   (`parts/agents/codeindex/requirements.txt`, `parts/agents/voice/requirements.txt`) is tested by nothing here, short
   of trying that part by hand.
-- Not seen live yet: Publish carrying out Sean's merge of a PR of Dependabot's, and `.github/CODEOWNERS` asking for his
-  review on one.
+- Not seen live yet: `.github/CODEOWNERS` asking for Sean's review on a PR of Dependabot's. (Publish carrying out the
+  merge of one was seen with #48, 2026-12-27.)
 - A PR of Dependabot's asks for his review as it opens, before its versions are a week old and before its tests have
   run: that it asks doesn't say it is ready to merge.
 - GitHub goes by `CODEOWNERS` in a private repository only on a paid plan, such as the Team plan the organization is on.

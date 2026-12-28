@@ -6,28 +6,40 @@ const crypto = require('crypto');
 
 // one key per item, so two windows writing different items never write over each other's
 const RECORD_PREFIX = 'perch.itemChats.v1:';
+const REFUSED_PREFIX = 'perch.itemChats.refused.v1:';   // and one for the sessions found not to be its chat
 const CLAIM_STALE_MS = 10 * 60000;   // a window that claimed and never released is not to block the item for good
 const CLAIM_WRITING_MS = 2000;       // an empty or half-written claim this young is being written, not left behind
 const SETTLED_CLAIM_MS = 30000;      // a claim naming its session is kept this long, while other windows' records catch up
 const OPEN_STALE_MS = 3 * 60000;     // a window rewrites its open-tabs file every minute; one not rewritten since is gone
 
-/** The item key -> chat record store, in a memento (workspace or global state). */
+/**
+ * The item key -> chat record store, in a memento (workspace or global state). A session found not to be an item's chat
+ * (refuse) is kept as that until the item's chat is recorded (put): its tab, in whichever window it is open, can tell that
+ * the item isn't its to record (refused), and a record that names it is none (get). It has a key of its own, the record's
+ * place left empty: a window still on 1.1.60 takes whatever is there for the item's chat, and may record that session again.
+ */
 function records(memento) {
+  const not = (key) => memento.get(REFUSED_PREFIX + key, null) || [];
   return {
-    get(key) { return memento.get(RECORD_PREFIX + key, null) || null; },
-    put(key, rec) { return memento.update(RECORD_PREFIX + key, rec); },
+    get(key) { const rec = memento.get(RECORD_PREFIX + key, null); return rec && !not(key).includes(rec.session) ? rec : null; },
+    async put(key, rec) { await Promise.all([memento.update(RECORD_PREFIX + key, rec), not(key).length && memento.update(REFUSED_PREFIX + key, undefined)]); },
     drop(key) { return memento.update(RECORD_PREFIX + key, undefined); },
+    async refuse(key, session) { await Promise.all([memento.update(REFUSED_PREFIX + key, [...not(key), session]), memento.update(RECORD_PREFIX + key, undefined)]); },
+    refused(key, session) { return not(key).includes(session); },
     /**
      * Every record naming session `from` made to name `to`, the rest of it as it was: a chat that goes on in a copy of its
-     * session (note 230). Resolves to the keys of the items moved; none where the memento can't list its keys.
+     * session (note 230), or in a new one (/clear). Resolves to the keys of the items moved; none where the memento can't
+     * list its keys. Where `from` was found not to be an item's chat, `to` isn't either. All are changed at once, and then
+     * written: a turn that starts meanwhile finds each so.
      */
     async moveSession(from, to) {
-      const keys = typeof memento.keys === 'function' ? memento.keys().filter((k) => k.startsWith(RECORD_PREFIX)) : [];
-      const moved = [];
-      for (const k of keys) {
-        const rec = memento.get(k, null);
-        if (rec && rec.session === from) { await memento.update(k, Object.assign({}, rec, { session: to })); moved.push(k.slice(RECORD_PREFIX.length)); }
+      const moved = [], writes = [];
+      for (const k of typeof memento.keys === 'function' ? memento.keys() : []) {
+        const at = memento.get(k, null);
+        if (k.startsWith(RECORD_PREFIX) && at && at.session === from) { writes.push(memento.update(k, Object.assign({}, at, { session: to }))); moved.push(k.slice(RECORD_PREFIX.length)); }
+        else if (k.startsWith(REFUSED_PREFIX) && at && at.includes(from)) writes.push(memento.update(k, [...at, to]));
       }
+      await Promise.all(writes);
       return moved;
     },
   };

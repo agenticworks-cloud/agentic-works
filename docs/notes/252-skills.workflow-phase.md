@@ -255,7 +255,8 @@ In Build the pill counts the plan's tasks: `Build 5/9`, and the card's Build row
 The other phases are unchanged, and Build without a ledger is the plain `Build`.
 
 - **Done** is the number of distinct task numbers on lines of subagent-driven-development's ledger,
-  `<repo>/.superpowers/sdd/<plan>/progress.md`, that match `^Task (\d+): complete`.
+  `<repo>/.superpowers/sdd/<plan>/progress.md`, that begin with `Task <N>: complete`, plain or as an item of a list, in
+  bold or not (`DONE_RE` in `src/phase.js`).
 - **Total** is the number of `### Task <N>:` headings in the plan the ledger's first line names
   (`# SDD ledger — plan: <path>`, relative to the ledger's repo root, or absolute).
 - **Which ledger.** A tab's folder is often not where the ledger is (the session works in one repo, the plan is built in
@@ -288,6 +289,18 @@ so: "yes". Since then:
   cannot be read gives no count, never the old plan's.
 - The hint is `ledgers`, where it was `ledger`; `phaseFromEvents` gives it from a record too.
 - The count is still the tasks done (`6 of 9`), not the task under way.
+
+**A count that stayed at 0 (Sean, 2026-12-28).** "works5 is building task 7. however on trivialpowers pin, it says build
+0/15". Six of its plan's 14 tasks were done, and the pill said `Build 0/14`. The session had written them as items of a
+list, `- Task 1: complete (…)`, and only a line that began with `Task` counted. The skill itself shows the line as an
+item of a list, and most sessions on Sean's computer have written it both ways, one in bold too. Since then *(my call)*:
+
+- An item of a list counts too, at any depth, in bold or not: `- Task 1: complete`, `- **Task 1: complete** (…)`.
+  A plain line counts only from the line's start, since an indented one goes on from the line before.
+- `- Task 1: DONE` still doesn't count: it is what the task's agent reported, before its review. Nor does a box to tick,
+  `- [ ] Task 1: …`.
+
+Built on `task-count-list`, 2026-12-28, merged locally into main in `a414bbc1` and included in 1.1.61.
 
 ## Built
 

@@ -2,7 +2,7 @@
   "name": "agentic-works",
   "displayName": "Agentic Works",
   "publisher": "agenticworks",
-  "version": "1.1.60",
+  "version": "1.1.61",
   "agenticWorksFolders": 2,
   "description": "Claude Code and Codex tabs, Teams, email, Jira & Confluence, pull requests and GitHub repos in one extension.",
   "engines": {
@@ -1944,11 +1944,18 @@
             "markdownDescription": "The version of the company file your company asks for: `3` for exactly 3, `>=3` for 3 or later. An install below it says so on the Connections page and keeps working. Your company usually sets this.",
             "order": 10
           },
+          "agenticWorks.keepSignIns": {
+            "type": "boolean",
+            "default": false,
+            "scope": "application",
+            "description": "Keep the long-lived part of your sign-ins in VS Code's storage, for the tools your company file says can work that way: their files then hold only the next hour's token. With no VS Code window open for an hour, claude in a terminal can't use these tools until one is opened. With such a tool, the same switch is under the list of sessions.",
+            "order": 11
+          },
           "agenticWorks.sideBar.keep": {
             "type": "boolean",
             "default": false,
             "description": "Put the side bar back when it is dragged closed. VS Code hides the side bar when its edge is dragged under the minimum width; with this on, Agentic Works opens its view again. Ctrl+B still hides it.",
-            "order": 11
+            "order": 12
           }
         }
       },

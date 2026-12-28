@@ -125,7 +125,7 @@ const expandHome = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.
 function fakeTools() {
   const made = [];
   const makeTools = ({ company, onChange }) => {
-    const rows = company.mcpServers.map((s) => ({ id: s.id, name: s.name, about: s.about, kind: s.connect.kind, page: s.connect.page || '',
+    const rows = ((company && company.mcpServers) || []).map((s) => ({ id: s.id, name: s.name, about: s.about, kind: s.connect.kind, page: s.connect.page || '',
       state: 'notConnected', reason: 'Not signed in yet.', prompt: null, conflict: false, signedIn: false }));
     const find = (id) => rows.find((r) => r.id === id);
     const t = {
@@ -147,6 +147,7 @@ function fakeTools() {
       replaceRegistration: async (id) => { t.calls.push(['replaceRegistration', id]); return t.set(id, { conflict: false }); },
       applyCatalog: async (id) => { t.calls.push(['applyCatalog', id]); return { ...find(id) }; },
       catalogList: async () => { t.calls.push(['catalogList']); return t.listAnswer === undefined ? null : t.listAnswer; },
+      refreshCodexList: async (server) => { t.calls.push(['refreshCodexList', server]); return t.codexAnswer === undefined ? null : t.codexAnswer; },
       moveEntries: () => [],   // the window-start pass: test/connections.test.js
       dispose: () => { t.calls.push(['dispose']); },
     };
@@ -1514,6 +1515,29 @@ test('agenticWorks.skillCatalogList gives the catalog\'s skills as Connect your 
   await s.extension.deactivate();
   const u = await pageSetup(EXAMPLE);
   assert.strictEqual(await u.run('agenticWorks.skillCatalogList'), null, 'no catalog: nothing to list');
+  await u.extension.deactivate();
+});
+
+// agenticWorks.refreshCodexList, from a Codex tab that wants the company's server's tools (note 823): asked for by
+// Connect your tools, where the token is, of the server as the company file has it by then; what fails is logged
+test('agenticWorks.refreshCodexList has Connect your tools get the list for Codex tabs, and logs what fails', async () => {
+  const s = await pageSetup(EXAMPLE), t = s.fakes.made[0], logged = [], log = s.agenticWorks.log;
+  const asked = (x) => x.calls.filter((c) => c[0] === 'refreshCodexList').map((c) => [c[1].id, c[1].register.url, c[1].codex.instructions]);
+  assert.deepStrictEqual([await s.run('agenticWorks.refreshCodexList'), asked(t)], [null, []], 'no server of the company\'s is for Codex');
+  // the company file gives them one while the window is open: a tab reads the file anew, and so does this
+  const newer = JSON.parse(JSON.stringify(EXAMPLE)), docs = newer.mcpServers[0];
+  Object.assign(docs, { skillCatalog: true, codex: { instructions: 'The docs.' } }); docs.register.url = 'https://new.example.com/mcp';
+  const give = () => fs.writeFileSync(process.env.AGENTIC_WORKS_COMPANY_FILE, JSON.stringify(newer));
+  give();
+  assert.deepStrictEqual([await s.run('agenticWorks.refreshCodexList'), asked(t)], [null, [['docs', 'https://new.example.com/mcp', 'The docs.']]]);
+  s.agenticWorks.log = (line) => { logged.push(line); log.call(s.agenticWorks, line); };
+  t.codexAnswer = { tools: 3 }; assert.deepStrictEqual([await s.run('agenticWorks.refreshCodexList'), logged], [{ tools: 3 }, []]);
+  t.codexAnswer = { error: '401' }; assert.deepStrictEqual([await s.run('agenticWorks.refreshCodexList'), logged], [{ error: '401' }, ['The company\'s server for Codex tabs: its tools couldn\'t be got: 401']]);
+  await s.extension.deactivate();
+  const u = await pageSetup(null);
+  assert.strictEqual(await u.run('agenticWorks.refreshCodexList'), null, 'no company file: nothing to ask');
+  give(); await u.run('agenticWorks.refreshCodexList');
+  assert.deepStrictEqual(asked(u.fakes.made.at(-1)).length, 1, 'one that came since');
   await u.extension.deactivate();
 });
 

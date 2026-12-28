@@ -1,9 +1,11 @@
 'use strict';
 // One look for underlined tabs: Email's Focused | Other, and Jira | Confluence at the top of Jira's sidebar (Sean,
 // 2026-12-25: "look at how we use underline for Focused or Others. Then, for jira sidebar, we use buttons, between jira
-// and confluence. can we use the unerliine there as well"). Parts share no files, so each page has rules of its own for
-// it (notes 320 and 410). Here both pages run in a DOM (jsdom from parts/agents) with their own style sheets, and their
-// tabs must come out the same: the one shown, the other, the gap between them and the line under their row.
+// and confluence. can we use the unerliine there as well"). The words in the Calendar tab's bar have it too (Sean,
+// 2026-12-27: "can we change the style to underlines like other places?"). Parts share no files, so each page has rules
+// of its own for it (notes 320, 410 and 314). Here the pages run in a DOM (jsdom from parts/agents) with their own style
+// sheets, and their tabs must come out the same: the one shown, the other, the gap between them and the line under their
+// row.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,17 +13,22 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const { JSDOM } = require(require.resolve('jsdom', { paths: [path.join(root, 'parts', 'agents')] }));
 
-/**
- * A part's sidebar page with its style sheet, once it has had `state`. jsdom reads no var() inside a border's shorthand,
- * and both sheets say the line under a row of tabs that way, so its colour is put in.
- */
-function page(part, script, sheet, state) {
+const say = (w, data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
+/** A part's page with its style sheet, its scripts run. jsdom reads no var() inside a border's shorthand, and the two
+ *  sidebars' sheets say the line under a row of tabs that way, so its colour is put in. */
+function bare(part, scripts, sheet, body = '') {
   const media = (f) => fs.readFileSync(path.join(root, 'parts', part, 'media', f), 'utf8');
   const css = media(sheet).replaceAll('var(--vscode-panel-border, transparent)', 'rgb(1, 2, 3)');
-  const w = new JSDOM(`<!doctype html><head><style>${css}</style></head><body></body>`, { runScripts: 'outside-only' }).window;
+  const w = new JSDOM(`<!doctype html><head><style>${css}</style></head><body${body}></body>`, { runScripts: 'outside-only' }).window;
   w.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} });
-  w.eval(media(script));
-  w.dispatchEvent(new w.MessageEvent('message', { data: Object.assign({ type: 'state' }, state) }));
+  w.setInterval = () => 0;
+  for (const f of scripts) w.eval(media(f));
+  return w;
+}
+/** A part's sidebar page, once it has had `state`. */
+function page(part, script, sheet, state) {
+  const w = bare(part, [script], sheet);
+  say(w, Object.assign({ type: 'state' }, state));
   return w;
 }
 const zero = (v) => (v === '' || v === '0' ? '0px' : v);
@@ -59,5 +66,26 @@ for (const side of ['jira', 'confluence']) {
 // with Confluence off there are no tabs: the address is alone on the line, with nothing under it
 const off = jiraPage({ confluenceEnabled: false }), alone = off.document.querySelector('.top-line');
 assert.deepStrictEqual([alone.textContent, edge(off, alone, 'Bottom')], ['ann@example.com', 'none']);
+
+// the Calendar tab's bar: Week | Month, and what opens a form or a sign-in, a form's word with the line while it is in
+// front
+const calendar = bare('teams', ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'], 'calendar.css', ' data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"');
+say(calendar, { type: 'meetings', meetings: [], error: null, signedIn: true, create: 'here' });
+const timeOff = (more) => say(calendar, { type: 'timeOff', name: 'Acme HR', place: '', holidays: [], requests: [], cancelling: [], connect: true, note: '', busy: '', canBlock: true, lastType: '', ...more });
+timeOff();
+const words = [...calendar.document.querySelectorAll('.bar .word')];
+assert.deepStrictEqual(words.map((b) => b.textContent), ['Connect Acme HR', 'Time off', 'New meeting', 'Week', 'Month']);
+const lined = (names) => { for (const b of words) assert.deepStrictEqual(look(calendar, b), names.includes(b.textContent) ? shown : rest, `${b.textContent}, with ${names} on`); };
+lined(['Week']);
+for (const [click, on] of [['Time off', ['Time off', 'Week']], ['New meeting', ['New meeting', 'Week']], ['Month', ['New meeting', 'Month']]]) {
+  words.find((b) => b.textContent === click).click();
+  lined(on);
+}
+// where Time off opens the company's own page (note 314) it has no form to put in front, so the lines stay; the second
+// click takes the mouse off it
+timeOff({ page: true, connect: false });
+for (const click of ['Time off', 'Month']) words.find((b) => b.textContent === click).click();
+lined(['New meeting', 'Month']);
+assert.strictEqual(calendar.getComputedStyle(calendar.document.querySelector('.toggle')).gap, email.getComputedStyle(focused.parentElement).gap, 'the gap between them');
 
 console.log('underlined tabs: ok');

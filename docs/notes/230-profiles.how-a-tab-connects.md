@@ -72,10 +72,16 @@ or api, there will be profiles. a profile contains how to connect")*.
 - **An Enterprise seat's footer** reads the percent of its monthly spend limit left, as the other readings show a
   percent *(Sean, 2026-12-05, offered that or the amounts: "read 97%")*. See Usage readings.
 - **A sign-in not used for a while** reads signed in, not signed out. Its access token has run out, and Claude Code
-  renews it with the next message sent on it. Until then there is no reading, and the footer shows `—`, not `log in`
+  renews it with the next message sent on it. Until then there is no new reading, and the footer does not say `log in`
   *(Sean, 2026-12-05, when `claude (personal)` read signed out after another profile was signed in again: "atm
   claude(personal) says signed out, but we do support more than 1 claude connections with different profiles,
-  right?"; then, to that suggestion of mine: "yes")*. See Usage readings.
+  right?"; then, to that suggestion of mine: "yes")*. It shows the last reading, dimmed, or `—` where there never was
+  one *(builder's call)*. The 5-hour window, once it has ended since that reading, counts as started over, 100% left,
+  as Codex's does *(Sean, 2026-12-28, to that proposal of mine: "yes")*. See Usage readings.
+- **A sign-in that is signed out, or refused,** reads `log in` in the footer, whatever was read before *(Sean,
+  2026-12-28, to that proposal of mine: "do as you suggest")*. The footer kept the last reading, dimmed, which came to
+  read `5h 100%` once the window was over, as if nothing had been used. The price I named: a refusal that passes by
+  itself shows `log in` too, until the next reading, up to 5 minutes later. See Usage readings.
 - **A sign-in that lands on the wrong account is refused** *(Sean, 2026-12-05)*. A profile added for a new personal
   account was signed in as his company account: Claude Code's sign-in opened the browser profile used last, claude.ai
   there was still signed in as the company account from another profile's sign-in that morning, and it approved that
@@ -393,7 +399,8 @@ them apart by their icons, with more icons to come.
 - **Non-goals.** Picking an icon in Add *(Sean: "A")*. Another icon for the company's profile. The vendor's own places,
   the New Claude Tab and New Codex Tab buttons, the + menu and the past-sessions list, which stand for the vendor
   rather than a profile *(my call)*; since 1.1.38 the + menu lists the profiles, each with its icon
-  ([note 221](221-tab.new-fork-and-copy.md)). An icon from a file of the user's *(my call)*. An icon on the
+  ([note 221](221-tab.new-fork-and-copy.md)), and since 2026-12-27 the past sessions have the vendor's own icon, not the
+  company's mark (note 101). An icon from a file of the user's *(my call)*. An icon on the
   Connections page's rows *(my call)*.
 - **Anti-goals.** Agentic Works shipping a mark of Claude's, OpenAI's, AWS's or a company's: the vendors' marks still
   come from their installed extensions, the company's from its company file, and Agentic Works ships only drawings of
@@ -952,10 +959,29 @@ every login that lands.
   `—`, and the line under each answer shows the tab's own tokens. Until 2026-12-05 such an answer read as unexpected,
   and the footer showed `—` for every Enterprise seat.
 - **A sign-in not used for a while** (What Sean decided): its access token runs out hours after its last use, and
-  Claude Code renews it with the next message sent on it. Until then the meter makes no reading. The footer shows `—`
-  and its hover says why. The Connections row reads signed in, with that as its note. A login that is missing, that
-  Anthropic refuses, or that can no longer be renewed reads signed out, with Sign In, and the footer reads `log in`.
-  Each profile's login is its own: signing one in leaves the others as they were.
+  Claude Code renews it with the next message sent on it. Until then the meter makes no reading. The footer shows the
+  last one, dimmed, or `—` where there never was one, and its hover says why. The Connections row reads signed in, with
+  that as its note. Each profile's login is its own: signing one in leaves the others as they were.
+- **A sign-in signed out or refused** (What Sean decided): a login that is missing, that Anthropic refuses, or that can
+  no longer be renewed reads signed out on the Connections page, with Sign In. The footer reads `log in`, whatever was
+  read before, and its hover says why. The usage panel it opens offers **log in**, and still has the last reading, with
+  its age *(builder's call)*. Until 2026-12-28 the footer read `log in` only where there never was a reading; else it
+  showed the last one, dimmed, and for a login gone altogether the panel offered **refresh**, which could bring nothing.
+  - A login refused stays refused until it is let in, or another is there: no network, a wait, or its token running out
+    says nothing of it *(builder's call)*. The price: a refusal that would have passed by itself, but whose token runs
+    out first, reads `log in` until a message renews the login, as nothing is asked with a token that has run out.
+  - **log in**, in the footer or the panel, asks for the reading where a login has come since, and opens no sign-in: one
+    made in a terminal of the user's, in the Keychain or in a folder of its own, which nothing tells the window of, or
+    one Claude Code has renewed. The login refused, still there, and one on another account than the profile's, or on
+    one not confirmed: a sign-in, as ever *(builder's call)*.
+- **A window that has ended since the reading** (What Sean decided) has started over, as Codex's has: 100% left, "window
+  has started over" in the hover and in the panel. The week goes by its own reset as the 5-hour window does, and all
+  this holds for every reading shown, whatever kept a newer one away: a sign-in not used, a refusal's wait, a server
+  that can't be reached, or, in the panel, a sign-in signed out *(builder's call)*. Until 2026-12-28 the footer kept the
+  old percentage, so a sign-in used up in the evening still read red the next morning, its window long over. The reading
+  itself stays as it was read, in the file too: the profile groups go by when its week resets
+  ([note 232](232-profiles.groups.md)). What the account has used elsewhere since, on another computer or on claude.ai,
+  the meter can't know: the dimmed look and the age in the hover say how old the reading is.
 - **The company's gateway:** its budget ([note 231](231-profiles.gateway-budget.md)), shown on the company's profile. It
   is read while any tab runs through the company's gateway file, a profile of the user's on that file included, since
   that spends the same key. Another gateway: none.
@@ -975,8 +1001,8 @@ old fresh enough", so a turn's end no longer asks.
 
 - **One file per sign-in** in `~/.config/agentic-works/usage/` (`AGENTIC_WORKS_USAGE_DIR` overrides): `claude.json`
   for `~/.claude`, `claude-<16 hex of the SHA-256 of its path>.json` for a folder of its own, its owner's only. It
-  holds the last reading and when it was made, when it was last asked and answered, the error if any, and a
-  refusal's wait (its end and its length). Written whole, at once.
+  holds the last reading and when it was made, when it was last asked and answered, the error if any, the login that was
+  refused, told by when its token runs out, and a refusal's wait (its end and its length). Written whole, at once.
 - **Asking.** A window asks only when the reading is due: the last ask, by any window, 5 minutes ago (the poll
   setting), with 2 s of slack for a timer firing early; with no reading yet, 15 s ago. It first takes the claim, `<file>.asking`,
   made with O_EXCL; a window that finds it taken waits for the answer instead. A claim 30 s old was left by a
@@ -984,8 +1010,12 @@ old fresh enough", so a turn's end no longer asks.
 - **What asks.** A window's timer and a window opening, when due. Refresh, Check all on the Connections page, the
   credentials file changing, a change of `agents.meter.mode` and a Sign In ask whatever the age, unless an ask begun
   after them (after the credentials file was written, for its change) has already answered, by any window. One that
-  finds another window asking tries again each second, for up to 35 s (past a claim left by a window gone), once that one is done (my call: a Sign In's
-  login may be newer than the ask under way). A turn's end asks nothing.
+  finds another window asking tries again each second, for up to 35 s (past a claim left by a window gone), once that
+  one is done (my call: a Sign In's login may be newer than the ask under way). A turn's end asks nothing.
+  - A Sign In asks as its login lands, also where that is `~/.claude` *(since 2026-12-28; builder's call)*. On Linux
+    that file's change asked already, and the two still come to one request. On macOS, where the login is in the
+    Keychain, and while the window counts cost, nothing did: the reading came with the next poll, up to 5 minutes later,
+    and the footer would have gone on reading `log in` until then.
 - **A refusal** (429) is written to the file: no window asks until its wait ends, Refresh and Sign In included. The
   wait doubles from 1 minute to 30, or is as long as `Retry-After` says when that is longer, even beyond 30, up to a
   day (my call: a bad date would otherwise hold every window for days). A reading ends it.
@@ -1745,6 +1775,11 @@ In each case the message goes back in the box, and the user sends it again.
 - `security` gets 2000 ms, as Claude Code's own probe does. A reading found, or found missing (exit 44), is kept 5 s;
   any other failure, such as a timeout or a locked Keychain, 60 s. Only what the meter uses is kept, never the refresh
   token.
+- Such a failure says nothing of whether a login is there, so it isn't read as signed out *(since 2026-12-28; builder's
+  call)*: "the login in the macOS Keychain could not be read". The last reading stays, dimmed, with refresh, and the
+  Connections row reads `Not checked yet`, with that as its reason; it read signed out. Where there never was a reading
+  the footer still reads `log in`. The pill still says signed out, and holds a message, until the Keychain is read
+  again, within a minute; the row of a group's account says so too.
 - A folder's reading is asked for when a tab on it shows, if the reading is due ([One reading for every
   window](#one-reading-for-every-window)). A turn's end asks nothing (until 2026-12-07 it did, at most once a minute
   per folder).
@@ -1783,7 +1818,8 @@ In each case the message goes back in the box, and the user sends it again.
   - The words: idle reads "this login hasn't been used for a while; Claude Code renews it with the next message sent
     on it". `token-expired` now reads "the Claude login has expired or was refused; sign in again". It read "…; run
     Claude Code once to refresh it", which no longer fits, since a login Claude Code can renew now reads idle.
-  - The footer shows `—`, and its hover and the panel give the idle line. The panel offers refresh, not log in.
+  - The footer shows the last reading, dimmed, or `—` where there never was one, and its hover and the panel give the
+    idle line. The panel offers refresh, not log in.
   - The Connections row is connected: `Signed in as <email>` when the account file has one, with the idle line as its
     note. A connected row starts closed, so the note shows when the row is opened.
   - A send is not held. A send checks only that a login is there (`profileReady`), so Claude Code gets the message
@@ -1792,8 +1828,8 @@ In each case the message goes back in the box, and the user sends it again.
   - A refresh token revoked elsewhere reads idle, since the meter can't tell without using it. The next message sent
     on it finds out, in the tab.
 - A known limit: Claude Code 2.1.332, the VS Code extension's, can split a large login into encrypted `-overflow-`
-  Keychain items. The meter reads such a login as signed out, as it read `~/.claude`'s before profiles. The bundled
-  2.1.321 can't read them either.
+  Keychain items. The meter reads such a login as signed out, as it read `~/.claude`'s before profiles, and so the
+  footer reads `log in`. The bundled 2.1.321 can't read them either.
 
 **The footer and Connect Claude**
 
@@ -2004,3 +2040,11 @@ The company's sign-in profile (The profiles there are; rule 2's pair; Remove; Wh
 `works3` on 2026-12-19 to 20, from local `main` at `bf991dc5`, merged locally into main in `3f40cea9` (2026-12-20)
 and included in 1.1.50. Its design, the calls made building it and its plan's record are in
 [note 821](821-company.two-claude-profiles.md).
+
+A window that has ended since the reading (What Sean decided; Usage readings) was built on `old-readings` on 2026-12-28,
+from local `main` at `12aea6586`, without a plan, with the PR list read again after a merge
+([note 520](520-repo-tab.panel.md)); merged locally into main in `edc91428` and included in 1.1.61.
+
+The footer's `log in` for a sign-in signed out or refused (What Sean decided; Usage readings, in the design and in the
+build rulings) was built on `footer-log-in` on 2026-12-28, from local `main` at `a0e7a1583`, without a plan; merged
+locally into main in `bf8370cf` and included in 1.1.61.

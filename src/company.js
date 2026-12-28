@@ -2,8 +2,9 @@
 // The company file: ~/.config/agentic-works/company.json, written by a company's installer (AGENTIC_WORKS_COMPANY_FILE overrides the
 // path). It names an LLM gateway and the MCP servers the company offers. readCompany validates it whole: any error
 // makes the file invalid, and the error starts with the path of the offending value (mcpServers[1].connect.kind: ...).
-// The exceptions are the optional jira, email, teams, topic, needsYou and skillPack sections and a server's connect.button: a bad value there is dropped
-// with a note (readCompany's notes), and the rest of the file still loads.
+// The exceptions are the optional jira, email, teams, topic, needsYou and skillPack sections, keepSignIns and a
+// server's connect.button, connect.screen and connect.keep: a bad value there is dropped with a note (readCompany's
+// notes), and the rest of the file still loads.
 // This file is copied byte for byte to parts/agents/src/company.js (a part never requires Agentic Works' src/); an Agentic Works test
 // checks the copies match.
 const fs = require('node:fs');
@@ -147,11 +148,35 @@ function register(r, at, home) {
   throw new Invalid(`${at}.type`, 'must be "http" or "stdio"');
 }
 
+// connect.keep: the tool's long-lived sign-in may be kept in VS Code's storage, the file that doneWhen names then
+// holding only the next hour's token (note 140). renew: the company's program that gets that token; from: the tool's
+// first version that lives with such a file, '' when every one does. A bad keep is dropped whole with a note, one
+// with a key it doesn't know too: a mistyped from must not take over the sign-in of a tool too old for it.
+const KEEP_KEYS = ['renew', 'from'];
+const VERSION = /^\d/;
+function keepOf(v, at, out, home, notes) {
+  if (v === undefined || v === null) return null;
+  const drop = (note) => { notes.push(note); return null; };
+  if (!isObject(v)) return drop(`${at}: must be an object; it is ignored`);
+  const other = Object.keys(v).find((k) => !KEEP_KEYS.includes(k));
+  if (other !== undefined) return drop(`${at}.${other}: not one of ${KEEP_KEYS.join(', ')}; keep is ignored`);
+  // the word the design gives Microsoft's sign-in, which the keeper can't renew yet
+  if (v.renew === 'microsoft') return drop(`${at}.renew: this version can't renew Microsoft's sign-in yet; keep is ignored`);
+  const argv = Array.isArray(v.renew) && v.renew.every(isString) ? v.renew.slice() : [];
+  if (argv.length) argv[0] = expand(argv[0], home);
+  if (!argv.length || !path.isAbsolute(argv[0])) return drop(`${at}.renew: must be a command whose program is an absolute path or starts with ~/; keep is ignored`);
+  if (v.from !== undefined && !(isString(v.from) && VERSION.test(v.from))) return drop(`${at}.from: must be a version, such as 1.2.0; keep is ignored`);
+  if (!out.doneWhen) return drop(`${at}: needs doneWhen, whose file is the one kept; it is ignored`);
+  // a relative one would name a different file in every folder a program starts in
+  if (!path.isAbsolute(out.doneWhen.file)) return drop(`${at}: the file of doneWhen must be an absolute path or start with ~/; it is ignored`);
+  return { renew: argv, from: v.from || '' };
+}
+
 function connect(c, at, reg, home, notes) {
   if (c === undefined) c = { kind: 'none' };
   if (!isObject(c)) throw new Invalid(at, 'must be an object');
   if (!KINDS.includes(c.kind)) throw new Invalid(`${at}.kind`, `must be one of ${KINDS.join(', ')}`);
-  const out = { kind: c.kind, args: {}, complete: null, doneWhen: null, check: null, button: '' };
+  const out = { kind: c.kind, args: {}, complete: null, doneWhen: null, check: null, button: '', screen: false, keep: null };
   if (c.kind === 'tokenPage') {
     if (!isHttp(c.page)) throw new Invalid(`${at}.page`, 'must be an http or https URL');
     out.page = c.page;
@@ -188,6 +213,14 @@ function connect(c, at, reg, home, notes) {
     else if (!b || b.length > 40 || /[\u0000-\u001f\u007f]/.test(b)) notes.push(`${at}.button: must be a string of 1 to 40 characters; it is ignored`);
     else out.button = b;
   }
+  // screen: the command's sign-in shows a window on the computer Agentic Works runs on, so a window whose person is at
+  // another one doesn't offer the tool before it is signed in (src/extension.js, note 314)
+  if (c.screen !== undefined && c.screen !== null) {
+    if (typeof c.screen !== 'boolean') notes.push(`${at}.screen: must be true or false; it is ignored`);
+    else if (c.screen && c.kind !== 'command') notes.push(`${at}.screen: only a command row's sign-in shows a window; it is ignored`);
+    else out.screen = c.screen;
+  }
+  out.keep = keepOf(c.keep, `${at}.keep`, out, home, notes);
   return out;
 }
 
@@ -220,7 +253,7 @@ function install(v, at, home) {
 }
 
 const CATALOG = Symbol('skillCatalog');   // in `seen`: a server already marked skillCatalog
-function server(s, i, seen, home, notes) {
+function server(s, i, seen, keepers, home, notes) {
   const at = `mcpServers[${i}]`;
   if (!isObject(s)) throw new Invalid(at, 'must be an object');
   if (!isString(s.id) || !ID.test(s.id)) throw new Invalid(`${at}.id`, 'must be letters, digits, _ or -');
@@ -230,6 +263,14 @@ function server(s, i, seen, home, notes) {
   if (!isString(s.about)) throw new Invalid(`${at}.about`, 'must be a string');
   const reg = register(s.register, `${at}.register`, home);
   const conn = connect(s.connect, `${at}.connect`, reg, home, notes);
+  // one file, one keeper (note 140): of two servers that name it, the first
+  if (conn.keep) {
+    const file = path.resolve(conn.doneWhen.file);
+    if (keepers.has(file)) {
+      notes.push(`${at}.connect.keep: ${keepers.get(file)} keeps that file already; it is ignored`);
+      conn.keep = null;
+    } else keepers.set(file, s.id);
+  }
   if (conn.kind !== 'tokenPage' && JSON.stringify(reg).includes(TOKEN)) {
     throw new Invalid(`${at}.register`, `${TOKEN} may appear only in a tokenPage server's register`);
   }
@@ -251,7 +292,45 @@ function server(s, i, seen, home, notes) {
   if (s.secretFilter !== undefined && typeof s.secretFilter !== 'boolean') throw new Invalid(`${at}.secretFilter`, 'must be true or false');
   if (s.secretFilter === true && reg.type !== 'stdio') throw new Invalid(`${at}.secretFilter`, 'only a server started as a command (stdio) can have the filter');
   return { id: s.id, name: s.name, about: s.about, register: reg, connect: conn, install: install(s.install, `${at}.install`, home), skillCatalog: s.skillCatalog === true,
-    skillList: list, secretFilter: s.secretFilter === true };
+    skillList: list, secretFilter: s.secretFilter === true, codex: codexTabs(s.codex, `${at}.codex`, s.skillCatalog === true, reg, conn, notes) };
+}
+
+// codex: Codex tabs are given this server too, through Agentic Works' bridge (note 823). instructions: what Codex is told
+// it is for, '' for the server's own words. skills: how a skill is got, null for no way: search, the server's tool that
+// finds them, and from, the https address that answers with one's zip or its address, `${name}` standing for its name.
+// The skill catalog only, reached over http with a token from a page. A codex with anything wrong in it, a key it doesn't
+// know too, is dropped whole with a note, and the server stays as it was for Claude.
+const NAME = '${name}';
+const MAX_WORDS = 160;   // Codex shows its model 250 characters, and the last are for how to get a skill
+const TOOL = /^[A-Za-z0-9_.-]{1,128}$/;
+function codexTabs(v, at, isCatalog, reg, conn, notes) {
+  if (v === undefined || v === null) return null;
+  const drop = (note) => { notes.push(note); return null; };
+  if (!isObject(v)) return drop(`${at}: must be an object; it is ignored`);
+  if (!isCatalog) return drop(`${at}: only the skill catalog (skillCatalog: true) may have it; it is ignored`);
+  if (reg.type !== 'http') return drop(`${at}: only an http server may have it; it is ignored`);
+  if (conn.kind !== 'tokenPage') return drop(`${at}: only a server with a token from a page (connect.kind tokenPage) may have it; it is ignored`);
+  const wrong = (key, why) => drop(`${at}.${key}: ${why}; codex is ignored`);
+  const unknown = (o, keys) => Object.keys(o).find((k) => !keys.includes(k));
+  const other = unknown(v, ['instructions', 'skills']);
+  if (other !== undefined) return wrong(other, 'not one of instructions, skills');
+  const out = { instructions: '', skills: null };
+  if (v.instructions !== undefined) {
+    out.instructions = isString(v.instructions) ? v.instructions.trim() : '';
+    if (!out.instructions || out.instructions.length > MAX_WORDS || /[\u0000-\u001f\u007f]/.test(out.instructions)) return wrong('instructions', `must be 1 to ${MAX_WORDS} characters on one line`);
+  }
+  const s = v.skills;
+  if (s === undefined || s === null) return out;
+  if (!isObject(s)) return wrong('skills', 'must be an object');
+  const odd = unknown(s, ['search', 'from']);
+  if (odd !== undefined) return wrong(`skills.${odd}`, 'not one of search, from');
+  if (!isString(s.search) || !TOOL.test(s.search)) return wrong('skills.search', "must be the name of one of the server's tools");
+  if (!isHttps(s.from) || !s.from.includes(NAME)) return wrong('skills.from', `must be an https URL with ${NAME} in it`);
+  if (s.from.includes(TOKEN)) return wrong('skills.from', `${TOKEN} may appear only in headers or env`);
+  // in the host, a skill's name would say who gets the token
+  if (new URL(s.from.split(NAME).join('x')).origin !== new URL(s.from.split(NAME).join('y')).origin) return wrong('skills.from', `${NAME} must come after the host`);
+  out.skills = { search: s.search, from: s.from };
+  return out;
 }
 
 // skillList: where the skill catalog's skills are listed, for the Skills tab's tree (parts/agents): an https address
@@ -334,8 +413,9 @@ function email(e, notes) {
 // sign-ins share (so Microsoft knows the person already). The Get started page's Copy code & open runs it with the page's
 // URL as its last argument and the code in AGENTIC_WORKS_DEVICE_CODE (src/codeCommand.js). rooms: how the names of its
 // meeting rooms start, which goes to the setting teams.calendar.rooms (note 313). timeOff: what the company files days off
-// in, { name, command }: the program that answers for it, checked as codeCommand is, which the Calendar tab's Time off asks
-// (src/timeOff.js, note 314). A bad value is dropped with a note.
+// in, { name, command, page }: the program that answers for it, checked as codeCommand is, which the Calendar tab's Time off
+// asks (src/timeOff.js, note 314); page, optional: its https page for asking, which a window whose person is at another
+// computer opens instead. A bad value is dropped with a note.
 function teams(t, home, notes) {
   if (t === undefined || t === null) return null;
   if (!isObject(t)) { notes.push('teams: must be an object; it is ignored'); return null; }
@@ -355,8 +435,12 @@ function teams(t, home, notes) {
     const name = isObject(t.timeOff) && isString(t.timeOff.name) ? t.timeOff.name.trim() : '';
     if (!name || name.length > 40) notes.push('teams.timeOff: must be an object with a name of 1 to 40 characters and a command; it is ignored');
     else {
-      const command = program(t.timeOff.command, 'teams.timeOff.command');
-      if (command) out.timeOff = { name, command };
+      const command = program(t.timeOff.command, 'teams.timeOff.command'), { page } = t.timeOff;
+      if (command) {
+        out.timeOff = { name, command };
+        if (isHttps(page)) out.timeOff.page = page;
+        else if (page !== undefined && page !== null) notes.push('teams.timeOff.page: must be an https URL; it is ignored');
+      }
     }
   }
   if (t.rooms !== undefined && t.rooms !== null) {
@@ -500,7 +584,8 @@ function icons(v, home, dir, notes) {
 // statusBar: whether the status bar item shows; newTabs: whether a new-tab button shows, per agent; stepsOff: the steps
 // with Not Now that are left out (null: the file says nothing; []: every step shows);
 // activityBar: the activity bar's items, by the installer's names; trimTranscripts: whether a Claude tab trims a big old
-// transcript, to how many days and when over how many MB (note 280), each alone.
+// transcript, to how many days and when over how many MB (note 280), each alone; keepSignIns: whether the long-lived
+// part of the tools' sign-ins is kept in VS Code's storage (note 140).
 const TRIM_LEAST = { days: 7, megabytes: 5 };   // the least of each, as the settings have it
 const STEPS_OFF_ALLOWED = ['email', 'secrets', 'skillPack', 'claude', 'tools', 'codebase'];
 const PART_KEYS = ['agents', 'email', 'jira', 'pullRequests', 'repos', 'teams'];
@@ -543,7 +628,7 @@ function trimTranscripts(v, notes) {
 }
 
 function publishing(data, notes) {
-  const out = { version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: trimTranscripts(data.trimTranscripts, notes) };
+  const out = { version: 0, published: null, parts: {}, statusBar: null, newTabs: {}, stepsOff: null, activityBar: null, trimTranscripts: trimTranscripts(data.trimTranscripts, notes), keepSignIns: null };
   if (data.version !== undefined) {
     if (Number.isInteger(data.version) && data.version >= 0) out.version = data.version;
     else notes.push('version: must be a whole number, 0 or more; it is ignored');
@@ -559,6 +644,10 @@ function publishing(data, notes) {
     else notes.push('statusBar: must be true or false; it is ignored');
   }
   out.newTabs = booleanMap(data.newTabs, NEW_TAB_KEYS, 'newTabs', notes);
+  if (data.keepSignIns !== undefined && data.keepSignIns !== null) {
+    if (typeof data.keepSignIns === 'boolean') out.keepSignIns = data.keepSignIns;
+    else notes.push('keepSignIns: must be true or false; it is ignored');
+  }
   if (data.stepsOff !== undefined) out.stepsOff = nameList(data.stepsOff, STEPS_OFF_ALLOWED, 'stepsOff', notes);
   if (data.activityBar !== undefined && data.activityBar !== null) {
     out.activityBar = nameList(data.activityBar, ACTIVITY_BAR_ITEMS, 'activityBar', notes);
@@ -598,8 +687,8 @@ function validate(data, home, notes = [], dir = home) {
   if (data.gateway !== undefined && data.gateway !== null) company.gateway = gateway(data.gateway, home);
   if (data.mcpServers !== undefined) {
     if (!Array.isArray(data.mcpServers)) throw new Invalid('mcpServers', 'must be an array');
-    const seen = new Set();
-    company.mcpServers = data.mcpServers.map((s, i) => server(s, i, seen, home, notes));
+    const seen = new Set(), keepers = new Map();   // keepers: a kept sign-in's file, and the server that keeps it
+    company.mcpServers = data.mcpServers.map((s, i) => server(s, i, seen, keepers, home, notes));
   }
   if (data.skills !== undefined) company.skills = skills(data.skills, home, dir, notes);
   if (data.hooks !== undefined) company.hooks = hooks(data.hooks, home, dir);

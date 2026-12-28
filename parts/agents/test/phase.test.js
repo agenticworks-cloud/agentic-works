@@ -82,6 +82,12 @@ assert.deepStrictEqual(parseLedger(LEDGER), { plan: 'docs/superpowers/plans/2026
 assert.deepStrictEqual(parseLedger(LEDGER.split('\n').slice(1).join('\n')), { plan: null, done: 4 }, 'no first line: the count, but no plan');
 assert.deepStrictEqual(parseLedger('# SDD ledger - plan: /abs/plan.md\r\nTask 1: complete\r\n'), { plan: '/abs/plan.md', done: 1 }, 'an absolute plan, CRLF, a plain hyphen');
 assert.deepStrictEqual(parseLedger(''), { plan: null, done: 0 });
+// a finished task as sessions write it: a line of its own, or an item of a list, in bold or not (Sean, 2026-12-28: "it says build 0/15")
+const doneIn = (...lines) => parseLedger(lines.join('\n')).done;
+for (const line of ['- Task 1: complete (commits a..b, review clean)', '* Task 1: complete', '+ Task 1: complete', '-  Task 1: complete', '  - Task 1: complete', '- **Task 1: complete** (a..b)', '- **Task 1:** complete', '- **Task 1**: complete', '* **Task 1: complete**', '**Task 1: complete**']) assert.strictEqual(doneIn(line), 1, line);
+assert.strictEqual(doneIn('- Task 1: complete', '  - minor (deferred): x', 'Task 1: complete', '- **Task 1: complete**', '- Task 2: complete', '- Task 12: complete'), 3, 'each number once, however it is written');
+// what else a list says of a task doesn't finish it: what its agent reported, a fix round, a ruling, a box to tick
+for (const line of ['- Task 1: DONE at eca6df3; review dispatched', '- Task 1: BASE eca6df3; implementer x', '- Task 1: fix round 1/5 (2 addressed, 0 open)', '- Ruling: Task 1: complete once 3 is', '- [ ] Task 1: complete the table', '-Task 1: complete', '- Subtask 1: complete']) assert.strictEqual(doneIn(line), 0, line);
 const PLAN = ['# Plan', '### Task 1: one', 'text ### Task 9: not a heading', '### Task 2: two', '#### Task 3: too deep', '### Task 3: three', '### Tasks: no number'].join('\n');
 assert.strictEqual(planTasks(PLAN), 3, "'### Task <N>:' headings");
 assert.strictEqual(planTasks(''), 0);

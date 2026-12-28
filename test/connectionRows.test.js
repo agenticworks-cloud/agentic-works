@@ -174,6 +174,22 @@ test('the details', () => {
   assert.strictEqual(stopped.github, 'The Pull Requests list. Repos\' GitHub rows.');
 });
 
+test("a part whose token file is kept in VS Code's storage: its details end with that, and no other row's have it (note 140)", () => {
+  const KEPT = "Kept in VS Code's storage; the file has the next hour's token at most.", OTHER = '/home/lee/.acme-docs-token.json';
+  const tools = [{ id: 'acmeDocs', name: 'Acme Docs', state: 'connected', doneWhen: null }, { id: 'acme365', name: 'Acme 365', state: 'connected', doneWhen: { file: FILE } }];
+  const kept = (over) => rowsOf({ company: ACME, tools, tokenFiles: { jira: FILE }, keptFiles: [FILE], ...over })
+    .filter((r) => 'kept' in r.details).map((r) => [r.id, r.details.kept]);
+  assert.deepStrictEqual(kept(), [['jira', KEPT]]);
+  assert.deepStrictEqual(kept({ keptFiles: [OTHER, '/home/lee/../lee/.acme-365-token.json'] }), [['jira', KEPT]]);
+  assert.deepStrictEqual(kept({ tokenFiles: { teams: FILE, jira: FILE } }), [['teams', KEPT], ['jira', KEPT]]);
+  // two parts with a file each, and one of the two is kept
+  const both = { tools: [{ ...tools[0], doneWhen: { file: OTHER } }, tools[1]], tokenFiles: { teams: OTHER, jira: FILE } };
+  for (const [file, id] of [[OTHER, 'teams'], [FILE, 'jira']]) assert.deepStrictEqual(kept({ ...both, keptFiles: [file] }), [[id, KEPT]]);
+  assert.deepStrictEqual(Object.keys(one('jira', { tools, tokenFiles: { jira: FILE }, keptFiles: [FILE] }).details), ['now', 'why', 'stopped', 'does', 'kept']);
+  // not kept, another file, a part with no token file, and one whose file no tool writes
+  for (const over of [{ keptFiles: [] }, { keptFiles: undefined }, { keptFiles: [OTHER] }, { tokenFiles: {} }, { tools: [] }]) assert.deepStrictEqual(kept(over), [], JSON.stringify(over));
+});
+
 test("a row says what it stopped only when it isn't connected and isn't unchecked (R34)", () => {
   const stopped = (id, over) => one(id, over).details.stopped;
   const TEAMS = "The Teams view's chats and channels.";

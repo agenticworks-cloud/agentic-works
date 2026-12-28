@@ -58,6 +58,8 @@ const SIGN_IN_DOES = "Runs Claude Code's sign-in for this profile, in a terminal
 const NAME_ICON_DOES = "Opens this profile's name and icon, to change them.";
 const LABELLED_DOES = "Opens this profile's name, icon and label, to change them.";   // a Claude sign-in's (note 232)
 const CHANGE_DOES = "Opens this profile's form, to change it and check it.";
+// a part's own sign-in (note 140): after the service has refused it, its file has no token
+const KEPT = "Kept in VS Code's storage; the file has the next hour's token at most.";
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isProfile = (id) => typeof id === 'string' && id.startsWith(PROFILE);
@@ -272,11 +274,12 @@ function pageGroups(rows, answer) {
 /**
  * The page's rows, in Get started's order, for the rows `shown`. `answers` maps a part id to its answer as the host got
  * it: { rows }, { error: 'notRunning' } or { error: 'timeout' }, or { rows: [], pending: true } while it hasn't answered
- * yet (rows are cleaned here). `tools` are the Tools rows, `tokenFiles` the parts' signIn.tokenFile. Claude's place holds
- * Agents' profile rows when it answers them, and Codex's place then goes (note 230). The one row with Connect Claude's
- * control is marked here (connectClaude), for the page and the host's gate alike.
+ * yet (rows are cleaned here). `tools` are the Tools rows, `tokenFiles` the parts' signIn.tokenFile, and `keptFiles`
+ * the tools' files whose sign-in is in VS Code's storage: the row of a part that reads one says so (note 140). Claude's
+ * place holds Agents' profile rows when it answers them, and Codex's place then goes (note 230). The one row with
+ * Connect Claude's control is marked here (connectClaude), for the page and the host's gate alike.
  */
-function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, companyFile = null, now }) {
+function pageRows({ company, shown, titles = {}, answers = {}, tools = [], tokenFiles = {}, keptFiles = [], companyFile = null, now }) {
   const clean = {};
   for (const [part, a] of Object.entries(answers || {})) {
     clean[part] = isObject(a) && Array.isArray(a.rows) ? { ...cleanAnswer(a, now), pending: a.pending === true } : { error: isObject(a) && a.error === 'timeout' ? 'timeout' : 'notRunning' };
@@ -336,7 +339,8 @@ function pageRows({ company, shown, titles = {}, answers = {}, tools = [], token
     const does = id === 'teams' && tool
       ? `Refreshes Teams, then runs ${tool.name}'s sign-in if Teams is still signed out. Teams comes back once it has written its file.`
       : id === 'jira' && tool ? `Refreshes Jira, then runs ${tool.name}'s sign-in if Jira is still signed out.` : DOES[id];
-    return pageRow(id, names[id], v, { does }, tool);
+    const isKept = tool && keptFiles.some((f) => sameFile(f, tool.doneWhen.file));
+    return pageRow(id, names[id], v, { does, ...(isKept && { kept: KEPT }) }, tool);
   };
 
   // a profile's row (note 230): its own name, its way's state as Agents says it, and what it stopped, else its vendor's

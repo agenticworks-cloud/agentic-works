@@ -166,6 +166,14 @@ test('the row picked is open, and its details show', () => {
   assert.strictEqual(q.details().querySelector('.detailsTitle').textContent, 'Connect Acme AI Gateway', 'else the first row');
 });
 
+test('where a sign-in is kept shows under Its sign-in, the last of the details (note 140)', () => {
+  const p = page();
+  p.state(stateOf({ rows: rowsOf(ANSWERS, { tokenFiles: { jira: FILE }, keptFiles: [FILE] }), pick: 'jira' }));
+  const texts = (tag) => [...p.details().querySelectorAll(`.detailsText ${tag}`)].map((e) => e.textContent);
+  assert.deepStrictEqual(texts('h3'), ['Now', 'What Sign In does', 'Its sign-in']);
+  assert.strictEqual(texts('p').pop(), "Kept in VS Code's storage; the file has the next hour's token at most.");
+});
+
 test("What it stopped shows only for a row that isn't connected and isn't unchecked (R34)", () => {
   const labels = (answers, pick, over) => {
     const p = page();

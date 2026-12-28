@@ -17,6 +17,7 @@ const company = {
   statusBar: false, newTabs: { claude: true, codex: false }, stepsOff: ['a', 'b'],
   trimTranscripts: { enabled: true, days: 14, megabytes: 50 },
   teams: { rooms: 'Room-' },
+  keepSignIns: true,
 };
 const empty = () => ({ chosen: {}, written: {} });
 // a record; one of an install names the User folder of its VS Code, the one all shared before names none
@@ -29,7 +30,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   // the tracked keys and their company values
   assert.deepStrictEqual(Object.keys(TRACKED).sort(), ['activityBar',
     'agenticWorks.agents.claudeTabButton', 'agenticWorks.agents.codexTabButton', 'agenticWorks.agents.enabled',
-    'agenticWorks.email.enabled', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.jira.enabled',
+    'agenticWorks.email.enabled', 'agenticWorks.getStarted.stepsOff', 'agenticWorks.jira.enabled', 'agenticWorks.keepSignIns',
     'agenticWorks.pullRequests.enabled', REPOS, 'agenticWorks.teams.enabled',
     'agents.trimTranscripts.days', 'agents.trimTranscripts.enabled', 'agents.trimTranscripts.megabytes', 'teams.calendar.rooms', 'workbench.statusBar.visible']);
   assert.strictEqual(companyValue(company, REPOS), false);
@@ -48,6 +49,12 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
   assert.deepStrictEqual(trims({ enabled: 1, days: 6, megabytes: 4 }), [undefined, undefined, undefined]);
   assert.deepStrictEqual(trims({ days: '14', megabytes: null }), [undefined, undefined, undefined]);
   assert.deepStrictEqual(trims(undefined), [undefined, undefined, undefined]);
+
+  // the company turns keeping sign-ins on (note 140)
+  assert.strictEqual(companyValue({ keepSignIns: true }, 'agenticWorks.keepSignIns'), true);
+  assert.strictEqual(companyValue({ keepSignIns: false }, 'agenticWorks.keepSignIns'), false);
+  assert.strictEqual(companyValue({ keepSignIns: null }, 'agenticWorks.keepSignIns'), undefined);
+  assert.deepStrictEqual(companyField('agenticWorks.keepSignIns'), ['keepSignIns']);
 
   // companyField, the other way: each tracked setting's place in the company file, read back by companyValue
   assert.deepStrictEqual(companyField(REPOS), ['parts', 'repos']);
@@ -300,7 +307,7 @@ const apply = async (data, c, by) => { await applyCompany((change) => change(dat
     'agenticWorks.agents.claudeTabButton': true, 'agenticWorks.agents.enabled': true, 'agenticWorks.email.enabled': true,
     'agents.trimTranscripts.enabled': true, 'agents.trimTranscripts.days': 14, 'agents.trimTranscripts.megabytes': 50, 'teams.calendar.rooms': 'Room-',
     'agenticWorks.jira.enabled': true, 'agenticWorks.pullRequests.enabled': true, 'agenticWorks.teams.enabled': true,
-    'agenticWorks.getStarted.stepsOff': [] };
+    'agenticWorks.getStarted.stepsOff': [], 'agenticWorks.keepSignIns': true };
   d = await apply(empty(), company, {
     current: (k) => values[k],
     update: async (k, v) => { calls.push([k, v]); } });

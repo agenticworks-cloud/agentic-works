@@ -4,6 +4,7 @@
 // ({ name, ask(question) }); with none there is nothing here. The one thing written to Microsoft is his own "Out of
 // office" entry, when he left its box ticked. No vscode here.
 const { wallClock } = require('./newMeeting');
+const { isoOf, inWords } = require('./days');
 
 const PLACE_KEY = 'chirp.timeOff.place', DAYS_KEY = 'chirp.timeOff.days', BLOCKS_KEY = 'chirp.timeOff.blocks', TYPE_KEY = 'chirp.timeOff.type';
 const LOOK_MS = 30 * 60000;    // how old what is shown gets before it is read again, with the tab in view
@@ -13,9 +14,6 @@ const e = encodeURIComponent;
 
 const str = (x) => typeof x === 'string';
 const list = (x) => (Array.isArray(x) ? x : []);
-const pad2 = (n) => String(n).padStart(2, '0');
-const isoOf = (t) => { const x = new Date(t); return `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`; };
-const inWords = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const dayAfter = (iso, n = 1) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10), dayBefore = (iso) => dayAfter(iso, -1);
 
 /** The program's answers, each taken only as far as it is well formed. */
@@ -62,17 +60,22 @@ async function block(g, { id, from, to, start, end, zone }) {
 }
 
 /**
- * @param o.program()     { name, ask(question) }, or undefined: the company names none
+ * @param o.program()     { name, page, ask(question) }, or undefined: the company names none. page: only in a window whose
+ *                        person is at another computer, out of sight of the program's own windows: the company's page for
+ *                        asking, which Time off opens there. No sign-in is asked for then
  * @param o.state         a memento: the location picked, the days off last read, his entries in Outlook
  * @param o.graph         graph.js's, for the entry in Outlook
  * @param o.canBlock()    this sign-in can write to his calendar
  * @param o.me()          the id of the Microsoft account signed in, once it is known: an entry is in one account's calendar
  * @param o.ask(text, detail, yes)  a question over everything; whether he chose `yes`
  * @param o.offer(text, button)     a notice with a button; whether he chose it
- * @param o.info(text), o.warn(text), o.openOutside(url)
+ * @param o.info(text, button?)     a notice, with a button or none; whether he chose it
+ * @param o.warn(text), o.openOutside(url)
+ * @param o.openDay(day)  the calendar at that day
  * @param o.changed()     his calendar in Outlook changed: read it again
+ * @param o.news          timeOffNews.js's: what waits, and what came of it
  */
-function createTimeOff({ program, state, graph: g, canBlock, me = () => null, ask, offer, info, warn, openOutside, changed, now = Date.now, log = () => {} }) {
+function createTimeOff({ program, state, graph: g, canBlock, me = () => null, ask, offer, info, warn, openOutside, openDay, changed, news = null, now = Date.now, log = () => {} }) {
   let post = null;             // to the tab's page, once it has said it is there
   let holidays = [], connect = false, note = '', busy = '', types = null, looked = 0, looking = null;
   let requests = requestsIn({ requests: state.get(DAYS_KEY) });
@@ -82,10 +85,22 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
   const elsewhere = (b) => !!b.who && b.who !== me();   // in another account's calendar, or that isn't known yet
   const say = (m) => { if (post) post(m); };
 
+  // those already waiting when this window starts: from before there were records, for one
+  if (news) { const known = new Set(news.records().map((r) => r.id)); for (const r of requests) if (r.status === 'pending' && !known.has(r.id)) news.filed(r); }
+  /** What a list read in another window, or with this tab closed, said of the requests: approved, or refused, which stays
+   *  on its day until he drops it. */
+  function heard() {
+    if (!news) return;
+    const all = news.records(), refused = all.filter((r) => r.state === 'refused'), ok = new Set(all.filter((r) => r.state === 'approved').map((r) => r.id));
+    requests = [...requests.filter((r) => r.status !== 'refused' && !refused.some((x) => x.id === r.id)).map((r) => (r.status === 'pending' && ok.has(r.id) ? { ...r, status: 'approved', said: '' } : r)),
+      ...refused.map(({ id, type, from, to, hours }) => ({ id, type, from, to, hours, status: 'refused', said: '' }))];
+  }
+
   function send() {
     const p = program();
-    say(!p ? { type: 'timeOff', name: null } : { type: 'timeOff', name: p.name, place: state.get(PLACE_KEY) || '', holidays: holidays.map(({ url, ...y }) => ({ ...y, link: !!url })),
-      requests, cancelling: [...cancelling], connect, note, busy, canBlock: canBlock(), lastType: state.get(TYPE_KEY) || '' });
+    heard();
+    say(!p ? { type: 'timeOff', name: null } : { type: 'timeOff', name: p.name, page: !!p.page, place: state.get(PLACE_KEY) || '', holidays: holidays.map(({ url, ...y }) => ({ ...y, link: !!url })),
+      requests, cancelling: [...cancelling], connect: connect && !p.page, note, busy, canBlock: canBlock(), lastType: state.get(TYPE_KEY) || '' });
   }
 
   /** One question; what a refusal says of the sign-in is taken here, and the rest is the caller's. */
@@ -102,15 +117,16 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
     if (!a.ok) { note = a.signIn ? '' : `Couldn't refresh your days off: ${a.error}`; return false; }
     note = ''; requests = requestsIn(a);
     await state.update(DAYS_KEY, requests);
+    if (news) news.took(requests, new Set(list(a.requests).filter((r) => r && str(r.id)).map((r) => r.id)));
     missing().catch(log);
     return true;
   }
 
   /** What is kept on this computer at once, then what the program reads: his days off, and holidays not looked for today. */
   async function read(all) {
-    const k = await question({ ask: 'kept' });
+    const { page } = program(), k = await question({ ask: 'kept' });
     if (k.ok) { holidays = holidaysIn(k); connect = k.signedIn === false; }
-    if (!k.ok) note = k.error;
+    if (!k.ok) note = page ? '' : k.error;   // with a page to open, a program that isn't there is nothing to him
     if (!k.ok || connect) return;
     busy = 'Refreshing days off…'; send();
     const got = await readRequests();
@@ -129,11 +145,27 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
     return looking;
   }
 
+  /** With the calendar closed and a request waiting (timeOffNews.js): the list alone. A sign-in that ran out is said once;
+   *  nothing opens by itself. */
+  function check() {
+    const p = program();
+    if (!p || looking) return looking || Promise.resolve();
+    looking = (async () => {
+      const k = await question({ ask: 'kept' });
+      if (k.ok) { holidays = holidaysIn(k); connect = k.signedIn === false; }
+      if (k.ok && !connect) await readRequests();
+    })().catch(log).then(() => { looking = null; send(); });
+    return looking.then(() => {
+      if (!connect || p.page || !news || !news.signInWanted()) return;
+      offer(`You aren't signed in to ${p.name}, so you can't be told what comes of your time off.`, `Connect ${p.name}`).then((yes) => (yes ? signIn() : undefined)).catch(log);
+    });
+  }
+
   /** An entry of his in Outlook whose request is gone without him cancelling it here: rejected, or cancelled elsewhere. */
   async function missing() {
     const today = isoOf(now());
     for (const [id, b] of Object.entries(blocks())) {
-      if (requests.some((r) => r.id === id) || now() - b.at < SETTLE_MS || elsewhere(b)) continue;
+      if (requests.some((r) => r.id === id && r.status !== 'refused') || now() - b.at < SETTLE_MS || elsewhere(b)) continue;
       await setBlock(id, null);   // asked about once
       if (b.to < today) continue;
       if (await offer(`Your request for ${b.from === b.to ? inWords(b.from) : `${inWords(b.from)} to ${inWords(b.to)}`} was rejected or cancelled, and Outlook still shows you as out of office then.`, 'Remove from Outlook')) await unblock(b);
@@ -166,8 +198,10 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
     say({ type: 'timeOffFiled', n: m.n });
     const id = str(a.id) ? a.id : '';
     if (id) requests = [...requests.filter((r) => r.id !== id), { id, type: q.type, from: q.from, to: q.to, status: 'pending', said: '', hours: q.hours ? Number(q.hours) : null }];
+    if (id && news) news.filed(requests.at(-1));
     send();
-    info(str(a.done) && a.done ? a.done : 'Filed.');
+    // short: a notice shows one line, and the program's own words can be longer. Not waited for: it can stay up
+    Promise.resolve(info("Filed, waiting for approval. You'll be told.", 'Open Calendar')).then((yes) => (yes ? openDay(q.from) : undefined)).catch(log);
     await state.update(TYPE_KEY, q.type);
     if (m.block) {
       try {
@@ -183,7 +217,7 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
   /** Taken back only after his yes to the program's own line, over everything. */
   async function cancel(id) {
     const r = requests.find((x) => x.id === id);
-    if (!r || cancelling.has(id)) return;
+    if (!r || r.status === 'refused' || cancelling.has(id)) return;
     cancelling.add(id); send();
     try {
       const q = { ask: 'cancel', id, from: r.from, to: r.to }, a = await question(q);
@@ -192,6 +226,7 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
       const done = await question({ ...q, confirm: a.line });
       if (!done.ok) { warn(done.error); if (!done.signIn) await readRequests(); return; }
       requests = requests.filter((x) => x.id !== id);
+      if (news) news.cancelled(r);
       const b = blocks()[id];
       if (b) { await setBlock(id, null); await unblock(b); }
       info(str(done.done) && done.done ? done.done : 'Cancelled.');
@@ -218,6 +253,8 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
 
   const RUN = {
     timeOffTypes: sendTypes, timeOffReview: review, timeOffSubmit: submit, timeOffCancel: (m) => cancel(String(m.id)), timeOffConnect: signIn,
+    timeOffPage: () => { const { page } = program(); return page ? openOutside(page) : undefined; },
+    timeOffDrop: (m) => { if (news) news.drop(String(m.id)); send(); },
     timeOffPlace: async (m) => { await state.update(PLACE_KEY, str(m.place) ? m.place : ''); send(); },
     holidayDocument: (m) => { const y = holidays.find((x) => x.year === m.year); return y && y.url ? openOutside(y.url) : undefined; },
   };
@@ -226,11 +263,11 @@ function createTimeOff({ program, state, graph: g, canBlock, me = () => null, as
     /** The tab's page is there: what is known now. */
     attach(to) { post = to; send(); },
     detach() { post = null; },
-    look, send,
+    look, send, check,
     /** A message of the page's; false: not one of these. */
     receive(m) { return Object.hasOwn(RUN, m.type) ? (program() ? RUN[m.type](m) : undefined) : false; },
     /** One of his own entries that the day off it stands for is drawn in place of. */
-    covers: (eventId) => Object.entries(blocks()).some(([id, b]) => b.event === eventId && b.allDay && requests.some((r) => r.id === id)),
+    covers: (eventId) => Object.entries(blocks()).some(([id, b]) => b.event === eventId && b.allDay && requests.some((r) => r.id === id && r.status !== 'refused')),
     /** One of his own entries, which needs no reminder. */
     isBlock: (eventId) => Object.values(blocks()).some((b) => b.event === eventId),
   };

@@ -60,6 +60,10 @@ function signInEnv(claudeDir) {
   env.CLAUDE_CONFIG_DIR = folderKey(claudeDir) ? claudeDir : typeof inherited === 'string' ? inherited : null;
   return Object.assign(env, SIGN_IN_SETS);
 }
+/** What tells a login from the next: when its access token runs out. Undefined when that isn't known, or none is there. */
+const loginMark = (meter) => (meter.readCredentials() || {}).expiresAt;
+/** Why a sign-in has no new reading: a login refused stays refused, whatever failed since, until another is there (usageShare). */
+const errorOf = (r) => (r.error && r.refused && !(r.mark && r.mark !== r.refused) ? 'token-expired' : r.error || null);
 /** A reading as the file shares it, taken into a window's own (the window's, or a folder's): what it shows and waits by. */
 function adopt(r, s) {
   if (s.limits) {
@@ -69,6 +73,7 @@ function adopt(r, s) {
     r.limits = s.limits; r.fetchedAt = fetchedAt;
   }
   if ('error' in s) r.error = s.error || null;
+  if ((s.refused || null) !== r.refused) { r.refused = s.refused || null; r.mark = null; }   // refused, until a look at the login says it is another (askShared)
   r.backoffUntil = s.backoffUntil || 0; r.backoffMs = s.backoffMs || 0;
   // each answer's time once: this window's own is by its own clock (askShared), and the file read again leaves it so
   if (s.answeredAt && s.answeredAt !== r.answeredAt) { r.answeredAt = s.answeredAt; r.polledAt = s.answeredAt; }
@@ -94,6 +99,8 @@ class MeterHost {
     this.answeredAt = null;
     this.cost = null;
     this.error = null;
+    this.refused = null;               // the login the usage endpoint refused, and the one there when last looked at (loginMark, errorOf)
+    this.mark = null;
     this.mode = 'subscription';
     this.backoffUntil = 0;             // no request to the usage endpoint before this time
     this.backoffMs = 0;
@@ -149,6 +156,7 @@ class MeterHost {
     const file = this.shareFile(folder), now = Date.now(), shared = r.unshared ? this.sharedOf(r) : Share.read(file);
     if (since === undefined) since = now;
     if (!r.unshared) adopt(r, shared);
+    if (r.refused) r.mark = loginMark(r.meter);   // whether it is there still, also where nothing may be asked yet
     // forced: unless an ask begun at or after `since` (the Refresh, the login written), by any window, has answered it
     force = force && !(shared.askedAt >= since && shared.answeredAt >= shared.askedAt);
     if (!Share.due(shared, { now, every: this.num('pollMinutes', 5) * 60000, force })) return null;
@@ -161,15 +169,16 @@ class MeterHost {
     r.unshared = !!held.unshared;   // each claim says it afresh: a passing hiccup does not keep the window out for good
     const put = (s) => { try { Share.write(file, Object.assign(s, { folder: folderKey(folder) })); } catch (_) { /* not writable: this window's alone */ } };
     put(Object.assign(Share.read(file), { askedAt: now }));
+    const login = loginMark(r.meter);
     const asking = r.asking = r.meter.fetchUsage().then((answer) => {
-      const s = Share.answered(held.unshared ? Object.assign(this.sharedOf(r), { askedAt: now }) : Share.read(file), answer || { limits: null, error: 'bad-response' }, Date.now());
+      const s = Share.answered(held.unshared ? Object.assign(this.sharedOf(r), { askedAt: now }) : Share.read(file), Object.assign({ login }, answer || { limits: null, error: 'bad-response' }), Date.now());
       put(s); adopt(r, s);
       r.polledAt = this.now();
     }, () => { /* left as it was */ }).finally(() => { held.release(); if (r.asking === asking) r.asking = null; });
     return asking;
   }
   /** A window's own reading as the file would hold it, for a folder that cannot be written. */
-  sharedOf(r) { return { limits: r.limits, fetchedAt: r.fetchedAt, error: r.error, backoffMs: r.backoffMs, backoffUntil: r.backoffUntil }; }
+  sharedOf(r) { return { limits: r.limits, fetchedAt: r.fetchedAt, error: r.error, refused: r.refused, backoffMs: r.backoffMs, backoffUntil: r.backoffUntil }; }
   /** Another window wrote a reading: take in the readings this window shows, and tell the pages (debounced). */
   shareChanged() {
     clearTimeout(this.shareDebounce);
@@ -200,7 +209,7 @@ class MeterHost {
   state() {
     const api = this.meter.bedrockConfigured();
     return summarize(
-      { mode: this.mode, backend: api ? 'api' : 'subscription', apiCredentials: api ? this.meter.awsCredentialsPresent() : true, limits: this.limits, cost: this.cost, error: this.error, fetchedAt: this.fetchedAt, retryAt: this.backoffUntil || null },
+      { mode: this.mode, backend: api ? 'api' : 'subscription', apiCredentials: api ? this.meter.awsCredentialsPresent() : true, limits: this.limits, cost: this.cost, error: this.mode === 'cost' ? this.error : errorOf(this), fetchedAt: this.fetchedAt, retryAt: this.backoffUntil || null },
       this.shown());
   }
 
@@ -212,7 +221,7 @@ class MeterHost {
    */
   usageOf(folder) {
     const r = this.ownReading(folder) ? this.readings.get(folder) || {} : this;
-    return { limits: r.limits || null, error: r.error || null, fetchedAt: r.fetchedAt || null, askedAt: r.askedAt || null, polledAt: r.polledAt || null, retryAt: r.backoffUntil || null };
+    return { limits: r.limits || null, error: errorOf(r), fetchedAt: r.fetchedAt || null, askedAt: r.askedAt || null, polledAt: r.polledAt || null, retryAt: r.backoffUntil || null };
   }
   /** A sign-in's reading (usageOf) as the footer draws it: its subscription's limits, or why there are none. */
   usageState(folder) {
@@ -224,7 +233,7 @@ class MeterHost {
   /** A folder's reading, as the file every window shares has it when first wanted; its meter reads that folder's login (~/.claude's: the window's meter). */
   readingOf(folder) {
     let r = this.readings.get(folder);
-    if (!r) { this.readings.set(folder, r = { meter: folderKey(folder) ? createMeter({ claudeDir: folder }) : this.meter, limits: null, error: null, fetchedAt: null, askedAt: null, polledAt: null, answeredAt: null, backoffUntil: 0, backoffMs: 0, asking: null }); adopt(r, Share.read(this.shareFile(folder))); }
+    if (!r) { this.readings.set(folder, r = { meter: folderKey(folder) ? createMeter({ claudeDir: folder }) : this.meter, limits: null, error: null, refused: null, mark: null, fetchedAt: null, askedAt: null, polledAt: null, answeredAt: null, backoffUntil: 0, backoffMs: 0, asking: null }); adopt(r, Share.read(this.shareFile(folder))); }
     return r;
   }
   /**
@@ -272,17 +281,40 @@ class MeterHost {
    */
   turnEnded() {}
   /**
-   * The login in `folder`, one whose reading is its own, has changed: one landed (watchSignIn), or one refused was signed
-   * out (judgeLanded). Its reading is asked at once, however fresh the shared one, as it was the old login's, and whether
-   * or not a tab is on it: its row on the Connections page goes by it too (signInState). One out already was asked with
-   * the login before, so this one follows it, rather than being joined to it. Not inside a refusal's wait; the pages are
-   * told when it comes.
+   * The login in `folder` (none given: ~/.claude) has changed: one landed (watchSignIn), or one refused was signed out
+   * (judgeLanded). Its reading is asked at once, however fresh the shared one, as it was the old login's, and whether or
+   * not a tab is on it: its row on the Connections page goes by it too (signInState). One out already was asked with the
+   * login before, so this one follows it, rather than being joined to it. Not inside a refusal's wait; the pages are told
+   * when it comes, or at once when none is asked for: the login refused is there no more. On Linux ~/.claude's file tells
+   * of its login too (start), so an ask begun since it was written will do; on macOS, where the login is in the Keychain,
+   * nothing else does.
    */
   loginChanged(folder) {
-    if (this.disposed || !folder || !this.ownReading(folder)) return;
-    const ask = () => { const asked = this.askFolder(folder, { force: true }); if (asked) asked.then(() => this.emit('poll')); };
-    const r = this.readingOf(folder);
+    if (this.disposed) return;
+    const own = this.ownReading(folder), dir = own ? folder || this.meter.claudeDir : '', r = own ? this.readingOf(dir) : this;
+    const ask = () => {
+      const asked = this.askShared(r, dir, { force: true, since: folderKey(folder) ? undefined : this.loginWritten() });
+      if (asked) asked.then(() => this.emit('poll')); else this.emit('poll');
+    };
     if (r.asking) r.asking.then(ask); else ask();
+  }
+  /**
+   * Whether `folder` (none given: ~/.claude) has a login since its footer said Log In, other than the one refused: made in
+   * a terminal, say, which nothing tells of on macOS, nor in a folder of its own. Its reading is then to be asked for
+   * (loginChanged), rather than a second sign-in opened.
+   */
+  signedInSince(folder) {
+    if (this.usageState(folder).action !== 'login') return false;
+    const r = this.ownReading(folder) ? this.readings.get(folder) : this, c = this.credentialsOf(folder);
+    return !!c && (errorOf(r) !== 'token-expired' || (!!r.refused && c.expiresAt !== r.refused));
+  }
+  /**
+   * When ~/.claude's login was last written, as its file says: an ask begun after that has it. Undefined with no login in
+   * the file, whose date then says nothing of one: on macOS it may hold the tools' sign-ins alone.
+   */
+  loginWritten() {
+    const file = path.join(this.meter.claudeDir, '.credentials.json');
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')).claudeAiOauth ? fs.statSync(file).mtimeMs : undefined; } catch (_) { return undefined; }
   }
 
   /**
@@ -502,8 +534,7 @@ class MeterHost {
       this.signInsEnded.set(s.dir, why);
       finish(ok);
       this.signInOpened(s.dir, '');
-      // a login landed in a folder of its own: its reading, asked now (~/.claude's is the window's poll's, as its file changes)
-      if (ok) this.loginChanged(claudeDir);
+      if (ok) this.loginChanged(claudeDir);   // a login landed: its reading, asked now
     };
     const timer = unref(setInterval(() => { if (landed()) s.end(true); else if (Date.now() - t0 >= LOGIN_WAIT_MS) s.end(false); }, this.loginPollMs));
     const closed = vscode.window.onDidCloseTerminal((t) => { if (t === terminal) s.end(landed()); });   // a last look, for a login made as it closed

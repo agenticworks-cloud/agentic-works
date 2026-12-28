@@ -579,16 +579,17 @@ three named here still go by command.
 ### Settings, from the explorer
 
 The Perch view is an explorer (Sessions, Skills, Rules, MCP, Agents, Commands). Agentic Works adds a way to its settings
-there *(Sean)*:
+there *(Sean)*: a **gear** in the view's title bar. It runs `agenticWorks.openSettings`, which opens VS Code's Settings
+filtered to Agentic Works (`@ext:agenticworks.agentic-works`): the parts' on/off switches first, then every part's own
+settings (`agents.*`, `email.*`, `jira.*`, `pullRequests.*`, `repos.*`, `teams.*`). *(the filter and placement: my
+call)*
 
-- a **gear** in the view's title bar, and a **Settings** row at the end of the explorer's sections;
-- both run `agenticWorks.openSettings`, which opens VS Code's Settings filtered to Agentic Works
-  (`@ext:agenticworks.agentic-works`): the
-  parts' on/off switches first, then every part's own settings (`agents.*`, `email.*`, `jira.*`, `pullRequests.*`,
-  `repos.*`, `teams.*`). *(the filter and placement: my call)*
+The gear belongs to Agentic Works, not to the Perch part, so it stays even if Perch's tabs are the only part switched
+on; if the Perch part is off, the same command is in the Command Palette as **Agentic Works: Settings**.
 
-The gear and the row belong to Agentic Works, not to the Perch part, so they stay even if Perch's tabs are the only
-part switched on; if the Perch part is off, the same command is in the Command Palette as **Agentic Works: Settings**.
+At first there was a **Settings** row too, at the end of the explorer whatever tab showed. It is gone since 2026-12-26,
+on works8, merged locally into main in `34fff687` and included in 1.1.61: "we don't need anohter settings there, as the
+header of the sidarbar contains the gear icon which is the settings" *(Sean)*.
 
 ### Installers that set up the four today
 
@@ -802,8 +803,8 @@ The import:
   not lost. Agentic Works clears every `agenticWorks.<id>.failed` as it starts and sets it for a part that fails; switching a
   part off or on, and closing the window, set no key. *(final review, Ruling 10)*
 - Agentic Works' own contributions (the `agenticWorks.openSettings` command and its gear on the Perch view's title) live in
-  `agentic-works.contributes.json`, merged by the manifest build. The **Settings** row is in the Perch part's page and
-  runs the command; in a standalone Perch the row does nothing visible.
+  `agentic-works.contributes.json`, merged by the manifest build. *(The **Settings** row that ran the command from the
+  Perch part's page is gone: [Settings, from the explorer](#settings-from-the-explorer).)*
 - `make deps / test / test-live / manifest / install / package`; the `.vsix` carries the root `node_modules`
   only; Agentic Works Audio is built and published from `parts/agents/audio` as its own package.
 
@@ -843,9 +844,10 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 
 - **Stronger links** through shared services in `src/` (see *Links between parts, for now*). The first, built on
   works5 for the Email part and included in 1.1.38, is the Teams part's Microsoft sign-in (`src/services.js`;
-  [note 320](320-email.design.md), *Signing in*). Two more since: the Agents part's `secretValues` (1.1.42,
-  [note 721](721-secrets.copies.md)) and Agentic Works' own `sideBarViews` (1.1.45, *The side bar's view at a start*,
-  above). The other links still go by command.
+  [note 320](320-email.design.md), *Signing in*). Three more since: the Agents part's `secretValues` (1.1.42,
+  [note 721](721-secrets.copies.md)), Agentic Works' own `sideBarViews` (1.1.45, *The side bar's view at a start*,
+  above) and its keeper's `signIns` ([note 140](140-sign-ins.kept-in-vs-code.md), merged locally into main in
+  `34fff687` and included in 1.1.61). The other links still go by command.
 - **Teams: a company's own Microsoft app — Built (0.3.0)** *(Sean, 2026-11-24; design below, then what was built)*. Both of chirp's sign-ins, the
   editor's and the sign-in code, use chirp's own app (`5d0faf94…`, "chirp, unverified"; the editor sign-in passes it
   in VS Code's `VSCODE_CLIENT_ID` scope, so it is not VS Code's app). A company that lets only admins approve apps,
@@ -1503,14 +1505,17 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       Works' own entry is taken out of `~/.claude.json` (`claudeMcp.unregister`: only an entry equal to the one it
       registers with the saved token; another of that name is left), the token kept, and no check, new token or
       Replace registers it while off; the Connect your tools row says "Signed in. Off in the Skills list, so Claude
-      isn't given it." An entry of that name that isn't as Agentic Works would write it now (registered before the
-      company file changed the server, or the user's own) is left, and the row says Claude Code still has it. Off is
-      applied even during a check or a sign-in. On: the row is checked with the saved token (a check, never a
-      download) and registered on a pass; not connected (no token yet, or a failing check) and no check under way,
-      the Connections page opens on Connect your tools. Each start applies off (turned off while Agentic Works wasn't
-      running), never on: a check is a request to the company's server.
+      isn't given it." ("so no agent is given it", since 2026-12-27, where Codex tabs have the server too: [note
+      823](823-company.servers-in-codex.md)). An entry of that name that isn't as Agentic Works would write it now
+      (registered before the company file changed the server, or the user's own) is left, and the row says Claude Code
+      still has it. Off is applied even during a check or a sign-in. On: the row is checked with the saved token (a
+      check, never a download) and registered on a pass; not connected (no token yet, or a failing check) and no check
+      under way, the Connections page opens on Connect your tools. Each start applies off (turned off while Agentic
+      Works wasn't running), never on: a check is a request to the company's server.
     - *Not here:* what the server offers (its search, its download tool), and where a fetched skill goes: the
-      company's. Codex isn't given it: Connect your tools registers servers for Claude Code only.
+      company's. Codex wasn't given it, as Connect your tools registers servers for Claude Code only. Since 2026-12-27 a
+      company can give it to Codex tabs too, through a program of Agentic Works' own ([note
+      823](823-company.servers-in-codex.md)).
   - *The catalog's skills, as a tree (2026-12-15)* *(Sean, of the Skills tab: "when i click all on, nothing happens",
     then "when it's on, it should show all skills, when it'off all the skillis disappear from the ui", "ms365 teams
     skill is not … skill", and "can we do like tree structure? starting from … node?"; "yes" to the layout below; the
@@ -1546,12 +1551,13 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       catalog is one switch, and fetching a skill into the user's own folder is a separate step *(my call)*. Off, the
       node has nothing under it. Which groups the user opened or closed is kept for the window *(my call)*. The search
       box finds leaves by name, description or group, showing each match with its group and the node.
-    - *A line under it (2026-12-20)* *(Sean, with a screenshot of the Skills tab: "is agentic-works-items under …'s
-      skills or not? hard to tell, can we have a horizontal devider?"; it isn't: it is Agentic Works' own skill; built
-      on skills-divider, merged locally into main in `bf15f5a7` and included in 1.1.50)*: a thin line, in the panel
-      border's colour, under the node and all it holds, above the rows that follow, so a skill with no twisty below it
-      doesn't read as one of the catalog's groups. Drawn whether the catalog is on or off, when other skills follow it;
-      the search hides it while either side shows nothing *(my call)*.
+    - *No line under it (2026-12-27)* *(Sean, with a screenshot of the Skills tab: "remvoe the horizontal bar below …'s
+      skills"; built on no-skills-line, merged locally into main in `a33d5547` and included in 1.1.61)*: the rows that
+      follow come right under the node and all it holds. From 1.1.50 to 1.1.60 a thin line stood between them, so that
+      a skill with no twisty below it didn't read as one of the catalog's groups *(Sean, 2026-12-20: "is
+      agentic-works-items under …'s skills or not? hard to tell, can we have a horizontal devider?"; built on
+      skills-divider, merged locally into main in `bf15f5a7`)*. Since 2026-12-24 (both below) the node starts closed,
+      and the skill he asked about, Agentic Works' own, is under a node of its own.
     - *Every node closes (2026-12-24)* *(Sean, with a screenshot of the Skills tab: "…'s skills is not collapsiable, can
       we make it collapsable and collapsed by default? and otehr skills like anthroipc-skills, can we show them in
       parent nodes?"; built on skills-tree, from local main at `6fb3fa25`, merged locally into main in `656b2c0b` and
@@ -1567,6 +1573,12 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       nodes, closed at first, as items, search and topic, the whole name on hover. Only the names it ships go there:
       a skill of the user's own that begins so stays a row, as does a folder's copy *(my call)*. *(Four since
       [note 612](612-needs-you.in-your-own-words.md), with `-needs-you`.)*
+    - *The Agents tab's too (2026-12-27)* *(Sean: "it shows a lot of pstack lines, can we group them, into pstack
+      node?"; built on agents-nodes, merged locally into main in `27ce0ec7` and included in 1.1.61)*: pstack's plugin
+      brings 27 agents, most of them one for a model and an effort. A plugin's agents are under a node as its skills
+      are, `pstack, tstack` for pstack's, after the folder's and the user's own: closed at first, with their count, each
+      by the rest of its name, the whole one on hover, and found by the search. The node opens and closes apart from the
+      Skills tab's of the same name. The Commands and MCP tabs stay plain lists *(my calls)*.
     - *claude.ai's skills once each (2026-12-24)* *(my call)*: Claude Code keeps a synced copy for each account signed
       in on the machine (`~/.claude/skills/synced/<account>`), so with three accounts each skill was listed three times.
       The list shows a name once, from the account synced last. It doesn't tell which account a chat runs on, so a skill
@@ -1589,8 +1601,17 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
       `settings.json` turns on.
       - *Who has it:* at the end of each row, before its switch, Claude's icon, Codex's or both, as in the Sessions tab,
         each in a column of its own; on a node, those of all its skills; on the catalog and its skills, Claude's, as
-        Codex isn't given it. The end of the row was picked from pictures of three places: names and the tree stay where
-        they were *(my call)*. With no Codex home on the computer there are no icons, and the list is Claude's alone.
+        Codex isn't given it (both since 2026-12-27, where the company gives it to Codex tabs: [note
+        823](823-company.servers-in-codex.md)). The end of the row was picked from pictures of three places: names and
+        the tree stay where they were *(my call)*. With no Codex home on the computer there are no icons, and the list
+        is Claude's alone.
+      - *In line down the list* *(Sean, 2026-12-27, with a screenshot of the Skills tab: "can we align the lines better?
+        the icons are not aligned"; built on skills-align, merged locally into main in `3cf85bfd` and included
+        in 1.1.61)*: while any row has a switch, one with none keeps the switch's place free, so Claude's icons, Codex's
+        and the switches each stand in one column; with no Codex home, the words before the switches do. Until then the
+        icons of a row with no switch stood 34 px further right. In a side bar too narrow for all of such a row, its
+        words are cut, "claude.ai · 15" say, and its name keeps a letter or two, 16 px *(my call)*. With no switch in
+        the list, and in the other tabs, no place is kept.
       - *One that both have is one row:* one `SKILL.md`, whatever folder or link leads to it, or the same name from the
         same place (yours, this folder, one plugin or pack). A click opens Claude's file. On hover are both files, and
         Codex's name for it where that is another (`superpowers:brainstorming`, of Trivialpowers); the search finds it
@@ -1738,6 +1759,15 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     its own tint); the editor tabs and the past-sessions list get the light and dark files as they are. A Claude
     tab's editor tab and strip badge show it only while the tab is on the gateway (works2, "The company's mark on a
     Claude tab only on the gateway", below).
+  - *Only for a profile (2026-12-27)* *(Sean, of the Skills tab: "it should be claude icon instead of [the company's],
+    right? does [the company's] icon mean [the company's] ai gateway and claude?"; of the session list: "is it the same
+    case"; "yes"; built on claude-own-icon, merged locally into main in `98bd66c` and included in 1.1.61)*: the mark
+    reads as the company's gateway, so a line that only says Claude has Claude's own icon: who has a skill, the past
+    sessions (the Sessions tab, All sessions…, the + menu's Go back to and VS Code's own box), "Continued on Claude" in
+    a chat, and the + menu's row for a tab with no profile, whose tab had Claude's icon already *(the last two my
+    call)*. The mark stays where it is a profile's: its tabs, the footer and the lists of profiles. A past session
+    doesn't say which profile it ran on. Without Claude Code there is no icon of Claude's to show: the letter C, and in
+    VS Code's box none. Codex's lines show what they did.
 - **The company's mark on the AI activity bar — Built (1.1.21)** *(Sean, 2026-11-29: "for
   [his company's] installer, can we change the perch icon on activity bar to [his company's] icon?")*.
   - *The file:* `icons.ai`, beside `claude` and `codex`: one file or `{ light, dark }`, an `.svg` only, since it is
@@ -1893,7 +1923,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   cube on Bedrock. A profile's own icon, and a cube for Bedrock, below.)*
   - *Where:* the editor tab's icon, and the tab's badge in the sidebar's tab strip, which follows the route but doesn't
     move. Every other Claude badge keeps the company's mark: the New Claude Tab buttons, the + menu, the footer and the
-    past-sessions list *(my call: they stand for Claude in the window, not for one tab's route)*.
+    past-sessions list *(my call: they stand for Claude in the window, not for one tab's route;
+    until 2026-12-27, above)*.
   - *A switch shows at once:* putting a tab on or off the gateway in its footer changes its icon right away, even
     mid-turn, when its process only moves after the turn *(my call: the icon shows the choice, as the footer does)*.
   - *The breathing* *(Sean, first: "the splash(claude) changing, show me the animation first"; of four mockups, the

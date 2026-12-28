@@ -65,9 +65,12 @@ after    7c1e40a2….jsonl                          21 MB: 7 days, and a little 
 
 ### The switch, and who decides
 
-It is at the bottom of the Sessions list in the sidebar, above Settings: **Trim transcripts over 20 MB to 7 days**,
-one switch for all the person's Claude sessions. Its words open the three settings. A session's row says on hover how
-big its file is, and its dated files: "21 MB, and 2 dated files up to 2026-12-08".
+It is at the foot of the Sessions list in the sidebar, above **Keep sign-ins in VS Code**
+([note 140](140-sign-ins.kept-in-vs-code.md#switch)): **Trim transcripts**, one switch for all the person's Claude
+sessions. Its words say on hover the size and the days it goes by, and open the three settings. They said both
+themselves, "Trim transcripts over 20 MB to 7 days", until 2026-12-26 (works8, merged locally into main in `34fff687`
+and included in 1.1.61): "too long, can we just leave trim scripts without over 20MB... part?" *(Sean)*. A session's
+row says on hover how big its file is, and its dated files: "21 MB, and 2 dated files up to 2026-12-08".
 
 | Setting | Default | Company file |
 | --- | --- | --- |
@@ -203,7 +206,7 @@ Agentic Works leaves them all where they are, and one deleted by hand is only mi
 | --- | --- |
 | A session's token table (`claudeSessionUsage`) | Counts every part; what is in two of them, once |
 | The session that made a pull request (`findPrSession`) | Looks through every part, and answers with the session |
-| The folder a session ran in (`recordedCwd`) | Takes the first one said, in the oldest part |
+| The folder a session runs in (`recordedCwd`) | Takes the one its file is filed under, whichever part says it; else the first one said, in the oldest part |
 | Moving a tab to Codex (`claudeThread`) | Has the whole conversation, across the cuts |
 
 A tab's scroll-back needs nothing: it is what follows the last compaction, trimmed or not

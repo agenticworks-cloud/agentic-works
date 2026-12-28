@@ -181,12 +181,11 @@
   const topRow = () => '<div class="top">' + button('data-act="list"', '← PRs') + '<span class="fill"></span>'
     + button('data-act="github" data-what="pull"', 'Open on GitHub ↗') + '</div>';
 
-  /** The page's last line: Open chat for the PR (act 'chat') or the commit ('commitChat'), and what the host said of it. */
+  /** The page's last line: Ask, for the PR (act 'chat') or the commit ('commitChat'), and beside it room for sayChat's words. */
   // pinned to the bottom of the tab, the host's note beside the link (Sean, 2026-12-01: "Ask", pinned, no rule above); on
   // hover, what a click does (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
   const ASK_TIPS = { chat: "Open this PR's Claude chat", commitChat: "Open this commit's Claude chat" };
-  const footerHtml = (on, act, note) => !on ? '' : '<div class="footer"><span class="fill"></span>'
-    + (note ? `<span class="chatnote">${esc(note)}</span>` : '')
+  const footerHtml = (on, act) => !on ? '' : '<div class="footer"><span class="fill"></span><span class="chatnote"></span>'
     + `<a class="link pill" data-act="${act}" role="button" tabindex="0"${ASK_TIPS[act] ? ` title="${ASK_TIPS[act]}"` : ''}>Ask</a></div>`;
 
   /**
@@ -240,7 +239,7 @@
   }
 
   /** One PR, GitHub's page of it simplified: for reading, with the reason link, its chat and GitHub to click. */
-  function pullHtml(body, now, note) {
+  function pullHtml(body, now) {
     const b = body || {};
     const p = b.page || {};
     const me = b.login;
@@ -262,13 +261,13 @@
       + `<div class="meta"><span class="badge ${kind}">${BADGE[kind]}</span> ${meta}</div>`
       + reviewLine(p, me, b.busy) + '<hr>'
       + `<section class="item"><div class="by">${who(p.author, me)} opened this ${esc(when(p.createdAt, now))}</div>${description}</section>`
-      + commitLine + earlier + timeline + footerHtml(p.chat === true, 'chat', note);
+      + commitLine + earlier + timeline + footerHtml(p.chat === true, 'chat');
   }
 
   const commitsTop = (rest) => '<div class="top">' + button('data-act="commits"', '← Commits') + (rest || '') + '</div>';
 
   /** One commit, GitHub's page of it simplified: its message, and its files with what each changed. */
-  function commitHtml(body, now, note) {
+  function commitHtml(body, now) {
     const b = body || {};
     const c = b.commit || {};
     const files = (Array.isArray(c.files) ? c.files : []).filter(Boolean);
@@ -284,7 +283,7 @@
       + `<div class="meta">${author(c, b.login)} committed${b.branch ? ` to ${esc(b.branch)}` : ''} ${esc(ago(c.at, now))}`
       + ` · +${count(c.additions)} −${count(c.deletions)} in ${total}${c.filesMore ? '+' : ''} ${total === 1 ? 'file' : 'files'}</div>`
       + (c.rest ? `<pre class="message">${esc(c.rest)}</pre>` : '') + (rows.length ? `<div class="files">${rows.join('')}</div>` : '')
-      + footerHtml(b.chat === true, 'commitChat', note);
+      + footerHtml(b.chat === true, 'commitChat');
   }
 
   /** What could not be read, in the list's place, with Try again; on a PR's or a commit's page, under its top row. */
@@ -378,11 +377,11 @@
       + `<div class="searchrow"><span>Left out by .codebaseignore: ${left}</span> ${button('data-act="ignore"', ig.exists === true ? 'Open' : 'Create')}</div></div>`;
   }
 
-  function viewHtml(view, now, note) {
+  function viewHtml(view, now) {
     const b = view.body || {};
     const onPr = b.kind === 'pull' || b.kind === 'commit' || (b.kind === 'error' && (Number.isInteger(b.number) || typeof b.sha === 'string'));
-    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now, note) : b.kind === 'commits' ? commitsHtml(b, now)
-      : b.kind === 'commit' ? commitHtml(b, now, note) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b)
+    const main = b.kind === 'list' ? listHtml(b, now) : b.kind === 'pull' ? pullHtml(b, now) : b.kind === 'commits' ? commitsHtml(b, now)
+      : b.kind === 'commit' ? commitHtml(b, now) : b.kind === 'error' ? errorHtml(b.error, b.number, b.sha) : b.kind === 'missing' ? missingHtml(b)
       : b.kind === 'permissions' ? permissionsHtml(b) : b.kind === 'search' ? searchHtml(b) : '<div class="empty">reading…</div>';
     return headerHtml(view.header, onPr) + (view.links ? linksHtml(view.links) : '') + `<main>${main}</main>`;
   }
@@ -418,7 +417,7 @@
   // Each draw keeps what stateOf says, for after a reload; the view drawn last is drawn again when the branch chooser
   // is left on Another branch….
   let last = null;
-  let note = '';   // what the host said of the chat, under the footer, until the next draw
+  let drawn = null;   // its HTML
 
   // The Jira part's link rules, from the host (note 411): its projects' ticket keys in what GitHub's people wrote open the
   // ticket there, and a plain click on a link to its site's tickets (and pages, while it shows them) opens it there too,
@@ -430,19 +429,46 @@
   function linkKeys() {
     for (const el of root.querySelectorAll('.ptitle, .md, pre.message')) jiraLinks.linkTicketKeys(el, linkRules.projects, document, (key) => post({ type: 'openTicket', key }));
   }
-  function draw(view, keep) {
+  /**
+   * The folds of a PR's text (a bot's release notes, say), each with a name that the same fold has when the PR is read
+   * again: its words, and which it is of those with the same words. They come shut (src/clean.js).
+   */
+  function folds() {
+    const seen = new Map();
+    return [...root.querySelectorAll('details')].map((el) => {
+      const words = (el.querySelector('summary') || {}).textContent;
+      seen.set(words, (seen.get(words) || 0) + 1);
+      return { el, name: `${seen.get(words)} ${words}` };
+    });
+  }
+  /**
+   * What the host sends as the tab moves on, or reads again what it shows. A view with nothing changed is left as it
+   * stands, unless `anew`, so that an open chooser, a selection and the focus stay; else what he unfolded in a PR's page
+   * stays unfolded, and nothing of another page's, which comes after reading….
+   */
+  function draw(view, anew = false) {
     if (!view || !view.header || !view.body) return;
     last = view;
-    if (!keep) note = '';
-    const had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.row : null;
-    root.innerHTML = viewHtml(view, Date.now(), note);
-    linkKeys();
     vscode.setState(stateOf(view));
+    const html = viewHtml(view, Date.now());
+    if (html === drawn && !anew) { sayChat(''); return; }
+    drawn = html;
+    const had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.row : null;
+    const unfolded = folds().filter((f) => f.el.open).map((f) => f.name);
+    root.innerHTML = html;
+    for (const { el, name } of folds()) if (unfolded.includes(name)) el.open = true;
+    linkKeys();
     const again = had && root.querySelector(`[data-row="${CSS.escape(had)}"]`);   // a redraw keeps the focus where it was
     if (again) again.focus();
   }
 
-  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') { note = m.text; draw(last, true); }
+  /**
+   * What the host says of the chat, beside Ask until the next draw: put in its place alone, so that the page keeps what he
+   * unfolded or selected in it.
+   */
+  function sayChat(text) { const note = root.querySelector('.chatnote'); if (note) note.textContent = text; }
+
+  window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') sayChat(m.text);
     else if (m && m.type === 'linkRules' && m.rules && Array.isArray(m.rules.projects)) { linkRules = m.rules; linkKeys(); }
   });
   // What was clicked: an element with a data-act, or a link, which means nothing to the host (clickMessage). A link (in
@@ -461,7 +487,7 @@
     if (s.dataset.act === 'copy') post(clickMessage({ act: 'copy', path: s.value }));
     else if (s.dataset.act === 'branch') {
       post(clickMessage({ act: 'branch', name: s.value }));
-      if (s.value === '') draw(last);   // Another branch…: the chooser shows the tab's branch until the host draws
+      if (s.value === '') draw(last, true);   // Another branch…: the chooser shows the tab's branch until the host draws
     }
   });
   // a line is a button to the keyboard too

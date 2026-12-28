@@ -13,11 +13,14 @@ let scriptFailed = false;
 const virtualConsole = new VirtualConsole(); virtualConsole.on('jsdomError', (e) => { console.error('PAGE SCRIPT ERROR:', (e.detail && e.detail.message) || e.message); scriptFailed = true; process.exitCode = 1; });
 const ICONS = { claude: { glyph: 'vscode-resource://host/claude.svg', image: 'vscode-resource://host/claude.png' }, codex: { glyph: 'vscode-resource://host/blossom.svg', image: 'vscode-resource://host/chatgpt.png' } };
 const IMAGES_ONLY = { claude: { image: ICONS.claude.image }, codex: { image: ICONS.codex.image } };
+const CUBE_MARK = { glyph: 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg', tint: 'currentColor' };
+/** The marks the host gives for `icons`: Claude's and Codex's with their tints, and the cube. */
+const marksOf = (icons) => ({ ...(icons.claude ? { claude: { ...icons.claude, tint: '#D97757' } } : {}), ...(icons.codex ? { codex: { ...icons.codex, tint: 'currentColor' } } : {}), cube: CUBE_MARK });
 const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 // The page script lives inside a template literal, so an escape written one level short becomes a raw line break inside
 // a string and the whole script fails to parse. Check that first, and say so plainly.
 {
-  const h = getHtml({ nonce: 'n', cspSource: 'x', icons: ICONS });
+  const h = getHtml({ nonce: 'n', cspSource: 'x', marks: marksOf(ICONS) });
   const js = h.slice(h.indexOf('<script nonce'), h.lastIndexOf('</script>')).replace(/^<script[^>]*>/, '');
   try { new Function(js); } catch (e) { console.error('PAGE SCRIPT DOES NOT PARSE: ' + e.message + '. Look for an escape such as \\n written with one backslash too few in src/webview.js.'); process.exit(1); }
 }
@@ -25,7 +28,7 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
 // a finger can't hover (Sean, 2026-12-13, on a tablet): on a screen that can't, what only a hover shows is always there: a
 // past chat's ✎ and ⑂, a code block's or a command's Copy, a profile's ✎ (note 220)
 {
-  const css = getHtml({ nonce: 'n', cspSource: 'x', icons: ICONS }).match(/<style[^>]*>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  const css = getHtml({ nonce: 'n', cspSource: 'x', marks: marksOf(ICONS) }).match(/<style[^>]*>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
   // the rules in order, an @media's with its rules in it
   const parse = (text) => {
     const out = [];
@@ -62,16 +65,13 @@ const strip = (h) => h.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>
   console.log('TOUCH BUTTONS OK');
 }
 
-const CUBE_MARK = { glyph: 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg', tint: 'currentColor' };
-/** The marks the host gives for `icons`: Claude's and Codex's with their tints, and the cube. */
-const marksOf = (icons) => ({ ...(icons.claude ? { claude: { ...icons.claude, tint: '#D97757' } } : {}), ...(icons.codex ? { codex: { ...icons.codex, tint: 'currentColor' } } : {}), cube: CUBE_MARK });
 // `width`: the view's width as the page loads (jsdom's 1024 otherwise)
 // The host says it took each message it is sent ('sent'), as the real one does, a moment later; { gone: true } is a page
 // whose host has gone (the extension host restarted under it), which hears nothing back. In such a page, or with
 // { quick: true }, the 5 s a message's 'sent' is waited for take 50 ms
 function page(icons, marks = marksOf(icons), width, { gone = false, quick = false } = {}) {
   const out = [], states = [];
-  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', icons, marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) {
+  const dom = new JSDOM(strip(getHtml({ nonce: 'n', cspSource: 'x', marks })), { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole, beforeParse(w) {
     if (gone || quick) { const later = w.setTimeout.bind(w); w.setTimeout = (f, ms, ...a) => later(f, ms === 5000 ? 50 : ms, ...a); }
     const taken = (m) => { if (!gone && m && m.type === 'send') w.setTimeout(() => w.dispatchEvent(new w.MessageEvent('message', { data: { type: 'sent', sid: m.sid } })), 0); };
     w.acquireVsCodeApi = () => ({ postMessage: (m) => { out.push(JSON.parse(JSON.stringify(m))); taken(m); }, setState: (x) => states.push(JSON.parse(JSON.stringify(x))), getState: () => states[states.length - 1] }); w.HTMLElement.prototype.scrollIntoView = function () {}; if (width) w.innerWidth = width; } });
@@ -121,8 +121,8 @@ assert.strictEqual($$('.tab.active .t')[0].textContent, 'Claude 1');
 assert.strictEqual($$('.pane').length, 2); assert.strictEqual(visiblePane().length, 1, 'only the active pane is visible');
 assert.deepStrictEqual($$('.tab .k').map((k) => [k.tagName, k.className]), [['SPAN', 'k glyph m-claude'], ['SPAN', 'k glyph m-codex']], 'tabs carry the vendor glyphs');
 const css = [...d.querySelectorAll('style')].map((x) => x.textContent).join('\n');
-assert(/\.k\.glyph\.claude \{[^}]*claude\.svg[^}]*background-color: #D97757/.test(css), 'claude glyph is orange on transparent');
-assert(/\.k\.glyph\.codex \{[^}]*blossom\.svg[^}]*background-color: currentColor/.test(css), 'chatgpt glyph follows the text colour');
+assert(/\.k\.glyph\.m-claude \{[^}]*claude\.svg[^}]*background-color: #D97757/.test(css), 'claude glyph is orange on transparent');
+assert(css.includes(`.k.glyph.m-codex { -webkit-mask: url("${ICONS.codex.glyph}")`) && /\.k\.glyph\.m-codex \{[^}]*background-color: currentColor/.test(css), 'chatgpt glyph follows the text colour');
 assert.strictEqual($$('img:not(.wi)').length, 0, 'no marketplace images when glyphs exist');   // .wi: a working line's own (syncWork)
 
 ev('a', { kind: 'status', text: 'ready' }); ev('b', { kind: 'status', text: 'idle' });
@@ -905,6 +905,48 @@ host({ type: 'tabs', tabs: [A, B], active: 'b' });
 assert.strictEqual($('#input').value, 'About z:\nAbout w: ', 'a background tab gets it in its draft');
 type(''); host({ type: 'tabs', tabs: [A, B], active: 'a' }); type('');
 
+// ---- Ask with no line, on a chat made before: the keyboard in its box, his draft and the caret's place in it as he left
+// them; for a tab in the background, nothing
+type('half a question'); $('#input').setSelectionRange(5, 5); $('#input').blur();
+ev('b', { kind: 'caret' }); assert.notStrictEqual(d.activeElement, $('#input'), 'not for another tab');
+ev('a', { kind: 'caret' });
+assert.deepStrictEqual([d.activeElement === $('#input'), $('#input').value, $('#input').selectionStart, $('#input').selectionEnd], [true, 'half a question', 5, 5]);
+type('');
+// he is typing in another text box of the page, a question's answer: the keyboard stays there. Not where that box is out of
+// sight: another tab's question, or the sessions list's search beneath a first tab. (Chrome takes the keyboard from a box
+// that is hidden a moment later than this comes; jsdom never does.) And not on a button
+//
+// VS Code gives the page of the tab it shows the focus too. In a real window that came some 50 ms after this in 3 Asks of
+// 45: the keyboard taken from the box, and the page's focus on nothing. For a second the page puts it back
+{
+  const kb = page(ICONS), input = kb.$('#input'), show = (active, ...ids) => kb.host({ type: 'tabs', tabs: ids.map((id) => tab({ id, kind: 'claude', title: id })), active });
+  const caret = (sid) => { kb.host({ type: 'event', sid, ev: { kind: 'caret' } }); return kb.d.activeElement; };
+  let now = 1e12; kb.w.Date.now = () => now;
+  const vsCode = (ms) => { now += ms; kb.d.activeElement.blur(); assert.strictEqual(kb.d.activeElement, kb.d.body); kb.w.dispatchEvent(new kb.w.Event('focus')); return kb.d.activeElement; };
+  show('a', 'a'); assert.strictEqual(vsCode(0), kb.d.body, 'no Ask showed the tab: the focus stays where VS Code puts it');
+  show(null); kb.host({ type: 'past', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false }] });
+  const search = kb.$('#past input'); search.focus();
+  show('a', 'a'); assert.strictEqual(kb.d.activeElement, search, 'hidden, and still the one with the keyboard');
+  assert.strictEqual(caret('a'), input, 'the search is beneath the tab');
+  show('a', 'a', 'b'); kb.host({ type: 'event', sid: 'a', ev: { kind: 'question', id: 'q1', questions: [{ question: 'Which?', options: [{ label: 'A' }], multiSelect: false }] } });
+  const answer = kb.$('.ask .other'); answer.value = 'half an answer'; answer.dispatchEvent(new kb.w.Event('input', { bubbles: true }));
+  answer.focus(); answer.setSelectionRange(4, 4);
+  assert.deepStrictEqual([caret('a') === answer, answer.value, answer.selectionStart, answer.selectionEnd, input.value], [true, 'half an answer', 4, 4, '']);
+  assert.deepStrictEqual([vsCode(50) === answer, answer.selectionStart], [true, 4], 'back in the box it was in');
+  show('b', 'a', 'b'); assert.strictEqual(kb.d.activeElement, answer);
+  assert.strictEqual(caret('b'), input, 'the question is in another tab');
+  show('a', 'a', 'b'); kb.$('.ask .opt').focus();
+  assert.strictEqual(caret('a'), input, 'a button of the question has the keyboard: nothing is typed in it');
+  input.value = 'half a question'; input.setSelectionRange(5, 5);
+  assert.deepStrictEqual([vsCode(50) === input, input.value, input.selectionStart, input.selectionEnd], [true, 'half a question', 5, 5]);
+  assert.strictEqual(vsCode(900), input, 'as often as it comes in that second');
+  assert.strictEqual(vsCode(100), kb.d.body, 'and no longer: a tab picked by its title, say, is left as VS Code shows it');
+  // he has pressed a button of the page meanwhile: it is left where he put it
+  caret('a'); kb.$('#t-model').focus(); kb.w.dispatchEvent(new kb.w.Event('focus'));
+  assert.strictEqual(kb.d.activeElement, kb.$('#t-model'));
+  kb.w.close();
+}
+
 // ---- a TL;DR made ahead (note 630): drawn at the end of the chat as his message "TL;DR", with what was read as its
 // tag, as attached files are named, and the lines as its answer, each on a line of its own, as plain text. Newer lines
 // before he writes take the place of those drawn; once he has written after them, they stay. None of it is a message of
@@ -1130,7 +1172,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'a' });
 ev('a', { kind: 'note', vendor: 'codex', text: 'Continued on Codex with GPT-6-Luna · read 2 messages of the conversation above (about 1K tokens)' });
 { const n = $$('#panes .pane .status').pop();
   assert.strictEqual(n.className, 'msg status switch');
-  assert(n.firstChild.classList.contains('k') && n.firstChild.classList.contains('codex'), 'the vendor\'s mark first');
+  assert(n.firstChild.classList.contains('k') && n.firstChild.classList.contains('m-codex'), 'the vendor\'s mark first');
   assert(/^Continued on Codex with GPT-6-Luna/.test(n.textContent)); }
 // with the gateway's own figure, that is the cost shown, and Claude Code's estimate moves to the tooltip
 ev('a', { kind: 'result', ok: true, duration_ms: 800, usage: { input: 10, cache_read: 0, output: 3 }, cost: 0.3, costTurn: 0.045, gatewayCost: 0.002096, gatewayCostSoFar: 0.0123, gatewayEstimate: 0.0021, gatewayEstimateSoFar: 0.013, via: [{ model: 'global.openai.gpt-6-luna', short: 'gpt-6-luna', n: 1 }] });
@@ -1629,13 +1671,32 @@ showTabs(onAcme());
     assert.deepStrictEqual([reading(), $mu.title.split('\n')[0]], [['—'], IDLE], 'idle: no reading, and why');
     $('#m-usage').click(); assert.deepStrictEqual([[...puOf().querySelectorAll('button')].map((b) => b.textContent).filter((t) => /log ?in/i.test(t)), [...puOf().querySelectorAll('.line')].map((n) => n.textContent)[0]], [[], IDLE]); $('#m-usage').click();
     lone('p-x', 'token-expired');
-    assert.deepStrictEqual(reading(), ['log in'], 'expired or refused: log in'); }
+    assert.deepStrictEqual(reading(), ['log in'], 'expired or refused: log in');
+    // signed out, or refused, after a reading (Sean, 2026-12-28): the footer is as where there never was one, not dimmed,
+    // and says why. The last reading is in the panel, beside its Log In
+    const kept = (id, error, limits) => { BYP[id] = M.summarize({ mode: 'subscription', backend: 'subscription', limits, error, fetchedAt: AT }, { now: AT + 14 * 3600000 }); showTabs(with_(A, onProfile(Object.assign({}, PERSONAL, { id })))); };
+    const NIGHT = [{ kind: 'session', percent: 91, resetsAt: new Date(AT + 3600000).toISOString(), model: null }, { kind: 'weekly_all', percent: 38, resetsAt: new Date(AT + 74 * 3600000).toISOString(), model: null }];
+    const panel = () => { $('#m-usage').click(); const b = puOf().querySelector('.mxh .again'), r = [b.textContent, limRows().map(([tds]) => tds.slice(0, 2)), [...puOf().querySelectorAll('.line')].map((n) => [n.className, n.textContent])]; b.click(); $('#m-usage').click(); return r.concat(out.pop()); };
+    for (const [error, why] of [['no-credentials', 'not logged in to a Claude subscription on this machine'], ['token-expired', 'the Claude login has expired or was refused; sign in again']]) {
+      kept('p-' + error, error, NIGHT);
+      assert.deepStrictEqual([reading(), $mu.children[0].tagName, $mu.children[0].className], [['log in'], 'SPAN', 'seg none']);
+      assert.deepStrictEqual([$mu.className, $mu.title], ['mu none', 'Claude usage unavailable: ' + why + '.\nThe line under each answer shows this tab\'s tokens.\nClick for detail, and to log in.'], error + ': nothing said of the last reading');
+      assert.deepStrictEqual(panel(), ['log in', [['5h session', '100%'], ['Weekly', '62%']], [['line stale', 'Showing the last reading, from 14 h ago: ' + why + '.']], { type: 'meterLogin' }], error + ': its panel');
+    }
+    // not reached, say: the last reading stays drawn, dimmed. A plan with no limits has only words, each said once
+    kept('p-u', 'network', NIGHT);
+    assert.deepStrictEqual([reading(), $mu.className, panel()[0]], [['5h 100%', '2.5d 62%'], 'mu ok stale', 'refresh'], 'any other failure');
+    assert.strictEqual($mu.children[0].title.split('\n').pop(), 'Updated ' + new Date(AT).toLocaleTimeString() + '. Click for detail and to refresh.', 'and when it was read');
+    kept('p-z', 'network', []);
+    assert.deepStrictEqual(panel()[2], [['line', 'Claude usage: the plan reports no limits.'], ['line stale', 'Showing the last reading, from 14 h ago: could not reach api.anthropic.com.']], 'no limits, and why that is old'); }
   const KEY ={ id: 'p-k', name: 'Anthropic API key', vendor: 'claude', way: 'apiKey', company: false };
   showTabs(with_(A, onProfile(KEY)));
   assert.deepStrictEqual([reading(), $mu.title.split('\n').slice(0, 2)], [['opus-5', '5.2M', '$18.9'], ['Claude cost', 'Today 5.2M']], 'an API key: the cost of the machine\'s conversations');
   showTabs(with_(A, onProfile(Object.assign({}, KEY, { id: 'p-b', name: 'Bedrock', way: 'bedrock' }))));
   assert.deepStrictEqual(reading(), ['opus-5', '5.2M', '$18.9'], 'Bedrock: the same');
   $('#m-usage').click(); assert.deepStrictEqual([puRows(), limRows().map((r) => r[0][0])], [[['Profile', 'Bedrock, Bedrock'], ['Plan', 'none: billed to the AWS account']], ['Session (5h)', 'Today', 'claude-opus-5']], 'and its panel'); $('#m-usage').click();
+  host({ type: 'meter', meter: METER, byProfile: BYP, cost: require('../src/meter').summarize({ mode: 'cost', backend: 'api', apiCredentials: true, cost: null, error: 'cost-scan' }) });
+  $('#m-usage').click(); assert.deepStrictEqual([...puOf().querySelectorAll('.line')].map((n) => n.textContent), ['Cost mode: no data yet.', 'could not read the Claude Code transcripts'], 'no cost: every line on why'); $('#m-usage').click();
   showTabs(with_(A, onProfile(GW_P)));
   assert.deepStrictEqual([reading(), $mu.title], [['—'], 'Usage through this gateway is not reported here. The line under each answer shows its tokens.'], 'another gateway: none');
   const BUDGET = { text: '27.1d 86%', level: 'ok', italic: false, title: 'Gateway budget: 86% left.', action: 'panel', panel: { budget: '$600 per 30 days', page: true, rows: [], used: '', note: '', reason: '', signIn: false } };
@@ -2070,7 +2131,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     assert.deepStrictEqual([$('#menu').style.width, $('#menu').style.boxSizing], ['250px', 'border-box'], 'as wide as it opened: a long name doesn\'t push it past the window\'s edge');
     assert.deepStrictEqual([labels(), notes(), nm().value, d.activeElement, nm().selectionStart, nm().selectionEnd], [[...NEW_ROWS, 'works5', 'dependabot', ALL], [], 'Half', nm(), 1, 3]);
     const past = () => menuItems().slice(NEW_ROWS.length, -1);
-    assert.deepStrictEqual(past().map((i) => [i.hint, i.n.title, i.n.querySelector('.mk .k').className, i.n.getAttribute('aria-haspopup')]), [['2h', 'works5', 'k glyph claude', null], ['5h', 'dependabot', 'k glyph codex', null]], 'its vendor\'s mark, its age, no models');
+    assert.deepStrictEqual(past().map((i) => [i.hint, i.n.title, i.n.querySelector('.mk .k').className, i.n.getAttribute('aria-haspopup')]), [['2h', 'works5', 'k glyph m-claude', null], ['5h', 'dependabot', 'k glyph m-codex', null]], 'its vendor\'s mark, its age, no models');
     // the arrow keys go through them; Enter opens the one; its tab keeps its own name, whatever is typed
     key(nm(), 'ArrowUp'); assert.strictEqual(d.activeElement, menuItems().pop().n, '↑ from the box: the last row');
     key(d.activeElement, 'ArrowUp'); assert.strictEqual(d.activeElement, past()[1].n);
@@ -2124,7 +2185,7 @@ host({ type: 'tabs', tabs: [A, B], active: 'a', gateway: GW }); out.length = 0; 
     type('fix'); give();
     assert.deepStrictEqual([names(), find().value, d.activeElement], [['dependabot fix', 'fix login'], 'fix', find()], 'what was typed while they were read holds');
     type(''); assert.deepStrictEqual([said(), notes()], [full, []]);
-    assert.deepStrictEqual([row('fix login').title, row('fix login').querySelector('.mk .k').className], ['fix login\nClaude → Codex', 'k glyph claude']);
+    assert.deepStrictEqual([row('fix login').title, row('fix login').querySelector('.mk .k').className], ['fix login\nClaude → Codex', 'k glyph m-claude']);
     type(' FIX  codex'); assert.deepStrictEqual(names(), ['dependabot fix', 'fix login'], 'every word, in the name or the agent\'s');
     type('open'); assert.deepStrictEqual(names(), ['works6', 'fix login']);
     type('zzz'); assert.deepStrictEqual([names(), notes()], [[], ['No session matches.']]); key(find(), 'Enter'); assert.ok(box(), 'Enter with none: nothing');
@@ -2314,12 +2375,13 @@ host({ type: 'openNewTab' }); assert.deepStrictEqual(menuItems().map((i) => i.la
 pickItem('claude (personal)'); assert.deepStrictEqual(out.pop(), { type: 'new', kind: 'claude', profile: 'p-1' });
 // the sidebar with no tab: the past sessions of this folder under the two buttons, to search and open
 assert.strictEqual($$('#past .row').length, 0, 'none until the host sends them');
+host({ type: 'keep', keep: { on: false, line: '', hover: '' } }); assert.strictEqual($('#past .keep'), null, 'nor is the switch that keeps sign-ins drawn before its list');
 host({ type: 'past', failed: [], sessions: [
   { key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/home/me/.claude/projects/-w/c1.jsonl' },
   { key: 'codex:x1', kind: 'codex', title: 'hello', when: '26m', open: true },
   { key: 'claude:c2', kind: 'claude', title: 'supertrend', when: '1mo', open: false }] });
 const rows = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent, r.querySelector('.k').className]);
-assert.deepStrictEqual(rows(), [['gate run', '2m', 'k glyph claude'], ['hello', 'open · 26m', 'k glyph codex'], ['supertrend', '1mo', 'k glyph claude']], 'each by name, agent and age; an open one says so');
+assert.deepStrictEqual(rows(), [['gate run', '2m', 'k glyph m-claude'], ['hello', 'open · 26m', 'k glyph m-codex'], ['supertrend', '1mo', 'k glyph m-claude']], 'each by name, agent and age; an open one says so');
 assert.deepStrictEqual($$('#past .etab').map((b) => [b.textContent, b.classList.contains('on')]), [['Sessions 3', true], ['Skills 0', false], ['Rules 0', false], ['MCP 0', false], ['Agents 0', false], ['Commands 0', false]], 'tabs, each with how many; Sessions first');
 assert.deepStrictEqual($$('#past .row').map((r) => r.title), ['gate run\n/home/me/.claude/projects/-w/c1.jsonl', 'hello', 'supertrend'], 'the name and, on hover, the file the transcript is in');
 assert.deepStrictEqual($$('#past .row').map((r) => !!r.querySelector('.fork')), [true, false, true], 'a fork button on each Claude row; Codex cannot fork from here');
@@ -2347,33 +2409,83 @@ assert.deepStrictEqual(rows().map((r) => r[0]), ['supertrend'], 'typing filters 
 $$('#past .row').filter(shown)[0].click(); assert.deepStrictEqual(out.pop(), { type: 'openPast', key: 'claude:c2' }, 'a click opens it');
 $('#past input').value = ''; $('#past input').dispatchEvent(new window.Event('input'));
 $('#past .refresh').click(); assert.deepStrictEqual(out.pop(), { type: 'pastRefresh' });
-// the last row of the explorer, whatever tab shows, is Settings; a click asks the host for them
-assert.deepStrictEqual($$('#past > *').pop().textContent, 'Settings', 'Settings, last');
-$$('#past > *').pop().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'openSettings' }]);
-// above it on the Sessions tab, the switch that trims big old transcripts (note 280), in the words of its settings; a
-// session's row says on hover how big its file is and what was trimmed off it
+// no Settings row under them: the gear in the view's title bar opens those (Sean, 2026-12-26; note 101)
+const endsWith = () => $('#past').lastChild.className;
+assert.deepStrictEqual([endsWith(), $$('#past .settings').length], ['rows', 0], 'the rows, last');
+// under the rows on the Sessions tab, the switch that trims big old transcripts (note 280): two words (Sean, 2026-12-26), which
+// say on hover the size and the days it goes by; a session's row says on hover how big its file is and what was trimmed off it
 {
-  const line = () => $('#past .trim'), sw = () => line().querySelector('[role="switch"]'), says = () => [line().querySelector('.t').textContent, sw().getAttribute('aria-checked')];
+  const line = () => $('#past .trim'), words = () => line().querySelector('.t'), sw = () => line().querySelector('[role="switch"]'), says = () => [words().textContent, sw().getAttribute('aria-checked')];
   assert.strictEqual(line(), null, 'a host that says nothing of it: no switch');
   const past = (trim) => host({ type: 'past', failed: [], sessions: [{ key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false, file: '/w/c1.jsonl', size: '21 MB, and 2 dated files up to 2026-12-08' }], trim });
   past({ enabled: false, days: 7, megabytes: 20 });
   assert.strictEqual($('#past .row').title, 'gate run\n/w/c1.jsonl\n21 MB, and 2 dated files up to 2026-12-08');
-  assert.deepStrictEqual([says(), $$('#past > *').slice(-2).map((n) => n.className), sw().title], [['Trim transcripts over 20 MB to 7 days', 'false'], ['trim', 'settings'], 'Off: click to turn on']);
-  assert.strictEqual(line().querySelector('.t').title, 'A Claude session\'s transcript over 20 MB is trimmed to its last 7 days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files, at most one for every 7 days: nothing is lost. Click to change the days or the size.');
+  assert.deepStrictEqual([says(), sw().getAttribute('aria-label'), endsWith(), sw().title], [['Trim transcripts', 'false'], 'Trim transcripts', 'trim', 'Off: click to turn on']);
+  assert.strictEqual(words().title, 'A Claude session\'s transcript over 20 MB is trimmed to its last 7 days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files, at most one for every 7 days: nothing is lost. Click to change the days or the size.');
   sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimChoice', on: true }]);
   assert.deepStrictEqual(says()[1], 'false', 'as it is until the host says it changed');
   // the host's word changes the line alone: the list, its search and the keyboard stay where they are
   const row = $('#past .row'); sw().focus(); host({ type: 'trim', trim: { enabled: true, days: 14, megabytes: 50 } });
-  assert.deepStrictEqual([says(), $('#past .row') === row, d.activeElement === sw()], [['Trim transcripts over 50 MB to 14 days', 'true'], true, true]);
-  assert.match(line().querySelector('.t').title, /over 50 MB is trimmed to its last 14 days .* at most one for every 14 days:/, 'its hover too');
+  assert.deepStrictEqual([says(), $('#past .row') === row, d.activeElement === sw()], [['Trim transcripts', 'true'], true, true]);
+  assert.match(words().title, /over 50 MB is trimmed to its last 14 days .* at most one for every 14 days:/, 'its hover too');
   $('#past input').focus(); host({ type: 'trim', trim: { enabled: true, days: 14, megabytes: 60 } });
-  assert.deepStrictEqual([says()[0], d.activeElement === $('#past input')], ['Trim transcripts over 60 MB to 14 days', true], 'nor does it take the keyboard');
+  assert.deepStrictEqual([/ over 60 MB is trimmed to its last 14 days /.test(words().title), d.activeElement === $('#past input')], [true, true], 'nor does it take the keyboard');
   sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimChoice', on: false }]);
-  line().querySelector('.t').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimSettings' }], 'its words open the settings');
+  words().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'trimSettings' }], 'its words open the settings');
   // on no other tab; a change meanwhile shows once the sessions do
   const tab = (name) => $$('#past .etab').find((b) => b.textContent.startsWith(name)).click();
-  tab('Skills'); assert.strictEqual(line(), null); host({ type: 'trim', trim: { enabled: false, days: 30, megabytes: 5 } }); assert.strictEqual(line(), null);
-  tab('Sessions'); assert.deepStrictEqual(says(), ['Trim transcripts over 5 MB to 30 days', 'false']); out.length = 0;
+  tab('Skills'); assert.deepStrictEqual([line(), endsWith()], [null, 'rows']); host({ type: 'trim', trim: { enabled: false, days: 30, megabytes: 5 } }); assert.strictEqual(line(), null);
+  tab('Sessions'); assert.deepStrictEqual([says()[1], / over 5 MB is trimmed to its last 30 days /.test(words().title)], ['false', true]); out.length = 0;
+}
+// under that one, the switch that keeps sign-ins in VS Code (note 140): all it says is the host's, and it moves only as the
+// host says so
+{
+  const ABOUT = "The long-lived part of these sign-ins is kept in VS Code's storage, and their files hold only the next hour's token. With no VS Code window open for an hour, claude in a terminal can't use these tools until one is opened.";
+  const line = () => $('#past .keep'), words = () => line().querySelector('.t'), sw = () => line().querySelector('[role="switch"]'), small = () => line().querySelector('.d');
+  const trim = { enabled: false, days: 7, megabytes: 20 }, session = { key: 'claude:c1', kind: 'claude', title: 'gate run', when: '2m', open: false };
+  const past = (keep, t = trim) => host({ type: 'past', failed: [], sessions: [session], trim: t || undefined, keep });
+  past(undefined); assert.strictEqual(line(), null, 'a host that says nothing of it: no switch');
+  past(null); assert.strictEqual(line(), null);
+  past({ on: false, line: '', hover: '' });
+  assert.deepStrictEqual([words().textContent, words().title, sw().getAttribute('aria-checked'), small()], ['Keep sign-ins in VS Code', ABOUT, 'false', null]);
+  assert.deepStrictEqual([sw().getAttribute('aria-label'), sw().getAttribute('aria-describedby'), endsWith(), line().previousElementSibling.className], ['Keep sign-ins in VS Code', null, 'keep', 'trim']);
+  out.length = 0; sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'keepChoice', on: true }]);
+  assert.strictEqual(sw().getAttribute('aria-checked'), 'false', 'as it is until the host says it changed');
+  words().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'keepSettings' }], 'its words open the setting');
+  line().click(); assert.deepStrictEqual(out.splice(0), [], 'nothing between the words and the switch');
+  // the host's word changes this row alone
+  const row = $('#past .row'), other = $('#past .trim'), find = $('#past input'); find.value = 'gate'; sw().focus();
+  host({ type: 'keep', keep: { on: true, line: 'Kept: Jira', hover: '' } });
+  assert.deepStrictEqual([sw().getAttribute('aria-checked'), small().textContent, small().hasAttribute('title')], ['true', 'Kept: Jira', false]);
+  assert.deepStrictEqual([$('#past .row') === row, $('#past .trim') === other, $('#past input') === find, find.value, d.activeElement === sw()], [true, true, true, 'gate', true]);
+  assert.strictEqual(d.getElementById(sw().getAttribute('aria-describedby')), small(), 'the switch is described by the small line');
+  find.value = ''; find.focus();
+  host({ type: 'keep', keep: { on: true, line: 'Kept: <b>Jira</b>', hover: 'Acme: its tool is older than 0.3.0.' } });
+  assert.deepStrictEqual([small().textContent, small().children.length, small().title, d.activeElement === find], ['Kept: <b>Jira</b>', 0, 'Acme: its tool is older than 0.3.0.', true], 'text, never HTML; nor does it take the keyboard');
+  small().click(); assert.deepStrictEqual(out.splice(0), [], 'the small line does nothing');
+  sw().click(); assert.deepStrictEqual(out.splice(0), [{ type: 'keepChoice', on: false }]);
+  // gone, with the keyboard on it: the search box has it; and it comes again
+  sw().focus(); host({ type: 'keep', keep: null }); assert.deepStrictEqual([line(), d.activeElement === find, endsWith()], [null, true, 'trim']);
+  host({ type: 'keep', keep: null }); assert.strictEqual(line(), null);
+  host({ type: 'keep', keep: { on: false, line: '', hover: '' } });
+  assert.deepStrictEqual([endsWith(), line().previousElementSibling === other, $$('#past .keep').length], ['keep', true, 1]);
+  host({ type: 'trim', trim }); assert.strictEqual(endsWith(), 'keep', 'still under the trim switch');
+  // each change is drawn, whichever of the three comes alone: on, in another window, what is kept, then what isn't
+  const changes = [{ on: true, line: '', hover: '' }, { on: true, line: 'Kept: Jira', hover: '' }, { on: true, line: 'Kept: Jira', hover: 'Acme' }];
+  const drawn = changes.map((keep) => { host({ type: 'keep', keep }); return [sw().getAttribute('aria-checked'), small() && [small().textContent, small().title]]; });
+  assert.deepStrictEqual(drawn, [['true', null], ['true', ['Kept: Jira', '']], ['true', ['Kept: Jira', 'Acme']]]);
+  // on no other tab; a change meanwhile shows once the sessions do
+  const tab = (name) => $$('#past .etab').find((b) => b.textContent.startsWith(name)).click();
+  tab('Skills'); assert.strictEqual(line(), null);
+  host({ type: 'keep', keep: { on: true, line: 'Waiting: the keyring is closed', hover: '' } }); assert.deepStrictEqual([line(), endsWith()], [null, 'rows']);
+  tab('Sessions'); assert.deepStrictEqual([sw().getAttribute('aria-checked'), small().textContent], ['true', 'Waiting: the keyring is closed']);
+  past({ on: false, line: '', hover: '' }, null); assert.deepStrictEqual([$('#past .trim'), endsWith()], [null, 'keep'], 'with no trim switch it still comes');
+  // it looks as that one does, its small line under the words over the whole width, and wrapped rather than cut
+  const sheet = [...d.querySelectorAll('style')].map((x) => x.textContent).join('\n');
+  for (const sel of ['#past .trim, #past .keep {', '#past .trim:hover, #past .keep:hover {', '#past .trim .t, #past .keep .t {']) assert.ok(sheet.includes(sel), sel);
+  assert.match(sheet, /#past \.keep \{ flex-wrap: wrap;/);
+  assert.match(sheet, /#past \.keep \.d \{ flex-basis: 100%; font-size: 11px; color: var\(--vscode-descriptionForeground\); overflow-wrap: anywhere; \}/);
+  out.length = 0;
 }
 // the Rules tab's rows as the host makes them (src/ruleLines.js) and VS Code hands them over: `set` has the settings
 // that were made, `o` the rules in words that are others than these
@@ -2509,6 +2621,9 @@ etab('Rules').click(); out.length = 0;
   assert.deepStrictEqual([find('closed'), find('inbox')], [['# Needs you in Jira', 'Tickets you reported', '# Needs you in Repos', 'Reviews asked of you'], ['# Needs you in Email', 'Email to you from a person', 'Emails like ones you picked']], 'by what it lets in, and until when');
   assert.deepStrictEqual([find('this tab'), find('zzz')], [['# Topic', 'Use the session name.'], []]);
   assert.strictEqual(find('').length, 28, 'cleared: the 21 lines and the seven headings');
+  // their switches keep no place free on a line with none, nor on a heading: that is the Skills tab's, below
+  { const none = $$('#past .rows > .row').filter((r) => !r.querySelector('.sw')).map((r) => window.getComputedStyle(r.querySelector('.w')).marginRight);
+    assert.ok(none.length > 7 && $('#past .rows .sw')); assert.deepStrictEqual([...new Set(none)].map((m) => parseFloat(m) || 0), [0]); }
   // told again while they show, alone or with every list (the view comes back, ↻, the skill catalog's list arrives),
   // the rows alone are drawn again, and each tab's number: the list stays where it was scrolled, the search as it is,
   // and the keyboard on the switch it was on, by its line and not its place in the list, which isn't scrolled to it
@@ -2709,25 +2824,25 @@ search('core');
 assert.deepStrictEqual(items(), [['acme-core', 'core']], 'nothing of the catalog matches: none of it shown');
 search('');
 assert.deepStrictEqual(items().length, 6, 'cleared: as it was');
-// a line under the catalog: its node and all under it above, the rest below (Sean, 2026-12-20: "is agentic-works-items under
-// …'s skills or not? hard to tell, can we have a horizontal devider?"); shown while rows show on both sides of it
-const lined = () => $$('#past .rows > *').filter(shown).map((r) => (r.classList.contains('sep') ? '—' : (r.querySelector('.t') || r).textContent));
-assert.deepStrictEqual(lined(), ["Acme's skills", 'platform', 'dev', 'dev-a', 'tooling', '—', 'acme-core'], 'between the catalog and the rest');
-search('zed');
-assert.deepStrictEqual(lined(), ["Acme's skills", 'platform', 'type-z'], 'nothing found below it: no line');
-search('core');
-assert.deepStrictEqual(lined(), ['acme-core'], 'nothing found above it: no line');
 search('acme');
-assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'acme-core'], 'found on both sides: the line stays');
-assert(/#past \.sep \{[^}]*border-top: 1px solid var\(--vscode-panel-border\)/.test(css), 'a line, in the panel border\'s colour');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['acme-core', 'core']], 'the catalog by its own name: its node, and none of its groups');
 search('');
+// the list is its rows and nothing else: no line under the catalog, on or off (Sean, 2026-12-27: "remvoe the horizontal bar
+// below …'s skills"; it was there from 2026-12-20)
+const notRows = () => $$('#past .rows > :not(.row)').length;
+assert.deepStrictEqual([items().length, notRows()], [6, 0], 'no line between the catalog and the skills below it');
 cat({ skills: [] });
 assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['No skills listed.', ''], ['acme-core', 'core']]);
-assert.deepStrictEqual(lined(), ["Acme's skills", 'No skills listed.', '—', 'acme-core'], 'under the catalog\'s note too');
+search('acme');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['acme-core', 'core']], 'a search shows what it finds, not that no skills are listed');
+search('');
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },
-  { name: 'x', source: 'yours', description: '', file: '/x' }] });
-assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off: under its node');
+  { name: 'x', source: 'yours', description: '', file: '/x' }, { name: 'y', source: 'yours', description: 'For Acme.', file: '/y' }] });
+assert.deepStrictEqual([items().length, notRows()], [3, 0], 'nor with the catalog off');
+search('acme');
+assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['y', 'yours']], 'the catalog off: found by name, and a skill by its description');
+search('');
 // off, its row has no twisty and opens nothing; turned on by the user it opens, so what came with it is seen; turned off it
 // is left as it was
 {
@@ -2773,11 +2888,33 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
 {
   const own = (n, d) => ({ name: 'agentic-works-' + n, label: n, source: 'agentic-works', description: d, file: '/o/' + n, files: ['SKILL.md'], group: 'agentic-works' });
   host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [own('items', 'This ticket.'), { name: 'mine', source: 'yours', description: '', file: '/m', files: ['SKILL.md'] }, own('search', 'Names.'), own('topic', 'Rules.')] });
-  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, node = () => $$('#past .row').find((r) => r.dataset.node === 'agentic-works');
+  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, node = () => $$('#past .row').find((r) => r.dataset.node === 'skills:agentic-works');
   assert.deepStrictEqual(items(), [['mine', 'yours'], ['agentic-works', '3']], 'closed the first time');
   node().click(); assert.deepStrictEqual(items(), [['mine', 'yours'], ['agentic-works', '3'], ['items', ''], ['search', ''], ['topic', '']]); node().click();
   find('agentic-works-topic'); assert.deepStrictEqual(items(), [['agentic-works', '3'], ['topic', '']], 'found by its whole name'); find('');
   assert.deepStrictEqual([$$('#past .by').length, node().title], [0, ''], 'no Codex on this computer: no word of who has what');
+}
+// the Agents tab too (Sean, 2026-12-27: "it shows a lot of pstack lines, can we group them, into pstack node?"): a plugin's
+// under a node of its name, after the folder's and yours; open or closed on its own, whatever the Skills tab's node is
+{
+  const one = (group, label, more = {}) => ({ name: group + ':' + label, label, group, source: group, description: 'Runs ' + label + '.', file: '/a/' + group + '/' + label + '.md', ...more }), PACK = { pack: 'pstack, tstack' };
+  const send = (tab) => host({ type: 'past', tab, failed: [], sessions: [], mcp: [], commands: [], skills: [{ ...one('pstack', 'arena', PACK), files: ['SKILL.md'] }],
+    agents: [one('other', 'solo'), { name: 'reviewer', source: 'this folder', description: 'Reviews.', file: '/w/reviewer.md' }, one('pstack', 'opus-high', PACK), one('pstack', 'opus-low', PACK), { name: 'helper', source: 'yours', description: '', file: '/h.md' }] });
+  const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, at = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
+  const closed = [['reviewer', 'this folder'], ['helper', 'yours'], ['other', '1'], ['pstack, tstack', '2']], open = [...closed, ['opus-high', ''], ['opus-low', '']];
+  send('agents');
+  assert.deepStrictEqual([items(), at('pstack, tstack').querySelector('.tw').textContent, etab('Agents').textContent], [closed, '▸', 'Agents 5'], 'closed at first; the tab counts the agents, not the nodes');
+  assert.deepStrictEqual([at('pstack, tstack').title, at('other').title], ['Loaded in a chat whose skill pack is pstack or tstack', '']);
+  at('pstack, tstack').click(); assert.deepStrictEqual([items(), at('pstack, tstack').querySelector('.tw').textContent], [open, '▾']);
+  assert.strictEqual(at('opus-low').title, 'pstack:opus-low\nRuns opus-low.\n/a/pstack/opus-low.md', 'its whole name on hover');
+  out.length = 0; at('opus-low').click(); assert.deepStrictEqual(out.splice(0), [{ type: 'open', target: '/a/pstack/opus-low.md', listed: true }]);
+  send('agents'); assert.deepStrictEqual([items(), at('pstack, tstack').querySelector('.tw').textContent, at('other').querySelector('.tw').textContent], [open, '▾', '▸'], 'kept as the list comes again');
+  etab('Skills').click(); assert.deepStrictEqual(items(), [['pstack, tstack', '1']], "the Skills tab's stays closed");
+  at('pstack, tstack').click(); etab('Agents').click(); at('pstack, tstack').click(); assert.deepStrictEqual(items(), closed);
+  etab('Skills').click(); assert.deepStrictEqual(items(), [['pstack, tstack', '1'], ['arena', '']], 'and stays open as the other closes'); at('pstack, tstack').click();
+  etab('Agents').click(); find('opus-high'); assert.deepStrictEqual(items(), [['pstack, tstack', '2'], ['opus-high', '']], 'found in a closed node');
+  find('tstack'); assert.deepStrictEqual(items(), [['pstack, tstack', '2'], ['opus-high', ''], ['opus-low', '']], "by the node's words"); find('');
+  etab('Skills').click(); out.length = 0;
 }
 // who has each skill, where Codex is on this computer (Sean, 2026-12-26: "why don't i see skills for codex here?"): Claude's
 // mark and Codex's at the end of every row, before its switch, each in its own place, and on a node those of all under it
@@ -2786,12 +2923,13 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
   const under = (group, label, by, more = {}) => row(group + ':' + label, group, by, { group, label, ...more }), co = (name, on, by) => row(name, 'Acme', by, { company: { on, core: true, note: '' } });
   const send = (skills) => host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [row('jira', 'yours')], agents: [], commands: [], skills });
   const find = (q) => { $('#past input').value = q; $('#past input').dispatchEvent(new window.Event('input')); }, at = (t) => $$('#past .row').find((r) => r.querySelector('.t').textContent === t);
-  const marks = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent, [...r.querySelectorAll('.by > span')].map((s) => (s.firstChild ? s.firstChild.className.replace('k glyph ', '') : '-')).join(' ')]);
-  send([{ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], by: ['claude'], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: [], list: { skills: [{ name: 'type-a', version: '1.2.0', group: 'who', description: '' }] } } },
+  const marks = () => $$('#past .row').filter(shown).map((r) => [r.querySelector('.t').textContent, r.querySelector('.w').textContent, [...r.querySelectorAll('.by > span')].map((s) => (s.firstChild ? s.firstChild.className.replace('k glyph m-', '') : '-')).join(' ')]);
+  const LIST = [{ name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], by: ['claude'], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: [], list: { skills: [{ name: 'type-a', version: '1.2.0', group: 'who', description: '' }] } } },
     co('acme-core', true, BOTH), co('acme-off', false, []), row('mine', 'yours', BOTH, { description: '', codex: { name: 'mine', file: '/x/mine' } }), row('only-here', 'yours', ['claude']), row('only-there', 'this computer', ['codex']),
     under('trivialpowers', 'ask', ['claude'], { pack: 'trivialpowers' }), under('trivialpowers', 'plan', BOTH, { pack: 'trivialpowers', codex: { name: 'superpowers:plan', file: '/x/plan' } }),
     under('pstack', 'arena', ['claude'], { pack: 'pstack, tstack' }), under('pstack', 'why', ['codex'], { pack: 'pstack, tstack' }), under('plain', 'one', ['claude']),
-    row('draw', 'Codex', ['codex'], { group: 'Codex', label: 'draw' }), row('pages:deploy', 'ChatGPT', ['codex'], { group: 'openai-plugins', label: 'deploy' })]);
+    row('draw', 'Codex', ['codex'], { group: 'Codex', label: 'draw' }), row('pages:deploy', 'ChatGPT', ['codex'], { group: 'openai-plugins', label: 'deploy' })];
+  send(LIST);
   for (const t of ["Acme's skills", 'who', 'trivialpowers', 'openai-plugins']) if (at(t).querySelector('.tw').textContent === '▸') at(t).click();
   assert.deepStrictEqual(marks(), [
     ["Acme's skills", 'via Acme MCP', 'claude -'], ['who', '1', 'claude -'], ['type-a', '1.2.0', 'claude -'], ['acme-core', 'core', 'claude codex'], ['acme-off', 'core', '- -'],
@@ -2803,6 +2941,24 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
   // said to a screen reader; the marks keep their size and place in a narrow side bar
   assert.deepStrictEqual(['mine', 'only-here', 'only-there', 'acme-off'].map((t) => ['role', 'aria-label'].map((a) => at(t).querySelector('.by').getAttribute(a))), [['img', 'Claude and Codex'], ['img', 'Claude'], ['img', 'Codex'], [null, null]]);
   { const by = window.getComputedStyle(at('mine').querySelector('.by')), slot = window.getComputedStyle(at('acme-off').querySelector('.by > span')); assert.deepStrictEqual([by.display, by.flexShrink, by.gap, slot.display, slot.width, slot.flexShrink], ['flex', '0', '2px', 'flex', '15px', '0']); }
+  // the marks and what is before them stand in one column down the list, also where only some rows have a switch: the
+  // others leave its place, and the gap before it, free (Sean, 2026-12-27: "can we align the lines better? the icons are
+  // not aligned"). With no switch in the list no room is kept, and the other tabs keep none
+  { const px = (n, k) => parseFloat(window.getComputedStyle(n)[k]) || 0, ROWS = ["Acme's skills", 'who', 'type-a', 'acme-core', 'acme-off', 'mine', 'only-there', 'trivialpowers', 'plan', 'Codex'];
+    // from the row's right edge to the end of n, what follows it with its gap counted
+    const after = (n) => { let sum = px(n, 'marginRight'); for (let x = n.nextElementSibling; x; x = x.nextElementSibling) sum += px(n.parentNode, 'gap') + px(x, 'width') + px(x, 'marginRight'); return sum; };
+    const ends = (sel) => [...new Set(ROWS.filter(at).map((t) => after(at(t).querySelector(sel))))];
+    assert.deepStrictEqual(ends('.by'), [34], 'the switch, 28, and the gap, 6');
+    // in a narrow side bar such a row's words are cut, so its marks stay in line, and its name keeps some room; not on a
+    // row with a switch
+    const fits = (t) => { const w = window.getComputedStyle(at(t).querySelector('.w')); return [px(at(t).querySelector('.t'), 'minWidth'), w.flexShrink, w.overflow, w.textOverflow, w.whiteSpace]; };
+    const CUT = [16, '1', 'hidden', 'ellipsis', 'nowrap'];
+    assert.deepStrictEqual(['who', 'mine', 'trivialpowers'].map(fits), [CUT, CUT, CUT]);
+    assert.deepStrictEqual(["Acme's skills", 'acme-core'].map((t) => fits(t).slice(0, 2)), [[0, '99999'], [0, '0']]);
+    send(LIST.map(({ by, ...x }) => x)); assert.deepStrictEqual(ends('.w'), [34], 'no Codex here, so no marks: the words before the switches');
+    send([row('mine', 'yours', BOTH), row('only-there', 'yours', ['codex'])]); assert.deepStrictEqual(ends('.by'), [0], 'no switch, no room for one'); assert.deepStrictEqual(fits('mine').slice(0, 2), [0, '0'], 'nor are its words cut');
+    host({ type: 'past', tab: 'mcp', failed: [], sessions: [], mcp: [row('jira', 'yours')], agents: [], commands: [], skills: LIST }); etab('MCP').click(); assert.strictEqual(after(at('jira').querySelector('.w')), 0, 'the skills alone');
+    etab('Skills').click(); send(LIST); }
   // on hover: one both have, each's file, with Codex's name for it where that is another; one of one, its file as ever
   assert.deepStrictEqual(['mine', 'plan', 'only-here', 'only-there', 'acme-core'].map((t) => at(t).title), ['mine\nClaude: /c/mine\nCodex: /x/mine',
     'trivialpowers:plan\nAbout trivialpowers:plan.\nClaude: /c/trivialpowers:plan\nCodex, as superpowers:plan: /x/plan', 'only-here\nAbout only-here.\n/c/only-here', 'only-there\nAbout only-there.\n/c/only-there', 'acme-core\nAbout acme-core.\n/c/acme-core']);
@@ -2815,21 +2971,11 @@ assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'x'], 'the catalog off:
   assert.deepStrictEqual([found('tstack'), found('superpowers:plan'), found('openai-plugins'), found('codex')], [['pstack, tstack', 'arena', 'why'], ['trivialpowers', 'plan'], ['openai-plugins', 'deploy'], ['Codex', 'draw']]); find('');
   etab('MCP').click(); assert.strictEqual($$('#past .by').length, 0, 'the skills alone'); etab('Skills').click(); out.length = 0;
 }
-// the row right under the line hidden by the search, one further down found: the line stays
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
-  { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: false, server: 'Acme MCP', note: '', listable: true, open: [], list: null } },
-  { name: 'x', source: 'yours', description: '', file: '/x' }, { name: 'y', source: 'yours', description: 'For Acme.', file: '/y' }] });
-search('acme');
-assert.deepStrictEqual(lined(), ["Acme's skills", '—', 'y'], 'found further down, past a row the search hides: the line stays');
-search('');
 // two open groups: in the company's order, not by name, and closed like the rest
 host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [
   { name: "Acme's skills", source: 'Acme', description: '', file: '', files: [], catalog: { id: 'acme-mcp', on: true, server: 'Acme MCP', note: '', listable: true, open: ['ops', 'data'],
     list: { skills: [{ name: 'data-x', version: '1.0.0', group: 'data', description: '' }, { name: 'ops-x', version: '1.0.0', group: 'ops', description: '' }, { name: 'aa-x', version: '1.0.0', group: 'aa', description: '' }] } } }] });
 assert.deepStrictEqual(items(), [["Acme's skills", 'via Acme MCP'], ['ops', '1'], ['data', '1'], ['aa', '1']]);
-assert.strictEqual($('#past .sep'), null, 'nothing below the catalog: no line');
-host({ type: 'past', tab: 'skills', failed: [], sessions: [], mcp: [], agents: [], commands: [], skills: [{ name: 'x', source: 'yours', description: '', file: '/x' }] });
-assert.strictEqual($('#past .sep'), null, 'no catalog: no line');
 etab('Sessions').click(); out.length = 0;
 host({ type: 'past', failed: ['codex'], sessions: [] });
 assert.deepStrictEqual([rows().length, $('#past .none').textContent], [0, 'The sessions of Codex could not be read.'], 'nothing to list says why');
@@ -2911,11 +3057,13 @@ window.close();
   assert.deepStrictEqual(p3.$$('.tab .k').map((k) => [k.tagName, k.getAttribute('src')]), [['IMG', IMAGES_ONLY.claude.image], ['IMG', IMAGES_ONLY.codex.image]], 'images when there are no glyphs');
   p3.$$('.tab img.k')[0].dispatchEvent(new p3.w.Event('error'));
   assert.deepStrictEqual(p3.$$('.tab .k').map((k) => [k.tagName, k.textContent]), [['SPAN', 'C'], ['IMG', '']], 'failed image falls back to the letter');
+  p3.$$('.tab img.k')[0].dispatchEvent(new p3.w.Event('error'));
+  assert.deepStrictEqual(p3.$$('.tab .k').map((k) => k.textContent), ['C', 'X'], 'each to its own');
   p3.w.close();
 }
 
 // ---- a tab's icon is its profile's (note 230, A profile's icon): the tab strip, the footer's mark and the list's rows
-// draw it by id; the vendors' own places keep the vendor's, or the company's in its place
+// draw it by id; the vendors' own places keep the vendor's
 {
   const MARK = 'vscode-resource://host/mark.svg', FG = 'var(--vscode-foreground)', CUBE = 'vscode-resource://host/ext/fennets.perch/media/cube-light.svg';
   const MARKS = { claude: { glyph: ICONS.claude.glyph, tint: '#D97757' }, codex: { glyph: ICONS.codex.glyph, tint: 'currentColor' }, cube: { glyph: CUBE, tint: 'currentColor' }, company: { glyph: MARK, tint: FG } };
@@ -3340,6 +3488,30 @@ window.close();
   p3.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'First' }), tab({ id: 'b', kind: 'codex', title: 'Renamed' })], active: 'a' });
   assert.deepStrictEqual(p3.$$('.tab .t').map((n) => n.textContent), ['First', 'Renamed'], 'the new name arrives from the host like any other change');
   p3.w.close();
+}
+
+// ---- a company file's mark in Claude's place (icons.claude): where a line only says Claude's or Codex's, the agent's own
+// icon, not the mark, which reads as the company's gateway (Sean, 2026-12-27: "it should be claude icon instead of [the company's],
+// right?", and of the session list, "is it the same case"). Without Claude Code there is no icon of Claude's: the letter,
+// never the mark
+{
+  const CO = { glyph: 'vscode-resource://host/co/mark.svg', tint: 'var(--vscode-foreground)' }, OWN = { glyph: 'vscode-resource://host/cc/claude-logo.svg', tint: '#D97757' };
+  const session = { key: 'claude:a', kind: 'claude', title: 'gate run', when: '2m', how: 'Claude', open: false, file: '', size: '' };
+  const theirs = { ...session, key: 'codex:b', kind: 'codex', how: 'Codex' }, X = ['k codex', 'X'];   // no icon of Codex's in either: its own letter
+  for (const [marks, want, text] of [[{ claude: OWN, company: CO }, 'k glyph m-claude', ''], [{ company: CO }, 'k claude', 'C']]) {
+    const c = page({ claude: CO }, marks), of = (n) => [n.className, n.textContent];
+    c.host({ type: 'tabs', tabs: [], active: null });
+    c.host({ type: 'past', tab: 'sessions', failed: [], sessions: [session, theirs], rules: [], mcp: [], agents: [], commands: [], skills: [{ name: 'mine', source: 'yours', description: '', file: '/m', files: ['SKILL.md'], by: ['claude', 'codex'] }] });
+    assert.deepStrictEqual(c.$$('#past .row .k').filter(c.shown).map(of), [[want, text], X], 'the past sessions');
+    [...c.$$('#past .etab')].find((b) => b.textContent.startsWith('Skills')).click();
+    assert.deepStrictEqual(c.$$('#past .row .by .k').filter(c.shown).map(of), [[want, text], X], 'who has a skill');
+    c.host({ type: 'tabs', tabs: [tab({ id: 'a', kind: 'claude', title: 'a' })], active: 'a', profiles: [] });
+    c.host({ type: 'event', sid: 'a', ev: { kind: 'note', vendor: 'claude', text: 'Continued on Claude' } });
+    assert.deepStrictEqual(of(c.$('#panes .switch .k')), [want, text], 'where a chat went on with Claude');
+    c.$('#add').click(); const none = [...c.$$('#menu .it')].find((i) => i.querySelector('.l').textContent === 'Claude tab');
+    assert.deepStrictEqual(of(none.querySelector('.k')), [want, text], 'a new tab with no profile, whose own icon is Claude\'s');
+    c.w.close();
+  }
 }
 
 // ---- no vendor icons: letters everywhere. Nothing the host supplies can break out of the script, the stylesheet, or the markup.
@@ -5000,10 +5172,10 @@ window.close();
     T({ topic: 'acme keys' });
 
     // text for the message box while the box is open (dictation, another extension's prompt, a Teams Ask, a fill): it
-    // goes in the message box, and the keyboard stays where the user is typing
+    // goes in the message box, and the keyboard stays where the user is typing, at an Ask with no text too
     pz.$('#input').value = '';
     log.querySelector('.topic').click(); const k = box(); k.value = 'acme half';
-    for (const ev of [{ kind: 'insert', text: 'dictated' }, { kind: 'append', text: 'from elsewhere' }, { kind: 'line', text: 'Ask: a line' }]) e(ev);
+    for (const ev of [{ kind: 'insert', text: 'dictated' }, { kind: 'append', text: 'from elsewhere' }, { kind: 'line', text: 'Ask: a line' }, { kind: 'caret' }]) e(ev);
     assert.deepStrictEqual([box() === k, focused(), pz.out, pz.$('#input').value], [true, true, [], 'dictated from elsewhere\nAsk: a line']);
     e({ kind: 'fill', text: 'filled' });
     assert.deepStrictEqual([box() === k, focused(), pz.$('#input').value], [true, true, 'filled']);

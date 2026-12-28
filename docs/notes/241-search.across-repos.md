@@ -419,6 +419,9 @@ Arm against arm, as "More than the spread" says: the mean over questions of one 
   With the list it searched in 24 and 23 runs (0.3 and 0.4 a run), and opened 1.2 and 0.6 of the listed files a run.
 - **Codex** called neither codebase tool in any run, with the tool or with the list: no search, no status call. With
   the list it opened 2.0 of the listed files a run. Its turns and tokens moved within the spread in every comparison.
+  *(Explained 2026-12-27: this Codex, 0.159, hides the tool from its model. The tabs run another, which searches by
+  itself: [note 240](240-search.codebase-indexing.md#codex-by-version-2026-12-27). So these runs say nothing of how
+  Codex does with the tool. What step 1 decided rests on Claude's runs, and stands.)*
 - **Sub-agents:** no Claude run tried its Agent tool. One Codex run tried to start a sub-agent, and its stderr holds
   the failure. 15 Codex runs called its sub-agent wait 18 times, naming no sub-agent; each call is a turn.
 

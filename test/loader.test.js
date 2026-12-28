@@ -454,6 +454,40 @@ test('a part that left a serializer outside its subscriptions can be retried', a
   assert.strictEqual(ui.vscode.window.registerWebviewPanelSerializer, original, "VS Code's own function is put back");
 });
 
+// note 116: src/strayPage.js, on every page a part gets back, whether VS Code knows its type as the part's or not
+test('a restored page that VS Code draws over the expanded group has the groups set right', async () => {
+  const { ui, extension, base } = setup();
+  const seen = [];
+  fake.parts.jira = { activate: () => {
+    for (const type of ['jay.ticket', 'jay.unlisted']) {
+      ui.vscode.window.registerWebviewPanelSerializer(type, { note: 'its own', async deserializeWebviewPanel(p, state) {
+        seen.push([this.note, state]); p.webview.html = '<body><script nonce="n">mine()</script></body>'; } });
+    }
+  } };
+  await activate(extension, base);
+  for (const type of ['jay.ticket', 'jay.unlisted']) {
+    const heard = [], set = [];
+    const webview = Object.create({ set html(v) { set.push(v); }, get html() { return ''; } }, {
+      onDidReceiveMessage: { value: (f) => { heard.push(f); return { dispose() {} }; } } });
+    await ui.serializers[type].deserializeWebviewPanel({ webview }, { kept: type });
+    assert.strictEqual(heard.length, 1, type);
+    assert.match(set[0], /innerWidth[\s\S]*mine\(\)/);
+  }
+  assert.deepStrictEqual(seen, [['its own', { kept: 'jay.ticket' }], ['its own', { kept: 'jay.unlisted' }]]);
+  await extension.deactivate();
+});
+
+test("a restored page that can't be watched goes to its part all the same, and VS Code hears of a part that fails", async () => {
+  const { ui, extension, base } = setup();
+  fake.parts.jira = { activate: () => {
+    ui.vscode.window.registerWebviewPanelSerializer('jay.ticket', { async deserializeWebviewPanel() { throw new Error('no such ticket'); } });
+  } };
+  await activate(extension, base);
+  await assert.rejects(Promise.resolve(ui.serializers['jay.ticket'].deserializeWebviewPanel({}, {})), /no such ticket/, 'VS Code shows it in the tab');
+  assert.match(ui.out.filter((l) => l.startsWith('A restored page')).join('\n'), /^A restored page over another group's: TypeError/, 'in the output channel');
+  await extension.deactivate();
+});
+
 test('readParts lists parts in folder order', async () => {
   const { root } = setup();
   const { readParts } = require(path.join(src, 'parts.js'));
@@ -655,6 +689,7 @@ test('stop survives a throwing dispose', async () => {
   assert.deepStrictEqual(disposed.sort(), ['a', 'c']);
   assert.strictEqual(ui.contexts['agenticWorks.pullRequests.failed'], false);
   assert.ok(ui.out.some((l) => l.includes('bad dispose')));
+  assert.ok(ui.out.some((l) => l.includes('bad deactivate')));
   await agenticWorks.start('pullRequests');
   assert.strictEqual(agenticWorks.state('pullRequests'), 'on');
   await extension.deactivate();
@@ -1629,9 +1664,10 @@ function fakeTools() {
   };
   return { made, makeTools };
 }
-async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = fakeSpawn()) {
+async function toolsSetup(company = EXAMPLE, config = {}, saved = {}, gh = fakeSpawn(), place = () => {}) {
   const env = company ? withCompanyFile(company) : setup();
   Object.assign(env.ui.config, config);
+  place(env.ui.vscode);
   // first start already recorded and every step done: the Get started page would open a panel of its own
   const state = { 'agenticWorks.firstStart.done': true, 'agenticWorks.getStarted.done': everyStepDone(company), ...saved };
   env.base.globalState = { get: (k) => state[k], update: async () => {} };
@@ -1934,7 +1970,7 @@ test("the company's program for days off is offered to the parts, with the email
   };
   const env = await start({ timeOff: { name: 'Acme HR', command: ['/opt/acme/hr', 'time-off'] } });
   assert.deepStrictEqual([made.length, made[0].name, made[0].command, use.value.name], [1, 'Acme HR', ['/opt/acme/hr', 'time-off'], 'Acme HR']);
-  assert.strictEqual(made[0].env().EXAMPLE_EMAIL, 'ann@example.com');
+  const given = made[0].env(); assert.deepStrictEqual([given.EXAMPLE_EMAIL, given.PATH], ['ann@example.com', process.env.PATH], 'on top of what any program gets');
   made[0].log('Acme HR, list: no answer'); assert.ok(env.ui.out.some((l) => l.endsWith('Acme HR, list: no answer')), 'its failures are in the log');
   assert.deepStrictEqual([await use.value.ask({ ask: 'kept' }), asked], [{ ok: true }, [{ ask: 'kept' }]]);
   await env.extension.deactivate(); for (const s of env.base.subscriptions) s.dispose();
@@ -1942,6 +1978,200 @@ test("the company's program for days off is offered to the parts, with the email
   const none = await start({ rooms: 'Room-' });
   assert.deepStrictEqual([made.length, use.value], [1, undefined], 'none named, none offered');
   await none.extension.deactivate();
+});
+
+// A window whose person is at another computer (note 314): what a program opens here is out of their sight
+const ELSEWHERE = { 'in a browser': (v) => { v.env.uiKind = v.UIKind.Web; }, 'over ssh': (v) => { v.env.remoteName = 'ssh-remote'; } };
+test("the company's page for days off goes with its program only to a window whose person is at another computer", async () => {
+  const page = 'https://hr.example.com/time-off', given = [];
+  for (const [where, place] of Object.entries({ here: () => {}, ...ELSEWHERE })) {
+    const env = withCompanyFile({ ...COMPANY, teams: { timeOff: { name: 'Acme HR', command: ['/opt/acme/hr'], page } } });
+    place(env.ui.vscode);
+    fake.parts.teams = { activate: (c) => { const { name, page: p } = c.services.use('timeOff').value; given.push([where, name, p]); } };
+    await activate(env.extension, env.base);
+    await env.extension.deactivate();
+  }
+  assert.deepStrictEqual(given, [['here', 'Acme HR', undefined], ['in a browser', 'Acme HR', page], ['over ssh', 'Acme HR', page]]);
+});
+
+test("a tool whose sign-in shows a window here isn't offered in a window whose person is at another computer, until it is signed in here", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-screen-')), file = path.join(home, 'signed-in');
+  const onScreen = (id, name) => ({ id, name, about: 'days off', register: { type: 'stdio', command: `/opt/acme/${id}-mcp` }, connect: { kind: 'command', command: [`/opt/acme/${id}`, 'login'], doneWhen: { file }, screen: true } });
+  const hr = onScreen('hr', 'Acme HR'), pay = onScreen('pay', 'Acme Pay'), others = EXAMPLE.mcpServers.map((s) => s.id);   // `tickets` is a command that isn't signed in either
+  const offered = async (place, servers = [hr, ...EXAMPLE.mcpServers, pay]) => {
+    const s = await toolsSetup({ ...EXAMPLE, mcpServers: servers }, {}, {}, fakeSpawn(), place);
+    const rows = s.agenticWorks.toolsNow().rows().map((r) => r.id);
+    assert.deepStrictEqual(s.agenticWorks.getStarted.state().steps.filter((x) => x.tool).map((x) => x.tool), rows, 'Get started has the same');
+    await s.extension.deactivate();
+    return [rows, s.ui.contexts['agenticWorks.companyTools'], s.ui.out.flatMap((l) => (/(Acme \w+) isn't offered in this window: its sign-in shows a window on this computer, and the person is at another$/.exec(l) || []).slice(1))];
+  };
+  const all = [['hr', ...others, 'pay'], true, []]; assert.deepStrictEqual(await offered(() => {}), all, 'here');
+  for (const [where, place] of Object.entries(ELSEWHERE)) {
+    assert.deepStrictEqual(await offered(place), [others, true, ['Acme HR', 'Acme Pay']], `${where}: left out, and the log says so`);
+    assert.deepStrictEqual(await offered(place, [hr]), [[], false, ['Acme HR']], `${where}: the company's only tool`);
+    const bare = await toolsSetup(null, {}, {}, fakeSpawn(), place); assert.strictEqual(bare.agenticWorks.hasTools(), false, `${where}: with no company file it starts all the same`); await bare.extension.deactivate();
+  }
+  fs.writeFileSync(file, '');
+  for (const [where, place] of Object.entries(ELSEWHERE)) assert.deepStrictEqual(await offered(place), all, `${where}: signed in on this computer`);
+  fs.rmSync(home, { recursive: true });
+});
+
+// The company's sign-ins kept in VS Code's storage (src/keepSignIns.js, note 140), here a stand-in for the whole of it.
+// `made`: what it was made with; `asked`: what was asked of it, with how many parts had started and stopped by then
+const SIGN_INS = 'agenticWorks.keepSignIns';
+function fakeSignIns({ stop = async () => {}, ...more } = {}) {
+  const f = { made: [], asked: [], service: { switchNow: () => null } };
+  const count = (what) => fake.calls.filter(([w]) => w === what).length;
+  f.note = (what) => { f.asked.push([what, count('activate'), count('deactivate')]); };
+  f.keepSignIns = (o) => {
+    f.made.push(o);
+    f.note('made');
+    return { service: f.service, begin: () => f.note('begin'), stop: () => { f.note('stop'); return stop(); },
+      settingChanged: (e) => { if (e.affectsConfiguration(SIGN_INS)) f.note('changed'); }, ...more };
+  };
+  f.start = (env) => env.extension.start(env.base, { ghLogins: async () => [], keepSignIns: f.keepSignIns });
+  return f;
+}
+const ticks = async (n = 20) => { for (let i = 0; i < n; i++) await tick(); };
+const signInsOf = (agenticWorks) => agenticWorks.services.use('test', 'signIns').value;   // as a part sees the service
+
+test("the company's sign-ins: their keeper is offered before any part starts, and begins; it goes once it has stopped", async () => {
+  const env = withCompanyFile(COMPANY);
+  let release, seen, ended = false;
+  const f = fakeSignIns({ stop: () => new Promise((resolve) => { release = resolve; }) });
+  fake.parts.agents = { activate: (c) => { seen = c.services.use('signIns').value; } };
+  const { prototype } = env.extension.AgenticWorks, { startAll } = prototype;
+  prototype.startAll = function () { f.note('the parts'); return startAll.call(this); };
+  const agenticWorks = f.start(env);
+  assert.deepStrictEqual(f.asked, [['made', 0, 0], ['the parts', 0, 0], ['begin', 0, 0]], 'all by the time the start returns');
+  await agenticWorks.ready;
+  assert.strictEqual(seen, f.service);
+  const [{ vscode, context, company, log }] = f.made;
+  assert.deepStrictEqual([vscode === env.ui.vscode, context === env.base, company === agenticWorks.company.company], [true, true, true]);
+  log('Sign-ins: Jira: its sign-in has been renewed');
+  assert.ok(env.ui.out.includes('Sign-ins: Jira: its sign-in has been renewed'));
+  // the window closes: it is asked to stop first, and waited for, side by side with the parts
+  const closing = env.extension.deactivate().then(() => { ended = true; });
+  await ticks();
+  assert.deepStrictEqual(f.asked.slice(3), [['stop', 4, 0]]);
+  assert.deepStrictEqual([fake.calls.filter(([what]) => what === 'deactivate').length, ended, signInsOf(agenticWorks)], [4, false, f.service]);
+  release();
+  await closing;
+  assert.strictEqual(signInsOf(agenticWorks), undefined);
+});
+
+test("the company's sign-ins: with a company file that is missing or not valid, their keeper is told of none", async () => {
+  for (const env of [setup(), withCompanyFile({ name: '' })]) {
+    const f = fakeSignIns();
+    await f.start(env).ready;
+    assert.deepStrictEqual(f.made.map(({ company }) => company), [null]);
+    await env.extension.deactivate();
+  }
+});
+
+test("the company's sign-ins: a change of their switch reaches the keeper once, the user's and the company file's", async () => {
+  // the company file's other value is written first, so the start is over when this one is: as with VS Code, which says
+  // a moment later that a setting has changed
+  const env = withCompanyFile({ ...COMPANY, statusBar: false, keepSignIns: true }), f = fakeSignIns();
+  await f.start(env).ready;
+  const changes = () => f.asked.filter(([what]) => what === 'changed').length;
+  assert.deepStrictEqual([env.ui.config[SIGN_INS], changes()], [true, 1]);
+  env.ui.config[SIGN_INS] = false;
+  env.ui.changeConfig([SIGN_INS]);
+  assert.strictEqual(changes(), 2);
+  await env.extension.deactivate();
+  env.ui.changeConfig([SIGN_INS]);
+  assert.strictEqual(changes(), 2, 'none once Agentic Works has stopped');
+});
+
+test("the company's sign-ins: a folder VS Code doesn't trust has no keeper, until it is trusted", async () => {
+  const env = withCompanyFile(COMPANY), f = fakeSignIns();
+  env.ui.distrust();
+  env.extension.activate(env.base, { ghLogins: async () => [], keepSignIns: f.keepSignIns });
+  await ticks();
+  assert.deepStrictEqual(f.made, []);
+  env.ui.grantTrust();
+  env.ui.changeExtensions();
+  await ticks();
+  assert.strictEqual(f.made.length, 1);
+  await env.extension.deactivate();
+});
+
+test("the company's sign-ins: a keeper that can't be made is one line in the log, and the parts start; so they do with none", async () => {
+  const make = { 'one that fails': () => { throw new Error('no home folder'); }, none: () => null };
+  for (const [name, keepSignIns] of Object.entries(make)) {
+    const env = withCompanyFile(COMPANY);
+    const agenticWorks = await activate(env.extension, env.base, { ghLogins: async () => [], keepSignIns });
+    assert.deepStrictEqual([activated().length, agenticWorks.signIns, signInsOf(agenticWorks)], [4, null, undefined], name);
+    env.ui.changeConfig([SIGN_INS]);
+    await env.extension.deactivate();
+    assert.deepStrictEqual(env.ui.out.filter((l) => /sign-ins/i.test(l)), name === 'none' ? [] : ["Sign-ins: they can't be kept in VS Code now: no home folder"]);
+  }
+});
+
+test("the company's sign-ins: a keeper that fails later is logged, and stops neither the parts nor the window", async () => {
+  const fail = () => { throw new SyntaxError('"long-1" is not valid JSON'); };   // it quotes what it has read
+  const noRoom = async () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+  for (const [stop, how] of [[fail, 'SyntaxError'], [noRoom, 'ENOSPC']]) {
+    const env = withCompanyFile(COMPANY), f = fakeSignIns({ begin: fail, settingChanged: fail, stop });
+    const agenticWorks = f.start(env);
+    await agenticWorks.ready;
+    assert.strictEqual(activated().length, 4);
+    await setEnabled(env.ui, 'teams', false);
+    assert.strictEqual(agenticWorks.state('teams'), 'off', "a part's own switch still counts");
+    await env.extension.deactivate();
+    assert.deepStrictEqual([fake.calls.filter(([what]) => what === 'deactivate').length, signInsOf(agenticWorks)], [4, undefined]);
+    assert.deepStrictEqual(env.ui.out.filter((l) => l.startsWith('Sign-ins: ')),
+      ['Sign-ins: begin failed (SyntaxError)', 'Sign-ins: settingChanged failed (SyntaxError)', `Sign-ins: stop failed (${how})`]);
+  }
+});
+
+// As VS Code ends an extension: it calls deactivate, and disposes of the extension's subscriptions right after, the
+// output channel among them, whatever deactivate still waits for. `how`: how deactivate has ended by now
+function quit(env) {
+  const q = { how: 'open' };
+  q.ended = env.extension.deactivate().then(() => { q.how = 'resolved'; }, (err) => { q.how = `rejected: ${err.message}`; });
+  for (const d of env.base.subscriptions) d.dispose();
+  return q;
+}
+
+test("the company's sign-ins: a part that fails as VS Code quits ends neither the wait for their keeper nor the other parts' stops", async () => {
+  const env = withCompanyFile(COMPANY), stopped = [];
+  let release;
+  const f = fakeSignIns({ stop: () => new Promise((resolve) => { release = resolve; }) });
+  await f.start(env).ready;
+  fake.parts.agents = { deactivate: () => { throw new Error('its server has gone'); } };
+  for (const id of ['jira', 'pullRequests', 'teams']) fake.parts[id] = { deactivate: async () => { await ticks(5); stopped.push(id); } };
+  const q = quit(env);
+  await ticks();
+  assert.deepStrictEqual([q.how, stopped], ['open', ['jira', 'pullRequests', 'teams']]);
+  release();
+  await q.ended;
+  assert.strictEqual(q.how, 'resolved');
+});
+
+test("the company's sign-ins: a keeper whose stop fails as VS Code quits doesn't end the wait for the parts", async () => {
+  const env = withCompanyFile(COMPANY), stopped = [];
+  const f = fakeSignIns({ stop: async () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); } });
+  const agenticWorks = f.start(env);
+  await agenticWorks.ready;
+  for (const id of activated()) fake.parts[id] = { deactivate: async () => { await ticks(5); stopped.push(id); } };
+  const q = quit(env);
+  await q.ended;
+  assert.deepStrictEqual([q.how, stopped, signInsOf(agenticWorks)], ['resolved', ['agents', 'jira', 'pullRequests', 'teams'], undefined]);
+});
+
+test("the company's sign-ins: under AGENTIC_WORKS_TEST_HARNESS_STRICT_GH none are kept but by a test's own; without it, the real keeper is made", () => {
+  const { extension, base } = setup();
+  const output = { appendLine: () => {} }, { createKeepSignIns } = require('../src/keepSignIns');
+  try {
+    delete process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH;
+    assert.strictEqual(new extension.AgenticWorks(base, [], output).keepSignIns, createKeepSignIns);
+  } finally {
+    process.env.AGENTIC_WORKS_TEST_HARNESS_STRICT_GH = '1';
+  }
+  const fenced = new extension.AgenticWorks(base, [], output, { ghLogins: async () => [] }).keepSignIns;
+  assert.deepStrictEqual([fenced === createKeepSignIns, fenced({})], [false, null]);
 });
 
 test("a shared Teams row's Copy code & open runs the company's code helper", async () => {

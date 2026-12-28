@@ -9,7 +9,7 @@
         "isDraft": false,
         "state": "OPEN",
         "author": { "login": "octo-dev" },
-        "updatedAt": "2026-01-05T00:00:00Z",
+        "createdAt": "2025-12-01T00:00:00Z", "updatedAt": "2026-01-05T00:00:00Z",
         "repository": {
           "nameWithOwner": "acme/widgets",
           "squashMergeAllowed": true,

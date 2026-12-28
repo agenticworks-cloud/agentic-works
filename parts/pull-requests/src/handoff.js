@@ -51,7 +51,7 @@ function createHandoff(vscode) {
   const canOpenSessions = () => has('perch.openPrSession');
 
   /**
-   * Open the item's one chat in the Agents part, sending nothing (note 224). Its answer ({ result, window? }),
+   * Open the item's one chat in the Agents part, sending nothing (note 224). Its answer ({ result, window?, inFront? }),
    * `{ result: 'none' }` when the command is missing or fails, never a throw.
    */
   async function openItemChat(spec) {
@@ -70,11 +70,12 @@ function createHandoff(vscode) {
 
 /**
  * What the Agents part is asked for a PR's chat (note 224, "The sentence naming the item"). The Agents part does the
- * search for the chat that made the PR, from `origin` (the PR's own record) first.
+ * search for the chat that made the PR, from `origin` (the PR's own record) first; for a PR another person opened (`mine`
+ * false), which no chat here made, it makes none.
  */
-function prChatSpec({ repo, number, title, url, origin, dir, hide = (t) => t }) {
+function prChatSpec({ repo, number, title, url, origin, dir, mine = true, hide = (t) => t }) {
   const ref = `${repo}#${number}`;
-  const pr = { url };
+  const pr = mine ? { url } : { url, mine: false };
   if (origin) for (const k of ['session', 'cwd', 'transcript']) if (origin[k]) pr[k] = origin[k];
   // the title as the rules leave it, in the short form (note 721): the chat's words are a record
   const named = title ? `${ref} ${hide(String(title))}` : ref;

@@ -94,8 +94,9 @@ chirp shows your Microsoft 365 calendar, and makes a new meeting.
   folds by itself; opened again, it stays open that day.
 - **The Calendar tab**, opened with **Week ↗** at Today's right or
   **Teams: Open Calendar**, shows the week or the month, with a Week |
-  Month toggle. Hovering a meeting shows a card with its details,
-  **Join** while it hasn't ended, and **Open chat**.
+  Month toggle. Weeks start on Sunday, and Saturdays and Sundays are
+  red. Hovering a meeting shows a card with its details, **Join** while
+  it hasn't ended, and **Open chat**.
 - **New meeting**, in that tab's bar, or a click on an empty slot of the
   week, opens a form: a title, a day and times, people, a room and a
   Teams link. It shows who is busy then, and lists the rooms that are
@@ -112,9 +113,16 @@ chirp shows your Microsoft 365 calendar, and makes a new meeting.
 - **Time off**, in that tab's bar or a click on a day's all-day strip,
   asks for days off, or some hours of a day. It is there only when the
   company file names a program for it. The tab then also shows your
-  days off and the holidays of the location you pick. **Review** shows
-  what would be requested; **Submit** files it. A day off's card has
-  **Cancel request**. The design:
+  days off, and in red, as weekends are, the holidays of the location
+  you pick; hovering over the location lists those still to come.
+  **Review** shows what would be requested; **Submit** files it. A day
+  off's card has **Cancel request**. While a request waits, Today has a
+  line for it; once it is approved, or isn't, you get a desktop
+  notification, a badge on the Teams icon and a line at the top of Today,
+  which opens that day. A day that wasn't approved stays in the calendar,
+  struck out, until you dismiss it. In VS Code in a browser, or a remote
+  window, **Time off** opens the company's own page in your browser
+  instead, where the company file names one. The design:
   [note 314](../../docs/notes/314-teams.time-off.md).
 - Reading needs `Calendars.Read`. With chirp's own app, **Allow calendar** in
   Today asks for it by name, as **Allow mail** asks for mail: the admin

@@ -442,6 +442,11 @@ Since 2026-12-07 the reading and the wait are shared by every window on
 the machine, one file per sign-in, and a turn's end no longer asks
 ([note 230](230-profiles.how-a-tab-connects.md#one-reading-for-every-window)).
 
+**A window whose reset has passed since the reading is shown as full**
+(since 2026-12-28), as a Codex tab's is, below. A reading is kept until a
+newer one comes, and a sign-in not used overnight gets none until its
+next message ([note 230](230-profiles.how-a-tab-connects.md#usage-readings)).
+
 **Since profiles (2026-12-04)** a Claude tab's backend is its profile's,
 picked from the pill in its footer, and the window's switch is gone,
 with Agents: Switch Claude Backend ([note 230](230-profiles.how-a-tab-connects.md)). The
@@ -1105,14 +1110,16 @@ is declared in no package.json and is not in the palette.
 and asks it for nothing; kestrel calls it after a merge. It takes only
 `https://github.com/{owner}/{repo}/pull/{n}` and finds the session in `~/.claude/projects/*/*.jsonl`
 written in the last 30 days, each with its dated files if it was trimmed
-([note 280](280-sessions.trim-transcripts.md); src/prSessions.js): the one where the URL came back from a Bash
-`gh pr create`, else the one that mentioned it first. Open in a tab (its session, or one of its
+([note 280](280-sessions.trim-transcripts.md); src/prSessions.js): the one where the URL came back from a call that
+makes a PR (Bash's `gh pr create`, or a GitHub tool's `create_pull_request`), else the one Claude Code linked to the PR
+first (`pr-link`). Until 2026-12-27 it was else the one that mentioned it first
+([note 224](224-tab.open-chat.md#which-chat-made-a-pr)). Open in a tab (its session, or one of its
 periods): a note `{owner}/{repo}#{n} was merged (HH:MM)`, and
 `For the record: PR … was merged at HH:MM.` goes ahead of the next message the user sends there,
 which stays as typed; several join, they are saved with the tab, and they are let go once a turn
 that carried them ends. The tab is not shown or focused and nothing is sent now. Not open:
 `claude -p --resume <id> --model haiku --max-turns 1 --tools "" --strict-mcp-config --settings '{"disableAllHooks":true}'`
-runs once in the session's folder, with the program, environment and settings of the Claude profile
+runs once in the session's own folder, with the program, environment and settings of the Claude profile
 last used (with none, a plain Claude tab's) and no hooks, one run at a time, stopped after 120 s;
 done, the status bar says so for 4 s; failed, the reason and stderr's tail go to the Perch output
 channel and nothing is shown. Each merge is noted once per machine: the first window to note it
@@ -1123,7 +1130,25 @@ merged on GitHub leaves the list). A background run that fails removes its claim
 note it. Returns `{ result: 'tab' | 'background' | 'none' | 'failed' | 'duplicate', sessionId? }`.
 Not in the palette.
 
-`perch.findPrSession(url)` says which Claude Code session on this machine made a GitHub PR; kestrel asks it, in the background, for every PR it lists. It is the same search, and returns `{ session, cwd, transcript, host, created }` (`transcript` is the record's path, `host` is `os.hostname()`, `created` is true when the URL came back from `gh pr create`), or `null` for a URL that is no PR's, no session, or a failed search, which goes to the Perch output channel; it never throws. Answers are kept per URL for the life of the window, a `null` for 10 minutes, and one search runs at a time (notePrMerged's too), the others queued behind it. `perch.openPrSession({ url, session?, cwd?, transcript? })` opens that chat when the user clicks the PR's line: the session is `session` (the PR's own pr-origin record) when its record is on this machine (`transcript`, when that file exists and is named `<session>.jsonl`, else `<session>.jsonl` under `~/.claude/projects/*/`), else the one findPrSession finds. Open in a tab, or among a tab's periods: that tab is shown and focused, `'tab'`. Otherwise a new Claude tab resumes it and is focused, nothing sent, `'resumed'`; its process runs in the session's folder (`cwd`, else the one the record names), which Claude Code needs to find the session, and the tab keeps that folder as its own through reloads (`dir` in its saved state; it follows the window when the two are the same). A folder no longer on this machine: the window's, and the tab opens with `this chat ran in {cwd}, which isn't on this machine now`. Nothing on this machine: `'none'`, and nothing is done; kestrel opens GitHub. With `fill` (a reason link in kestrel, such as "changes requested"), the text goes at the end of that chat's box once it is shown or resumed, never sent; a fill that isn't text is ignored. Neither is in the palette.
+`perch.findPrSession(url)` says which Claude Code session on this machine made a GitHub PR; kestrel asks it, in the
+background, for every PR it lists. It is the same search, and returns `{ session, cwd, transcript, host, created }`
+(`cwd` is the folder the PR was made in, `transcript` the record's path, `host` is `os.hostname()`, `created` is true
+when the URL came back from a call that makes a PR, false when Claude Code linked the session to it), or `null` for a
+URL that is no PR's, no session, or a failed search, which goes to the Perch output channel; it never throws. Answers
+are kept per URL for the life of the window, a `null` for 10 minutes, and one search runs at a time (notePrMerged's
+too), the others queued behind it. `perch.openPrSession({ url, session?, cwd?, transcript? })` opens that chat when the
+user clicks the PR's line: the session is `session` (the PR's own pr-origin record) when its record is on this machine
+(`transcript`, when that file exists and is named `<session>.jsonl`, else `<session>.jsonl` under
+`~/.claude/projects/*/`), else the one findPrSession finds. Open in a tab, or among a tab's periods: that tab is shown
+and focused, `'tab'`. Otherwise a new Claude tab resumes it and is focused, nothing sent, `'resumed'`; its process runs
+in the session's own folder, the one its record is filed under
+([note 224](224-tab.open-chat.md#a-prs-chat-in-its-own-folder)), or in `cwd` when the record names none, and the tab
+keeps that folder as its own through reloads (`dir` in its saved state; it follows the window when the two are the
+same). A folder no longer on this machine: the window's, and the tab opens with
+`this chat ran in {folder}, which isn't on this machine now`. Nothing on this machine: `'none'`, and nothing is done;
+kestrel opens GitHub. With `fill` (a reason link in kestrel, such as "changes requested"), the text goes at the end of
+that chat's box once it is shown or resumed, never sent; a fill that isn't text is ignored. With or without one, the box
+has the keyboard ([note 224](224-tab.open-chat.md)). Neither is in the palette.
 
 ### Vendor icons
 

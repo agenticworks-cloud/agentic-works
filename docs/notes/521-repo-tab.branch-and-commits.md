@@ -272,7 +272,8 @@ The code as it was before this build:
 - **Who:** the author's GitHub login when GitHub knows it, else the name in the commit; "you" for the account the
   tab reads with *(builder's call)*. The page's file for a chat never says "you": it writes the login as it is,
   since the chat's agent reads it, not the tab's user *(builder's call)*.
-- Read again as the PR list is: when opened, on the refresh button, by the minute while in view *(builder's call)*.
+- Read again as the PR list is: when opened, on the refresh button, by the minute while in view *(builder's call)*, and
+  since 2026-12-28 after a merge or an update branch made on a PR's page (note [520](520-repo-tab.panel.md#list)).
 
 <a id="commit"></a>
 
@@ -628,7 +629,11 @@ Made during the build, for the same check:
     fail, which the tests' stubs would not show.
 35. **A tab that never settled its branch settles on its next reading,** even one nobody asked for. A first reading
     cut short by a pick or a move would otherwise leave the tab with no branch for good. The cost is one more
-    settling on some later reading.
+    settling on some later reading. Since 2026-12-28 a ⟳ or a pick that is cut short, by a PR opened or a merge just
+    over (note [520](520-repo-tab.panel.md#list)), leaves its settling to the next list or Commits, which is then not
+    drawn from memory. A PR's or a commit's page opened meanwhile is of no branch, and doesn't wait for it. Before, the
+    tab could go on listing a branch that GitHub no longer had, with the chooser's counts as they were, until the next
+    ⟳.
 36. **A commit names its author** by GitHub login, or "you" for the tab's account, and otherwise by the name in the
     commit, never "ghost". A commit with no login is one by an email not linked to GitHub, not by a deleted user. This
     holds for the Commits lines, the commit's page and the page's file, whose By line writes the login as it is,

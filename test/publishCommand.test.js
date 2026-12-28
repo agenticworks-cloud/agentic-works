@@ -47,8 +47,8 @@ function setup({ company, chosen = {}, now = chosen, shared, user } = {}) {
     globalStorageUri: user && { fsPath: path.join(user, 'globalStorage', OWN_STATE) } };
   writeChoices(installOf(context, { home }).choices, { chosen, written: {} });
   if (shared) writeChoices(sharedFiles({ home }).choices, { chosen: shared, written: {} });
-  // a part is on, and no step left out, by default
-  const getConfiguration = () => ({ inspect: (key) => ({ defaultValue: key === STEPS ? [] : true, globalValue: now[key] }) });
+  // a part is on, no step left out, and sign-ins not kept, by default
+  const getConfiguration = () => ({ inspect: (key) => ({ defaultValue: key === STEPS ? [] : key !== 'agenticWorks.keepSignIns', globalValue: now[key] }) });
   const uri = (p) => (p === undefined ? undefined : { fsPath: p });
   const window = {
     showInformationMessage: async (m, opts) => {
@@ -147,6 +147,17 @@ test('old transcripts trimmed: each choice in plain words, and in the file (note
   await off.run();
   assert.deepStrictEqual(off.picks[CHANGES].items.map((i) => i.label), ['Trim old transcripts: off']);
   assert.deepStrictEqual(off.published().json.trimTranscripts, { enabled: false });
+});
+
+test('keeping sign-ins in VS Code: in plain words, and in the file (note 140)', async () => {
+  const s = setup({ company: { name: 'Acme' }, chosen: { 'agenticWorks.keepSignIns': true } });
+  await s.run();
+  assert.deepStrictEqual(s.picks[CHANGES].items.map((i) => i.label), ['Keep sign-ins in VS Code: on']);
+  assert.strictEqual(s.published().json.keepSignIns, true);
+  const off = setup({ company: { name: 'Acme', keepSignIns: true }, chosen: { 'agenticWorks.keepSignIns': false } });
+  await off.run();
+  assert.deepStrictEqual(off.picks[CHANGES].items.map((i) => i.label), ['Keep sign-ins in VS Code: off']);
+  assert.strictEqual(off.published().json.keepSignIns, false);
 });
 
 test("how the meeting rooms' names start: in plain words, and in the file beside the rest of teams (note 313)", async () => {

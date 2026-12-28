@@ -59,6 +59,11 @@ body { padding: 0; margin: 0; font-family: var(--vscode-font-family); font-size:
 .row.meeting .bell + .join { margin-left: 4px; }
 .row.meeting .join { flex: none; margin-left: auto; padding: 0 8px; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .row.meeting.past { opacity: .55; }
+/* a time-off request in Today (note 314): quiet while it waits, bold once there is something to tell */
+.row.time-off .name { flex: 0 1 auto; color: inherit; }
+.row.time-off .place { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.row.time-off.told { color: var(--vscode-foreground); font-weight: 600; }
+.row.time-off .seen { flex: none; padding: 0 6px; background: none; color: inherit; }
 .row.meeting.now { background: var(--vscode-list-inactiveSelectionBackground); }
 .row.meeting.now.selected { background: var(--vscode-list-activeSelectionBackground); }
 .row.meeting.tentative { font-style: italic; }

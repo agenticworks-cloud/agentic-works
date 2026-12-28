@@ -17,31 +17,18 @@ const { ABOUT: PACK_ABOUT } = require('./skillPacks');
 // which links are the Jira part's (note 411): this file's source is written into the page, which gets `self.jiraLinks`
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
 
-const LETTER = { claude: 'C', codex: 'X' };
-function esc(v) { return String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-
-// Glyphs are single-colour shapes, drawn as a CSS mask and tinted the way each vendor tints its own tab:
-// Claude in its orange, ChatGPT in the theme's text colour so it reads on light and dark themes.
-const TINT = { claude: '#D97757', codex: 'currentColor' };
 function cssUrl(v) { return String(v).replace(/[^A-Za-z0-9:/._~?#@!$&*+,;=%-]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' '); }
 
-function getHtml({ nonce, cspSource, icons = {}, marks = {} }) {
-  const kinds = Object.keys(LETTER);
+function getHtml({ nonce, cspSource, marks = {} }) {
+  // glyphs are single-colour shapes, drawn as a CSS mask, each in its mark's tint
   const maskCss = (sel, glyph, tint) => `  ${sel} { -webkit-mask: url("${cssUrl(glyph)}") center / contain no-repeat; mask: url("${cssUrl(glyph)}") center / contain no-repeat; background-color: ${tint}; }`;
-  // a kind's glyph, for the vendors' places; and each profile icon's, by its id (note 230)
+  // each icon's glyph, by its id (note 230)
   const markIds = Object.keys(marks).filter((id) => /^[\w-]+$/.test(id));
-  const glyphCss = [...kinds.filter((k) => icons[k] && icons[k].glyph).map((k) => maskCss(`.k.glyph.${k}`, icons[k].glyph, icons[k].tint || TINT[k])),
-    ...markIds.filter((id) => marks[id].glyph).map((id) => maskCss(`.k.glyph.m-${id}`, marks[id].glyph, marks[id].tint || 'currentColor'))].join('\n');
-  // what the page script needs: which kinds and marks have a glyph rule, and the image URI to fall back to
-  const forPage = {}, marksForPage = {};
-  for (const k of kinds) if (icons[k]) forPage[k] = { glyph: !!icons[k].glyph, image: icons[k].image || '' };
+  const glyphCss = markIds.filter((id) => marks[id].glyph).map((id) => maskCss(`.k.glyph.m-${id}`, marks[id].glyph, marks[id].tint || 'currentColor')).join('\n');
+  // what the page script needs: which marks have a glyph rule, and the image URI to fall back to
+  const marksForPage = {};
   for (const id of markIds) marksForPage[id] = { glyph: !!marks[id].glyph, image: marks[id].image || '' };
-  // static badge for markup written in this template; the script builds the rest with badge()
-  const badge = (kind) => { const i = icons[kind] || {};
-    if (i.glyph) return `<span class="k glyph ${kind}"></span>`;
-    if (i.image) return `<img class="k img" data-kind="${kind}" alt="" src="${esc(i.image)}">`;
-    return `<span class="k ${kind}">${LETTER[kind]}</span>`; };
-  const iconsJson = JSON.stringify(forPage).replace(/</g, '\\u003c'), marksJson = JSON.stringify(marksForPage).replace(/</g, '\\u003c');
+  const marksJson = JSON.stringify(marksForPage).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${cspSource} data:; style-src ${cspSource} 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
@@ -320,17 +307,15 @@ ${glyphCss}
   #past .row.rule .w { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .row.rule .w:empty { display: none; }
   #past .none { padding: 4px; }
-  #past .settings { margin-top: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer; color: var(--vscode-descriptionForeground); }
-  #past .settings:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
-  #past .trim { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 4px; border-radius: 3px; color: var(--vscode-descriptionForeground); }
-  #past .trim:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
-  #past .trim .t { flex: 1; cursor: pointer; }
-  #past .trim + .settings { margin-top: 0; }
+  #past .trim, #past .keep { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 4px; border-radius: 3px; color: var(--vscode-descriptionForeground); }
+  #past .trim:hover, #past .keep:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
+  #past .trim .t, #past .keep .t { flex: 1; cursor: pointer; }
+  /* the line under the switch that keeps sign-ins (note 140): wrapped, not cut, since it may say what is wrong */
+  #past .keep { flex-wrap: wrap; row-gap: 2px; }
+  #past .keep .d { flex-basis: 100%; font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
   #past .row.cgroup, #past .row.in { padding-left: 16px; }
   #past .row.cleaf, #past .row.cnote { padding-left: 28px; cursor: default; }
   #past .row.cnote .t { color: var(--vscode-descriptionForeground); }
-  /* the line under the company's skill catalog (Sean, 2026-12-20) */
-  #past .sep { margin: 4px; border-top: 1px solid var(--vscode-panel-border); }
   #past .row.off .t { color: var(--vscode-descriptionForeground); }
   #past .row .tw { flex: none; width: 12px; font-size: 10px; color: var(--vscode-descriptionForeground); text-align: center; }
   #past .row .tw:not(:empty) { cursor: pointer; }
@@ -340,6 +325,13 @@ ${glyphCss}
   #past .by, #past .by > span { flex: none; display: flex; }
   #past .by { gap: 2px; }
   #past .by > span { width: 15px; }
+  /* and with switches in the list, a row with none keeps the place of one free, the switch's 28 and the gap's 6: its
+     marks, or with no Codex here its words, end where the others' do. The rules' rows are not among them */
+  #past .rows:has(.item:not(.rule) > .sw) .row > :is(.by, .w):last-child { margin-right: 34px; }
+  /* where a narrow side bar has no room for that, such a row's words are cut, so its marks stay in line and its name
+     keeps a letter or two: with more, a count such as 66 was cut to 6 */
+  #past .rows:has(.item:not(.rule) > .sw) .row:not(:has(> .sw)) > .t { min-width: 16px; }
+  #past .rows:has(.item:not(.rule) > .sw) .row:not(:has(> .sw)) > .w { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #past .file:hover { color: var(--vscode-foreground); background: var(--vscode-list-hoverBackground); }
   #past .etabs { flex-wrap: wrap; gap: 2px; }
   #past .etab { font-size: 11px; padding: 2px 6px; border: none; border-radius: 3px; background: none; color: var(--vscode-descriptionForeground); cursor: pointer; }
@@ -732,7 +724,7 @@ ${glyphCss}
   // yet, and the last of them it could not save (profileMoved), the list not drawn over them; and whether Agentic Works'
   // Connections page is there, for the plug on Add's row
   let drag = null, moving = 0, moveFailed = null, connectionsPage = false;
-  const ICONS = ${iconsJson}, MARKS = ${marksJson}, LETTER = { claude: 'C', codex: 'X' };
+  const MARKS = ${marksJson}, LETTER = { claude: 'C', codex: 'X' };
   const WAY_LABELS = ${JSON.stringify(WAY_LABELS)};
   /** A way in words (profiles.js WAY_LABELS); '' for one this page does not know. */
   const wayLabel = (w) => (typeof w === 'string' && Object.prototype.hasOwnProperty.call(WAY_LABELS, w) ? WAY_LABELS[w] : '');
@@ -883,13 +875,13 @@ ${glyphCss}
   const ETABS = [['sessions', 'Sessions'], ['skills', 'Skills'], ['rules', 'Rules'], ['mcp', 'MCP'], ['agents', 'Agents'], ['commands', 'Commands']];
   let pastFilter = '', etabOn = 'sessions', explorer = { sessions: [], failed: [] };
   const openNodes = new Set();   // the skills opened to show their files, by SKILL.md path
-  const CATALOG = ':catalog', nodeOpen = new Set();   // the Skills list's nodes that are open: the catalog's, and each group's by its name
+  const CATALOG = ':catalog', nodeOpen = new Set();   // the nodes that are open: the skill catalog's, and each group's by its list and name
   const groupOpen = new Map();   // the skill catalog's groups, open or closed, by name (note 101)
   let pastShow = null;           // the lists' search, run again as a catalog group is opened or closed
   let rulesDrawn = '';           // the rules as they were drawn last, as text: the same ones aren't drawn again
   function drawExplorer(m) {
     const was = etabOn;
-    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim, waits: m.waits || {} };
+    explorer = { sessions: m.sessions || [], failed: m.failed || [], skills: m.skills || [], rules: m.rules || [], mcp: m.mcp || [], agents: m.agents || [], commands: m.commands || [], trim: m.trim, keep: m.keep, waits: m.waits || {} };
     if (m.tab && ETABS.some((t) => t[0] === m.tab)) etabOn = m.tab;
     if (was === 'rules' && etabOn === 'rules') rulesChanged(); else drawPast();
   }
@@ -923,7 +915,6 @@ ${glyphCss}
       const hitIn = new Set();
       if (q) for (const r of rows.children) if (r.dataset.in && r.dataset.t.includes(q)) hitIn.add(r.dataset.in);
       for (const r of rows.children) {
-        if (r.classList.contains('sep')) continue;
         if (r.classList.contains('snode')) { r.hidden = !!q && !hitIn.has(r.dataset.node); continue; }
         if (r.classList.contains('file')) { r.hidden = !parent || parent.hidden || !openNodes.has(parent.dataset.f); continue; }
         const under = !node || node.hidden || (!q && !nodeOpen.has(CATALOG));
@@ -933,14 +924,6 @@ ${glyphCss}
         parent = r; if (r.dataset.in) r.hidden = q ? !r.dataset.t.includes(q) : !nodeOpen.has(r.dataset.in);
         else if (r.dataset.t !== undefined) r.hidden = !!q && !r.dataset.t.includes(q) && !(r.dataset.cat && hit.size);
         if (r.dataset.cat) node = r;
-      }
-      // the line under the catalog: shown while rows show on both sides of it
-      for (const s of rows.children) {
-        if (!s.classList.contains('sep')) continue;
-        let above = false, below = false;
-        for (let r = s.previousElementSibling; r && !above; r = r.previousElementSibling) above = !r.hidden;
-        for (let r = s.nextElementSibling; r && !below; r = r.nextElementSibling) below = !r.hidden;
-        s.hidden = !(above && below);
       }
       // a heading among the rules: there while a line under it is
       let head = null;
@@ -952,10 +935,7 @@ ${glyphCss}
     pastShow = show;
     find.addEventListener('input', show);
     if (etabOn === 'sessions') sessionRows(rows); else if (etabOn === 'rules') ruleRows(rows); else itemRows(rows, etabOn);
-    // last, whatever tab shows: Agentic Works' settings (the host runs agenticWorks.openSettings where Agentic Works is there to answer)
-    const settings = el('div', 'settings', 'Settings'); settings.title = 'Open the settings of this extension';
-    settings.addEventListener('click', () => vscode.postMessage({ type: 'openSettings' }));
-    box.append(...[hd, find, rows, trimRow(), settings].filter(Boolean)); show();
+    box.append(...[hd, find, rows, trimRow(), keepRow()].filter(Boolean)); show();
     pastFind = find;
     if (had) { find.focus(); find.setSelectionRange(had[0], had[1]); }
     else if (focus || (bare() && document.hasFocus() && idle())) find.focus();
@@ -1002,11 +982,11 @@ ${glyphCss}
     b.addEventListener('click', (e) => { e.stopPropagation(); flip(!on); });
     return b;
   }
-  // under the sessions, above Settings: the switch that trims big old transcripts (note 280), said with the size and the days
-  // it goes by; its words open those settings. None on another tab
+  // under the sessions: the switch that trims big old transcripts (note 280). Its words say on hover the size and the days it
+  // goes by, and open those settings. None on another tab
   function trimRow() {
     const t = explorer.trim; if (!t || etabOn !== 'sessions') return null;
-    const r = el('div', 'trim'), text = 'Trim transcripts over ' + t.megabytes + ' MB to ' + t.days + ' days', words = el('span', 't', text);
+    const r = el('div', 'trim'), text = 'Trim transcripts', words = el('span', 't', text);
     words.title = "A Claude session's transcript over " + t.megabytes + ' MB is trimmed to its last ' + t.days + ' days with the first message you send after a window reload, or after opening the session again. What is older moves to dated files, at most one for every ' + t.days + ' days: nothing is lost. Click to change the days or the size.';
     words.addEventListener('click', () => vscode.postMessage({ type: 'trimSettings' }));
     r.append(words, mkSwitch(t.enabled, text, (on) => vscode.postMessage({ type: 'trimChoice', on })));
@@ -1018,6 +998,29 @@ ${glyphCss}
     const was = $('past').querySelector('.trim'); if (!was) return;
     const row = trimRow(), had = was.contains(document.activeElement);
     was.replaceWith(row); if (had) row.querySelector('.sw').focus();
+  }
+  // under that one: the switch that keeps sign-ins in VS Code (note 140). The host says whether it is on, and in its small
+  // line what is kept or what is in the way; its words open the setting. None on another tab
+  function keepRow() {
+    const k = explorer.keep; if (!k || etabOn !== 'sessions') return null;
+    const r = el('div', 'keep'), text = 'Keep sign-ins in VS Code', words = el('span', 't', text);
+    words.title = "The long-lived part of these sign-ins is kept in VS Code's storage, and their files hold only the next hour's token. With no VS Code window open for an hour, claude in a terminal can't use these tools until one is opened.";
+    words.addEventListener('click', () => vscode.postMessage({ type: 'keepSettings' }));
+    const sw = mkSwitch(k.on, text, (on) => vscode.postMessage({ type: 'keepChoice', on }));
+    r.append(words, sw);
+    if (k.line) {
+      const d = el('span', 'd', k.line); d.id = 'keep-line'; if (k.hover) d.title = k.hover;
+      sw.setAttribute('aria-describedby', d.id); r.append(d);
+    }
+    return r;
+  }
+  // what it says changed: that row alone is drawn again, comes or goes. The keyboard stays on the switch, or, with the row
+  // gone, goes to the search
+  function keepChanged(keep) {
+    explorer.keep = keep;
+    const box = $('past'), was = box.querySelector('.keep'), row = keepRow(), had = !!was && was.contains(document.activeElement);
+    if (was) { if (row) was.replaceWith(row); else was.remove(); } else if (row && box.querySelector('.rows')) box.append(row);
+    if (had) (row ? row.querySelector('.sw') : pastFind).focus();
   }
   // the rules (note 613), as src/ruleLines.js makes them: a heading, with who goes by what is under it, code or the AI,
   // then a line a rule: its name, whose it is and its switch, where it has one; all it says on hover, and a click opens
@@ -1063,8 +1066,8 @@ ${glyphCss}
   function itemRows(rows, k) {
     const list = explorer[k] || [];
     // the company's skill catalog (note 101): first, a node with one switch for the whole set; Agentic Works registers its MCP
-    // server for Claude, or takes it out; a chat sees it from its next start. On, with a list, its skills under it by group,
-    // closed until its row is clicked, or the user turns it on
+    // server for Claude, or takes it out; a chat sees it from its next start, a Codex tab that has it too (note 823) from its
+    // next message. On, with a list, its skills under it by group, closed until its row is clicked, or the user turns it on
     for (const x of k === 'skills' ? list.filter((y) => y.catalog) : []) {
       const c = x.catalog, l = c.on && c.list ? c.list : null;
       const r = el('div', 'row item' + (c.on ? '' : ' off')); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = ''; r.dataset.cat = '1';
@@ -1076,23 +1079,21 @@ ${glyphCss}
       rows.append(r);
       if (l) catalogRows(rows, l, c.open || [], x.by);
     }
-    // a line under it, so the rows below are plainly not the catalog's (Sean, 2026-12-20: "is agentic-works-items under …'s
-    // skills or not? hard to tell, can we have a horizontal devider?"); drawPast's show hides it while a side shows nothing
-    if (k === 'skills' && list.some((y) => y.catalog) && list.some((y) => !y.catalog)) rows.append(el('div', 'sep'));
     // those with a group (claude.ai's, a plugin's) last, each group under a node of its name, closed until it is clicked
     const rest = list.filter((x) => !x.catalog), groups = new Map();
     for (const x of rest) if (x.group) { if (!groups.has(x.group)) groups.set(x.group, []); groups.get(x.group).push(x); }
+    const nodeOf = (g) => k + ':' + g;   // a plugin's node in Skills and its node in Agents open and close apart
     let last = null;
     for (const x of [...rest.filter((y) => !y.group), ...[...groups.values()].flat()]) {
       if (x.group && x.group !== last) {
-        const g = last = x.group, n = el('div', 'row snode'), tw = el('span', 'tw', twisty(g)); n.dataset.node = g;
+        const g = last = x.group, n = el('div', 'row snode'), tw = el('span', 'tw', twisty(nodeOf(g))); n.dataset.node = nodeOf(g);
         n.title = x.pack ? 'Loaded in a chat whose skill pack is ' + x.pack.replace(', ', ' or ') : NODE_SAYS.get(g) || '';
         n.append(tw, el('span', 't', x.pack || g), el('span', 'w', (x.source === g ? '' : x.source + ' · ') + groups.get(g).length),
           ...whose(x.by && ['claude', 'codex'].filter((who) => groups.get(g).some((y) => y.by.includes(who)))));
-        n.addEventListener('click', () => flipNode(g, tw));
+        n.addEventListener('click', () => flipNode(nodeOf(g), tw));
         rows.append(n);
       }
-      const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '') + (x.group ? ' in' : '')); if (x.group) r.dataset.in = x.group; r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
+      const r = el('div', 'row item' + (x.company && !x.company.on ? ' off' : '') + (x.group ? ' in' : '')); if (x.group) r.dataset.in = nodeOf(x.group); r.dataset.t = (x.name + ' ' + (x.description || '')).toLowerCase(); r.dataset.f = x.file || '';
       r.title = [x.name, x.description, x.file ? x.file + (x.line ? ':' + x.line : '') : ''].filter(Boolean).join('\\n');
       // a skill of more than its SKILL.md is a node: the twisty shows its files under it, each to open
       const more = Array.isArray(x.files) && x.files.length > 1, kids = [];
@@ -1123,7 +1124,7 @@ ${glyphCss}
     }
     if (!list.length) rows.append(el('div', 'none', 'No ' + ETABS.find((t) => t[0] === k)[1].toLowerCase().replace('mcp', 'MCP servers') + ' here.'));
   }
-  // a node of the Skills list: which way its twisty points, a click on its row, and what it says on hover where its name
+  // a node of the Skills or the Agents list: which way its twisty points, a click on its row, and what it says on hover where its name
   // doesn't say it
   function twisty(node) { return nodeOpen.has(node) ? '▾' : '▸'; }
   function flipNode(node, tw) { if (!nodeOpen.delete(node)) nodeOpen.add(node); tw.textContent = twisty(node); if (pastShow) pastShow(); }
@@ -1174,15 +1175,9 @@ ${glyphCss}
       }
     }
   }
-  // a vendor's own badge: its glyph or image, else its letter; the company's mark in Claude's place
-  function badge(kind) {
-    const i = ICONS[kind];
-    if (i && i.glyph) { const s = document.createElement('span'); s.className = 'k glyph ' + kind; return s; }
-    if (!i || !i.image) return letter(kind);
-    const img = document.createElement('img'); img.className = 'k img'; img.alt = ''; img.dataset.kind = kind; img.src = i.image;
-    img.addEventListener('error', () => img.replaceWith(letter(kind)), { once: true });
-    return img;
-  }
+  // an agent's own badge, where a line only says Claude or Codex: never the company's mark in Claude's place, which is its
+  // profile's (Sean, 2026-12-27)
+  function badge(kind) { return markBadge(kind, kind); }
   // a profile icon's mark, by its id (note 230): its glyph, else its image, else the vendor's letter
   function markBadge(icon, kind) {
     const i = icon && Object.prototype.hasOwnProperty.call(MARKS, icon) ? MARKS[icon] : null;
@@ -1192,7 +1187,6 @@ ${glyphCss}
     img.addEventListener('error', () => img.replaceWith(letter(kind)), { once: true });
     return img;
   }
-  document.querySelectorAll('img.k').forEach((i) => i.addEventListener('error', () => i.replaceWith(letter(i.dataset.kind)), { once: true }));
 
   // ---- panes
   const JUMP = 'Jump to the bottom', JUMP_NEW = 'Jump to the bottom: new output';   // its words, and with the dot
@@ -1594,7 +1588,7 @@ ${glyphCss}
       r('Session (5h)', fmtTok(c.session.tokens) + ' tokens · ≈$' + usd(c.session.cost)); r('Today', fmtTok(c.today.tokens) + ' tokens · ≈$' + usd(c.today.cost));
       for (const x of c.models || []) r(x.model, fmtTok(x.tokens) + ' tokens · ≈$' + usd(x.cost));
       box.append(ct); note('Estimated from the local transcripts at Anthropic\\'s list prices; the provider\\'s bill can differ.');
-    } else for (const l of m.lines || []) note(l);
+    } else for (const l of m.stale ? m.lines.slice(0, -1) : m.lines || []) note(l);
     if (m && m.stale) note(m.lines[m.lines.length - 1] || 'Showing the last reading.', 'stale');
     // when the reading was made; the session's own breakdown; where the account is managed: a plan's, not a bill's
     const foot = el('div', 'foot'), time = m && m.fetchedAt ? new Date(m.fetchedAt).toLocaleTimeString() : '';
@@ -2001,6 +1995,18 @@ ${glyphCss}
   // The keyboard to the message box, for what was just put in it; not out of the tab's topic box while the user types in
   // it (editTopic), which would save it half typed: it goes to the message box when that box closes
   function focusInput() { const p = panes.get(active); if (!(p && p.editing && document.activeElement === p.editing.box)) $input.focus(); }
+  // The keyboard to the message box of a tab that is shown, with nothing put in it; not out of another text box he is
+  // typing in, such as a question's answer (all but the message box are inputs). One out of sight doesn't count: another
+  // tab's question, or the sessions list's search beneath a tab, which Chrome lets go of only a moment later.
+  // VS Code gives the page of a tab it shows the focus too, now and then some 50 ms after this, which takes it from the
+  // box and leaves it on nothing: for a second the page puts it back
+  let kept = $input, keptTill = 0;
+  function takeKeyboard() {
+    const at = document.activeElement;
+    kept = at && at.matches('input') && !at.closest('[hidden]') ? at : $input; keptTill = Date.now() + 1000;
+    kept.focus();
+  }
+  window.addEventListener('focus', () => { if (Date.now() < keptTill && idle()) kept.focus(); });
   function insert(text) {
     const a = $input.selectionStart === undefined ? $input.value.length : $input.selectionStart, b = $input.selectionEnd === undefined ? a : $input.selectionEnd;
     const pre = $input.value.slice(0, a), gap = pre && !/\\s$/.test(pre) ? ' ' : '';
@@ -2889,6 +2895,7 @@ ${glyphCss}
       case 'insert': if (sid === active) insert(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'append': if (sid === active) append(m.text); else p.draft = (p.draft && !/\\s$/.test(p.draft) ? p.draft + ' ' : p.draft) + m.text; break;
       case 'line': if (sid === active) line(m.text); else p.draft = onALine(p.draft, m.text); break;
+      case 'caret': if (sid === active) takeKeyboard(); break;   // a tab shown (focusTab): the keyboard, its draft as it is
     }
     syncWork(sid);
     pin(p);
@@ -3233,15 +3240,16 @@ ${glyphCss}
       $mu.title = r.none || '';
       return;
     }
-    $mu.className = 'mu ' + m.level + (m.stale ? ' stale' : '');
+    const login = m.action === 'login';   // only a sign-in brings a reading: the last one is neither drawn nor told of here, only in the usage panel
+    $mu.className = 'mu ' + m.level + (m.stale && !login ? ' stale' : '');
     if (m.segments.length) for (const seg of m.segments) { const n = el('span', 'seg ' + seg.level, seg.text); if (seg.title) n.title = seg.title; $mu.append(n); }
-    else $mu.append(el('span', 'seg none', m.action === 'login' ? 'log in' : '—'));
-    const time = m.fetchedAt ? new Date(m.fetchedAt).toLocaleTimeString() : '';
+    else $mu.append(el('span', 'seg none', login ? 'log in' : '—'));
+    const time = m.fetchedAt && !login ? new Date(m.fetchedAt).toLocaleTimeString() : '';
     const when = !time ? '' : m.asOf ? 'As of the last Codex turn on this machine, ' + time + '. ' : 'Updated ' + time + '. ';
-    const hint = 'Click for detail' + (m.action === 'login' ? ', and to log in' : ' and to refresh') + '.';
+    const hint = 'Click for detail' + (login ? ', and to log in' : ' and to refresh') + '.';
     const stale = m.stale ? '\\n' + m.lines[m.lines.length - 1] : '';
     const tokens = r.own && !m.segments.length ? EACH_ANSWER + '\\n' : '';   // a profile's own reading with no figures: its tab's tokens are under each answer
-    if (!m.segments.some((x) => x.title)) $mu.title = m.lines.join('\\n') + '\\n' + tokens + when + hint;
+    if (!m.segments.some((x) => x.title)) $mu.title = (login ? m.lines[0] : m.lines.join('\\n')) + '\\n' + tokens + when + hint;
     else { $mu.title = ''; for (const n of $mu.children) n.title += stale + '\\n' + when + hint; }
   }
   // The tab's own mark in the footer (note 230): the vendor's still badge, whatever the icon. It stays still even while
@@ -3986,6 +3994,7 @@ ${glyphCss}
     else if (m.type === 'rules') { explorer.rules = m.rules || []; rulesChanged(); }
     else if (m.type === 'waits') { explorer.waits = m.waits || {}; sayWaits(); }
     else if (m.type === 'trim') trimChanged(m.trim);
+    else if (m.type === 'keep') keepChanged(m.keep);
     else if (m.type === 'event') onEvent(m.sid, m.ev);
     else if (m.type === 'sent') taken(m.sid);
     else if (m.type === 'profileRenamed' || m.type === 'groupRenamed') { if (m.error) renameFailed(m); }   // how a rename in the list went (renamable); saved, its tabs message has the name

@@ -1,14 +1,16 @@
 'use strict';
 // What the Perch view's explorer lists, read from the files, with no agent started: the skills, MCP servers, agents and
 // commands Claude Code loads for a folder (the folder's own, the user's, claude.ai's synced skills, each enabled plugin's
-// and each installed skill pack's), and Codex's MCP servers. Codex's skills are read by codexSkills.js; allSkills makes one
-// list of both agents'. Each entry: name, source (where it comes from), description, file (and the line its entry starts
-// on, where the file can say). Secrets are never carried: an MCP server's env and headers are left out.
+// and each installed skill pack's), and Codex's MCP servers, the one its tabs are given among them. Codex's skills are
+// read by codexSkills.js; allSkills makes one list of both agents'. Each entry: name, source (where it comes from),
+// description, file (and the line its entry starts on, where the file can say). Secrets are never carried: an MCP server's
+// env and headers are left out.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isFilterEntry, unwrapEntry } = require('./mcpFiltered');
+const { serverNow, nameOf } = require('./companyServer');
 const { OWN_SKILL_IDS, readCompany } = require('./company');
 const { packOfPlugin, samePlugin } = require('./skillPacks');
 const { readSettings } = require('./terminalClaude');
@@ -140,14 +142,15 @@ function listSkills({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.
  * pass's record (src/skills.js RECORD) lists it, else left in place (edited, or never Agentic Works' copy).
  * `home` is the user's home (where Agentic Works' pass copies them), not Claude Code's folder. A company skill catalog
  * (an MCP server marked skillCatalog) comes first, with `catalog`: its server's id and name, whether it is on, and a
- * note while on and not yet in ~/.claude.json, or off and an entry of that name still there.
+ * note while on and not yet in ~/.claude.json, or off and an entry of that name still there; `codex` when Codex tabs have
+ * it too (note 823).
  */
 function listCompanySkills({ company, home = os.homedir() } = {}) {
   const Choices = require('./skillChoices'), choices = Choices.readChoices(home);
   const record = ((json(path.join(home, '.config', 'agentic-works', 'skills.json')) || {}).skills) || {};   // src/skills.js RECORD
   // the company's skill catalog (company.js skillCatalog), first: one switch for the whole set, which Agentic Works turns
-  // into its MCP server registered for Claude or taken out (agenticWorks.applySkillCatalog); on and not in ~/.claude.json
-  // yet, it says so
+  // into its MCP server registered for Claude or taken out (agenticWorks.applySkillCatalog), and which a Codex tab reads
+  // before each turn; on and not in ~/.claude.json yet, it says so
   const server = ((company && company.mcpServers) || []).find((x) => x.skillCatalog);
   const catalog = [];
   if (server) {
@@ -157,9 +160,9 @@ function listCompanySkills({ company, home = os.homedir() } = {}) {
     // the tree's node (note 101): listable when the company file says where its skills are listed (skillList), which
     // groups to show first and open
     catalog.push({ name: company.name + "'s skills", source: company.name,
-      description: 'Skills found and fetched through ' + server.name + (server.about ? ' (' + server.about + ')' : '') + ' as a task needs them, for Claude',
+      description: 'Skills found and fetched through ' + server.name + (server.about ? ' (' + server.about + ')' : '') + ' as a task needs them, for Claude' + (server.codex ? ' and Codex' : ''),
       file: '', files: [], catalog: { id: server.id, on, server: server.name, note: on && !given ? 'not connected yet' : !on && given ? 'still in Claude Code' : '',
-        listable: !!server.skillList, open: server.skillList ? [...server.skillList.open] : [] } });
+        listable: !!server.skillList, open: server.skillList ? [...server.skillList.open] : [], ...(server.codex ? { codex: true } : {}) } });
   }
   return catalog.concat(((company && company.skills) || []).map((s) => {
     const copy = path.join(home, '.claude', 'skills', s.id), there = fs.existsSync(copy);
@@ -199,7 +202,7 @@ function allSkills({ company, claude, codex }) {
   }
   rows.push(...left.map((x) => ({ ...x, by: ['codex'] })));
   rows.sort((a, b) => placeOf(a) - placeOf(b) || (a.group || '').localeCompare(b.group || '') || (a.label || a.name).localeCompare(b.label || b.name));
-  return [...company.map((x) => ({ ...x, by: x.catalog ? (x.catalog.on ? ['claude'] : []) : [...(copies(claude, x) ? ['claude'] : []), ...(copies(codex, x) ? ['codex'] : [])] })), ...rows];
+  return [...company.map((x) => ({ ...x, by: x.catalog ? (!x.catalog.on ? [] : x.catalog.codex ? ['claude', 'codex'] : ['claude']) : [...(copies(claude, x) ? ['claude'] : []), ...(copies(codex, x) ? ['codex'] : [])] })), ...rows];
 }
 
 /**
@@ -270,9 +273,11 @@ function codexMcp(file) {
 
 /**
  * Every MCP server Claude Code or Codex would start for a folder: the folder's .mcp.json, the user's for this folder and
- * everywhere (~/.claude.json), each enabled plugin's (.mcp.json, or mcpServers in its plugin.json), then Codex's config.toml.
+ * everywhere (~/.claude.json), each enabled plugin's (.mcp.json, or mcpServers in its plugin.json), then Codex's config.toml
+ * and the company's server as a Codex tab has it now (companyServer.js, note 823), which is in no file. `userHome`: the
+ * user's home, where Agentic Works keeps what that one takes.
  */
-function listMcp({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), userFile = path.join(os.homedir(), '.claude.json'), codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex') } = {}) {
+function listMcp({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), userFile = path.join(os.homedir(), '.claude.json'), codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), company, userHome = os.homedir() } = {}) {
   const out = [];
   if (dir) out.push(...fromMcpJson(path.join(dir, '.mcp.json'), 'this folder'));
   const user = json(userFile) || {};
@@ -286,6 +291,8 @@ function listMcp({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.hom
     if (conf && typeof conf === 'object') for (const name of Object.keys(conf)) out.push({ name, source: p.name, description: mcpWhat(conf[name]), file: pj, line: 0 });
   }
   out.push(...codexMcp(path.join(codexHome, 'config.toml')));
+  const { settings } = fs.existsSync(codexHome) ? serverNow({ company, home: userHome }) : {};
+  if (settings) out.push({ name: nameOf(settings.id), source: 'Codex tabs', description: mcpWhat({ type: 'http', url: settings.url }) + ' (in Codex tabs, through Agentic Works)', file: '', line: 0 });
   return out;
 }
 
@@ -308,13 +315,19 @@ function firstWords(text) {
   return { name: h.name, description: line };
 }
 
-/** Sub-agent definitions: .claude/agents/*.md of the folder, the user's, and each enabled plugin's agents/. */
+/**
+ * Sub-agent definitions: .claude/agents/*.md of the folder, the user's, and each plugin's agents/ (`plugins`), those with
+ * the node its skills are under, for the Agents tab.
+ */
 function listAgents({ dir, home = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') } = {}) {
-  const from = (root, source, prefix) => mdFiles(root, false).map((f) => { const h = firstWords(read(f.file)); return { name: prefix + (h.name || f.base), source, description: h.description, file: f.file }; });
+  const from = (root, source, node) => mdFiles(root, false).map((f) => {
+    const h = firstWords(read(f.file)), name = h.name || f.base;
+    return { name: node ? source + ':' + name : name, source, description: h.description, file: f.file, ...(node && { ...node, label: name }) };
+  });
   const out = [];
-  if (dir) out.push(...from(path.join(dir, '.claude', 'agents'), 'this folder', ''));
-  out.push(...from(path.join(home, 'agents'), 'yours', ''));
-  for (const p of plugins({ dir, home })) out.push(...from(path.join(p.root, 'agents'), p.name, p.name + ':'));
+  if (dir) out.push(...from(path.join(dir, '.claude', 'agents'), 'this folder'));
+  out.push(...from(path.join(home, 'agents'), 'yours'));
+  for (const p of plugins({ dir, home })) out.push(...from(path.join(p.root, 'agents'), p.name, p.node));
   return out;
 }
 
