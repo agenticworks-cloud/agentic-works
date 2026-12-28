@@ -323,7 +323,8 @@ has it is `68926d7f`.
 
 - The setting `agents.needsYouTldr.enabled`, on at first: "Make a TL;DR of each chat and email in Needs you before you
   ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines,
-  which show on the row's hover and at the end of the chat Ask opens. Off, nothing is read or run for it."
+  which show on the row's hover and at the end of the conversation's Claude chat. Off, nothing is read or run for it."
+  (Until 1.1.61: "at the end of the chat Ask opens". The button that opens it has no word since: note 224.)
 - The commands, in the Agents part: `perch.makeItemLines`, the run, and `perch.itemLinesReady`, whether a run could go
   now (the switch, the program and the sign-in; since 1.1.50 the day's runs too).
 - `tldr`, in the parts' records and in Ask's spec: the lines, how many messages or emails were read, the time of the

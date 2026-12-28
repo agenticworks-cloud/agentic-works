@@ -847,6 +847,11 @@ console.log('SELECTED ROWS PAGE OK');
   assert.strictEqual(px('.ws.more', 'padding-left')[0] + px('.desc', 'margin-left')[0], nameAt, 'and how many more there are');
   assert.strictEqual(px('.hint', 'margin')[3], iconAt + 2, 'a hint under the name box, its edge under the folder');
   // (a workspace's own Delete… box is in its tab now; a row's sets its edge under the row's icon, DELETE BOX PAGE)
+  // Workspaces and GitHub, with no arrow, start at the search box's edge (Sean, 2026-12-28: "workspaces and github lines
+  // can be aligned to left, right?", note 511)
+  const box = px('#file-search', 'padding');   // its left side is the fourth value, else the second, else the only one
+  assert.deepStrictEqual(px('.sec', 'padding-left'), [box[3] ?? box[1] ?? box[0]], 'a heading starts where the search box does');
+  assert.ok(/\n  \.wsec \{ padding-left: 0; \}/.test(h), 'one with an arrow, Needs you or Review requests, has it further left still');
   console.log('COMPACT ROWS OK');
 }
 

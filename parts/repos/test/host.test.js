@@ -7,6 +7,8 @@ const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
 const { fakeVscode, installVscode, makeMemento, Uri } = require('./stubs.js');
+const { Services } = require('../../../src/services');
+const { SPLASH, offering } = require('../../../test/chatIconOffer');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gannet-host-'));
 const sh = (cmd, cwd) => childProcess.execSync(cmd, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } }).toString();
@@ -457,6 +459,22 @@ const seed = (c, k, v) => { const m = machine(c); m[k] = v; fs.mkdirSync(path.di
       const e = { globalState: makeMemento(), subscriptions: [], globalStorageUri: Uri.file(path.join(t, 'store-e')), extensionPath: path.join(__dirname, '..') };
       await ext.activateWith(e, { run, fetch, home: hE, extraDirectories: [path.join(t, 'none')] });
       assert.deepStrictEqual(machine(e)['gannet.workspaces'], [hE], 'home');
+      await ext.deactivate();
+    }
+
+    // the icon on the button of a page's chat is the one the Agents part offers (note 224), until the part stops
+    {
+      const agents = offering(SPLASH), services = new Services({ log: assert.fail });
+      services.offer('agents', 'newChatIcon', agents.value);
+      const c = { ...ctx('storeI'), services: services.forPart('repos') };
+      await ext.activateWith(c, { run, fetch, home: path.join(t, 'hI') });
+      assert.strictEqual(await vscode.commands.executeCommand('gannet.openRepoPanel', { repo: 'acme/widgets', account: 'lee' }), 'shown');
+      const tab = rec.panels.at(-1);
+      await tab.webview._send({ type: 'ready' });
+      assert.deepStrictEqual(tab.webview.posted.filter((m) => m.type === 'chatIcon').map((m) => m.icon), [SPLASH]);
+      for (const d of c.subscriptions.splice(0)) d.dispose();
+      assert.strictEqual(agents.listening.size, 0);
+      tab.dispose();
       await ext.deactivate();
     }
 

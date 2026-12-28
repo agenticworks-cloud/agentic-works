@@ -457,7 +457,8 @@ them apart by their icons, with more icons to come.
     `Saved <name>, but its icon could not be kept: <why>.`, and its tabs keep the icon they show.
 - **Where it shows** *(my call; Sean: "looks good")*: the tab's icon on its editor tab, its badge in the sidebar's tab
   strip, the footer's mark, the head of the working line, and the profile's row in the pill's list. Since 1.1.38 its
-  row in the "+" list too (note 221).
+  row in the "+" list too (note 221), and since 2026-12-28 the button that opens the Claude chat of a Teams chat, a
+  ticket or another item, for the profile a new chat would open on ([note 224](224-tab.open-chat.md)).
   - While the tab works, the editor tab and the working line show it moving. The footer's mark did too, for every icon
     *(my call: one rule)*, until 2026-12-09; it stays still since *(Sean)*. The tab strip keeps the still icon, with
     its pulsing dot, and the list's rows are still.

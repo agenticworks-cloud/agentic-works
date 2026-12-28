@@ -7,10 +7,15 @@ body { margin: 0; padding: 0 20px 24px; font-family: var(--vscode-font-family); 
 .link:focus-visible, .line:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .link.icon { font-size: 1.15em; line-height: 1; }
 .link.icon svg { vertical-align: -3px; }   /* the sidebar's icons, level with ⟳ */
-/* the Ask, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
+/* its chat's button: the icon a new chat would open with (chatIcon.js; Sean, 2026-12-28), of its two pictures the theme's;
+   with none, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
 .footer .link.pill { display: inline-block; padding: 1px 10px; border-radius: 12px; background: var(--vscode-badge-background, rgba(128,128,128,.2)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); text-decoration: none; }
 .footer .link.pill:hover { text-decoration: none; color: var(--vscode-badge-foreground, var(--vscode-foreground)); filter: brightness(1.15); }
 .footer .link.pill:focus-visible { outline-offset: 1px; }
+.footer .link.chaticon { padding: 2px; border-radius: 4px; }
+.footer .link.chaticon:hover { background: var(--vscode-toolbar-hoverBackground); }
+.chaticon img { display: block; width: 16px; height: 16px; object-fit: contain; pointer-events: none; }
+body.vscode-light .chaticon .dark, body.vscode-high-contrast-light .chaticon .dark, body.vscode-dark .chaticon .light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .chaticon .light { display: none; }
 
 /* the header; in a tab too narrow for a name 14em wide beside its buttons, the buttons go to a line of their own under it */
 .head { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0 8px;
@@ -113,5 +118,5 @@ hr { margin: 12px 0; border: 0; border-top: 1px solid var(--vscode-panel-border,
 .files .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 2px 0; }
 .files .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .counts { color: var(--vscode-descriptionForeground); white-space: nowrap; }
-.footer { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: baseline; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background); padding: 2px 8px; margin-top: 12px; }
+.footer { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background); padding: 2px 8px; margin-top: 12px; }
 .chatnote { font-size: 11px; color: var(--vscode-descriptionForeground); }

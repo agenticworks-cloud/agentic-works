@@ -33,9 +33,12 @@ const { htmlTreeOf, stopHtmlTrees, DEADLINE_MS } = require('./htmlTreeWorker');
 const ask = require('./ask');
 const { createItemTabs, attr } = require('./itemTabs');
 const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+const { follow } = require('./chatIcon');
 
-// the page's rules for a link to the Jira part (note 411), written into it before its own scripts
+// the page's rules for a link to the Jira part (note 411), and what draws the icon on its chat's button (note 224),
+// written into it before its own scripts
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
+const ICON_SOURCE = fs.readFileSync(path.join(__dirname, 'chatIcon.js'), 'utf8');
 
 const VIEW_TYPE = 'pigeon.thread';
 const UNCLEAR = 'Not sent: an earlier reply on this thread is still unclear.';
@@ -126,6 +129,7 @@ class Threads {
    * @param o.copies        the plain-text copies agents read (copies.js); optional
    * @param o.frontChanged() the thread in front, or its copy, changed: the Agents part asks again; optional
    * @param o.chatEveryMs   the wait between looks for the Agents part's command; optional, 5 s
+   * @param o.services      the part's context's, for the icon of the button that opens a chat (chatIcon.js); optional
    * @param o.sleep(ms)     the wait between looks for a reply, for tests; optional
    * @param o.serial        the mailbox's queue (serial.js): its reads go one after another; optional
    * @param o.fetchWeb      the fetch of a web picture, for tests; optional, the global fetch
@@ -156,6 +160,7 @@ class Threads {
     });
     this.frontTab = null;
     this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
+    this.chatIcon = follow(this.services, (icon) => { for (const tab of this.tabs.values()) this._post(tab, { type: 'chatIcon', icon }); });
     this._webLimit = createLimit(WEB_AT_ONCE);   // the web pictures being fetched, for all the tabs
     this._faceV = 0;       // bumped when a photo arrives: the src then differs, so the page loads the replaced file again
     this._faceTimer = null;
@@ -167,10 +172,12 @@ class Threads {
     }) : null;
   }
 
-  /** What stops the photo re-posts, and the worker that makes the emails' trees; a tab on its way to a left one's place
-   *  goes, if the extensions' process lives long enough: else it stays, empty, in front of the left one (note 320). */
+  /** What stops the photo re-posts, the chat button's icon being followed, and the worker that makes the emails' trees;
+   *  a tab on its way to a left one's place goes, if the extensions' process lives long enough: else it stays, empty, in
+   *  front of the left one (note 320). */
   dispose() {
     this.items.callOff();
+    this.chatIcon.dispose();
     if (this._offFaces) { const o = this._offFaces; this._offFaces = null; (o.dispose || o)(); }
     if (this._faceTimer) { clearTimeout(this._faceTimer); this._faceTimer = null; }
     this.treeWorker.stopHtmlTrees();
@@ -339,7 +346,7 @@ class Threads {
     // a picture is the webview's own (a photo) or data the host gave (an email's): nothing is loaded from the web
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${css}"></head><body ${this.items.attributes(title)} data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${keptJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<link rel="stylesheet" href="${css}"></head><body ${this.items.attributes(title)} data-email-css="${emailCss}" data-email-style="${attr(emailStyle)}"><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${emailJs}"></script><script nonce="${nonce}" src="${keptJs}"></script><script nonce="${nonce}" src="${js}"></script></body></html>`;
   }
 
   _receive(tab, m) {
@@ -348,6 +355,7 @@ class Threads {
     if (m.type === 'ready') {
       this.items.typed(m.typed);
       tab.sent = new Map();   // a page loaded again has none of the trees
+      const icon = this.chatIcon.icon(); if (icon) this._post(tab, { type: 'chatIcon', icon });   // with none, the page has its words
       if (tab.view) this._postView(tab); else this._read(tab);
       this._ready(tab, outOf(m.out));
       this._bg(this._lookForChat(tab));

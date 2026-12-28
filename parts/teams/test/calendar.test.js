@@ -116,6 +116,14 @@ test('meetingView: joinable only with a join link, not for every online meeting'
   assert.strictEqual(meetingView(toMeeting(ev())).joinable, false);
 });
 
+test("meetingView: a chat to open for an online meeting with a join link, until Teams says it has none", () => {
+  const joinUrl = 'https://teams.microsoft.com/meet/123?p=x';
+  const linked = toMeeting(ev({ isOnlineMeeting: true, onlineMeeting: { joinUrl } }));
+  assert.deepStrictEqual([meetingView(linked).chat, meetingView(linked, null, true).chat], [true, false]);
+  assert.strictEqual(meetingView(toMeeting(ev({ isOnlineMeeting: true, onlineMeeting: null }))).chat, false, 'no link to find it by');
+  assert.strictEqual(meetingView(toMeeting(ev({ onlineMeeting: { joinUrl } }))).chat, false, 'not online');
+});
+
 test('readMeetings: asks calendarView for the range with the $select, at most 1000 meetings; the cancelled dropped', async () => {
   const calls = [];
   const g = {

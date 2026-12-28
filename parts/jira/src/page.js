@@ -4,13 +4,14 @@
 // 420, "The page tab" and "How the agent knows the page in front"). The Confluence twin of ticket.js's TicketTab; as there,
 // how a tab opens, and comes back after a reload or a restart of the extensions, is itemTabs.js's.
 const crypto = require('crypto');
-const { KEY_RE, NO_LINKS, LINKS_SOURCE } = require('./ticket');
+const { KEY_RE, NO_LINKS, LINKS_SOURCE, ICON_SOURCE } = require('./ticket');
 const { parsePageUrl } = require('./pageLinks');
 const { createSavedTabs } = require('./savedTabs');
 const { createItemTabs, attr } = require('./itemTabs');
 const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 const { unwrapSafeLinks } = require('./jiraLinks');
+const { follow } = require('./chatIcon');
 
 const VIEW_TYPE = 'jay.page';
 const TAB_LABEL = 'Confluence';   // one page tab at a time, so its label names the kind; the page shows its own title
@@ -159,7 +160,7 @@ class PageTab {
     if (!m || typeof m.type !== 'string') return;
     const { owner, pageId } = this;
     switch (m.type) {
-      case 'ready': owner.typed(m.typed); return this.show();
+      case 'ready': owner.typed(m.typed); owner.tellIcon(this); return this.show();
       case 'reload': return this.show();
       case 'editing': this.editing = !!m.on; return;
       case 'unsent': owner.unsent(this, !!m.on); return;
@@ -231,10 +232,12 @@ class PageTab {
  * @param o.signedOut()  whether he signed out, in any window: a tab that comes back then closes
  * @param o.canRead()    whether pages can be read: a tab left as the extensions restarted stays as it is until they can
  * @param o.frontChanged()  optional: tells Perch to ask jay.activePageFile again (front.js)
+ * @param o.services     optional: the part's context's, for the icon of the button that opens a chat (chatIcon.js)
  */
 function createPages(o) {
   const { vscode, extensionUri } = o;
   const tabs = new Map();
+  const chatIcon = follow(o.services, (icon) => { for (const tab of tabs.values()) tab.post({ type: 'chatIcon', icon }); });
   const owner = {
     vscode, confluence: o.confluence, writer: o.writer, mirror: o.mirror, me: o.me, front: null,
     access: () => o.access(), noConfluence: () => (o.noConfluence ? o.noConfluence() : null), siteUrl: () => o.siteUrl(), linkRules: () => (o.linkRules ? o.linkRules() : NO_LINKS), searchUsers: (q) => o.searchUsers(q),
@@ -246,6 +249,7 @@ function createPages(o) {
     open,
     frontChanged: o.frontChanged || createFrontSignal(vscode),
     unsent: (tab, on) => items.unsent(tab, on), typed: (titles) => items.typed(titles),
+    tellIcon(tab) { const icon = chatIcon.icon(); if (icon) tab.post({ type: 'chatIcon', icon }); },   // with none, the page has its words
     /** The page, its space, path, first children, comments and names, as a tab shows and mirrors them. */
     async fetchPage(id) {
       const c = o.confluence;
@@ -297,7 +301,7 @@ function createPages(o) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media(), f));
     const csp = webview.cspSource;
-    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = [LINKS_SOURCE, ICON_SOURCE].map((s) => `<script nonce="${nonce}">${s}</script>`).join('') + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'page.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('ticket.css')}"><link rel="stylesheet" href="${src('page.css')}"></head><body ${items.attributes(title)} data-page="${attr(pageId)}">${scripts}</body></html>`;
@@ -385,7 +389,7 @@ function createPages(o) {
     switchOff() { saved.switchOff(() => items.closeAll()); },
     /** The window is closing: the tabs are left to VS Code, and kept. */
     windowClosing() { saved.windowClosing(); },
-    dispose() { items.callOff(); registration.dispose(); focusSub.dispose(); saved.dispose(); },
+    dispose() { items.callOff(); chatIcon.dispose(); registration.dispose(); focusSub.dispose(); saved.dispose(); },
   };
 }
 

@@ -22,8 +22,8 @@ holds the changes since 2026-11-28 that have no note of their own.
 - [221](221-tab.new-fork-and-copy.md) — new tabs from the list of profiles, and fork and copy on an answer
 - [222](222-tab.switching-vendors.md) — switching a tab between Claude and Codex, the conversation carried over
 - [223](223-tab.adding-files.md) — adding files to a chat
-- [224](224-tab.open-chat.md) — Open chat, now **Ask**: one Claude chat for each Teams chat, email thread, ticket, page,
-  PR and commit
+- [224](224-tab.open-chat.md) — Open chat, then **Ask**, now an icon: one Claude chat for each Teams chat, email thread,
+  ticket, page, PR and commit
 
 ## How a tab connects
 

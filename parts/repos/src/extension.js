@@ -106,7 +106,7 @@ async function activateWith(context, { run = runProcess, fetch = globalThis.fetc
       pin: async (login, repo, dir, on) => { await (on ? tree.pin(login, repo, [dir]) : tree.unpin(login, repo, [dir])); tree.redraw(); },
       checkOut: (login, repo) => checkOut({ account: { login }, repo: tree.listedIn(login, repo) }),
     },
-    behind,
+    behind, services: context.services,
   });
   context.subscriptions.push(panels, behind);
   // Pages written before they were hidden go, once (the page files under copies/repos and the two current files; the

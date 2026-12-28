@@ -9,6 +9,7 @@ const { ui, vscode } = install();
 const part = require('../src/extension');
 const { createNeedsStore } = require('../src/needsStore');
 const { Services } = require('../../../src/services');
+const { SPLASH, CUBE, offering } = require('../../../test/chatIconOffer');
 
 // a stop as VS Code makes it: deactivate(), then what the part registered goes. Left registered, every start in this file
 // would go on hearing each change of a setting or of the focus, and slow the tests after it down
@@ -3498,6 +3499,29 @@ test('a ticket tab and a page tab are sent jay.linkRules\' answer with their ren
   assert.strictEqual(page.viewType, 'jay.page');
   page.webview._receive({ type: 'ready' }); await settle(150);
   assert.deepStrictEqual(page.webview.posted.filter((m) => m.type === 'render').at(-1).linkRules, rules, 'the page tab');
+});
+
+test('every ticket tab and page tab is told the icon a new chat would open with as it comes and changes, and, loaded again, before the button shows (note 224)', async () => {
+  const registry = new Services({ log: assert.fail }), second = JSON.parse(JSON.stringify(WIKI_PAGE.wikiPages).replaceAll('1001', '1002'));
+  const h = start({ confluence: true, world: { wikiPages: { ...WIKI_PAGE.wikiPages, ...second } }, services: registry.forPart('jira') }); await settle();
+  const tabs = [];
+  for (const n of [1, 2]) {   // with something unsent in each, so that it stays as the next of its kind opens
+    h.view.webview._receive({ type: 'open', key: `DEMO-${n}` }); await settle(80); tabs.push(ui.panels.at(-1));
+    await ui.commands['jay.openPage'](`${SITE}/wiki/spaces/DEMO/pages/100${n}`); tabs.push(ui.panels.at(-1));
+    for (const p of tabs) p.webview._receive({ type: 'unsent', on: true });
+  }
+  const ready = async () => { for (const p of tabs) { p.webview.posted.length = 0; p.webview._receive({ type: 'ready' }); } await settle(150); };
+  const told = () => tabs.map((p) => [p.viewType, ...p.webview.posted.filter((m) => m.type === 'chatIcon').map((m) => m.icon)]);
+  const each = (...icons) => ['jay.ticket', 'jay.page', 'jay.ticket', 'jay.page'].map((type) => [type, ...icons]);
+  await ready();
+  assert.deepStrictEqual(told(), each(), 'no Agents part: the pages have their words');
+  const agents = offering(SPLASH);
+  registry.offer('agents', 'newChatIcon', agents.value); agents.change(CUBE);
+  assert.deepStrictEqual(told(), each(SPLASH, CUBE));
+  await ready();
+  assert.deepStrictEqual([told(), tabs.map((p) => p.webview.posted.slice(0, 2).map((m) => m.type).join())], [each(CUBE), tabs.map(() => 'chatIcon,render')]);
+  ext.deactivate(); running.length = 0;
+  assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
 });
 
 test('the tree: pages with no children show as leaves once the tree has loaded, and after a branch expands', async () => {

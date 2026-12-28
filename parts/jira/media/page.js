@@ -77,7 +77,8 @@
   const bodySec = el('section', 'page-body');
   const commentsSec = el('section', 'page-comments');
   // ---- Open chat: the page's last line, when Perch can open the item's chat (design note 224) ----
-  const chatLink = el('a', 'link pill', 'Ask');   // Sean, 2026-12-01: "Ask", pinned to the bottom
+  const chatLink = el('a', 'link');
+  self.chatIcon.draw(chatLink, null);   // the icon a new chat would open with (Sean, 2026-12-28), once the host says it (chatIcon.js)
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
   // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
   chatLink.title = "Open this page's Claude chat";
@@ -504,6 +505,7 @@
     if (!m || typeof m.type !== 'string') return;
     switch (m.type) {
       case 'render': render(m); break;
+      case 'chatIcon': self.chatIcon.draw(chatLink, m.icon); break;
       case 'chat': showChat(m.chat === true); break;
       case 'chatNote': if (typeof m.text === 'string') sayChat(m.text); break;
       case 'pending': onPending(String(m.op)); break;

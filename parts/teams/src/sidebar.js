@@ -5,7 +5,7 @@ const crypto = require('crypto');
 
 // the page's buttons, and the commands they run
 const ACTIONS = { signIn: 'chirp.viewSignIn', cancelSignIn: 'chirp.cancelSignIn', copyCode: 'chirp.copyCode', enableChannels: 'chirp.enableChannels', copyAdminLink: 'chirp.copyAdminLink' };
-// the Today section's clicks (note 313): Allow calendar, a meeting row, its Join, Week ↗
+// the Today section's clicks (note 313): Allow calendar, a meeting row, its Join, Calendar ↗
 const CALENDAR = new Set(['allowCalendar', 'openMeeting', 'joinMeeting', 'openCalendar', 'bell', 'openTimeOff', 'seeTimeOff']);
 
 class Sidebar {

@@ -138,6 +138,7 @@ a key has no address of its own, so when the Jira part can't open it nothing ope
 |---|---|---|---|
 | Claude and Codex tabs (Agents) | A page of the site opens in the Jira part, stopped at the document; everything else, tickets too, VS Code opens in the browser | A link, for a known project | Tickets too, in the same stop; the page sends the address with the key, for the browser when the Jira part can't |
 | A Teams chat (Teams) | VS Code opens it in the browser | Text | The stop at the document; the host asks the Jira part |
+| A meeting's invitation in the Calendar tab (Teams), since 2026-12-28 | Not shown | Not shown | As a chat's; the rules come with each invitation ([note 313](313-teams.calendar.md#a-meeting-without-a-chat-2026-12-28)) |
 | An email (Email) | The page hands every link to the host, which opens it with `openExternal`, Safe Links and all | Text | The host picks the Jira part's links, inside Safe Links too; the page says whether the click was plain |
 | A Jira ticket (Jira) | VS Code opens it in the browser; the "Confluence pages" list opens pages in the Jira part; a card is a chip, `[inlineCard]` | Text | A ticket's link, card or key opens it as a child row does; a page's, as the list does |
 | A Confluence page (Jira) | A page it lists (`pageLinks`) opens in the Jira part; the rest VS Code opens in the browser; a card is a chip | Text | A ticket's link, card or key opens it with `jay.openTicket`; every page address of the site goes to the Jira part |

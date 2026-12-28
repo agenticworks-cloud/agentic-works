@@ -10,6 +10,9 @@ Changed 2026-12-27 (Sean), on the branch `due-date`, merged locally into main in
 each account has a [**Due date** switch](#due-date). It takes the place of a choice each group had, between the first
 in the list and the one whose week resets sooner, which was in no release.
 
+Changed 2026-12-28 (Sean), on the branch `group-form-due`, merged locally into main in `46f5699b`
+and included in 1.1.62: [New group…](#new-group) has that switch too.
+
 "Today" below is Agentic Works 1.1.56 (`main` at `53e9e6ae`), from before groups, and the line numbers are that code's.
 The design builds on [note 230](230-profiles.how-a-tab-connects.md): profiles, the footer's list and switching. The
 Agents part's README says in short what groups do, under [Groups of
@@ -58,7 +61,8 @@ every tab on the machine leaves that account alone until the limit ends. Then th
   were a tag on each account, and the accounts behind an arrow.
 - **A group is made in that list** ("using ui, how do you create the … group in the first place?"): `＋ New group…`, a
   name, and the accounts ticked in the order to use them. The numbers beside them are the order of the clicks ("is it
-  clicking order?").
+  clicking order?"). Due date was to be switched only once the group was there, until he asked (2026-12-28): "why don't
+  i see the due date toggle in creating a profile group?"
 - **No on/off switch.** I had drawn one: "if you turn it off, what's the behavior?", then "but, then, what's the point
   of creating the group??" So making the group is what turns it on. A tab leaves it by picking one account, and Remove
   Group ends it.
@@ -166,7 +170,8 @@ Tried on 2026-12-26 with 2.1.358 and the tabs' own code: what came up again of t
   more with the same label are a **group**, named by it. Labels are compared ignoring case.
 - An account's place in its group is its place in the list of profiles, whose order is the user's (note 230).
 - When several accounts have room, the first in the list is used. Each account has a switch, [**Due date**](#due-date),
-  which lets neighbours in the list go by whose week resets first instead. It is off in every new group.
+  which lets neighbours in the list go by whose week resets first instead. It is off until it is switched on, in the
+  list or as the group is made.
 - A tab **follows** the group, or is **set to one account**. Either way it is on one account at a time, and holds that
   profile's id as today. A tab on an account of a group follows the group, unless that account was picked by itself. So
   the tabs open on either account when a group is made follow it, and an older install reads every tab as before. When
@@ -227,13 +232,20 @@ list of new tabs doesn't have it, as it has no `＋ Add a profile…`.
    Name       [ personal                    ]
    Accounts: tick them in the order to use them
    [   ]  [icon]  work
+                  resets Wed 1 PM      Due date [off]
    [ 2 ]  [icon]  second@example.com
+                  resets Mon 9 PM      Due date [on ]
    [ 1 ]  [icon]  first@example.com
-                                   [ Create ]
+                  resets Fri 8 AM      Due date [on ]
+                                           [ Create ]
 ```
 
 - The box beside an account shows its place, by the order of the clicks. Unticked, it leaves, and those after it move
   up.
+- **Under each account** is the line it has in a group in the list: when its week resets, and its **Due date** switch.
+  It is there before the account is ticked too, so no row moves under the mouse. The switch starts as the account has it
+  now: off, unless it is on in the group the account is in. It ticks nothing, and nothing is changed until **Create**:
+  the new group then has what the form shows for the accounts ticked *(my calls)*.
 - **Create** waits for a name and two accounts. It gives them the label, and puts them together in the list, in that
   order, where the topmost of them stood. An account that has another label shows it in grey, and leaves that group
   *(my call)*. A name another group has is refused, as for the ✎.
@@ -619,8 +631,9 @@ Those you would notice; the rest are marked in place.
 - An account whose login turns out to have ended, while a tab goes on by itself, is passed over as one at its limit is.
 - What you allowed for the session with Always goes along to the next account.
 - An account with usage credits on is used past its limit only when no other has room.
-- Due date is off in a new group, and goes off for an account that leaves its group or goes to another. A group's new
-  name leaves it alone.
+- Due date is off for an account that joins a group, and goes off for one that leaves its group or goes to another. Only
+  New group… keeps it: each switch there starts as the account has it now, and the new group has what the form shows. A
+  group's new name leaves it alone.
 - The rows don't move as a week resets: the list is yours, and can be dragged, also with Due date on.
 - Remove Group doesn't ask first.
 - New since you approved it: Stop, or another row, while a tab is on its way to the next account starts nothing, and

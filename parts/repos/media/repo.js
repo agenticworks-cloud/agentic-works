@@ -181,12 +181,15 @@
   const topRow = () => '<div class="top">' + button('data-act="list"', '← PRs') + '<span class="fill"></span>'
     + button('data-act="github" data-what="pull"', 'Open on GitHub ↗') + '</div>';
 
-  /** The page's last line: Ask, for the PR (act 'chat') or the commit ('commitChat'), and beside it room for sayChat's words. */
-  // pinned to the bottom of the tab, the host's note beside the link (Sean, 2026-12-01: "Ask", pinned, no rule above); on
+  /**
+   * The page's last line: the button that opens the PR's chat (act 'chat') or the commit's ('commitChat'), empty until
+   * drawIcon, and beside it room for sayChat's words.
+   */
+  // pinned to the bottom of the tab, the host's note beside the button (Sean, 2026-12-01: "Ask", pinned, no rule above); on
   // hover, what a click does (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
-  const ASK_TIPS = { chat: "Open this PR's Claude chat", commitChat: "Open this commit's Claude chat" };
+  const CHAT_TIPS = { chat: "Open this PR's Claude chat", commitChat: "Open this commit's Claude chat" };
   const footerHtml = (on, act) => !on ? '' : '<div class="footer"><span class="fill"></span><span class="chatnote"></span>'
-    + `<a class="link pill" data-act="${act}" role="button" tabindex="0"${ASK_TIPS[act] ? ` title="${ASK_TIPS[act]}"` : ''}>Ask</a></div>`;
+    + `<a class="link" data-act="${act}" role="button" tabindex="0"${CHAT_TIPS[act] ? ` title="${CHAT_TIPS[act]}"` : ''}></a></div>`;
 
   /**
    * Reviews and checks in one line. A PR the PRs panel tracks begins with what its line in the panel says, its links
@@ -429,6 +432,10 @@
   function linkKeys() {
     for (const el of root.querySelectorAll('.ptitle, .md, pre.message')) jiraLinks.linkTicketKeys(el, linkRules.projects, document, (key) => post({ type: 'openTicket', key }));
   }
+  // The icon a new chat would open with, once the host says it (note 224; Sean, 2026-12-28), on the button of the page's
+  // chat. The helper is the host's chatIcon.js, written into the page.
+  let newChatIcon = null;
+  function drawIcon() { const link = root.querySelector('.footer .link'); if (link) window.chatIcon.draw(link, newChatIcon); }
   /**
    * The folds of a PR's text (a bot's release notes, say), each with a name that the same fold has when the PR is read
    * again: its words, and which it is of those with the same words. They come shut (src/clean.js).
@@ -458,18 +465,20 @@
     root.innerHTML = html;
     for (const { el, name } of folds()) if (unfolded.includes(name)) el.open = true;
     linkKeys();
+    drawIcon();
     const again = had && root.querySelector(`[data-row="${CSS.escape(had)}"]`);   // a redraw keeps the focus where it was
     if (again) again.focus();
   }
 
   /**
-   * What the host says of the chat, beside Ask until the next draw: put in its place alone, so that the page keeps what he
-   * unfolded or selected in it.
+   * What the host says of the chat, beside its button until the next draw: put in its place alone, so that the page keeps
+   * what he unfolded or selected in it.
    */
   function sayChat(text) { const note = root.querySelector('.chatnote'); if (note) note.textContent = text; }
 
   window.addEventListener('message', (e) => { const m = e.data; if (m && m.type === 'draw') draw(m.view); else if (m && m.type === 'chatNote' && typeof m.text === 'string') sayChat(m.text);
     else if (m && m.type === 'linkRules' && m.rules && Array.isArray(m.rules.projects)) { linkRules = m.rules; linkKeys(); }
+    else if (m && m.type === 'chatIcon') { newChatIcon = m.icon; drawIcon(); }
   });
   // What was clicked: an element with a data-act, or a link, which means nothing to the host (clickMessage). A link (in
   // PR text, https only: src/clean.js; or Open on GitHub ↗) is VS Code's to open: it opens any link clicked in a

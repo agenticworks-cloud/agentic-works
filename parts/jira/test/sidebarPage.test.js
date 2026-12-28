@@ -2086,6 +2086,21 @@ test("Needs you's arrow is the other headings', clear of its name and over the s
   }
 });
 
+// Sean, 2026-12-28: "jira has the same issue": the arrow's place stayed empty before the name
+test('css: empty, Needs you starts at the 8 px where the boxes and rows do, on both sides; with a row its arrow has its place', () => {
+  for (const send of [state, (o) => cstate({}, o)]) {
+    const p = page(), { css, px } = styled(p); p.send(send({ needs: needs([]) }));
+    const h = p.d.querySelector('.needs-head'), tw = h.querySelector('.twisty');
+    assert.deepStrictEqual([css(tw, 'display'), px(h, 'paddingLeft')], ['none', 8]);
+    p.send(send({ needs: needs([nrow()]) }));
+    assert.deepStrictEqual([css(tw, 'display'), px(tw, 'width')], ['inline-block', 8]);
+  }
+  // a row of the tree with no arrow keeps the arrow's place, so that names line up under each other
+  const p = page(), { css } = styled(p), row = p.d.body.appendChild(p.d.createElement('div')); row.className = 'row';
+  const none = row.appendChild(p.d.createElement('span')); none.className = 'twisty';
+  assert.strictEqual(css(none, 'display'), 'inline-block');
+});
+
 test('the heading folds with a click, Enter and Space, and stays folded across updates', () => {
   const p = page(); p.send(state({ needs: needs([nrow()]) }));
   const h = p.d.querySelector('.needs-head'), list = p.d.querySelector('.needs');

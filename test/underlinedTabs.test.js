@@ -69,7 +69,7 @@ assert.deepStrictEqual([alone.textContent, edge(off, alone, 'Bottom')], ['ann@ex
 
 // the Calendar tab's bar: Week | Month, and what opens a form or a sign-in, a form's word with the line while it is in
 // front
-const calendar = bare('teams', ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'], 'calendar.css', ' data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"');
+const calendar = bare('teams', ['../src/jiraLinks.js', 'bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'], 'calendar.css', ' data-kind="chirp.calendar" data-tab="Calendar" data-here="w1"');
 say(calendar, { type: 'meetings', meetings: [], error: null, signedIn: true, create: 'here' });
 const timeOff = (more) => say(calendar, { type: 'timeOff', name: 'Acme HR', place: '', holidays: [], requests: [], cancelling: [], connect: true, note: '', busy: '', canBlock: true, lastType: '', ...more });
 timeOff();

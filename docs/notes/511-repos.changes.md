@@ -67,7 +67,11 @@ it look better and also fix the new folder icon, it looks ugly" *(Sean, with a s
 
 - Two section headers, **Workspaces** over the directories and **GitHub** over the owners, drawn as VS Code draws a
   view's header: 22 px high, small bold capitals, the theme's `sideBarSectionHeader` colours, a line above the
-  second. They replace the thin rule that separated the two (`.sec` in `src/page.js`).
+  second. They replace the thin rule that separated the two (`.sec` in `src/page.js`). Since 2026-12-28 both start at
+  the search box's edge, 8 px in, and so does an empty **Needs you** above them *(Sean: "workspaces and github lines
+  can be aligned to left, right?")*; until then at 12 px, further in than the box and the words under it. The rows
+  under them stay where they were *(my call)*. Branch `repos-headings`, from local main at `cfc5408c`, merged locally
+  into main in `3de67191` and included in 1.1.62.
 - Each workspace row leads with a folder icon, dimmed on a **Missing** one, so it reads as a folder and not as a row
   of the tree. *(Since 1.1.21 **Remove from List** leads it, and since 2026-12-01 an arrow comes before the folder,
   which opens the workspace's tree: [note 510](510-repos.design.md#a-workspaces-tree-and-delete-05x))*

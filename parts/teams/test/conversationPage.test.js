@@ -8,6 +8,8 @@ const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation
 const KEPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');   // loaded before the page script
 const PASTED = fs.readFileSync(path.join(__dirname, '..', 'media', 'pastedImage.js'), 'utf8');   // and this one
 const LINKS = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');   // the host inlines it before the page script
+const ICON = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatIcon.js'), 'utf8');   // and this one
+const { SPLASH, CUBE } = require('../../../test/chatIconOffer');
 const CSS =fs.readFileSync(path.join(__dirname, '..', 'media', 'conversation.css'), 'utf8');
 
 // VS Code's own handling of a click in a webview, as 1.148 has it (webview/browser/pre/index.html, handleInnerClick): on
@@ -38,7 +40,7 @@ function page({ state, tab = 'Teams', here = 'w1', storage, shared } = {}) {
   if (shared) Object.defineProperty(w, 'localStorage', { configurable: true, value: shared });
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
-  w.eval(LINKS); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(ICON); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
   const send = sendTo(w);
   return { w, d: w.document, posted, send, saved: () => saved, opened };
 }
@@ -358,7 +360,7 @@ function emojiPage() {
   const dom = new JSDOM('<!doctype html><body data-kind="chirp.conversation" data-tab="Teams" data-here="w1"></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, posted = [];
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(JSON.parse(JSON.stringify(x))), getState: () => undefined, setState: () => {} });
-  w.eval(LINKS); w.eval(EMOJI_DATA); w.eval(KEPT); w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(ICON); w.eval(EMOJI_DATA); w.eval(KEPT); w.eval(SCRIPT);
   const send = sendTo(w);
   return { w, d: w.document, posted, send };
 }
@@ -639,11 +641,14 @@ test('open chat: the footer is the last thing in the page, only with chat: true;
   const foot = p.d.querySelector('.footer');
   assert.strictEqual(p.d.body.lastElementChild, foot);
   assert.strictEqual(foot.hidden, false);
-  assert.strictEqual(foot.querySelector('a').textContent, 'Ask');
   // Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip"
   assert.strictEqual(foot.querySelector('a').title, "Open this conversation's Claude chat");
-  // Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?"
-  assert.ok(foot.querySelector('a').classList.contains('pill'), 'the Ask is a pill');
+  // its icon is the one a new chat would open with (Sean, 2026-12-28); with none, a pill (Sean, 2026-12-10: "the Ask
+  // links in the main tab, can we do pills?")
+  const button = () => [foot.querySelector('a').className, foot.querySelector('a').textContent, [...foot.querySelectorAll('a img')].map((i) => i.getAttribute('src'))];
+  assert.deepStrictEqual(button(), ['link pill', 'Claude chat', []]);
+  p.send({ type: 'chatIcon', icon: SPLASH }); p.send({ type: 'chatIcon', icon: CUBE });
+  assert.deepStrictEqual(button(), ['link chaticon', '', [CUBE.light, CUBE.dark]], 'the last it was told');
   assert.ok(/\.link\.pill\s*\{[^}]*border-radius/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'conversation.css'), 'utf8')), 'conversation.css rounds it');
   assert.ok(foot.contains(foot.ownerDocument.querySelector('.chatnote')), 'the note is in the pinned footer');
   assert.ok(p.d.querySelector('.composer').compareDocumentPosition(foot) & p.w.Node.DOCUMENT_POSITION_FOLLOWING, 'after the composer');
@@ -798,7 +803,7 @@ function pageWithIO() {
   io.showAll = () => { for (const n of [...io.watched]) if (n.isConnected) io.show(n); };
   const opened = vscodeOpens(w);
   w.acquireVsCodeApi = () => ({ postMessage: (x) => posted.push(JSON.parse(JSON.stringify(x))), getState: () => undefined, setState: () => {} });
-  w.eval(LINKS); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(ICON); w.eval(KEPT); w.eval(PASTED); w.eval(SCRIPT);
   const send = sendTo(w);
   return { w, d: w.document, posted, send, io, opened };
 }

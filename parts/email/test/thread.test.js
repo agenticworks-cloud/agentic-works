@@ -570,6 +570,7 @@ test('the page runs the Jira link rules (jiraLinks.js, note 411) under its nonce
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+  assert.ok(html.includes(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'chatIcon.js'), 'utf8')}</script>`), 'and the button\'s icon (chatIcon.js, note 224)');
 });
 
 // ---- after the extensions restart (note 320): a tab left with a page nobody hears (the shared tests, below, have the stories)

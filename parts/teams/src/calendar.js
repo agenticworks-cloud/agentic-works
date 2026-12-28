@@ -77,10 +77,12 @@ function stillToCome(meetings, now) {
   return meetings.filter((m) => !m.allDay && m.end > now).sort(byStart);
 }
 
-/** A meeting as a page gets it: without its links, which only the host's clicks use, whether it can be joined, and its
- *  bell ('on' | 'off' | 'seriesOff', null: none drawn). */
-function meetingView(m, bell = null) {
-  const v = Object.assign({}, m, { joinable: !!m.joinUrl, bell });
+/** Whether a meeting may have a chat to open. `noChat`: Teams said it has none. */
+const mayChat = (m, noChat) => m.online && !!m.joinUrl && !noChat;
+/** A meeting as a page gets it: without its links, which only the host's clicks use, whether it can be joined, whether
+ *  it may have a chat, and its bell ('on' | 'off' | 'seriesOff', null: none drawn). */
+function meetingView(m, bell = null, noChat = false) {
+  const v = Object.assign({}, m, { joinable: !!m.joinUrl, chat: mayChat(m, noChat), bell });
   delete v.joinUrl; delete v.webLink;
   return v;
 }
@@ -94,4 +96,4 @@ function chatIdFromJoinUrl(url) {
   return /^19:meeting_[^@]+@thread\.v2$/.test(id) ? id : null;
 }
 
-module.exports = { readMeetings, toMeeting, dayBounds, remindBounds, onDay, stillToCome, chatIdFromJoinUrl, meetingView, CALENDAR_MS };
+module.exports = { readMeetings, toMeeting, dayBounds, remindBounds, onDay, stillToCome, chatIdFromJoinUrl, mayChat, meetingView, CALENDAR_MS };

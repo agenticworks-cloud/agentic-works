@@ -515,9 +515,11 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     // a new one has none on, though an account of its name had, and takes no name from a profile of Codex's
     const shape = () => host.groups().map((x) => [x.key, x.name, x.due, x.list]);
     assert.deepStrictEqual([host.make({ name: 'work', ids: ['c', 'b'] }), shape(), order()], [null, [['work', 'work', [], ['c', 'b']]], 'a c b p-chatgpt']);
-    // one that is there gets more accounts, and those it had keep theirs
-    host.due('c', true); assert.deepStrictEqual([host.make({ name: 'Work', ids: ['a', 'b', 'c'] }), shape(), order()], [null, [['work', 'Work', ['c'], ['a', 'b', 'c']]], 'a b c p-chatgpt']);
+    // one that is there gets more accounts; on are those the form had on, and no other, whatever they had
+    host.due('c', true); assert.deepStrictEqual([host.make({ name: 'Work', ids: ['a', 'b', 'c'], due: ['c', 'a'] }), shape(), order()], [null, [['work', 'Work', ['a', 'c'], ['a', 'b', 'c']]], 'a b c p-chatgpt']);
+    assert.deepStrictEqual([host.make({ name: 'work', ids: ['a', 'b', 'c'], due: ['b'] }), shape()], [null, [['work', 'work', ['b'], ['a', 'b', 'c']]]]);
     assert.deepStrictEqual([host.make({ name: 'codex', ids: ['c', 'b'] }), shape()], [null, [['codex', 'codex', [], ['c', 'b']]]], 'another group: none on');
+    assert.deepStrictEqual([host.make({ name: 'home', ids: ['b', 'a'], due: ['a', 'b'] }), shape()], [null, [['home', 'home', ['b', 'a'], ['b', 'a']]]], 'but for those said');
   }
   // another window's change of a moment ago counts
   {
@@ -1145,7 +1147,7 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     const { groups, canGroup, tab } = sentOf(g, t);
     assert.deepStrictEqual([groups, canGroup, tab], [
       [{ key: 'personal', name: 'personal', due: [], ids: ['a', 'b'], resets: {}, to: 'a', rows: { a: NO, b: NO } }],
-      [{ id: 'a', label: 'personal' }, { id: 'b', label: 'personal' }, { id: 'c', label: 'work' }], following({ a: USE, b: NEXT }),
+      [{ id: 'a', label: 'personal', resets: '' }, { id: 'b', label: 'personal', resets: '' }, { id: 'c', label: 'work', resets: '' }], following({ a: USE, b: NEXT }),
     ]);
     // set to one account: none is next. A tab outside the group, and a Codex tab, have none
     t.alone = true; assert.deepStrictEqual(got()[2], { ...following({ a: say('this tab stays here'), b: NO }), alone: true }); t.alone = false;
@@ -1165,7 +1167,7 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     g.signOut('a'); assert.deepStrictEqual(got(), ['b', { a: say('signed out', 'yellow'), b: late }, following({ a: say('signed out', 'yellow'), b: late })]);
     // labels that can't be read: no group, and the accounts are still there to group, as if with no label
     fs.writeFileSync(g.labelsFile, '{'); await until(() => !g.host.groups().length); const none = sentOf(g, t);
-    assert.deepStrictEqual([none.groups, none.canGroup, none.tab], [[], ['a', 'b', 'c'].map((id) => ({ id, label: '' })), null]);
+    assert.deepStrictEqual([none.groups, none.canGroup, none.tab], [[], ['a', 'b', 'c'].map((id) => ({ id, label: '', resets: '' })), null]);
   }
   {
     const g = await open({ labels: BOTH }), t = g.tab(); g.host.refused('b', noModel, { model: 'claude-fable-5-2' });
@@ -1183,11 +1185,17 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     reset('a', 28); reset('b', 26); g.m.perch.noteChoice('a', 'haiku', ''); g.m.perch.noteChoice('b', 'fable', ''); g.mark('b', SHARE, MONDAY);
     const [group] = sentOf(g, t).groups; assert.deepStrictEqual([group.due, group.ids, group.to, group.resets], [['a', 'b'], ['a', 'b', 'c'], 'a', { a: 'Mon 9 AM', b: 'Sat 9 AM' }], 'none of one not read');
     g.v.fire({ type: 'new', kind: 'claude', group: 'personal' }); assert.deepStrictEqual(g.m.perch.sessions.at(-1).profile, 'a');
+    // New group… has each account's too, whichever group it is in, or none
+    const WEEKS = ['Mon 9 AM', 'Sat 9 AM', 'Tue 9 AM', 'Wed 9 AM'], weeks = () => { const m = sentOf(g, t); return [m.groups.map((x) => x.ids.join('')), m.canGroup.map((x) => x.resets)]; };
+    g.m.perch.updateProfiles((l) => ({ ...l, profiles: [...l.profiles, { ...l.profiles[2], id: 'd', name: 'fourth@example.com', folder: l.profiles[2].folder.replace('/c/', '/d/') }] }), 'a test');
+    reset('c', 29); reset('d', 30); assert.deepStrictEqual(weeks(), [['abc'], WEEKS]);
+    g.host.make({ name: 'work', ids: ['c', 'd'] }); assert.deepStrictEqual(weeks(), [['ab', 'cd'], WEEKS]);
+    g.host.remove('personal'); assert.deepStrictEqual(weeks(), [['cd'], WEEKS]);
   }
-  // a drawing makes the groups once, however many tabs there are; it reads each account's week once, and
-  // neither sets anything up nor asks for a list
-  {
-    const g = await open({ labels: ALL }), { perch } = g.m, count = (on, name) => { const real = on[name], calls = []; on[name] = function (...a) { calls.push(a); return real.apply(this, a); }; return calls; };
+  // a drawing makes the groups once, however many tabs there are; it reads each account's week once, in a group or not,
+  // and neither sets anything up nor asks for a list
+  for (const labels of [ALL, BOTH]) {
+    const g = await open({ labels }), { perch } = g.m, count = (on, name) => { const real = on[name], calls = []; on[name] = function (...a) { calls.push(a); return real.apply(this, a); }; return calls; };
     for (let i = 0; i < 30; i++) perch.addSession('claude', { profile: 'abc'[i % 3], alone: i % 2 === 0 });
     const made = count(g.host, 'listed'), weeks = count(g.host, 'weekEnds'), prepared = count(perch, 'prepareProfile'), lists = g.m.loads.claude;
     perch.sendTabs(); assert.deepStrictEqual([perch.sessions.length, made.length, weeks.length, prepared.length, g.m.loads.claude - lists], [30, 1, 3, 0, 0]);
@@ -1305,7 +1313,11 @@ async function signIn(g, who, { time = g.now(), meanwhile = () => {} } = {}) {
     assert.strictEqual(make({ name: 'Work', ids: ['b', 'a'] }), 'Another group is named Work.'); assert.strictEqual(make({ name: 'mine', ids: ['a'] }), 'Tick two accounts or more.'); assert.strictEqual(make({ name: 'mine' }), 'Tick two accounts or more.');
     assert.strictEqual(make({ name: 'mine', ids: ['a', 'p-chatgpt'] }), 'That profile is no longer listed.'); assert.deepStrictEqual(g.host.groups(), []);
     assert.strictEqual(refusedWrite(g, { type: 'newGroup', name: 'mine', ids: ['b', 'a'] }, 'groupMade'), 'The group could not be saved: no space left on device.');
-    const all = ask(g, { type: 'newGroup', name: 'mine', ids: ['c', 'a'] }, 'groupMade'); assert.deepStrictEqual([all[all.length - 1], ids(g), g.v.lastTabs().groups.map((x) => [x.name, x.ids])], [{ type: 'groupMade', error: '' }, ['c', 'a', 'b', 'p-chatgpt'], [['mine', ['c', 'a']]]]);
+    const all = ask(g, { type: 'newGroup', name: 'mine', ids: ['c', 'a'], due: ['a', 'b'] }, 'groupMade'), last = () => g.v.lastTabs().groups.map((x) => [x.name, x.ids, x.due]);
+    assert.deepStrictEqual([all[all.length - 1], ids(g), last()], [{ type: 'groupMade', error: '' }, ['c', 'a', 'b', 'p-chatgpt'], [['mine', ['c', 'a'], ['a']]]]);
+    // … with Due date on for those of them it says, and nothing kept of one that wasn't ticked; none where it says none
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(g.labelsFile, 'utf8')).due, { a: true });
+    for (const due of ['ab', undefined]) { assert.strictEqual(make({ name: 'more', ids: ['b', 'a'], due }), ''); assert.deepStrictEqual(last(), [['more', ['b', 'a'], []]]); }
     // labels that can't be read: why it can't be made
     fs.writeFileSync(g.labelsFile, '{'); assert.match(make({ name: 'other', ids: ['a', 'b'] }), /^The group could not be saved: .*can't be read, or isn't this version's; it is left as it is\.$/);
   }

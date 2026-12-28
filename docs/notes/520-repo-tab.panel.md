@@ -500,8 +500,10 @@ and never markup the page trusts:
   becomes part of the page; nothing from GitHub is put into the page as raw HTML. The Repos part does this, since
   the page is its own *(builder's call)*. The PRs part hands the text over as data and promises nothing about it.
 - The page's content policy runs only the scripts with the page's nonce: the page's own files and, since 2026-12-17,
-  the Jira link rules (`src/jiraLinks.js`), written in as source ([note 411](411-jira.links.md)). No
-  other inline script runs, and no script from anywhere else.
+  the Jira link rules (`src/jiraLinks.js`), written in as source ([note 411](411-jira.links.md)), as is, since
+  2026-12-28, what draws the icon on the chat's button (`src/chatIcon.js`; [note 224](224-tab.open-chat.md)). No
+  other inline script runs, and no script from anywhere else. For that icon the policy also takes a picture given as
+  data; one in GitHub's text is still left out unless GitHub's own hosts serve it.
 - A link keeps its address only when it is an `https:` address, and VS Code opens it, as it does any link clicked in
   a webview, and in a trusted workspace without asking. The page used to send a click on one to the host too,
   which opened it with `openExternal`: so it opened twice, and for a domain VS Code doesn't trust it asked first

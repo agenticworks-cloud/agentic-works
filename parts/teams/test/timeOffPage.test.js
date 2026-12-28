@@ -5,7 +5,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const SCRIPTS = ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8'));
+const SCRIPTS = ['../src/jiraLinks.js', 'bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8'));
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
 const T = (day, h = 0, m = 0) => new Date(2026, 11, day, h, m).getTime();
 const h = (day, name, note = '') => ({ day, name, note });
@@ -71,7 +71,7 @@ const card = (p) => (p.q('.card').hidden ? null : p.all('.card .card-line, .card
 const NEXT = { year: 2027, problem: '', link: true, locations: [{ name: 'United States', note: '', days: [h('2027-05-31', 'Memorial Day'), h('2027-01-01', "New Year's Day")] }] };
 
 test("a holiday is as red as a weekend, its day and its name; one that may not be his, its name alone; his own days off aren't", () => {
-  const p = page({ styled: true }), style = (e) => p.w.getComputedStyle(e), isRed = (e) => /editorerror-foreground/i.test(style(e).color);
+  const p = page({ styled: true }), style = (e) => p.w.getComputedStyle(e), isRed = (e) => /^color-mix\(in srgb, ?var\(--vscode-editorerror-foreground.* 60%, ?var\(--vscode-descriptionforeground\)\)$/i.test(style(e).color);
   const heads = () => p.all('.day-head').filter(isRed).map((e) => e.textContent);
   const dates = () => p.all('.mday:not(.other)').filter((e) => isRed(e.querySelector('.date'))).map((e) => Number(e.dataset.day.slice(-2)));
   const names = (sel) => p.all(`${sel}.holiday`).map((e) => [e.textContent, isRed(e)]);

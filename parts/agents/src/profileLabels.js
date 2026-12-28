@@ -43,12 +43,16 @@ function change(file, edit) {
 
 const idsIn = (labels, key) => [...labels].filter(([, v]) => labelKey(v) === key).map(([id]) => id);
 
-/** Gives each id its label; '' takes it off. An account that leaves its group this way leaves its Due date too. */
-function setLabels(file, given) {
+/**
+ * Gives each id its label; '' takes it off. An account that leaves its group this way leaves its Due date too. `on`, for
+ * a group that is made: those of the ids with Due date on from now, and no other of them, whatever it had.
+ */
+function setLabels(file, given, on) {
   change(file, (labels, due) => {
     for (const [id, text] of Object.entries(given)) {
       const label = cleanLabel(text);
-      if (labelKey(labels.get(id)) !== labelKey(label)) due.delete(id);
+      if (on || labelKey(labels.get(id)) !== labelKey(label)) due.delete(id);
+      if (on && on.includes(id)) due.set(id, true);
       if (label) labels.set(id, label); else labels.delete(id);
     }
   });

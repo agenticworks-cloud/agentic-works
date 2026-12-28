@@ -105,14 +105,19 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .child-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .child-status, .child-assignee { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
 .child.done .child-summary { text-decoration: line-through; opacity: 0.7; }
-.footer { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: baseline; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background); padding: 2px 8px; margin-top: 12px; }
+.footer { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); background: var(--vscode-editor-background); padding: 2px 8px; margin-top: 12px; }
 .footer .fill { flex: 1; }
 .footer[hidden], .chatnote[hidden] { display: none; }
 .footer .link { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
 .footer .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .footer .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-/* the Ask, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
+/* its chat's button: the icon a new chat would open with (chatIcon.js; Sean, 2026-12-28), of its two pictures the theme's;
+   with none, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
 .footer .link.pill { display: inline-block; padding: 1px 10px; border-radius: 12px; background: var(--vscode-badge-background, rgba(128,128,128,.2)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); text-decoration: none; }
 .footer .link.pill:hover { text-decoration: none; color: var(--vscode-badge-foreground, var(--vscode-foreground)); filter: brightness(1.15); }
 .footer .link.pill:focus-visible { outline-offset: 1px; }
+.footer .link.chaticon { padding: 2px; border-radius: 4px; }
+.footer .link.chaticon:hover { background: var(--vscode-toolbar-hoverBackground); }
+.chaticon img { display: block; width: 16px; height: 16px; object-fit: contain; pointer-events: none; }
+body.vscode-light .chaticon .dark, body.vscode-high-contrast-light .chaticon .dark, body.vscode-dark .chaticon .light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .chaticon .light { display: none; }
 .chatnote { font-size: 11px; color: var(--vscode-descriptionForeground); }

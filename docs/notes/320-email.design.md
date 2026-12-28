@@ -528,7 +528,8 @@ locally into main in `3716f68b` and included in 1.1.57. The tabs of Teams, Jira 
   while the thread counts. (Since 2026-12-26, while the thread has a row in Needs you:
   [note 613](613-needs-you.rule-switches.md).)
 - **The reply box** under the messages (below).
-- **The footer**, pinned at the bottom with **Ask**, and a message's own **Ask** (*Asking Claude*) *(Sean)*.
+- **The footer**, pinned at the bottom with **Ask**, an icon since 2026-12-28, and a message's own **Ask** (*Asking
+  Claude*) *(Sean)*.
 - **New messages on the thread** show at the next check while the tab is open *(my call)*: each check that works
   reads the open threads again.
 - **A thread that can't be read** when its tab opens says "Couldn't read this thread.", and is read again after the
@@ -636,7 +637,8 @@ Outlook** *(my call)*.
 
 As in the Teams tab ([note 224](224-tab.open-chat.md)) *(Sean)*.
 
-- **The footer's Ask** opens the thread's one Claude chat, found by the thread's id. If there's none, it makes one,
+- **The footer's Ask**, since 2026-12-28 the icon a new chat would open with (note 224, *The button is an icon*),
+  opens the thread's one Claude chat, found by the thread's id. If there's none, it makes one,
   its box empty and nothing sent (until 2026-12-22 it held TL;DR, unsent). The tab hands the click to the Email part,
   which calls `perch.openItemChat`, as the Teams part does for its tabs, with *(my calls on the values)*:
   - **key** `email:<conversation id>`, as Microsoft gives it: the id is case-sensitive, so it is not lower-cased;
@@ -754,7 +756,8 @@ As built, file by file (the part's own page is [parts/email/README.md](../../par
   ([note 611](611-needs-you.your-own-rule.md)); and, the same file in each part that has it, `savedTabs.js`,
   `itemTabs.js` and `media/keptPage.js` (the open tabs, *The thread tab*: *After the extensions restart*),
   `serverClock.js` (the time at Microsoft, *Whose time it is*), `faces.js` ([note 330](330-people.photos.md)),
-  `jiraLinks.js` ([note 411](411-jira.links.md)), `ahead.js` ([note 630](630-needs-you.ready-ahead.md)), `counts.js`
+  `jiraLinks.js` ([note 411](411-jira.links.md)), `chatIcon.js` ([note 224](224-tab.open-chat.md)), `ahead.js`
+  ([note 630](630-needs-you.ready-ahead.md)), `counts.js`
   ([note 610](610-needs-you.rules.md)), `secretCheck.js`, `secretHide.js` and `copiesOpen.js`
   ([note 721](721-secrets.copies.md)), and `sideBarTell.js` ([note 101](101-agentic-works.md)).
 - **The Agents part:** the thread tab in `WEBVIEW_FILES` (`src/extension.js`), and the copies read without asking
@@ -2280,10 +2283,10 @@ EMAIL                                                        🔍 ⟳
 - **Needs you is a section, first, and no longer a pick** *(Sean)*: its emails are always right under its line, in
   the three-line rows and with **Clear**, whatever the list below shows. A row opens its thread, as before.
 - **It folds; open at first** *(Sean: "make it foldable, but, by default expanded")*. A click on its line, or Enter or
-  Space, folds or opens it. Folded, it stays so while the page lives, as the list's pick does; a reload opens it
-  again *(my call, as Teams' does in a window)*. Its line keeps the count and "Last checked" either way. Since
-  2026-12-27 it folds only while it holds an email, Not for you's too: empty, its line is plain, with no arrow
-  *(Sean; [note 620](620-needs-you.teams.md#what-it-looks-like))*.
+  Space, folds or opens it. Folded, it stays so while the page lives, as the list's pick does; a reload opens it again
+  *(my call, as Teams' does in a window)*. Its line keeps the count and "Last checked" either way. Since 2026-12-27 it
+  folds only while an email needs him (since 2026-12-28 Not for you's don't count): empty, its line is plain, with no
+  arrow *(Sean; [note 620](620-needs-you.teams.md#what-it-looks-like))*.
 - **The quick links are the Inbox and Sent Items**, and the list starts on the Inbox, Focused *(my call)*. All folders
   never listed Needs you.
 - **With none, one muted line under its line**: "Checking…", pulsing, until a check has worked, then "Nothing needs

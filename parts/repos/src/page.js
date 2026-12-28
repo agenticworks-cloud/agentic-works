@@ -50,8 +50,9 @@ const CSS = `
     background: var(--vscode-editor-findMatchHighlightBackground, transparent); }
   .search-line mark:empty { border-left: 1px solid var(--vscode-list-highlightForeground, currentColor); }
   #ws { padding: 0 0 4px; }
-  /* a section header, as VS Code draws a view's: small, bold, upper case, a line above all but the first */
-  .sec { height: 22px; line-height: 22px; padding-left: 12px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+  /* a section header, as VS Code draws a view's: small, bold, upper case, a line above all but the first; with no
+     arrow it starts where the search box does */
+  .sec { height: 22px; line-height: 22px; padding-left: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.04em; color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground));
     background: var(--vscode-sideBarSectionHeader-background, transparent); }
   #ws + .sec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
@@ -59,7 +60,7 @@ const CSS = `
   #waiting:not([hidden]) + .sec, .wempty + .wsec, .wrow + .wsec, .wnote + .wsec, .wsec + .wsec { border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-widget-border, transparent)); }
   .wsec, .wfold { display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer; padding-right: 8px; }
   .wsec { padding-left: 0; }
-  .wsec.plain { cursor: default; }
+  .wsec.plain { cursor: default; padding-left: 8px; }
   .wfold { height: 22px; line-height: 22px; }
   .wname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wfold .wname { margin-left: 4px; }

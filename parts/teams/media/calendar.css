@@ -56,6 +56,12 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
   border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, transparent)); box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent); }
 .card .card-line { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 .card .card-line.head { font-weight: 600; color: inherit; margin-bottom: 2px; }
+/* a click's, which stays: wider, with the invitation, which scrolls so that the buttons stay in sight (calendar.js's place) */
+.card.held { display: flex; flex-direction: column; max-width: min(400px, calc(100vw - 8px)); overflow-y: auto; }
+.card.held > * { flex: none; }
+.card .invitation { flex: 0 1 auto; min-height: 1.4em; margin-top: 6px; overflow-y: auto; overscroll-behavior: contain; }
+.card .words { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card .words:first-child { margin-top: 0; }
 /* the location's: a holiday a line, its day and its name, under its year (timeOff.js); it scrolls in a short tab. The
    location's open menu lies over it, so it's out of sight then, not half of it beside the menu (an older VS Code: as is) */
 .card:has(.days) { overflow-y: auto; }
@@ -65,7 +71,7 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .card .days > div, .card .days .when { color: var(--vscode-descriptionForeground); }
 .card .days .when { white-space: nowrap; }
 .card .days .year:not(:first-child) { margin-top: 6px; }
-.card .actions { display: flex; gap: 6px; margin-top: 8px; }
+.card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .card .bell { display: inline-flex; align-items: center; padding: 0 6px; background: transparent; color: var(--vscode-descriptionForeground); }
 .card .bell:hover { color: var(--vscode-foreground); }
 .card .join { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
@@ -130,9 +136,10 @@ body.vscode-light .new-meeting input, body.vscode-high-contrast-light .new-meeti
    the line at their left and, one not approved yet, by its dashes; the form is the new meeting's, with these besides */
 .offs .allday-cell { min-height: 20px; }
 .event.holiday, .mline.holiday { background: transparent; border-left: 3px solid; }
-/* a day he doesn't work, a weekend's or a holiday, by its name and date, and the holiday itself: in the now line's red.
-   Today's date in the month keeps the colour it has on its box */
-.day-head.red, .month-head .red, .mday.red:not(.today) .date, .event.holiday, .mline.holiday { color: var(--vscode-editorError-foreground, var(--vscode-errorForeground)); }
+/* a day he doesn't work, a weekend's or a holiday, by its name and date, and the holiday itself: in the now line's red with
+   the other days' grey in it, as only the now line is to be bright. Today's date in the month keeps the colour it has on
+   its box */
+.day-head.red, .month-head .red, .mday.red:not(.today) .date, .event.holiday, .mline.holiday { color: color-mix(in srgb, var(--vscode-editorError-foreground, var(--vscode-errorForeground)) 60%, var(--vscode-descriptionForeground)); }
 .mday.other.red .date, .mday.other .mline.holiday { opacity: 0.6; }
 .event.off, .mline.off { color: var(--vscode-foreground); background: var(--vscode-editorWidget-background); border-left: 3px solid var(--vscode-charts-green, var(--vscode-focusBorder)); }
 .event.off.waiting, .mline.off.waiting { border-left-style: dashed; font-style: italic; }

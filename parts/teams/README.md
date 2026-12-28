@@ -61,9 +61,10 @@ chirp is not made by or affiliated with Microsoft.
   and, on your own messages, Delete, at once with Undo. Deleting in a
   channel needs a login that is allowed to: chirp's own app isn't (see
   [the design](../../docs/notes/310-teams.design.md)).
-- **Ask:** in Agentic Works, **Ask** at the foot of a tab opens the
-  conversation's Claude chat, or makes it with its box empty; nothing
-  is sent. **Ask** on a message's hover bar opens the same chat with a
+- **Its Claude chat:** in Agentic Works, the icon at the foot of a tab,
+  the one a new Claude chat would open with, opens the conversation's
+  chat, or makes it with its box empty; nothing is sent. **Ask** on a
+  message's hover bar opens the same chat with a
   line naming that message in its box, for your question. When the chat
   is open in another window, the line goes on the clipboard instead
   ([note 224](../../docs/notes/224-tab.open-chat.md)).
@@ -76,11 +77,11 @@ chirp is not made by or affiliated with Microsoft.
   `Files.Read.All` or `Sites.Read.All`); with chirp's own sign-in they
   stay links that open in the browser.
 - **Jira links:** in Agentic Works, a click on a link to a Jira ticket
-  or a Confluence page of the Jira part's site, in a chat or a channel,
-  opens it in the Jira part, or in the browser when the Jira part can't
-  (Ctrl/Cmd-click still opens the browser). A ticket key of a project
-  the Jira part knows, in a message, is a link to the ticket
-  ([note 411](../../docs/notes/411-jira.links.md)).
+  or a Confluence page of the Jira part's site, in a chat, a channel or
+  a meeting's invitation, opens it in the Jira part, or in the browser
+  when the Jira part can't (Ctrl/Cmd-click still opens the browser). A
+  ticket key of a project the Jira part knows is a link to the ticket
+  there ([note 411](../../docs/notes/411-jira.links.md)).
 
 ## The calendar
 
@@ -88,15 +89,19 @@ chirp shows your Microsoft 365 calendar, and makes a new meeting.
 
 - **Today**, the first section of the sidebar, lists today's meetings in
   time order, with **Join** on an online meeting until it ends. Clicking
-  a meeting opens its meeting chat, or the meeting in Outlook on the web
-  when it has no chat. Folded, the heading shows the next meeting, and
-  hovering it lists those still to come. Once nothing is left today it
-  folds by itself; opened again, it stays open that day.
-- **The Calendar tab**, opened with **Week ↗** at Today's right or
+  a meeting opens its meeting chat. One without a chat, such as a room
+  booked without a Teams link, opens the Calendar tab at its card.
+  Folded, the heading shows the next meeting, and hovering it lists
+  those still to come. Once nothing is left today it folds by itself;
+  opened again, it stays open that day.
+- **The Calendar tab**, opened with **Calendar ↗** at Today's right or
   **Teams: Open Calendar**, shows the week or the month, with a Week |
   Month toggle. Weeks start on Sunday, and Saturdays and Sundays are
   red. Hovering a meeting shows a card with its details, **Join** while
-  it hasn't ended, and **Open chat**.
+  it hasn't ended, **Open chat** when it may have one, and **Open in
+  Outlook**. A click on a meeting without a chat keeps its card open,
+  with who is invited and the invitation's words, until Escape or a
+  click beside it.
 - **New meeting**, in that tab's bar, or a click on an empty slot of the
   week, opens a form: a title, a day and times, people, a room and a
   Teams link. It shows who is busy then, and lists the rooms that are
@@ -290,7 +295,7 @@ editor, say) starts it again at its next poll.
 
 In Agentic Works, each Needs you row can have a TL;DR made ahead: one or
 two short lines, what waits on you first, which show when you hover the
-row, at the end of the chat **Ask** opens, and in the conversation's
+row, at the end of the conversation's Claude chat, and in its
 file. chirp itself runs no model: it reads the conversation's newest
 messages and hands the others' messages after your last one, and that
 one of yours, their secrets hidden, to the Agents part, which runs a

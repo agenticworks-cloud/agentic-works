@@ -128,7 +128,7 @@ function activate(context, deps = {}) {
     bytes: (p, o) => (photoGraph ? photoGraph.bytes(p, o) : Promise.reject(Object.assign(new Error('Not signed in'), { name: 'SignInNeeded' }))),
   });
   const threads = new Threads({
-    faces, photosDir, copies, frontChanged: createFrontSignal(vscode), serial,
+    services: context.services, faces, photosDir, copies, frontChanged: createFrontSignal(vscode), serial,
     extensionUri: context.extensionUri, now, siteNow, saved, log, hide: hideShort, signIn: () => signIn, store: () => store, chatEveryMs: deps.chatEveryMs, onCleared: () => refresh(),
     account: () => accountIn(path.join(configDir, 'email')),   // read from the folder: no sign-in is needed to know it
     tldrOf, toYouOn,

@@ -844,10 +844,11 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
 
 - **Stronger links** through shared services in `src/` (see *Links between parts, for now*). The first, built on
   works5 for the Email part and included in 1.1.38, is the Teams part's Microsoft sign-in (`src/services.js`;
-  [note 320](320-email.design.md), *Signing in*). Three more since: the Agents part's `secretValues` (1.1.42,
+  [note 320](320-email.design.md), *Signing in*). Four more since: the Agents part's `secretValues` (1.1.42,
   [note 721](721-secrets.copies.md)), Agentic Works' own `sideBarViews` (1.1.45, *The side bar's view at a start*,
-  above) and its keeper's `signIns` ([note 140](140-sign-ins.kept-in-vs-code.md), merged locally into main in
-  `34fff687` and included in 1.1.61). The other links still go by command.
+  above), its keeper's `signIns` ([note 140](140-sign-ins.kept-in-vs-code.md), merged locally into main in
+  `34fff687` and included in 1.1.61), and the Agents part's `newChatIcon`, the icon a new chat would open with
+  (2026-12-28, chat-icon; [note 224](224-tab.open-chat.md)). The other links still go by command.
 - **Teams: a company's own Microsoft app — Built (0.3.0)** *(Sean, 2026-11-24; design below, then what was built)*. Both of chirp's sign-ins, the
   editor's and the sign-in code, use chirp's own app (`5d0faf94…`, "chirp, unverified"; the editor sign-in passes it
   in VS Code's `VSCODE_CLIENT_ID` scope, so it is not VS Code's app). A company that lets only admins approve apps,
@@ -1765,7 +1766,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     reads as the company's gateway, so a line that only says Claude has Claude's own icon: who has a skill, the past
     sessions (the Sessions tab, All sessions…, the + menu's Go back to and VS Code's own box), "Continued on Claude" in
     a chat, and the + menu's row for a tab with no profile, whose tab had Claude's icon already *(the last two my
-    call)*. The mark stays where it is a profile's: its tabs, the footer and the lists of profiles. A past session
+    call)*. The mark stays where it is a profile's: its tabs, the footer and the lists of profiles, and since 2026-12-28
+    the button that opens an item's chat ([note 224](224-tab.open-chat.md), *The button is an icon*). A past session
     doesn't say which profile it ran on. Without Claude Code there is no icon of Claude's to show: the letter C, and in
     VS Code's box none. Codex's lines show what they did.
 - **The company's mark on the AI activity bar — Built (1.1.21)** *(Sean, 2026-11-29: "for
@@ -2778,7 +2780,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
   (empty-ask-box, merged locally into main in 55488667 and included in 1.1.54) a new chat's box is empty. Since
   2026-12-06 (works7, merged locally into main in db09725 and included in 1.1.38) each Teams message has its own
   **Ask**: the conversation's chat, with a line naming the message in its box, or on the clipboard when the chat is
-  open in another window *(Sean)*.
+  open in another window *(Sean)*. Since 2026-12-28 (chat-icon) the footer's button is an icon, the one a new chat would
+  open with *(Sean)*.
 - **Where agents' instructions come from — Surveyed, 2026-12-02; recommendation 1 Built (1.1.33)**
   *(Sean, 2026-12-02: "check what we have put and where they should come from")*. [Note
   250](250-skills.agent-instructions.md) lists what Claude and Codex read on Sean's desktop, who put each one there, and
@@ -3736,7 +3739,8 @@ Built: the 0.1 branch; the plan's last commit: 2fc496e. The plan
     2026-12-23 also the one under the Sessions list, which trims old transcripts (note
     [280](280-sessions.trim-transcripts.md)). Since 2026-12-26 also the Rules tab's, one a rule (note
     [613](613-needs-you.rule-switches.md)). Since 2026-12-27 also Due date, on the accounts of a group of profiles, in
-    the footer's list and on the Connections page (note [232](232-profiles.groups.md#due-date)).
+    the footer's list and on the Connections page, and since 2026-12-28 in New group… (note
+    [232](232-profiles.groups.md#due-date)).
   - *The look:* a box 28 by 14 pixels with corners of 2, and a square knob of 8. Off, the knob is at the left and grey,
     the box in the theme's checkbox colours; on, the knob is at the right in the button's foreground colour, the box
     in the button colour; neither (an All row whose rows differ), a dashed box with the knob half way. It is centred on

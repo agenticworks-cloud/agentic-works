@@ -9,6 +9,7 @@ const BELL = fs.readFileSync(path.join(__dirname, '..', 'media', 'bell.js'), 'ut
 const KEPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');
 const FORM = ['newMeeting.js', 'timeOff.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8')).join('\n');
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.js'), 'utf8');
+const LINKS = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'calendar.css'), 'utf8');
 
 // opts.now: the page's clock (epoch ms), moved with p.at(ms); opts.saved: the state a reload starts from; opts.storages:
@@ -22,20 +23,21 @@ function page(opts = {}) {
   const clock = { now: opts.now == null ? T(17, 10, 15) : opts.now }, timers = [];
   w.Date.now = () => clock.now;
   w.setInterval = (fn, ms) => timers.push({ fn, ms });
+  const scrolled = []; w.Element.prototype.scrollIntoView = function (o) { scrolled.push([this.dataset.meeting, o.block]); };   // jsdom has no layout, nor this
   // setTimeout is recorded too, with its delay (the card's hide delay): p.flush() runs what's pending, p.delays holds
   // the delays asked for
   const later = [], delays = [];
   w.setTimeout = (fn, ms) => { later.push(fn); delays.push(ms); return later.length; };
   w.clearTimeout = (id) => { if (id) later[id - 1] = null; };
-  w.eval(BELL); w.eval(KEPT); w.eval(FORM); w.eval(SCRIPT);
+  w.eval(LINKS); w.eval(BELL); w.eval(KEPT); w.eval(FORM); w.eval(SCRIPT);
   const send = (data) => w.dispatchEvent(new w.MessageEvent('message', { data }));
   const at = (ms) => { clock.now = ms; };
   const tick = () => { for (const t of timers) if (t.ms === 60000) t.fn(); };
   const flush = () => { for (let i = 0; i < later.length; i++) { const fn = later[i]; later[i] = null; if (fn) fn(); } };
-  return { w, d: w.document, posted, send, at, tick, flush, delays, saved: () => saved };
+  return { w, d: w.document, posted, send, at, tick, flush, delays, scrolled, saved: () => saved };
 }
 const T = (day, h = 0, m = 0, month = 11) => new Date(2026, month, day, h, m).getTime();
-const meeting = (o) => Object.assign({ id: 'm', title: 'Meeting', start: T(15, 9), end: T(15, 9, 30), allDay: false, day: null, place: '', online: false, joinable: false, organizer: 'Ann Sample', response: 'accepted' }, o);
+const meeting = (o) => Object.assign({ id: 'm', title: 'Meeting', start: T(15, 9), end: T(15, 9, 30), allDay: false, day: null, place: '', online: false, joinable: false, chat: !!(o.online && o.joinable), organizer: 'Ann Sample', response: 'accepted' }, o);
 const meetings = (list, o) => Object.assign({ type: 'meetings', view: 'week', start: '2026-12-13', meetings: list, now: T(17, 10, 15), error: null, signedIn: true }, o);
 const click = (p, target) => target.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
 const q = (p, sel) => p.d.querySelector(sel);
@@ -113,13 +115,14 @@ test('this week is the one a Sunday begins and a Saturday ends', () => {
   assert.deepStrictEqual([week(20), week(26), week(27)], [['2026-12-20', 'Sun 20'], ['2026-12-20', 'Sat 26'], ['2026-12-27', 'Sun 27']]);
 });
 
-/** The colours of a page's elements, by its style sheet: 'red' for the red of the now line, else the theme's name. */
-const RED = /^var\(--vscode-editorError-foreground, ?var\(--vscode-errorForeground\)\)$/i;
+/** The colours of a page's elements, by its style sheet: 'red' for the days off's, which is the now line's with the grey of
+    the other days in it, else the theme's name. */
+const RED = /^color-mix\(in srgb, ?var\(--vscode-editorError-foreground, ?var\(--vscode-errorForeground\)\) 60%, ?var\(--vscode-descriptionForeground\)\)$/i;
 const inks = (p, sel) => all(p, sel).map((e) => { const c = p.w.getComputedStyle(e).color; return RED.test(c) ? 'red' : c.replace(/^var\(--vscode-([a-z-]+).*$/i, '$1').toLowerCase(); });
 
 test('Saturdays and Sundays are red: their heads in the week, their names and dates in the month', () => {
   const p = page({ styled: true, now: T(20, 9) }), quiet = 'descriptionforeground';
-  assert.match(CSS, /\.now-line \{[^}]*var\(--vscode-editorError-foreground, var\(--vscode-errorForeground\)\)/, 'the red the now line has');
+  assert.match(CSS, /\.now-line \{[^}]*border-top: 2px solid var\(--vscode-editorError-foreground, var\(--vscode-errorForeground\)\);/, 'the now line alone is as bright as an error');
   p.send(meetings(WEEK));
   assert.deepStrictEqual(inks(p, '.week-view .day-head'), ['red', quiet, quiet, quiet, quiet, quiet, 'red'], 'today, a Sunday, too');
   click(p, q(p, 'button.next'));
@@ -160,7 +163,7 @@ test('week: the hours read 12 AM at midnight, 12 PM at noon, then 1 PM', () => {
     [24, '12 AM', '8 AM', '11 AM', '12 PM', '1 PM', '11 PM']);
 });
 
-// the hover card: a meeting's details, Join while it hasn't ended, and Open chat (Open in Outlook when not online)
+// the hover card: a meeting's details, Join while it hasn't ended, Open chat when it may have one, and Open in Outlook
 const hover = (p, target) => target.dispatchEvent(new p.w.MouseEvent('mouseover', { bubbles: true }));
 const card = (p) => q(p, '.card');
 const cardButtons = (p) => [...card(p).querySelectorAll('button')].map((b) => b.textContent);
@@ -196,7 +199,7 @@ test("week: hovering a block shows its card, the sidebar's details with Join and
   assert.strictEqual(card(p).hidden, false);
   assert.deepStrictEqual([...card(p).querySelectorAll('.card-line')].map((l) => l.textContent),
     ['OKR weekly review', '10:00–10:30', 'Organizer: Bo Example', 'Online meeting', 'Accepted']);
-  assert.deepStrictEqual(cardButtons(p), ['Join', 'Open chat']);
+  assert.deepStrictEqual(cardButtons(p), ['Join', 'Open chat', 'Open in Outlook']);
   p.posted.length = 0;
   click(p, [...card(p).querySelectorAll('button')][0]);
   assert.deepStrictEqual(p.posted, [{ type: 'joinMeeting', id: 'okr' }]);
@@ -207,11 +210,15 @@ test("week: hovering a block shows its card, the sidebar's details with Join and
   assert.deepStrictEqual(p.posted, [{ type: 'openMeeting', id: 'okr' }]);
   hover(p, block('okr'));
   p.posted.length = 0;
+  click(p, [...card(p).querySelectorAll('button')][2]);
+  assert.deepStrictEqual([p.posted, card(p).hidden], [[{ type: 'openOutlook', id: 'okr' }], true]);
+  hover(p, block('okr'));
+  p.posted.length = 0;
   click(p, card(p).querySelector('.card-line'));
   assert.deepStrictEqual(p.posted, [], 'the card itself opens nothing');
   hover(p, block('room'));
   assert.deepStrictEqual([...card(p).querySelectorAll('.card-line')].map((l) => l.textContent)[2], 'Room 4B');
-  assert.deepStrictEqual(cardButtons(p), ['Open in Outlook'], 'not online: no Join, and it opens in Outlook');
+  assert.deepStrictEqual(cardButtons(p), ['Open in Outlook'], 'not online: no Join and no chat');
   assert.ok(/\.card\b[^{]*\{[^}]*position:\s*fixed/.test(CSS), 'over the grid, not clipped by the block');
   assert.ok(/\.card\b[^{]*\{[^}]*font-style:\s*normal/.test(CSS), "not a tentative block's italics");
 });
@@ -224,11 +231,11 @@ test('the card goes when the mouse leaves, at Escape, and has no Join once the m
   ]));
   const block = (id) => q(p, `.week-view .block[data-meeting="${id}"]`);
   hover(p, block('past'));
-  assert.deepStrictEqual(cardButtons(p), ['Open chat'], 'ended: no Join');
+  assert.deepStrictEqual(cardButtons(p), ['Open chat', 'Open in Outlook'], 'ended: no Join');
   hover(p, block('okr'));
-  assert.deepStrictEqual(cardButtons(p), ['Join', 'Open chat']);
+  assert.deepStrictEqual(cardButtons(p), ['Join', 'Open chat', 'Open in Outlook']);
   p.at(T(17, 11)); p.tick();
-  assert.deepStrictEqual([card(p).hidden, cardButtons(p)], [false, ['Open chat']], 'the minute redraw keeps it open, and takes Join off at the end');
+  assert.deepStrictEqual([card(p).hidden, cardButtons(p)], [false, ['Open chat', 'Open in Outlook']], 'the minute redraw keeps it open, and takes Join off at the end');
   hover(p, q(p, '.week-view .hour-label'));
   p.flush();
   assert.strictEqual(card(p).hidden, true, 'left: gone');
@@ -337,6 +344,192 @@ test('a meeting over two days: hovering its second block moves the card there', 
   assert.strictEqual(tue.nextElementSibling, card(p));
   hover(p, wed);
   assert.strictEqual(wed.nextElementSibling, card(p), 'by the block under the mouse');
+});
+
+// a card a click opened, as the host answers a click on a meeting without a chat: it stays, with the invitation (note
+// 313, "A meeting without a chat")
+const ROOM = meeting({ id: 'room', title: 'Acme visit', start: T(16, 13), end: T(16, 14), place: 'Room 4B', response: 'none' });
+const blockOf = (p, id, day) => q(p, `${day ? `.col[data-day="${day}"]` : '.week-view'} .block[data-meeting="${id}"]`);
+const hold = (p, id = 'room') => p.send({ type: 'hold', id });
+const invitation = (p, o) => p.send(Object.assign({ type: 'invitation', id: 'room', invited: 'Ana Silva, Ben Doe (accepted)', words: ['Bring the plan'] }, o));
+const said = (p) => [...card(p).querySelectorAll('.invitation > *')].map((x) => x.textContent);
+const away = (p) => { hover(p, q(p, '.week-view .hour-label')); p.flush(); p.d.documentElement.dispatchEvent(new p.w.MouseEvent('mouseleave')); p.flush(); };
+const escape = (p) => p.d.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+/** The page on December 16 at 8 with these meetings, and the card of one open and staying. */
+const held = (list = [OKR, ROOM], o) => { const p = page({ now: T(16, 8) }); p.send(meetings(list, o)); hold(p); return p; };
+
+test("a click's card stays when the mouse and the focus leave, with who is invited and the invitation's words", () => {
+  const p = page({ now: T(16, 8) });
+  p.send(meetings([OKR, ROOM])); blockOf(p, 'room').focus(); hover(p, blockOf(p, 'room')); p.posted.length = 0;
+  assert.strictEqual(card(p).querySelector('.invitation'), null, 'not on a hover');
+  hold(p);
+  assert.deepStrictEqual([p.posted, said(p)], [[{ type: 'invitation', id: 'room' }], ['Reading the invitation…']]);
+  invitation(p, { words: ['The plan (', { text: 'example.com', url: 'https://example.com/r?u=1', to: 'https://example.com/plan' }, ')\nBring <b>it</b>'] });
+  assert.deepStrictEqual(said(p), ['Invited: Ana Silva, Ben Doe (accepted)', 'The plan (example.com)\nBring <b>it</b>']);
+  const a = card(p).querySelector('.invitation a');
+  assert.deepStrictEqual([a.href, a.title], ['https://example.com/r?u=1', 'https://example.com/plan'], 'and a hover says where it goes in the end');
+  assert.deepStrictEqual([...card(p).querySelectorAll('.card-line')].slice(0, 6).map((x) => x.textContent), ['Acme visit', '1:00–2:00', 'Room 4B', 'Organizer: Ann Sample', 'Not an online meeting', 'Not answered']);
+  assert.deepStrictEqual([card(p).lastElementChild.className, cardButtons(p)], ['actions', ['Open in Outlook']]);
+  away(p); q(p, 'button.today').focus(); p.flush();
+  assert.deepStrictEqual([shown(p), blockOf(p, 'room').nextElementSibling === card(p)], [true, true]);
+  assert.match(CSS, /\.card\.held \{[^}]*display: flex; flex-direction: column/);
+  assert.match(CSS, /\.card \.invitation \{[^}]*overflow-y: auto/, 'a long one scrolls, with the buttons in sight');
+  assert.match(CSS, /\.card \.words \{[^}]*white-space: pre-wrap/, 'its lines as written');
+});
+
+test('nobody else invited, or no words: nothing is said of them; an invitation that could not be read says so, and is asked for again', () => {
+  const p = held();
+  invitation(p, { invited: '', words: ['Bring the plan'] }); assert.deepStrictEqual(said(p), ['Bring the plan']);
+  invitation(p, { words: [] }); assert.deepStrictEqual(said(p), ['Invited: Ana Silva, Ben Doe (accepted)']);
+  invitation(p, { invited: '', words: [] }); assert.deepStrictEqual([said(p), card(p).querySelector('.invitation')], [[], null]);
+  p.send({ type: 'invitation', id: 'room', error: "Couldn't read the invitation" });
+  assert.deepStrictEqual(said(p), ["Couldn't read the invitation"]);
+  p.posted.length = 0; hold(p);
+  assert.deepStrictEqual([p.posted, said(p)], [[{ type: 'invitation', id: 'room' }], ['Reading the invitation…']]);
+});
+
+test("a click's card closes at Escape and at a click beside it, which does nothing else; the bar's buttons still work", () => {
+  const slot = (p) => click(p, q(p, '.week-view .col[data-day="2026-12-15"]')), forming = (p) => p.d.body.classList.contains('forming');
+  const p = held(undefined, { create: 'here' });
+  click(p, card(p).querySelector('.card-line')); assert.strictEqual(shown(p), true, 'a click on its words');
+  escape(p); assert.strictEqual(shown(p), false);
+  hold(p); slot(p); assert.deepStrictEqual([shown(p), forming(p)], [false, false], 'an empty slot: no new meeting');
+  slot(p); assert.strictEqual(forming(p), true, 'the next click on it is one again');
+  hold(p); click(p, q(p, 'button.next')); assert.deepStrictEqual([shown(p), shows(p).at(-1).start], [false, '2026-12-20']);
+  click(p, q(p, 'button.month')); p.send(meetings([OKR, ROOM], { view: 'month', start: '2026-12-01' })); hold(p);
+  assert.strictEqual(card(p).previousElementSibling.className, 'mline', 'in the month, at its line');
+  const day = q(p, '.month-view .mday[data-day="2026-12-22"]');
+  click(p, day); assert.deepStrictEqual([shown(p), q(p, '.month-view').hidden], [false, false], 'a day: not its week');
+  click(p, day); assert.strictEqual(q(p, '.month-view').hidden, true);
+});
+
+test("a click on another meeting, or on the same one again, is that meeting's", () => {
+  const p = held(); invitation(p); p.posted.length = 0;
+  click(p, blockOf(p, 'room')); assert.deepStrictEqual([shown(p), said(p).length, p.posted], [true, 2, [{ type: 'openMeeting', id: 'room' }]]);
+  click(p, blockOf(p, 'okr')); assert.deepStrictEqual([shown(p), p.posted.at(-1)], [false, { type: 'openMeeting', id: 'okr' }]);
+  const errors = []; p.w.addEventListener('error', (e) => { errors.push(e.message); e.preventDefault(); });
+  hold(p, 'gone'); assert.deepStrictEqual([shown(p), errors], [false, []], 'one that is gone by then: nothing');
+});
+
+test("words selected in a click's card, with the mouse let go beside it: it stays", () => {
+  const p = held(undefined, { create: 'here' }), down = (t) => t.dispatchEvent(new p.w.MouseEvent('mousedown', { bubbles: true })), column = q(p, '.week-view .col[data-day="2026-12-16"]');
+  down(card(p).querySelector('.card-line')); click(p, column);
+  assert.deepStrictEqual([shown(p), p.d.body.classList.contains('forming')], [true, false]);
+  down(column); click(p, column); assert.strictEqual(shown(p), false);
+  hold(p); const line = card(p).querySelector('.card-line'); down(line); click(p, line); click(p, q(p, 'button.next'));
+  assert.strictEqual(shows(p).at(-1).start, '2026-12-20', 'then a button of the bar pressed with a key, which has no mousedown');
+});
+
+test("beside a click's card, a meeting the mouse crosses changes nothing; one it rests on for half a second shows its own", () => {
+  const p = held(); invitation(p); const title = () => card(p).querySelector('.head').textContent;
+  hover(p, blockOf(p, 'okr')); assert.strictEqual(p.delays.at(-1), 500);
+  hover(p, card(p)); p.flush(); assert.strictEqual(title(), 'Acme visit', 'only crossed');
+  const words = card(p).querySelector('.words');
+  hover(p, blockOf(p, 'room')); p.flush(); assert.strictEqual(card(p).querySelector('.words'), words, 'its own meeting: not even drawn again, which would drop a selection');
+  hover(p, blockOf(p, 'okr')); p.flush(); assert.deepStrictEqual([title(), said(p)], ['OKR weekly review', []]);
+  away(p); assert.strictEqual(shown(p), false, 'and that one goes with the mouse');
+});
+
+test("a link clicked in a click's card has the focus: another meeting's card, drawn in its place, still stays while the mouse is on it", () => {
+  const p = held(), c = card(p), draw = c.replaceChildren; invitation(p, { words: [{ text: 'example.com', url: 'https://example.com/', to: 'https://example.com/' }] });
+  const a = c.querySelector('.words a'); a.focus(); assert.strictEqual(p.d.activeElement, a);
+  // a browser says that the focus leaves, to nothing, when what has it is taken away; jsdom doesn't
+  c.replaceChildren = function (...all) { a.dispatchEvent(new p.w.FocusEvent('focusout', { bubbles: true })); draw.apply(this, all); };
+  hover(p, blockOf(p, 'okr')); p.flush();
+  assert.deepStrictEqual([shown(p), c.querySelector('.head').textContent], [true, 'OKR weekly review']);
+  c.replaceChildren = draw; away(p); assert.strictEqual(shown(p), false, 'and goes with it');
+});
+
+test("the minute's redraw leaves a click's card and his place in it; it goes with its meeting", () => {
+  const p = held([OKR, { ...ROOM, joinable: true }]); invitation(p);
+  assert.deepStrictEqual(cardButtons(p), ['Join', 'Open in Outlook']);
+  card(p).querySelector('.invitation').scrollTop = 60; card(p).scrollTop = 7;
+  p.at(T(16, 14)); p.tick();
+  assert.deepStrictEqual([shown(p), said(p).length, card(p).querySelector('.invitation').scrollTop, card(p).scrollTop, cardButtons(p)], [true, 2, 60, 7, ['Open in Outlook']]);
+  away(p); assert.strictEqual(shown(p), true);
+  p.send(meetings([OKR, ROOM, { ...ROOM, id: 'next' }])); invitation(p, { id: 'next' }); hold(p, 'next');
+  assert.deepStrictEqual([said(p).length, card(p).querySelector('.invitation').scrollTop, card(p).scrollTop], [2, 0, 0], 'another of the same name starts at its top');
+  p.send(meetings([OKR])); assert.strictEqual(shown(p), false);
+});
+
+test('what was read of an invitation shows at once the next time, while it is asked for again; an answer for another meeting is only kept', () => {
+  const p = held(); invitation(p); escape(p); p.posted.length = 0;
+  hold(p); assert.deepStrictEqual([said(p).length, p.posted], [2, [{ type: 'invitation', id: 'room' }]]);
+  invitation(p, { words: ['Bring two'] }); assert.strictEqual(said(p)[1], 'Bring two');
+  invitation(p, { id: 'okr', words: ['Numbers'] }); assert.strictEqual(said(p)[1], 'Bring two');
+  escape(p); invitation(p); assert.strictEqual(shown(p), false, 'an answer opens nothing');
+  hold(p, 'okr'); assert.strictEqual(said(p)[1], 'Numbers');
+});
+
+test("in an invitation, a link to a ticket or a page of the Jira part's site and a ticket's key go to the host; other links are VS Code's (note 411)", () => {
+  const p = held(), site = 'https://example.atlassian.net', left = [], link = (text, url) => ({ text, url, to: url });
+  p.w.addEventListener('click', (e) => { left.push(e.target.textContent); e.preventDefault(); });   // where VS Code hears a link's click
+  const words = ['PLAT-7 in UTF-8, ', link('the ticket', `${site}/browse/PLAT-12`), ', ', link('the page', `${site}/wiki/x/abc`), ' or ', link('example.com', 'https://example.com/plan')];
+  invitation(p, { words, rules: { site, pages: true, projects: ['PLAT'] } }); p.posted.length = 0;
+  const links = [...card(p).querySelectorAll('.words a')];
+  assert.deepStrictEqual(links.map((a) => a.textContent), ['PLAT-7', 'the ticket', 'the page', 'example.com']);
+  for (const a of links) a.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepStrictEqual(p.posted, [{ type: 'openTicket', key: 'PLAT-7' }, { type: 'openTicket', key: 'PLAT-12', url: `${site}/browse/PLAT-12` }, { type: 'openPage', url: `${site}/wiki/x/abc` }]);
+  assert.deepStrictEqual([left, shown(p)], [['example.com'], true]);
+  invitation(p, { words }); assert.strictEqual(card(p).querySelectorAll('.words a').length, 3, 'without the Jira part a key is only its words');
+});
+
+test('a meeting over two days: the card is at the day clicked, and stays there', () => {
+  const p = page({ now: T(14, 8) }), late = meeting({ id: 'late', title: 'Acme release night', start: T(15, 22), end: T(16, 2) }), at = () => card(p).parentElement.dataset.day;
+  p.send(meetings([late])); hover(p, blockOf(p, 'late', '2026-12-16'));
+  hold(p, 'late'); assert.strictEqual(at(), '2026-12-16');
+  p.tick(); assert.strictEqual(at(), '2026-12-16');
+  escape(p); hold(p, 'late'); assert.strictEqual(at(), '2026-12-15', 'with no card at it: its first');
+});
+
+test("a click in Today: the week of that day, and the meeting's card once its meetings are here, scrolled to", () => {
+  const p = page({ now: T(16, 8), saved: { view: 'month', start: '2026-11-01' } }), goTo = (meeting, day = '2026-12-16') => p.send({ type: 'goTo', day, meeting });
+  goTo('room');
+  assert.deepStrictEqual([shows(p).at(-1), shown(p)], [{ type: 'show', view: 'week', start: '2026-12-13' }, false]);
+  p.send(meetings([OKR, ROOM]));
+  assert.deepStrictEqual([shown(p), card(p).querySelector('.head').textContent, said(p), p.scrolled], [true, 'Acme visit', ['Reading the invitation…'], [['room', 'nearest']]]);
+  p.send(meetings([OKR, ROOM])); assert.strictEqual(p.scrolled.length, 1, 'only once: the hours then stay where he has them');
+  escape(p); p.send(meetings([OKR, ROOM])); assert.strictEqual(shown(p), false, 'closed, it stays closed');
+  goTo('okr'); assert.deepStrictEqual([shown(p), p.scrolled.length], [true, 2], 'already here: at once');
+  p.send(meetings([OKR, ROOM])); assert.strictEqual(p.scrolled.length, 2, 'and not again as they are read');
+  escape(p); goTo('gone'); p.send(meetings([OKR, ROOM])); p.send(meetings([OKR, ROOM, { ...ROOM, id: 'gone' }]));
+  assert.strictEqual(shown(p), false, 'not among them: only the week, and no card when it comes later');
+  goTo('new', '2026-12-22'); click(p, q(p, 'button.today')); p.send(meetings([{ ...ROOM, id: 'new' }])); assert.strictEqual(shown(p), false, 'he went elsewhere meanwhile');
+  p.send(meetings([meeting({ id: 'late', title: 'Acme release night', start: T(15, 22), end: T(16, 2) })])); goTo('late'); assert.strictEqual(card(p).parentElement.dataset.day, '2026-12-16', "at the day Today shows");
+  p.send({ type: 'goTo', day: '2026-12-17' }); assert.deepStrictEqual([shown(p), shows(p).at(-1).start], [false, '2026-12-13'], 'a day alone, of the same week: its card goes');
+  p.send({ type: 'goTo', day: '2026-12-30' }); assert.deepStrictEqual([shown(p), shows(p).at(-1).start], [false, '2026-12-27'], 'and of another');
+});
+
+test("a click's card takes the side with room, no taller than it, and doesn't change sides as the invitation comes; it follows its meeting", () => {
+  const p = held(); let tall = 120;
+  Object.defineProperties(p.w, { innerWidth: { value: 1024 }, innerHeight: { value: 768 } });
+  Object.defineProperties(card(p), { offsetWidth: { value: 400 }, offsetHeight: { get: () => Math.min(tall, parseFloat(card(p).style.maxHeight) || Infinity) } });
+  const put = (top, bottom) => { blockOf(p, 'room').getBoundingClientRect = () => ({ left: 100, top, bottom, right: 140, width: 40, height: bottom - top }); };
+  const place = (top, bottom, h) => { tall = h; put(top, bottom); hold(p); return [card(p).style.top, card(p).style.maxHeight]; };
+  assert.deepStrictEqual(place(200, 224, 120), ['226px', '538px'], 'below');
+  assert.deepStrictEqual(place(418, 442, 900), ['444px', '320px'], 'room enough below, though there is more above');
+  assert.deepStrictEqual(place(419, 443, 120), ['297px', '413px'], 'too little below: above, though it would still fit');
+  tall = 900; invitation(p); assert.deepStrictEqual([card(p).style.top, card(p).style.maxHeight], ['4px', '413px'], 'and there it grows');
+  assert.deepStrictEqual(place(60, 600, 900), ['524px', '240px'], 'a long meeting, more room below: over its end');
+  assert.deepStrictEqual(place(100, 700, 900), ['4px', '240px'], 'more above: over its start');
+  put(300, 324); q(p, '.week-body').dispatchEvent(new p.w.Event('scroll')); assert.strictEqual(card(p).style.top, '326px', 'the hours scrolled');
+  put(200, 224); card(p).querySelector('.invitation').dispatchEvent(new p.w.Event('scroll')); assert.strictEqual(card(p).style.top, '326px', 'its own words scrolled: it stays put');
+  put(-300, -276); q(p, '.week-body').dispatchEvent(new p.w.Event('scroll')); assert.strictEqual(card(p).style.top, '4px', 'its meeting out of sight above');
+  assert.strictEqual(card(p).style.maxHeight, '760px', 'and no taller than the window');
+  put(900, 924); q(p, '.week-body').dispatchEvent(new p.w.Event('scroll')); assert.strictEqual(card(p).style.top, '4px', 'or below: inside the window');
+  put(200, 224); p.w.dispatchEvent(new p.w.Event('resize')); assert.strictEqual(card(p).style.top, '226px', 'the tab made larger or smaller');
+  tall = 120; blockOf(p, 'okr').getBoundingClientRect = () => ({ left: 100, top: 500, bottom: 524, right: 140, width: 40, height: 24 });
+  hover(p, blockOf(p, 'okr')); p.flush(); assert.deepStrictEqual([card(p).style.top, card(p).style.maxHeight], ['526px', ''], "a hover's card goes below while it fits, and is as tall as it is");
+});
+
+test('a card at the right edge is as wide as it needs, whatever the place of the one before it', () => {
+  const p = page({ now: T(16, 8) }); p.send(meetings([OKR, ROOM]));
+  Object.defineProperties(p.w, { innerWidth: { value: 1024 }, innerHeight: { value: 768 } });
+  // as a browser has it: up to its most, and no further than the window's edge
+  Object.defineProperty(card(p), 'offsetWidth', { get: () => Math.min(card(p).classList.contains('held') ? 400 : 200, 1024 - (parseFloat(card(p).style.left) || 0)) });
+  blockOf(p, 'room').getBoundingClientRect = () => ({ left: 980, top: 200, bottom: 224, right: 1020, width: 40, height: 24 });
+  hover(p, blockOf(p, 'room')); assert.strictEqual(card(p).style.left, '820px');
+  hold(p); assert.strictEqual(card(p).style.left, '620px');
 });
 
 test('week: a block under 20 minutes gets a single short line that fits it', () => {
@@ -472,7 +665,7 @@ test('the card has the bell before Join and posts bell', () => {
   const block = (id) => q(p, `.week-view .block[data-meeting="${id}"]`);
   hover(p, block('okr').querySelector('.title'));
   const kinds = [...card(p).querySelectorAll('button')].map((b) => b.className.split(' ')[0]);
-  assert.deepStrictEqual(kinds, ['bell', 'join', 'open']);
+  assert.deepStrictEqual(kinds, ['bell', 'join', 'open', 'outlook']);
   const bell = card(p).querySelector('button.bell');
   assert.deepStrictEqual([bell.classList.contains('codicon-bell'), bell.getAttribute('aria-label')], [true, 'Remind me']);
   p.posted.length = 0;

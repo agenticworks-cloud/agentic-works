@@ -1761,7 +1761,7 @@ me), `atlassian.js` (the Atlassian extension's view), `savedTabs.js` and
 `itemTabs.js`, with `media/keptPage.js` (the open tabs, kept;
 [320](320-email.design.md)), `front.js` and
 `frontTime.js` (the ticket in front, and since when), `openChat.js`
-([224](224-tab.open-chat.md)), `jiraLinks.js`
+and `chatIcon.js` ([224](224-tab.open-chat.md)), `jiraLinks.js`
 ([411](411-jira.links.md)), `needsYou.js`, `needsCheck.js` and
 `needsStore.js` ([621](621-needs-you.jira.md)), `serverClock.js` (the
 time at Jira: "Polling", above), `counts.js`

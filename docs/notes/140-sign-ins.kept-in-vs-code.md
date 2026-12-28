@@ -7,6 +7,9 @@ order](#changes) is built, on the branch `works8`, merged locally into main in `
 keeper, the switch and the Jira part. Nothing of it shows until a company file says `keep`. Its plan is deleted; the
 plan's last commit is `c2a4283e2` (`git show c2a4283e2:docs/superpowers/plans/2026-12-26-keep-sign-ins.md` reads it).
 
+Step 5, Microsoft's sign-in, was designed anew on 2026-12-28, on the branch `works8`, merged locally into main in
+`599e0b36` and included in 1.1.62: the company's tool [stays as it is](#front). That isn't built.
+
 What Sean said is marked *(Sean)*; what I decided is marked *(my call)*, for him to check. A fresh reader checked the
 design, trials in a real VS Code settled the main thing that reader asked, and what was built was tried in one as well
 ([Tried, and only read](#tried)). It rests on the code at `58040a238` and on VS Code 1.148.0.
@@ -20,7 +23,8 @@ months (the refresh token).
 With this design Agentic Works takes the second one out of the file, keeps it in VS Code's storage for secrets, and
 renews the sign-in itself. The file stays, with only the hour's token in it, and every program goes on reading it there.
 
-It is an option *(Sean)*: a switch at the foot of the Sessions sidebar, off until it has been tried on a Mac.
+It is an option *(Sean)*: a switch at the foot of the Sessions sidebar, off until it has been tried on a Mac. Jira comes
+first. Microsoft 365 follows once that has been tried, with [its tool as it is](#front) *(Sean)*.
 
 With it on, the user is asked nothing new. What gets worse: with no VS Code window open for an hour, these tools stop
 until one is opened. Two rarer cases are [below](#worse).
@@ -35,6 +39,7 @@ until one is opened. Two rarer cases are [below](#worse).
 | [What gets worse](#worse) | No window open, and two rarer cases |
 | [No new questions, case by case](#questions) | What the user sees |
 | [What a tool has to do](#contract) | For whoever writes a company's tool |
+| [A tool that stays as it is](#front) | Microsoft's: a program in front of it does the rest |
 | [The company file](#company-file) | `connect.keep` and `keepSignIns` |
 | [What it protects against](#protects) | And what it doesn't |
 | [Ways considered](#ways) | And why the file stays |
@@ -64,6 +69,14 @@ Sean, 2026-12-26:
 
 Asked what it should protect against most, he hasn't said. I took it to be the long-lived sign-ins lying in plain files
 *(my call)*.
+
+On 2026-12-28, about Microsoft 365, for which this design had wanted the company's tool changed:
+
+1. "Microsoft 365 (Teams, email)? no, i dont want to change the mcp server".
+2. Told that the sign-in then stays in its file: "Microsoft 365 stays in its file? we cannot move it to vcode secrte
+   store? or use a enc/dec key?"
+3. Told that it can move with the server as it is, with a program of ours in front of it, built after the Jira trial and
+   under the same switch, and asked whether to put that here in place of changing the server: "yes".
 
 <a id="today"></a>
 
@@ -166,7 +179,8 @@ tool is older than 0.3.0." When one is kept and another isn't, the line names th
 
 It keeps its place, its name and its mode (600), and is always replaced whole, never half written. `app` is what the
 user calls the program that keeps the sign-in (the company's `title`, or Agentic Works), for messages. `id` tells which
-storage has the rest. A file with no `access_token` means signed out, as it does today.
+storage has the rest. A file with no `access_token` means signed out, as it does today. For [a tool that stays as it
+is](#front) the kept file has an empty `refresh_token` as well (not built yet).
 
 Only a JSON file with these two tokens under these names can be kept, as both tools write it. Any other stays as it is.
 Where the file is a link, the one it leads to is replaced.
@@ -407,6 +421,8 @@ With the switch on:
    Where Agentic Works can tell, the views say: "Your sign-in is in VS Code's storage, which can't be read. Restart VS
    Code, or sign in again."
 
+[A tool that stays as it is](#front) costs two small things more, which are told there.
+
 <a id="questions"></a>
 
 ## No new questions, case by case
@@ -453,6 +469,86 @@ sign-in *(my call)*.
   such copy is in use any more. A tool that reads the token from the file each time is safe. At Microsoft an older token
   can be used again: the copy writes a whole sign-in into the file, and the keeper takes that over.
 
+**A tool that renews a whole sign-in itself** may be doing so just as the keeper takes it over *(found 2026-12-28)*.
+Both then have the same long-lived token, and the keeper has it renewed a few seconds later. A service such as Atlassian
+may end the whole sign-in when a token comes twice. The keeper takes no lock of a tool's, as each has its own kind *(my
+call)*, so for such a service this is up to the company's two programs:
+
+- The tool holds a lock of its own while it renews, and puts the renewed sign-in into the file, whole, before it lets go
+  of it, though the file is a kept one by then.
+- The renew command takes the same lock, and doesn't wait for it. While the tool has it, or when the file has a whole
+  sign-in, the command asks the service nothing and ends with 3. The keeper then looks at the file again, and takes over
+  what is there.
+
+A gap of far less than a millisecond stays *(my call)*, between the keeper's last look at the file and its own writing
+of it. A sign-in that the tool saves just then is lost, and the older token comes a second time some seconds later.
+Atlassian allows that for 10 minutes.
+
+<a id="front"></a>
+
+## A tool that stays as it is
+
+The company's Microsoft tool is an MCP server that won't be changed *(Sean)*. It falls short of
+[the list above](#contract) in two ways. It takes a file with no `refresh_token` for signed out. And it reads the file
+only as it starts, so it never sees the next hour's token. Both can be put right from outside: [tried](#tried) with that
+server as it is. Not built yet; it belongs to [step 5](#changes).
+
+**An empty long-lived token.** The kept file of such a tool has `"refresh_token": ""` beside its `kept_by` *(my call)*.
+The server then takes the hour's token for a sign-in, and leaves the file as it is.
+
+**A program in front of the server** starts it again with each new token *(my call)*. Agentic Works has a program like
+it already, which hides the secrets in a server's answers ([note 722](722-secrets.mcp-answers.md#front)). This one is
+also an MCP server over stdio that starts the company's as its child and passes the messages on, and it changes none of
+them. VS Code's own Node runs it, so `claude` in a terminal has it too, with no window open. It looks at the file before
+each call of a tool, and the first row that fits counts:
+
+| The server was started with | The file has now | The call |
+| --- | --- | --- |
+| a whole sign-in | a whole one, or it is gone | goes to that server, which renews the sign-in itself, as today |
+| either | a kept one, with 6 minutes or less left | waits: the program looks again once a second for up to 20 s, and then answers in [the words of point 5](#contract). The next call looks again. The server itself refuses from 5 minutes on, and works through its calls one by one, so one may get to its turn a little later: hence 6 *(my call)* |
+| either | a kept one, with the same token | goes to that server |
+| either | anything else: a newer token, none any more, a new sign-in, a whole one since the switch went off | goes to another server, started now |
+
+Another server gets the client's first messages again, and its answer to them goes to nobody. The one before ends once
+it has answered what it was given, so a new token cuts no call off. Only the calls of the sign-in's own tool
+(`connect.tool`) always go to the server that is there: it may have to remember the first one's code for the second.
+
+**How it is put in front.** The company file says `"restart": true` in the tool's `keep`. While [the switch](#switch) is
+on, Connect your tools registers the server with the program in front, as it does the filter, and moves an entry of its
+own there at a window's start. The server's own entry comes back when the switch goes off, when the key goes, and when
+Agentic Works is uninstalled. So with the switch off nothing changes here either.
+
+Agentic Works itself writes the program's start script at each window's start. The filter's comes from the Agents part,
+which may be off, and [the keeper](#keeper) works without it *(my call)*. Codex tabs aren't given this server yet
+([note 823](823-company.servers-in-codex.md#not-now)); once they are, they need the program in front as well.
+
+- **With the secret filter as well,** the filter is outside and this program inside *(my call)*. The filter then stays
+  the same through every new server, and a window goes on holding the values it has hidden for it.
+- **A window that doesn't keep this sign-in itself,** one of another install or in a browser, leaves such an entry
+  alone, as long as the program it names is there *(my call)*. While the file is whole the program only passes messages
+  on. Without it, the server would be signed out within the hour. When the program is gone, as after an install that was
+  deleted by hand, the server couldn't start at all: then the window writes its own entry over it.
+- **The keeper leaves the sign-in in its file** while Claude Code has the server with nothing in front *(my call)*. The
+  switch's line then says "Not kept: Microsoft 365", and why on hover.
+
+**What it costs,** besides one more small process for each session:
+
+- What a server remembers from call to call goes with it, about once an hour. Microsoft's compares the mailbox's time
+  zone with the computer's at the first calendar call, and where they differ it says so in place of an answer. Someone
+  who travels sees that once an hour then, and not once a session.
+- A program that starts the server with nothing in front is signed out of it within the hour, until it starts the server
+  again. Another editor with its own list of servers is one, and so is Codex where the user has put the server in
+  Codex's own settings.
+
+**Not chosen:**
+
+- **The file encrypted with a key** *(Sean asked)*. The server reads the file itself and can't decrypt it, and it would
+  write a plain one at each renewal of its own.
+- **A home folder of the server's own,** with a file of its own in it. The server goes by the home folder for which of
+  the user's files it may attach, too: it would refuse those in Downloads, Desktop and Documents.
+- **A program of the company's in front,** as one can be written for its Jira tool. Each company would need its own, and
+  here one does for all.
+
 <a id="company-file"></a>
 
 ## The company file
@@ -471,7 +567,7 @@ keep:
 { "id": "acme-microsoft",
   "connect": { "kind": "mcpTool", "tool": "login", "complete": { "complete": true },
     "doneWhen": { "file": "~/.acme/microsoft.json" },
-    "keep": { "renew": "microsoft", "from": "0.3.0" } } }
+    "keep": { "renew": "microsoft", "restart": true } } }
 ```
 
 - `renew` (required): the command, or the word `microsoft`. When the command's program isn't there, the sign-in stays in
@@ -484,18 +580,15 @@ keep:
   `docker` runs can't be asked. Only the numbers at the start of a version count, so 0.3.0-rc1 is 0.3.0, and a window
   starts a server for this at most once in 10 minutes *(my call)*. Older, or not known: the sign-in stays in its file,
   and the switch's line says why on hover.
+- `restart` (optional, not built yet): `true` for [a tool that stays as it is](#front) and reads its sign-in only as it
+  starts. Such a tool needs no `from` *(my call: the name)*.
 - A bad `keep` is dropped whole, with a note in the log, as a bad `button` is. So is one with a key it doesn't know: a
   mistyped `from` must not take over the sign-in of a tool too old for it *(my call)*. A tool with no `doneWhen` file
   has nothing to keep, and of two tools that name one file the first one's `keep` counts.
-- Until [step 5](#changes), `"microsoft"` is dropped the same way, and the file that `teams.signIn.tokenFile` names
-  stays as it is whatever its `keep` says: the Teams part can't live with a kept one yet *(my call)*. Only the user's
-  own setting counts there, or its default: a repository's could else have a sign-in put back into its file.
-
-**Getting a newer tool to people who have the old one** belongs to [step 5](#changes), and isn't built yet. Agentic
-Works downloads a tool (`install`) only when it is missing, so today they would never get it. When a program that
-`install` can download is older than `from`, the keeper downloads the tag the company file names, in the background, at
-most once a day, and puts it in the old one's place, as Connect does for a missing one *(my call)*. A copy already
-running goes on as it is. Offline, or not signed in to GitHub: nothing happens, and that sign-in stays in its file.
+- Until [step 5](#changes), `"microsoft"` and `restart` are dropped the same way, and the file that
+  `teams.signIn.tokenFile` names stays as it is whatever its `keep` says: the Teams part can't live with a kept one yet
+  *(my call)*. Only the user's own setting counts there, or its default: a repository's could else have a sign-in put
+  back into its file.
 
 <a id="protects"></a>
 
@@ -638,9 +731,10 @@ changes.
 | `parts/jira/src/extension.js`, `http.js` | What the view says when there is no token to be had, and what its Sign In then does; and which token it was that Jira refused |
 | `parts/jira/src/refreshLock.js`, new | The part's lock, out of `auth.js`, so that the keeper can take it too |
 | `parts/teams/src/tokenStore.js` | The same; and it no longer writes a kept file |
+| [The program in front](#front) of a server, new, and what writes, knows and takes out its entry: `parts/agents/src/mcpFiltered.js`, `src/claudeMcp.js`, `src/tools.js` | Starting the server again with each new token; `restart` in `keep`; the empty long-lived token |
 | `src/publish.js` ([note 822](822-company.publishing-the-file.md)) | The renew command is listed among what must be on each laptop already, as the sign-in command is |
 | `SECURITY.md` | That the keeper renews with the Teams and Jira parts off too, what it sends where, and how to stop it |
-| The company's own | The renew command, which its installer brings; its tools' side of [the list above](#contract); `keep` in its company file |
+| The company's own | The renew command, which its installer brings; its tools' side of [the list above](#contract); `keep` in its company file. For Microsoft only `keep` |
 
 In this order, each step of use without the next:
 
@@ -652,9 +746,10 @@ In this order, each step of use without the next:
 3. **The trial** *(Sean: "until we test it on mac")*: the switch turned on by hand, on one Linux machine and then on a
    Mac ([what to try](#checks)).
 4. **On for the company's people:** `"keepSignIns": true` in its company file.
-5. **Microsoft:** the Teams part, `renew: "microsoft"` and the newer tool's download here; the tool's change and release
-   by its makers; then `keep`, and the same trial. The tool's source is at hand and the change to it is small, but its
-   makers haven't been asked yet. Nothing above waits for them.
+5. **Microsoft,** with [its tool as it is](#front) *(Sean)*, once the trial of step 3 has gone well: the Teams part,
+   `renew: "microsoft"`, and the program in front with its `restart`, all of it here. Then `keep` in the company file,
+   and the same trial. By then the switch may be on for everyone, so `keep` is first only in the company file of the
+   computers it is tried on *(my call)*.
 
 <a id="built"></a>
 
@@ -693,6 +788,9 @@ For step 1 all of this was done by 2026-12-27, but for the last: that one is Sea
 - **The trial, for Sean:** the switch turned on on his own machine, then on a Mac: the next start of VS Code, a day's
   use, `claude` in a terminal with VS Code closed for more than an hour, a restart of the computer, an update of VS
   Code, and the switch off and on again. Anything that asks a question is a failure.
+- **For step 5,** a stand-in server that reads its sign-in only as it starts: each row of [the table](#front), one call
+  still running and two at once when the token changes, and the cases [the builder](#builder) is told of. Then the
+  company's own server with made-up tokens, and the trial above with a real sign-in.
 
 <a id="tried"></a>
 
@@ -744,6 +842,17 @@ With a closed keyring, VS Code brings up its notice about the keyring today too,
 starts, that part asks VS Code for a Microsoft session, and VS Code's own extension for those then stores something. In
 the trial that part was off.
 
+The company's Microsoft tool as it is, tried on 2026-12-28 for step 5, with made-up tokens and no network:
+
+| Its file has | What it does with a call |
+| --- | --- |
+| `kept_by`, an hour's token and no `refresh_token` | "Not logged in. Call login first." |
+| The same, with an empty `refresh_token` | It goes to Microsoft with the hour's token, and leaves the file as it is |
+| The same, and the file is gone once the server has started | The same: it doesn't read the file again |
+| The same, with 4 minutes left | It tries to renew, can't, and says "Not logged in. Call login first." With a newer token in the file by then, the same server goes on saying so |
+
+That it renews only when a call needs it is read in its source.
+
 Only read, in VS Code's source and in documentation, and the first thing to try on a Mac: that it asks nothing, also
 after an update of VS Code.
 
@@ -753,6 +862,15 @@ after an update of VS Code.
 
 - For step 5: what counts as Microsoft's refusal. The rule of the Teams part's own sign-in (`refused()` in
   `parts/teams/src/deviceCode.js`), which passes over a proxy's page, rather than its token file's, which doesn't.
+- For step 5: the name of [the program in front](#front), and how it hands over from one server to the next. A program
+  that does so for a company's Jira tool met these in December 2026:
+  - Some servers drop the call they are working on when their input closes, so it stays open until that is answered.
+  - A new server that hangs as it starts holds up every later call. It gets a minute; then the call says so, the one
+    before goes on, and the next call tries again. One that has ended already is told of in the same way.
+  - What a server says before its first answer isn't that answer, and goes to the client.
+  - Two servers number their own requests to the client alike.
+  - A call that the client has cancelled isn't waited for any more.
+  - When the server ends by itself the program ends too, or the client waits for an answer that never comes.
 
 What step 1's builders chose:
 
@@ -770,4 +888,8 @@ What step 1's builders chose:
 - **Anthropic, OpenAI and gateway keys.** `claude` and `codex` read them from files or from their environment, also in a
   terminal, and such a key can't be swapped for an hour's token. So this way of doing it doesn't fit them.
 - **Claude's and Codex's own logins.** Theirs to keep.
+- **A newer tool for people who have the old one.** Agentic Works downloads a tool (`install`) only when it is missing.
+  This was to come with a changed Microsoft tool, which isn't wanted now *(Sean)*. If a tool needs it one day: when its
+  program is older than `from`, the keeper downloads the tag that the company file names, in the background, at most
+  once a day, and puts it in the old one's place *(my call)*. A copy already running goes on as it is.
 - **Nothing on disk at all,** and **Linux desktops other than GNOME:** when someone asks.

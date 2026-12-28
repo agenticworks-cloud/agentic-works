@@ -76,6 +76,17 @@ test('Needs you folds by a click on its line, or Enter or Space, open at first, 
   assert.strictEqual(rowsShown(), 0, 'Space folds it');
 });
 
+// Sean, 2026-12-28, of the empty heading: "[it] should be aligned to the CHATS level, right?"
+test('css: empty, Needs you starts where the quick links under it do; with a row its arrow has its place', () => {
+  const p = page({ css: true }), css = (e, prop) => p.w.getComputedStyle(e)[prop];
+  const head = p.d.querySelector('.needs-head'), arrow = head.querySelector('.tw');
+  p.send(state({ needs: { count: 0, line: '', rows: [], note: { text: 'Nothing needs you.', retry: false } } }));
+  assert.deepStrictEqual([css(arrow, 'display'), css(head, 'paddingLeft')], ['none', css(p.d.querySelector('.quicklink'), 'paddingLeft')]);
+  p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
+  assert.deepStrictEqual([arrow.textContent, css(arrow, 'width'), css(head, 'paddingLeft')], ['▾', '12px', '6px']);
+  assert.notStrictEqual(css(arrow, 'display'), 'none');
+});
+
 // Sean, 2026-12-27: "need you folders on sidebars, they currently are still clickable when empty. can we make it not
 // clickable when empty?"
 test('Needs you with none is a plain line: no click, key or arrow, its words under it also after he had folded it', () => {
@@ -99,9 +110,16 @@ test('Needs you with none is a plain line: no click, key or arrow, its words und
   assert.deepStrictEqual(is(), PLAIN, 'folded by him: its words show all the same');
   p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null } }));
   assert.deepStrictEqual([is().slice(0, 5), shown(p, p.d.querySelector('.needs .row'))], [['button', 0, 'false', '▸', 'pointer'], false]);
-  // with Not for you's rows alone there is something to fold
+  // Not for you's rows alone are nothing to fold (Sean, 2026-12-28: "didn't we say that Needs you folder clicking will be
+  // disabled if there's nothing?"): their line shows, though he had folded Needs you, and opens with its own arrow
   p.send(state({ needs: { ...NONE, folded: [row({ id: 'f1' })] } }));
-  assert.deepStrictEqual(is(), ['button', 0, 'false', '▸', 'pointer', false]);
+  assert.deepStrictEqual([is(), shown(p, foldHead(p))], [PLAIN, true]);
+  click(p.w, head); key('Enter'); key(' ');
+  assert.deepStrictEqual([is(), shown(p, foldHead(p))], [PLAIN, true], 'a click or a key does nothing');
+  click(p.w, foldHead(p));
+  assert.deepStrictEqual([is(), foldHead(p).getAttribute('aria-expanded'), shown(p, foldOf(p).querySelector('.row'))], [PLAIN, 'true', true]);
+  p.send(state({ needs: { count: 1, line: '1', rows: [needsRows[0]], note: null, folded: [row({ id: 'f1' })] } }));
+  assert.deepStrictEqual([is().slice(0, 4), shown(p, foldHead(p))], [['button', 0, 'false', '▸'], false], 'his fold is back with the next email');
   assert.deepStrictEqual(p.errors, []);
 });
 

@@ -57,6 +57,7 @@ const { workingIcons } = require('./workingIcon');
 const SettingsFile = require('./settingsFile');
 const { splashIcons } = require('./splashIcon');
 const { knotIcons } = require('./knotIcon');
+const { createNewChatIcon } = require('./newChatIcon');
 const { chooseFirstTab } = require('./firstTab');
 const Prices = require('./prices');
 const { shortModel } = require('./relay');
@@ -3637,6 +3638,7 @@ class PerchView {
     // a working Codex tab's when it shows the Codex extension's knot: the knot drawn, made there from the extension's
     // knots, one file for each, kept (src/knotIcon.js); drawn as the company's mark is, a copy every such tab shows
     this.knotIcons = knotIcons({ dir: this.workingDir, log: (l) => this.trace(l) });
+    this.newChatIcon = createNewChatIcon({ files: (groups) => this.newChatIconFiles(groups), log: (l) => this.trace(l) });
     this.rulesWatch = new Map();          // the folders of rules a tab's agent writes, each with its watch (watchRules)
     this.rulesTimer = null;
     this.onGatewaySaved = new Set();      // (gw, { from }) => void: told after each save of the gateway form, with the file read back; from: 'panel' or 'page'
@@ -4467,11 +4469,17 @@ class PerchView {
   }
   /** Profile `p`'s icon: the company's mark on the company's profile, else its pick, else its way's, or null. */
   profileIcon(p) { return PI.iconFor(p, this.iconPicks, this.offeredIcons()); }
-  /** The icon tab `s` shows: its profile's; with none, its vendor's where that is offered; null for none. */
-  iconOf(s) {
-    const p = s.profileOf();
+  /** The icon tab `s` shows (iconOn). */
+  iconOf(s) { return this.iconOn(s.profileOf(), s.kind); }
+  /** The icon of a `kind` tab on profile `p`: the profile's; with none, its vendor's where that is offered; null for none. */
+  iconOn(p, kind) {
     if (p) return this.profileIcon(p);
-    return this.offeredIcons().includes(s.kind) ? s.kind : null;
+    return this.offeredIcons().includes(kind) ? kind : null;
+  }
+  /** The files of the icon a new Claude tab would open with now (newChatIcon), { light, dark }, or null for none. */
+  newChatIconFiles(groups) {
+    const still = this.stillIcon(this.iconOn(this.nextProfile(groups), 'claude'));
+    return still ? { light: (still.light || still).fsPath, dark: (still.dark || still).fsPath } : null;
   }
   /**
    * An icon as an editor tab shows it still: Claude's own (never the company's mark in its place); Codex's, or the
@@ -7397,20 +7405,37 @@ class PerchView {
   legacyCodexBackend() { const v = this.context.globalState.get(CODEX_BACKEND_KEY); return v === 'api' || v === 'bedrock' ? v : 'chatgpt'; }
   /**
    * Where a new Claude tab starts, as profileOrWay gives it: the gateway asked for, or not; else the profile last used
-   * (design 230, New tabs). Until a message has gone on a Claude profile (none noted as last used), a new conversation
-   * starts in today's order (D1, R43): Connect Claude's way, then an earlier build's gateway for new tabs, then the
-   * default backend's setting; nothing writes those on a pick any more, so after that they would hold new tabs where
-   * they were. No profile follows the window's backend.
+   * (design 230, New tabs), and until there is one a new conversation starts on firstWay's. No profile follows the
+   * window's backend.
    */
   newTabProfile(gateway, resume) {
     if (gateway !== undefined) return this.profileOrWay(gateway ? 'gateway' : '');
-    if (!resume && !(this.profiles.list.last || {}).claude) {
-      const chosen = Connections.newTabBackend(this.context.globalState.get(Connections.CONNECTION_KEY));
-      if (chosen) return this.profileOrWay(legacyWay(Object.assign({ kind: 'claude' }, chosen), { windowBackend: this.meter.backend() }));
-      const remembered = this.context.globalState.get(GATEWAY_DEFAULT_KEY);   // where an earlier build's footer last put a Claude tab
-      if (remembered === undefined ? cfg('claude.defaultBackend') === 'gateway' : remembered === true) return this.profileOrWay('gateway');
-    }
-    return this.lastProfile();
+    const way = resume ? null : this.firstWay();
+    return way ? this.profileOrWay(way) : this.lastProfile();
+  }
+  /**
+   * The way a new conversation starts on until a message has gone on a Claude profile (none noted as last used), in
+   * today's order (D1, R43): Connect Claude's way, then an earlier build's gateway for new tabs, then the default
+   * backend's setting; nothing writes those on a pick any more, so after that they would hold new tabs where they were.
+   * Null for none of these, or once a profile is noted.
+   */
+  firstWay() {
+    if ((this.profiles.list.last || {}).claude) return null;
+    const chosen = Connections.newTabBackend(this.context.globalState.get(Connections.CONNECTION_KEY));
+    if (chosen) return legacyWay(Object.assign({ kind: 'claude' }, chosen), { windowBackend: this.meter.backend() });
+    const remembered = this.context.globalState.get(GATEWAY_DEFAULT_KEY);   // where an earlier build's footer last put a Claude tab
+    return (remembered === undefined ? cfg('claude.defaultBackend') === 'gateway' : remembered === true) ? 'gateway' : null;
+  }
+  /**
+   * The profile newTabProfile would start a new conversation on, or null for none. A look, which writes nothing: one a
+   * way has none for yet is as it would be made. `groups`: as lastProfile takes them.
+   */
+  nextProfile(groups) {
+    const way = this.firstWay();
+    if (!way) return this.profileOf(this.lastProfile('claude', groups).profile);
+    if (!this.profiles.ok) return null;   // profiles.json can't be read: none can be made, and the tab has none (profileOrWay)
+    const r = profileForWay(this.withCompany(this.profiles.list, way), way, this.profileCtx());
+    return P.byId(r.list, r.id);
   }
   /** What a profile is read and run with (profileLaunch's and profileUpgrade's ctx), from this window. */
   profileCtx() {
@@ -8494,6 +8519,7 @@ class PerchView {
       const s = this.get(sid);
       if (s && e.ready) e.panel.webview.postMessage({ type: 'tabs', tabs: [this.pageTab(s, e, e.panel.webview, groups)], active: sid, single: true, ...all });
     }
+    this.newChatIcon.look(groups);   // what the tabs' icons go by, this one goes by too
   }
   /**
    * The profiles in the one order the footer's list and the Connections page's rows both show (note 230): the user's, as
@@ -8665,12 +8691,13 @@ class PerchView {
         return;
       }
       // a group there (note 232): moved as one, before profile `before` or last; renamed by its ✎; and one made with
-      // New group…, of the accounts ticked, in that order. Saved, the tabs have it by the time the page is answered
+      // New group…, of the accounts ticked, in that order, `due` those of them with Due date on. Saved, the tabs have it by
+      // the time the page is answered
       case 'moveGroup': case 'renameGroup': case 'newGroup': {
         const groups = this.profileGroups, key = typeof msg.key === 'string' ? msg.key : '';
         const [kept, answer, what] = msg.type === 'moveGroup' ? [groups.move(key, typeof msg.before === 'string' ? msg.before : null), { type: 'profileMoved', key }, 'The order']
           : msg.type === 'renameGroup' ? [groups.rename(key, msg.name), { type: 'groupRenamed', key }, 'The name']
-            : [groups.make({ name: msg.name, ids: Array.isArray(msg.ids) ? msg.ids : [] }), { type: 'groupMade' }, 'The group'];
+            : [groups.make({ name: msg.name, ids: Array.isArray(msg.ids) ? msg.ids : [], due: Array.isArray(msg.due) ? msg.due : [] }), { type: 'groupMade' }, 'The group'];
         if (kept) this.trace(`profile groups: ${msg.type}: nothing changed: ${kept.reason}`);
         this.answerList(from, answer, kept, what);
         return;
@@ -9939,6 +9966,11 @@ function activate(context) {
     if (process.platform !== 'win32' && envs) { envs.persistent = false; envs.replace('AW_SECRET_WINDOW', String(process.pid)); }
     context.subscriptions.push({ dispose: () => values.dispose() });
     context.subscriptions.push(context.services.offer('secretValues', values.service));
+    // for the button of an item's chat (note 224); the icon goes and comes with Claude Code too, and until a message has
+    // gone on a Claude profile it goes by the default backend's setting (firstWay)
+    context.subscriptions.push(context.services.offer('newChatIcon', perch.newChatIcon.service));
+    if (vscode.extensions && vscode.extensions.onDidChange) context.subscriptions.push(vscode.extensions.onDidChange(() => perch.newChatIcon.look()));
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('agents.claude.defaultBackend')) perch.newChatIcon.look(); }));
     perch.followSignIns(context.services.use('signIns'));   // the Sessions tab's switch (note 140)
   }
   perch.syncGatewayContext();

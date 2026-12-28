@@ -3,6 +3,7 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('node:fs'); const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { SPLASH, CUBE } = require('../../../test/chatIconOffer');
 
 const { treeOf, loadParser } = require('../src/htmlTree');
 test.before(() => loadParser());   // parse5, which treeOf needs, as the worker imports it
@@ -10,6 +11,7 @@ test.before(() => loadParser());   // parse5, which treeOf needs, as the worker 
 const SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'thread.js'), 'utf8');
 const EMAIL_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'emailHtml.js'), 'utf8');
 const LINKS_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');
+const ICON_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'src', 'chatIcon.js'), 'utf8');
 const KEPT_SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'media', 'keptPage.js'), 'utf8');
 
 /** An IntersectionObserver the test drives: what the page watches, under what options, and an element scrolled in. */
@@ -83,6 +85,7 @@ function page({ state, tab = 'Email', here = 'w1', storage, shared, io, sizes, s
   const made = sheets ? makesSheets(w, sheets === 'empty') : null;
   w.acquireVsCodeApi = () => ({ postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))), getState: () => saved, setState: (s) => { saved = s; } });
   w.eval(LINKS_SCRIPT);
+  w.eval(ICON_SCRIPT);
   w.eval(EMAIL_SCRIPT);
   w.eval(KEPT_SCRIPT);
   w.eval(SCRIPT);
@@ -778,18 +781,21 @@ const CSS = fs.readFileSync(path.join(__dirname, '..', 'media', 'thread.css'), '
 const askOf = (box) => box.querySelector(':scope > button.ask');
 const footerAsk = (p) => p.d.querySelector('.ask-footer a');
 
-test("the footer's Ask: after the reply box, there once the host says so, with its tooltip; a click posts openChat; notes are text", () => {
+test("the footer's button: after the reply box, there once the host says so, with its tooltip; a click posts openChat; notes are text", () => {
   const p = page();
   p.send(thread([m('1')]));
   const foot = p.d.querySelector('.ask-footer');
-  assert.strictEqual(foot.hidden, true, 'no command: no Ask');
+  assert.strictEqual(foot.hidden, true, 'no command: no button');
   assert.strictEqual(p.d.body.lastElementChild, foot);
   p.send({ type: 'chat', chat: true });
   assert.strictEqual(foot.hidden, false);
-  assert.strictEqual(footerAsk(p).textContent, 'Ask');
   assert.strictEqual(footerAsk(p).title, "Open this email thread's Claude chat");
-  // Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?"
-  assert.ok(footerAsk(p).classList.contains('pill'), 'the Ask is a pill');
+  // its icon is the one a new chat would open with (Sean, 2026-12-28); with none, a pill (Sean, 2026-12-10: "the Ask
+  // links in the main tab, can we do pills?")
+  const button = () => [footerAsk(p).className, footerAsk(p).textContent, [...footerAsk(p).children].map((i) => i.getAttribute('src'))];
+  assert.deepStrictEqual(button(), ['link pill', 'Claude chat', []]);
+  p.send({ type: 'chatIcon', icon: SPLASH }); p.send({ type: 'chatIcon', icon: CUBE });
+  assert.deepStrictEqual(button(), ['link chaticon', '', [CUBE.light, CUBE.dark]], 'the last it was told');
   assert.ok(/\.link\.pill\s*\{[^}]*border-radius/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'thread.css'), 'utf8')), 'thread.css rounds it');
   footerAsk(p).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }));
   footerAsk(p).dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));

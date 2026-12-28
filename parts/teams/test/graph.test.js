@@ -54,6 +54,15 @@ test('401 refreshes once and retries', async () => {
   assert.strictEqual(again.calls.length, 2);
 });
 
+test("a get with text asks for an event's or an email's body as plain text, after a refresh too; no other request does", async () => {
+  const fetch = fakeFetch([json(401, {}), () => json(200, { ok: 1 })]);
+  const g = createGraph({ tokens: tokens(), fetch });
+  assert.deepStrictEqual(await g.get('/me/events/x', { text: true }), { ok: 1 });
+  assert.deepStrictEqual(fetch.calls.map((c) => c.init.headers.Prefer), ['outlook.body-content-type="text"', 'outlook.body-content-type="text"']);
+  await g.get('/me'); await g.post('/me/events', { a: 1 }); await g.getAll('/me/chats', 10);
+  assert.deepStrictEqual(fetch.calls.slice(2).map((c) => c.init.headers.Prefer), [undefined, undefined, undefined]);
+});
+
 test('429 carries retry-after', async () => {
   const fetch = fakeFetch([json(429, { error: { code: 'TooManyRequests' } }, { 'Retry-After': '7' })]);
   await assert.rejects(createGraph({ tokens: tokens(), fetch }).get('/me'), (e) => e instanceof GraphError && e.status === 429 && e.retryAfterMs === 7000 && e.code === 'TooManyRequests');
@@ -139,6 +148,9 @@ test('bytes: a redirect to a pre-authenticated download is followed without the 
   assert.strictEqual(fetch.calls[0].init.redirect, 'manual');
   assert.strictEqual(fetch.calls[1].url, 'https://acme-my.sharepoint.com/dl/1?tempauth=x');
   assert.strictEqual(fetch.calls[1].init.headers.Authorization, undefined);
+  const again = fakeFetch([blob(401), blob(302, null, { location: 'https://acme-my.sharepoint.com/dl/1' }), blob(200, Buffer.from('doc'))]);
+  assert.strictEqual((await createGraph({ tokens: tokens(), fetch: again }).bytes('/shares/u!x/driveItem/content')).buf.toString(), 'doc');
+  assert.deepStrictEqual(again.calls.slice(0, 2).map((c) => c.init.redirect), ['manual', 'manual'], 'also when it is asked again after a 401');
 });
 
 test('bytes: a redirect that is not https is refused', async () => {

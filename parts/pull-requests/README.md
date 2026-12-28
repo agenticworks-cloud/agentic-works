@@ -14,8 +14,8 @@ agent's message box. It never sends it: you press Enter.
 - **Rows:** a status dot, `owner/repo #number`, the title, an action link,
   and `↗` to open the PR on github.com. Clicking anywhere else on the line
   opens the PR's page in its repo's tab in the main window, which the Repos
-  part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); **Ask**
-  there opens the PR's Claude chat, the one that made it or else a new one
+  part draws ([note 520](../../docs/notes/520-repo-tab.panel.md)); the icon at
+  its foot opens the PR's Claude chat, the one that made it or else a new one
   (see "Where a PR was made"). With the Repos part off, the click opens that
   chat, or the PR on github.com when perch can't. A row that can
   be merged now is tinted green. With more than one account, a small
@@ -78,8 +78,8 @@ branch, so pull before you push again.
 ## Where a PR was made
 
 Hovering a row shows where the PR was made: the machine, the Claude Code
-session, its folder and its transcript. **Ask** on the PR's page (or a click
-on the row, with the Repos part off) opens that chat in
+session, its folder and its transcript. The icon at the foot of the PR's page
+(or a click on the row, with the Repos part off) opens that chat in
 [perch](https://github.com/seanahn/perch): it switches to the tab if the
 chat is open, or resumes it in a new tab in its own folder. Nothing is sent.
 When no chat here made the PR, or another person opened it, a new chat is

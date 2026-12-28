@@ -17,6 +17,8 @@ const { createBranchStore } = require('../src/branchStore.js');
 const { createPageFiles, commitText, pullText } = require('../src/pageFiles.js');
 const { GitHubError } = require('../src/github.js');
 const { timeLine, timeLineOf, withTime } = require('../src/frontTime.js');
+const { Services } = require('../../../src/services');
+const { SPLASH, CUBE, offering } = require('../../../test/chatIconOffer');
 
 process.exitCode = 1;   // cleared at the end: a promise never kept would end the process quietly, as if all had passed
 
@@ -116,9 +118,10 @@ const reset = () => {
   resetGh();
 };
 
-// what a tab was posted, but for the Jira link rules (rulesTold): the rest is draws
-const posts = (p) => p.webview.posted.filter((x) => x.type !== 'linkRules');
+// what a tab was posted, but for the Jira link rules (rulesTold) and its chat button's icon (iconsTold): the rest is draws
+const posts = (p) => p.webview.posted.filter((x) => x.type !== 'linkRules' && x.type !== 'chatIcon');
 const rulesTold = (p) => p.webview.posted.filter((x) => x.type === 'linkRules').map((x) => x.rules);
+const iconsTold = (p) => p.webview.posted.filter((x) => x.type === 'chatIcon').map((x) => x.icon);
 const lastView = (p) => posts(p)[posts(p).length - 1].view;
 const body = (p) => lastView(p).body;
 const send = (p, m) => p.webview._send(m);
@@ -164,12 +167,14 @@ async function until(what, ok) {
   const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
   const scripts = [...html.matchAll(/<script nonce="([A-Za-z0-9]+)" src="([^"]+)"><\/script>/g)];
   assert.ok(csp && scripts.length === 2, html);
-  assert.strictEqual(csp[1], `default-src 'none'; style-src vscode-res:; img-src vscode-res: https://github.com https://*.githubusercontent.com; script-src 'nonce-${scripts[0][1]}'`);
+  assert.strictEqual(csp[1], `default-src 'none'; style-src vscode-res:; img-src vscode-res: data: https://github.com https://*.githubusercontent.com; script-src 'nonce-${scripts[0][1]}'`);
   assert.strictEqual(scripts[1][1], scripts[0][1], 'one nonce');
   assert.ok(scripts[0][2].endsWith('/ext/repos/media/switches.js') && scripts[1][2].endsWith('/ext/repos/media/repo.js'), html);
-  // and, first, the Jira links' code written into the page under the same nonce (note 411)
-  assert.strictEqual(html.match(/<script/g).length, 3);
-  assert.ok(html.indexOf(`<script nonce="${scripts[0][1]}">`) > 0 && html.indexOf(`<script nonce="${scripts[0][1]}">`) < html.indexOf('/media/switches.js'), 'inline, before the others');
+  // and, first, the code of the Jira links (note 411) and of the chat button's icon (note 224), written into the page
+  // under the same nonce
+  const inline = ['jiraLinks.js', 'chatIcon.js'].map((f) => `<script nonce="${scripts[0][1]}">${fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')}</script>`).join('');
+  assert.strictEqual(html.match(/<script nonce/g).length, 4);
+  assert.ok(html.indexOf(inline) > 0 && html.indexOf(inline) < html.indexOf('/media/switches.js'), 'inline, before the others');
   const at = (s) => html.indexOf(s);
   assert.ok(at('/media/switches.css') > 0 && at('/media/switches.css') < at('/media/repo.css') && at('/media/repo.css') < at('/media/switches.js'), html);
 
@@ -2966,6 +2971,32 @@ async function until(what, ok) {
     assert.strictEqual(rulesTold(p).length, before, 'an answer after the stop is told to no tab');
     p.dispose();
     rec.commands.delete('jay.linkRules');
+  }
+
+  // the icon on the button of a page's chat (note 224): a tab is told the one a new chat would open with as it is ready,
+  // before its page is drawn, and every tab as it changes; with no Agents part, nothing, as a page has its words
+  {
+    reset();
+    prsPart(true);
+    const services = new Services({ log: assert.fail });
+    const inst = createRepoPanels({ vscode: vs, extensionUri, workspaceState: makeMemento(), local, clientFor, branches, services: services.forPart('repos'), pollMs: 1e9 });
+    await inst.open({ repo: 'acme/widgets', account: 'lee', number: 45 }); const a = rec.panels.at(-1);
+    await until('the page', () => body(a).kind === 'pull');
+    await send(a, { type: 'ready' });
+    assert.deepStrictEqual(iconsTold(a), []);
+    const agents = offering(SPLASH);
+    services.offer('agents', 'newChatIcon', agents.value);
+    assert.deepStrictEqual(iconsTold(a), [SPLASH], 'the Agents part started after the tab');
+    a.webview.posted.length = 0;
+    await send(a, { type: 'ready' });
+    assert.deepStrictEqual(a.webview.posted.map((x) => x.type), ['linkRules', 'chatIcon', 'draw']);
+    await inst.open({ repo: 'acme/gizmos', account: 'lee' }); const b = rec.panels.at(-1);
+    await until('the list', () => body(b).kind === 'list');
+    for (const icon of [CUBE, null]) agents.change(icon);
+    assert.deepStrictEqual([iconsTold(a), iconsTold(b)], [[SPLASH, CUBE, null], [CUBE, null]], 'every tab, whatever it shows');
+    inst.dispose();
+    assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
+    a.dispose(); b.dispose();
   }
 
   // a copy's pin and Check Out Another Copy, which its row in the sidebar had until they hid its branch (Sean,

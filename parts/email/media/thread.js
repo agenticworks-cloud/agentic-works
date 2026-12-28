@@ -10,6 +10,7 @@
   const d = document;
   const jiraLinks = self.jiraLinks;   // which links are the Jira part's (src/jiraLinks.js, written into the page by the host)
   let linkProjects = [];              // the Jira part's projects, whose keys in a body are links
+  const chatIcon = self.chatIcon;     // how the chat's button is drawn (src/chatIcon.js, written into the page the same way)
   const NO_TEXT = 'No text to show. Open in Outlook shows it.';
   const CANT_READ = "Couldn't read this thread.";
   const CHECKING = 'Checking whether it went…';
@@ -44,9 +45,10 @@
   const actions = el('div', 'reply-actions'); actions.append(sendBtn, retryBtn, status);
   const form = el('div', 'reply-form'); form.append(replyLine, switchLabel, text, actions);
   const replyBox = el('div', 'reply'); replyBox.append(noReply, form);
-  // Ask (note 320): the footer's, under the reply box, and each message's, shown only while the Agents part's command is
-  // there (the host says so with `chat`)
-  const askLink = el('a', 'link pill', 'Ask');   // a pill (Sean, 2026-12-10)
+  // Ask (note 320): the footer's button, under the reply box, and each message's, shown only while the Agents part's
+  // command is there (the host says so with `chat`)
+  const askLink = el('a', 'link');
+  chatIcon.draw(askLink, null);   // the icon a new chat would open with (Sean, 2026-12-28), once the host says it
   askLink.setAttribute('role', 'button'); askLink.tabIndex = 0;
   askLink.title = "Open this email thread's Claude chat";
   const openChat = () => vscode.postMessage({ type: 'openChat' });
@@ -706,6 +708,7 @@
       if (typeof t.error === 'string') replyFailed(t); else showFailure(t);   // a reply that failed, or a thread that couldn't be read
     } else if (t.type === 'linkRules') takeLinkRules(t.rules);
     else if (t.type === 'typed') vscode.postMessage({ type: 'typed', typed: kept.typed() });
+    else if (t.type === 'chatIcon') chatIcon.draw(askLink, t.icon);
     else if (t.type === 'chat') showChat(t.chat === true);
     else if (t.type === 'chatNote') { if (typeof t.text === 'string') { chatNote.textContent = t.text; chatNote.hidden = !t.text; } }
     else if (t.type === 'notice') note(t.id, t.text);

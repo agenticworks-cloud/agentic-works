@@ -23,7 +23,8 @@
   const list = el('div', 'messages');
   const composer = el('div', 'composer');
   // ---- Open chat: the page's last line, when Perch can open the conversation's chat (design note 224) ----
-  const chatLink = el('a', 'link pill', 'Ask');   // Sean, 2026-12-01: "Ask"
+  const chatLink = el('a', 'link');
+  chatIcon.draw(chatLink, null);   // the icon a new chat would open with (Sean, 2026-12-28), once the host says it (chatIcon.js)
   chatLink.setAttribute('role', 'button'); chatLink.tabIndex = 0;
   // what a click does, on hover (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip");
   // a channel's says channel, once init says which this is
@@ -407,6 +408,8 @@
       const r = m.rules && typeof m.rules === 'object' ? m.rules : {};
       linkRules = { site: typeof r.site === 'string' ? r.site : null, pages: r.pages === true, projects: Array.isArray(r.projects) ? r.projects : [] };
       list.querySelectorAll('.body').forEach(ticketed);
+    } else if (m.type === 'chatIcon') {
+      chatIcon.draw(chatLink, m.icon);
     } else if (m.type === 'init') {
       info = m;
       showChat(m.chat === true); sayChat(''); chatLink.title = askTip(m.kind);

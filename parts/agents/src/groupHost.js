@@ -349,14 +349,18 @@ class GroupHost {
   /**
    * For every tab and the "+" list: the groups, `ids` in the list's order, each with when its accounts' weeks reset, in
    * words (`resets`, of those known), the account a tab that begins to follow it is put on (`to`), and what the
-   * accounts' rows say to a tab that isn't on it: only what keeps one from being used. And the sign-ins that can have a
-   * label, with the one each has: also while the labels can't be read, which is then no label.
+   * accounts' rows say to a tab that isn't on it: only what keeps one from being used. And, for New group…, the sign-ins
+   * that can have a label, each with the one it has and when its week resets, '' for none and for not known: also while
+   * the labels can't be read, which is then no label.
    */
   view(groups = this.groups()) {
+    const can = this.perch.orderedProfiles().filter((p) => G.canLabel(p)).map((p) => p.id);
+    // those of a group are read with it
+    const resets = Object.assign(this.resetsOf({ ids: can.filter((id) => !this.groupOf(id, groups)) }), ...groups.map((group) => group.resets));
     return {
       groups: groups.map((group) => ({ key: group.key, name: group.name, due: group.due, ids: group.list,
         resets: Object.fromEntries(group.list.map((id) => [id, this.resetText(group, id)]).filter(([, text]) => text)), to: this.startsOn(group, undefined, groups), rows: this.rows(this.accounts(this.newTabOf(group), group, { peek: true })) })),
-      canGroup: this.perch.orderedProfiles().filter((p) => G.canLabel(p)).map((p) => ({ id: p.id, label: G.cleanLabel(this.kept.labels[p.id]) })),
+      canGroup: can.map((id) => ({ id, label: G.cleanLabel(this.kept.labels[id]), resets: this.resetText({ resets }, id) })),
     };
   }
   /**
@@ -401,20 +405,19 @@ class GroupHost {
 
   // ---- what the footer's list and the Connections page ask for: null once done, else why not, `{ kind, reason }`, as
   // profileActions.renameTo gives it. A `write`'s reason is a phrase, any other's a sentence
-  /** A new group, `name`, of accounts `ids`: put together in the list, in that order, where the topmost stood. */
-  make({ name, ids }) {
+  /**
+   * A new group, `name`, of accounts `ids`: put together in the list, in that order, where the topmost stood. `due`:
+   * those with Due date on in it, and no other, as New group… showed them.
+   */
+  make({ name, ids, due = [] }) {
     this.readLabels();
-    const accounts = [...new Set(ids)], wrong = this.nameError(name, accounts), key = G.labelKey(name);
+    const accounts = [...new Set(ids)], wrong = this.nameError(name, accounts);
     if (wrong) return { kind: 'name', reason: wrong };
     if (!accounts.every((id) => G.canLabel(this.perch.profileOf(id)))) return GONE;
     if (accounts.length < 2) return { kind: 'few', reason: 'Tick two accounts or more.' };
-    const there = this.listed().some((g) => g.key === key);
     return this.writeLabels((file) => Labels.setLabels(file, {}))   // labels that can't be read leave the list as it is
       || this.writeList((l) => P.moveProfiles(l, accounts, accounts[0]), `a new group of ${accounts.join(', ')}`)
-      || this.writeLabels((file) => {
-        if (!there) Labels.clearDue(file, key);   // of an account that alone had this name
-        Labels.setLabels(file, Object.fromEntries(accounts.map((id) => [id, name])));
-      });
+      || this.writeLabels((file) => Labels.setLabels(file, Object.fromEntries(accounts.map((id) => [id, name])), due));
   }
   /** Group `key` renamed. */
   rename(key, to) {
@@ -458,7 +461,7 @@ class GroupHost {
     if (before && !this.perch.profileOf(before)) return GONE;
     return this.writeList((l) => P.moveProfiles(l, group.ids, before), `moving the group of ${group.ids.join(', ')}`);
   }
-  /** Account `id`'s label; '' takes it off. A group it makes anew starts with no Due date on, as make's does. */
+  /** Account `id`'s label; '' takes it off. A group it makes anew starts with no Due date on. */
   setLabel(id, text) {
     if (!G.canLabel(this.perch.profileOf(id))) return GONE;
     this.readLabels();

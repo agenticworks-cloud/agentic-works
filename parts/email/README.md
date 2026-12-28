@@ -29,7 +29,7 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
 - **The view** starts with **Needs you**, a section with its emails right under its line, as in Teams: each thread's
   sender, subject and first words, newest first, whatever folder the list below shows. Its line shows the count and
   when the last check worked ("2 · Last checked 14:02"); a click on it (or Enter or Space) folds it, open at first
-  and only while it has an email.
+  and only while an email needs you (Not for you's don't count).
   With none, one line says "Checking…" before the first check, then "Nothing needs you.", followed by what is switched
   off, if anything. Below it, the quick links Inbox and Sent Items and **All folders** pick what the list shows, the
   Inbox at first. Until a place's first emails come back, the list says so: "Loading emails…", or "Searching…" for a
@@ -62,8 +62,9 @@ reply. It signs in with the Teams part's Microsoft sign-in, so it works only whi
   100, where a picture that is a link shows as a link named Picture. A text
   too long to lay out in time is cut, with a line saying the rest is in Outlook, and a thread whose newer emails take
   a read's time leaves its older ones to Outlook. **Open in Outlook** shows the original. Messages in Deleted Items
-  are marked "Deleted", and those in Junk Email "Junk"; the reply box never answers a deleted one. **Ask**, in the
-  footer and on each message, opens the thread's Claude chat. The reply box answers the newest email
+  are marked "Deleted", and those in Junk Email "Junk"; the reply box never answers a deleted one. The icon in the
+  footer, the one a new Claude chat would open with, opens the thread's Claude chat; **Ask** on a message opens it with
+  a line naming that message in its box. The reply box answers the newest email
   from a person, Reply all or Reply: Ctrl+Enter (Cmd+Enter on a Mac) sends, and Enter is a new line. A send whose
   outcome is unknown is looked for on the thread, for up to 2 minutes, before it is sent again: by itself, once, when
   Microsoft was busy (a 503), and else by **Retry**.
@@ -86,7 +87,7 @@ through `aw-secret`, once you allow its command ([note 721](../../docs/notes/721
 folders are, and what happens to an older version's: [note 131](../../docs/notes/131-folders-under-one-name.md).
 
 Each Needs you thread can have a TL;DR made ahead: one or two short lines, what waits on you first, which show when you
-hover the row, at the end of the chat **Ask** opens, and in the thread's copy. Email reads the thread and hands the
+hover the row, at the end of the thread's Claude chat, and in the thread's copy. Email reads the thread and hands the
 emails after your last reply, their secrets hidden, to the Agents part, which runs a small model; it does so while the
 Agents part is on, and its setting `agents.needsYouTldr.enabled` too (on by default). One window makes each TL;DR,
 after claiming the thread in `~/.config/agentic-works/email/claims/`, which Sign Out empties with the rest. The

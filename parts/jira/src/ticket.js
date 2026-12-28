@@ -13,6 +13,7 @@ const { createItemTabs, attr } = require('./itemTabs');
 const openChat = require('./openChat');
 const { createFrontSignal, createWhy } = require('./front');
 const { unwrapSafeLinks } = require('./jiraLinks');
+const { follow } = require('./chatIcon');
 
 const VIEW_TYPE = 'jay.ticket';
 const TAB_LABEL = 'Jira';   // one ticket tab at a time, so its label names the kind; the page's header shows the key
@@ -22,6 +23,8 @@ const KEY_RE = /^[A-Z][A-Z0-9_]+-\d+$/;
 const NO_LINKS = { site: null, pages: false, projects: [] };
 // jiraLinks.js, which a tab's page runs: it classifies links and keys and takes their clicks (note 411). Read once.
 const LINKS_SOURCE = fs.readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
+// chatIcon.js, which draws the icon on the button that opens its chat (note 224)
+const ICON_SOURCE = fs.readFileSync(path.join(__dirname, 'chatIcon.js'), 'utf8');
 const TEXT_FIELDS = new Set(['summary', 'description']);
 const SET_FIELDS = new Set(['assignee', 'priority', 'duedate', 'labels']);
 const MAX_PARENTS = 10;
@@ -158,7 +161,7 @@ class TicketTab {
     const { api, writer, me } = this.owner;
     const key = this.key;
     switch (m.type) {
-      case 'ready': this.owner.typed(m.typed); return this.show();
+      case 'ready': this.owner.typed(m.typed); this.owner.tellIcon(this); return this.show();
       case 'reload': return this.show();
       case 'editing': this.editing = !!m.on; return;
       case 'unsent': this.owner.unsent(this, !!m.on); return;
@@ -237,11 +240,13 @@ class TicketTab {
  * @param o.signedOut()  whether he signed out, in any window: a tab that comes back then closes
  * @param o.canRead()    whether tickets can be read: a tab left as the extensions restarted stays as it is until they can
  * @param o.frontChanged()  optional: tells Perch to ask jay.activeIssueFile again (front.js)
+ * @param o.services     optional: the part's context's, for the icon of the button that opens a chat (chatIcon.js)
  * @param o.onComments(issue, comments)  optional: told each read of a ticket and its newest comments (Needs you judges them)
  */
 function createTickets(o) {
   const { vscode, extensionUri } = o;
   const tabs = new Map();
+  const chatIcon = follow(o.services, (icon) => { for (const tab of tabs.values()) tab.post({ type: 'chatIcon', icon }); });
   let prioritiesP = null;
   const owner = {
     vscode, api: o.api, writer: o.writer, mirror: o.mirror, me: o.me, front: null,
@@ -254,6 +259,7 @@ function createTickets(o) {
     open,
     frontChanged: o.frontChanged || createFrontSignal(vscode),
     unsent: (tab, on) => items.unsent(tab, on), typed: (titles) => items.typed(titles),
+    tellIcon(tab) { const icon = chatIcon.icon(); if (icon) tab.post({ type: 'chatIcon', icon }); },   // with none, the page has its words
     markSeen(key) { o.events.seen(key); o.events.save(); },
     priorities() {
       if (!prioritiesP) prioritiesP = o.api.priorities().catch((e) => { owner.log(e); prioritiesP = null; return []; });
@@ -366,7 +372,7 @@ function createTickets(o) {
     const nonce = crypto.randomBytes(16).toString('base64');
     const src = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media(), f));
     const csp = webview.cspSource;
-    const scripts = `<script nonce="${nonce}">${LINKS_SOURCE}</script>` + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
+    const scripts = [LINKS_SOURCE, ICON_SOURCE].map((s) => `<script nonce="${nonce}">${s}</script>`).join('') + ['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map((f) => `<script nonce="${nonce}" src="${src(f)}"></script>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8"><title>${String(key).replace(/[^A-Za-z0-9_-]/g, '')}</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} data:; font-src ${csp}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${src('ticket.css')}"></head><body ${items.attributes(title)} data-key="${attr(key)}">${scripts}</body></html>`;
@@ -451,8 +457,8 @@ function createTickets(o) {
     switchOff() { saved.switchOff(() => items.closeAll()); },
     /** The window is closing: the tabs are left to VS Code, and kept. */
     windowClosing() { saved.windowClosing(); },
-    dispose() { items.callOff(); registration.dispose(); focusSub.dispose(); saved.dispose(); },
+    dispose() { items.callOff(); chatIcon.dispose(); registration.dispose(); focusSub.dispose(); saved.dispose(); },
   };
 }
 
-module.exports = { createTickets, VIEW_TYPE, KEY_RE, NO_LINKS, LINKS_SOURCE };
+module.exports = { createTickets, VIEW_TYPE, KEY_RE, NO_LINKS, LINKS_SOURCE, ICON_SOURCE };

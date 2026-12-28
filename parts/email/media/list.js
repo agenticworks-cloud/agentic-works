@@ -40,7 +40,7 @@
   const notForList = el('div', 'list fold-list'); notForList.setAttribute('role', 'list'); notForList.setAttribute('aria-label', FOLD_NAME);
   notForSec.append(notForHead, notForList);
   needsSec.append(needsHead, needsNote, needsList, notForSec);
-  let needsOpen = true, needsAny = false;   // as he left it; whether there is an email under it, Not for you's too
+  let needsOpen = true, needsAny = false;   // as he left it; whether an email needs him: Not for you's don't count (Sean, 2026-12-28)
   const drawFold = () => {
     needsHead.classList.toggle('plain', !needsAny); needsHead.tabIndex = needsAny ? 0 : -1;
     if (needsAny) { needsHead.setAttribute('role', 'button'); needsHead.setAttribute('aria-expanded', String(needsOpen)); }
@@ -125,7 +125,7 @@
     const n = last.needs || {};
     needsList.replaceChildren(...(n.rows || []).map((r) => renderRow(r)));
     notForRows = Array.isArray(n.folded) ? n.folded : [];
-    needsAny = needsList.childElementCount + notForRows.length > 0;
+    needsAny = needsList.childElementCount > 0;
     drawFold(); drawNotFor();
     list.replaceChildren(...(last.rows || []).map((r) => renderRow(r, last.ruleLine)));
     if (!was) return;

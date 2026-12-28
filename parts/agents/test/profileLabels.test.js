@@ -31,6 +31,10 @@ const L = require('../src/profileLabels');
   // a group made anew starts with none on: only its own accounts'
   L.setLabels(file, { a: 'home', b: 'work' }); for (const id of 'abc') L.setDue(file, id, true);
   L.clearDue(file, ' HOME'); assert.deepStrictEqual(onDisk().due, { b: true });
+  // … or with those it is told, of the accounts given: on for them, off for the others given, whatever they had
+  L.setDue(file, 'a', true); L.setLabels(file, { a: 'home', c: 'Home' }, ['c', 'z']); assert.deepStrictEqual(onDisk(), { version: 1, labels: { a: 'home', b: 'work', c: 'Home' }, due: { b: true, c: true } });
+  L.setLabels(file, { a: 'x', b: 'x' }, ['a']); assert.deepStrictEqual(onDisk(), { version: 1, labels: { a: 'x', b: 'x', c: 'Home' }, due: { a: true, c: true } });
+  L.setLabels(file, { a: 'home', b: 'work' }, []); assert.deepStrictEqual(onDisk().due, { c: true });
 
   // what is written is clean; a group's key finds it in any case
   L.removeLabel(file, 'Work'); L.setLabels(file, { a: '  My \n own ', b: 'my own', c: 'work' }); L.setDue(file, 'b', true);

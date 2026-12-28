@@ -3,10 +3,11 @@
 const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
+const { SPLASH, CUBE } = require('../../../test/chatIconOffer');
 const { keptDrafts, sendTo } = require('./keptDrafts');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'media', f), 'utf8');
-const SCRIPTS = [fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8'), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map(read)];
+const SCRIPTS = [...['jiraLinks.js', 'chatIcon.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8')), ...['prosemirror.js', 'adfPm.js', 'ticketEditor.js', 'keptPage.js', 'ticket.js'].map(read)];
 const RULES = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] };
 
 const doc = (...content) => ({ type: 'doc', version: 1, content });
@@ -86,7 +87,7 @@ test('render shows path, fields, description and comments with no innerHTML of J
   const c = x.d.querySelector('.comment');
   assert.strictEqual(c.querySelector('.author').textContent, '<b>Alex</b>');
   assert.strictEqual(c.querySelector('.body').textContent, '<script>window.pwned=2</script>');
-  assert.ok(!SCRIPTS.slice(2).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
+  assert.ok(!SCRIPTS.slice(3).some((s) => /innerHTML|outerHTML|insertAdjacentHTML/.test(s)), 'the page scripts never use innerHTML');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(x.saved())), { key: 'DEMO-1' });
   assert.ok(x.of('getTransitions').length >= 1, 'transitions are fetched on open');
   x.click(x.d.querySelector('.path .crumb'));
@@ -652,14 +653,12 @@ test('Confluence pages: listed under their heading with textContent; a click pos
   assert.strictEqual(x.d.querySelector('.pages-section').hidden, true, 'a render without pages removes the list');
 });
 
-test('the Ask footer is pinned to the bottom of the tab, with no rule above it (Sean, 2026-12-01)', () => {
-  for (const f of ['ticket.css', 'page.css']) {
-    const rule = (read(f).match(/^\.footer \{[^}]*\}/m) || [''])[0];
-    assert.match(rule, /position: sticky/, f);
-    assert.match(rule, /bottom: 0/, f);
-    assert.match(rule, /background:/, f + ': opaque, so the page does not show through');
-    assert.doesNotMatch(rule, /border-top/, f);
-  }
+test('the footer is pinned to the bottom of the tab, with no rule above it (Sean, 2026-12-01)', () => {
+  const rule = (read('ticket.css').match(/^\.footer \{[^}]*\}/m) || [''])[0];   // a Confluence page's too, which has this stylesheet
+  assert.match(rule, /position: sticky/);
+  assert.match(rule, /bottom: 0/);
+  assert.match(rule, /background:/, 'opaque, so the page does not show through');
+  assert.doesNotMatch(rule, /border-top/);
 });
 
 test('open chat: the footer shows only with chat: true, clicks post openChat, notes show as text and clear on the next render', () => {
@@ -669,12 +668,14 @@ test('open chat: the footer shows only with chat: true, clicks post openChat, no
   x.send(render({ chat: true }));
   const foot = x.d.querySelector('.footer');
   assert.strictEqual(foot.hidden, false);
-  assert.strictEqual(foot.querySelector('a').textContent, 'Ask');
   // Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip"
   assert.strictEqual(foot.querySelector('a').title, "Open this ticket's Claude chat");
-  // Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?"
-  assert.ok(foot.querySelector('a').classList.contains('pill'), 'the Ask is a pill');
-  assert.ok(/\.link\.pill\s*\{[^}]*border-radius/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'ticket.css'), 'utf8')), 'ticket.css rounds it');
+  // its icon is the one a new chat would open with (Sean, 2026-12-28); with none, a pill (Sean, 2026-12-10: "the Ask
+  // links in the main tab, can we do pills?")
+  const button = () => [foot.querySelector('a').className, foot.querySelector('a').textContent, [...foot.querySelectorAll('a img')].map((i) => i.getAttribute('src'))];
+  assert.deepStrictEqual(button(), ['link pill', 'Claude chat', []]);
+  x.send({ type: 'chatIcon', icon: SPLASH }); x.send({ type: 'chatIcon', icon: CUBE });
+  assert.deepStrictEqual([...button(), foot.hidden], ['link chaticon', '', [CUBE.light, CUBE.dark], false], 'the last it was told, and there still');
   assert.ok(foot.contains(foot.ownerDocument.querySelector('.chatnote')), 'the note is in the pinned footer');
   x.click(foot.querySelector('a'));
   assert.deepStrictEqual(x.of('openChat'), [{ type: 'openChat' }]);

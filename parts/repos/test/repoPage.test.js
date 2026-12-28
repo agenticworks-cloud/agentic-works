@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const R = require('../media/repo.js');
+const { SPLASH, CUBE } = require('../../../test/chatIconOffer');
 
 const NOW = Date.parse('2026-11-28T08:00:00Z');
 const S = 1000, M = 60 * S, H = 60 * M, D = 24 * H;
@@ -218,7 +219,7 @@ const pt = txt(p);
 assert.ok(/data-act="list"[^>]*>← PRs</.test(p));
 assert.ok(!p.includes('Open its chat'), 'not in the top row any more');
 // its tooltip (Sean, 2026-12-02: "the Ask link in the main editor tabs' footers, does not have tooltip")
-assert.ok(p.endsWith(`<div class="footer"><span class="fill"></span><span class="chatnote"></span><a class="link pill" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat">Ask</a></div>`), 'the footer ends the page, with a place beside the link for what the host says of the chat');
+assert.ok(p.endsWith(`<div class="footer"><span class="fill"></span><span class="chatnote"></span><a class="link" data-act="chat" role="button" tabindex="0" title="Open this PR's Claude chat"></a></div>`), 'the footer ends the page, with a place beside the link for what the host says of the chat');
 // Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?"
 assert.ok(/\.link\.pill\s*\{[^}]*border-radius/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'media', 'repo.css'), 'utf8')), 'repo.css rounds it');
 assert.strictEqual(R.footerHtml(false, 'chat'), '');
@@ -420,7 +421,7 @@ assert.deepStrictEqual(R.stateOf(v), { repo: 'acme/widgets' });
     const c = R.commitHtml(COMMIT_BODY, NOW);
     assert.ok(!c.includes('class="footer"'), 'no chat command: no footer');
     const withChat = R.commitHtml({ ...COMMIT_BODY, chat: true }, NOW);
-    assert.ok(withChat.endsWith(`<div class="footer"><span class="fill"></span><span class="chatnote"></span><a class="link pill" data-act="commitChat" role="button" tabindex="0" title="Open this commit's Claude chat">Ask</a></div>`));
+    assert.ok(withChat.endsWith(`<div class="footer"><span class="fill"></span><span class="chatnote"></span><a class="link" data-act="commitChat" role="button" tabindex="0" title="Open this commit's Claude chat"></a></div>`));
     assert.ok(c.includes('data-act="commits">← Commits</button>'));
     assert.ok(c.includes('data-act="pull" data-number="47">#47</button>'));
     assert.ok(c.includes('data-act="github" data-what="commit">Open on GitHub ↗</button>'));
@@ -580,13 +581,16 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   const found = [];
   // querySelectorAll finds, in what is drawn, as many elements as the page's selectors match there (class names only)
   const classOf = { '.ptitle': /class="ptitle"/g, '.md': /class="md"/g, 'pre.message': /<pre class="message"/g };
-  const chatnote = { textContent: '' };   // the place beside Ask, found while what is drawn has one
-  // the folds of what is drawn, made anew with it and shut, as a browser makes them, and so the place beside Ask, empty
+  const chatnote = { textContent: '' };   // the place beside the chat's button, found while what is drawn has one
+  let button = null;   // the chat's button of what is drawn, made anew with it
+  // the folds of what is drawn, made anew with it and shut, as a browser makes them, and so the chat's button and the
+  // place beside it, empty
   let html = '', folds = [];
   const foldsIn = (h) => [...h.matchAll(/<details>(?:<summary>([^<]*)<\/summary>)?/g)].map(([, words]) => ({ open: false, querySelector: (q) => (q === 'summary' && words ? { textContent: words } : null) }));
-  const root = { get innerHTML() { return html; }, set innerHTML(h) { html = h; folds = foldsIn(h); chatnote.textContent = ''; }, addEventListener: on(rootOn), contains: () => true,
+  const root = { get innerHTML() { return html; }, set innerHTML(h) { html = h; folds = foldsIn(h); chatnote.textContent = ''; button = h.includes('<div class="footer">') ? {} : null; }, addEventListener: on(rootOn), contains: () => true,
     querySelector: (q) => {
       if (q === '.chatnote') return root.innerHTML.includes('<span class="chatnote">') ? chatnote : null;
+      if (q === '.footer .link') return button;
       found.push(q); return { focus: () => focused.push(q) };
     },
     querySelectorAll: (q) => (q === 'details' ? folds : q.split(',').map((x) => x.trim()).flatMap((sel) => (root.innerHTML.match(classOf[sel] || /$^/g) || []).map((_, i) => ({ sel, i })))) };
@@ -594,11 +598,14 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   const linked = [];
   let taken = null;
   const jiraLinks = { linkTicketKeys: (r, projects, d, onTicket) => linked.push({ r, projects, d, onTicket }), takeJiraClicks: (d, getRules, send) => { taken = { d, getRules, send }; } };
+  // and what draws the button of the page's chat is tested so too (the root's test/chatIcon.test.js)
+  const icons = [];
+  const chatIcon = { draw: (link, icon) => icons.push([link === button, icon]) };
   const doc = { createElement: () => root, body: { append: () => {} }, activeElement: null };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'repo.js'), 'utf8'), {
     acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(clone(m)), setState: (s) => saved.push(clone(s)), getState: () => undefined }),
     document: doc, CSS: { escape: (x) => x },
-    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js'), jiraLinks },
+    window: { addEventListener: on(winOn), gannetSwitches: require('../media/switches.js'), jiraLinks, chatIcon },
   });
   assert.deepStrictEqual(posted, [{ type: 'ready' }]);
   const header = { repo: 'acme/widgets', place: '/git/widgets · main', copies: ['/git/widgets'], copy: '/git/widgets' };
@@ -623,11 +630,13 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.deepStrictEqual(saved.pop(), { repo: 'acme/widgets', number: 45 });
   winOn.message.forEach((f) => f({ data: { type: 'other' } }));
   assert.strictEqual(saved.length, 0, 'only draw draws');
-  // what the host says of the chat goes beside Ask, as text, and '' takes it back; the page is not drawn again for it, which
-  // would fold what he unfolded in it, drop his selection and take the focus off the pill
+  // what the host says of the chat goes beside its button, as text, and '' takes it back; the page is not drawn again for
+  // it, which would fold what he unfolded in it, drop his selection and take the focus off the button
   const say = (m) => winOn.message.forEach((f) => f({ data: { type: 'chatNote', ...m } }));
-  say({ text: 'on a page with no Ask' });
+  say({ text: 'on a page with no chat to open' });
+  icons.length = 0;
   draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
+  assert.deepStrictEqual(icons.splice(0), [[true, null]], 'drawn with its words, until the host says an icon');
   saved.length = 0;
   const drawn = root.innerHTML;
   assert.strictEqual(chatnote.textContent, '', 'no place for it there');
@@ -637,6 +646,19 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   assert.strictEqual(chatnote.textContent, 'Its chat is "a <b>", already in front.', 'only words are said');
   say({ text: '' });
   assert.deepStrictEqual([chatnote.textContent, root.innerHTML === drawn, saved], ['', true, []]);
+  // nor for the icon a new chat would open with (note 224), which the host says as it changes: put on the button there is,
+  // then on that of each page drawn; null is its words again. A page with no button is left alone, and the next has it
+  const there = button, showIcon = (icon) => winOn.message.forEach((f) => f({ data: { type: 'chatIcon', icon } }));
+  showIcon(SPLASH);
+  assert.deepStrictEqual([icons.splice(0), button === there, root.innerHTML === drawn, saved], [[[true, SPLASH]], true, true, []]);
+  draw({ kind: 'reading' }, PR45);
+  showIcon(CUBE);
+  assert.deepStrictEqual([button, icons.splice(0)], [null, []]);
+  draw({ kind: 'pull', page: PAGE, login: 'lee', busy: null }, PR45);
+  assert.deepStrictEqual(icons.splice(0), [[true, CUBE]]);
+  showIcon(null);
+  assert.deepStrictEqual(icons.splice(0), [[true, null]]);
+  saved.length = 0;
   // drawn again, as the PR is read again, the page keeps unfolded what he unfolded in it: each fold is known by its words,
   // if it has any, and, of those with the same, by which it is. Another PR's page, which comes after reading…, starts
   // with all shut
@@ -650,7 +672,7 @@ const SV = { path: '/git/widgets', title: 'Acme Works', all: null, workspace: '/
   drawFolds(['Release notes'], PR48);
   assert.deepStrictEqual(folds.map((f) => f.open), [false]);
   // read again with nothing changed, the page is not made anew, which would close an open chooser and drop his selection
-  // and the focus; what stood beside Ask goes all the same, as the host takes it to
+  // and the focus; what stood beside the button goes all the same, as the host takes it to
   const made = folds;
   say({ text: 'Its chat is open in the gears window.' });
   drawFolds(['Release notes'], PR48);

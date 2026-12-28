@@ -5,6 +5,7 @@ const test = require('node:test'); const assert = require('node:assert');
 const { install, memento, secrets } = require('./vscodeStub');
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
 const { Services } = require('../../../src/services');
+const { SPLASH, CUBE, offering } = require('../../../test/chatIconOffer');
 const { createSignInService } = require('../../teams/src/signInService');
 const { ui } = install();
 const ext = require('../src/extension');
@@ -772,6 +773,27 @@ async function openTab(w, conv = 'conv-t') {
   await settle();
   return panel;
 }
+
+test('a tab is told the icon a new chat would open with as it is ready, before its button shows; and every open tab as it changes (note 224)', async () => {
+  const graph = fakeGraph(); graph.thread = [threadMessage('t1', 'Budget')];
+  const w = boot({ offered: true, graph }); await settle();
+  ui.panels.length = 0;
+  const told = (p) => p.webview.posted.filter((m) => m.type === 'chatIcon').map((m) => m.icon);
+  const a = await openTab(w);
+  a.webview._receive({ type: 'dirty', on: true });   // a reply begun there: the next opens beside it
+  assert.deepStrictEqual(told(a), [], 'no Agents part: the page has its words');
+  const agents = offering(SPLASH);
+  w.services.offer('agents', 'newChatIcon', agents.value);
+  w.commands['perch.openItemChat'] = () => {};
+  await w.commands['pigeon.openThread']('conv-2');
+  const b = threadPanels().at(-1); b.webview._receive({ type: 'ready' }); await settle();
+  const types = b.webview.posted.map((m) => m.type);
+  assert.deepStrictEqual([told(a), told(b), types.indexOf('chatIcon') < types.indexOf('chat')], [[SPLASH], [SPLASH], true]);
+  agents.change(CUBE);
+  assert.deepStrictEqual([told(a), told(b)], [[SPLASH, CUBE], [SPLASH, CUBE]]);
+  w.stop();
+  assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
+});
 
 // ruling 8 (note 411): the parts start together, and the Jira part has a site only once it has signed in, pages only once
 // Confluence's check has passed; so Email asks it again 2, 5, 15 and 45 seconds after its start

@@ -51,16 +51,21 @@ body { margin: 0; padding: 0; display: flex; flex-direction: column; font-family
 .msg > button.ask:hover, .msg > button.ask:focus-visible { background: var(--vscode-toolbar-hoverBackground); outline: none; }
 .msg > button.ask[hidden] { display: none; }
 .msg .notice { font-size: 11px; color: var(--vscode-descriptionForeground); margin-top: 4px; }
-.ask-footer { display: flex; align-items: baseline; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); padding: 2px 16px; }
+.ask-footer { display: flex; align-items: center; gap: 8px; justify-content: flex-end; font-size: 11px; color: var(--vscode-descriptionForeground); padding: 2px 16px; }
 .ask-footer .fill { flex: 1; }
 .ask-footer[hidden], .chatnote[hidden] { display: none; }
 .ask-footer .link { color: var(--vscode-textLink-foreground); cursor: pointer; text-decoration: none; }
 .ask-footer .link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 .ask-footer .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-/* the Ask, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
+/* its chat's button: the icon a new chat would open with (chatIcon.js; Sean, 2026-12-28), of its two pictures the theme's;
+   with none, a pill like the composer's model (Sean, 2026-12-10: "the Ask links in the main tab, can we do pills?") */
 .ask-footer .link.pill { display: inline-block; padding: 1px 10px; border-radius: 12px; background: var(--vscode-badge-background, rgba(128,128,128,.2)); color: var(--vscode-badge-foreground, var(--vscode-foreground)); text-decoration: none; }
 .ask-footer .link.pill:hover { text-decoration: none; color: var(--vscode-badge-foreground, var(--vscode-foreground)); filter: brightness(1.15); }
 .ask-footer .link.pill:focus-visible { outline-offset: 1px; }
+.ask-footer .link.chaticon { padding: 2px; border-radius: 4px; }
+.ask-footer .link.chaticon:hover { background: var(--vscode-toolbar-hoverBackground); }
+.chaticon img { display: block; width: 16px; height: 16px; object-fit: contain; pointer-events: none; }
+body.vscode-light .chaticon .dark, body.vscode-high-contrast-light .chaticon .dark, body.vscode-dark .chaticon .light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .chaticon .light { display: none; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; vertical-align: middle; }
 .msg .meta .avatar { margin-right: 6px; }
 .msg .to .avatar, .msg .cc .avatar { width: 16px; height: 16px; margin-right: 4px; }

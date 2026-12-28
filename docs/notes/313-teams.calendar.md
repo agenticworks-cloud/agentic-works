@@ -19,8 +19,8 @@ Days off and the company's holidays in the tab are in [note 314](314-teams.time-
 **Built.** The plan was `docs/superpowers/plans/2026-12-17-teams-calendar.md`; the last commit that has it is
 `30941c71` (`git show 30941c71:docs/superpowers/plans/2026-12-17-teams-calendar.md`). There is no PR: works2 was merged
 locally into main in `32d0d1ff` and included in 1.1.46. A mutation check at the merge found six of its rules untested
-(Week ↗ before access, the `12 PM` hour label, Allow mail keeping `Calendars.Read`, the editor's quiet token check with
-the setting off, a sign-in after a 403, Join only with a join link); their tests were added on main the same day.
+(Calendar ↗ before access, the `12 PM` hour label, Allow mail keeping `Calendars.Read`, the editor's quiet token check
+with the setting off, a sign-in after a 403, Join only with a join link); their tests were added on main the same day.
 
 ## Why
 
@@ -62,10 +62,10 @@ meetings are Teams meetings, so joining one and its chat are already Teams thing
 
 ### The Today section (sidebar)
 
-The first section of the Teams sidebar, above Needs you and Chats, headed **Today**, with **Week ↗** at the heading's
-right once calendar access is allowed. It folds like the other sections, and the fold is remembered across reloads.
-Once nothing is left today (no meetings, or all of them ended), it folds by itself; opened again that day, it stays
-open until the next *(Sean, after the build: "there's nothing for today, right? shouldn't it show up collapsed by
+The first section of the Teams sidebar, above Needs you and Chats, headed **Today**, with **Calendar ↗** at the
+heading's right once calendar access is allowed. It folds like the other sections, and the fold is remembered across
+reloads. Once nothing is left today (no meetings, or all of them ended), it folds by itself; opened again that day, it
+stays open until the next *(Sean, after the build: "there's nothing for today, right? shouldn't it show up collapsed by
 default, then?"; see [Changed after the merge](#changed-after-the-merge-2026-12-17))*.
 
 - **Open:** today's meetings in time order, one line each:
@@ -90,8 +90,9 @@ default, then?"; see [Changed after the merge](#changed-after-the-merge-2026-12-
   online meeting, and his answer (Accepted, Tentative, Not answered) *(my call)*.
 - **Clicking a meeting row** (not its Join) opens its meeting chat in Teams' conversation tab, as a chat row does
   *(my call: Sean didn't choose between this and a details card, and approved the design as played back)*. When it
-  has no chat that can be opened (not an online meeting, or no chat yet, or not one he's in), the click opens the
-  meeting in Outlook on the web instead *(my call)*.
+  has no chat that can be opened (not an online meeting, or no chat yet, or not one he's in), the click shows its
+  card in the Calendar tab, since 2026-12-28 *(Sean, [below](#a-meeting-without-a-chat-2026-12-28))*. Before, it
+  opened the meeting in Outlook on the web *(my call)*.
 - **Join** opens the meeting's join link outside VS Code, so Teams (the app or the browser) joins it, as Teams'
   own links do.
 - **Left out:** cancelled meetings, and meetings he declined *(my call)*. Meetings he hasn't answered show like
@@ -103,11 +104,17 @@ default, then?"; see [Changed after the merge](#changed-after-the-merge-2026-12-
 
 ### The Calendar tab (main window)
 
-**Week ↗** opens an editor tab, **Calendar**. There is only one: a second Week ↗ brings it forward *(my call)*. Since
-2026-12-24 that holds after a reload too: a Calendar tab VS Code brought back and hasn't shown yet closes as Week ↗
-opens one. After VS Code's **Restart Extensions** the tab comes back by itself in about a second, with the week or month
-it showed, as a chat's does ([note 320](320-email.design.md), *After the extensions restart*). Before, its buttons did
-nothing then, and Week ↗ opened a second one. Week ↗ clicked within that second opens it at this week.
+**Calendar ↗** opens an editor tab, **Calendar**. There is only one: a second Calendar ↗ brings it forward *(my call)*.
+Since 2026-12-24 that holds after a reload too: a Calendar tab VS Code brought back and hasn't shown yet closes as
+Calendar ↗ opens one. After VS Code's **Restart Extensions** the tab comes back by itself in about a second, with the
+week or month it showed, as a chat's does ([note 320](320-email.design.md), *After the extensions restart*). Before, its
+buttons did nothing then, and Calendar ↗ opened a second one. Calendar ↗ clicked within that second opens it at this
+week.
+
+Until 2026-12-28 the link read Week ↗, which says nothing of a calendar, and the tab shows a month too *(Sean: "atm it
+say week to open calendar. shouldn't that read as Schedule or something?")*. It has the name of the tab and of the
+command that opens it, so that there is one name for it *(my call)*. Built on branch `calendar-link`, from local main at
+`dc167ea4`, merged locally into main in `1f6d3297` and included in 1.1.62.
 
 - **The bar:** `‹ Today ›`, the range shown (`Dec 13 – 19, 2026`, or `December 2026`), and at the right a **Week |
   Month** toggle *(Sean)*, two words with a line under the one shown since 2026-12-27
@@ -125,10 +132,11 @@ nothing then, and Week ↗ opened a second one. Week ↗ clicked within that sec
   day opens its week.
 - **A meeting** shows its title only in the week, where the hours down the left say when, and its time and title in
   the month *(the week's, Sean: "can we not show the time inside the cells?", below)*. Hovering it, or reaching it
-  with Tab, shows a card: the same details as the sidebar's tooltip, then **Join** while it hasn't ended, and **Open
-  chat** (**Open in Outlook** when it isn't online), which does what a sidebar row's click does *(Sean: "is it
-  possible to show join or chat in tooltip instead of in place?")*. A click on the meeting, or Enter, still opens it.
-  A week block under 20 minutes gets one small line that fits it.
+  with Tab, shows a card: the same details as the sidebar's tooltip, then **Join** while it hasn't ended, **Open
+  chat** when it may have one *(Sean: "is it possible to show join or chat in tooltip instead of in place?")*, and,
+  since 2026-12-28, **Open in Outlook** on every meeting. A click on the meeting, or Enter, does what a sidebar row's
+  click does; without a chat, its card then stays, with the invitation
+  ([below](#a-meeting-without-a-chat-2026-12-28)). A week block under 20 minutes gets one small line that fits it.
 - **Left out:** as in the sidebar.
 
 ## How it works
@@ -139,22 +147,22 @@ nothing then, and Week ↗ opened a second one. Week ↗ clicked within that sec
   limited to what's shown (`subject, start, end, isAllDay, isCancelled, isOnlineMeeting, onlineMeeting, location,
   organizer, responseStatus, showAs, webLink`) and, for the reminders, `type, seriesMasterId`; `$orderby
   start/dateTime`, and `$top` 100 with paging. Only his default calendar.
-- **Time zones** *(my call, in planning: Teams' Graph helper sends no extra headers, so no `Prefer:
+- **Time zones** *(my call, in planning: Teams' Graph helper sent no extra headers then, so no `Prefer:
   outlook.timezone`)*: Graph answers in UTC, and a timed meeting's times are turned into the machine's zone here. An
   all-day event's date is taken as written, never shifted by a zone. A meeting from yesterday that runs into today
   shows today with its real start, and isn't faded until it ends.
 - **The meeting chat** *(my call, with no new permission)*. A meeting that isn't online has none: its click goes
-  straight to its `webLink`, with no Graph call. For an online one, in this order:
+  straight to its card, with no look for a chat. For an online one, in this order:
   1. the `19:meeting_…@thread.v2` in its join link (`onlineMeeting.joinUrl`), when the link has one;
   2. else (the short `teams.microsoft.com/meet/…` links have none) the meeting chat among his chats whose
      `onlineMeetingInfo.joinWebUrl` is the same link, which `Chat.ReadWrite`, held already, can read: from the chats
      loaded, else one `GET /me/chats?$filter=chatType eq 'meeting'` page at a time, up to 5 pages;
-  3. else its `webLink`.
+  3. else none, and the click shows its card.
 
-  Teams opens the chat as it opens any chat by id, also one not in the sidebar's list (`openMeeting()` in
-  `src/extension.js`, which asks Graph for the chat first). If Graph refuses the chat (404 or 403), the click falls
-  back to the `webLink`, and Teams remembers that for the meeting until the next reload. `OnlineMeetings.Read`, which
-  would give the chat's id directly, isn't asked for: one more permission for a company to approve.
+  Teams opens the chat as it opens any chat by id, also one not in the sidebar's list (`openMeetingChat()` in
+  `src/extension.js`, which asks Graph for the chat first). If Graph refuses the chat (404 or 403), the click shows
+  the card, and Teams remembers that for the meeting until the next reload. `OnlineMeetings.Read`, which would give
+  the chat's id directly, isn't asked for: one more permission for a company to approve.
 - **When it's read:**
   - Today: when the sidebar shows, on Refresh, every 5 minutes while Teams polls, when the window comes forward, and
     at midnight *(my call: a meeting changes rarely; chats keep their own polling)*.
@@ -214,22 +222,23 @@ sign-in.
   `Calendars.ReadWrite…` counts. A token that lists no scopes counts as having it until a 403 says otherwise.
 - **One step for mail and calendar together at a sign-in**, replacing the mail-only step there; each of the other
   steps (channels, Allow mail, Allow calendar) carries whichever of the two is wanted.
-- **A command, "Teams: Open Calendar"** (`chirp.openCalendar`), opens the tab as Week ↗ does.
+- **A command, "Teams: Open Calendar"** (`chirp.openCalendar`), opens the tab as Calendar ↗ does.
 - **The week read** covers all seven days, so the weekend can be shown when it has meetings: from Monday then, from
   Sunday since 2026-12-27.
 
 ### Settled while building (2026-12-17)
 
 - **The Calendar tab's page gets a meeting as the sidebar's does:** without its join link and Outlook link, and with
-  whether it can be joined. Teams keeps the whole meeting for the clicks, which it handles *(my call, in the build)*.
+  whether it can be joined and, since 2026-12-28, may have a chat. Teams keeps the whole meeting for the clicks, which
+  it handles *(my call, in the build)*.
 - **Allow calendar's answers:** while its step runs the section says it's asking; a failed step shows "Calendar
   wasn't allowed." with **Try again**; a cancelled one goes back to **Allow calendar** *(my call, in the build)*.
 - **Times read as the design's examples:** 12-hour `h:mm` with no AM or PM (`10:00`, `2:30`). The folded tooltip pads
   each start and end to five characters, with two spaces between its columns *(my call, in the build)*.
 - **The week's hours read `8 AM`, `12 PM`:** the times without AM or PM are the meetings' only, as an hour axis
   without them is ambiguous *(my call, in the build)*.
-- **Week ↗ shows only once calendar access is allowed:** before that the tab has nothing to show, and Allow calendar
-  is the one thing to do *(my call, in the build)*.
+- **Calendar ↗ shows only once calendar access is allowed:** before that the tab has nothing to show, and Allow
+  calendar is the one thing to do *(my call, in the build)*.
 - **While Allow calendar's step runs**, the section shows a quiet "Asking…"; a meeting he organized says "You're the
   organizer" in its tooltip *(my call, in the build)*.
 - **The folded `next` during a meeting is the meeting going on**, the first one not ended, as the tooltip marks it
@@ -301,7 +310,11 @@ Sean: "team calendar atm starts with monday, can we make it start with sunday? c
 
 The rest is mine:
 
-- **The red is the now line's,** the theme's for errors. The theme's red for charts is a salmon in 2026 Dark.
+- **The red is the now line's,** the theme's for errors, with the grey of the other days' names in it since 2026-12-28:
+  three parts red to two parts grey. Until then the days off were as bright as an error *(Sean: "is it this bright red
+  for holidays for normal calendars??")*. Now only the now line is, and they are about as loud as the days beside them.
+  The theme's red for charts is a salmon in 2026 Dark. Built on branch `softer-red`, from local main at `cfc5408c`,
+  merged locally into main in `bb0af3ed` and included in 1.1.62.
 - **A holiday that has a note ("Rome only")** is red itself, but its day's date isn't: it may not be his, and the form
   for days off counts it as a working day.
 - **In the month,** today's date keeps the colour it has on its box, on a red day too. Another month's red is fainter,
@@ -317,6 +330,70 @@ lines there. The form still takes the week's place only in a narrower tab, as th
 
 Built on branch `calendar-sunday`, from local main at `6f7ad7ad2`, merged locally into main in `53b23151` and included
 in 1.1.61.
+
+### A meeting without a chat (2026-12-28)
+
+On works4. Sean clicked a meeting in Today, a room booked without a Teams link: "when i click on, tries to open
+external address instead of showing un in the main window as a team chat, why?" It has no chat to show, and the click
+opened it in Outlook on the web, which was my call. I proposed to keep it in the main window, as its card in the
+Calendar tab, with Outlook only from there. He asked "but from there, how do i go to the external outlook page, if i
+want to?", and said yes to the card's button, on every meeting.
+
+- **A click on a meeting without a chat shows its card,** and opens nothing outside VS Code *(Sean)*. From Today the
+  Calendar tab comes forward, on the week of the day Today shows. In the tab, week or month, the card is at the meeting.
+- **That card stays,** and has who is invited and the invitation's words after the meeting's details *(Sean)*.
+- **Every meeting's card has Open in Outlook** *(Sean)*. One with a chat had only **Open chat**, and no way there. VS
+  Code asks before it opens Outlook's address; **Configure Trusted Domains**, in its question, stops that.
+
+The rest is mine:
+
+- **It stays until** Escape, a click beside it, or the mouse resting for half a second on another meeting, whose own
+  card then shows. A click beside it on the calendar only closes it, and starts no new meeting; the bar's buttons work
+  at once. It goes with its meeting as the hours scroll.
+- **It takes the side with room,** below its meeting or above, before the invitation is there, and keeps to it. A long
+  invitation scrolls inside the card, so the buttons are always in sight.
+- **A hover's card has no invitation:** the mouse crosses many meetings, and each would be a request to Microsoft.
+- **The invitation is read at each click;** what was read before shows until it comes. It is kept in the tab's page
+  only: nothing of it is written to the copies an agent reads.
+- **Invited** leaves out the rooms and the organizer, names twenty people and counts the rest. Their answers show for a
+  meeting he organizes: Microsoft gives them to nobody else.
+- **A link says where it goes.** Asked for text, Microsoft writes "the plan<https://…>", most often with the address of
+  its own check of links, some 500 characters long. The card has "the plan (example.com)", with the whole address behind
+  it on a hover, and a click still goes through the check. One to a ticket or a page of the Jira part's site opens there
+  ([note 411](411-jira.links.md)).
+- **Left out of the words:** pictures, the addresses behind mail and phone links, and the lines drawn across.
+- **Open chat** is on a card only when there may be one: an online meeting with a join link, whose chat Microsoft hasn't
+  refused. A chat that can't be opened for another reason, no network say, is tried again at the next click.
+
+```
+ Sidebar            Teams host                    Calendar tab (webview)          Microsoft Graph
+   |                    |                               |                               |
+   |-- open meeting --->| [no chat to open: diagram 1]  |                               |
+   |                    |-- go to {day, meeting} ------>| that week, its meetings read as in diagram 2
+   |                    |                               | [he goes elsewhere meanwhile: no card]
+   |                    |<-- open meeting (a click here)|                               |
+   |                    |-- hold: it has no chat ------>|                               |
+   |                    |                               | the card, "Reading the invitation…"
+   |                    |<-- its invitation? -----------|                               |
+   |                    |-- GET /me/events/{id}: body as text, attendees, organizer --->|
+   |                    |<-- the event -------------------------------------------------|
+   |                    |-- invited, words, the Jira part's rules -->|                  |
+   |                    | [fails: "Couldn't read the invitation"; read again at the next click]
+   |                    |<-- open in Outlook -----------|                               |
+   |                    |-- open webLink outside VS Code (Outlook on the web)           |
+```
+
+`src/invitation.js` reads an invitation, and `media/calendar.js` draws the card. It asks for no new permission:
+`Calendars.Read` has a meeting's words and its people.
+
+Tried in headless Chrome with made-up meetings, a real mouse, wheel and keyboard, both themes, and tabs down to 520 px
+wide. Not tried by the build: Agentic Works' own reading of a real invitation, which Email does with the same header.
+
+**Known limit.** An invitation sent through Google Calendar has its Teams link as its place, and Microsoft doesn't call
+it an online meeting. So its card says "Not an online meeting", and neither it nor Today has **Join** for it.
+
+Built on branch `meeting-card`, from local main at `452fbe33`, merged locally into main in `be413180` and included
+in 1.1.62.
 
 ## Reminders (designed 2026-12-18)
 
@@ -556,14 +633,14 @@ panel of its own. In Agentic Works Audio (`parts/agents/audio`, its
    |  [every minute: move the now line, fade, next; no request]                              |
    |-- open meeting (id) ---->|                               |                              |
    |                          | [not online, or remembered as refused]                       |
-   |                          |-- open webLink outside VS Code (Outlook on the web)          |
+   |                          |-- the Calendar tab, at the meeting's card (its own diagram, above)
    |                          | [online: id from the join link, else a meeting chat          |
    |                          |  with the same joinWebUrl, loaded or ≤5 pages of /me/chats]  |
    |                          |-- GET /chats/{id} ----------->|                              |
    |                          |<-- 200 -----------------------|                              |
    |                          |-- open chat ------------------------------------------------>|
    |                          | [404 / 403, or no chat found: remember until reload]         |
-   |                          |-- open webLink outside VS Code                               |
+   |                          |-- the Calendar tab, at the meeting's card                    |
    |-- join (id) ------------>|-- open joinUrl outside VS Code (Teams joins)                  |
 ```
 
@@ -572,7 +649,7 @@ panel of its own. In Agentic Works Audio (`parts/agents/audio`, its
 ```
  Sidebar           Teams host                  Calendar tab (webview)          Microsoft Graph
    |                   |                               |                               |
-   |-- Week ↗ -------->|-- create or reveal ---------->|                               |
+   |-- Calendar ↗ ---->|-- create or reveal ---------->|                               |
    |                   |<-- show {view, start} --------|  (last view, else Week)       |
    |                   |-- GET /me/calendarView (that range) ------------------------->|
    |                   |<-- meetings ---------------------------------------------------|

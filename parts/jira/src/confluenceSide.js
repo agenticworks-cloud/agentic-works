@@ -51,6 +51,7 @@ const isUnavailable = (e) => !!e && e.name === 'ConfluenceUnavailable';
  * @param o.mentionOver(hit, found)   whether a mention is over in Needs you, so that Mentions leaves it out (mentions.js)
  * @param o.workspaceState, o.restoreGraceMs, o.handOverMs   where the open page tabs are kept (savedTabs.js), and its waits
  * @param o.signedOut()      whether he signed out, in any window
+ * @param o.services         optional: the part's context's, for the page tabs (page.js)
  * @param o.now, o.clock     this computer's clock, and the site's (serverClock.js), which Confluence's answers tell too
  */
 function createConfluenceSide(o) {
@@ -77,7 +78,7 @@ function createConfluenceSide(o) {
 
   const pageMirror = createPageMirror({ dir: o.copiesDir, currentFile: o.currentConfluence, enabled: () => cfg('agentFiles', true) !== false, holder: o.holder, open: o.copiesOpen, log: o.log });
   const pageTree = createPageTree({ confluence: confRef, cacheDir: path.join(o.copiesDir, 'cache'), now });
-  const pages = createPages({ vscode, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
+  const pages = createPages({ vscode, services: o.services, extensionUri: o.extensionUri, workspaceState: o.workspaceState, restoreGraceMs: o.restoreGraceMs, handOverMs: o.handOverMs, confluence: confRef, writer: writerRef, mirror: pageMirror, me, log: pageLog,
     isFocused: o.isFocused, frontChanged: o.frontChanged, hide: o.hide, siteUrl, linkRules: () => o.linkRules(), searchUsers: (q) => o.searchUsers(q),
     access: () => (s.conf && s.conf.available !== false ? s.conf.access : 'none'),
     noConfluence: () => (s.running && s.conf ? s.conf.note : null), signedOut: o.signedOut, canRead: () => s.running && ready(),

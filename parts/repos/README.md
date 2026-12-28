@@ -77,9 +77,10 @@ REPOS                                [+ account] [⟳]
   `~/.config/agentic-works/repo-branches.json`; it never touches the folder. The PRs show at once as last read,
   under a grey "as of 09:12 · checking…", while they are read again; the lists are kept per account, repo and branch
   in the part's storage folder, so they outlive a closed tab and a reload. A click on a PR shows it,
-  simplified, with **Open on GitHub ↗**; a click on a commit shows its page, with its message and files. **Ask**, at
-  the foot of both, opens the PR's or commit's Claude chat, for a PR the one that made it, else a new one, and says
-  so beside it while that chat is being looked for, or when it is in front already
+  simplified, with **Open on GitHub ↗**; a click on a commit shows its page, with its message and files. The icon at
+  the foot of both, the one a new Claude chat would open with, opens the PR's or commit's Claude chat, for a PR the one
+  that made it, else a new one, and says so beside it while that chat is being looked for, or when it is in front
+  already
   ([note 224](../../docs/notes/224-tab.open-chat.md)). On both pages, a click on a link to a Jira ticket or
   a Confluence page of the Jira part's site opens it in the Jira part, or in the browser when the Jira part can't
   (Ctrl/Cmd-click still opens the browser), and a ticket key of a project the Jira part knows, in the title, the

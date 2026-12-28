@@ -140,11 +140,14 @@ const last = (h) => h.posted.at(-1);
   // words, and what could not be read, under it also after he had folded it; his fold is kept for when it has rows
   for (const folds of [{}, { needs: false }, { needs: true }]) for (const checked of [true, false]) {
     const html = draw(viewOf({ checked, notes: ['octo-dev: HTTP 502'] }), folds), head = /^<div [^>]*>/.exec(html)[0];
-    assert.ok(html.startsWith('<div class="sec wsec plain" data-vscode-context=') && html.includes("}'><span class=\"tw\"></span><span class=\"wname\">Needs you</span></div>"), html.slice(0, 300));
+    assert.ok(html.startsWith('<div class="sec wsec plain" data-vscode-context=') && html.includes("}'><span class=\"wname\">Needs you</span></div>"), html.slice(0, 300));
     assert.ok(!/role=|tabindex|aria-|data-fold|data-key/.test(head), head);
     assert.ok(html.includes(checked ? '>Nothing needs you.<' : '>Checking…<') && html.includes('octo-dev: HTTP 502'), JSON.stringify(folds));
   }
-  assert.match(require('../src/page.js').pageHtml({ nonce: 'n' }), /\.wsec\.plain \{ cursor: default; \}/);
+  // and it starts where Workspaces and GitHub do (Sean, 2026-12-28)
+  const look = require('../src/page.js').pageHtml({ nonce: 'n' });
+  assert.match(look, /\.wsec\.plain \{ cursor: default; padding-left: 8px; \}/);
+  assert.match(look, /\n  \.sec \{[^}]*padding-left: 8px;/);
   assert.ok(draw(viewOf()).includes('Nothing needs you.') && !draw(viewOf()).includes('No review requests.'));
   assert.ok(draw(viewOf(), { requests: true }).includes('No review requests.'));
   const unread = draw(viewOf({ checked: false }), { requests: true });

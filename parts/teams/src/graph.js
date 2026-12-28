@@ -18,13 +18,15 @@ class TooBig extends Error { constructor(size) { super(`${size} bytes is too big
 /** @param o.now  this computer's clock; the client's own now() is Graph's, as its answers date themselves (serverClock.js) */
 function createGraph({ tokens, fetch, timeoutMs = 30000, now = Date.now }) {
   const clock = createServerClock({ now });
-  /** `token` null: none is sent. `redirect` 'manual': a redirect comes back as it is, for bytes to follow. */
-  async function once(method, url, body, token, redirect) {
+  /** `token` null: none is sent. `redirect` 'manual': a redirect comes back as it is, for bytes to follow. `text`: an
+   *  event's or an email's body comes as plain text. */
+  async function once(method, url, body, token, { redirect, text } = {}) {
     const sent = body === undefined ? undefined : JSON.stringify(body);
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs + (sent ? sent.length / SLOW_LINE : 0));
     const headers = token == null ? {} : { Authorization: `Bearer ${token}` };
     if (sent !== undefined) headers['Content-Type'] = 'application/json';
+    if (text) headers.Prefer = 'outlook.body-content-type="text"';
     try {
       return await fetch(url, Object.assign({ method, headers, body: sent, signal: ctl.signal }, redirect ? { redirect } : {}));
     } catch (e) {
@@ -40,10 +42,10 @@ function createGraph({ tokens, fetch, timeoutMs = 30000, now = Date.now }) {
     return res;
   }
 
-  async function request(method, pathOrUrl, body) {
+  async function request(method, pathOrUrl, body, how) {
     const url = /^https:\/\//.test(pathOrUrl) ? pathOrUrl : BASE + pathOrUrl;
-    let res = await heard(method, url, body, await tokens.accessToken());
-    if (res.status === 401) res = await heard(method, url, body, await tokens.refresh());
+    let res = await heard(method, url, body, await tokens.accessToken(), how);
+    if (res.status === 401) res = await heard(method, url, body, await tokens.refresh(), how);
     if (res.status === 204 || res.status === 202) return null;
     let data = null, text;
     try { text = await res.text(); } catch (_) { throw new Offline(); }   // cut off while it was read
@@ -74,8 +76,8 @@ function createGraph({ tokens, fetch, timeoutMs = 30000, now = Date.now }) {
    */
   async function contentAnswer(pathOrUrl, auth) {
     const url = /^https:\/\//.test(pathOrUrl) ? pathOrUrl : BASE + pathOrUrl;
-    let res = await once('GET', url, undefined, auth ? await tokens.accessToken() : null, 'manual');
-    if (auth && res.status === 401) res = await once('GET', url, undefined, await tokens.refresh(), 'manual');
+    let res = await once('GET', url, undefined, auth ? await tokens.accessToken() : null, { redirect: 'manual' });
+    if (auth && res.status === 401) res = await once('GET', url, undefined, await tokens.refresh(), { redirect: 'manual' });
     if (res.status >= 300 && res.status < 400) {
       const to = res.headers.get('location') || '';
       if (!/^https:\/\//i.test(to)) throw new GraphError(res.status, null, 'A download redirected to a link that is not https');
@@ -106,7 +108,7 @@ function createGraph({ tokens, fetch, timeoutMs = 30000, now = Date.now }) {
     return { body: res.body ? Readable.fromWeb(res.body) : Readable.from([]), type: typeOf(res) };
   }
 
-  return { now: clock.now, bytes, stream, get: (p) => request('GET', p), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), del: (p) => request('DELETE', p), getAll };
+  return { now: clock.now, bytes, stream, get: (p, { text } = {}) => request('GET', p, undefined, { text }), post: (p, body) => request('POST', p, body === undefined ? {} : body), action: (p) => request('POST', p), del: (p) => request('DELETE', p), getAll };
 }
 
 module.exports = { createGraph, GraphError, GraphTimeout, TooBig, BASE };

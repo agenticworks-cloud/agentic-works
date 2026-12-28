@@ -765,9 +765,9 @@ first account that has room. Only Claude sign-ins you added can be in one.
   the time came while the window was closed, the tab offers **Continue** and sends nothing by itself.
 - **Off for one tab:** pick an account's own row in the footer's list. The tab stays on it, also at its limit, until you
   pick the group's row again.
-- **Due date.** Each account has this switch, in the footer's list and on the Connections page, beside the time its week
-  resets. Accounts next to each other that have it on are used by whose week resets first, so that what is left of a
-  week isn't lost. One with it off keeps its place in the list. It is off to start with.
+- **Due date.** Each account has this switch, in **＋ New group…**, in the footer's list and on the Connections page,
+  beside the time its week resets. Accounts next to each other that have it on are used by whose week resets first, so
+  that what is left of a week isn't lost. One with it off keeps its place in the list. It is off to start with.
 - **Off for good:** **Remove Group** on the Connections page. The accounts stay. **Rename** is there too.
 
 The design, the lines a tab says and the known limits are in [note 232](../../docs/notes/232-profiles.groups.md).
@@ -1135,8 +1135,10 @@ cursor or selection to send. A repo's tab from the Repos part, while it shows a 
 named the same way, by a file with what the page shows, labelled `(PR)` or `(commit)`
 ([note 521](../../docs/notes/521-repo-tab.branch-and-commits.md)).
 
-**Open chat.** The other parts' **Ask** links (on a Teams chat, a Jira ticket, a Confluence page, a PR, a commit)
-call the hidden command `perch.openItemChat`: it opens the item's one Claude chat, sending nothing, or makes it with
+**Open chat.** The button at the foot of the other parts' tabs (a Teams chat, an email thread, a Jira ticket, a
+Confluence page, a PR, a commit) has the icon a new chat would open with now, which this part offers the others
+(`src/newChatIcon.js`): that of the profile you last used for a Claude tab. It calls the hidden command
+`perch.openItemChat`, which opens the item's one Claude chat, sending nothing, or makes it with
 its box empty for your question, nothing sent. A sentence naming the item goes ahead of the new chat's first message,
 unseen in its bubble. A chat open in another window is only named ([note 224](../../docs/notes/224-tab.open-chat.md)). A
 PR's chat is the one that made it on this machine, if one did; one that only mentioned it doesn't count, and for a PR
@@ -1172,12 +1174,12 @@ again after a Codex update. A machine with Claude never runs Codex, even when it
 ran it (`by`), and its output line says "on Codex (the model)". The conversation's name and its messages sit in a fenced
 block, as data, each name and sender on one line. Of its answer, two lines of at most 200 characters are kept, hidden
 again. Each run is a
-line in the Agents output: how many lines came from how many messages, or why none, never their text. Ask, given the
-lines, draws them at the end of the chat it shows, in a Claude tab not in a turn: your message "TL;DR", tagged with
+line in the Agents output: how many lines came from how many messages, or why none, never their text. Open chat, given
+the lines, draws them at the end of the chat it shows, in a Claude tab not in a turn: your message "TL;DR", tagged with
 what was read ("12 messages read, to 14:01"), and the lines as its answer; a new chat's box is then empty, but for a
 message's line. Nothing is sent: they go with your next message, in a `<tldr_ahead>` block after the sentence naming
 the item, and a chat read back later draws that block as the TL;DR it was. `agents.needsYouTldr.enabled` (on by
-default) turns it off: nothing is read or run, and Ask is as above.
+default) turns it off: nothing is read or run, and a chat opens as above.
 
 **Not for you.** While `agents.needsYouFilter.enabled` is on too (on by default), Teams and Email ask each run to
 judge (`judge` in the request) and mark the message that put the row there (`reason`); Email's emails also say whom

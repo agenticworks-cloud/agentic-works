@@ -231,12 +231,20 @@ Also *(my calls)*:
   once. A window whose folder names another account shows no rows and "Nothing needs you." The filter narrows it as
   it narrows Chats *(my call)*.
 - **Empty, the heading is a plain line** *(Sean, 2026-12-27: "need you folders on sidebars, they currently are still
-  clickable when empty. can we make it not clickable when empty?")*: no arrow, and a click, Enter and Space do nothing.
-  "Nothing needs you." or "Checking…" is under it, also when he had folded it, and his fold is back with the next row
-  *(my calls)*. A row in Not for you counts as one, and so do rows that only the filter hides. The same goes for Email
-  ([note 320](320-email.design.md)), Jira and Confluence ([note 621](621-needs-you.jira.md)) and Repos
-  ([note 512](512-repos.review-requests.md)). Built on the branch `needs-empty`, merged locally into main in `e78a3daf`
-  and included in 1.1.60, 2026-12-27.
+  clickable when empty. can we make it not clickable when empty?")*: no arrow, and a click, Enter and Space do
+  nothing. "Nothing needs you." or "Checking…" is under it, also when he had folded it, and his fold is back with the
+  next row *(my calls)*. Rows that only the filter hides count. A row in Not for you doesn't, since 2026-12-28 *(Sean:
+  "didn't we say that Needs you folder clicking will be disabled if there's nothing?"; it did until then, my call)*:
+  its line shows under the plain one, also when he had folded Needs you, and opens and closes with its own arrow. The
+  same goes for Email ([note 320](320-email.design.md)), Jira and Confluence ([note 621](621-needs-you.jira.md)) and
+  Repos ([note 512](512-repos.review-requests.md)). Built on the branch `needs-empty`, merged locally into main in
+  `e78a3daf` and included in 1.1.60, 2026-12-27. With no arrow the heading starts where the headings with none do
+  *(Sean, 2026-12-28: "[it] should be aligned to the CHATS level, right?")*: Chats here, the quick links in Email,
+  Workspaces in Repos; until then the arrow's place stayed empty before it. Built on the branch `needs-align`, from
+  local main at `452fbe33b`, merged locally into main in `06272bcf` and included in 1.1.62. Jira's and Confluence's,
+  which had been left as the headings around it have arrows, starts at the side bar's 8 px too *(Sean, 2026-12-28:
+  "jira has the same issue")*: branch `needs-align-jira`, from local main at `dc167ea4`, merged locally into main in
+  `d4bbccbd` and included in 1.1.62.
 - **The heading folds and opens with Enter and Space** as well as a click. Enter on Clear clears without opening the
   row, and a folded section's rows are skipped by the arrow keys *(my call)*.
 - **A row looks like a chat row** *(my call)*: the photo for a one-to-one (since 1.1.42 two photos for a group chat and

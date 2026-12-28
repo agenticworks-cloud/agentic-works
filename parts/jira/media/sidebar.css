@@ -176,6 +176,7 @@ button.signin { margin: 8px; }
    2026-12-25, and the arrow was on the name's first letter) */
 .section.needs-head { cursor: pointer; display: flex; gap: 6px; align-items: baseline; padding-left: 8px; }
 .section.needs-head.plain { cursor: default; }   /* with nothing under it to fold */
+.needs-head .twisty:empty { display: none; }   /* no arrow: the name starts where the boxes and rows do */
 .section .needs-line, .section .needs-off { font-weight: 400; letter-spacing: normal; text-transform: none; color: var(--vscode-descriptionForeground); }
 /* a narrow side bar cuts the count's words first: "1 rule off" and the heading's name, a bare text node, stay on one
    line */

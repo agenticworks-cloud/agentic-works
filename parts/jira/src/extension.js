@@ -263,7 +263,7 @@ function activate(context, deps = {}) {
   const periods = createPeriods({ api: apiRef, store, cfg, now });
   // one perch.frontChanged for what the ticket tabs, the Atlassian view and the page tabs change in one tick
   const frontChanged = createFrontSignal(vscode);
-  const tickets = createTickets({ frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
+  const tickets = createTickets({ services: context.services, frontChanged, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, api: apiRef, writer: writerRef, mirror, events: eventsRef,
     getIndex: () => (s.view ? s.view.index : new Map()), me, isFocused, log, hide: hideShort, keepFile: (k) => atlassian.keeps(k), signedOut: userOut, canRead: () => s.running,
     // a tab's read (its open, the tabs' 30-second poll) feeds Needs you as observe() does
     onComments: (issue, comments) => { if (me.accountId) needs.fromComments(issue, comments, me.accountId); },
@@ -273,7 +273,7 @@ function activate(context, deps = {}) {
   const atlassian = createAtlassianView({ vscode, tickets, mirror, frontChanged, view: () => cfg('ticketView', 'jay'), timers: deps.timers || realTimers,
     markSeen: (k) => { eventsRef.seen(k); eventsRef.save(); }, isFocused, log, now });
   // Confluence (design 420): the page tabs, tree, Mentions and My pages, with pollers of their own
-  const conf = createConfluenceSide({ vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, clock, isFocused, frontChanged,
+  const conf = createConfluenceSide({ services: context.services, vscode, extensionUri: context.extensionUri, workspaceState: context.workspaceState, restoreGraceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs, s, me, store, cfg, sidebar, fetch: fetchFn, copiesDir, currentConfluence, now, clock, isFocused, frontChanged,
     timers: deps.timers, log, hide: hideShort, holder, copiesOpen, render: () => render(), needSignIn: (r) => needSignIn(r), signedOut: userOut, signedOutElsewhere: () => signedOutElsewhere(),
     ensureSession: () => ensureSession(), replaced, searchUsers: (q) => apiRef.users(q), linkRules: () => linkRules(),
     // a comment from a page tab answers the page's Needs you row; the probe's answer lets the Needs you poll read Confluence

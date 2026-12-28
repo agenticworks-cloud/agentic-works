@@ -592,7 +592,7 @@
         "agents.needsYouTldr.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Make a TL;DR of each chat and email in Needs you before you ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines, which show on the row's hover and at the end of the chat Ask opens. Off, nothing is read or run for it."
+          "description": "Make a TL;DR of each chat and email in Needs you before you ask. A small model reads each conversation's newest messages, their secrets hidden, and writes one or two lines, which show on the row's hover and at the end of the conversation's Claude chat. Off, nothing is read or run for it."
         },
         "agents.needsYouTldr.companyRule": {
           "type": "boolean",

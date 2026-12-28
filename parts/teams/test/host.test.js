@@ -5,6 +5,8 @@ const test = require('node:test'); const assert = require('node:assert');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const { install, memento, secrets } = require('./vscodeStub');
 const { oneTabPerKind, keptPages } = require('../../../test/oneTabPerKind');
+const { SPLASH, CUBE, offering } = require('../../../test/chatIconOffer');
+const { Services } = require('../../../src/services');
 const { shortId, stamp } = require('../src/mirror');
 const { ui } = install();
 const ext = require('../src/extension');
@@ -1463,6 +1465,7 @@ test('the chat tab runs the Jira link rules (jiraLinks.js, note 411) under its n
   const at = html.indexOf(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8')}</script>`);
   assert.ok(at >= 0, 'the rules are in the page, whole, under its nonce');
   assert.ok(at < html.indexOf(`<script nonce="${nonce}" src=`), 'before the page\'s own scripts');
+  assert.ok(html.includes(`<script nonce="${nonce}">${fs.readFileSync(path.join(__dirname, '..', 'src', 'chatIcon.js'), 'utf8')}</script>`), 'and the button\'s icon (chatIcon.js, note 224)');
   // keptPage.js, which the page's own script asks what the tab held, and pastedImage.js, which reads his images, before it
   assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="[^"]*\/([^"/]+)"><\/script>/g)].map((s) => [s[1], s[2]]),
     [[nonce, 'emoji-data.js'], [nonce, 'keptPage.js'], [nonce, 'pastedImage.js'], [nonce, 'conversation.js']]);
@@ -4806,6 +4809,8 @@ const calReads = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/calen
 const chatReads = (h) => h.fetch.calls.filter((c) => /^\/chats\/[^/?]+$/.test(c.path)).map((c) => c.path.slice('/chats/'.length));
 const meetingPages = (h) => h.fetch.calls.filter((c) => c.path.startsWith('/me/chats?') && decodeURIComponent(c.path).includes("chatType eq 'meeting'")).length;
 const clickMeeting = async (view, id, type = 'openMeeting') => { view.webview._receive({ type, id }); await settle(); };
+/** What the Calendar tab's page was sent to, oldest first: a day, and the meeting whose card it is to open; no tab: none. */
+const cardsShown = () => ui.panels.filter((p) => p.viewType === 'chirp.calendar' && !p.disposed).flatMap((p) => p.webview.posted.filter((m) => m.type === 'goTo').map((m) => [m.day, m.meeting]));
 const refused = (status) => (p) => (p.startsWith('/me/calendarView') ? new Response('{}', { status, headers: status === 429 ? { 'retry-after': '7' } : {} }) : undefined);
 /** The timers the host arms (the pollers' and the midnight one), run only when a test says. */
 function fakeTimers() {
@@ -4829,8 +4834,8 @@ test("Today: the sidebar gets today's meetings, cancelled and declined left out"
   assert.deepStrictEqual([c.show, c.access, c.noAccess, c.error, c.day], [true, 'allowed', null, null, '2026-12-17']);
   assert.deepStrictEqual(c.meetings.map((m) => m.id), ['offsite', 'okr', 'lunch', 'sync'], "all-day first, then by start; tomorrow's left out too");
   assert.deepStrictEqual(c.meetings[1], { id: 'okr', title: 'OKR weekly review', start: local(10).getTime(), end: local(10, 30).getTime(), allDay: false, day: null,
-    place: 'Room 4B', online: true, organizer: 'Ann Sample', response: 'accepted', seriesId: null, joinable: true, bell: null }, 'no joinUrl or webLink: the host keeps them for the clicks');
-  assert.strictEqual(c.meetings[2].joinable, false);
+    place: 'Room 4B', online: true, organizer: 'Ann Sample', response: 'accepted', seriesId: null, joinable: true, chat: true, bell: null }, 'no joinUrl or webLink: the host keeps them for the clicks');
+  assert.deepStrictEqual([c.meetings[2].joinable, c.meetings[2].chat], [false, false]);
   const asked = new URLSearchParams(calReads(h)[0].path.split('?')[1]);
   assert.deepStrictEqual([asked.get('startDateTime'), asked.get('endDateTime')], [local(0).toISOString(), local(0, 0, 18).toISOString()], "today's local day");
 });
@@ -5023,37 +5028,62 @@ test('a meeting click: a short meet link finds the chat by joinWebUrl', async ()
   await clickMeeting(view2, 'sync');
   assert.deepStrictEqual([meetingPages(h2), chatReads(h2)], [2, [MCHAT]]);
   assert.ok(h2.api.conversations.tabs.has('chat:' + MCHAT));
-  // up to 5 pages: one on the sixth isn't found, and the click opens the meeting in Outlook
+  // up to 5 pages: one on the sixth isn't found, and the click shows the meeting's card
   const w3 = calWorld(); w3.meetingPage = 1; w3.meetingChats = [1, 2, 3, 4, 5].map(filler).concat([meetingChat(MCHAT, SHORT_JOIN)]);
   const h3 = start(w3, { now: () => CAL_NOW }); const view3 = ui.resolveSidebar(); await settle();
   await clickMeeting(view3, 'sync');
   assert.deepStrictEqual([meetingPages(h3), chatReads(h3)], [5, []]);
-  assert.deepStrictEqual(ui.opened, [webLinkOf('sync')]);
+  assert.deepStrictEqual([cardsShown(), ui.opened], [[['2026-12-17', 'sync']], []]);
 });
 
-test('a meeting click: no chat, or a 404, opens the webLink and is remembered', async () => {
+test('a meeting click: no chat, or a 404, shows its card in the Calendar tab, opens nothing outside, and is remembered', async () => {
   ui.focused = true; ui.opened.length = 0;
   const h = start(calWorld(), { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
   const graphCalls = h.fetch.calls.length;
+  await clickMeeting(view, 'gone');
+  assert.deepStrictEqual(cardsShown(), [], 'one no longer there: nothing');
   await clickMeeting(view, 'lunch');
-  assert.deepStrictEqual(ui.opened, [webLinkOf('lunch')], 'not online: Outlook');
+  assert.deepStrictEqual(cardsShown(), [['2026-12-17', 'lunch']], 'not online: its card, on its day');
   assert.strictEqual(h.fetch.calls.length, graphCalls, 'with no Graph call');
   await clickMeeting(view, 'okr');   // its chat answers 404
-  assert.deepStrictEqual([chatReads(h), ui.opened.at(-1)], [[THREAD], webLinkOf('okr')]);
+  assert.deepStrictEqual([chatReads(h), cardsShown().at(-1)], [[THREAD], ['2026-12-17', 'okr']]);
   await clickMeeting(view, 'okr');
-  assert.deepStrictEqual([chatReads(h), ui.opened.at(-1)], [[THREAD], webLinkOf('okr')], 'remembered: not asked again');
+  assert.deepStrictEqual([chatReads(h), cardsShown().length], [[THREAD], 3], 'remembered: not asked again');
   await clickMeeting(view, 'sync');   // a short link no chat has
   const pages = meetingPages(h);
-  assert.deepStrictEqual([pages, ui.opened.at(-1)], [1, webLinkOf('sync')]);
+  assert.deepStrictEqual([pages, cardsShown().at(-1)], [1, ['2026-12-17', 'sync']]);
   await clickMeeting(view, 'sync');
-  assert.deepStrictEqual([meetingPages(h), ui.opened.at(-1)], [pages, webLinkOf('sync')], 'remembered');
+  assert.deepStrictEqual([meetingPages(h), cardsShown().length], [pages, 5], 'remembered');
+  assert.deepStrictEqual(ui.opened, []);
   // a 403 on the chat: the same
   const w2 = calWorld(); w2.meetingChats = [meetingChat(THREAD, THREAD_JOIN)];
   w2.fail = (p) => (p === '/chats/' + THREAD ? new Response('{}', { status: 403 }) : undefined);
   const h2 = start(w2, { now: () => CAL_NOW }); const view2 = ui.resolveSidebar(); await settle();
   await clickMeeting(view2, 'okr'); await clickMeeting(view2, 'okr');
-  assert.deepStrictEqual([chatReads(h2), ui.opened.slice(-2)], [[THREAD], [webLinkOf('okr'), webLinkOf('okr')]]);
+  assert.deepStrictEqual([chatReads(h2), cardsShown().slice(-2), ui.opened], [[THREAD], [['2026-12-17', 'okr'], ['2026-12-17', 'okr']], []]);
   assert.strictEqual(h2.api.conversations.tabs.size, 0);
+});
+
+test('a meeting click: its chat not read for another reason shows the card this time, and is tried again at the next click', async () => {
+  ui.focused = true; ui.opened.length = 0;
+  const w = calWorld(); w.meetingChats = [meetingChat(THREAD, THREAD_JOIN)];
+  let down = true; w.fail = (p) => (down && p === '/chats/' + THREAD ? new Response('{}', { status: 500 }) : undefined);
+  const h = start(w, { now: () => CAL_NOW }); const view = ui.resolveSidebar(); await settle();
+  const lines = ui.out.length; await clickMeeting(view, 'okr');
+  assert.deepStrictEqual([chatReads(h), cardsShown(), ui.opened], [[THREAD], [['2026-12-17', 'okr']], []]);
+  assert.match(ui.out.slice(lines).join('\n'), /500/, 'and the log says why');
+  down = false; await clickMeeting(view, 'okr');
+  assert.deepStrictEqual([chatReads(h).length, h.api.conversations.tabs.has('chat:' + THREAD), cardsShown().length], [2, true, 1]);
+});
+
+test("a meeting click: the card is on the day Today shows, also for one that began days ago, and just after midnight", async () => {
+  ui.focused = true; let t = CAL_NOW;
+  const w = calWorld(); w.events.push(event('fair', local(0), 0, { subject: 'Acme fair', isAllDay: true, start: { dateTime: '2026-12-10T00:00:00.0000000', timeZone: 'UTC' }, end: { dateTime: '2026-12-20T00:00:00.0000000', timeZone: 'UTC' } }));
+  start(w, { now: () => t, timers: fakeTimers() }); const view = ui.resolveSidebar(); await settle();
+  await clickMeeting(view, 'fair');
+  t = local(0, 0, 18).getTime() + 500;   // Today hasn't read the new day yet
+  await clickMeeting(view, 'lunch');
+  assert.deepStrictEqual(cardsShown(), [['2026-12-17', 'fair'], ['2026-12-17', 'lunch']]);
 });
 
 test("a meeting click: a chat not in the sidebar's list opens", async () => {
@@ -5083,7 +5113,7 @@ test('Join opens the join link outside VS Code', async () => {
   assert.deepStrictEqual(ui.opened, [THREAD_JOIN, SHORT_JOIN], 'no join link: nothing opens');
 });
 
-// Week ↗ opening the Calendar tab: test/calendarTab.test.js
+// Calendar ↗ opening the Calendar tab: test/calendarTab.test.js
 
 test('at midnight Today reads the new day', async () => {
   ui.focused = true;
@@ -5402,6 +5432,23 @@ test('without the Jira part a tab is told there are no rules', async () => {
   const panel = await openTab(h, PLAT);
   assert.deepStrictEqual(linkRulesPosted(panel), [{ site: null, pages: false, projects: [] }]);
   panel.dispose(); h.api.dispose();
+});
+
+test('a tab is told the icon a new chat would open with as it is ready, before its footer; and every open tab as it changes (note 224)', async () => {
+  ui.focused = true; ui.panels.length = 0;
+  const registry = new Services({ log: assert.fail }), h = start(twoChats(), { services: registry.forPart('teams') }); ui.resolveSidebar(); await settle();
+  const told = (p) => p.webview.posted.filter((x) => x.type === 'chatIcon').map((x) => x.icon);
+  const a = await openTab(h, PLAT);
+  a.webview._receive({ type: 'dirty', on: true });   // unsent text in it, so it stays as the next one opens
+  assert.deepStrictEqual(told(a), [], 'no Agents part: the page has its words');
+  const agents = offering(SPLASH);
+  registry.offer('agents', 'newChatIcon', agents.value);
+  const b = await openTab(h, OTHER), types = b.webview.posted.map((x) => x.type);
+  assert.deepStrictEqual([told(a), told(b), types.indexOf('chatIcon') < types.indexOf('init')], [[SPLASH], [SPLASH], true]);
+  agents.change(CUBE);
+  assert.deepStrictEqual([told(a), told(b)], [[SPLASH, CUBE], [SPLASH, CUBE]]);
+  h.api.dispose();
+  assert.strictEqual(agents.listening.size, 0, 'followed no more once the part has stopped');
 });
 
 test('the rules are asked again every five minutes, and the timer stops with the part', async () => {

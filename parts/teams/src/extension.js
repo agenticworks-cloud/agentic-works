@@ -29,7 +29,8 @@ const { ASK_EVERY_MS, ASK_SOON_MS } = require('./jiraLinks');
 const { createSavedTabs } = require('./savedTabs');
 const { createSignInService } = require('./signInService');
 const { carryOverSettings, settingKeys } = require('./settingsCarryOver');
-const { readMeetings, dayBounds, remindBounds, onDay, chatIdFromJoinUrl, meetingView, CALENDAR_MS } = require('./calendar');
+const { readMeetings, dayBounds, remindBounds, onDay, chatIdFromJoinUrl, mayChat, meetingView, CALENDAR_MS } = require('./calendar');
+const { readInvitation } = require('./invitation');
 const { createCalendarTab, VIEW_TYPE: CALENDAR_VIEW } = require('./calendarTab');
 const { createNewMeeting, canCreate, readRoomAnswers } = require('./newMeeting');
 const { createTimeOff } = require('./timeOff');
@@ -837,7 +838,7 @@ function activate(context, deps = {}) {
   // remind: the meetings the reminders compare with the clock (the same read, to 10 past midnight after 11:50 PM), null
   // until a read succeeds, so a loading or failed read never prunes the reminders' state
   const cal = { meetings: [], remind: null, day: null, error: null, forbidden: false, asking: false, refused: false };
-  const noChat = new Set();   // meetings whose chat Graph refused or doesn't have: their click opens Outlook until a reload
+  const noChat = new Set();   // meetings whose chat Graph refused or doesn't have: their click shows their card until a reload
   const ownApp = () => methodNow() !== 'tokenFile' && !app.company;
   const signedInNow = () => signedInKey === true && !s.signedOut;
   const localDay = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
@@ -888,7 +889,7 @@ function activate(context, deps = {}) {
         return null;
       }
     },
-    openMeeting: (id) => openMeeting(id), joinMeeting: (id) => joinClicked(id), newMeeting, timeOff, bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
+    openMeeting: (id) => openMeetingChat(id), joinMeeting: (id) => joinClicked(id), openOutlook: (id) => openOutlook(id), invitation: async (id) => ({ ...(await readInvitation(g, id)), rules: conversations.linkRules }), openJiraLink: (m) => conversations.openJiraLink(m), newMeeting, timeOff, bell: (id) => bellClicked(id), views: (list) => meetingViews(list) });
   /** 'allowed' | 'notAsked' | 'asking' | 'refused' | 'noAccess'. A 403 with Agentic Works' own app means the grant was
    *  taken back: Allow calendar again; with a company app or the token file, that way's no-access line. */
   function calendarAccess() {
@@ -897,12 +898,13 @@ function activate(context, deps = {}) {
     if (c === 'allowed' && !cal.forbidden) return 'allowed';
     return cal.asking ? 'asking' : cal.refused ? 'refused' : 'notAsked';
   }
+  const dayShown = () => cal.day || localDay(new Date(now()));   // Today's day
   function sendCalendar() {
     const access = calendarAccess();
     sidebar.update({ calendar: {
       show: signedInNow() && calendarShown(), access,
       noAccess: access === 'noAccess' ? NO_ACCESS[methodNow() === 'tokenFile' ? 'tokenFile' : 'company'] : null,
-      meetings: meetingViews(cal.meetings), error: cal.error, day: cal.day || localDay(new Date(now())), timeOff: timeOffNews.rows(),
+      meetings: meetingViews(cal.meetings), error: cal.error, day: dayShown(), timeOff: timeOffNews.rows(),
     } });
     timeOffNews.tick();
   }
@@ -979,25 +981,31 @@ function activate(context, deps = {}) {
     }
     return null;
   }
-  /** A meeting row's click: its chat in a conversation tab, else the meeting in Outlook on the web. */
-  async function openMeeting(id) {
+  /** A meeting's chat in a conversation tab. False when it has none he can open: the click then shows the meeting's card.
+   *  Undefined for a meeting that is gone. */
+  async function openMeetingChat(id) {
     const m = meetingOf(id);
-    if (!m) return;
-    if (!m.online || !m.joinUrl || noChat.has(m.id)) return openOutside(m.webLink);
+    if (!m) return undefined;
+    if (!mayChat(m, noChat.has(m.id))) return false;
     try {
       const chatId = await meetingChatId(m.joinUrl);
       if (chatId) {
         await g.get(`/chats/${encodeURIComponent(chatId)}`);   // one he can open: Graph refuses the others
         conversations.open({ kind: 'chat', id: chatId, name: m.title || undefined });
-        return;
+        return true;
       }
     } catch (e) {
       // a chat Graph doesn't have, or won't show him, is remembered; any other failure only falls back this time
-      if (!(e && (e.status === 403 || e.status === 404))) { onPollError(e); return openOutside(m.webLink); }
+      if (!(e && (e.status === 403 || e.status === 404))) { onPollError(e); return false; }
     }
     noChat.add(m.id);
-    return openOutside(m.webLink);
+    calendarTab.redraw();   // its card has no Open chat from now on
+    return false;
   }
+  /** A meeting row's click in Today: its chat, else its card in the Calendar tab, on the day Today shows. */
+  async function openMeeting(id) { if (await openMeetingChat(id) === false) openCalendar(dayShown(), id); }
+  /** The card's Open in Outlook: the meeting in Outlook on the web. */
+  async function openOutlook(id) { const m = meetingOf(id); if (m) await openOutside(m.webLink); }
   async function joinMeeting(id) { const m = meetingOf(id); if (m) await openOutside(m.joinUrl); }
   /** Join clicked in Today or the Calendar tab's card: the meeting's reminders end too (note 313). */
   async function joinClicked(id) {
@@ -1071,7 +1079,7 @@ function activate(context, deps = {}) {
    *  ended (or lasts all day), else on, off or seriesOff by the account's silenced lists (read once for the lot). */
   function meetingViews(list) {
     const st = reminders && remindOn() ? reminders.store.state() : null, at = now();
-    return list.map((m) => meetingView(m, st && !m.allDay && m.end > at ? bellOf(m, st) : null));
+    return list.map((m) => meetingView(m, st && !m.allDay && m.end > at ? bellOf(m, st) : null, noChat.has(m.id)));
   }
   /** The bell clicked in Today or the card: on silences (this one, or the series when asked), off or seriesOff turns back on. */
   async function bellClicked(id) {
@@ -1092,8 +1100,9 @@ function activate(context, deps = {}) {
   }
   function redrawBells() { sendCalendar(); calendarTab.redraw(); }
 
-  /** Week ↗ and Teams: Open Calendar; with teams.calendar.show off there is no tab. */
-  function openCalendar(day) { if (calendarShown()) calendarTab.open(day); }
+  /** Calendar ↗ and Teams: Open Calendar; with teams.calendar.show off there is no tab. At a day, and there at a meeting's
+   *  card, when a line of Today's asks. */
+  function openCalendar(day, meeting) { if (calendarShown()) calendarTab.open(day, meeting); }
   /** A time-off line in Today: its day in the calendar, and what it said is seen. */
   function openTimeOff(id) {
     const r = timeOffNews.find(id);
@@ -1397,7 +1406,7 @@ function activate(context, deps = {}) {
   const saved = createSavedTabs({ state: context.workspaceState, key: OPEN_TABS_KEY, viewType: VIEW_TYPE, tabGroups: vscode.window.tabGroups, graceMs: deps.restoreGraceMs, handOverMs: deps.handOverMs });
   let switchingOff = false;   // confirmStop said yes: dispose closes the tabs, which a window closing leaves to VS Code
   const conversations = new Conversations({
-    saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, sleep: deps.sleep, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri, tldrOf,
+    services: context.services, saved, faces, photosDir, prefs: context.globalState, chatEveryMs: deps.chatEveryMs, sleep: deps.sleep, downloadsDir: deps.downloadsDir, tempDir: deps.tempDir, api, g, mirror, hide: hideShort, log, isFocused, extensionUri: context.extensionUri, tldrOf,
     me: ensureMe, meId: () => (s.me ? s.me.id : null), signedIn: signedInNow, signedOut: userOut, tenantId: () => auth.tenantId(),
     getChat: (id) => s.chats.find((c) => c.id === id), getChannel,
     addPoller: (run, everyMs) => addPoller(run, everyMs),

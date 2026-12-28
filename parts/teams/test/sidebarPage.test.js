@@ -620,6 +620,18 @@ test('the heading folds the section, and it stays folded', () => {
   assert.strictEqual(p.d.querySelector('.needs-head').getAttribute('aria-expanded'), 'false');
 });
 
+// Sean, 2026-12-28, of the empty heading: "[it] should be aligned to the CHATS level, right?"
+test('css: empty, the heading starts where Chats does; with a row its arrow has its place', () => {
+  const p = page(), css = (e, prop) => p.w.getComputedStyle(e)[prop];
+  p.d.head.append(Object.assign(p.d.createElement('style'), { textContent: CSS }));
+  const head = p.d.querySelector('.needs-head'), arrow = head.querySelector('.twisty');
+  const chats = [...p.d.querySelectorAll('.section')].find((e) => e.textContent.startsWith('Chats'));
+  p.send(state({ needs: needs([]) }));
+  assert.deepStrictEqual([css(arrow, 'display'), css(head, 'paddingLeft')], ['none', css(chats, 'paddingLeft')]);
+  p.send(state({ needs: needs([need()]) }));
+  assert.deepStrictEqual([arrow.textContent, css(arrow, 'display'), css(arrow, 'width')], ['⌄', 'inline-block', '12px']);
+});
+
 // Sean, 2026-12-27: "need you folders on sidebars, they currently are still clickable when empty. can we make it not
 // clickable when empty?"
 test('empty, the heading is a plain line: no click, key or arrow, its words under it also after he had folded it', () => {
@@ -636,8 +648,18 @@ test('empty, the heading is a plain line: no click, key or arrow, its words unde
   click(); assert.deepStrictEqual(is(), FOLDED);
   p.send(state({ needs: needs([]) })); assert.deepStrictEqual([is(), list.textContent], [PLAIN, 'Nothing needs you.'], 'folded by him: its words show all the same');
   p.send(state({ needs: needs([need()]) })); assert.deepStrictEqual(is(), FOLDED, 'and his fold is kept');
-  // with Not for you's rows alone there is something to fold; and a filter that hides every row empties nothing
-  p.send(state({ needs: needs([], { folded: [need({ fold: true })] }) })); assert.deepStrictEqual(is(), FOLDED);
+  // Not for you's rows alone are nothing to fold (Sean, 2026-12-28: "didn't we say that Needs you folder clicking will be
+  // disabled if there's nothing?"): their line shows, though he had folded Needs you, and opens with its own arrow
+  const fold = p.d.querySelector('.fold-head'), foldList = p.d.querySelector('.fold-list'), kept = [need({ fold: true })];
+  p.send(state({ needs: needs([], { folded: kept }) }));
+  assert.deepStrictEqual([is(), list.textContent, fold.hidden], [PLAIN, 'Nothing needs you.', false]);
+  click(); p.key('Enter', head); p.key(' ', head);
+  assert.deepStrictEqual([is(), fold.hidden], [PLAIN, false], 'a click or a key does nothing');
+  fold.dispatchEvent(new p.w.MouseEvent('click', { bubbles: true }));
+  assert.deepStrictEqual([is(), foldList.hidden, foldList.querySelectorAll('.row').length], [PLAIN, false, 1]);
+  p.send(state({ needs: needs([need()], { folded: kept }) }));
+  assert.deepStrictEqual([is(), fold.hidden], [FOLDED, true], 'his fold is back with the next chat');
+  // a filter that hides every row empties nothing
   click(); p.send(state({ needs: needs([need()]) }));
   const f = p.d.querySelector('input.filter'); f.value = 'zzz'; f.dispatchEvent(new p.w.Event('input'));
   assert.deepStrictEqual([is(), list.textContent], [OPEN, 'No matches']);
@@ -820,7 +842,9 @@ test('Today sits above Needs you; hidden when calendar.show is false or signed o
   assert.deepStrictEqual([head.getAttribute('role'), head.tabIndex, head.getAttribute('aria-expanded')], ['button', 0, 'true']);
   assert.strictEqual(head.querySelector('.twisty').textContent, '⌄');
   assert.ok(head.textContent.startsWith('⌄Today'));
-  assert.strictEqual(head.querySelector('button.today-week').textContent, 'Week ↗');
+  assert.strictEqual(head.querySelector('button.today-calendar').textContent, 'Calendar ↗');
+  assert.match(CSS, /\.section \.today-calendar \{[^}]*text-transform: none/, 'not in capitals, as the heading is');
+  assert.match(CSS, /\.section \.today-next \{[^}]*margin: 0 8px 0 6px/, 'a cut title keeps a gap before the link');
   p.send(signedInWith(calendar({ show: false, meetings: [] })));
   assert.deepStrictEqual([head.hidden, list.hidden], [true, true]);
   p.send(state({ signIn: { stage: 'signedOut' }, account: null, calendar: calendar() }));
@@ -974,7 +998,7 @@ test("a row's tooltip: title, time range, place, organizer, online or not, the a
   assert.deepStrictEqual(todayRows(p).map((r) => r.title.split('\n').at(-1)), ['Not answered', "You're the organizer"]);
 });
 
-test('clicks post openMeeting, Join posts joinMeeting (and not openMeeting), Week ↗ posts openCalendar, Enter folds', () => {
+test('clicks post openMeeting, Join posts joinMeeting (and not openMeeting), Calendar ↗ posts openCalendar, Enter folds', () => {
   const p = page({ now: T(8, 0) });
   p.send(signedInWith(calendar()));
   const calls = () => p.posted.filter((m) => /Meeting|Calendar/.test(m.type));
@@ -984,9 +1008,9 @@ test('clicks post openMeeting, Join posts joinMeeting (and not openMeeting), Wee
   click(p, todayRows(p)[2].querySelector('button.join'));
   assert.deepStrictEqual(calls(), [{ type: 'joinMeeting', id: 'okr' }]);
   p.posted.length = 0;
-  click(p, p.d.querySelector('button.today-week'));
+  click(p, p.d.querySelector('button.today-calendar'));
   assert.deepStrictEqual(calls(), [{ type: 'openCalendar' }]);
-  assert.strictEqual(p.d.querySelector('.list.today').hidden, false, 'Week ↗ folds nothing');
+  assert.strictEqual(p.d.querySelector('.list.today').hidden, false, 'Calendar ↗ folds nothing');
   const head = p.d.querySelector('.today-head');
   p.key('Enter', head);
   assert.deepStrictEqual([p.d.querySelector('.list.today').hidden, head.getAttribute('aria-expanded')], [true, 'false']);
@@ -1027,15 +1051,15 @@ test("access notAsked shows Allow calendar; refused shows Calendar wasn't allowe
   assert.strictEqual(list.querySelector('.row'), null);
 });
 
-test('Week ↗ shows only once calendar access is allowed', () => {
+test('Calendar ↗ shows only once calendar access is allowed', () => {
   const p = page({ now: T(8, 0) });
-  const week = () => p.d.querySelector('button.today-week');
+  const link = () => p.d.querySelector('button.today-calendar');
   for (const access of ['notAsked', 'asking', 'refused', 'noAccess']) {
     p.send(signedInWith(calendar({ access, meetings: [] })));
-    assert.strictEqual(week().hidden, true, access);
+    assert.strictEqual(link().hidden, true, access);
   }
   p.send(signedInWith(calendar()));
-  assert.strictEqual(week().hidden, false, 'allowed');
+  assert.strictEqual(link().hidden, false, 'allowed');
 });
 
 test("error shows Couldn't refresh the calendar under the heading", () => {

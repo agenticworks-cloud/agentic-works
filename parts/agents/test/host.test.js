@@ -20471,7 +20471,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
     const sock = path.join(sockDir, `window-${process.pid}.sock`);
     await until(() => fs.existsSync(sock));
     assert.ok(fs.existsSync(path.join(m.home, '.local', 'share', 'agentic-works', 'secret-windows', 'handles.key')), "the handles' key under the home, wherever the sockets are");
-    assert.deepStrictEqual(offers.map((o) => o.name), ['secretValues'], 'offered once');
+    assert.deepStrictEqual(offers.map((o) => o.name), ['secretValues', 'newChatIcon'], 'each offered once (newChatIcon.test.js has the other)');
     // note 722: terminals get AW_SECRET_WINDOW, the window's pid, not kept across restarts (none on win32)
     assert.deepStrictEqual([collection.persistent, collection.calls], process.platform === 'win32' ? [true, []] : [false, [['AW_SECRET_WINDOW', String(process.pid)]]]);
     const sv = offers[0].value;
@@ -20531,7 +20531,7 @@ const LIM = (pct) => [{ kind: 'session', percent: pct, resetsAt: new Date(Date.n
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-tmp-')), tmpdir0 = process.env.TMPDIR, got = [];
       process.env.TMPDIR = tmpRoot;
       try {
-        m = install(undefined, { context: { services: { use: noUse, offer: (name, value) => { got.push(value); return { dispose() {} }; } }, extensionPath: partDir, globalStorageUri: undefined } });
+        m = install(undefined, { context: { services: { use: noUse, offer: (name, value) => { if (name === 'secretValues') got.push(value); return { dispose() {} }; } }, extensionPath: partDir, globalStorageUri: undefined } });
       } finally {
         if (tmpdir0 === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = tmpdir0;
       }

@@ -9,7 +9,9 @@
   const SHORT = 20;         // a week block shorter than this (minutes) gets one small line that fits it
   const SLOT_MS = 1800000;  // a click in the week, and a new meeting's first time, fall on the half hour
   const HIDE_MS = 200;      // the card waits this long after the mouse leaves, so it can move onto the card
-  const REST_MS = 500;      // after a pick, a meeting's card waits this long under the mouse (`picked`)
+  const REST_MS = 500;      // over a card that stays (`picked`, `held`), another's waits this long under the mouse
+  const ROOM = 320;         // a click's card goes below its meeting with this much room there (pixels), else to the larger side
+  const LEAST = 240;        // and is given this much, over its meeting when it must
   const MONTH_LINES = 3;    // a month day's lines: all its meetings when they fit, else one less and +N more
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -137,24 +139,31 @@
     return b;
   }
 
-  // ---- the card: a meeting's details, Join while it hasn't ended, and Open chat (Open in Outlook when not online).
+  // ---- the card: a meeting's details, Join while it hasn't ended, Open chat when it may have one, and Open in Outlook.
   // It goes right after the item it's for, so Tab reaches its buttons next, and is drawn fixed over the grid. The location
   // whose holidays the calendar shows has one too: those still to come (timeOff.js).
   const ITEM = '[data-meeting], [data-off], .off-bar .place';
   const idOf = (e) => (e === off.place ? 'the location' : e.dataset.off !== undefined ? `off ${e.dataset.off}` : e.dataset.meeting);
-  let cardId = null, hideTimer = 0;
+  const dayOn = (e) => { const c = e.closest('[data-day]'); return c ? c.dataset.day : ''; };
+  let cardId = null, cardDay = '', hideTimer = 0;
+  // A click on a meeting without a chat opens its card to stay: until Escape, a click beside it, or the mouse resting on
+  // another item. That one has the invitation too, read by the host: { invited, words, rules } or { error }, by the
+  // meeting's id. `rules` say which of its links the Jira part opens (note 411).
+  let held = false; const invitations = new Map();
+  jiraLinks.takeJiraClicks(d, () => invitations.get(cardId).rules, (m) => vscode.postMessage(m));
+  let wanted = null;   // { day, meeting }: a meeting clicked in Today, until its week's meetings are here
   // A location was just picked, { at, on }: where its menu left the mouse, and the item there. Its card stays until the
   // mouse has been on it or on the location. A meeting takes its place only when the mouse goes to it and rests: the menu
   // can leave the mouse on one, and the way to the card can cross some.
   let picked = null, rest = 0;
   const meetingById = (id) => state.meetings.find((m) => m.id === id);
   const offByKey = (key) => off.on(key.slice(key.lastIndexOf('@') + 1)).find((x) => x.key === key);
-  function showCard(target) {
+  function showCard(target, stays = held && cardId === idOf(target)) {
     const list = target === off.place ? off.list() : null, x = target.dataset.off !== undefined ? offByKey(target.dataset.off) : null, m = list || x ? null : meetingById(target.dataset.meeting);
     if (!m && !x && !list) return hideCard();
-    clearTimeout(hideTimer); hideTimer = 0;
+    const title = (list || x || m).title, same = cardId === idOf(target) && card.getAttribute('aria-label') === title;
     if (cardId !== idOf(target)) picked = null;
-    cardId = idOf(target);
+    cardId = idOf(target); cardDay = dayOn(target); held = stays;
     const lines = (list ? [list.title] : x ? x.lines : details(m).split('\n')).map((text, i) => el('div', 'card-line' + (i === 0 ? ' head' : ''), text));
     const actions = el('div', 'actions');
     if (x) {
@@ -165,32 +174,71 @@
       const bell = window.reminderBell(d, el, m, Date.now());
       if (bell) actions.append(bell);
       if (m.joinable && m.end > Date.now()) actions.append(el('button', 'join', 'Join'));
-      actions.append(el('button', 'open', m.online ? 'Open chat' : 'Open in Outlook'));
+      if (m.chat) actions.append(el('button', 'open', 'Open chat'));
+      actions.append(el('button', 'outlook', 'Open in Outlook'));
     }
-    const title = (list || x || m).title, read = card.getAttribute('aria-label') === title ? card.scrollTop : 0;   // a redraw leaves a list where he is in it
-    card.setAttribute('aria-label', title);
-    card.replaceChildren(...lines, ...(list ? [list.days] : []), ...(actions.childNodes.length ? [actions] : []));
+    const scrolled = () => [card, card.querySelector('.invitation')], read = scrolled().map((e) => (same && e ? e.scrollTop : 0));   // a redraw leaves him where he is in it
+    card.setAttribute('aria-label', title); card.classList.toggle('held', held);
+    card.replaceChildren(...lines, ...(list ? [list.days] : []), ...(held ? invitationOf(m.id) : []), ...(actions.childNodes.length ? [actions] : []));
     target.after(card); card.hidden = false;
-    // below the item, or above it when there's no room; inside the window. The location's gets no taller than the room
-    // below, and scrolls: above, it would cover the location
-    const r = target.getBoundingClientRect(), below = r.bottom + 2;
-    card.style.maxHeight = list ? `${window.innerHeight - below - 4}px` : '';
+    clearTimeout(hideTimer); hideTimer = 0;   // after the drawing: a link clicked in the card before had the focus, and its going starts to hide this one
+    place(); scrolled().forEach((e, i) => { if (e) e.scrollTop = read[i]; });
+  }
+  /** Who is invited and the invitation's words; VS Code opens its links outside, as it does a chat's, but the Jira
+   *  part's own. */
+  function invitationOf(id) {
+    const r = invitations.get(id), box = el('div', 'invitation');
+    if (!r || r.error) box.append(el('div', 'card-line', r ? r.error : 'Reading the invitation…'));
+    else {
+      if (r.invited) box.append(el('div', 'card-line', `Invited: ${r.invited}`));
+      const words = el('div', 'words');
+      for (const w of r.words) { const a = typeof w === 'string' ? w : el('a', '', w.text); if (a !== w) { a.href = w.url; a.title = w.to; } words.append(a); }
+      jiraLinks.linkTicketKeys(words, r.rules && r.rules.projects, d, (key) => vscode.postMessage({ type: 'openTicket', key }));
+      if (r.words.length) box.append(words);
+    }
+    return box.childNodes.length ? [box] : [];
+  }
+  /** The card at its item: below it, or above when there's no room; inside the window. The location's gets no taller than
+   *  the room below, and scrolls: above, it would cover the location. A click's goes by the room alone, and gets no taller
+   *  than it, so that it doesn't change sides as the invitation comes. */
+  function place() {
+    const target = card.previousElementSibling, r = target.getBoundingClientRect(), high = window.innerHeight;
+    const under = high - r.bottom - 6, over = r.top - 6, up = under < ROOM && over > under;
+    const most = target === off.place ? under : held ? Math.min(high - 8, Math.max(LEAST, up ? over : under)) : 0;
+    Object.assign(card.style, { left: '4px', maxHeight: most ? `${most}px` : '' });   // measured at the left edge: where it was before can squeeze it
     const w = card.offsetWidth, h = card.offsetHeight;
     const left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
-    const top = below + h > window.innerHeight ? Math.max(4, r.top - h - 2) : below;
-    Object.assign(card.style, { left: `${left}px`, top: `${top}px` }); card.scrollTop = read;
+    const top = (held ? up : r.bottom + 2 + h > high) ? r.top - h - 2 : r.bottom + 2;
+    Object.assign(card.style, { left: `${left}px`, top: `${Math.max(4, Math.min(top, high - h - 4))}px` });
+  }
+  /** A click's card: the invitation is asked for each time, and what was read before shows until it comes. */
+  function hold(target) {
+    const id = target.dataset.meeting;
+    if (invitations.has(id) && invitations.get(id).error) invitations.delete(id);
+    vscode.postMessage({ type: 'invitation', id });
+    showCard(target, true);
   }
   function hideCard() {
     clearTimeout(hideTimer); clearTimeout(rest); hideTimer = 0; picked = null;
-    cardId = null; card.hidden = true; d.body.append(card);   // parked, hidden, at the page's end
+    cardId = null; held = false; card.hidden = true; d.body.append(card);   // parked, hidden, at the page's end
   }
-  const hideSoon = () => { if (cardId && !hideTimer) hideTimer = setTimeout(hideCard, HIDE_MS); };
+  const hideSoon = () => { if (cardId && !held && !hideTimer) hideTimer = setTimeout(hideCard, HIDE_MS); };
+  /** The item with this id in the view shown: the one of that day, or the first, as a meeting over two days has two. */
+  function itemOf(id, day) {
+    const all = [off.place, ...(saved.view === 'week' ? weekView : monthView).querySelectorAll(ITEM)].filter((e) => idOf(e) === id);
+    return all.find((e) => dayOn(e) === day) || all[0];
+  }
   /** After a redraw: the card back on its meeting, with Join gone once it has ended; gone with its meeting. */
   function keepCard() {
     if (!cardId) return;
-    const view = saved.view === 'week' ? weekView : monthView;
-    const target = [off.place, ...view.querySelectorAll(ITEM)].find((e) => idOf(e) === cardId);
+    const target = itemOf(cardId, cardDay);
     if (target) showCard(target); else hideCard();
+  }
+  /** The meeting clicked in Today, once it's drawn: in sight, with its card. */
+  function showWanted() {
+    const target = wanted && itemOf(wanted.meeting, wanted.day);
+    if (!target) return;
+    wanted = null; target.scrollIntoView({ block: 'nearest' }); hold(target);
   }
 
   /** Saturdays, Sundays and the holidays of the location picked are red (Sean, 2026-12-27). */
@@ -298,12 +346,20 @@
     weekBtn.setAttribute('aria-pressed', String(saved.view === 'week')); monthBtn.setAttribute('aria-pressed', String(saved.view === 'month'));
     error.textContent = state.error || '';
     if (saved.view === 'week') renderWeek(); else renderMonth();
-    if (inView) keepCard(); else hideCard();
+    if (inView) { keepCard(); showWanted(); } else hideCard();
   }
 
+  let pressed = false;   // the mouse went down on the card
+  d.addEventListener('mousedown', (e) => { pressed = card.contains(e.target); });
   d.addEventListener('click', (e) => {
-    const t = e.target;
-    if (!t || !t.closest) return;
+    const t = e.target, selecting = pressed && !card.contains(t);   // its words, with the mouse let go beside it
+    pressed = false; wanted = null;
+    if (!t || !t.closest || selecting) return;
+    if (held && !card.contains(t)) {   // a click beside a card that stays closes it, and on the calendar does nothing else
+      const on = t.closest(ITEM);
+      if (!on || idOf(on) !== cardId) hideCard();
+      if (!on && views.contains(t)) return;
+    }
     if (t === prev) return step(-1);
     if (t === next) return step(1);
     if (t === todayBtn) return go(saved.view, iso(today()));
@@ -324,7 +380,7 @@
       if (b.classList.contains('page-off')) { hideCard(); return off.open(); }
       if (b.classList.contains('bell')) return vscode.postMessage({ type: 'bell', id });   // the card stays; the redraw brings the new bell
       hideCard();
-      return vscode.postMessage({ type: b.classList.contains('join') ? 'joinMeeting' : 'openMeeting', id });
+      return vscode.postMessage({ type: { join: 'joinMeeting', outlook: 'openOutlook' }[b.className] || 'openMeeting', id });
     }
     const hit = t.closest('[data-meeting]');
     if (hit) return vscode.postMessage({ type: 'openMeeting', id: hit.dataset.meeting });
@@ -345,13 +401,14 @@
   d.addEventListener('mouseover', (e) => {
     const t = e.target;
     if (!t || !t.closest) return;
-    const hit = t.closest(ITEM), onCard = !!t.closest('.card');
+    const hit = t.closest(ITEM), onCard = !!t.closest('.card'), resting = () => { rest = setTimeout(() => { if (hit.isConnected) showCard(hit); }, REST_MS); };
     clearTimeout(rest);
+    if (held) { if (hit && idOf(hit) !== cardId) resting(); return; }
     if (onCard || hit === off.place) picked = null;
     if (picked) {
       const at = `${e.screenX} ${e.screenY}`, on = hit ? idOf(hit) : '';
       if (!picked.at || at === picked.at) picked = { at, on };
-      else if (on !== picked.on) { picked.on = ''; if (hit) rest = setTimeout(() => { if (hit.isConnected) showCard(hit); }, REST_MS); }
+      else if (on !== picked.on) { picked.on = ''; if (hit) resting(); }
       return;
     }
     if (onCard) { clearTimeout(hideTimer); hideTimer = 0; return; }
@@ -359,6 +416,9 @@
     if (hit) { clearTimeout(hideTimer); hideTimer = 0; return; }
     if (!card.contains(d.activeElement)) hideSoon();
   });
+  // a card that stays goes with its meeting
+  weekView.addEventListener('scroll', (e) => { if (held && !card.contains(e.target)) place(); }, true);
+  window.addEventListener('resize', () => { if (held) place(); });
   // gone from the page straight from an item, to the tabs above for one: no mouseover says so
   d.documentElement.addEventListener('mouseleave', () => { clearTimeout(rest); if (!picked && !card.contains(d.activeElement)) hideSoon(); });
   // a location picked: what its holidays are, at once
@@ -386,10 +446,16 @@
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (!m) return;
-    if (m.type === 'goTo') return /^\d{4}-\d{2}-\d{2}$/.test(String(m.day)) ? go(saved.view, m.day) : undefined;   // a line of Today's was clicked
+    if (m.type === 'goTo') {   // a line of Today's was clicked: its day, and for a meeting its card, in the week, which draws them all
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(m.day))) return;
+      hideCard(); wanted = m.meeting ? m : null;
+      return go(wanted ? 'week' : saved.view, m.day);
+    }
+    if (m.type === 'hold') { const e = itemOf(m.id, cardId === m.id ? cardDay : ''); return e && hold(e); }
+    if (m.type === 'invitation') { invitations.set(m.id, m); return held && cardId === m.id ? keepCard() : undefined; }
     if (m.type !== 'meetings') return off.receive(m) || form.receive(m);
     state = { meetings: Array.isArray(m.meetings) ? m.meetings : [], error: m.error || null, signedIn: m.signedIn !== false, create: m.create === 'here' || m.create === 'outlook' ? m.create : null };
-    render();
+    render(); wanted = null;
     if (state.create === 'here') form.ready();
   });
   // the minute: the now line, and at midnight today's mark, move without asking the host

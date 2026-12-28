@@ -36,12 +36,13 @@ function fakeTimers() {
 const made = [];
 /** A tab with a fake read: o.answer(from, to) gives the meetings or throws; o.signedIn says whether Teams is signed in. */
 function tabWith(o = {}) {
-  const reads = [], opened = [], joined = [], timers = fakeTimers();
-  const h = { reads, opened, joined, timers, signedIn: o.signedIn !== false, answer: o.answer || (() => [full()]) };
+  const reads = [], opened = [], joined = [], outlook = [], links = [], logged = [], timers = fakeTimers();
+  const h = { reads, opened, joined, outlook, links, logged, timers, signedIn: o.signedIn !== false, answer: o.answer || (() => [full()]) };
   h.tab = createCalendarTab({
     vscode, context: { extensionUri: { fsPath: path.join(__dirname, '..') } },
     read: async (from, to) => { reads.push([from.getTime(), to.getTime()]); return h.answer(from, to); },
-    openMeeting: async (id) => { opened.push(id); }, joinMeeting: async (id) => { joined.push(id); },
+    openMeeting: async (id) => { opened.push(id); return o.chat && o.chat(id); }, joinMeeting: async (id) => { joined.push(id); },
+    openOutlook: async (id) => { outlook.push(id); }, invitation: (id) => o.invitation(id), openJiraLink: async (m) => { links.push(m); }, log: (e) => { logged.push(e); },
     now: () => NOW, signedIn: () => h.signedIn, timers, handOverMs: o.handOverMs,
   });
   made.push(h.tab);
@@ -51,7 +52,7 @@ const show = async (panel, view, start) => { panel.webview._receive({ type: 'sho
 
 test.afterEach(() => { delete ui.config['teams.calendar.remind']; for (const p of ui.panels) p.dispose(); for (const t of made.splice(0)) t.dispose(); for (const h of running.splice(0)) h.api.dispose(); });
 
-test('open twice gives one panel; Week ↗ reveals it', async () => {
+test('open twice gives one panel; Calendar ↗ reveals it', async () => {
   const { tab } = tabWith();
   tab.open();
   const [panel] = calendarPanels();
@@ -62,6 +63,8 @@ test('open twice gives one panel; Week ↗ reveals it', async () => {
   // keptPage.js, which the page's own script asks what the tab held, before that one
   assert.deepStrictEqual([...html.matchAll(/<script nonce="([^"]+)" src="([^"]+)"><\/script>/g)].map((s) => [s[1], path.basename(s[2])]),
     ['bell.js', 'keptPage.js', 'newMeeting.js', 'timeOff.js', 'calendar.js'].map((f) => [nonce, f]));
+  const rules = fs.readFileSync(path.join(__dirname, '..', 'src', 'jiraLinks.js'), 'utf8');
+  assert.ok(html.includes(`<script nonce="${nonce}">${rules}</script><script nonce="${nonce}" src=`), "the Jira part's link rules, before them (note 411)");
   assert.ok(html.includes(`<body data-kind="chirp.calendar" data-tab="${TITLE}"`), 'and its page writes down under its title');
   tab.open();
   assert.strictEqual(calendarPanels().length, 1, 'one Calendar tab');
@@ -69,15 +72,15 @@ test('open twice gives one panel; Week ↗ reveals it', async () => {
   panel.dispose();
   tab.open();
   assert.strictEqual(calendarPanels().length, 1, 'closed, a new one');
-  // through the host: the sidebar's Week ↗ and Teams: Open Calendar
+  // through the host: the sidebar's Calendar ↗ and Teams: Open Calendar
   host(); const view = ui.resolveSidebar(); await settle();
   for (const p of ui.panels) p.dispose();
   view.webview._receive({ type: 'openCalendar' }); await settle();
-  assert.strictEqual(calendarPanels().length, 1, 'Week ↗ opens it');
+  assert.strictEqual(calendarPanels().length, 1, 'Calendar ↗ opens it');
   await ui.commands['chirp.openCalendar'](); await settle();
   assert.deepStrictEqual([calendarPanels().length, calendarPanels()[0].revealed], [1, 1], 'Teams: Open Calendar brings it forward');
   view.webview._receive({ type: 'openCalendar' }); await settle();
-  assert.deepStrictEqual([calendarPanels().length, calendarPanels()[0].revealed], [1, 2], 'and so does Week ↗ again');
+  assert.deepStrictEqual([calendarPanels().length, calendarPanels()[0].revealed], [1, 2], 'and so does Calendar ↗ again');
 });
 
 test('show reads its range: a week from its Sunday to its Saturday, a month the weeks that cover it', async () => {
@@ -88,7 +91,7 @@ test('show reads its range: a week from its Sunday to its Saturday, a month the 
   assert.deepStrictEqual(h.reads.at(-1), [local(13).getTime(), local(20).getTime()], 'Sunday to the next Sunday');
   assert.deepStrictEqual(lastMeetings(panel), { type: 'meetings', view: 'week', start: '2026-12-13', now: NOW, error: null, signedIn: true, create: null,
     meetings: [{ id: 'okr', title: 'OKR weekly review', start: local(17, 10).getTime(), end: local(17, 10, 30).getTime(), allDay: false, day: null,
-      place: 'Room 4B', online: true, organizer: 'Bo Example', response: 'accepted', joinable: true, bell: null }] }, 'no joinUrl or webLink: the host keeps them');
+      place: 'Room 4B', online: true, organizer: 'Bo Example', response: 'accepted', joinable: true, chat: true, bell: null }] }, 'no joinUrl or webLink: the host keeps them');
   await show(panel, 'week', '2026-12-26');
   assert.deepStrictEqual(h.reads.at(-1), [local(20).getTime(), local(27).getTime()], "a Saturday's week is the one it ends");
   await show(panel, 'month', '2026-12-01');
@@ -223,7 +226,7 @@ test('sign out closes it; restored while signed out it reads nothing', async () 
       t.tabs.put(2, 'another view'); await t.opened(); await goesToNovember(t);
       await t.restarts(); await t.waited();
       assert.deepStrictEqual([t.tabs.list(), h.reads, t.tabs.took], [[['opened 2*'], ['another view*']], [READ_NOVEMBER], false], 'read once, and the cursor stays');
-      await t.click();   // Week ↗: it is the one Calendar
+      await t.click();   // Calendar ↗: it is the one Calendar
     });
 
   each('behind a file as the extensions restart comes back once he turns to it', 0,
@@ -312,15 +315,38 @@ test('the setting off closes it', async () => {
   } finally { delete ui.config['teams.calendar.show']; }
 });
 
-test("a meeting in the tab's week, not today, opens and joins as a sidebar row's does", async () => {
+test("a meeting in the tab's week, not today, joins as a sidebar row's does; with no chat found its card stays, and only that opens Outlook", async () => {
   host(); ui.resolveSidebar(); await settle();
   await ui.commands['chirp.openCalendar']();
-  const [panel] = calendarPanels();
+  const [panel] = calendarPanels(), { posted } = panel.webview, held = () => posted.filter((m) => m.type === 'hold').map((m) => m.id);
+  const chats = (before = posted.length) => posted.slice(0, before).filter((m) => m.type === 'meetings').at(-1).meetings.map((m) => [m.id, m.chat]);
   await show(panel, 'week', '2026-12-14');
   ui.opened.length = 0;
   panel.webview._receive({ type: 'joinMeeting', id: 'sat' }); await settle();
+  assert.deepStrictEqual([ui.opened, chats()], [[JOIN], [['okr', false], ['sat', true]]], 'its join link');
   panel.webview._receive({ type: 'openMeeting', id: 'sat' }); await settle();
-  assert.deepStrictEqual(ui.opened, [JOIN, 'https://outlook.office365.com/owa/?itemid=sat'], 'its join link; no meeting chat found: Outlook on the web');
+  assert.deepStrictEqual([held(), ui.opened], [['sat'], [JOIN]]);
+  assert.deepStrictEqual(chats(posted.findIndex((m) => m.type === 'hold')), [['okr', false], ['sat', false]], 'drawn again before that, as it has no chat to open now');
+  panel.webview._receive({ type: 'openMeeting', id: 'okr' }); await settle();
+  assert.deepStrictEqual([held(), ui.opened], [['sat', 'okr'], [JOIN]], 'one that is not online');
+  panel.webview._receive({ type: 'openOutlook', id: 'okr' }); await settle();
+  assert.deepStrictEqual(ui.opened, [JOIN, 'https://outlook.office365.com/owa/?itemid=okr']);
+  const lines = logged(); panel.webview._receive({ type: 'openOutlook', id: 'gone' }); await settle();
+  assert.deepStrictEqual([ui.opened.length, logged()], [2, lines], 'one no longer there: nothing');
+});
+
+test("a meeting's invitation, for its card: read from Graph as text, with the Jira part's link rules; a ticket clicked in it opens there", async (t) => {
+  const rules = { site: 'https://example.atlassian.net', pages: true, projects: ['PLAT'] }, tickets = [];
+  t.after(() => { delete ui.commands['jay.linkRules']; delete ui.commands['jay.openTicket']; });
+  Object.assign(ui.commands, { 'jay.linkRules': async () => rules, 'jay.openTicket': async (key) => { tickets.push(key); return true; } });
+  const h = host(); ui.resolveSidebar(); await settle(); ui.opened.length = 0;
+  await ui.commands['chirp.openCalendar'](); const [panel] = calendarPanels();
+  await show(panel, 'week', '2026-12-14');
+  panel.webview._receive({ type: 'invitation', id: 'okr' }); await settle();
+  assert.deepStrictEqual(panel.webview.posted.filter((m) => m.type === 'invitation'), [{ type: 'invitation', id: 'okr', invited: 'Ben Doe', words: ['Bring the plan'], rules }]);
+  assert.deepStrictEqual(h.fetch.calls.map((c) => c.path).filter((x) => x.startsWith('/me/events/okr')), ['/me/events/okr?$select=body,attendees,organizer']);
+  panel.webview._receive({ type: 'openTicket', key: 'PLAT-12', url: 'https://example.atlassian.net/browse/PLAT-12' }); await settle();
+  assert.deepStrictEqual([tickets, ui.opened], [['PLAT-12'], []]);
 });
 
 const logged = () => ui.out.length;   // the host's log lines (its output channel)
@@ -580,6 +606,7 @@ function graph(h) {
       h.made = [event('mine', local(18, 9), 30, { subject: 'Plan', location: { displayName: 'Room-2 Elm' }, responseStatus: { response: 'organizer' } })];
       return ok({ id: 'mine' });
     }
+    if (p.startsWith('/me/events/okr?')) return ok({ body: { content: init.headers.Prefer === 'outlook.body-content-type="text"' ? 'Bring the plan' : '<p>Bring the plan</p>' }, attendees: [{ type: 'required', emailAddress: { name: 'Ben Doe', address: 'ben@example.com' } }] });
     if (p.startsWith('/me/events/mine')) return ok({ attendees: [{ type: 'resource', emailAddress: { name: 'Room-2 Elm' }, status: { response: h.roomSays || 'none' } }] });
     if (p.startsWith('/users?') && p.includes('givenName')) return ok({ value: [{ ...ME, mail: 'ann@example.com' }, { id: 'b', displayName: 'Ben Doe', mail: 'ben@example.com' }] });
     if (p.startsWith('/users?')) return ok({ value: [{ id: 'r', displayName: 'Room-2 Elm', mail: 'elm@example.com' }] });
@@ -620,6 +647,39 @@ test('opened at a day: the page is sent there once it is up, and again only unti
   await show(panel, 'week', '2026-12-27'); const n = sent(panel).length; panel.webview._receive({ type: 'ready' }); await settle(); assert.strictEqual(sent(panel).length, n, 'there: a reload of the page stays where he goes next');
   tab.open('2027-01-15'); assert.deepStrictEqual([sent(panel).slice(n), calendarPanels().length], [['2027-01-15'], 1]);
   tab.open(); panel.webview._receive({ type: 'ready' }); await settle(); assert.strictEqual(sent(panel).length, n + 1, 'opened with no day: left where it is');
+});
+
+test("opened for a meeting: the page is told its day and the meeting, until it shows that day", async () => {
+  const { tab } = tabWith(), sent = (p) => p.webview.posted.filter((m) => m.type === 'goTo'), one = { type: 'goTo', day: '2026-12-17', meeting: 'okr' };
+  tab.open('2026-12-17', 'okr'); const [panel] = calendarPanels();
+  panel.webview._receive({ type: 'ready' }); assert.deepStrictEqual(sent(panel), [one, one]);
+  await show(panel, 'week', '2026-12-13'); panel.webview._receive({ type: 'ready' }); assert.strictEqual(sent(panel).length, 2);
+  tab.open('2026-12-18'); assert.deepStrictEqual(sent(panel).at(-1), { type: 'goTo', day: '2026-12-18' }, 'a day alone, after it: no meeting');
+});
+
+test('a meeting clicked in the tab: the page is told to keep its card when it has no chat, not when the chat opened, nor when it is gone', async () => {
+  const chats = { room: false, okr: true, gone: undefined };
+  const h = tabWith({ chat: (id) => chats[id] }); h.tab.open(); const [panel] = calendarPanels();
+  for (const id of Object.keys(chats)) panel.webview._receive({ type: 'openMeeting', id });
+  await settle();
+  assert.deepStrictEqual([h.opened, panel.webview.posted], [['room', 'okr', 'gone'], [{ type: 'hold', id: 'room' }]]);
+  panel.webview._receive({ type: 'openMeeting', id: 'room' }); panel.dispose(); await settle();
+  assert.strictEqual(panel.webview.posted.length, 1, 'the tab closed meanwhile');
+});
+
+test("a card's invitation: the page gets what was read, or that it couldn't be; Open in Outlook goes to the host", async () => {
+  const h = tabWith({ invitation: async (id) => { if (id === 'bad') throw new Error('offline'); return { invited: 'Ana Silva', words: ['Hello'] }; } });
+  h.tab.open(); const [panel] = calendarPanels();
+  for (const id of ['okr', 'bad']) { panel.webview._receive({ type: 'invitation', id }); await settle(); }
+  assert.deepStrictEqual(panel.webview.posted, [{ type: 'invitation', id: 'okr', invited: 'Ana Silva', words: ['Hello'] }, { type: 'invitation', id: 'bad', error: "Couldn't read the invitation" }]);
+  assert.deepStrictEqual(h.logged.map((e) => e.message), ['offline']);
+  panel.webview._receive({ type: 'openOutlook', id: 'okr' }); await settle();
+  assert.deepStrictEqual(h.outlook, ['okr']);
+  const links = [{ type: 'openTicket', key: 'PLAT-7' }, { type: 'openPage', url: 'https://example.atlassian.net/wiki/x/abc' }];
+  for (const m of links) panel.webview._receive(m);
+  assert.deepStrictEqual(h.links, links, "as do its links of the Jira part's");
+  panel.webview._receive({ type: 'invitation', id: 'okr' }); panel.dispose(); await settle();
+  assert.strictEqual(panel.webview.posted.length, 2, 'the tab closed meanwhile');
 });
 
 test('Time off, told what came of it: Submit, then approved with the calendar closed; the line opens its day and is gone', async () => {

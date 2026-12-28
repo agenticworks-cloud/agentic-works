@@ -20,10 +20,10 @@
   const selectedIndex = () => allRows().findIndex((r) => keyOf(r) === selectedKey);
 
   const el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  // Today (note 313): today's meetings, above Needs you; the heading folds it, and Week ↗ opens the Calendar tab
+  // Today (note 313): today's meetings, above Needs you; the heading folds it, and Calendar ↗ opens the Calendar tab
   const todayHead = el('div', 'section today-head'); todayHead.setAttribute('role', 'button'); todayHead.tabIndex = 0; todayHead.hidden = true;
-  const todayTwisty = el('span', 'twisty'), todayNext = el('span', 'today-next'), todayWeek = el('button', 'link today-week', 'Week ↗');
-  todayHead.append(todayTwisty, d.createTextNode('Today'), todayNext, todayWeek);
+  const todayTwisty = el('span', 'twisty'), todayNext = el('span', 'today-next'), todayCalendar = el('button', 'link today-calendar', 'Calendar ↗');
+  todayHead.append(todayTwisty, d.createTextNode('Today'), todayNext, todayCalendar);
   const todayList = el('div', 'list today'); todayList.setAttribute('role', 'listbox'); todayList.hidden = true;
   const filter = el('input', 'filter'); filter.type = 'text'; filter.placeholder = 'Filter chats and channels'; filter.setAttribute('aria-label', 'Filter chats and channels');
   const status = el('div', 'status'); status.hidden = true;
@@ -229,9 +229,10 @@
     return row;
   }
 
-  /** Whether there is a row under Needs you, Not for you's too and whatever the filter: with none there is nothing to
-   *  fold, and its heading is a plain line with no arrow, its words under it (Sean, 2026-12-27). */
-  const needsAny = () => ['rows', 'folded'].some((k) => ((state.needs && state.needs[k]) || []).length > 0);
+  /** Whether a row needs him, whatever the filter: with none there is nothing to fold, and the heading is a plain line
+   *  with no arrow, its words under it (Sean, 2026-12-27). Not for you's rows don't count (Sean, 2026-12-28): their line
+   *  shows under the plain one, and folds by itself. */
+  const needsAny = () => ((state.needs && state.needs.rows) || []).length > 0;
   function renderNeeds() {
     const n = state.needs, any = needsAny();
     const show = !!n && !(!state.account && !!state.signIn);
@@ -334,7 +335,7 @@
     todayTwisty.textContent = closed ? '›' : '⌄';
     todayNext.textContent = ''; todayHead.removeAttribute('title');
     const allowed = show && c.access === 'allowed';
-    todayWeek.hidden = !allowed;   // the tab has nothing to show before access
+    todayCalendar.hidden = !allowed;   // the tab has nothing to show before access
     if (!show) { todayList.replaceChildren(); return; }
     if (!allowed) { todayList.replaceChildren(...(closed ? [] : [accessNote(c)])); return; }
     const { now, all, left } = meetingsNow();
@@ -469,7 +470,7 @@
     if (q.length >= 2 && !state.chats.some((r) => matches(r.name))) peopleTimer = setTimeout(() => vscode.postMessage({ type: 'findPeople', query: q }), 300);
   });
   d.addEventListener('click', (e) => {
-    if (e.target.closest && e.target.closest('button.today-week')) { vscode.postMessage({ type: 'openCalendar' }); return; }
+    if (e.target.closest && e.target.closest('button.today-calendar')) { vscode.postMessage({ type: 'openCalendar' }); return; }
     if (e.target.closest && e.target.closest('.today-head')) { toggleToday(); return; }
     if (e.target.closest && e.target.closest('button.clear-all')) {
       const rows = [...foldList.querySelectorAll('.row')].map((r) => ({ key: r.dataset.needs, at: r.dataset.at }));
@@ -498,7 +499,7 @@
     if (e.target === needsHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNeeds(); } return; }
     if (e.target === foldHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleFold(); } return; }
     if (e.target === todayHead) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleToday(); } return; }
-    // Week ↗, Join, Allow calendar and Try again are buttons: Enter clicks them, and opens no selected row
+    // Calendar ↗, Join, Allow calendar and Try again are buttons: Enter clicks them, and opens no selected row
     if (e.key === 'Enter' && e.target.classList && (e.target.classList.contains('clear') || e.target.classList.contains('needs-me') || e.target.classList.contains('clear-all') || (e.target.tagName === 'BUTTON' && e.target.closest('.today-head, .list.today')))) return;
     const rows = allRows();
     if (e.key === 'Escape' && e.target === filter) { filter.value = ''; render(); return; }

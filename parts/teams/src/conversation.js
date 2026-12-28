@@ -18,9 +18,11 @@ const { quoteOf } = require('./quotes');
 const openChat = require('./openChat');
 const { createItemTabs } = require('./itemTabs');
 const { NO_RULES, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+const { follow } = require('./chatIcon');
 
-/** The page-side half of the Jira links, which the pages run (the host and the pages share one file). */
+/** The page-side half of the Jira links, which the pages run (the host and the pages share one file); and of the icon. */
 const LINKS_SOURCE = require('fs').readFileSync(path.join(__dirname, 'jiraLinks.js'), 'utf8');
+const ICON_SOURCE = require('fs').readFileSync(path.join(__dirname, 'chatIcon.js'), 'utf8');
 
 const OPEN_TAB_MS = 5000;
 const REACTION_SETTLE_MS = 30000;   // how long a reaction change is kept over polled answers that don't have it yet
@@ -122,6 +124,7 @@ class Conversations {
    * @param o.addPoller(run, everyMs)
    * @param o.saved             the open tabs, kept for a host that closes them (savedTabs.js); optional
    * @param o.prefs             a Memento for the emoji picker's recent emoji and skin tone (globalState); optional
+   * @param o.services          the part's context's, for the icon of the button that opens a chat (chatIcon.js); optional
    * @param o.downloadsDir, o.tempDir  where Download and Open put files; ~/Downloads and the system's temp folder
    * @param o.sleep             for tests: the sender's waits
    */
@@ -154,15 +157,17 @@ class Conversations {
     });
     this.front = null;   // the tab most recently in front
     this.linkRules = NO_RULES;   // the Jira part's: refreshLinkRules asks
+    this.chatIcon = follow(this.services, (icon) => { for (const tab of this.tabs.values()) tab.panel.webview.postMessage({ type: 'chatIcon', icon }); });
   }
 
   /**
-   * What stops the photo re-posts, and the pictures' tabs being followed; and a tab on its way to a left one's place
-   * goes (note 320).
+   * What stops the photo re-posts, and the pictures' tabs and the chat button's icon being followed; and a tab on its
+   * way to a left one's place goes (note 320).
    */
   dispose() {
     this.items.callOff();
     this.pictures.dispose();
+    this.chatIcon.dispose();
     if (this.offFaces) { const o = this.offFaces; this.offFaces = null; (o.dispose || o)(); }
     if (this.faceTimer) { clearTimeout(this.faceTimer); this.faceTimer = null; }
   }
@@ -260,7 +265,7 @@ class Conversations {
     const csp = webview.cspSource;
     return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${csp}; img-src ${csp} https: data:; script-src 'nonce-${nonce}';">
-<link rel="stylesheet" href="${its('conversation.css')}"></head><body ${this.items.attributes(title)}><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${its('emoji-data.js')}"></script><script nonce="${nonce}" src="${its('keptPage.js')}"></script><script nonce="${nonce}" src="${its('pastedImage.js')}"></script><script nonce="${nonce}" src="${its('conversation.js')}"></script></body></html>`;
+<link rel="stylesheet" href="${its('conversation.css')}"></head><body ${this.items.attributes(title)}><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${its('emoji-data.js')}"></script><script nonce="${nonce}" src="${its('keptPage.js')}"></script><script nonce="${nonce}" src="${its('pastedImage.js')}"></script><script nonce="${nonce}" src="${its('conversation.js')}"></script></body></html>`;
   }
 
   async receive(tab, m) {
@@ -465,6 +470,7 @@ class Conversations {
   /** The first load; if it fails, the tab says so and its poller keeps trying. */
   async firstLoad(tab) {
     tab.panel.webview.postMessage({ type: 'linkRules', rules: this.linkRules });
+    const icon = this.chatIcon.icon(); if (icon) tab.panel.webview.postMessage({ type: 'chatIcon', icon });   // with none, the page has its words
     try { await this.load(tab); }
     catch (e) {
       this.log(e);

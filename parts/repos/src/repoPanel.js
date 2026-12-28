@@ -24,9 +24,12 @@ const { timeLine, timeLineOf, withTime } = require('./frontTime');
 const { pickColumn } = require('./column');   // where a repo's tab opens, and the Agents part's Permissions tab
 const repoBranch = require('./repoBranch');
 const { NO_RULES, ASK_EVERY_MS, ASK_SOON_MS, askJira, sameRules, openThroughJira, openKey } = require('./jiraLinks');
+const { follow } = require('./chatIcon');
 
-// which links are the Jira part's (note 411): this file's source is written into the page, which gets `self.jiraLinks`
+// which links are the Jira part's (note 411), and what draws the icon on the button of a page's chat (note 224): these
+// files' source is written into the page, which gets `self.jiraLinks` and `self.chatIcon`
 const LINKS_SOURCE = fs.readFileSync(nodePath.join(__dirname, 'jiraLinks.js'), 'utf8');
+const ICON_SOURCE = fs.readFileSync(nodePath.join(__dirname, 'chatIcon.js'), 'utf8');
 
 const VIEW_TYPE = 'gannet.repo';
 const KEY = 'gannet.repoTabs.v1';   // { [repo in lower case]: account }, for the tabs that come back after a reload
@@ -109,6 +112,8 @@ function errorOf(e) {
  *                          the pin nor Check Out Another Copy
  * @param o.behind          how far each copy is behind GitHub, and the pull that gets the rest (createBehind; note 510,
  *                          "The arrow that pulls"), for the ↓ in the header; without it, none
+ * @param o.services        the part's context's, for the icon of the button that opens a chat (chatIcon.js); without
+ *                          them, the button has its words
  * @param o.now             the time, for the copies' time line
  * @param o.isFocused       whether the window has the focus
  * @param o.restoreWaitMs   how long a tab brought back after a reload waits for the PRs part, or the Agents part, to
@@ -117,7 +122,7 @@ function errorOf(e) {
  * @param o.settleMs        how soon what is about to change is read again (settleNext)
  * @param o.lookingMs       how long an Ask goes unanswered before its page says the chat is being looked for
  */
-function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, rowActions = null, behind = null, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, lookingMs = LOOKING_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
+function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientFor, branches, pages = null, lists = null, switches = null, rowActions = null, behind = null, services, now = Date.now, isFocused = () => !!(vscode.window.state && vscode.window.state.focused), restoreWaitMs = 10000, pollMs = FRESH_MS, settleMs = SETTLE_MS, lookingMs = LOOKING_MS, holder = holderFor(undefined), copiesOpen = null, log = () => {} }) {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const icon = { light: vscode.Uri.joinPath(media, 'cat-light.svg'), dark: vscode.Uri.joinPath(media, 'cat-dark.svg') };
   const step = Math.min(1000, Math.max(1, Math.floor(restoreWaitMs / 10)));   // a try a second through the 10 s wait
@@ -134,6 +139,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
     for (const tab of tabs.values()) tab.panel.webview.postMessage({ type: 'linkRules', rules: next });
   }
   const askRules = () => refreshLinkRules().catch((e) => log(e));
+  const chatIcon = follow(services, (next) => { for (const tab of tabs.values()) tab.panel.webview.postMessage({ type: 'chatIcon', icon: next }); });
   // what the secret rules find is hidden in a page and in the commit Ask's first sentence (note 721); a window with no
   // list of the copies it shows (a test of its own) is the only one
   const hideShort = (t) => hideText(t, { exceptions: holder.hiding().exceptions });
@@ -297,7 +303,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       : { shown, branch: tab.branch || tab.keptBranch, choices: tab.choices, ...(offered(tab) ? { permissions: true, search: true } : {}) };
     tab.view = { header: headerOf(tab), links, want, body };
     try { Promise.resolve(tab.panel.webview.postMessage({ type: 'draw', view: tab.view })).catch(() => {}); } catch (_) { /* closing */ }
-    tab.note = '';   // a page drawn has nothing beside its Ask pill, but that its chat is still looked for
+    tab.note = '';   // a page drawn has nothing beside its chat's button, but that its chat is still looked for
     if (tab.asking && tab.asking.slow && sameWant(tab.asking.want, want)) chatNote(tab, LOOKING);
     tell();
   }
@@ -675,7 +681,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   async function run(id, spec) {
     try { const r = await vscode.commands.executeCommand(id, spec); return r && typeof r === 'object' ? r : { result: 'none' }; } catch (_) { return { result: 'none' }; }
   }
-  /** What the page says beside Ask, until it is drawn again; '' takes that back, and is sent only when something stands. */
+  /** What the page says beside the button, until it is drawn again; '' takes that back, and is sent only when something stands. */
   function chatNote(tab, text) {
     if (tab.disposed || (!text && !tab.note)) return;
     tab.note = text;
@@ -692,8 +698,8 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   /**
    * Ask: the chat of the PR or commit on screen, opened by another part's command (`id`, `spec`). An answer slow to come
    * (the first search for the chat that made a PR reads every chat of a month) has the page say so until it does, also
-   * when it is drawn again meanwhile (draw); then what came of it, while it is still the page shown. A click on Ask while
-   * it is out is the same Ask.
+   * when it is drawn again meanwhile (draw); then what came of it, while it is still the page shown. A click on the button
+   * while it is out is the same Ask.
    */
   async function openChat(tab, id, spec) {
     const { want } = tab;
@@ -757,6 +763,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       switch (m.type) {
         case 'ready':
           tab.panel.webview.postMessage({ type: 'linkRules', rules: linkRules });
+          if (chatIcon.icon()) tab.panel.webview.postMessage({ type: 'chatIcon', icon: chatIcon.icon() });   // with none, the page has its words
           if (tab.view) draw(tab, tab.view.body); else await read(tab, tab.want);
           return;
         // a link or key the page took a click on: the Jira part's when it is, else the browser. A link's address is used
@@ -859,7 +866,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
   function htmlFor(webview) {
     const nonce = crypto.randomBytes(16).toString('base64').replace(/[^A-Za-z0-9]/g, '');
     const file = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
-    const csp = `default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource} https://github.com https://*.githubusercontent.com; script-src 'nonce-${nonce}'`;
+    const csp = `default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource} data: https://github.com https://*.githubusercontent.com; script-src 'nonce-${nonce}'`;
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -869,7 +876,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
 <link rel="stylesheet" href="${file('switches.css')}">
 <link rel="stylesheet" href="${file('repo.css')}">
 </head>
-<body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}" src="${file('switches.js')}"></script><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
+<body><script nonce="${nonce}">${LINKS_SOURCE}</script><script nonce="${nonce}">${ICON_SOURCE}</script><script nonce="${nonce}" src="${file('switches.js')}"></script><script nonce="${nonce}" src="${file('repo.js')}"></script></body>
 </html>`;
   }
 
@@ -878,7 +885,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       key: repo.toLowerCase(), repo, account, panel, view: null, want: LIST, seq: 0, list: null, commits: null, acting: null, disposed: false,
       reading: 0, readAt: null, settles: 0, settleTimer: null, settleDue: false,
       actedAt: -Infinity,   // when the last merge or update made here was over (early)
-      note: '', asking: null,   // what stands beside the page's Ask pill, and the Ask not answered yet: { want, slow }
+      note: '', asking: null,   // what stands beside the button of the page's chat, and the Ask not answered yet: { want, slow }
       // the chosen copy, by its path (chosenCopy), and the copy whose switches the tab shows or is reading
       copyPath: null, switchesOf: null,
       // its branch, once settled: what the chooser offers, whether GitHub no longer has it, and with none, why
@@ -1099,6 +1106,7 @@ function createRepoPanels({ vscode, extensionUri, workspaceState, local, clientF
       stopped = true;
       clearInterval(poll);
       clearInterval(askTimer); for (const t of askSoon) clearTimeout(t);
+      chatIcon.dispose();
       for (const tab of tabs.values()) clearTimeout(tab.settleTimer);
       registration.dispose();
       if (watch) watch.dispose();

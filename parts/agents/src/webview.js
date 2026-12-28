@@ -3311,19 +3311,23 @@ ${glyphCss}
     return row;
   }
   /**
-   * Under an account's name in its group (Sean, 2026-12-27: "can we have a toggle switch per profile line, due date"):
-   * when its week resets, as the host last read it, and Due date's switch. Of neighbours that have it on, the one
-   * whose week resets first is used first. It picks nothing, so it is there whatever holds the row back.
+   * Under an account's name in its group (Sean, 2026-12-27: "can we have a toggle switch per profile line, due date"),
+   * and in New group… (2026-12-28: "why don't i see the due date toggle in creating a profile group?"): when its week
+   * resets, as the host last read it, and Due date's switch. Of neighbours that have it on, the one whose week resets
+   * first is used first. It picks nothing, so it is there whatever holds the row back. flip is called with the new
+   * value; drawn again, the line takes the old one's place, the focus on the switch still.
    */
-  function dueLine(row, p, g) {
-    const id = String(p.id), on = g.due.includes(id), when = Object.prototype.hasOwnProperty.call(g.resets, id) ? 'resets ' + g.resets[id] : '';
-    const n = el('span', 'due'), what = el('span', 'what', 'Due date'), box = el('span', 'box'), sw = mkSwitch(on, 'Due date, ' + p.name, (to) => vscode.postMessage({ type: 'profileDue', id, on: to }));
+  function dueLine(row, name, on, resets, flip) {
+    const was = row.querySelector(':scope > .due'), focused = !!was && was.contains(document.activeElement);
+    const n = el('span', 'due'), what = el('span', 'what', 'Due date'), box = el('span', 'box'), sw = mkSwitch(on, 'Due date, ' + name, flip);
     sw.title += '. Neighbours in the group with Due date on: the one whose week resets first is used first.';
     what.addEventListener('click', (e) => { e.stopPropagation(); sw.click(); });
     // its press drags no row, and its own keys pick none
     n.addEventListener('pointerdown', (e) => e.stopPropagation());
     sw.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); });
-    box.append(sw); n.append(el('span', 'when', when), what, box); row.append(n);
+    box.append(sw); n.append(el('span', 'when', resets ? 'resets ' + resets : ''), what, box);
+    if (was) was.replaceWith(n); else row.append(n);
+    if (focused) sw.focus();
   }
   /** One the host could not keep: why, in its row, which still shows it as it was. */
   function dueFailed(m) {
@@ -3597,7 +3601,11 @@ ${glyphCss}
         const name = String(p.name), look = { mark: markBadge(p.icon, p.vendor), hint: g ? '' : wayLabel(p.way), title: profileTitle(p.id, name) }, here = p.vendor === t.kind;
         const row = here ? item(name, Object.assign(look, { radio: true, checked: p.id === mine && !follows, pick: () => vscode.postMessage({ type: 'setProfile', sid: t.id, id: p.id }) }))
           : across(name, look, p.vendor, p.id, g ? { alone: true } : null);
-        if (g) { memberRow(row, p.id, t.group && t.group.key === g.key ? t.group.rows : g.rows); row.dataset.of = GROUP + g.key; dueLine(row, p, g); }
+        if (g) {
+          const id = String(p.id), resets = Object.prototype.hasOwnProperty.call(g.resets, id) ? g.resets[id] : '';
+          memberRow(row, p.id, t.group && t.group.key === g.key ? t.group.rows : g.rows); row.dataset.of = GROUP + g.key;
+          dueLine(row, name, g.due.includes(id), resets, (on) => vscode.postMessage({ type: 'profileDue', id, on }));
+        }
         own(row, p, here ? '' : wait);
       };
       for (const { p, g, members } of blocks()) {
@@ -3638,11 +3646,12 @@ ${glyphCss}
   /**
    * New group… (note 232), a menu of its own in the list's place, so that nothing the host sends draws over what is
    * typed and ticked: a name, and the accounts that can have a label, ticked in the order to use them, each box its
-   * account's place. Create sends them (newGroup) and waits for the answer (groupMade). ‹ and Escape go back to the
+   * account's place, and each with its Due date, as the group it is in now has it, off in none. Create sends them
+   * (newGroup), with the Due dates of those ticked, and waits for the answer (groupMade). ‹ and Escape go back to the
    * list.
    */
   function newGroupForm() {
-    const ticked = [], rows = new Map(), box = el('input', 'newname'), err = el('div', 'err'), create = el('button', 'create', 'Create');
+    const ticked = [], due = new Set(groups.flatMap((g) => g.due)), rows = new Map(), box = el('input', 'newname'), err = el('div', 'err'), create = el('button', 'create', 'Create');
     const sync = () => {
       for (const [id, { row, name }] of rows) {
         const place = ticked.indexOf(id) + 1;
@@ -3666,13 +3675,15 @@ ${glyphCss}
       create.type = 'button';
       create.addEventListener('click', () => {
         form.making = GROUP + labelKey(box.value); sync();
-        vscode.postMessage({ type: 'newGroup', name: cleanLabel(box.value), ids: ticked.slice() });
+        vscode.postMessage({ type: 'newGroup', name: cleanLabel(box.value), ids: ticked.slice(), due: ticked.filter((id) => due.has(id)) });
       });
       head.append(back, el('span', '', 'New group')); line.append(box); foot.append(create);
       m.append(head, line, err, el('div', 'note', 'Accounts: tick them in the order to use them'));
-      for (const { id, label } of canGroup) {
+      for (const { id, label, resets } of canGroup) {
         const p = profiles.find((q) => q && q.id === id); if (!p) continue;
         const name = String(p.name), row = item(name, { mark: markBadge(p.icon, p.vendor), hint: String(label), title: name, stay: true, pick: () => tick(id) });
+        const drawDue = () => dueLine(row, name, due.has(id), resets, (on) => { if (on) due.add(id); else due.delete(id); drawDue(); changed(); });
+        drawDue();
         // the label it has now, which it would leave: the row's own name (sync) is all that is spoken else
         if (label) row.setAttribute('aria-description', 'Label: ' + label);
         row.setAttribute('role', 'checkbox'); rows.set(id, { row, name }); m.append(row);

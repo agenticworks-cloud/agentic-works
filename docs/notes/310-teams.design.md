@@ -1476,9 +1476,9 @@ Added since, in `src/` too, with the note on each: `auth.js`,
 `signInService.js` ([320](320-email.design.md)); `needsYou.js`,
 `needsCheck.js` and `needsStore.js` ([620](620-needs-you.teams.md));
 `ahead.js` ([630](630-needs-you.ready-ahead.md)); `counts.js`
-([610](610-needs-you.rules.md)); `calendar.js`, `calendarTab.js`,
+([610](610-needs-you.rules.md)); `calendar.js`, `calendarTab.js`, `invitation.js`,
 `newMeeting.js` and `reminder*.js` ([313](313-teams.calendar.md)); `faces.js`
-([330](330-people.photos.md)); `openChat.js`
+([330](330-people.photos.md)); `openChat.js` and `chatIcon.js`
 ([224](224-tab.open-chat.md)); `frontTime.js`
 ([250](250-skills.agent-instructions.md)); `jiraLinks.js`
 ([411](411-jira.links.md)); `secretCheck.js`, `secretHide.js` and
@@ -1739,8 +1739,8 @@ without that service, the provider is registered as it is.
 ## The calendar (2026-12-17)
 
 A **Today** section at the top of the sidebar lists today's meetings,
-with Join, and **Week ↗** opens a **Calendar** tab with the week or the
-month. It reads with `Calendars.Read`, asked for behind **Allow
+with Join, and **Calendar ↗** opens a **Calendar** tab with the week or
+the month. It reads with `Calendars.Read`, asked for behind **Allow
 calendar** as Email's mail permission is, and only while the setting
 `teams.calendar.show` is on. The design, and the calls made planning and
 building it, are in

@@ -41,7 +41,7 @@
   }
 
   /** Needs you's line with no PR under it (Sean, 2026-12-27): nothing to fold, so no arrow, no click and no focus. */
-  const plainHeadHtml = (name, off) => `<div class="sec wsec plain" data-vscode-context='${plainMenu}'><span class="tw"></span><span class="wname">${name}</span>${offHtml(off)}</div>`;
+  const plainHeadHtml = (name, off) => `<div class="sec wsec plain" data-vscode-context='${plainMenu}'><span class="wname">${name}</span>${offHtml(off)}</div>`;
 
   /** One PR: its title, with Clear on a row of Needs you; then why it is there, where it is, whose, and how old. */
   function rowHtml(r, list, now, indent) {
